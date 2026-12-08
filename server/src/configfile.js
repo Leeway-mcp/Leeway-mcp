@@ -47,6 +47,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry } from './config.js';
 import { SIGNER_ENV_KEYS } from './signers/config.js';
+import { RPC_ENV } from './rpcenv.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
 export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
@@ -107,6 +108,9 @@ export const ENV_ONLY = {
   // distributed-team grants (teamgrants.js, preview): a new way to create grants is turned on by the owner, never by a file
   LEEWAY_TEAM_GRANTS: "distributed-team grants (a preview) are turned on in the team server's environment only; approvers' --server subcommands need no flag",
   ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
+  // per-chain RPC overrides (rpcenv.js): the RPC decides which chain state Leeway reads, simulates and prices against,
+  // and where signed transactions go, so a writable file must never point a chain elsewhere (even a trusted one)
+  ...Object.fromEntries(Object.values(RPC_ENV).map((k) => [k, 'a chain RPC override is env-only: it decides what Leeway reads and where it sends transactions; set it in the MCP client config env'])),
 };
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
@@ -153,7 +157,8 @@ const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
 const OFF_WORDS = ['off', 'false', '0', 'no'];
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on' };
+// LEEWAY_UNATTENDED=deny (execute.js) refuses what would wait for a human: a file may turn it on, never off
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
 // Firewall signature modes, strictest first: an untrusted file may only move toward the front
 const TIGHT_ENUM = { LEEWAY_PROXY_PERSONAL_SIGN: ['refuse', 'approve'], LEEWAY_PROXY_TYPED_DATA: ['refuse', 'approve'] };
@@ -237,6 +242,10 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE',
   // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
+  // unattended mode (execute.js): on-only in a config file
+  'LEEWAY_UNATTENDED',
+  // per-chain RPC overrides (rpcenv.js): env-only
+  ...Object.values(RPC_ENV),
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {

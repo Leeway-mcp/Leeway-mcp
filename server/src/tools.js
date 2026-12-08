@@ -44,7 +44,7 @@ export function contextFor(agent) {
 
 
 const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
-const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${err?.message ?? err}` }] });
+const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${data.scrubRpcUrls(err?.message ?? err)}` }] });
 const safe = (fn) => async (args) => { try { return ok(await fn(args)); } catch (e) { return fail(e); } };
 
 const Address = z.string().regex(/^0x[a-fA-F0-9]{40}$/, 'must be a 0x-prefixed 20-byte hex address');

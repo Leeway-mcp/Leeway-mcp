@@ -14,6 +14,22 @@ export function mcpAppsSetting(env = process.env) {
 }
 
 /**
+ * LEEWAY_UNATTENDED: `deny` or `off` (default; unset or empty is off). With `deny`, nothing ever waits for a human:
+ * every action the policy would park for an approval is refused at once with a clear reason (benchmarks, headless
+ * agents, CI). It only turns a would-be approval into a refusal: it never turns a deny or a refusal into anything
+ * else, and an allow stays an allow. Any other value is a configuration error (the server refuses to start) and reads
+ * as `deny`, the stricter reading.
+ */
+export const UNATTENDED_REASON = 'unattended mode (LEEWAY_UNATTENDED=deny): this action needs a human approval and no human is available, so it is refused';
+export function unattendedSetting(env = process.env) {
+  const raw = env.LEEWAY_UNATTENDED;
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === 'deny') return { deny: true, error: null };
+  if (v === '' || v === 'off') return { deny: false, error: null };
+  return { deny: true, error: `LEEWAY_UNATTENDED="${raw}" is invalid: expected deny or off` };
+}
+
+/**
  * @param {string} name   environment variable
  * @param {number} def    default when unset
  * @param {{min?: number, max?: number, minExclusive?: boolean, failClosed: number}} opts

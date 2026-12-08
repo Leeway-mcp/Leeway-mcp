@@ -14,8 +14,8 @@ export const SYSTEM_7708 = '0xfffffffffffffffffffffffffffffffffffffffe';
 export const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 
 const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood' };
-const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche', robinhood: 'robinhood' };
-const LLAMA_CHAIN = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avax' };
+const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche', robinhood: 'robinhood', gnosis: 'xdai', celo: 'celo', mode: 'mode' };
+const LLAMA_CHAIN = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avax', gnosis: 'xdai', celo: 'celo', mode: 'mode' };
 const KYBER_HEADERS = { 'x-client-id': 'leeway-mcp' };
 // KyberSwap MetaAggregationRouterV2: the only contract a swap route may call. Same address on every
 // supported chain (KyberSwap docs; bytecode and the routes API's routerAddress checked on each chain 2026-12-04).

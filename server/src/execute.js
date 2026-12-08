@@ -21,6 +21,7 @@ import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList
 import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
+import { configErrors, unattendedSetting, UNATTENDED_REASON } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData } from 'viem';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
@@ -224,6 +225,7 @@ const simDetails = (sim, risk) => ({
 
 // Spend radar (radar.js): a refused action and a parked one are recorded in the ledger (no value, never counted
 // against a limit), with the same metadata as the spend would carry. Best effort: recording never changes a decision.
+{ const u = unattendedSetting(); if (u.error) configErrors.push(u.error); }
 const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }) });
 /**
  * Recipient screening of the calls themselves (sanctions.js), after the simulation and before the owner is asked: a
@@ -312,6 +314,14 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   }
   const reasons = [...policy.reasons, ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])]
     .filter((r) => !/^within micro-payment allowance|^moves no priced value/.test(r)); // allow reasons are never park reasons
+  // Unattended mode: nothing waits for a human. What would be parked here is refused instead, with its reasons, and
+  // recorded as a policy deny. Only this branch, the one that would create an approval, changes: a deny above stays a
+  // deny, an allow (or a grant, session or mandate that covers the action) never reaches this line.
+  if (unattendedSetting().deny) {
+    const refused = { ...policy, decision: 'deny', reasons: [UNATTENDED_REASON, ...reasons], unattended: true };
+    denied(refused, meta, valueUsd);
+    return { ok: false, out: { status: 'blocked', reason: `${UNATTENDED_REASON}. Would have asked because: ${reasons.join('; ') || 'the policy asks for a human'}`, policy: refused, unattended: true, ...(mandateRefused.length && { mandate_refused: mandateRefused }) } };
+  }
   const repDown = reasons.some((r) => /reputation unavailable/.test(r));
   // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)

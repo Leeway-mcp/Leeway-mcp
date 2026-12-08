@@ -5,7 +5,7 @@
     {
       "name": "base-and-testnets-only",
       "description": "Anything on a chain other than Base or the testnets is refused outright",
-      "when": { "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood"] },
+      "when": { "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "gnosis", "celo", "mode"] },
       "effect": "deny"
     },
     {

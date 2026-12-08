@@ -14,7 +14,8 @@ import { listApprovals, approvalsFile } from './approvals.js';
 import { idempotencyHealth, idempotencyDir } from './idempotency.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
-import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
+import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls } from './data.js';
+import { RPC_ENV, rpcHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
@@ -425,6 +426,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else ok('wallet', 'none: read-only mode');
   }
 
+  // per-chain RPC overrides (LEEWAY_RPC_<CHAIN>): which chains read and send elsewhere, host and port only
+  if (RPC_OVERRIDDEN.length) ok('rpc override', RPC_OVERRIDDEN.map((c) => `${c} → ${rpcHost(CHAINS[c].rpc)} (${RPC_ENV[c]})`).join(' · '));
   // RPC per enabled chain (not with --health: a health check never depends on a remote RPC)
   if (execution.enabled && !health) {
     await Promise.all(execution.chains.map(async (c) => {
@@ -606,7 +609,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const decisionSecret = (() => { try { return fs.readFileSync(env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key'), 'utf8').trim(); } catch { return null; } })();
   const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL,
     env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret].filter((s) => s && s.length >= 8);
-  const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
+  const scrub = (s) => redactUrls(scrubRpcUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s))));
   out(`Leeway doctor${health ? ' --health' : ''}${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {
     if (health && mark !== '✗') continue; // the health log keeps only what makes the server unhealthy

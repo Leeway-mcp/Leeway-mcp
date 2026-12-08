@@ -11,7 +11,7 @@
     {
       "name": "robinhood-chain-only",
       "description": "Swaps run on Robinhood Chain; any other chain is refused",
-      "when": { "action": "swap", "chain": ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "when": { "action": "swap", "chain": ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "gnosis", "celo", "mode", "base-sepolia", "sepolia", "polygon-amoy"] },
       "effect": "deny"
     },
     {

@@ -1,4 +1,7 @@
 // Data sources: free public APIs only, no keys needed.
+import { configErrors } from './config.js';
+import { rpcOverrides } from './rpcenv.js';
+
 export const CHAINS = {
   ethereum: { id: 1, rpc: 'https://ethereum-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum' },
   base: { id: 8453, rpc: 'https://base-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum' },
@@ -10,15 +13,40 @@ export const CHAINS = {
   // Robinhood Chain (Arbitrum Orbit L2, gas in ETH): Robinhood's own public RPC, no PublicNode endpoint yet.
   // Read tools only by default; execution needs LEEWAY_EXECUTION_CHAINS=robinhood like every mainnet.
   robinhood: { id: 4663, rpc: 'https://rpc.mainnet.chain.robinhood.com', symbol: 'ETH', cg: 'ethereum' },
+  // Gnosis Chain (gas in xDAI), Celo (gas in CELO) and Mode (OP Stack, gas in ETH): the chains' own public RPCs. Read
+  // tools by default; execution needs LEEWAY_EXECUTION_CHAINS like every mainnet. Added so Leeway can run where agent
+  // benchmarks fork (docs/ONCHAINBENCH.md); public RPCs may not support eth_simulateV1, in which case contract calls
+  // need a human (LEEWAY_RPC_<CHAIN> points a chain at a node, or a fork, that does).
+  gnosis: { id: 100, rpc: 'https://rpc.gnosischain.com', symbol: 'xDAI', cg: 'xdai' },
+  celo: { id: 42220, rpc: 'https://forno.celo.org', symbol: 'CELO', cg: 'celo' },
+  mode: { id: 34443, rpc: 'https://mainnet.mode.network', symbol: 'ETH', cg: 'ethereum' },
   // testnets: where agent execution is enabled by default (test ETH is still valued at the ETH price, so limits behave like mainnet)
   'base-sepolia': { id: 84532, rpc: 'https://base-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true, explorer: 'https://sepolia.basescan.org' },
   sepolia: { id: 11155111, rpc: 'https://ethereum-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true, explorer: 'https://sepolia.etherscan.io' },
   // Polygon PoS testnet: added for x402 (Circle USDC on Amoy). Gas is test POL; execution still needs LEEWAY_EXECUTION_CHAINS.
   'polygon-amoy': { id: 80002, rpc: 'https://polygon-amoy-bor-rpc.publicnode.com', symbol: 'POL', cg: 'polygon-ecosystem-token', testnet: true, explorer: 'https://amoy.polygonscan.com' },
 };
-const EXPLORERS = { ethereum: 'https://etherscan.io', base: 'https://basescan.org', arbitrum: 'https://arbiscan.io', optimism: 'https://optimistic.etherscan.io', polygon: 'https://polygonscan.com', bsc: 'https://bscscan.com', avalanche: 'https://snowtrace.io', robinhood: 'https://robinhoodchain.blockscout.com' };
+const EXPLORERS = { ethereum: 'https://etherscan.io', base: 'https://basescan.org', arbitrum: 'https://arbiscan.io', optimism: 'https://optimistic.etherscan.io', polygon: 'https://polygonscan.com', bsc: 'https://bscscan.com', avalanche: 'https://snowtrace.io', robinhood: 'https://robinhoodchain.blockscout.com', gnosis: 'https://gnosisscan.io', celo: 'https://celoscan.io', mode: 'https://explorer.mode.network' };
 for (const [k, v] of Object.entries(EXPLORERS)) CHAINS[k].explorer = v;
 export const CHAIN_NAMES = Object.keys(CHAINS);
+
+// LEEWAY_RPC_<CHAIN> (rpcenv.js): environment-only per-chain RPC overrides, validated; an invalid or unknown one is a
+// configuration error (the server refuses to start). An overridden chain uses only its override: every reader of
+// CHAINS[chain].rpc (rpc() below, the viem clients in wallet.js, doctor) sees the same URL, and no public fallback.
+export const RPC_DEFAULTS = Object.freeze(Object.fromEntries(CHAIN_NAMES.map((c) => [c, CHAINS[c].rpc])));
+const rpcEnv = rpcOverrides(CHAIN_NAMES, process.env);
+configErrors.push(...rpcEnv.errors);
+for (const [c, url] of Object.entries(rpcEnv.overrides)) Object.assign(CHAINS[c], { rpc: url, rpcOverride: true });
+/** The chains whose RPC comes from LEEWAY_RPC_<CHAIN> in this process. */
+export const RPC_OVERRIDDEN = Object.freeze(Object.keys(rpcEnv.overrides));
+// an override may carry an API key in its path or query: error text that quotes the full URL (viem's HTTP errors do)
+// keeps only scheme and host before it reaches the agent (tools.js) or the owner's terminal (doctor)
+const overrideForms = Object.values(rpcEnv.overrides).flatMap((u) => [u, u.replace(/\/$/, '')]).filter((u, i, a) => a.indexOf(u) === i).sort((a, b) => b.length - a.length);
+export function scrubRpcUrls(text) {
+  let s = String(text);
+  for (const u of overrideForms) if (s.includes(u)) s = s.split(u).join(`${new URL(u).protocol}//${new URL(u).host}/…`);
+  return s;
+}
 
 // x402: Circle's native USDC (FiatToken v2.2, EIP-3009 transferWithAuthorization) per chain, pinned. An x402 option
 // is settled only for exactly this address on exactly this chain, and only when the token's EIP-712 domain read from

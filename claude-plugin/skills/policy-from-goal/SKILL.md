@@ -39,7 +39,7 @@ Conditions in `when` (all must match; a list matches when any entry does; in ver
 
 | Condition | Values |
 |---|---|
-| `chain` | `ethereum`, `base`, `arbitrum`, `optimism`, `polygon`, `bsc`, `avalanche`, `robinhood`, `base-sepolia`, `sepolia`, `polygon-amoy` |
+| `chain` | `ethereum`, `base`, `arbitrum`, `optimism`, `polygon`, `bsc`, `avalanche`, `robinhood`, `gnosis`, `celo`, `mode`, `base-sepolia`, `sepolia`, `polygon-amoy` |
 | `action` | `transfer`, `contract_call`, `revoke`, `swap`, `x402`, `permit`, `signature` |
 | `asset` | token symbol, `native`, or a 0x token address |
 | `counterparty` | host (`api.example.com`, `*.example.com` for its subdomains, not the bare domain; no wildcard on a public suffix), 0x address, or `kyberswap` |
