@@ -294,6 +294,10 @@ export function canonicalJson(v) {
 
 /* ---------------- matching ---------------- */
 const lc = (v) => String(v).toLowerCase();
+// One asset of an action (a token address, "native" or a symbol the token's contract returned: outside text), as rules
+// see it and the ledger records it: lower case, no control or formatting characters, at most ASSET_MAX characters.
+export const ASSET_MAX = 64;
+const normAsset = (x) => Array.from(lc(x.slice(0, ASSET_MAX * 8)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()).slice(0, ASSET_MAX).join('');
 
 /** The acting agent as rules see it: a registered id, SINGLE_AGENT, or null (unknown: fails closed). */
 export const normAgentId = (v) => (typeof v === 'string' && (v === SINGLE_AGENT || AGENT_RE.test(v)) ? v : null);
@@ -713,7 +717,7 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
     const out = {};
     if (ACTIONS.includes(lc(a.type ?? ''))) out.type = lc(a.type);
     if (a.chain && Object.hasOwn(CHAINS, lc(a.chain))) out.chain = lc(a.chain);
-    const assets = (Array.isArray(a.assets) ? a.assets : a.assets != null ? [a.assets] : []).filter((x) => typeof x === 'string' && x).map(lc);
+    const assets = (Array.isArray(a.assets) ? a.assets : a.assets != null ? [a.assets] : []).filter((x) => typeof x === 'string' && x).map(normAsset).filter(Boolean);
     if (assets.length) out.assets = [...new Set(assets)].slice(0, 32);
     if (typeof a.contract === 'string' && ADDR_RE.test(lc(a.contract))) out.contract = lc(a.contract);
     if (typeof a.method === 'string' && /^0x[0-9a-f]{8}$/.test(lc(a.method))) out.method = lc(a.method);
@@ -883,7 +887,11 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
             const mine = identities(input), agent = normAgentId(input.agent);
             const same = (h) => per.every((k) => (k === 'counterparty' ? !mine.length || (() => { const hs = identities(h); return !hs.length || hs.some((x) => mine.includes(x)); })() : agent == null || normAgentId(h.agent) == null || h.agent === agent));
             const perKey = per.map((k) => (k === 'counterparty' ? `c:${[...mine].sort().join(',')}` : `a:${agent ?? ''}`)).join('|');
-            const forWhom = per.map((k) => (k === 'counterparty' ? (input.counterparty ? ` for ${input.counterparty}` : '') : agent ? ` for agent ${agent}` : '')).join('');
+            // the identities the count is tied to: the counterparty and every party (an x402 / MPP pay-to) another spend may
+            // share, so a budget used up through a shared pay-to names that pay-to, not only this merchant (release review P3-1)
+            const sharedParties = mine.filter((x) => x !== input.counterparty);
+            const forCp = input.counterparty ? ` for ${input.counterparty}${sharedParties.length ? ` and its ${sharedParties.length > 1 ? 'parties' : 'party'} ${sharedParties.join(', ')} (spends to any of them count)` : ''}` : sharedParties.length ? ` for ${sharedParties.join(', ')}` : '';
+            const forWhom = per.map((k) => (k === 'counterparty' ? forCp : agent ? ` for agent ${agent}` : '')).join('');
             if (b.daily_usd != null) {
               const spent = scan.sum(rule, budgetWindow(scan, b, 'day', input.at), same, perKey);
               Object.assign(budget, { daily_usd: b.daily_usd, spent_today_usd: spent });

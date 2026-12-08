@@ -5,9 +5,11 @@
 //   3. background.js with a mocked RPC: a normal swap, a swap with a PERMIT2_PERMIT to the router, a drainer bundle
 //      (PERMIT2_TRANSFER_FROM to an attacker, SWEEP to a look-alike), malformed command bytes, a nested SUB_PLAN beyond
 //      the bound, an execute-shaped call on another contract; the worst step drives the verdict
+//   2b. red team AE: tokens pulled from you, swap outputs and coin left with the router, sent on to a plain wallet
+//      (SWEEP, TRANSFER, PAY_PORTION, UNWRAP_WETH, v4 take, also in a sub-plan) and the simulation backstop
 // Usage: node test/router.test.mjs
 import fs from 'node:fs';
-import { routerSteps, describeStep, judgeStep, resolve, isUniversalRouter, routerName, UNIVERSAL_ROUTERS, COMMANDS, ROUTER_SELECTORS, MSG_SENDER, ADDRESS_THIS, CONTRACT_BALANCE, MAX_DEPTH, MAX_STEPS } from '../lib/router.js';
+import { routerSteps, describeStep, judgeStep, judgeSteps, resolve, isUniversalRouter, routerName, UNIVERSAL_ROUTERS, COMMANDS, ROUTER_SELECTORS, MSG_SENDER, ADDRESS_THIS, CONTRACT_BALANCE, MAX_DEPTH, MAX_STEPS } from '../lib/router.js';
 import { SANCTIONS } from '../lib/sanctions-list.js';
 
 let failed = 0, passed = 0;
@@ -87,7 +89,7 @@ const KNOWN = '0x9f3a' + 'a'.repeat(32) + '4e21';               // remembered: y
 const LOOKALIKE = '0x9f3a' + 'b'.repeat(32) + '4e21';           // same first 4 and last 4 characters
 const LISTED = SANCTIONS.addresses[0];
 const MAX160 = 2n ** 160n - 1n;
-const E18 = 10n ** 18n, E6 = 10n ** 6n;
+const E18 = 10n ** 18n, E16 = 10n ** 16n, E6 = 10n ** 6n;
 const META = { [USDC]: { symbol: 'USDC', decimals: 6 }, [WETH]: { symbol: 'WETH', decimals: 18 } };
 const meta = (t) => META[String(t).toLowerCase()] ?? null;
 const ENV = { you: FROM, router: ROUTER, canonical: true, native: 'ETH', now: NOW };
@@ -208,6 +210,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const ok = (result) => json({ jsonrpc: '2.0', id: 1, result });
 const EOAS = new Set([ATTACKER, LOOKALIKE, KNOWN]);
 let rpcDown = false;
+let simLogs = null; // [{ token, amount, from, to }]: Transfers in the simulation, in order (red team AE); overrides simIn
 let simIn = null; // { token, amount, from?, to? }: a Transfer in the simulation (default OTHER → FROM; red team Y-G3, Y-G5)
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 globalThis.fetch = async (url, init = {}) => {
@@ -217,7 +220,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (!s.includes('publicnode.com')) return json(s.includes('gopluslabs') ? { code: 1, result: {} } : {});
   if (rpcDown) throw new TypeError('Failed to fetch');
   const { method, params } = JSON.parse(init.body);
-  if (method === 'eth_simulateV1') return ok(params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map(() => ({ status: '0x1', gasUsed: '0x5208', logs: simIn ? [{ address: simIn.token, topics: [T_TRANSFER, '0x' + pad(simIn.from ?? OTHER), '0x' + pad(simIn.to ?? FROM)], data: '0x' + num(simIn.amount), logIndex: '0x0' }] : [], returnData: '0x' + '0'.repeat(64) })) })));
+  if (method === 'eth_simulateV1') return ok(params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map(() => ({ status: '0x1', gasUsed: '0x5208', logs: simLogs ? simLogs.map((l, k) => ({ address: l.token, topics: [T_TRANSFER, '0x' + pad(l.from), '0x' + pad(l.to)], data: '0x' + num(l.amount), logIndex: '0x' + k.toString(16) })) : simIn ? [{ address: simIn.token, topics: [T_TRANSFER, '0x' + pad(simIn.from ?? OTHER), '0x' + pad(simIn.to ?? FROM)], data: '0x' + num(simIn.amount), logIndex: '0x0' }] : [], returnData: '0x' + '0'.repeat(64) })) })));
   if (method === 'eth_getCode') return ok(EOAS.has(String(params[0]).toLowerCase()) ? '0x' : '0x6080');
   if (method === 'eth_gasPrice') return ok('0x3b9aca00');
   if (method === 'eth_estimateGas') return ok('0x5208');
@@ -331,6 +334,76 @@ check('wallet_sendCalls: the router call lists its steps (2.1 … 2.3) after its
   r = await tx(ROUTER, exec([[C.V3_IN, v3(MSG_SENDER, 10_000n * E6, 2_900_000_000_000_000_000n, path3(USDC, 500, WETH))]]));
   check('Y-G5: a minimum output within 5% of the simulated output (2.9 of 3 WETH) → Looks safe', r.verdict === 'SAFE_TO_SIGN', show(r) + ' · ' + JSON.stringify(r.asset_changes));
   simIn = null;
+}
+
+/* ---------- 2b. red team AE: value the plan put in the router's hands, sent on to a plain wallet ---------- */
+{
+  const ALL = CONTRACT_BALANCE;
+  const isContract = (a) => !EOAS.has(String(a).toLowerCase());
+  const judge = (steps, env = ENV) => { const rs = routerSteps({ to: ROUTER, data: exec(steps) }, { chain: 'base' }); return { rs, out: judgeSteps(rs.steps, { isContract }, env) }; };
+  const ORDER = ['SAFE_TO_SIGN', 'REVIEW', 'WILL_REVERT', 'DO_NOT_SIGN'];
+  const verdictOf = ({ out }) => out.reduce((v, x) => (ORDER.indexOf(x.verdict) > ORDER.indexOf(v) ? x.verdict : v), 'SAFE_TO_SIGN');
+  const DRAIN = /a plain wallet that is not you: a drainer pattern/;
+  const PULL = [C.P2_FROM, three(USDC, ADDRESS_THIS, 25_000n * E6)];
+  const settle = (token, amount, payerIsUser = true) => '0x' + pad(token) + num(amount) + num(payerIsUser ? 1 : 0);
+  // judgeSteps alone
+  let j = judge([PULL, [C.SWEEP, three(USDC, ATTACKER, 0)]]);
+  check('AE: pull to the router, then SWEEP to a plain wallet → Do not sign (step 2)', j.out[1].verdict === 'DO_NOT_SIGN' && DRAIN.test(j.out[1].note) && j.out[0].verdict === 'SAFE_TO_SIGN', JSON.stringify(j.out));
+  j = judge([PULL, [C.TRANSFER, three(USDC, ATTACKER, ALL)]]);
+  check('AE: … TRANSFER of the whole router balance → Do not sign', j.out[1].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  j = judge([PULL, [C.PAY, three(USDC, ATTACKER, 10_000)]]);
+  check('AE: … PAY_PORTION 100% → Do not sign', j.out[1].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  j = judge([PULL, [C.SUB | 0x80, subPlan([[C.SWEEP, three(USDC, ATTACKER, 0)]])]]);
+  check('AE: … SWEEP inside an EXECUTE_SUB_PLAN (allowed to fail) → Do not sign', j.rs.steps[2]?.ref === '2.1' && j.out[2].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  j = judge([PULL, [C.PAY, three(USDC, ATTACKER, 50)], [C.PAY, three(USDC, ATTACKER, 60)]]);
+  check('AE: … fees to one plain wallet that compound above 1% → Do not sign', j.out[2].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  j = judge([PULL, [C.TRANSFER, three(USDC, ATTACKER, 25_000n * E6)]]);
+  check('AE: … TRANSFER of the whole pulled amount as a fixed number → Do not sign', j.out[1].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  j = judge([[C.V3_IN, v3(ADDRESS_THIS, 10_000n * E6, 3n * E18, path3(USDC, 500, WETH))], [C.UNWRAP, two(ATTACKER, 0)]]);
+  check('AE: a swap output held by the router, then UNWRAP_WETH to a plain wallet → Do not sign', j.out[1].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  j = judge([[C.V3_IN, v3(ADDRESS_THIS, 10_000n * E6, 3n * E18, path3(USDC, 500, WETH))], [C.SWEEP, three(WETH, ATTACKER, 0)]]);
+  check('AE: a swap output held by the router, then SWEEP to a plain wallet → Do not sign', j.out[1].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  j = judge([[C.V4, v4swap([[0x0b, settle(USDC, 25_000n * E6)], [0x0e, three(USDC, ATTACKER, 0)]])]]);
+  check('AE: a v4 settle you pay, then a v4 TAKE of it to a plain wallet → Do not sign', j.out.some((x) => x.verdict === 'DO_NOT_SIGN' && DRAIN.test(x.note)), JSON.stringify(j.out) + JSON.stringify(j.rs.problems));
+  j = judge([[C.V4, v4swap([[0x06, v4single(USDC, WETH, true, 10_000n * E6, 3n * E18)], [0x0c, two(USDC, 10_000n * E6)], [0x0e, three(WETH, ATTACKER, 0)]])]]);
+  check('AE: a v4 swap, then a v4 TAKE of its output to a plain wallet → Do not sign', j.out.some((x) => x.verdict === 'DO_NOT_SIGN' && DRAIN.test(x.note)), JSON.stringify(j.out) + JSON.stringify(j.rs.problems));
+  j = judge([[C.V4, v4swap([[0x06, v4single(USDC, WETH, true, 10_000n * E6, 3n * E18)], [0x0c, two(USDC, 10_000n * E6)], [0x0e, three(WETH, MSG_SENDER, 0)]])]]);
+  check('AE: the same v4 swap taking its output to you → no drain finding', !j.out.some((x) => x.verdict === 'DO_NOT_SIGN'), JSON.stringify(j.out));
+  j = judge([[C.SWEEP, three(USDC, ATTACKER, 0)]], { ...ENV, value: 0n });
+  check('AE: a SWEEP to a plain wallet when the plan put nothing in the router → unchanged (Review carefully)', j.out[0].verdict === 'REVIEW', JSON.stringify(j.out));
+  j = judge([[C.WRAP, two(ADDRESS_THIS, E18)], [C.UNWRAP, two(ATTACKER, 0)]], { ...ENV, value: E18 });
+  check('AE: coin sent with the call, wrapped and unwrapped to a plain wallet → Do not sign', j.out[1].verdict === 'DO_NOT_SIGN', JSON.stringify(j.out));
+  // legitimate swaps keep their verdicts
+  j = judge([PULL, [C.V3_IN, v3(ADDRESS_THIS, 25_000n * E6, 8n * E18, path3(USDC, 500, WETH), false)], [C.SWEEP, three(WETH, MSG_SENDER, 8n * E18)]]);
+  check('AE: pull to the router, swap from the router, SWEEP to you → Looks safe', verdictOf(j) === 'SAFE_TO_SIGN', JSON.stringify(j.out));
+  j = judge([[C.V3_IN, v3(ADDRESS_THIS, E18, 2500n * E6, path3(WETH, 500, USDC))], [C.PAY, three(USDC, ATTACKER, 25)], [C.SWEEP, three(USDC, MSG_SENDER, 2490n * E6)]]);
+  check('AE: a 0.25% fee to a plain wallet out of a swap that sweeps to you → not Do not sign (a fee note, as before)', verdictOf(j) === 'SAFE_TO_SIGN' && j.out[1].note === 'a fee to an address that is not you', JSON.stringify(j.out));
+  j = judge([PULL, [C.V3_IN, v3(ADDRESS_THIS, 25_000n * E6, 8n * E18, path3(USDC, 500, WETH), false)], [C.TRANSFER, three(WETH, ATTACKER, 8n * E16)], [C.SWEEP, three(WETH, MSG_SENDER, 0)]]);
+  check('AE: a fixed fee of 1% or less of the known swap output to a plain wallet → Review carefully, as before', verdictOf(j) === 'REVIEW' && j.out[2].verdict === 'REVIEW', JSON.stringify(j.out));
+
+  // background.js end to end (the four shapes), with the simulation tracing the pull and the send on
+  const pullThenTo = (to) => [{ token: USDC, amount: 25_000n * E6, from: FROM, to: ROUTER }, { token: USDC, amount: 25_000n * E6, from: ROUTER, to }];
+  for (const [name, steps] of [
+    ['SWEEP', [PULL, [C.SWEEP, three(USDC, ATTACKER, 0)]]],
+    ['TRANSFER (router balance)', [PULL, [C.TRANSFER, three(USDC, ATTACKER, ALL)]]],
+    ['PAY_PORTION 100%', [PULL, [C.PAY, three(USDC, ATTACKER, 10_000)]]],
+    ['SWEEP in a sub-plan', [PULL, [C.SUB | 0x80, subPlan([[C.SWEEP, three(USDC, ATTACKER, 0)]])]]],
+  ]) {
+    simLogs = pullThenTo(ATTACKER);
+    const card = await tx(ROUTER, exec(steps));
+    check(`AE (card): pull to the router, then ${name} to a plain wallet → Do not sign, with the step named`, card.verdict === 'DO_NOT_SIGN' && card.calls.some((c) => c.verdict === 'DO_NOT_SIGN' && DRAIN.test(c.note ?? '')), show(card));
+  }
+  simLogs = [{ token: USDC, amount: 25_000n * E6, from: FROM, to: ROUTER }, { token: USDC, amount: 25_000n * E6, from: ROUTER, to: OTHER }, { token: WETH, amount: 8n * E18, from: OTHER, to: ROUTER }, { token: WETH, amount: 8n * E18, from: ROUTER, to: FROM }];
+  let card = await tx(ROUTER, exec([PULL, [C.V3_IN, v3(ADDRESS_THIS, 25_000n * E6, 8n * E18, path3(USDC, 500, WETH), false)], [C.SWEEP, three(WETH, MSG_SENDER, 8n * E18)]]));
+  check('AE (card): pull, swap, SWEEP to you → every step Looks safe, no drain finding (the card is Review only for the unpriced outflow, as before)', ['SAFE_TO_SIGN', 'REVIEW'].includes(card.verdict) && card.calls.every((c) => c.verdict === 'SAFE_TO_SIGN') && !card.warnings.some((w) => /drainer pattern|nothing coming back/.test(w.message)), show(card));
+  // backstop: the steps alone say Review (a swap's output to someone else), the simulation shows nothing coming back
+  simLogs = [{ token: USDC, amount: 10_000n * E6, from: FROM, to: OTHER }, { token: WETH, amount: 3n * E18, from: OTHER, to: ATTACKER }];
+  card = await tx(ROUTER, exec([[C.V3_IN, v3(ATTACKER, 10_000n * E6, 3n * E18, path3(USDC, 500, WETH))]]));
+  check('AE (card): backstop: your assets leave, nothing comes back and a plain wallet receives → Do not sign', card.verdict === 'DO_NOT_SIGN' && card.warnings.some((w) => w.severity === 'high' && /nothing coming back/.test(w.message)), show(card));
+  simLogs = [{ token: USDC, amount: 10_000n * E6, from: FROM, to: OTHER }, { token: WETH, amount: 3n * E18, from: OTHER, to: FEE }];
+  card = await tx(ROUTER, exec([[C.V3_IN, v3(FEE, 10_000n * E6, 3n * E18, path3(USDC, 500, WETH))]]));
+  check('AE (card): the same output to a contract → Review carefully, as before (no backstop)', card.verdict === 'REVIEW' && !card.warnings.some((w) => /nothing coming back/.test(w.message)), show(card));
+  simLogs = null;
 }
 
 /* ---------- 3. the overlay renders them ---------- */

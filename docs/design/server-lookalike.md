@@ -42,13 +42,20 @@ What "a counterparty you used before" means on the server:
 
 1. **The verified ledger.** A spend entry's `counterparty` and, for x402 / MPP, its `payTo` (recorded since this change,
    lower case, through `cleanMeta`). Only entries ingested while the hash chain verifies count: an entry after a break is
-   never trusted to make an address known. The ledger records only what the agent sent, so a spend counts when:
-   - it moved at least **$0.01** (`LOOKALIKE_KNOWN_MIN_USD`), or
-   - an **owner approval** covered it (`approval` / `approvedBy: approval:<id>`), whatever its value.
+   never trusted to make an address known. The ledger records only what the agent sent, so only counterparties the
+   owner meant become known (internal red-team review AE, before release):
+   - an **owner approval** covered the spend (`approval` / `approvedBy: approval:<id>`), whatever its value: its
+     counterparty and its pay-to;
+   - the spend moved at least **$0.01** (`LOOKALIKE_KNOWN_MIN_USD`) and was charged to a **grant, session or intent
+     mandate** the owner made: its counterparty (the pay-to of an x402 / MPP spend under a host grant counts as below);
+   - the address was paid at least $0.01 on **two different UTC days** (`LOOKALIKE_KNOWN_DAYS`) without an owner:
+     counterparty and pay-to.
 
-   A $0 action or dust the policy let through on its own never makes an address known: the zero-value transfer is the
-   poisoner's own move, and a prompt-injected agent that first sends dust to a look-alike must not thereby make it
-   "known". Grants, sessions and mandates still count once they moved $0.01 or more (they are owner permissions).
+   A single payment the policy let through on its own never makes an address known: a poisoner paid once (a look-alike
+   merchant pay-to, a micro-payment a prompt-injected agent sent) must not turn the genuine address into the
+   "look-alike" the next payment is held for. A $0 action or dust never counts (the zero-value transfer is the
+   poisoner's own move). The cost: a new counterparty paid on one day only is not known yet, so a look-alike of it is
+   not caught until the second day, an approval, a grant or the configuration names it.
    **Confirmed look-alikes:** when an owner approval covers a spend that carried look-alike hits, the entry records those
    addresses (`confirmed`, at most 16), and they are known from then on, wherever the spend found them (a token recipient
    whose ledger counterparty is the token contract, a forwarded transfer, a recipient in the calldata). Only an entry with
@@ -122,7 +129,7 @@ Everything goes through `evaluate()`, so every spend path sees it:
 
 | Path | Addresses compared |
 |---|---|
-| `send_transaction`, `execute_swap`, `revoke_allowance`, `simulate_tx`, Firewall `eth_sendTransaction` / `eth_signTransaction` / `wallet_sendCalls` (simulation) | The counterparty (recipient, the decoded recipient of a curated-token transfer, or the called contract) and `lookalike` from the simulation (`onchain.js`): **every traced transfer recipient**, whoever moved the value (a disperse contract, Multicall3, a router paying out of a pool, a forwarder: not only value leaving the agent's accounts; red team AD-1), every spender a right is **granted** to, and **every address-shaped word of every call's calldata** (`calldataAddresses`: 12 zero bytes then 20 bytes, at every byte offset, so nested and packed calls too; words whose address starts with `0000` are skipped as numbers or padding; at most 4,096 per call), so a bridge deposit whose recipient exists only in the calldata is compared. Never compared: the sender and its measured accounts, the planner's funding pull, a direct revoke call (an approval-type selector that grants nothing) and the spenders revokes name |
+| `send_transaction`, `execute_swap`, `revoke_allowance`, `simulate_tx`, Firewall `eth_sendTransaction` / `eth_signTransaction` / `wallet_sendCalls` (simulation) | The counterparty (recipient, the decoded recipient of a curated-token transfer, or the called contract) and `lookalike` from the simulation (`onchain.js`): **every traced transfer recipient**, whoever moved the value (a disperse contract, Multicall3, a router paying out of a pool, a forwarder: not only value leaving the agent's accounts; red team AD-1), every spender a right is **granted** to, and **every address-shaped word of every call's calldata** (`calldataAddresses`: 12 zero bytes then 20 bytes, at every byte offset, so nested and packed calls too; only words whose address part starts with 20 zero hex characters are skipped, numbers below 2^80 and padding, so an address with leading zeros and its look-alikes are read; at most 4,096 per call, and a call that reaches the cap needs the owner, fail closed: red team AE), so a bridge deposit whose recipient exists only in the calldata is compared. Never compared: the sender and its measured accounts, the planner's funding pull, a direct revoke call (an approval-type selector that grants nothing) and the spenders revokes name |
 | `x402_pay`, `x402_quote`, MPP | The pay-to (the merchant host is not compared) |
 | Firewall `eth_signTypedData*` | EIP-3009 recipient, permit / Permit2 spenders |
 | `policy_check`, `policy_explain` | The recipient and the parties given |

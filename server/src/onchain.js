@@ -463,21 +463,27 @@ export function approvalCalls(data, depth = 0) {
 /**
  * Address-shaped words anywhere in calldata, for the look-alike check (policy.js): 12 zero bytes followed by 20 bytes, at
  * every byte offset, so a recipient argument is found inside nested calls (multicall, execute, Safe, multiSend entries)
- * and packed encodings too. Words whose address part starts with four zero hex characters are skipped (small numbers
- * and padding, not addresses). One pass over the data; the caller makes one O(1) index lookup per candidate.
- * Candidates are lower case and unique, at most `max` (a hostile calldata cannot make the check slow).
+ * and packed encodings too. Words whose address part starts with LOOKALIKE_NUMBER_ZEROS zero hex characters are skipped:
+ * numbers below 2^80 and padding, never a real address (an address with four or more leading zeros, a gas-saving
+ * vanity address and its look-alikes, is still read; red team AE). One pass over the data; the caller makes one O(1)
+ * index lookup per candidate. Candidates are lower case and unique, at most `max` (a hostile calldata cannot make the
+ * check slow); when the cap is reached the result carries `truncated: true` and the caller fails closed (a human decides).
  */
 const ZERO12 = '0'.repeat(24);
-export function calldataAddresses(data, max = 4096) {
+const LOOKALIKE_NUMBER_ZEROS = '0'.repeat(20);
+export const CALLDATA_ADDRESSES_MAX = 4096;
+export function calldataAddresses(data, max = CALLDATA_ADDRESSES_MAX) {
   const d = lc(data || '0x');
   const out = new Set();
   if (!hexBytes(d) || d.length < 2 + 64) return [];
   for (let i = d.indexOf(ZERO12, 2); i !== -1 && i + 64 <= d.length && out.size < max; i = d.indexOf(ZERO12, i + 1)) {
     if (i % 2) continue; // byte boundaries only ('0x' puts every byte at an even index)
     const a = d.slice(i + 24, i + 64);
-    if (!a.startsWith('0000')) out.add('0x' + a);
+    if (!a.startsWith(LOOKALIKE_NUMBER_ZEROS)) out.add('0x' + a);
   }
-  return [...out];
+  const list = [...out];
+  if (out.size >= max) list.truncated = true;
+  return list;
 }
 
 // findings for one call a container runs: a CALL is decoded like a top-level call; a delegatecall is an authority
@@ -740,20 +746,31 @@ const lc = (a) => String(a).toLowerCase();
 const topicAddr = (t) => '0x' + t.slice(26).toLowerCase();
 
 /* ---------------- tokens ---------------- */
+// A token's name() and symbol() are whatever its contract returns: text from an outside party that reaches tool results,
+// approval messages and the ledger (action.assets). At most TOKEN_TEXT_MAX characters are kept (only the bytes that can
+// hold them are decoded), and control and invisible formatting characters (bidi overrides, zero-width) are removed.
+export const TOKEN_TEXT_MAX = 64;
+const TOKEN_TEXT_BYTES = TOKEN_TEXT_MAX * 4; // UTF-8: at most 4 bytes per character
 function decodeString(hex) {
-  if (!hex || hex === '0x') return null;
+  if (typeof hex !== 'string' || !hex || hex === '0x') return null;
   const h = hex.slice(2);
   try {
     if (h.length >= 192) { // dynamic ABI string
       const len = parseInt(h.slice(64, 128), 16);
-      return decodeHexUtf8(h.slice(128, 128 + len * 2));
+      return decodeHexUtf8(h.slice(128, 128 + Math.min(len, TOKEN_TEXT_BYTES) * 2));
     }
-    return decodeHexUtf8(h.replace(/(00)+$/, '')); // bytes32 (old tokens like MKR)
+    return decodeHexUtf8(h.slice(0, TOKEN_TEXT_BYTES * 2).replace(/(00)+$/, '')); // bytes32 (old tokens like MKR)
   } catch { return null; }
+}
+/** Token text as Leeway shows and records it: no control or formatting characters, at most TOKEN_TEXT_MAX characters. */
+export function cleanTokenText(s) {
+  if (typeof s !== 'string') return null;
+  const t = s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u{FFFD}]/gu, '').trim();
+  return Array.from(t).slice(0, TOKEN_TEXT_MAX).join('').trim() || null;
 }
 function decodeHexUtf8(h) {
   const bytes = new Uint8Array(h.match(/../g)?.map((b) => parseInt(b, 16)) ?? []);
-  return new TextDecoder().decode(bytes).replace(/\0/g, '').trim() || null;
+  return cleanTokenText(new TextDecoder().decode(bytes));
 }
 
 export async function tokenMeta(ctx, chain, address) {
@@ -1423,11 +1440,13 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // (calldata, or allowances the logs take to zero) are left out. The planner's funding pull is not scanned.
   const revokeOnly = (x) => Boolean(APPROVAL_CALLS[lc(x.data).slice(0, 10)]) && approvalCalls(x.data).every((g) => !g.grant);
   const revokedSpenders = new Set([...all.flatMap((x) => approvalCalls(x.data).filter((g) => !g.grant && g.spender).map((g) => lc(g.spender))), ...revoked.map((r) => lc(r.spender))]);
+  const scans = all.filter((x) => !isFundingCall(x) && !revokeOnly(x)).map((x) => calldataAddresses(x.data));
+  const lookalikeIncomplete = scans.some((s) => s.truncated); // the scan stopped at its cap: a human decides
   const lookalikeCandidates = [...new Set([
     ...tracedTo, ...approvals.filter(granting).map((x) => x.spender),
-    ...all.filter((x) => !isFundingCall(x) && !revokeOnly(x)).flatMap((x) => calldataAddresses(x.data).filter((a) => !revokedSpenders.has(a))),
+    ...scans.flatMap((s) => s.filter((a) => !revokedSpenders.has(a))),
   ])].filter((a) => !measured.has(a) && a !== from);
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {

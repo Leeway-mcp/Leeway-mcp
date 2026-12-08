@@ -80,7 +80,9 @@ const workflowPrefix = (w) => `mastra-wf:${JSON.stringify([String(w.workflowId ?
  *   id, the tool call id alone.
  * - A workflow step: Mastra passes no step id or iteration to the tool, so every execution gets a new key of its own
  *   (two steps or two iterations with the same arguments are two calls). The key goes into the suspend payload
- *   (`call_key`) and the resumed step continues that same call.
+ *   (`call_key`) and the resumed step continues that same call. A step Mastra executes again WITHOUT resume data (a
+ *   run restarted or recovered after the process stopped before the step's result was saved) gets a new key and is a
+ *   new call (@mastra/core 1.87.0 runToolEntry passes runId and workflowId only: there is no step identity to key on).
  * - Neither: null (every run is a new call).
  */
 export function mastraCallKey(name, input, context) {

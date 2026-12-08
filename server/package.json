@@ -97,6 +97,7 @@
     "test:signers-e2e": "node test/signers-e2e/run.mjs",
     "test:signers-e2e-record": "node test/signers-e2e/run.mjs --record",
     "test:redteam-09i": "node test/redteam-09i.js",
+    "test:redteam-ae": "node test/redteam-ae.js",
     "test:mcp-apps": "node test/mcp-apps.js",
     "test:ledger-export": "node test/ledger-export.js",
     "test:screening": "node test/screening.js",

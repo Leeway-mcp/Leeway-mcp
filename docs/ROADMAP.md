@@ -178,7 +178,7 @@ Prepared as `leeway-mcp@1.1.0`, not on npm yet, to be published after 1.0.3: thi
 | Area | What | Status |
 |---|---|---|
 | Policy file version 2 | `in` / `not_in` allow-lists on every list condition, `merchant`, `agent`, `hours` and `tz`, weekly and monthly budgets per counterparty or agent ([POLICY.md](POLICY.md#versions)); version 1 files unchanged | 🔨 1.1.0 · publish pending |
-| Look-alike recipients | A new address with the same first and last hex characters as one the owner paid before or configured is held for the owner on every spend path and in the Firewall; nothing covers it ([SCREENING.md](SCREENING.md)) | 🔨 1.1.0 · publish pending |
+| Look-alike recipients | A new address with the same first and last hex characters as one the owner approved, configured or paid on more than one day is held for the owner on every spend path and in the Firewall; nothing covers it ([SCREENING.md](SCREENING.md)) | 🔨 1.1.0 · publish pending |
 | Policy templates | Ten starting-point policies with their test cases, `policy templates` and `policy init --template` | 🔨 1.1.0 · publish pending |
 | Ledger lock | Owner pid and heartbeat; never broken while its owner is alive | 🔨 1.1.0 · publish pending |
 | Framework adapters | Mastra and Google ADK for TypeScript; scoped tool call keys in every adapter ([ADAPTERS.md](ADAPTERS.md)) | 🔨 1.1.0 · publish pending |

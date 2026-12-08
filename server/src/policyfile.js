@@ -43,7 +43,7 @@ import { createPolicyCore } from './policy-core.js';
 export {
   POLICY_VERSION, POLICY_VERSIONS, MAX_RULES, SINGLE_AGENT, ACTIONS, X402_INDEX_BOOL, X402_INDEX_RANGE, X402_INDEX_KEYS, X402_INDEX_FLAGS,
   EFFECTS, DAYS, stricter, rank, parseStrictJson, PROTOCOLS, LIST_CONDITIONS, BUDGET_WINDOWS, BUDGET_PER, canonTz, normIndexFacts, canonicalJson,
-  normAgentId, localTime, calendarKey, calendarRange, historyDays, BUDGET_LIMITS, describeRule,
+  normAgentId, localTime, calendarKey, calendarRange, historyDays, BUDGET_LIMITS, describeRule, ASSET_MAX,
 } from './policy-core.js';
 
 const core = createPolicyCore({

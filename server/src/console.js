@@ -384,12 +384,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (problem) bad('signer', `${signer.name}: ${problem}`, 'fix the signer settings in the MCP client config env (docs/SIGNERS.md)');
     else {
       const info = signer.describe();
-      const ids = Object.entries(info).filter(([k]) => k !== 'signer').map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
+      const idsOf = (resolved = null) => Object.entries(info).filter(([k, v]) => k !== 'signer' && !(k === 'account' && resolved && String(v).toLowerCase() === String(resolved).toLowerCase())).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
+      const ids = idsOf();
       const chain = signer.chains?.[0] ?? execution.chains[0] ?? 'base-sepolia';
       // --health never contacts the provider (a health check must not depend on, or leak to, a remote API)
       if (health) ok('signer', `${signer.name} · ${ids} (account not resolved: --health)`);
       else {
-        try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
+        // the resolved address once: a configured account that is the same address is not repeated (release review P3-7)
+        try { const addr = await within(signer.getAddress(chain), 8000); const rest = idsOf(addr); ok('signer', `${signer.name} · account ${addr}${rest ? ` · ${rest}` : ''}`); }
         catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
         // the signer check: credentials shape and connectivity, provider-side controls (owner, policies, delegate,
         // allowance, API key) read without signing anything (signers/*.probe); never with --health
@@ -472,6 +474,13 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const legacy = head?.seq === 0 ? [head.legacyGrants && `${head.legacyGrants} grant(s)`, head.legacyApprovals && `${head.legacyApprovals} approved request(s)`].filter(Boolean) : [];
     if (head?.seq === 0) ok('ledger head', `head marker created on first start (empty ledger) (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
     else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
+  }
+  // the look-alike check knows an x402 / MPP pay-to from its spend entries, which record it since 1.1.0: entries written
+  // before carry the merchant host only (release review P2-1)
+  if (v.ok && typeof ledger.ledgerSnapshot === 'function') {
+    const snap = ledger.ledgerSnapshot();
+    const noPayTo = snap.ok ? snap.entries.filter((e) => typeof e.valueUsd === 'number' && e.valueUsd > 0 && (e.tool === 'x402' || e.tool === 'mpp' || /^(x402|mpp)\b/.test(String(e.memo ?? ''))) && typeof e.payTo !== 'string').length : 0;
+    if (noPayTo) warn('look-alike', `${noPayTo} x402 / MPP spend(s) in the ledger record no pay-to (written before 1.1.0): those pay-tos are not known to the look-alike check, so a look-alike of one is not held`, 'put the pay-tos you pay regularly in LEEWAY_ALLOWLIST or LEEWAY_COUNTERPARTY_LIMITS (docs/SCREENING.md, look-alike recipients)');
   }
   // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree
   for (const x of typeof ledger.sessionEndMismatches === 'function' ? ledger.sessionEndMismatches() : []) bad('sessions', `session ${x.id}: ${x.problem}`, 'restore sessions.json and the ledger from a backup; a running server keeps every session it saw ended');

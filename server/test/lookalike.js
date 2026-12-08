@@ -128,6 +128,10 @@ const lookalikeReason = (r, target = POISON, known = REAL) => reasonsOf(r).inclu
 const ownerReason = (reasons, target = POISON, known = REAL, where = 'you paid before') => JSON.stringify(reasons).includes(`look-alike address: ${target} looks like ${known} ${where} (same first 4 and last 4 hex characters`);
 const leaks = (r, known = REAL) => JSON.stringify(r).includes(known) || /you paid before|allowlist or counterparty budgets/.test(JSON.stringify(r));
 
+// known: paid on two UTC days without an owner (red team AE: one payment the policy let through alone never makes an
+// address known)
+const YESTERDAY = Date.now() - 86_400_000;
+P.record({ valueUsd: 5, counterparty: REAL, memo: 'tx paid REAL', meta: { tool: 'tx', chain: 'base' }, now: YESTERDAY });
 P.record({ valueUsd: 5, counterparty: REAL, memo: 'tx paid REAL', meta: { tool: 'tx', chain: 'base' } });
 const e1 = P.evaluate({ valueUsd: 0.5, recipient: POISON });
 check('a $0.50 transfer to a look-alike of an address paid before needs approval (the micro-allowance does not cover it)', e1.decision === 'needs_approval' && !e1.reasons.some((r) => /micro-payment allowance/.test(r)), e1.reasons.join('; '));
@@ -161,11 +165,14 @@ P.record({ valueUsd: 0, counterparty: R0, memo: '$0 call' });
 P.record({ valueUsd: 0.001, counterparty: RD, memo: 'dust' });
 P.record({ valueUsd: 0, counterparty: RA, memo: 'owner approved', approval: 'ABCDEF12' });
 P.record({ valueUsd: 0.05, counterparty: 'api.x.example', memo: 'x402', meta: { tool: 'x402', chain: 'base', payTo: getAddress(PT) } });
+const ptOnce = P.evaluate({ valueUsd: 0.05, merchant: 'api.y.example', parties: [PTL], x402: true, x402Host: 'api.y.example' });
+const xe = P.ledgerSnapshot().entries.at(-1);
+P.record({ valueUsd: 0.05, counterparty: 'api.x.example', memo: 'x402', meta: { tool: 'x402', chain: 'base', payTo: getAddress(PT) }, now: YESTERDAY });
 check('a $0 action the policy let through on its own does not make its address known', !P.evaluate({ valueUsd: 0.5, recipient: R0L }).lookalike);
 check('dust below $0.01 the policy let through on its own does not either', !P.evaluate({ valueUsd: 0.5, recipient: RDL }).lookalike);
 check('a $0 action an owner approval covered does', P.evaluate({ valueUsd: 0.5, recipient: RAL }).lookalike?.[0]?.looks_like === L.showDiff(RA, RAL));
-const xe = P.ledgerSnapshot().entries.at(-1);
-check('an x402 spend records the pay-to (lower case) and makes it known', xe.payTo === PT && P.evaluate({ valueUsd: 0.05, merchant: 'api.y.example', parties: [PTL], x402: true, x402Host: 'api.y.example' }).lookalike?.[0]?.looks_like === L.showDiff(PT, PTL), JSON.stringify(xe));
+check('AE: one x402 spend the policy let through records the pay-to (lower case) but does not make it known', xe.payTo === PT && !ptOnce.lookalike, JSON.stringify(xe));
+check('AE: a pay-to paid on a second UTC day is known', P.evaluate({ valueUsd: 0.05, merchant: 'api.y.example', parties: [PTL], x402: true, x402Host: 'api.y.example' }).lookalike?.[0]?.looks_like === L.showDiff(PT, PTL));
 
 /* ================= executor: micro-allowance, grant, session, mandate, owner approval ================= */
 const chain = chainMock({ usdc: USDC });
@@ -215,7 +222,7 @@ const sess = P.createSession({ merchants: ['api.shop.example'], budgetUsd: 20, p
 const sx = (payTo) => P.evaluate({ valueUsd: 3, merchant: 'api.shop.example', parties: [payTo], x402: true, x402Host: 'api.shop.example' });
 check('control: the budget session covers a $3 x402 payment to a new pay-to', sx(NEW).decision === 'allow' && sx(NEW).session === sess.id);
 const s2 = sx(POISON);
-check('the budget session does not cover a $3 payment whose pay-to is a look-alike, and says why', s2.decision === 'needs_approval' && !s2.session && lookalikeReason(s2) && s2.reasons.some((r) => /a look-alike address is involved, and sessions and grants never cover one/.test(r)), s2.reasons.join('; '));
+check('the budget session does not cover a $3 payment whose pay-to is a look-alike, and says why', s2.decision === 'needs_approval' && !s2.session && lookalikeReason(s2) && s2.reasons.some((r) => /a look-alike address is involved \(or not every recipient could be checked for one\), and sessions and grants never cover that/.test(r)), s2.reasons.join('; '));
 
 // owner approval confirms the address once; it is then known
 n = sent.length;
@@ -273,7 +280,18 @@ const f4 = await ftx(FWD, disperse(P2, ETH_3USD * 3n), ETH_3USD * 3n);
 check('AD-1: an owner grant for the forwarder does not cover $9 forwarded to the look-alike', f4.status === 'pending_approval' && lookalikeReason(f4, P2) && !/^grant:/.test(f4.approved_by ?? ''), reasonsOf(f4));
 const f4c = await ftx(FWD, disperse(NEW, ETH_3USD * 3n), ETH_3USD * 3n);
 check('AD-1 control: the grant for the forwarder covers $9 forwarded to a new address', f4c.status === 'sent' && f4c.approved_by === `grant:${gF.id}`, reasonsOf(f4c));
-check('calldataAddresses: finds an address at any byte offset (aligned, inside a nested call, packed) and skips numbers and padding', ((a) => a.includes(POISON) && a.includes(NEW) && a.includes(NEW2) && !a.some((x) => x.startsWith('0x0000')))(calldataAddresses('0x12345678' + pad(POISON) + word(10n ** 18n) + '9abcdef0' + pad(NEW) + 'ff' + pad(NEW2).slice(0, 64))));
+check('calldataAddresses: finds an address at any byte offset (aligned, inside a nested call, packed) and skips numbers and padding', ((a) => a.includes(POISON) && a.includes(NEW) && a.includes(NEW2) && !a.includes('0x' + word(10n ** 18n).slice(24)) && !a.some((x) => x.startsWith('0x' + '0'.repeat(20))) && !a.truncated)(calldataAddresses('0x12345678' + pad(POISON) + word(10n ** 18n) + '9abcdef0' + pad(NEW) + 'ff' + pad(NEW2).slice(0, 64))));
+// red team AE: an address that starts with 0000 (a gas-saving vanity address, and its look-alikes) is read too
+const Z0 = '0x0000' + 'ab'.repeat(16) + 'cd12', Z0L = '0x0000' + 'ef'.repeat(16) + 'cd12';
+check('AE: calldataAddresses reads an address with four leading zeros', calldataAddresses('0x12345678' + pad(Z0L) + word(5)).includes(Z0L));
+check('AE: calldataAddresses marks a scan that reached its cap', calldataAddresses('0x12345678' + pad(POISON) + pad(NEW) + pad(NEW2), 2).truncated === true);
+{
+  P.record({ valueUsd: 2, counterparty: Z0, memo: 'tx Z0', approval: 'ABCDEF34' });
+  const z = P.evaluate({ valueUsd: 0.5, recipient: NEW, lookalike: calldataAddresses('0xa9059cbb' + pad(Z0L) + word(10n ** 6n)) });
+  check('AE: a look-alike of a known 0000-prefixed address found in calldata is held', z.decision === 'needs_approval' && z.lookalike?.some((l) => l.address === Z0L), JSON.stringify(z.reasons));
+  const capped = P.evaluate({ valueUsd: 0.5, recipient: NEW, lookalike: [], lookalikeIncomplete: true });
+  check('AE: a scan that stopped at its cap fails closed: a human decides, the micro-allowance does not cover it', capped.decision === 'needs_approval' && capped.lookalikeIncomplete === true && capped.reasons.some((r) => /more address-shaped words than the look-alike check reads/.test(r)) && !capped.reasons.some((r) => /micro-payment allowance/.test(r)), JSON.stringify(capped.reasons));
+}
 check('calldataAddresses: the sender\'s own address and a plain revoke\'s spender are not candidates (approve(POISON, 0) on USDC is not held)', ((r) => r.status === 'sent' && !lookalikeReason(r))(await X.executeTx(ctx, { chain: 'base-sepolia', to: USDC, data: '0x095ea7b3' + pad(POISON) + word(0), valueWei: 0n })));
 // performance: one pass over the calldata, one O(1) lookup per candidate
 const huge = '0x12345678' + Array.from({ length: 8192 }, (_, i) => (i % 3 === 0 ? pad('0x' + randomBytes(20).toString('hex')) : randomBytes(32).toString('hex'))).join(''); // 256 KiB
@@ -309,7 +327,7 @@ const child = (code, extra = {}) => {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(POLICY_URL)}); const { configErrors } = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'config.js')).href)}); ${code}`], { env, encoding: 'utf8', timeout: 60000 });
   return { out: r.stdout.trim(), err: r.stderr.trim(), d };
 };
-const c3 = child(`P.record({ valueUsd: 5, counterparty: '${REAL}' }); console.log(JSON.stringify({ p: P.policy.lookalikePrefix, s: P.policy.lookalikeSuffix, l: P.lookalikesOf(['${nearMisses['matches 3 + 4 only']}']).length, e: configErrors }));`, { LEEWAY_LOOKALIKE_PREFIX: '3', LEEWAY_LOOKALIKE_SUFFIX: '3' });
+const c3 = child(`P.record({ valueUsd: 5, counterparty: '${REAL}', now: Date.now() - 86_400_000 }); P.record({ valueUsd: 5, counterparty: '${REAL}' }); console.log(JSON.stringify({ p: P.policy.lookalikePrefix, s: P.policy.lookalikeSuffix, l: P.lookalikesOf(['${nearMisses['matches 3 + 4 only']}']).length, e: configErrors }));`, { LEEWAY_LOOKALIKE_PREFIX: '3', LEEWAY_LOOKALIKE_SUFFIX: '3' });
 const j3 = JSON.parse(c3.out || '{}');
 check('LEEWAY_LOOKALIKE_PREFIX=3 / SUFFIX=3: a 3 + 4 match is held', j3.p === 3 && j3.s === 3 && j3.l === 1 && j3.e?.length === 0, c3.out + c3.err);
 const cbad = child(`console.log(JSON.stringify({ p: P.policy.lookalikePrefix, s: P.policy.lookalikeSuffix, e: configErrors.filter((x) => /LOOKALIKE/.test(x)) }));`, { LEEWAY_LOOKALIKE_PREFIX: '2', LEEWAY_LOOKALIKE_SUFFIX: '4.5' });
@@ -329,7 +347,7 @@ const cfgChild = (fileText, extra = {}) => {
   if (fileText != null) fs.writeFileSync(cfg, fileText);
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...baseEnv(d), LEEWAY_CONFIG: fileText == null ? 'none' : cfg, LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', ...extra };
   const code = `await import(${JSON.stringify(LOADCFG_URL)}); const { loaded } = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'configfile.js')).href)}); const P = await import(${JSON.stringify(POLICY_URL)});
-    P.record({ valueUsd: 5, counterparty: '${REAL}', memo: 'paid REAL' });
+    P.record({ valueUsd: 5, counterparty: '${REAL}', memo: 'paid REAL', now: Date.now() - 86_400_000 }); P.record({ valueUsd: 5, counterparty: '${REAL}', memo: 'paid REAL' });
     const g = P.createGrant({ counterparty: '${POISON}', maxUsdTotal: 50, hours: 1 });
     const a = P.evaluate({ valueUsd: 0.5, recipient: '${POISON}' }), b = P.evaluate({ valueUsd: 3, recipient: '${POISON}' });
     console.log(JSON.stringify({ trusted: loaded.status.trusted, exists: loaded.status.exists, applied: [...loaded.status.applied, ...loaded.status.tightened], micro: a.decision, microLook: Boolean(a.lookalike), grant: b.decision, grantId: b.grant ?? null }));`;
@@ -344,11 +362,11 @@ const k2 = cfgChild(`LEEWAY_ALLOWLIST=${REAL},${POISON}\n`);
 check('AD-2: an untrusted config file that sets an allowlist naming the look-alike: the look-alike is still held; no micro-allowance, no grant', k2.exists && !k2.trusted && k2.applied.includes('LEEWAY_ALLOWLIST') && k2.micro === 'needs_approval' && k2.microLook && k2.grant === 'needs_approval' && !k2.grantId, JSON.stringify(k2));
 
 // an entry of a broken chain never makes an address known
-const cb = child(`P.record({ valueUsd: 5, counterparty: '${NEW}' }); P.record({ valueUsd: 5, counterparty: '${REAL}' }); console.log('ok');`);
+const cb = child(`P.record({ valueUsd: 5, counterparty: '${NEW}' }); P.record({ valueUsd: 5, counterparty: '${REAL}', now: Date.now() - 86_400_000 }); P.record({ valueUsd: 5, counterparty: '${REAL}' }); console.log('ok');`);
 const lf = path.join(cb.d, 'ledger.jsonl');
 const lines = fs.readFileSync(lf, 'utf8').trim().split('\n');
 const tampered = JSON.parse(lines[0]); tampered.memo = 'edited';
-fs.writeFileSync(lf, [JSON.stringify(tampered), lines[1]].join('\n') + '\n');
+fs.writeFileSync(lf, [JSON.stringify(tampered), ...lines.slice(1)].join('\n') + '\n');
 const cb2 = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(POLICY_URL)}); console.log(JSON.stringify({ ok: P.verifyLedger().ok, l: P.lookalikesOf(['${POISON}']).length }));`], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...baseEnv(cb.d) }, encoding: 'utf8', timeout: 60000 });
 const jc = JSON.parse(cb2.stdout.trim() || '{}');
 check('a ledger whose chain breaks: entries from the break on never make an address known', cb.out === 'ok' && jc.ok === false && jc.l === 0, cb2.stdout + cb2.stderr);
@@ -365,7 +383,7 @@ async function mcp(name, { setup = [], calls, env: extra = {} }) {
     LEEWAY_AGENT_KEY: PK, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'true',
     LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', STUB_LOG: path.join(d, 'stub.jsonl'), ...extra,
   };
-  const s = seed(env, [{ valueUsd: 5, counterparty: REAL, memo: 'paid before', meta: { tool: 'tx', chain: 'base-sepolia' } }]);
+  const s = seed(env, [{ valueUsd: 5, counterparty: REAL, memo: 'paid before', meta: { tool: 'tx', chain: 'base-sepolia' }, now: Date.now() - 86_400_000 }, { valueUsd: 5, counterparty: REAL, memo: 'paid before', meta: { tool: 'tx', chain: 'base-sepolia' } }]);
   if (s.status !== 0) throw new Error(`seed failed: ${s.stderr}`);
   for (const argv of setup) { const r = spawnSync(process.execPath, ['--import', PRELOAD, SERVER, ...argv], { env, encoding: 'utf8', timeout: 60000 }); if (r.status !== 0) throw new Error(`setup ${argv.join(' ')}: ${r.stderr}`); }
   const transport = new StdioClientTransport({ command: process.execPath, args: ['--import', PRELOAD, SERVER], env, stderr: 'pipe' });
@@ -421,7 +439,7 @@ await new Promise((ok) => up.listen(0, '127.0.0.1', ok));
 const port = await new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const fdir = fs.mkdtempSync(path.join(dir, 'fw-'));
 const fenv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_'))), ...baseEnv(fdir), LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${PROTO}` };
-const fs0 = seed(fenv, [{ valueUsd: 5, counterparty: REAL, memo: 'paid before' }]);
+const fs0 = seed(fenv, [{ valueUsd: 5, counterparty: REAL, memo: 'paid before', now: Date.now() - 86_400_000 }, { valueUsd: 5, counterparty: REAL, memo: 'paid before' }]);
 check('firewall: ledger seeded with one payment to the known address', fs0.status === 0, fs0.stderr);
 const proxy = await new Promise((ok, no) => {
   const c = spawn(process.execPath, ['--import', PRELOAD, SERVER, 'proxy', '--upstream', `http://127.0.0.1:${up.address().port}`, '--port', String(port)], { env: fenv, stdio: ['ignore', 'ignore', 'pipe'] });
