@@ -138,6 +138,12 @@ check('the contract address shortened (0x5be2…b986) without the full address: 
   const meta = checkCrew({ ...files(), indexHtml: idx, rewardsHtml: rw, giveawayHtml: '<head><meta name="description" content="Crew Pass access, no dates yet." /></head><main></main>' });
   check('"no dates yet" in a meta description: fails too', has(meta, /giveaway\.html: no Crew Pass/));
   check('flipped to launched without --apply-launch: index and rewards slots fail', has(checkCrew({ ...files({ config: { launched: true } }), indexHtml: idx, rewardsHtml: rw }), /index\.html: data-crew="launch-roadmap" shows the live label/));
+  // docs.html carries its own slot (feat/crew-launch): "Coming soon" only inside it, "Live, in beta" after the switch
+  const docs = `<main><p>${LAUNCH_SLOTS['launch-docs'][0]}: Leeway Crew Pass, where holding $LEEWAY unlocks features.</p></main>`;
+  check('docs.html with its launch slot while launched is false: passes', failing(checkCrew({ ...files(), docsHtml: docs })).length === 0, failing(checkCrew({ ...files(), docsHtml: docs })).join('; '));
+  check('docs.html "Coming soon: Leeway Crew Pass" outside the slot: fails', has(checkCrew({ ...files(), docsHtml: '<main><p>Coming soon: Leeway Crew Pass, access for holders.</p><p>Leeway Crew Pass is coming soon.</p></main>' }), /docs\.html: (no Crew Pass "coming soon"|data-crew="launch-docs")/));
+  check('docs.html flipped to launched without --apply-launch: fails', has(checkCrew({ ...files({ config: { launched: true } }), docsHtml: docs }), /docs\.html: data-crew="launch-docs" shows the live label/));
+  check('applyLaunch() on docs.html: the live form passes, and back to false restores it', failing(checkCrew({ ...files({ config: { launched: true } }), crewHtml: applyLaunch(files().crewHtml, true), tokenHtml: applyLaunch(files().tokenHtml, true), docsHtml: applyLaunch(docs, true) })).length === 0 && applyLaunch(applyLaunch(docs, true), false) === docs);
 }
 // 9. --apply-launch from a checkout whose path has a space (hands-on review P1-1)
 {

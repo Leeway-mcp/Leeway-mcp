@@ -64,7 +64,7 @@ tampered and re-keyed statements, hostile text); both skip when puppeteer-core o
 | `crewTier` | `{ wallets: 10 }` | Wallet Watch for crew, on every launch chain |
 | `launchChains` | `["base", "robinhood"]` | Wallet Watch chains |
 | `botUsername` | `"LeewayProBot"` | `CREW_BOT_USERNAME`. The site shows `@LeewayProBot` because this is set; `null` makes it say "announced at launch" |
-| `launched` | `false` | Only the site's labels: `false` shows "Beta · launching soon" and "Next", `true` shows "Beta · live" and "Live" (run `node server/scripts/crew-claims.mjs --apply-launch` after changing it; check-site-claims refuses mismatched labels). The service, the bot and the join links work as soon as the service runs, whatever this says |
+| `launched` | `false` | Only the site's labels: `false` shows "Beta · coming soon" and "Coming soon" (crew.html, token.html, index.html, rewards.html, docs.html), `true` shows "Beta · live" and "Live" (run `node server/scripts/crew-claims.mjs --apply-launch` after changing it; check-site-claims refuses mismatched labels). The service, the bot and the join links work as soon as the service runs, whatever this says |
 | `exclusionsFile` | `../supply/excluded.json` | Published supply exclusions; a malformed file stops linking and re-checks (fail closed) until fixed |
 | `excludedAddresses` | dEaD, Pons pool | Never eligible (zero, dEaD and the token are always excluded) |
 | `linkedWalletsMax`, `codeTtlMinutes`, `nonceTtlMinutes`, `maxCodesPerHour`, `maxNoncesPerCode`, `confirmations`, `maxHeadLagSeconds`, `watchDefaults.largeOutflowUsd` | 10, 10, 10, 5, 5, 20, 600, 1000 | Limits and defaults |

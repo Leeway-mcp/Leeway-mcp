@@ -11,9 +11,9 @@
 //   - the anti-phishing sentence on both pages; join.html loads no external script and has no inline script or handler;
 //   - the sitemap lists crew.html;
 //   - launch labels follow config.launched (one switch): every data-crew="launch-*" slot on crew.html, token.html,
-//     index.html and rewards.html
-//     shows the "soon" text while it is false and the "live" text once it is true (applyLaunch() rewrites them:
-//     node server/scripts/crew-claims.mjs --apply-launch);
+//     index.html, rewards.html and docs.html
+//     shows the "coming soon" text while it is false and the "live" text once it is true (applyLaunch() rewrites them:
+//     node server/scripts/crew-claims.mjs --apply-launch); no Crew Pass "coming soon" text outside those slots;
 //   - privacy.html#crew promises the alert-text retention the store enforces (community/crew/lib/store.mjs
 //     RETENTION.alertDays, read as text), says what Wallet Watch sends where (chain RPCs, GoPlus, prices), and the
 //     join-link retention ("deleted within two hours") holds for the store's numbers (10 min + codeKeepMs + the hourly
@@ -84,17 +84,18 @@ export function parseAlertDays(src) {
 
 /** The two texts of each launch slot: [while launched is false, once it is true]. */
 export const LAUNCH_SLOTS = Object.freeze({
-  'launch-hero': ['<em class="st st--soon cw-hero-st" data-crew="launch-hero">Beta · launching soon</em>', '<em class="st st--live cw-hero-st" data-crew="launch-hero">Beta · live</em>'],
-  'launch-watch': ['<em class="st st--soon" data-crew="launch-watch">Next</em>', '<em class="st st--live" data-crew="launch-watch">Live</em>'],
-  'launch-terms': ['<span data-crew="launch-terms">Crew Pass is in beta and launching soon</span>', '<span data-crew="launch-terms">Crew Pass is live, in beta</span>'],
-  'launch-token': ['<em class="st st--soon" data-crew="launch-token">Next</em>', '<em class="st st--live" data-crew="launch-token">Live</em>'],
-  'launch-roadmap': ['<span data-crew="launch-roadmap">Beta, launching soon</span>', '<span data-crew="launch-roadmap">Beta, live</span>'],
-  'launch-rewards': ['<span data-crew="launch-rewards">beta, launching soon</span>', '<span data-crew="launch-rewards">beta, live</span>'],
+  'launch-hero': ['<em class="st st--soon cw-hero-st" data-crew="launch-hero">Beta · coming soon</em>', '<em class="st st--live cw-hero-st" data-crew="launch-hero">Beta · live</em>'],
+  'launch-watch': ['<em class="st st--soon" data-crew="launch-watch">Coming soon</em>', '<em class="st st--live" data-crew="launch-watch">Live</em>'],
+  'launch-terms': ['<span data-crew="launch-terms">Crew Pass is in beta and coming soon</span>', '<span data-crew="launch-terms">Crew Pass is live, in beta</span>'],
+  'launch-token': ['<em class="st st--soon" data-crew="launch-token">Coming soon</em>', '<em class="st st--live" data-crew="launch-token">Live</em>'],
+  'launch-roadmap': ['<span data-crew="launch-roadmap">Beta, coming soon</span>', '<span data-crew="launch-roadmap">Beta, live</span>'],
+  'launch-rewards': ['<span data-crew="launch-rewards">beta, coming soon</span>', '<span data-crew="launch-rewards">beta, live</span>'],
+  'launch-docs': ['<span data-crew="launch-docs">Coming soon</span>', '<span data-crew="launch-docs">Live, in beta</span>'],
 });
 /** Pages with launch slots, and which slots each must carry. */
 export const LAUNCH_PAGES = Object.freeze({
   'site/crew.html': ['launch-hero', 'launch-watch', 'launch-terms'], 'site/token.html': ['launch-token'],
-  'site/index.html': ['launch-roadmap'], 'site/rewards.html': ['launch-rewards'],
+  'site/index.html': ['launch-roadmap'], 'site/rewards.html': ['launch-rewards'], 'site/docs.html': ['launch-docs'],
 });
 /** Crew Pass status text outside the switch that would go stale at launch ("coming soon", "no dates yet"). */
 export const STALE_LAUNCH = /Crew Pass[^.]{0,120}\b(coming soon|launching soon|no dates yet)\b|\bno dates yet\b|Crew Pass · soon/i;
@@ -115,7 +116,7 @@ export const PRIVACY_FACTS = Object.freeze([
   ['GoPlus for spenders and counterparties', /GoPlus[\s\S]{0,200}(counterpart|recipient)/i], ['/delete', /\/delete/],
 ]);
 
-export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml, privacyHtml = null, storeSrc = null, botSrc = null, excludedJson = null, indexHtml = null, rewardsHtml = null, giveawayHtml = null }) {
+export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml, privacyHtml = null, storeSrc = null, botSrc = null, excludedJson = null, indexHtml = null, rewardsHtml = null, giveawayHtml = null, docsHtml = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), extra]);
   const t = config?.thresholdTokens ?? null;
@@ -179,15 +180,16 @@ export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHt
   const launchPages = [['crew.html', crewHtml || '', LAUNCH_PAGES['site/crew.html']], ['token.html', tokenHtml || '', LAUNCH_PAGES['site/token.html']]];
   if (indexHtml !== null) launchPages.push(['index.html', indexHtml, LAUNCH_PAGES['site/index.html']]);
   if (rewardsHtml !== null) launchPages.push(['rewards.html', rewardsHtml, LAUNCH_PAGES['site/rewards.html']]);
+  if (docsHtml !== null) launchPages.push(['docs.html', docsHtml, LAUNCH_PAGES['site/docs.html']]);
   for (const [file, html, names] of launchPages) {
     for (const name of names) {
       const found = slots(html, name);
       const want = LAUNCH_SLOTS[name][launched ? 1 : 0];
-      add(`${file}: data-crew="${name}" shows the ${launched ? 'live' : 'launching soon'} label (config.launched = ${launched})`, found.length > 0 && found.every((x) => html.slice(x.start, x.end) === want), found.map((x) => html.slice(x.start, x.end)).join(' | ') || 'no slot');
+      add(`${file}: data-crew="${name}" shows the ${launched ? 'live' : 'coming soon'} label (config.launched = ${launched})`, found.length > 0 && found.every((x) => html.slice(x.start, x.end) === want), found.map((x) => html.slice(x.start, x.end)).join(' | ') || 'no slot');
     }
   }
   // no Crew Pass status text outside the switch: it must read true before and after launched flips
-  for (const [file, html] of [['token.html', tokenHtml], ['index.html', indexHtml], ['rewards.html', rewardsHtml], ['giveaway.html', giveawayHtml]]) {
+  for (const [file, html] of [['token.html', tokenHtml], ['index.html', indexHtml], ['rewards.html', rewardsHtml], ['giveaway.html', giveawayHtml], ['docs.html', docsHtml]]) {
     if (html === null || html === undefined) continue;
     let rest = String(html);
     for (const name of Object.keys(LAUNCH_SLOTS)) rest = without(rest, slots(rest, name));
@@ -241,6 +243,7 @@ export function readCrewFiles(root) {
     sitemap: read('site/sitemap.xml'), tokenHtml: read('site/token.html'),
     privacyHtml: read('site/privacy.html'), storeSrc: read('community/crew/lib/store.mjs'), botSrc: read('community/crew/bot.mjs'),
     indexHtml: read('site/index.html'), rewardsHtml: read('site/rewards.html'), giveawayHtml: read('site/giveaway.html'),
+    docsHtml: read('site/docs.html'),
     excludedJson: JSON.parse(read('community/supply/excluded.json')),
   };
 }
