@@ -59,7 +59,7 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 26 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
-**Tutorials:** step by step, with the output you should see: [5-minute tutorials](docs/tutorials/README.md) for Claude, Cursor and VS Code, the Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit, Python, the Leeway Firewall and policy files.
+**Tutorials:** step by step, with the output you should see: [5-minute tutorials](docs/tutorials/README.md) for Claude, Cursor and VS Code, the Vercel AI SDK, OpenAI Agents SDK, LangChain, [Mastra](docs/tutorials/mastra.md), [Google ADK](docs/tutorials/google-adk.md), Coinbase AgentKit, Python, the Leeway Firewall, policy files and [policy templates](docs/tutorials/policy-v2-templates.md).
 
 <p>
   <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>

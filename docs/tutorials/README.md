@@ -10,10 +10,13 @@ Everything here runs on testnet (Base Sepolia) or signs nothing at all. None of 
 | [Vercel AI SDK](vercel-ai.md) | an AI SDK agent whose parked spends arrive as AI SDK tool approval requests |
 | [OpenAI Agents SDK (JS)](openai-agents-js.md) | an Agents SDK run that stops with an interruption when Leeway parks a spend |
 | [LangChain.js](langchain-js.md) | a LangChain agent whose parked spends become human-in-the-loop interrupts |
+| [Mastra](mastra.md) | a Mastra agent whose parked spends become tool suspensions, resumed once the owner approves (and the workflow-step limit) |
+| [Google ADK (TypeScript)](google-adk.md) | an ADK agent whose parked spends arrive as ADK tool confirmations |
 | [Coinbase AgentKit](agentkit.md) | an AgentKit wallet that sends through the Leeway Firewall, with local-only signatures refused |
 | [Python: OpenAI Agents SDK and LangChain](python.md) | a Python agent on Leeway's MCP server, with a refused and a parked x402 payment in the framework's own approval flow |
 | [Leeway Firewall](firewall.md) | Leeway's limits, approvals and ledger in front of a wallet it does not control, by changing one RPC URL |
 | [A policy file](policy-file.md) | a `leeway.policy.json` with fixture tests and a replay against your ledger, ready for review and CI |
+| [A policy template](policy-v2-templates.md) | a template copied with `policy init --template`, three rules changed (allow-list, weekly budget per vendor, local hours), tested and replayed |
 
 Windows: in PowerShell, use `npx.cmd` and `npm.cmd` where a command fails with "running scripts is disabled on this system", and set variables with `$env:NAME = "value"`. Each tutorial notes where commands differ.
 
