@@ -425,6 +425,33 @@ Replay only reads the ledger file: no lock, no cache, no import, no write. Entri
 action context: their type and chain are read from the memo where it says (`swap … on base`, `x402 …`), and a
 condition on asset, contract, method or slippage does not match them; the summary counts them.
 
+### Pull requests: the Leeway policy check action
+
+For a policy file kept in a GitHub repository, the [Leeway policy check action](../actions/policy-check/README.md) runs
+`policy check` and `policy test` on every pull request that changes the file, compares the two versions rule by rule
+in the canonical form above (a reformat, a reorder or a respelt host is not a change) and, with a sample ledger, runs
+`policy replay` before and after. It posts one comment (updated on every run) that lists what loosens spending (a rule
+removed, a budget raised or split per counterparty, an allow-list widened, an effect lowered, a condition that makes a
+rule match fewer actions), what tightens it and what changes no decision, and it fails the check when the change
+loosens spending and the pull request lacks the `policy-loosen-approved` label (configurable).
+
+```yaml
+permissions: { contents: read, pull-requests: write }
+on: { pull_request: { types: [opened, synchronize, reopened, labeled, unlabeled], paths: ["**/leeway.policy.json", "**/policy-tests/**"] } }
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Leeway-mcp/Leeway-mcp/actions/policy-check@v1.3.0
+        with: { leeway-version: 1.3.0, ledger: policy/sample-ledger.jsonl }
+```
+
+A loosening here means the file restricts less than before: it can never go below the environment policy, but it removes
+restrictions the team agreed on, which is what a reviewer should approve on purpose. Make the job a required check, and
+keep the file under CODEOWNERS. `actions/policy-check/src/anonymise.mjs` turns a real ledger into a sample a repository
+can hold (only what replay reads).
+
 ### `leeway-mcp policy templates [--json]` and `leeway-mcp policy init --template <name> [--dir <dir>]`
 
 `templates` lists the [templates](#templates) shipped with the package. `init` copies one into the current directory

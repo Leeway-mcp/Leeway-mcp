@@ -1,0 +1,5 @@
+{ "version": 2, "rules": [
+  { "name": "a-deny", "when": { "action": ["transfer", "swap"], "chain": "base" }, "effect": "deny" },
+  { "name": "b-hosts", "when": { "action": "x402", "counterparty": ["API.Example.com.", "*.data.example.org"] }, "effect": "allow", "budget": { "daily_usd": 3 } },
+  { "name": "c-night", "when": { "days": ["saturday", "sun"], "tz": "UTC" }, "effect": "needs_approval" }
+] }

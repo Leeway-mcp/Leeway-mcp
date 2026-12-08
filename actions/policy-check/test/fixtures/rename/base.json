@@ -1,0 +1,4 @@
+{ "version": 1, "rules": [
+  { "name": "no-swaps", "description": "Swaps are refused", "when": { "action": "swap" }, "effect": "deny" },
+  { "name": "cap", "when": { "usd": { "min": 100 } }, "effect": "needs_approval" }
+] }

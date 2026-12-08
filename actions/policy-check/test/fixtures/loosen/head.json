@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "description": "x402 API agent",
+  "rules": [
+    { "name": "listed-apis-only", "when": { "action": "x402", "merchant": { "not_in": ["*.example-data.com", "api.example-weather.com", "api.new-vendor.com"] } }, "effect": "deny" },
+    { "name": "known-data-apis", "when": { "action": "x402", "merchant": ["*.example-data.com", "api.example-weather.com"] }, "effect": "allow",
+      "budget": { "per_tx_usd": 0.25, "daily_usd": 20, "per": "counterparty", "over": "needs_approval" } },
+    { "name": "pricey-call", "when": { "action": "x402", "usd": { "min": 5 } }, "effect": "needs_approval" }
+  ]
+}

@@ -1,0 +1,3 @@
+{ "version": 1, "rules": [
+  { "name": "pricey-call", "when": { "action": "x402", "usd": { "min": 1 } }, "effect": "needs_approval" }
+] }

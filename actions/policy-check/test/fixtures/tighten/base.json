@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "rules": [
+    { "name": "listed-apis-only", "when": { "action": "x402", "merchant": { "not_in": ["*.example-data.com", "api.example-weather.com"] } }, "effect": "deny" },
+    { "name": "daily", "when": { "action": "x402" }, "effect": "allow", "budget": { "daily_usd": 10, "over": "needs_approval" } }
+  ]
+}

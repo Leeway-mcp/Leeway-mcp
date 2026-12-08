@@ -1,0 +1,9 @@
+{
+  "rules": [
+    { "effect": "needs_approval", "when": { "days": ["sun", "sat"] }, "name": "c-night" },
+    { "name": "b-hosts", "effect": "allow", "budget": { "over": "needs_approval", "daily_usd": 3 },
+      "when": { "counterparty": ["*.data.example.org", "api.example.com"], "action": ["x402"] } },
+    { "name": "a-deny", "when": { "chain": ["base"], "action": { "in": ["swap", "transfer", "swap"] } }, "effect": "deny" }
+  ],
+  "version": 2
+}
