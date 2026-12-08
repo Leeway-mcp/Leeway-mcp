@@ -8,9 +8,10 @@ Everything below is prepared in the repo; nothing has been submitted. These are 
 | VS Code / Insiders | `vscode:` / `vscode-insiders:` links on the site, `vscode.dev/redirect` links in the README | none |
 | Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` | none |
 | Claude Code (plugin) | `claude-plugin/` and the repo-root `.claude-plugin/marketplace.json` ([design notes](design/claude-plugin.md)) | none (on `main` since 1.0.0); nothing to submit |
-| Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/npm-publish.yml` | attach the bundle to a server release, then switch the site button on (section 3) |
+| Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/release.yml` (builds, install-tests and attaches `leeway-mcp.mcpb` on every `v*` tag) | push the `v*` tag, then switch the site button on (section 3) |
 | Official MCP Registry | `server/server.json`, valid against the `2025-12-11` schema (ajv, 2026-12-06); npm `leeway-mcp@1.0.2` (the current `latest`) carries `mcpName: io.github.Leeway-mcp/leeway-mcp` | section 1 (not listed yet) |
-| Smithery | nothing: no submission path since 2026-10-31 | section 2 |
+| Smithery | nothing: no submission path since 2026-10-31, so no `smithery.yaml` | section 2 |
+| Glama | `glama.json` at the repository root (`maintainers: ["Leeway-mcp"]`, the account that owns the repository) | add the server, then claim it ([LISTINGS §2](distribution/LISTINGS.md#2-glama-glamaaimcpservers--add-mcp-server)) |
 
 ## 0. What the registry checks, and when to publish
 
@@ -76,17 +77,17 @@ Smithery is part of Arcade.dev. Its accounts, API, CLI and SDKs shut down on 202
 
 ## 3. Claude Desktop button on the site
 
-The site shows "Leeway.mcpb · coming with the next release" and links nowhere, because no release has the asset yet. Once a server release (for example `v1.0.2`) has its `leeway-<version>.mcpb` attached:
+The site shows "leeway-mcp.mcpb · coming with the next release" and links nowhere, because no release has the asset yet. The button already names its future link in `data-mcpb-url`: the stable asset URL
 
-1. In `site/index.html` and `site/docs.html`, replace the
-   `<span class="ib__btn ib__btn--soon" data-install-link="mcpb" ...>` with
-   ```html
-   <a class="ib__btn ib__btn--gold" data-install-link="mcpb" href="https://github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.0.2/leeway-1.0.2.mcpb" download>Download Leeway.mcpb <i>↓</i></a>
-   ```
-   and change the note under it to "Double-click the file, or drag it into Claude Desktop's Settings → Extensions".
-2. Use a **tag-pinned** URL, not `/releases/latest/download/...`. GitHub's "latest" release is currently `guard-v0.1.2` (Leeway Guard), and every Guard release takes it again, so a `/latest/` link to a server asset would break.
-3. Run `node server/scripts/check-site-claims.mjs`. It now sends a HEAD request to every `.mcpb` / release-asset link on the site and fails if the file is not there.
-4. Optionally replace the README's "coming with the next release" line with the same link.
+```
+https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb
+```
+
+1. Push the server tag (`git push origin vX.Y.Z`). The `mcpb` job of `.github/workflows/release.yml` checks the tag against `server/package.json` and `server/mcpb/manifest.json`, builds the bundle with `build-mcpb.mjs` (official CLI: validate, pack, info, then unpack and run it with the manifest's defaults), creates the GitHub Release of the tag if it does not exist (notes from `docs/releases/vX.Y.Z.md`), attaches `leeway-mcp-X.Y.Z.mcpb`, `leeway-mcp.mcpb` and `leeway-mcp.mcpb.sha256`, marks the release **latest** (not for a `-rc` style pre-release) and downloads the stable URL back to compare it byte for byte. It needs only `GITHUB_TOKEN`.
+2. `node server/scripts/mcpb-button.mjs --status` shows `HTTP 200` for the stable URL. Then `node server/scripts/mcpb-button.mjs` switches the button in `site/index.html` and `site/docs.html` to a download link and points the Claude Desktop lines of the README and `site/developers.html` at it. It refuses (exit 1, nothing changed) while the URL does not download.
+3. `node server/scripts/check-site-claims.mjs` passes: it requires every bundle link and `data-mcpb-url` to be the stable URL, exactly one button per install block, and a 200 for every live link. Commit the four files.
+
+`/releases/latest/` follows the release GitHub marks latest. Guard releases (`guard-v*`) are created with `make_latest: false`, so they no longer take it; the current latest, `guard-v0.1.2`, gives it up as soon as the first server release is created with `--latest`. If a Guard release is ever marked latest by hand, the claims check fails on the next CI run instead of the site linking a 404.
 
 ### Optional: sign the bundle
 
@@ -99,4 +100,4 @@ cd server && npm install && cd ..
 node server/scripts/build-mcpb.mjs
 ```
 
-The script stages the server with only production dependencies, boots it to write the real tool list into the manifest, runs `mcpb validate` and `mcpb pack` (official CLI `@anthropic-ai/mcpb@2.1.2`, manifest spec `0.3`), and prints `mcpb info`. Defaults inside the bundle: signing off, Base Sepolia only, $50/day, $25/tx, $500 hard cap. The Telegram bot token and chat id are stored as sensitive fields.
+The script stages the server with only production dependencies, boots it to write the real tool list into the manifest, runs `mcpb validate` and `mcpb pack` (official CLI `@anthropic-ai/mcpb@2.1.2`, the latest on npm on 2026-12-08, manifest spec `0.3`), prints `mcpb info`, then `mcpb unpack`s the file and runs the unpacked server the way Claude Desktop does (`${__dirname}` and the settings' defaults filled in, a scratch HOME, no `LEEWAY_*` from your shell): the defaults must list exactly the `readonly` tools, `tool_profile=full` must list every tool with `doctor` reporting signing off, and an invalid profile must refuse to start. Output: `server/dist/leeway-mcp-<version>.mcpb` and the same file as `server/dist/leeway-mcp.mcpb`. Defaults inside the bundle: the `readonly` tool profile, signing off, Base Sepolia only, $50/day, $25/tx, $500 hard cap. The Telegram bot token and chat id are stored as sensitive fields.

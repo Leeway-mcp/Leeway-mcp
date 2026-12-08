@@ -25,7 +25,7 @@ All steps, the PAT requirement for the organization namespace and what was valid
 
 Paste-ready fields, the PR line, PR title and description, and the Smithery email are in [LISTINGS.md](LISTINGS.md). In short:
 
-- **Glama:** https://glama.ai/mcp/servers → **Add MCP Server** → repository URL `https://github.com/Leeway-mcp/Leeway-mcp`, display name, short description. Glama runs automated checks while indexing (license detection, security scan, health test). Because the repository belongs to an organization, commit `glama.json` (`maintainers`: your GitHub username) at the repository root and run the claim flow (listing URL + `/admin`). Optional, for ranking: a Glama release (Admin → Dockerfile, then Admin → Releases; not a GitHub release). Then add the Glama badge to the README.
+- **Glama:** https://glama.ai/mcp/servers → **Add MCP Server** → repository URL `https://github.com/Leeway-mcp/Leeway-mcp`, display name, short description. Glama runs automated checks while indexing (license detection, security scan, health test). `glama.json` (`maintainers: ["Leeway-mcp"]`, the user account that owns the repository) is committed at the repository root; run the claim flow (listing URL + `/admin`) signed in as `Leeway-mcp`. Optional, for ranking: a Glama release (Admin → Dockerfile, then Admin → Releases; not a GitHub release). Then add the Glama badge to the README.
 - **PulseMCP:** nothing to do while submissions are paused; step 1 is the path.
 - **mcp.so:** https://mcp.so/submit → type `MCP Server`, Repository URL, Name. Choose the free review.
 - **Smithery:** no form. Optional email to the address on https://smithery.ai/future (the page offers it for setup and migration questions, not for listings, so expect no answer).

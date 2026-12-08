@@ -32,7 +32,7 @@ These are all the places that change between "next release" and "released":
 | `server/package.json`, `server/package-lock.json` | `version` (`npm version X --no-git-tag-version`) |
 | `server/server.json` | `version` and `packages[0].version` (the MCP Registry; `test/claude-plugin.js` checks them) |
 | `server/src/index.js` `VERSION`, `server/src/tools.js` `McpServer({ version })` | the version the CLI and `serverInfo` report |
-| `server/mcpb/manifest.json` | `version` |
+| `server/mcpb/manifest.json` | `version` (checked by the `mcpb` job of `release.yml` and `test/install-links.js`) |
 | `claude-plugin/.claude-plugin/plugin.json`, `claude-plugin/.mcp.json` | **not** the server version any more: the plugin has its own version (1.1.0) and pins an exact published server (`leeway-mcp@1.0.2` today). Move the pin only after the npm publish (step 1, last box; docs/MAINTAINERS.md) |
 | `server/Dockerfile` `ARG VERSION`, `deploy/docker/docker-compose.yml` (three `LEEWAY_VERSION:-` defaults) | the image tag (the image workflow refuses a tag whose version differs from `ARG VERSION`) |
 | `examples/adapters/*/package-lock.json` (six: agentkit, langchain, openai-agents, vercel-ai, mastra, adk) | the `../../../server` entry's `version` |
@@ -76,7 +76,7 @@ If `--ff-only` refuses because `main` moved (1.0.3's follow-up commits, burn, su
 
 - [ ] CI passes on `main`. `check-site-claims` passes once 1.1.0 is on npm, the boot test expects 36 tools, the checks job runs the extension tests including `router.test.mjs`, `permit2.test.mjs` and `eip7702.test.mjs`, the `python-guard` job passes on Python 3.10 and 3.13, the community job runs the announcer and digest tests, and `docker.yml` builds and smoke-tests the image.
 
-## 3. Tag `v1.1.0` (this also builds the Docker image and posts the Telegram announcement)
+## 3. Tag `v1.1.0` (this also builds the Docker image, attaches the Claude Desktop bundle and posts the Telegram announcement)
 
 ```bash
 git tag -a v1.1.0 -m "Leeway MCP 1.1.0" <release commit on main>
@@ -87,7 +87,8 @@ git push origin v1.1.0
 - [ ] **GHCR package visibility:** if the package is still private, go to github.com → Leeway-mcp → Packages → `leeway-mcp` → Package settings → Change visibility → **Public**. Then `docker pull ghcr.io/leeway-mcp/leeway-mcp:1.1.0` works anonymously and `gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:1.1.0 --owner Leeway-mcp` passes.
 - [ ] **Only after GHCR shows the image publicly:** flip the image wording in a follow-up commit (README "Docker", `docs/ISOLATION.md`, `docs/ROADMAP.md`, the compose header, the `site/developers.html` Docker card, the `site/docs.html` isolation note, the Known limits in the 1.1.0 release notes). Then run the claims check with `LEEWAY_IMAGE_PUBLISHED=1.1.0 node server/scripts/check-site-claims.mjs`, and set the same value wherever CI runs it. Never set `LEEWAY_IMAGE_PUBLISHED` before the anonymous pull works.
 - [ ] **Telegram announcement:** `.github/workflows/announce.yml` starts on the tag, waits for npm `latest` to be `1.1.0` and posts a post built from the CHANGELOG. Do a dry run by hand first: `node community/announce/announce.mjs 1.1.0` prints the title, four or five bullets and the release-notes link. Without the `TELEGRAM_BOT_TOKEN` secret the workflow prints a notice and posts nothing; in that case, post the caption from `docs/twitter/copy/37-release-110.md` by hand. Owner setup: community/announce/README.md.
-- [ ] Optional: a GitHub Release for `v1.1.0` with `docs/releases/v1.1.0.md` as the body. Publishing a GitHub Release whose tag starts with `v` triggers `.github/workflows/npm-publish.yml`. That job needs `NPM_TOKEN` in the `npm` environment; without it, the job fails harmlessly, because the package is already on npm from step 1. The `.mcpb` bundle job in that workflow is what the site's "Leeway.mcpb · coming with the next release" button waits for (docs/REGISTRY.md section 3).
+- [ ] **Claude Desktop bundle:** the tag also starts Actions → "Release" → job **Claude Desktop bundle (.mcpb)**. It must pass: tag = `server/package.json` = `server/mcpb/manifest.json`, `mcpb validate` / `pack`, the install test (defaults list the 26 `readonly` tools, `full` lists 36 with signing off, an invalid profile refuses), then the GitHub Release `v1.1.0` (created with `docs/releases/v1.1.0.md` as notes if you have not made one) carries `leeway-mcp-1.1.0.mcpb`, `leeway-mcp.mcpb` and `leeway-mcp.mcpb.sha256`, is marked **Latest**, and the job's last step downloaded https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb back byte for byte. A release the job creates does not trigger `npm-publish.yml` (it uses `GITHUB_TOKEN`). If you create the release by hand instead, `npm-publish.yml` starts and fails harmlessly without `NPM_TOKEN`, because the package is already on npm from step 1.
+- [ ] **Only after the release shows the bundle:** `node server/scripts/mcpb-button.mjs --status` (expects HTTP 200), then `node server/scripts/mcpb-button.mjs` (switches the button in `site/index.html` and `site/docs.html` and the Claude Desktop lines of the README and `site/developers.html`), `node server/scripts/check-site-claims.mjs`, and commit the four files in a follow-up commit. Optionally install the downloaded file in a clean Claude Desktop profile: Settings → Extensions shows **Leeway 1.1.0** with the settings form, and the tools menu lists 26 tools.
 
 ## 4. Deploy the site
 

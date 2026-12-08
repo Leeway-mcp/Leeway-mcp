@@ -1,14 +1,23 @@
-name: Release Leeway Guard
-# Push a tag like guard-v0.1.2 to build the extension for Chrome, Edge and Firefox
-# and publish the zips on a GitHub Release.
+name: Release
+# Two tag families, one job each:
+#   guard-v*  Leeway Guard: build the extension for Chrome, Edge and Firefox and publish the zips on a GitHub Release.
+#   v*        leeway-mcp server: build the Claude Desktop bundle (.mcpb) with the official MCPB CLI, install-test it,
+#             and attach it to the GitHub Release of the tag (created if it does not exist yet) as
+#             leeway-mcp-<version>.mcpb plus leeway-mcp.mcpb, the stable name behind
+#             https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb
+#             This job never publishes to npm (the owner does that) and needs no secret beyond GITHUB_TOKEN.
+# A Guard release is never marked "latest", so /releases/latest/ keeps pointing at the newest server release.
+# workflow_dispatch: builds both packages from the chosen ref (the bundle is kept as a workflow artifact), no release.
 on:
   push:
-    tags: ['guard-v*']
+    tags: ['guard-v*', 'v*']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   release:
+    name: Leeway Guard
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/guard-v')
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub Release and upload the zips
@@ -25,9 +34,11 @@ jobs:
       - name: Build packages
         run: node extension/scripts/pack.mjs
       - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/guard-v')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: Leeway Guard ${{ github.ref_name }}
+          make_latest: 'false' # "latest" belongs to the server release: the site links /releases/latest/download/leeway-mcp.mcpb
           generate_release_notes: false
           body: |
             **Leeway Guard: see what you sign.** A browser extension that shows what a wallet transaction or signature will really do before MetaMask or Rabby opens.
@@ -46,3 +57,66 @@ jobs:
 
             Local, open source, no account, no telemetry. Source: [`extension/`](https://github.com/Leeway-mcp/Leeway-mcp/tree/main/extension) · Changes: [CHANGELOG](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md)
           files: extension/dist/*.zip
+
+  mcpb:
+    name: Claude Desktop bundle (.mcpb)
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release of the tag and upload the bundle
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Tag matches every version field
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          V=$(node -p "require('./server/package.json').version")
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "server/package.json version $V does not match tag $GITHUB_REF_NAME"; exit 1; }
+          M=$(node -p "require('./server/mcpb/manifest.json').version")
+          [ "$M" = "$V" ] || { echo "server/mcpb/manifest.json version $M does not match $V"; exit 1; }
+      - name: Install (production tree)
+        working-directory: server
+        run: npm ci --omit=dev
+      - name: Build, validate and install-test the bundle
+        # stages the server with production dependencies, runs npx @anthropic-ai/mcpb@2.1.2 validate + pack + info,
+        # then unpacks the file and runs it with the manifest's defaults (readonly profile, signing off)
+        run: node server/scripts/build-mcpb.mjs
+      - name: Checksums
+        working-directory: server/dist
+        run: sha256sum leeway-mcp-*.mcpb leeway-mcp.mcpb | tee leeway-mcp.mcpb.sha256
+      - name: Keep the build (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: leeway-mcp-mcpb
+          path: |
+            server/dist/leeway-mcp-*.mcpb
+            server/dist/leeway-mcp.mcpb.sha256
+          if-no-files-found: error
+      - name: Attach to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          V="${TAG#v}"
+          NOTES="docs/releases/$TAG.md"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            FLAGS=(--verify-tag --title "Leeway MCP $V")
+            if [ -f "$NOTES" ]; then FLAGS+=(--notes-file "$NOTES"); else FLAGS+=(--notes "Leeway MCP $V. Changes: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md"); fi
+            case "$V" in *-*) FLAGS+=(--prerelease --latest=false) ;; *) FLAGS+=(--latest) ;; esac
+            gh release create "$TAG" "${FLAGS[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release upload "$TAG" "server/dist/leeway-mcp-$V.mcpb" server/dist/leeway-mcp.mcpb server/dist/leeway-mcp.mcpb.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          case "$V" in *-*) ;; *) gh release edit "$TAG" --latest --repo "$GITHUB_REPOSITORY" ;; esac
+      - name: The stable download link serves this bundle
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+        run: |
+          curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/latest.mcpb" https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb
+          cmp "$RUNNER_TEMP/latest.mcpb" server/dist/leeway-mcp.mcpb && echo "releases/latest/download/leeway-mcp.mcpb is this build"

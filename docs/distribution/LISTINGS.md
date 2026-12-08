@@ -139,12 +139,12 @@ Caveats: `agent-chat.jpg` has an old "9 tools" label in its sidebar, and `policy
 - **Display name:** `Leeway: spending guardrails for AI agents` (short field: `Leeway Wallet (leeway-mcp)`)
 - **Short description:** L160 · **About (if asked):** the medium description
 - **Category:** Finance (second: Security)
-- **Claim** after indexing (the repository belongs to an organization, so the FAQ asks for `glama.json`): commit it at the repository root, then run the claim flow on the listing's `/admin` page:
+- **Claim** after indexing: `glama.json` is committed at the repository root, naming `Leeway-mcp`, the GitHub **user** account that owns the repository (the FAQ requires the file only for organization-owned repositories, so it is belt and braces). Run the claim flow on the listing's `/admin` page signed in as `Leeway-mcp`; to add another maintainer, add their GitHub username to the list:
 
 ```json
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
-  "maintainers": ["<owner GitHub username>"]
+  "maintainers": ["Leeway-mcp"]
 }
 ```
 

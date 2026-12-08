@@ -2,7 +2,9 @@
 // Checks that what the site promises about installing Leeway is true on the npm registry:
 //   1. the package named in every `npx -y <name>` snippet on the site exists on npm and is not a placeholder;
 //   2. the version the homepage shows as "latest release" is published on npm;
-//   3. every downloadable bundle the site links to (a .mcpb or a GitHub release asset) really exists.
+//   3. every downloadable bundle the site links to (a .mcpb or a GitHub release asset) really exists, and the Claude
+//      Desktop button (index.html, docs.html) uses the stable release-asset URL from mcpb-config.mjs, whether it is
+//      still "coming with the next release" (data-mcpb-url, no link) or a live download (href, checked in 3).
 //   4. the static burn figures in index.html (shown before JS runs) match site/token/burns.json (offline check).
 //   5. break-leeway.html shows no reward amount, payout wallet or red-team count that differs from
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
@@ -27,6 +29,7 @@ import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkImageClaims } from './image-claims.mjs';
 import { catalogue } from '../src/profiles.js';
+import { MCPB_URL } from './mcpb-config.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -38,6 +41,18 @@ const names = new Set();
 for (const [, html] of pages) for (const m of html.matchAll(/npx\s+(?:-y\s+)?([a-z0-9@/._-]+)/gi)) if (!m[1].startsWith('-')) names.add(m[1].replace(/@[\d.]+.*$/, ''));
 const home = pages[0][1];
 const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)?.[1];
+
+// Claude Desktop button (offline): one per install block, always the stable asset URL, never a tag-pinned or
+// hand-typed one. A "soon" button carries the URL in data-mcpb-url (not an href, so nothing is linked); a live one
+// is an href, which the HEAD check at the end requires to download.
+for (const [name, html] of pages) {
+  const urls = [...html.matchAll(/data-mcpb-url="([^"]+)"/g)].map((m) => m[1]);
+  const links = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')).filter((u) => /\.mcpb(?:[?#]|$)/.test(u));
+  const soon = (html.match(/data-install-link="mcpb"[^>]*aria-disabled="true"/g) || []).length;
+  const live = (html.match(/<a\b[^>]*data-install-link="mcpb"[^>]*href="/g) || []).length;
+  for (const u of [...urls, ...links]) check(`${name}: Claude Desktop bundle URL is the stable release asset`, u === MCPB_URL, u === MCPB_URL ? '' : `${u} (expected ${MCPB_URL})`);
+  if (['index.html', 'docs.html'].includes(name)) check(`${name}: exactly one Claude Desktop bundle button`, soon + live === 1, `soon ${soon} · live ${live}`);
+}
 
 // Burn fallback text must match the committed snapshot (refresh both with community/burns/snapshot.mjs).
 {
@@ -142,7 +157,13 @@ for (const [name, html] of devPages) {
 // The Claude Desktop bundle button must never point at a file that is not on GitHub yet.
 const assets = new Set();
 for (const [, html] of pages) for (const m of html.matchAll(/href="([^"]+)"/g)) if (/\.mcpb(?:[?#]|$)|\/releases\/(?:latest\/)?download\//.test(m[1])) assets.add(m[1].replace(/&amp;/g, '&'));
-if (!assets.size) console.log('- no downloadable bundle linked yet (the .mcpb button says "coming with the next release")');
+if (!assets.size) {
+  let status = 0;
+  try { status = (await fetch(MCPB_URL, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) })).status; } catch (e) { status = e.name; }
+  console.log(status === 200
+    ? `- note: ${MCPB_URL} downloads now; switch the button with node server/scripts/mcpb-button.mjs`
+    : `- no downloadable bundle linked yet (the .mcpb button says "coming with the next release"; ${MCPB_URL} answers HTTP ${status})`);
+}
 for (const u of assets) {
   let status = 0;
   try { status = (await fetch(u, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) })).status; } catch (e) { status = e.name; }
