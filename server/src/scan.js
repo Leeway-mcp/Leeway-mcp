@@ -22,8 +22,8 @@ const MAX_SKILL_FILES = 3000;
 const MAX_SKILL_DEPTH = 4;
 const SKILL_EXT = new Set(['', '.md', '.markdown', '.txt', '.json', '.jsonc', '.yaml', '.yml', '.toml', '.js', '.mjs', '.cjs', '.ts', '.py', '.sh', '.bash', '.zsh', '.ps1', '.bat', '.cmd', '.env', '.ini', '.cfg', '.conf', '.rb', '.go', '.rs', '.lua']);
 const DOCS = 'https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCAN.md';
-export const LEEWAY_FIX = 'put Leeway in front (see the end of the report)';
-export const LEEWAY_FRONT = `Put Leeway in front: give the agent Leeway (npx -y leeway-mcp with LEEWAY_PROFILE=payments) instead of a raw key or a payment server. The agent asks Leeway to pay and never handles the key; Leeway puts per-transaction and daily limits, allow-lists and owner approval in front of every spend, and records each one in a hash-chained ledger (run it where the agent's OS user cannot read its files: docs/ISOLATION.md). Then remove the keys from the files above, and the servers the agent should not call directly. How: ${DOCS}#put-leeway-in-front`;
+export const FRONT_FIX = 'put Leeway in front (see the end of the report)';
+export const FRONT_TEXT = `Put Leeway in front: give the agent Leeway (npx -y leeway-mcp with LEEWAY_PROFILE=payments) instead of a raw key or a payment server. The agent asks Leeway to pay and never handles the key; Leeway puts per-transaction and daily limits, allow-lists and owner approval in front of every spend, and records each one in a hash-chained ledger (run it where the agent's OS user cannot read its files: docs/ISOLATION.md). Then remove the keys from the files above, and the servers the agent should not call directly. How: ${DOCS}#put-leeway-in-front`;
 
 /* ------------------------------------------------------------------ reading (read-only, bounded) */
 // lstat, then one read with flag 'r'. A symlinked config file is followed (dotfile managers link them); a directory, a
@@ -119,7 +119,7 @@ export function runScan(o = {}) {
           severity: x.hit.severity, kind: 'plaintext-secret', secretKind: x.hit.kind, client: c.client, file: c.path, line: x.line, server: s.name, fingerprint: x.hit.fingerprint,
           title: x.hit.severity === 'critical' ? `Plain-text ${x.hit.kind === 'seed-phrase' ? 'seed phrase' : 'private key'}` : 'Plain-text secret',
           what: `${x.hit.label} in ${x.field === 'args' ? 'the command line' : x.field}${x.field === 'args' ? ` (${x.name})` : ` ${x.name}`} of server "${s.name}" in ${where} (fingerprint ${x.hit.fingerprint}). Any program, sync tool or backup that can read this file has it${x.hit.severity === 'critical' ? ', and with it the wallet' : ''}.`,
-          fix: `Delete it from this file and treat it as leaked: ${x.hit.severity === 'critical' ? 'move the funds to a new wallet' : 'rotate it'}. If a server must hold a secret, load it from the OS keychain or an environment reference, not from this file; for a key that pays, ${LEEWAY_FIX}.`,
+          fix: `Delete it from this file and treat it as leaked: ${x.hit.severity === 'critical' ? 'move the funds to a new wallet' : 'rotate it'}. If a server must hold a secret, load it from the OS keychain or an environment reference, not from this file; for a key that pays, ${FRONT_FIX}.`,
         });
       }
       if (a.money && !s.disabled) {
@@ -128,20 +128,20 @@ export function runScan(o = {}) {
           severity: sev, kind: 'can-move-money', client: c.client, file: c.path, line: s.line, server: s.name,
           title: a.money.level === 'heuristic' ? 'May move money' : 'Can move money',
           what: `Server "${s.name}"${a.id.pkg ? ` (${a.id.pkg})` : a.id.host ? ` (${a.id.host})` : ''} in ${where}: ${a.money.reasons.join('; ')}. The agent can call it directly; Leeway's limits and approvals do not apply to it.`,
-          fix: a.money.level === 'heuristic' ? `Check what its tools do. If it can pay, sign or trade, ${LEEWAY_FIX}.` : `Remove it, or keep it read-only, and ${LEEWAY_FIX}.`,
+          fix: a.money.level === 'heuristic' ? `Check what its tools do. If it can pay, sign or trade, ${FRONT_FIX}.` : `Remove it, or keep it read-only, and ${FRONT_FIX}.`,
         });
         if (!a.limits.length && a.money.level !== 'heuristic') add({
           severity: 'medium', kind: 'no-spending-limit', client: c.client, file: c.path, line: s.line, server: s.name,
           title: 'No spending limit',
           what: `Server "${s.name}" in ${where} can move money and its config sets no limit, budget or cap (no *LIMIT*, *BUDGET*, *MAX_* or similar setting; heuristic: a limit it keeps elsewhere is not seen).`,
-          fix: `Set the server's own limit if it has one, and ${LEEWAY_FIX}.`,
+          fix: `Set the server's own limit if it has one, and ${FRONT_FIX}.`,
         });
         const auto = a.autoApproved;
         if (auto.length) add({
           severity: 'high', kind: 'auto-approved-payment', client: c.client, file: c.path, line: s.line, server: s.name,
           title: 'Payment tool runs without asking',
           what: `Server "${s.name}" in ${where} auto-approves ${auto.slice(0, 5).join(', ')}: the agent can pay without you seeing a prompt.`,
-          fix: `Remove these tools from autoApprove / alwaysAllow, and ${LEEWAY_FIX}.`,
+          fix: `Remove these tools from autoApprove / alwaysAllow, and ${FRONT_FIX}.`,
         });
       }
       if (s.envFile) add({ severity: 'info', kind: 'env-file', client: c.client, file: c.path, line: s.line, server: s.name, title: 'Environment file not read', what: `Server "${s.name}" loads its environment from an envFile, which this scan does not open (it reads known config paths only).`, fix: 'Check that file for keys yourself.' });
@@ -168,7 +168,7 @@ export function runScan(o = {}) {
           severity: hit.severity, kind: 'plaintext-secret', secretKind: hit.kind, client: c.client, file: c.path, line: n + 1, fingerprint: hit.fingerprint,
           title: hit.severity === 'critical' ? `Plain-text ${hit.kind === 'seed-phrase' ? 'seed phrase' : 'private key'}` : 'Plain-text secret',
           what: `${hit.label} in this ${c.client} config file, outside any server entry it understood (fingerprint ${hit.fingerprint}).`,
-          fix: `Delete it and treat it as leaked: move the funds to a new wallet or rotate it; ${LEEWAY_FIX}.`,
+          fix: `Delete it and treat it as leaked: move the funds to a new wallet or rotate it; ${FRONT_FIX}.`,
         });
       }
     });
@@ -193,7 +193,7 @@ export function runScan(o = {}) {
           severity: x.hit.severity, kind: 'plaintext-secret', secretKind: x.hit.kind, client: s.client, file: f, line: x.line, skill: unit, fingerprint: x.hit.fingerprint,
           title: x.hit.severity === 'critical' ? `Plain-text ${x.hit.kind === 'seed-phrase' ? 'seed phrase' : 'private key'} in a ${s.kind === 'skills' ? 'skill' : s.kind.replace(/s$/, '')}` : 'Plain-text secret in a skill',
           what: `${x.hit.label} in ${s.kind === 'skills' ? 'skill' : s.kind.replace(/s$/, '')} "${unit}" (fingerprint ${x.hit.fingerprint}). Every agent that loads it can read it.`,
-          fix: `Delete it and treat it as leaked: move the funds to a new wallet; ${LEEWAY_FIX}.`,
+          fix: `Delete it and treat it as leaked: move the funds to a new wallet; ${FRONT_FIX}.`,
         });
       }
       if (a.keyLines.length) {
@@ -216,7 +216,7 @@ export function runScan(o = {}) {
   const leeway = servers.filter((s) => s.leeway && (s.leeway.match === 'package' || s.leeway.remote));
   const report = {
     tool: 'leeway-mcp scan', version: SCAN_VERSION, generatedAt: (o.now ?? new Date()).toISOString(), platform, home, project,
-    offline: true, readOnly: true, putLeewayInFront: LEEWAY_FRONT,
+    offline: true, readOnly: true, putLeewayInFront: FRONT_TEXT,
     summary: {
       configFiles: read.length,
       clients: [...new Set(read.map((f) => f.client))],
@@ -245,7 +245,7 @@ function settingsFindings(c, data, add) {
     severity: 'high', kind: 'auto-approved-payment', client: c.client, file: c.path, line: lineOf(allow, allow.indexOf(pay[0])),
     title: 'Payment tool runs without asking',
     what: `permissions.allow lets ${pay.slice(0, 5).join(', ')}${pay.length > 5 ? ', …' : ''} run without a prompt: the agent can pay, sign or trade without you seeing it.`,
-    fix: `Remove these entries from permissions.allow, and ${LEEWAY_FIX}.`,
+    fix: `Remove these entries from permissions.allow, and ${FRONT_FIX}.`,
   });
   const plugins = data?.enabledPlugins && typeof data.enabledPlugins === 'object' ? Object.keys(data.enabledPlugins).filter((k) => /^leeway@/i.test(k) && data.enabledPlugins[k]) : [];
   if (plugins.length) add({ severity: 'info', kind: 'leeway', client: c.client, file: c.path, line: null, title: 'Leeway plugin is enabled', what: `The Leeway Claude Code plugin (${plugins.join(', ')}) is enabled: read-only Leeway server, check-before-you-pay skill and a warn-only hook for payment tools of other servers.`, fix: 'Nothing to do. The plugin warns but does not block: the servers above still bypass Leeway unless you remove them.' });
@@ -290,7 +290,7 @@ export function renderText(report, { verbose = false } = {}) {
     out.push('');
   }
   if (verbose) { out.push('Checked'); for (const p of report.checked) out.push(`  ${tilde(p)}`); out.push(''); }
-  if (report.findings.some((f) => f.fix.includes(LEEWAY_FIX))) out.push(LEEWAY_FRONT, '');
+  if (report.findings.some((f) => f.fix.includes(FRONT_FIX))) out.push(FRONT_TEXT, '');
   out.push(`${report.note} Details: ${DOCS}`);
   // config text (server names, paths) is attacker-controlled: no control or bidi character reaches the terminal
   return redact(out.join('\n'), report._secrets ?? []).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩]/g, '?') + '\n';

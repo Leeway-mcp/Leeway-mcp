@@ -569,11 +569,11 @@ export function identify(s, secrets = []) {
 
 // Leeway by what it runs: the leeway-mcp package (npx, a global install), the image, or a source checkout's
 // server/src/index.js. A server that is only *named* leeway is not trusted as Leeway: its money signals still count.
-const LEEWAY_SOURCE = /leeway-mcp[\\/](?:server[\\/])?src[\\/]index\.js$/i;
+const SOURCE_CHECKOUT_RE = /leeway-mcp[\\/](?:server[\\/])?src[\\/]index\.js$/i;
 export function leewayInfo(s, id) {
   const cmdBase = path.basename(String(s.command).replace(/\\/g, '/')).toLowerCase();
   const byPackage = id.bare === 'leeway-mcp' || /^(ghcr\.io\/)?leeway-mcp\/leeway-mcp(:[\w.-]+)?$/i.test(id.pkg ?? '')
-    || /^leeway-mcp(\.cmd|\.exe)?$/.test(cmdBase) || [s.command, ...s.args].some((t) => LEEWAY_SOURCE.test(String(t)));
+    || /^leeway-mcp(\.cmd|\.exe)?$/.test(cmdBase) || [s.command, ...s.args].some((t) => SOURCE_CHECKOUT_RE.test(String(t)));
   const byName = /^leeway$/i.test(s.name);
   if (!byPackage && !byName) return null;
   const env = s.env;
