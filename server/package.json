@@ -35,6 +35,7 @@
     "bench": "node bench/run.mjs",
     "prepack": "node scripts/copy-changelog.mjs",
     "sync-site": "node scripts/sync-site.mjs",
+    "test:sign-or-dont": "node test/sign-or-dont.js",
     "update-psl": "node scripts/update-psl.mjs",
     "update-sanctions": "node scripts/update-sanctions.mjs",
     "build:mcpb": "node scripts/build-mcpb.mjs",
