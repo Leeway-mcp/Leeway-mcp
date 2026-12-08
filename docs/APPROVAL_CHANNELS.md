@@ -137,6 +137,8 @@ export LEEWAY_ELICIT=preview                                   # in the MCP clie
 - **The link is not a credential.** It is an approve-only decision link marked as a chat-client link: its page always asks for the owner passphrase, never the 4-character code; it has no deny twin; and wrong passphrases through it are counted apart from your Slack, Discord and email links (5 per request, 10 an hour, then 15 minutes locked), so an agent that sees the URL cannot lock you out of the other links. Every other rule of decision links applies: GET never decides, CSRF pair and same origin, binding to the exact request and agent, re-checked under the lock, single use, short lifetime.
 - **When nothing is sent.** No owner key (or its encrypted file is not on this server), decision links off, a plain-http base URL on another host, team mode (links can only deny there), HTTP mode. The stdio start-up log says which.
 - **Check the address.** The prompt names your decision host and the page names your base URL. Leeway never asks for a passphrase, code or key inside a chat.
+- **Look-alike recipients.** The agent can open the URL too, so the page shows no more than the agent already reads: for a look-alike recipient, a shortened comparison only, never the full address you know or where it came from. Compare the full addresses in Telegram, the Slack, Discord or email message, or `leeway-mcp approvals`, before you approve.
+- **Budgets are per process.** Guess limits and the lock reset when the process serving `/decide` restarts: run `leeway-mcp decisions` as its own process (ideally another OS user, [ISOLATION.md](ISOLATION.md)) rather than inside a stdio server the agent's client starts.
 
 ## Settings
 

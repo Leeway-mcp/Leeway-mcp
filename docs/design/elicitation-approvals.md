@@ -151,12 +151,18 @@ The token binds the agent that asked (`a`), as every link does, and the stdio se
 | **Passphrase in clear** (plain-http base URL on a remote host) | | No prompt is sent unless the base URL is https or a loopback address; the page also refuses the passphrase off https/loopback (existing). |
 | **Prompt injection through the message** | | Fixed text; only the validated request id and the configured host are inserted. |
 | **Information in the URL** | The token encodes the request id, `paramsHash`, agent id, content digest and times, base64url (readable). | No credential, no personal data, nothing the agent does not already know about its own request. The URL is not a pre-authenticated credential (spec "MUST NOT"). |
+| **What the page shows the agent** (red team AI-1, fixed) | The agent can GET the page of a URL it was handed. Before the fix, the page rendered the owner-facing reasons: for a look-alike recipient, the full known counterparty and where it came from, which S42 keeps from the agent (an oracle for "which address does the owner trust?"). | A chat-client page renders the agent-facing view (`agentApprovalView`: a look-alike reason names only a shortened diff, never the known address in full or its source), so it never shows more than `approval_status` already gives the agent. For a look-alike it tells the owner to compare the full addresses in Telegram, the Slack, Discord or email message, or `leeway-mcp approvals`. Links sent to the owner's own channels keep the full owner text. Tested. |
 | **Configuration tampering** (an agent edits `config.env` to turn it on) | | `LEEWAY_ELICIT` is environment only (`ENV_ONLY`), and only `preview` turns it on. |
 | **HTTP clients** | The HTTP client is the agent. | Never sent in HTTP mode. |
 
+**Residual risks found by red team AI (not fixed, by design).**
+
+- **AI-2: budgets are per process.** The guess budgets and lock (decision links and chat-client links alike) and the prompt rate limits live in the memory of the process that serves `/decide` or sends the prompt. When the decision endpoint runs inside the stdio server (`LEEWAY_DECISION_PORT`) and the agent controls that server's lifecycle (its MCP client starts it), restarting it resets them, so the 10-an-hour bound becomes 10 per restart. Each guess still costs an scrypt unlock (N=2^15) against a passphrase of at least 10 characters, and every wrong one stays in the ledger (`link_auth_failed`), so the radar's `link_guessing` alert still sees them across restarts. Mitigation: run the decision endpoint as its own long-lived process (`leeway-mcp decisions`), ideally as a separate OS user the agent cannot restart ([ISOLATION.md](../ISOLATION.md)). This was already true of every decision link before this preview.
+- **AI-3: the agent can trip an owner-opted radar pause.** If the owner set `LEEWAY_RADAR_PAUSE_ON` to include `link_guessing`, an agent that holds a chat-client URL can post 5 wrong passphrases (about 10 an hour fit in the budget) and trigger the pause, which turns every `allow` into `needs_approval` for `LEEWAY_RADAR_PAUSE_MIN` minutes. This fails safe: it only makes the agent ask more often, and it never approves anything. It is the same as an agent with any decision link today.
+
 **What this does not cover (L2).** An agent with a shell as the server's OS user can read the decision-link secret and the encrypted owner key file. It still needs the passphrase; a keylogger or a compromised browser on the owner's machine is out of scope, as for every channel. Run the server as a separate OS user ([ISOLATION.md](../ISOLATION.md)).
 
-## 5. Tests (`server/test/elicit.js`, 58 checks, in `npm test`)
+## 5. Tests (`server/test/elicit.js`, 62 checks, in `npm test`)
 
 - Preview off: no elicitation even to a URL-capable client; no `_meta`; `tools/list` identical; the whole existing suite passes unchanged.
 - Env-only setting; `on` is refused (only `preview`).
@@ -168,6 +174,7 @@ The token binds the agent that asked (`a`), as every link does, and the stdio se
 - The page: passphrase field only, no code, the "approved nothing" note; GET decides nothing; URL alone, URL plus code, passphrase without the CSRF pair: refused; the passphrase approves with an owner signature through `decide()`.
 - Replay (GET and POST after the decision, after a rollback of `approvals.json`), expiry (410), forged `ch` (on a deny, unknown value: 400; stripped: 403).
 - Separate budget: 5 wrong passphrases lock the chat-client link; ledger entries marked; the owner's own link still approves.
+- Red team AI-1: a look-alike of a configured counterparty parked through a prompt: the chat-client page shows neither the full known address nor its source, shows the shortened reason and where to compare the full addresses; the owner's own Slack/email link still shows the full owner text.
 - Team mode, plain-http remote base URL, decision links off: nothing sent; in team mode a chat-client link minted earlier shows no approve button and its POST is refused. Rate limit 5 per 10 minutes.
 - Over real stdio (spawned `src/index.js`): one prompt for the parked request, its token valid against the shared store, the request still pending after "accept".
 - Nothing logged carries the URL, the token, the secret or the passphrase.

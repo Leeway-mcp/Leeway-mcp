@@ -8,7 +8,8 @@
 // token); the client's accept, decline, cancel, error or silence approves nothing and changes no result; the page asks
 // for the owner passphrase only, never the code; replay, rollback and expiry hold; forged channel markers are refused;
 // guesses through a chat-client link use their own budget; no owner key, team mode or a plain-http remote base URL
-// means nothing is sent; rate limits; nothing logged carries the URL or token.
+// means nothing is sent; rate limits; nothing logged carries the URL or token; the chat-client page never shows the
+// owner-only look-alike text (red team AI-1).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +28,9 @@ fs.writeFileSync(secretFile, `${SECRET_HEX}\n`, { mode: 0o600 });
 const AGENT_TOKEN = 'agent-token-must-never-appear-0123456789';
 const ADMIN_TOKEN = 'admin-token-must-never-appear-9876543210';
 const PASS = 'correct horse battery staple 42';
+// red team AI-1: a counterparty the owner configured (known) and a vanity look-alike of it
+const KNOWN = '0x1234' + 'a'.repeat(32) + '5678';
+const LOOKALIKE = '0x1234' + 'b'.repeat(32) + '5678';
 for (const k of Object.keys(process.env)) {
   if (/^LEEWAY_(RADAR|SLACK|SMTP|EMAIL|DISCORD|SP_|SAFE|PRIVY|TURNKEY|INTENT_|SESSION_|GRANT_MAX|PROXY)/.test(k)) delete process.env[k];
 }
@@ -35,7 +39,7 @@ Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000',
-  LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: '', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
+  LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: `${KNOWN}=100`, LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
   LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
   LEEWAY_DECISION_SECRET_FILE: secretFile, LEEWAY_DECISION_BASE_URL: 'http://127.0.0.1:3334', LEEWAY_PROFILE: 'full',
   LEEWAY_HTTP_TOKEN: AGENT_TOKEN, LEEWAY_ADMIN_TOKEN: ADMIN_TOKEN, LEEWAY_DECISION_LINK_TTL_MIN: '15',
@@ -245,6 +249,23 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   fs.writeFileSync(approvalsFile, JSON.stringify(db));
   const rolled = await openLink(link);
   check('replay after approvals.json is rolled back to pending: refused by the ledger', rolled.r.status === 409 && /already decided/.test(rolled.html));
+}
+
+/* ---- red team AI-1: the chat-client page shows no more than the agent reads (S42 look-alike text) ---- */
+{
+  elicit._resetElicitState();
+  const c = await connect({ preview: true });
+  const r = await c.client.callTool({ name: 'send_transaction', arguments: { chain: 'base-sepolia', to: LOOKALIKE, value: '0.0001' } });
+  const out = JSON.parse(textOf(r));
+  await until(() => elicitationsIn(c.sent).length === 1);
+  const stored = getApprovalRecord(out.approval_id);
+  check('AI-1 setup: a look-alike of a configured counterparty parks, the stored owner reason names the known address in full and its source, the agent result does not', out.status === 'pending_approval' && (stored.reasons || []).some((x) => x.includes(KNOWN) && x.includes('from your allowlist or counterparty budgets')) && !textOf(r).includes(KNOWN), (stored.reasons || []).join(' | ').slice(0, 160));
+  const chatPage = await openLink(elicitationsIn(c.sent)[0].params.url);
+  check('AI-1: the chat-client page shows neither the full known address nor its source', chatPage.r.status === 200 && !chatPage.html.includes(KNOWN) && !chatPage.html.includes(KNOWN.slice(2)) && !/from your allowlist or counterparty budgets|you paid before/.test(chatPage.html));
+  check('AI-1: it shows the shortened, agent-facing look-alike reason and tells the owner where to compare the full addresses', /looks like a counterparty known to the owner/.test(chatPage.html) && /Look-alike address\./.test(chatPage.html) && /leeway-mcp approvals/.test(chatPage.html));
+  const ownerPage = await openLink(decisions.decisionLinks(out.approval_id).approve);
+  check('AI-1: the owner\'s own Slack/email link for the same request still shows the full known address and its source', ownerPage.r.status === 200 && ownerPage.html.includes(KNOWN) && /from your allowlist or counterparty budgets/.test(ownerPage.html) && !/Look-alike address\./.test(ownerPage.html));
+  c.restore();
 }
 
 /* ---- expiry and forged markers ---- */

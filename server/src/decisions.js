@@ -55,10 +55,10 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL } from './approvals.js';
+import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL, agentApprovalView } from './approvals.js';
 import { teamRequested, linkCanApprove, LINK_DECIDER } from './team.js';
 import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey } from './owner.js';
-import { approvalDecidedInLedger, recordEvent } from './policy.js';
+import { approvalDecidedInLedger, recordEvent, isLookalikeReason } from './policy.js';
 import { approvalLines, formats } from './content.js';
 import { numEnv } from './config.js';
 
@@ -289,9 +289,16 @@ function readForm(req, limit = 8192) {
 const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, ...(r.agentLabel != null && { agent_label: r.agentLabel }), summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt, ...(r.details && { details: r.details }) });
 
 function confirmPage(req, res, token, record, decision, payload) {
-  const facts = approvalLines(publicView(record), formats.plain).join('\n');
   const approving = decision === 'approve';
   const fromChat = payload.ch === ELICIT_CHANNEL;
+  // A chat-client link was handed to the MCP client, which may be the agent: its page shows no more than the agent
+  // already reads (agentApprovalView: a look-alike reason names a shortened diff, never the known address in full or its
+  // source, threat model S42). Links sent to the owner's own channels keep the full owner text.
+  const view = fromChat ? agentApprovalView(publicView(record)) : publicView(record);
+  const facts = approvalLines(view, formats.plain).join('\n');
+  const lookalikeNote = fromChat && (record.reasons || []).some(isLookalikeReason)
+    ? '\n<p class="muted"><b>Look-alike address.</b> This page, opened from your chat client, shows only a shortened comparison. Compare the full addresses in Telegram, the Slack, Discord or email message, or <code>leeway-mcp approvals</code> in a terminal before you approve.</p>'
+    : '';
   const budget = budgetOf(payload);
   const needPass = approving && (ownerKeyConfigured() || fromChat);
   const nonce = b64u(crypto.randomBytes(18));
@@ -322,7 +329,7 @@ function confirmPage(req, res, token, record, decision, payload) {
     fields = `<p>Type this code to confirm: <span class="code">${esc(codeOf(token, nonce))}</span></p><label>Code<input name="code" autocomplete="off" required minlength="4" maxlength="8" autocapitalize="characters"></label>`;
   }
   reply(res, 200, `Confirm: ${approving ? 'approve' : 'deny'} ${record.id}`, `<h1>${approving ? 'Approve' : 'Deny'} request ${esc(record.id)}?</h1>
-<pre>${esc(facts)}</pre>${fromChat ? '\n<p class="muted">Opened from your chat client (an MCP link prompt). Accepting that prompt approved nothing: only your owner passphrase on this page does. Leeway never asks for a passphrase, code or key inside a chat.</p>' : ''}
+<pre>${esc(facts)}</pre>${fromChat ? '\n<p class="muted">Opened from your chat client (an MCP link prompt). Accepting that prompt approved nothing: only your owner passphrase on this page does. Leeway never asks for a passphrase, code or key inside a chat.</p>' : ''}${lookalikeNote}
 <p class="muted">Nothing has been decided yet. Check that this page is on your own Leeway address (${esc(decisionBaseUrl() || 'not configured')}). ${approving ? 'Approving allows this exact request once, for the agent that asked, until it expires.' : 'Denying cannot be undone; the agent can ask again.'} This page works until ${esc(new Date(payload.exp).toISOString().slice(11, 16))} UTC.</p>
 <form method="post" action="decide"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}">${fields}${canSubmit ? `<button class="${approving ? 'approve' : 'deny'}" type="submit">Confirm: ${approving ? 'approve once' : 'deny'}</button>` : ''}</form>`, { 'Set-Cookie': cookie });
 }
