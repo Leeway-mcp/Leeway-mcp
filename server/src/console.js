@@ -26,6 +26,7 @@ import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, deny
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
+import { passkeyRp, listPasskeys } from './passkeys.js';
 import { listIntents } from './intents.js';
 import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 
@@ -160,7 +161,28 @@ function channelChecks(env, { ok, warn, bad }) {
       }
     }
   }
+  passkeyChecks(env, { ok, warn, bad });
   return on;
+}
+
+/** Passkey approvals (preview, passkeys.js). No row at all while LEEWAY_PASSKEY is unset or off. */
+function passkeyChecks(env, { ok, warn, bad }) {
+  const v = String(env.LEEWAY_PASSKEY ?? '').trim();
+  if (!v || v === 'off') return;
+  if (v !== 'preview') { warn('passkeys', `LEEWAY_PASSKEY=${v.slice(0, 20)} is neither "preview" nor "off": passkey approvals stay off`, 'set LEEWAY_PASSKEY=preview to try them, or unset it'); return; }
+  const rp = passkeyRp((env.LEEWAY_DECISION_BASE_URL || '').trim().replace(/\/+$/, ''));
+  if (rp.error) { bad('passkeys (preview)', rp.error, 'set LEEWAY_DECISION_BASE_URL to https://<your domain> (or http://localhost:<port> on this machine)'); return; }
+  if (!linkCanApprove(env)) warn('passkeys (preview)', 'team mode: decision links can only deny, so a passkey approves nothing', 'approvers approve with their own key (`approve <id> --as <approver>`) or their own Telegram button');
+  let all = [];
+  try { all = listPasskeys(); } catch { /* reported as none */ }
+  const usable = all.filter((k) => !k.problem);
+  for (const k of all.filter((x) => x.problem)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}) cannot approve: ${k.problem}`, /revoked/.test(k.problem) ? 'nothing to do (remove it from passkeys.json if you like)' : 'enroll it again with `leeway-mcp passkey add`, or revoke it');
+  if (!usable.length) warn('passkeys (preview)', `on, but no passkey can approve on ${rp.origin} yet`, 'run `leeway-mcp passkey add --label <name>` in a terminal (the decision endpoint must be running)');
+  else {
+    const synced = usable.filter((k) => k.synced !== 'device-bound').length;
+    ok('passkeys (preview)', `${usable.length} passkey(s) can approve on ${rp.origin} (RP ID ${rp.rpId}) · user verification required · challenge bound to the request id, parameters, use-by time and page text, single use${synced ? ` · ${synced} sync-capable or synced (whoever controls that cloud account can approve)` : ''} · preview, no red team yet`);
+  }
+  if (!ownerKeyConfigured()) warn('passkeys (preview)', 'no owner key: a passkey replaces the typed code, but approvals.json and the CLI are still trusted (threat model L2)', 'run `leeway-mcp owner-key init`: passkeys are then signed at enrollment and verified again when an approval is used');
 }
 
 /**

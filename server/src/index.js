@@ -82,7 +82,8 @@ import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE } from './agents.js';
-import { handleDecision, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
+import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey } from './passkeys.js';
+import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 
@@ -97,13 +98,16 @@ const TEAM_GRANT_USAGE = {
   grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
   session: 'session propose --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | session approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | session proposals [--as <approver> --server <url>]',
 };
-const USAGE = teamGrantsEnabled() ? USAGE_BASE
+const USAGE_TEAM = teamGrantsEnabled() ? USAGE_BASE
   .replace(' | revoke-grant <id> |', ` | ${TEAM_GRANT_USAGE.grant} | revoke-grant <id> |`)
   .replace(' | intent list|', ` | ${TEAM_GRANT_USAGE.session} | intent list|`) : USAGE_BASE;
+// passkey approvals (preview): the command is listed only with LEEWAY_PASSKEY=preview
+const PASSKEY_USAGE = 'passkey add [--label <name>] | passkey list | passkey revoke <id or label>';
+const USAGE = passkeyPreview() ? USAGE_TEAM.replace(' | decision-secret ', ` | ${PASSKEY_USAGE} | decision-secret `) : USAGE_TEAM;
 // USAGE as one alternative per line, and the lines of one command
 const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
 const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version', 'team'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'passkey', 'policy', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version', 'team'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -866,12 +870,48 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'passkey': {
+    // passkey approvals (preview, passkeys.js): owner-only, from a terminal. Enrolling needs the owner passphrase when an
+    // owner key is configured; revoking needs a terminal only (it takes a way to approve away)
+    try {
+      const sub = argv[1] || 'list';
+      if (!passkeyPreview()) throw new Error(`passkey approvals are a preview and off: set LEEWAY_PASSKEY=preview in the environment of this command and of the server${passkeySettingError() ? ` (${passkeySettingError()})` : ''}`);
+      const tty = () => { if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error(`passkey ${sub} is run from a terminal only (stdin is not a TTY): run this command yourself in a terminal`); };
+      if (sub === 'list') {
+        const all = listPasskeys();
+        if (!all.length) { console.log('No passkeys. Add one with `leeway-mcp passkey add --label <name>` (a terminal on the server\'s machine).'); break; }
+        for (const k of all) console.log(`${k.cred}  ${k.label || '-'}  ${k.alg}  ${k.synced}  added ${String(k.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${k.problem ? `CANNOT APPROVE: ${k.problem}` : 'can approve'}`);
+        break;
+      }
+      if (sub === 'add') {
+        tty();
+        const signer = ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the new passkey): ')) : null;
+        const { url, token, exp } = beginEnrollment({ label: opt('label', 'passkey') });
+        console.error(`Open this link on the device that will hold the passkey (works once, until ${new Date(exp).toISOString().slice(11, 16)} UTC):\n\n  ${url}\n\nThe decision endpoint must be running (leeway-mcp decisions, or http) with LEEWAY_PASSKEY=preview. Waiting...`);
+        const reg = await awaitRegistration(token);
+        console.error(`A passkey was created (${reg.alg === -8 ? 'EdDSA' : 'ES256'}, ${reg.be ? (reg.bs ? 'synced to a cloud account' : 'sync-capable') : 'device-bound'}).`);
+        const code = await promptPassphrase('Type the code the page shows (XXXX-XXXX): ');
+        const e = confirmEnrollment(token, { code, signer });
+        console.log(`Passkey ${e.cred} (${e.label}) enrolled${ownerKeyConfigured() ? ', signed with the owner key' : ''}. It can approve on ${e.origin} decision pages while LEEWAY_PASSKEY=preview.`);
+        break;
+      }
+      if (sub === 'revoke') {
+        tty();
+        const r = revokePasskey(argv[2], { reason: opt('reason', null) });
+        console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''} revoked: recorded in the ledger, it approves nothing from now on (approved requests it signed and not used yet are void too, with an owner key).`);
+        break;
+      }
+      throw new Error(`usage: leeway-mcp ${PASSKEY_USAGE.replace(/ \| passkey /g, ' | ')}`);
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'decisions': {
     if (!decisionSecretLoaded()) { log(`refusing to start: no decision-link secret at ${decisionSecretFile} (run \`leeway-mcp decision-secret init\`)`); process.exit(1); }
     await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1'), log });
     if (!decisionBaseUrl()) log('warning: LEEWAY_DECISION_BASE_URL is not set, so approval messages carry no links');
     if (!linkCanApprove()) log('team approvals are on: decision links can only deny. Approvers approve with `leeway-mcp approve <id> --as <approver>` (their own key) or their own Telegram button');
     else if (ownerKeyConfigured()) log('owner key on: approving from a link needs the owner passphrase on the confirmation page (https, or a loopback address on this machine)');
+    if (passkeyPreview()) log('passkey approvals (preview) on: an enrolled passkey can approve on the confirmation page (`leeway-mcp passkey list`)');
     break;
   }
   case 'safe-proposals': {
@@ -993,6 +1033,8 @@ async function serveHttp() {
       // decision links (Slack, Discord, email): authorised by the one-time link token alone, never by a
       // bearer token; GET only shows a confirmation page, POST decides (decisions.js)
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
+      // passkey enrollment (preview, LEEWAY_PASSKEY=preview; 404 otherwise): the one-time link from `leeway-mcp passkey add`
+      if (url.pathname === '/passkey/enroll') return await handlePasskeyEnroll(req, res, url);
 
       // team approvals: approvers vote from their own machines with their own keys (teamhttp.js); no bearer token
       if (await handleTeamHttp(req, res, url, { send, body })) return;

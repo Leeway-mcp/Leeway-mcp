@@ -37,6 +37,12 @@
 // deny denies the whole request, like a deny without --as; it is never recorded as a vote, so a `via:key` rule treats
 // every link action as non-key.
 //
+// Passkey approvals (PREVIEW, passkeys.js, off unless LEEWAY_PASSKEY=preview): with the preview on and a passkey enrolled,
+// the confirmation page of an approve link also offers "Approve once with a passkey". The passkey signs a challenge the
+// server derives from this approval (id, paramsHash, use-by time, the digest of what the page shows, an expiry and a
+// one-time nonce); it replaces the passphrase or the typed code, never the CSRF pair, the same-origin check, the team rule
+// (links only deny in team mode) or the attempt limits. With the preview off, the page and the POST are exactly as above.
+//
 //   LEEWAY_DECISION_BASE_URL=https://leeway.example.com   (or http://127.0.0.1:3334 on this machine)   env only
 //   LEEWAY_DECISION_SECRET_FILE=~/.leeway-mcp/decision-link.key   (default; created by decision-secret init)   env only
 //   served by `leeway-mcp decisions`, by `leeway-mcp http` at /decide, or by the stdio server when
@@ -46,7 +52,8 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL } from './approvals.js';
+import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL, decisionPayload, approvalUseMin } from './approvals.js';
+import { passkeyPreview, mintApprovalChallenge, verifyApprovalAssertion, enrollmentFor, completeRegistration } from './passkeys.js';
 import { teamRequested, linkCanApprove, LINK_DECIDER } from './team.js';
 import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey } from './owner.js';
 import { approvalDecidedInLedger, recordEvent } from './policy.js';
@@ -95,7 +102,7 @@ const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
   : JSON.stringify(v ?? null));
 // binds the link to what the owner was shown: editing the stored summary, value, reasons, counterparty, agent or expiry voids it
-const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }) })).digest('base64url').slice(0, 22);
+export const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }) })).digest('base64url').slice(0, 22);
 
 /** Mints the token for one decision on one stored approval record. */
 export function mintToken(record, decision, now = Date.now()) {
@@ -268,10 +275,18 @@ function confirmPage(req, res, token, record, decision, payload) {
   } else if (approving) {
     fields = `<p>Type this code to confirm: <span class="code">${esc(codeOf(token, nonce))}</span></p><label>Code<input name="code" autocomplete="off" required minlength="4" maxlength="8" autocapitalize="characters"></label>`;
   }
+  // passkey approvals (preview): a second form, posted by the page script after the passkey signed the challenge
+  const pk = approving && linkCanApprove() && !linkLock() && passkeyPreview()
+    ? mintApprovalChallenge({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), useMin: approvalUseMin(), linkExp: payload.exp })
+    : null;
+  const scriptNonce = pk ? b64u(crypto.randomBytes(16)) : null;
+  const pkBlock = pk ? `<form method="post" action="decide" id="pkform"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}"><input type="hidden" name="pk_nonce" value="${esc(pk.nonce)}"><input type="hidden" name="pk_id"><input type="hidden" name="pk_ad"><input type="hidden" name="pk_cdj"><input type="hidden" name="pk_sig">
+<button class="approve" type="button" id="pkbtn" data-challenge="${esc(pk.challenge)}" data-rpid="${esc(pk.rpId)}" data-allow="${esc(JSON.stringify(pk.allow))}">Approve once with a passkey</button> <span class="muted">(preview)</span><p class="muted" id="pkerr"></p></form>
+<script nonce="${scriptNonce}">${PASSKEY_GET_JS}</script><p class="muted">Or confirm below.</p>` : '';
   reply(res, 200, `Confirm: ${approving ? 'approve' : 'deny'} ${record.id}`, `<h1>${approving ? 'Approve' : 'Deny'} request ${esc(record.id)}?</h1>
-<pre>${esc(facts)}</pre>
+<pre>${esc(facts)}</pre>${pkBlock}
 <p class="muted">Nothing has been decided yet. Check that this page is on your own Leeway address (${esc(decisionBaseUrl() || 'not configured')}). ${approving ? 'Approving allows this exact request once, for the agent that asked, until it expires.' : 'Denying cannot be undone; the agent can ask again.'} This page works until ${esc(new Date(payload.exp).toISOString().slice(11, 16))} UTC.</p>
-<form method="post" action="decide"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}">${fields}${canSubmit ? `<button class="${approving ? 'approve' : 'deny'}" type="submit">Confirm: ${approving ? 'approve once' : 'deny'}</button>` : ''}</form>`, { 'Set-Cookie': cookie });
+<form method="post" action="decide"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}">${fields}${canSubmit ? `<button class="${approving ? 'approve' : 'deny'}" type="submit">Confirm: ${approving ? 'approve once' : 'deny'}</button>` : ''}</form>`, { 'Set-Cookie': cookie, ...(pk && { 'Content-Security-Policy': withScript(scriptNonce) }) });
 }
 
 /** Handles /decide. GET (and HEAD) only renders; POST decides. Agent or admin bearer tokens are ignored. */
@@ -303,7 +318,15 @@ export async function handleDecision(req, res, url) {
       if (lock) return nothing(res, 429, lock);
       const used = triesUsed.get(record.id) || 0;
       if (used >= MAX_PASS_TRIES) return nothing(res, 429, `Too many wrong ${ownerKeyConfigured() ? 'passphrases' : 'codes'} for ${record.id}: this link is locked. Approve in a terminal or in Telegram.`);
-      if (ownerKeyConfigured()) {
+      if (passkeyPreview() && form.get('pk_nonce') != null) {
+        // passkey (preview): the assertion replaces the passphrase or the code; a refused one counts as a wrong attempt
+        const v = verifyApprovalAssertion({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), form: { nonce: form.get('pk_nonce'), id: form.get('pk_id'), ad: form.get('pk_ad'), cdj: form.get('pk_cdj'), sig: form.get('pk_sig') } });
+        if (!v.ok) {
+          failedAttempt(record.id, 'passkey');
+          return nothing(res, 403, v.error, `<p class="muted">${Math.max(0, MAX_PASS_TRIES - used - 1)} attempts left. Open the link again to try again.</p>`);
+        }
+        signer = v.signer;
+      } else if (ownerKeyConfigured()) {
         if (!passphraseTransportOk(req)) return nothing(res, 403, 'The owner passphrase is only accepted over https (an https LEEWAY_DECISION_BASE_URL), or on a loopback base URL opened on this machine.');
         try { signer = unlockOwnerKey(String(form.get('passphrase') || ''), ownerKeyFile); } catch (e) {
           if (e.code === 'ENOENT') return nothing(res, 403, `the owner key file is not on this server (${ownerKeyFile}): approve in a terminal or in Telegram`);
@@ -325,12 +348,55 @@ export async function handleDecision(req, res, url) {
   }
 }
 
+/* ---------------- passkeys (preview, passkeys.js) ---------------- */
+
+const withScript = (n) => HEADERS['Content-Security-Policy'].replace("default-src 'none';", `default-src 'none'; script-src 'nonce-${n}';`);
+// shared by both pages: base64url <-> bytes
+const B64U_JS = "const u=(s)=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),(c)=>c.charCodeAt(0));const e=(a)=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');";
+// the approval page: asks the browser for an assertion over the server's challenge, then posts it with the form
+const PASSKEY_GET_JS = `(()=>{${B64U_JS}const b=document.getElementById('pkbtn'),f=document.getElementById('pkform'),out=document.getElementById('pkerr');if(!b||!f)return;if(!window.PublicKeyCredential){out.textContent='This browser cannot use passkeys here.';b.disabled=true;return;}b.addEventListener('click',async()=>{b.disabled=true;out.textContent='';try{const d=b.dataset;const c=await navigator.credentials.get({publicKey:{challenge:u(d.challenge),rpId:d.rpid,allowCredentials:JSON.parse(d.allow).map((id)=>({type:'public-key',id:u(id)})),userVerification:'required',timeout:120000}});f.pk_id.value=e(c.rawId);f.pk_ad.value=e(c.response.authenticatorData);f.pk_cdj.value=e(c.response.clientDataJSON);f.pk_sig.value=e(c.response.signature);f.submit();}catch(x){b.disabled=false;out.textContent='The passkey was not used ('+(x&&x.name||'error')+'). Nothing was decided.';}});})();`;
+// the enrollment page: creates the passkey (EdDSA or ES256, user verification required, no attestation)
+const PASSKEY_CREATE_JS = `(()=>{${B64U_JS}const b=document.getElementById('pkbtn'),f=document.getElementById('pkform'),out=document.getElementById('pkerr');if(!b||!f)return;if(!window.PublicKeyCredential){out.textContent='This browser cannot create passkeys here.';b.disabled=true;return;}b.addEventListener('click',async()=>{b.disabled=true;out.textContent='';try{const d=b.dataset;const c=await navigator.credentials.create({publicKey:{challenge:u(d.challenge),rp:{id:d.rpid,name:'Leeway'},user:{id:u(d.user),name:d.label,displayName:'Leeway owner ('+d.label+')'},pubKeyCredParams:[{type:'public-key',alg:-8},{type:'public-key',alg:-7}],authenticatorSelection:{userVerification:'required',residentKey:'preferred'},attestation:'none',excludeCredentials:JSON.parse(d.exclude).map((id)=>({type:'public-key',id:u(id)})),timeout:120000}});f.att.value=e(c.response.attestationObject);f.cdj.value=e(c.response.clientDataJSON);f.submit();}catch(x){b.disabled=false;out.textContent='No passkey was created ('+(x&&x.name||'error')+').';}});})();`;
+
+/**
+ * Handles /passkey/enroll (preview; 404 with it off). GET renders the page that creates the passkey for a pending
+ * `leeway-mcp passkey add`; POST takes the browser's registration response and shows the code the owner types back into
+ * the terminal. The one-time link token is the only credential; the POST must also be same-origin.
+ */
+export async function handlePasskeyEnroll(req, res, url) {
+  const notFound = () => { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); };
+  if (!passkeyPreview()) return notFound();
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const token = url.searchParams.get('t');
+    const c = enrollmentFor(token);
+    if (!c.ok) return c.code === 404 ? notFound() : reply(res, c.code, 'Leeway passkey', `<h1>Nothing to enroll</h1><p>${esc(c.error)}</p>`);
+    const p = c.pending;
+    const n = b64u(crypto.randomBytes(16));
+    return reply(res, 200, 'Add a Leeway passkey', `<h1>Add a passkey for Leeway approvals</h1>
+<p>This creates a passkey named <b>${esc(p.label)}</b> for <b>${esc(p.origin)}</b>. You started this with <code>leeway-mcp passkey add</code>; if you did not, close this page.</p>
+<p class="muted">Preview. Your device asks for your PIN, fingerprint or face. Leeway stores only the public key. This link works once, until ${esc(new Date(p.exp).toISOString().slice(11, 16))} UTC.</p>
+<form method="post" action="enroll" id="pkform"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="att"><input type="hidden" name="cdj">
+<button class="approve" type="button" id="pkbtn" data-challenge="${esc(p.challenge)}" data-rpid="${esc(p.rpId)}" data-user="${esc(p.userId)}" data-label="${esc(p.label)}" data-exclude="${esc(JSON.stringify(p.exclude))}">Create passkey</button><p class="muted" id="pkerr"></p></form>
+<script nonce="${n}">${PASSKEY_CREATE_JS}</script>`, { 'Content-Security-Policy': withScript(n) });
+  }
+  if (req.method !== 'POST') { res.writeHead(405, { ...HEADERS, Allow: 'GET, HEAD, POST' }); return res.end(page('Method not allowed', '<p>Method not allowed.</p>')); }
+  if (!/^application\/x-www-form-urlencoded\b/i.test(String(req.headers?.['content-type'] || ''))) return reply(res, 415, 'Leeway passkey', '<h1>Nothing enrolled</h1><p>A passkey is only enrolled from the enrollment page.</p>');
+  const cross = crossSiteError(req);
+  if (cross) return reply(res, 403, 'Leeway passkey', `<h1>Nothing enrolled</h1><p>This did not come from the enrollment page (${esc(cross)}).</p>`);
+  let form;
+  try { form = await readForm(req, 32768); } catch { return reply(res, 413, 'Leeway passkey', '<h1>Nothing enrolled</h1><p>The request is too large.</p>'); }
+  const r = completeRegistration(form.get('t'), { attestationObject: form.get('att'), clientDataJSON: form.get('cdj') });
+  if (!r.ok) return r.code === 404 ? notFound() : reply(res, r.code, 'Leeway passkey', `<h1>Nothing enrolled</h1><p>${esc(r.error)}</p>`);
+  return reply(res, 200, 'Leeway passkey', `<h1>Passkey created: one more step</h1><p>Type this code in the terminal where <code>leeway-mcp passkey add</code> is waiting:</p><p class="code">${esc(r.code)}</p><p class="muted">The passkey approves nothing until you do. If no terminal is waiting for it, close this page: nothing is enrolled.</p>`);
+}
+
 /** A listener that serves only /decide and /health. Used by `leeway-mcp decisions` and the stdio server (LEEWAY_DECISION_PORT). */
 export function startDecisionServer({ port, host = '127.0.0.1', log = () => {} } = {}) {
   const srv = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
+      if (url.pathname === '/passkey/enroll') return await handlePasskeyEnroll(req, res, url);
       if (url.pathname === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"ok":true,"name":"leeway-mcp-decisions"}'); }
       res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found');
     } catch { if (!res.headersSent) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad request'); } }
