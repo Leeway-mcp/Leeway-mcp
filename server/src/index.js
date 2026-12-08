@@ -85,6 +85,7 @@ import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken
 import { handleDecision, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
+import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
 
 const VERSION = '1.1.0';
 const argv = process.argv.slice(2);
@@ -868,6 +869,7 @@ switch (cmd) {
   }
   case 'decisions': {
     if (!decisionSecretLoaded()) { log(`refusing to start: no decision-link secret at ${decisionSecretFile} (run \`leeway-mcp decision-secret init\`)`); process.exit(1); }
+    startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
     await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1'), log });
     if (!decisionBaseUrl()) log('warning: LEEWAY_DECISION_BASE_URL is not set, so approval messages carry no links');
     if (!linkCanApprove()) log('team approvals are on: decision links can only deny. Approvers approve with `leeway-mcp approve <id> --as <approver>` (their own key) or their own Telegram button');
@@ -902,6 +904,7 @@ switch (cmd) {
     const { proxySettings, startProxy } = await import('./firewall.js');
     const s = proxySettings(process.env, { upstream: opt('upstream'), host: opt('host'), port: opt('port'), chain: opt('chain') });
     if (s.errors.length) { console.error(`[leeway-firewall] refusing to start:\n  ${s.errors.join('\n  ')}`); process.exit(1); }
+    startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
     try { await startProxy(s, { version: VERSION }); } catch (e) { console.error(`[leeway-firewall] refusing to start: ${e.message}`); process.exit(1); }
     startTelegramPolling();
     if (!ownerKeyConfigured()) console.error('[leeway-firewall] warning: no owner key. Any process running as this OS user can approve through the CLI or the approvals file. Run `leeway-mcp owner-key init`.');
@@ -911,6 +914,7 @@ switch (cmd) {
     // multi-agent mode: this stdio process is one registered agent (LEEWAY_AGENT_ID), with its own tools and limits
     let agent;
     try { agent = stdioAgent(); } catch (e) { console.error(`[leeway-mcp] refusing to start: ${e.message}`); process.exit(1); }
+    startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment; before the tools are registered
     const server = createServer({ agent });
     await server.connect(new StdioServerTransport());
     startTelegramPolling();
@@ -957,7 +961,7 @@ function banner(mode, agent = null) {
   const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
   // a URL channel the sender refuses is not listed (enabledChannels), and the owner is told why at start-up
   for (const r of refusedChannels()) log(`warning: approval channel refused, nothing is sent to it: ${r} (use an https URL on a public host; LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine)`);
-  log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), 'cli'].join(' + ')}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
+  log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), 'cli'].join(' + ')}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).endpoint}` : ''} · ${tools}`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 
@@ -985,6 +989,7 @@ async function serveHttp() {
     req.on('end', () => { try { ok(s ? JSON.parse(s) : undefined); } catch (e) { bad(e); } });
   });
 
+  startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
   const srv = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {

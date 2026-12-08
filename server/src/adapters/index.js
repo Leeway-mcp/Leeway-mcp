@@ -174,10 +174,27 @@ export async function connectLeeway({ url = process.env.LEEWAY_MCP_URL, token = 
   }
   return {
     mcp,
-    callTool: (toolName, toolArgs = {}, opts = {}) => mcp.callTool({ name: toolName, arguments: toolArgs }, undefined, { timeout: opts.timeoutMs ?? timeoutMs }),
+    // opts.meta: the request's params._meta (only the W3C trace context, see traceMeta), so the server's OpenTelemetry
+    // spans join the agent's trace
+    callTool: (toolName, toolArgs = {}, opts = {}) => mcp.callTool({ name: toolName, arguments: toolArgs, ...(opts.meta && { _meta: opts.meta }) }, undefined, { timeout: opts.timeoutMs ?? timeoutMs }),
     listTools: async () => (await mcp.listTools()).tools,
     close: () => mcp.close(),
   };
+}
+
+/**
+ * The W3C trace context for params._meta of a Leeway tool call, from `traceContext` (createLeewayGuard): a function
+ * returning a traceparent string or {traceparent, tracestate}, read once per call. Anything malformed is left out (the
+ * server then starts a root span). Only these two keys are ever sent: nothing else of the agent's context reaches Leeway.
+ */
+export function traceMeta(traceContext) {
+  if (typeof traceContext !== 'function') return null;
+  let v;
+  try { v = traceContext(); } catch { return null; }
+  const tp = typeof v === 'string' ? v : v?.traceparent;
+  if (typeof tp !== 'string' || !/^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/.test(tp.trim())) return null;
+  const ts = typeof v === 'object' && typeof v?.tracestate === 'string' && v.tracestate.length <= 512 && /^[\x20-\x7e]+$/.test(v.tracestate) ? v.tracestate : null;
+  return { traceparent: tp.trim(), ...(ts && { tracestate: ts }) };
 }
 
 /** 127.0.0.0/8, ::1 and localhost: where plain http keeps the token on this machine. */
@@ -289,8 +306,10 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
  * @param {number} [o.pollMs] how often to ask Leeway while waiting (default 2000)
  * @param {string[]} [o.include] only these tools (default: every tool the server exposes, plus the actions)
  * @param {string[]} [o.exclude] never these tools
+ * @param {Function} [o.traceContext] returns the agent's current W3C trace context (a traceparent string, or {traceparent,
+ *   tracestate}); sent as params._meta so a server with OpenTelemetry export on (LEEWAY_OTEL_ENDPOINT) joins the agent's trace
  */
-export function createLeewayGuard({ client = null, actions = {}, store: rawStore = new Map(), waitForOwnerMs = 0, pollMs = 2000, recordTtlMs = 6 * 3600_000, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, signingTimeoutMs = DEFAULT_SIGNING_TIMEOUT_MS, unknownCooldownMs = UNKNOWN_COOLDOWN_MS, include = null, exclude = [], idempotency = true } = {}) {
+export function createLeewayGuard({ client = null, actions = {}, store: rawStore = new Map(), waitForOwnerMs = 0, pollMs = 2000, recordTtlMs = 6 * 3600_000, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, signingTimeoutMs = DEFAULT_SIGNING_TIMEOUT_MS, unknownCooldownMs = UNKNOWN_COOLDOWN_MS, include = null, exclude = [], idempotency = true, traceContext = null } = {}) {
   if (!client && !Object.keys(actions).length) throw new Error('createLeewayGuard needs a Leeway client (connectLeeway) or at least one action');
   const store = guardStore(rawStore);
   const inflight = new Map(); // by tool call key (promises: per process by nature)
@@ -324,7 +343,8 @@ export function createLeewayGuard({ client = null, actions = {}, store: rawStore
       if (!client) return { ...refused(name, `no Leeway client: ${name} cannot be routed`), unreachable: true };
       if (isSigning && idempotencyKey && !keyed) await tools();
       const sent = { ...args, ...(approvalId && { approval_id: approvalId }), ...(isSigning && idempotencyKey && keyed?.has(name) && { idempotency_key: idempotencyKey }) };
-      const res = await client.callTool(name, sent, { timeoutMs: isSigning ? signingTimeoutMs : callTimeoutMs });
+      const meta = traceMeta(traceContext);
+      const res = await client.callTool(name, sent, { timeoutMs: isSigning ? signingTimeoutMs : callTimeoutMs, ...(meta && { meta }) });
       return classifyToolResult(name, res);
     } catch (e) {
       const msg = cut(e?.message ?? e, 300);

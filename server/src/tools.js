@@ -25,6 +25,7 @@ import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
 import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
 import { MAX_HEX_DATA } from './hex.js';
+import { traceTool } from './otel.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -76,7 +77,10 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // is model-only (`_meta.ui.visibility` ["model"]), so no app view can call it. No tool is added.
   const apps = mcpAppsSetting().on;
   const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => withCard(name, await cb(...args), { mine, visible }) : cb);
-  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config) } : config, alive(card(name, cb))) : undefined);
+  // OpenTelemetry (otel.js, opt-in): one span per call when LEEWAY_OTEL_ENDPOINT is set; otherwise traceTool returns the
+  // callback itself. It wraps the agent check too, so a call refused for a disabled agent is a span as well
+  const traced = (name, cb) => traceTool(name, cb, { agentId: agent?.id ?? null });
+  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config) } : config, traced(name, alive(card(name, cb)))) : undefined);
   if (apps) registerCardResource(server);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
