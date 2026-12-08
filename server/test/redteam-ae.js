@@ -256,6 +256,10 @@ async function scenario(name) {
       const g = P.createGrant({ counterparty: G, maxUsdTotal: 10, hours: 1 });
       P.record({ valueUsd: 1, counterparty: G, memo: 'tx under grant', grant: g.id });
       check('a spend under a grant the owner made for that counterparty makes it known', P.evaluate({ valueUsd: 0.5, recipient: GL }).lookalike?.length === 1);
+      // doctor counts the x402 / MPP spends written without a pay-to (the two 1.0.x-shaped entries above)
+      const d = spawnSync(process.execPath, [path.join(HERE, '..', 'src', 'index.js'), 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 120_000 });
+      const row = (d.stdout + d.stderr).split('\n').find((l) => /look-alike/.test(l)) ?? '';
+      check('doctor: a look-alike row counts the x402 / MPP spends recorded without a pay-to, and says what to do', /2 x402 \/ MPP spend\(s\) in the ledger record no pay-to/.test(row) && /LEEWAY_ALLOWLIST or LEEWAY_COUNTERPARTY_LIMITS/.test(d.stdout + d.stderr), row || (d.stdout + d.stderr).slice(-600));
       break;
     }
     case 'break-lock-turns': {
