@@ -2,7 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://leeway.icu/</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-05</lastmod>
   </url>
   <url>
     <loc>https://leeway.icu/docs.html</loc>
@@ -14,11 +14,11 @@
   </url>
   <url>
     <loc>https://leeway.icu/privacy.html</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-05</lastmod>
   </url>
   <url>
-    <loc>https://leeway.icu/rewards.html</loc>
-    <lastmod>2026-12-03</lastmod>
+    <loc>https://leeway.icu/giveaway.html</loc>
+    <lastmod>2026-12-05</lastmod>
   </url>
   <url>
     <loc>https://leeway.icu/leaderboard.html</loc>
@@ -34,7 +34,7 @@
   </url>
   <url>
     <loc>https://leeway.icu/token.html</loc>
-    <lastmod>2026-12-04</lastmod>
+    <lastmod>2026-12-05</lastmod>
   </url>
   <url>
     <loc>https://leeway.icu/treasury.html</loc>
@@ -51,5 +51,11 @@
   <url>
     <loc>https://leeway.icu/compare.html</loc>
     <lastmod>2026-12-06</lastmod>
+    <loc>https://leeway.icu/feedback.html</loc>
+    <lastmod>2026-12-04</lastmod>
+  </url>
+  <url>
+    <loc>https://leeway.icu/crew.html</loc>
+    <lastmod>2026-12-05</lastmod>
   </url>
 </urlset>

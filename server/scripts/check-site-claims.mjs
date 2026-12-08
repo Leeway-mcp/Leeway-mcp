@@ -17,6 +17,15 @@
 //      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
 //      date they were checked (offline, except the npm lookup).
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
+//  11. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
+//      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
+//  12. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
+//      community/crew/config.json says (no threshold number while it is null), and the crew pages carry no
+//      yield/earn/returns wording, no chat or polls, and the anti-phishing line (offline, crew-claims.mjs).
+//  13. Agent profiles: site/agent/ is CSP-strict, verifies statements in the browser with verified-core, has no
+//      yield words, and any committed profile file is built from a verified statement (offline, agent-claims.mjs).
+//  14. no holder rewards: the site never says "holder rewards" or "rewards epoch", no page or the sitemap links the
+//      old rewards page, and rewards.html is a short noindex notice (offline check, see site-claims-rewards.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -26,6 +35,10 @@ import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkImageClaims } from './image-claims.mjs';
+import { checkSiteOps, readSiteOpsFiles } from './site-claims-ops.mjs';
+import { checkCrew, readCrewFiles } from './crew-claims.mjs';
+import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
+import { checkNoHolderRewards, readNoHolderRewardsFiles } from './site-claims-rewards.mjs';
 import { catalogue } from '../src/profiles.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -108,6 +121,16 @@ for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(na
 
 // Docker image: never "published" before a published image exists (the 1.0.0 one was not pushed).
 for (const [name, ok, extra] of checkImageClaims(root)) check(name, ok, ok ? '' : extra);
+// Consent and analytics: first-party, opt-in, consent.js always before analytics.js, no third-party trackers.
+for (const [name, ok, extra] of checkSiteOps(readSiteOpsFiles(root))) check(name, ok, extra);
+
+// Crew Pass: the page shows only what community/crew/config.json says.
+for (const [name, ok, extra] of checkCrew(readCrewFiles(root))) check(name, ok, ok ? '' : extra);
+
+// Agent profiles (Crew Pass M5): strict page, verified in the browser, no yield words, profiles only from verified statements.
+for (const [name, ok, extra] of await checkAgentPages(readAgentFiles(root))) check(name, ok, ok ? '' : extra);
+// No holder rewards (owner decision, 2026-12-05): no page promises or links them; the old URL is a noindex notice.
+for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, extra);
 
 let registry;
 try {

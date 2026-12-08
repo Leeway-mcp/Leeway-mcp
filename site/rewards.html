@@ -3,34 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>$LEEWAY Holder Rewards &amp; Giveaway | Leeway</title>
-  <meta name="description" content="Hold $LEEWAY on Robinhood Chain and get rewarded every epoch. Rewards follow how much you held and for how long, computed by open-source code from public chain data. Check your wallet and enter the first $LEEWAY giveaway." />
+  <title>No rewards for holding $LEEWAY | Leeway</title>
+  <meta name="description" content="Leeway does not pay rewards for holding $LEEWAY and has no plans to: no staking, nothing hold-to-earn. Holding $LEEWAY unlocks Leeway Crew Pass: access, not payouts. The giveaway moved to its own page." />
+  <meta name="robots" content="noindex, follow" />
   <meta name="theme-color" content="#06060a" />
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="rewards.css" />
+  <link rel="stylesheet" href="ops.css" />
+  <link rel="stylesheet" href="giveaway.css" />
   <link rel="canonical" href="https://leeway.icu/rewards.html" />
-  <meta property="og:title" content="$LEEWAY Holder Rewards | Leeway" />
-  <meta property="og:description" content="Hold $LEEWAY. Rewards follow how much and how long you hold. Time-weighted, open-source, verifiable from public chain data." />
-  <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="Leeway" />
-  <meta property="og:url" content="https://leeway.icu/rewards.html" />
-  <meta property="og:image" content="https://leeway.icu/assets/og-rewards.png" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Leeway holder rewards: hold $LEEWAY, held longer counts more. Time-weighted, open source, public chain data." />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:site" content="@Leewayicu" />
-  <meta name="twitter:title" content="$LEEWAY Holder Rewards | Leeway" />
-  <meta name="twitter:description" content="Hold $LEEWAY. Rewards follow how much and how long you hold. Time-weighted, open-source, verifiable from public chain data." />
-  <meta name="twitter:image" content="https://leeway.icu/assets/og-rewards.png" />
-  <meta name="twitter:image:alt" content="Leeway holder rewards: hold $LEEWAY, held longer counts more. Time-weighted, open source, public chain data." />
-  <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Leeway","item":"https://leeway.icu/"},{"@type":"ListItem","position":2,"name":"Holder rewards","item":"https://leeway.icu/rewards.html"}]}
-  </script>
 </head>
 <body class="rw-body">
   <div class="noise" aria-hidden="true"></div>
@@ -55,7 +39,6 @@
         <a href="index.html#guard">Extension</a>
         <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
         <a href="token.html">Token</a>
-        <a href="rewards.html" class="is-active" aria-current="page">Rewards</a>
         <a href="leaderboard.html">Leaderboard</a>
         <a href="index.html#roadmap">Roadmap</a>
         <a href="developers.html" class="nav-dev">Developers</a>
@@ -71,289 +54,48 @@
       </div>
     </div>
     <div class="mobile-menu" id="mobileMenu">
-      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="rewards.html" aria-current="page">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="developers.html">Developers</a><a href="docs.html">Docs</a>
+      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="developers.html">Developers</a><a href="docs.html">Docs</a>
       <a href="index.html#install" class="btn btn--gold">Get started ✦</a>
     </div>
   </header>
 
-  <div class="rw-demo" id="demoBanner" role="status" hidden><b>DEMO DATA</b><span>Fake numbers for local testing. Not real rewards.</span><a href="rewards.html">Exit demo</a></div>
-
   <main id="main">
-    <!-- ============ HERO ============ -->
-    <section class="rw-hero">
+    <section class="rw-hero rw-hero--short">
       <div class="rw-hero__frame">
         <div class="hero__glow" aria-hidden="true"></div>
         <div class="hero__grid" aria-hidden="true"></div>
         <div class="container rw-hero__inner">
           <div class="rw-hero__copy">
-            <p class="label reveal">[ Holder rewards ]</p>
-            <h1 class="rw-hero__title reveal">Hold $LEEWAY.<br /><span class="rw-gold">Rewards follow time held.</span></h1>
-            <p class="rw-hero__lead reveal">Every epoch, part of the team's allocation is shared with holders. The longer you hold, and the more you hold, the bigger your share. No staking, no wallet connection, nothing to sign.</p>
-            <div class="rw-chip reveal">
-              <span class="rw-chip__k">$LEEWAY · Robinhood Chain</span>
-              <div class="ca"><code>0x5be29ba60b02e87e50c50b7a75b28cba204ab986</code><button class="copy copy--sm" data-copy="0x5be29ba60b02e87e50c50b7a75b28cba204ab986" type="button" aria-label="Copy $LEEWAY contract address">Copy</button></div>
-            </div>
-            <div class="rw-hero__actions reveal">
-              <a href="https://ponsfamily.com/launchpad/0x5be29ba60b02e87e50c50b7a75b28cba204ab986" class="btn btn--gold" target="_blank" rel="noopener">Trade on Pons <i>↗</i></a>
-              <a href="#check" class="btn btn--ghost">Check your wallet <i>→</i></a>
-              <a href="#contest" class="rw-hero__link">Giveaway <span>→</span></a>
+            <p class="label">[ $LEEWAY ]</p>
+            <h1 class="rw-hero__title">No rewards<br /><span class="rw-gold">for holding</span></h1>
+            <p class="rw-hero__lead">Leeway does not pay anyone for holding $LEEWAY, and it is not planned: no staking, no yield, nothing hold-to-earn. This page used to describe a rewards plan for holders. That plan is dropped.</p>
+            <div class="rw-hero__actions">
+              <a href="crew.html" class="btn btn--gold">Crew Pass <i>→</i></a>
+              <a href="token.html" class="btn btn--ghost">What $LEEWAY does <i>→</i></a>
             </div>
           </div>
-
-          <aside class="rw-epoch reveal corners" aria-labelledby="epochTitle">
-            <div class="rw-epoch__head">
-              <span class="rw-dot" id="epochDot" aria-hidden="true"></span>
-              <h2 id="epochTitle">Current epoch</h2>
-              <em id="epochBadge">Loading</em>
-            </div>
-            <div class="rw-epoch__body" id="epochBody" aria-live="polite">
-              <p class="rw-muted">Loading the latest epoch…</p>
-            </div>
-            <dl class="rw-epoch__facts">
-              <div><dt>Supply</dt><dd>1,000,000,000</dd></div>
-              <div><dt>Chain</dt><dd>Robinhood <small>4663</small></dd></div>
-              <div><dt>Launchpad</dt><dd>Pons</dd></div>
-            </dl>
-          </aside>
-        </div>
-        <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
-      </div>
-    </section>
-
-    <!-- ============ HOW IT WORKS ============ -->
-    <section class="section" id="how">
-      <div class="container">
-        <header class="sec-head reveal">
-          <p class="label">[ How rewards work ]</p>
-          <h2 class="title">Held longer, <span class="fade">counts more</span></h2>
-          <p class="sec-sub">Rewards follow how much you held and for how long. A snapshot alone can be gamed; an average over the whole epoch can't.</p>
-        </header>
-
-        <ol class="rw-steps">
-          <li class="rw-step reveal">
-            <span class="rw-step__n">01</span>
-            <h3>Hold in your own wallet</h3>
-            <p>Keep $LEEWAY in any self-custody wallet on Robinhood Chain. There is nothing to stake, claim or connect.</p>
-          </li>
-          <li class="rw-step reveal">
-            <span class="rw-step__n">02</span>
-            <h3>Your average is measured</h3>
-            <p>We take your time-weighted average balance across the whole epoch. Buying right before the snapshot earns almost nothing.</p>
-          </li>
-          <li class="rw-step reveal">
-            <span class="rw-step__n">03</span>
-            <h3>Fair-share rules</h3>
-            <p>The Pons curve and pool, team and burn addresses are excluded, and each wallet is capped so no single holder takes the pool.</p>
-          </li>
-          <li class="rw-step reveal">
-            <span class="rw-step__n">04</span>
-            <h3>Published, then sent</h3>
-            <p>Each epoch's full results file is published here, chained to the previous one by a SHA-256 manifest, before distributions go out.</p>
-          </li>
-        </ol>
-
-        <aside class="rw-fund card reveal" id="funding" aria-labelledby="fundTitle">
-          <h3 id="fundTitle">Where rewards come from</h3>
-          <p>Holder rewards are paid from the team's token allocation set aside for the community, never from revenue or fees. They are discretionary and not guaranteed: an epoch can be smaller, skipped or changed. We are moving rewards toward activity-based seasons (bounties, testing, Break Leeway findings), so tokens go to people who do work for Leeway, not to balance alone. <a href="token.html">What $LEEWAY does, and what it doesn't →</a></p>
-        </aside>
-
-        <div class="rw-how">
-          <figure class="rw-twab card reveal" aria-labelledby="twabCap">
-            <div class="rw-twab__bar">
-              <span class="rw-twab__k">Illustration</span>
-              <span class="rw-twab__t">One epoch · time →</span>
-            </div>
-            <svg class="rw-twab__svg" id="twabSvg" viewBox="0 0 640 300" role="img" aria-labelledby="twabTitle twabDesc">
-              <title id="twabTitle">Time-weighted balance: two wallets compared</title>
-              <desc id="twabDesc">Wallet A holds 20,000 tokens for the whole epoch, a time-weighted balance of 20,000. Wallet B buys 60,000 tokens when only 3 percent of the epoch is left, a time-weighted balance of 1,800. Wallet A gets about 92 percent of the combined share and wallet B about 8 percent.</desc>
-              <defs>
-                <linearGradient id="twGradA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7dc8a" stop-opacity=".55"/><stop offset="1" stop-color="#c58a2a" stop-opacity=".08"/></linearGradient>
-                <linearGradient id="twGradB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a6b" stop-opacity=".6"/><stop offset="1" stop-color="#ff8a6b" stop-opacity=".08"/></linearGradient>
-                <clipPath id="twClip"><rect id="twClipRect" x="40" y="0" width="560" height="300"/></clipPath>
-              </defs>
-              <!-- grid -->
-              <g class="tw-grid" aria-hidden="true">
-                <line x1="40" y1="122" x2="600" y2="122"/><line x1="40" y1="252" x2="600" y2="252"/>
-                <line x1="40" y1="20" x2="40" y2="262"/><line x1="600" y1="20" x2="600" y2="262"/>
-                <line class="tw-snap" x1="583.2" y1="20" x2="583.2" y2="262"/>
-              </g>
-              <text class="tw-label" x="48" y="38">Wallet A · held all epoch</text>
-              <text class="tw-label" x="48" y="168">Wallet B · bought at the last minute</text>
-              <text class="tw-axis" x="40" y="282">epoch start</text>
-              <text class="tw-axis" x="600" y="282" text-anchor="end">snapshot</text>
-              <g clip-path="url(#twClip)">
-                <!-- A: 20k all epoch (scale: 60k = 92px) -->
-                <rect x="40" y="91.3" width="560" height="30.7" fill="url(#twGradA)"/>
-                <path class="tw-line tw-line--a" d="M40 91.3H600"/>
-                <!-- B: 0 until 97%, then 60k -->
-                <path class="tw-line tw-line--b" d="M40 251.5H583.2V160H600"/>
-                <rect x="583.2" y="160" width="16.8" height="92" fill="url(#twGradB)"/>
-              </g>
-              <line class="tw-head" id="twHead" x1="40" y1="20" x2="40" y2="262"/>
-            </svg>
-            <div class="rw-twab__legend">
-              <div class="rw-twab__row">
-                <i class="sw sw--a" aria-hidden="true"></i>
-                <span>Wallet A</span>
-                <small>at snapshot <b>20,000</b></small>
-                <small>time-weighted <b id="twA">20,000</b></small>
-              </div>
-              <div class="rw-twab__row">
-                <i class="sw sw--b" aria-hidden="true"></i>
-                <span>Wallet B</span>
-                <small>at snapshot <b>60,000</b></small>
-                <small>time-weighted <b id="twB">1,800</b></small>
-              </div>
-              <div class="rw-share" aria-hidden="true">
-                <div class="rw-share__a" id="twShareA" style="width:92%"><span>A · <b id="twPctA">92</b>%</span></div>
-                <div class="rw-share__b"><span>B · <b id="twPctB">8</b>%</span></div>
-              </div>
-            </div>
-            <figcaption id="twabCap">Wallet B holds three times more at the snapshot, but held it for 3% of the epoch. Its share is about 8%.</figcaption>
-          </figure>
-
-          <div class="rw-how__side">
-            <article class="rw-rules card reveal">
-              <h3>Who is excluded</h3>
-              <ul class="checks">
-                <li>Pons bonding curve and liquidity pool addresses</li>
-                <li>Team and treasury wallets, once listed in the <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/community/rewards/config.json" target="_blank" rel="noopener">published exclusion list</a> (each with a reason)</li>
-                <li>Burn and zero addresses</li>
-                <li>Any single wallet above the per-wallet cap is trimmed back</li>
-              </ul>
-            </article>
-            <article class="rw-verify card reveal" id="verify">
-              <p class="label">Verify it yourself</p>
-              <h3>Open code, public data</h3>
-              <p>Every epoch is computed by open-source code from public Robinhood Chain data. Each results file carries a SHA-256 manifest that includes the previous epoch's manifest, so history can't be quietly rewritten. Re-run any epoch and compare.</p>
-              <div class="rw-cmd"><code id="cmdRewards">node community/rewards/compute.mjs --epoch 1</code><button class="copy copy--sm" type="button" data-copy-target="cmdRewards" aria-label="Copy verify command">Copy</button></div>
-              <a class="link-arrow" href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community/rewards" target="_blank" rel="noopener">Read the code on GitHub <i>↗</i></a>
-            </article>
-          </div>
         </div>
       </div>
     </section>
 
-    <!-- ============ CHECKER ============ -->
-    <section class="section rw-check-sec" id="check">
-      <div class="container">
-        <header class="sec-head reveal">
-          <p class="label">[ Eligibility ]</p>
-          <h2 class="title">Check <span class="fade">your wallet</span></h2>
-          <p class="sec-sub">Paste a wallet address to see its result for the latest epoch. This only reads a public file: no wallet connection, no signature.</p>
-        </header>
-
-        <div class="rw-checker card corners reveal">
-          <p class="rw-checker__meta" id="checkMeta">Loading epoch data…</p>
-          <form class="rw-form" id="checkForm" novalidate>
-            <label for="addr">Wallet address</label>
-            <div class="rw-form__row">
-              <input id="addr" name="addr" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="0x…" aria-describedby="addrHint" disabled />
-              <button class="btn btn--gold" id="checkBtn" type="submit" disabled>Check <i>→</i></button>
-            </div>
-            <small id="addrHint" class="rw-form__hint">A Robinhood Chain address: 0x followed by 40 hex characters.</small>
-          </form>
-          <div class="rw-result" id="checkResult" aria-live="polite" aria-atomic="true"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ PAST EPOCHS ============ -->
-    <section class="section rw-epochs-sec" id="epochs" hidden>
-      <div class="container">
-        <header class="sec-head reveal">
-          <p class="label">[ History ]</p>
-          <h2 class="title">Past <span class="fade">epochs</span></h2>
-          <p class="sec-sub">Every epoch, with its manifest hash and the full results file. Each manifest links to the one before it.</p>
-        </header>
-        <div class="rw-table reveal">
-          <table>
-            <caption class="rw-sr">Past reward epochs</caption>
-            <thead><tr><th scope="col">Epoch</th><th scope="col">Window (UTC)</th><th scope="col">Pool</th><th scope="col">Holders</th><th scope="col">Manifest</th><th scope="col"><span class="rw-sr">Data</span></th></tr></thead>
-            <tbody id="epochRows"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ CONTEST ============ -->
-    <section class="section rw-contest-sec" id="contest">
-      <div class="container">
-        <header class="sec-head reveal">
-          <p class="label">[ Giveaway ]</p>
-          <h2 class="title">The first <span class="fade">$LEEWAY giveaway</span></h2>
-          <p class="sec-sub">Free to enter, drawn in the open. The entry list is fixed by a published commitment before the draw, and winners come from a future Robinhood Chain block hash that is hard to predict. It is not trustless: the chain has a centralized sequencer (details in the contest README).</p>
-        </header>
-
-        <div class="rw-contest">
-          <article class="rw-enter card reveal">
-            <div class="rw-enter__head">
-              <h3>How to enter</h3>
-              <em class="rw-pill" id="contestPill">Loading</em>
-            </div>
-            <ol class="rw-enter__list">
-              <li><b>Join <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a></b> on Telegram. You must be a member when you enter and when entries close (we re-check everyone before the draw).</li>
-              <li><b>Open the entry bot</b> and send <code>/enter 0xYourWallet</code></li>
-              <li><b>One entry per person.</b> Duplicate or bot accounts are removed.</li>
-              <li><b>No purchase necessary.</b> You don't need to hold or buy $LEEWAY to enter.</li>
-            </ol>
-            <div class="rw-enter__cta">
-              <a class="btn btn--gold" id="botBtn" href="https://t.me/leewaymcp" target="_blank" rel="noopener" aria-disabled="true" tabindex="-1">Open the entry bot <i>↗</i></a>
-              <span class="rw-muted rw-small" id="botNote">The bot link goes live when entries open.</span>
-            </div>
-            <dl class="rw-prize" id="contestPrize" hidden></dl>
-          </article>
-
-          <article class="rw-timeline card reveal" aria-labelledby="tlTitle">
-            <h3 id="tlTitle">Timeline</h3>
-            <ol class="rw-tl" id="timeline">
-              <li class="rw-tl__i"><i aria-hidden="true"></i><b>Announced soon</b><span>Dates, prizes and the entry bot will appear here.</span></li>
-            </ol>
-          </article>
-        </div>
-
-        <div class="rw-fair card reveal">
-          <div class="rw-fair__copy">
-            <p class="label">Provably fair</p>
-            <h3>How the draw works</h3>
-            <ol class="rw-fair__steps">
-              <li><b>Entries close.</b> The full entry list is hashed and the hash is published here before the draw.</li>
-              <li><b>A future block is fixed.</b> We name a Robinhood Chain block number that hasn't been mined yet.</li>
-              <li><b>Its hash picks the winners.</b> The block hash plus the committed list deterministically selects winners. Same inputs, same result, every time.</li>
-            </ol>
-            <div class="rw-cmd"><code id="cmdDraw">node community/contest/draw.mjs verify</code><button class="copy copy--sm" type="button" data-copy-target="cmdDraw" aria-label="Copy draw verify command">Copy</button></div>
-            <a class="link-arrow" href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community/contest" target="_blank" rel="noopener">Draw code on GitHub <i>↗</i></a>
-          </div>
-          <dl class="rw-proof" id="proof">
-            <div><dt>Entry list hash</dt><dd id="pfCommit">Published when entries close</dd></div>
-            <div><dt>Draw block</dt><dd id="pfBlock">Announced with the hash</dd></div>
-            <div><dt>Block hash</dt><dd id="pfHash">Known only once mined</dd></div>
-            <div><dt>Seed</dt><dd id="pfSeed">Derived at the draw</dd></div>
-          </dl>
-        </div>
-
-        <div class="rw-winners card reveal" id="winners" hidden>
-          <div class="rw-winners__head">
-            <h3>Winners</h3>
-            <span class="rw-muted rw-small" id="winnersMeta"></span>
-          </div>
-          <ol class="rw-winners__list" id="winnersList"></ol>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ DISCLAIMER ============ -->
-    <section class="rw-terms-sec" id="terms">
-      <div class="container">
-        <div class="rw-terms">
-          <h2>The small print</h2>
+    <section class="section rw-note-sec">
+      <div class="container rw-notes">
+        <article class="rw-note card" id="crew-pass">
+          <h2>Leeway Crew Pass · <span data-crew="launch-rewards">beta, launching soon</span></h2>
+          <p>The only thing holding $LEEWAY will do is unlock <b>Leeway Crew Pass</b>: access to features, not payouts.</p>
           <ul>
-            <li>Holder rewards and giveaway prizes are discretionary community distributions from the team's token allocation, never from revenue or fees. They are not an investment return, interest or yield, and nothing on this page is a promise of future distributions or of any token value.</li>
-            <li>Amounts, eligibility rules, exclusions and caps can change between epochs. Each epoch's published results file is what counts.</li>
-            <li>Not available where prohibited by law. You are responsible for any taxes or rules that apply to you.</li>
-            <li>The team never DMs first and will never ask for your seed phrase, a private key, a transaction or a payment to receive rewards or prizes. The only signature we use is the one-time text message in the bot that proves a wallet is yours. Only trust links on leeway.icu and in <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a>.</li>
+            <li><b>Wallet Watch</b>: Telegram alerts for risky activity on your wallets</li>
+            <li><b>Agent alerts</b>: your agent's Spend radar alerts in Telegram</li>
+            <li><b>"Guarded by Leeway"</b> profiles for your agents</li>
           </ul>
-        </div>
+          <p>No staking, no lockups: tokens stay in your wallet. Leeway MCP and Leeway Guard stay free for everyone. How it works: <a href="crew.html">Crew Pass</a>.</p>
+        </article>
+        <article class="rw-note card" id="contest">
+          <h2>Looking for the giveaway?</h2>
+          <p>The first $LEEWAY giveaway has its own page now: how to enter, the timeline, the provably fair draw and the winners.</p>
+          <p><a href="giveaway.html#contest">Go to the giveaway →</a></p>
+          <p>Giveaway prizes, bounties and <a href="break-leeway.html">Break Leeway</a> pay for taking part or for work done.</p>
+        </article>
       </div>
     </section>
   </main>
@@ -374,9 +116,9 @@
             </div>
           </div>
         </div>
-        <div class="fbox"><h3>Quick links</h3><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h3>Quick links</h3><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="token.html">Token utility</a><a href="crew.html">Crew Pass</a><a href="index.html#burns">Burns</a><a href="giveaway.html">Giveaway</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="index.html#roadmap">Roadmap</a></div>
         <div class="fbox"><h3>Developers</h3><a href="docs.html">Documentation</a><a href="developers.html">Build with Leeway</a><a href="compare.html">Payments side by side</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Scripted demo</a></div>
-        <div class="fbox"><h3>Support</h3><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+        <div class="fbox"><h3>Support</h3><a href="https://t.me/LeewayProBot" target="_blank" rel="noopener">Official bot: @LeewayProBot</a><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="feedback.html" data-feedback>Feedback</a><a href="privacy.html#cookies" data-consent-open>Cookie settings</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
       </div>
       <div class="footer__bottom">
         <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>
@@ -390,7 +132,11 @@
     <div class="footer__word" aria-hidden="true">LEEWAY</div>
   </footer>
 
-  <script type="module" src="js/rewards.js"></script>
+  <script>if (location.hash === '#contest') location.replace('giveaway.html#contest');</script>
+  <script type="module" src="js/subpage.js"></script>
   <script type="module" src="js/cursor.js"></script>
+  <script type="module" src="js/consent.js"></script>
+  <script type="module" src="js/analytics.js"></script>
+  <script type="module" src="js/feedback.js"></script>
 </body>
 </html>

@@ -16,6 +16,7 @@
 //   - wording: never "live / open / running" in the static page (the page script shows the status from signed files);
 //     "winners / awarded" only with a signed winners manifest; "paid out / sent" only with one and a confirmed transfer;
 //   - the owner key pinned in the page (<meta name="leeway-owner-key">) equals community/bounty/config.json.
+//   - every Hall of Fame credit quoted as "Found by …:" is a heading in CHANGELOG.md (credits use the changelog wording).
 // Pure functions, no network. Returns [{ name, ok, extra }].
 import fs from 'node:fs';
 import path from 'node:path';
@@ -160,6 +161,12 @@ export function checkBreakLeeway(html, program, changelog = null, rounds = [], c
     const want = redTeamCount(changelog);
     const got = text(rt.inner);
     check('break-leeway: internal red-team count matches CHANGELOG.md', want > 0 && got === String(want), `page ${got} · changelog ${want}`);
+  }
+  if (changelog !== null) {
+    // Credits on the page quote the changelog: a "Found by …:" quote must be one of its headings, word for word.
+    const heads = new Set(changelog.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^Found by [^:]+:$/.test(l)));
+    const missing = [...html.matchAll(/<q>\s*(Found by [^:<]+:)/gi)].map((m) => m[1]).filter((q) => !heads.has(q));
+    check('break-leeway: Hall of Fame "Found by …" credits match a CHANGELOG.md heading', missing.length === 0, missing.join('; '));
   }
 
   // rounds: dates and prizes only from a signed program; exactly one prize slot per rank inside each round section

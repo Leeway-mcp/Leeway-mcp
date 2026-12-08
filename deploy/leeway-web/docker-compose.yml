@@ -20,6 +20,26 @@ services:
     mem_limit: 64m
     cpus: 0.25
 
+  # Crew Pass agent profiles (<name>.json, badge/<name>.svg) written by the crew service. Served by this separate,
+  # minimal container, which mounts only that directory: even if a link were planted there, it could only reach this
+  # container's own image files, never the site, the logs or the stats (docs/OPS-DEPLOY.md C6b). No network but edge.
+  agent-files:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    command: ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]
+    volumes:
+      - /var/lib/leeway-crew-public/agent:/srv:ro
+    tmpfs: ["/data:mode=1777", "/config:mode=1777", "/tmp:mode=1777"] # caddy's autosave, as the unprivileged user
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      edge:
+        aliases: [leeway-agent-files]
+    mem_limit: 32m
+    cpus: 0.1
+
   # Rebuilds a static HTML report from the access log every 10 minutes.
   # No network, read-only log mount, writes only to the report volume.
   goaccess:

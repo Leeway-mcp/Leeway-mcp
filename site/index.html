@@ -14,6 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="ops.css" />
   <script type="importmap">
     { "imports": { "three": "./assets/three.module.min.js" } }
   </script>
@@ -56,7 +57,7 @@
         <a href="#guard">Extension</a>
         <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
         <a href="token.html">Token</a>
-        <a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a>
+        <a href="leaderboard.html">Leaderboard</a>
         <a href="#roadmap">Roadmap</a>
         <a href="developers.html" class="nav-dev">Developers</a>
         <a href="docs.html">Docs</a>
@@ -71,7 +72,7 @@
       </div>
     </div>
     <div class="mobile-menu" id="mobileMenu">
-      <a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="#roadmap">Roadmap</a><a href="#news">Updates</a><a href="developers.html">Developers</a><a href="docs.html">Docs</a>
+      <a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="leaderboard.html">Leaderboard</a><a href="#roadmap">Roadmap</a><a href="#news">Updates</a><a href="developers.html">Developers</a><a href="docs.html">Docs</a>
       <a href="#install" class="btn btn--gold">Get started ✦</a>
     </div>
   </header>
@@ -595,7 +596,7 @@
             <div class="token-card__actions">
               <a href="https://ponsfamily.com/launchpad/0x5be29ba60b02e87e50c50b7a75b28cba204ab986" class="btn btn--gold" target="_blank" rel="noopener">Trade on Pons <i>↗</i></a>
               <a href="token.html" class="btn btn--ghost">What it does <i>→</i></a>
-              <a href="rewards.html" class="btn btn--ghost">Holder rewards <i>→</i></a>
+              <a href="crew.html" class="btn btn--ghost">Crew Pass <i>→</i></a>
             </div>
           </article>
           <div class="token-visual">
@@ -815,8 +816,8 @@
             <div class="stage__card">
               <header><em>Dec 2026</em><span class="st st--gold">Live</span></header>
               <h3>Token Launch</h3>
-              <p>$LEEWAY launched on Pons, the launchpad on Robinhood Chain. MCP and Guard stay free and never require it; no revenue share, no staking yield.</p>
-              <ul><li class="ok">$LEEWAY live on Pons · Robinhood Chain</li><li class="ok">Live burn ledger, read from the chain</li><li class="ok"><a href="token.html">"What $LEEWAY does and doesn't" page</a></li><li>Next: <a href="break-leeway.html">Break Leeway</a>, a bug bounty paid in $LEEWAY</li><li>Next: <a href="treasury.html">treasury</a> run through Leeway, with a public ledger</li><li>Next: Radar alerts bot, priced in $LEEWAY (prices not set yet)</li><li>Planned: hosted betas for holders</li><li>Planned: first external security audit, after 0.8 (none done yet)</li><li>Planned: CoinGecko &amp; CoinMarketCap listing applications</li></ul>
+              <p>$LEEWAY launched on Pons, the launchpad on Robinhood Chain. MCP and Guard stay free and never require it; no revenue share, no staking, no rewards for holding.</p>
+              <ul><li class="ok">$LEEWAY live on Pons · Robinhood Chain</li><li class="ok">Live burn ledger, read from the chain</li><li class="ok"><a href="token.html">"What $LEEWAY does and doesn't" page</a></li><li>Next: <a href="break-leeway.html">Break Leeway</a>, a bug bounty paid in $LEEWAY</li><li>Next: <a href="treasury.html">treasury</a> run through Leeway, with a public ledger</li><li>Next: Radar alerts bot, priced in $LEEWAY (prices not set yet)</li><li id="crew-pass"><span data-crew="launch-roadmap">Beta, launching soon</span>: <b><a href="crew.html">Leeway Crew Pass</a></b>. Hold $LEEWAY to unlock Wallet Watch, agent alerts and "Guarded by Leeway" agent profiles. No staking, no lockups, nothing paid out</li><li>Planned: first external security audit, after 0.8 (none done yet)</li><li>Planned: CoinGecko &amp; CoinMarketCap listing applications</li></ul>
               <div class="stage__kpi"><span>GOAL</span>First Break Leeway payout · public treasury ledger</div>
             </div>
           </article>
@@ -1014,9 +1015,9 @@
             </div>
           </div>
         </div>
-        <div class="fbox"><h3>Quick links</h3><a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="#tools">Tools</a><a href="token.html">Token utility</a><a href="#burns">Burns</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="#roadmap">Roadmap</a></div>
+        <div class="fbox"><h3>Quick links</h3><a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="#tools">Tools</a><a href="token.html">Token utility</a><a href="crew.html">Crew Pass</a><a href="#burns">Burns</a><a href="giveaway.html">Giveaway</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="#roadmap">Roadmap</a></div>
         <div class="fbox"><h3>Developers</h3><a href="docs.html">Documentation</a><a href="developers.html">Build with Leeway</a><a href="compare.html">Payments side by side</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="#terminal">Scripted demo</a></div>
-        <div class="fbox"><h3>Support</h3><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram channel</a><a href="https://t.me/+j7N96cmnZ24yMGQ1" target="_blank" rel="noopener">Community chat</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+        <div class="fbox"><h3>Support</h3><a href="https://t.me/LeewayProBot" target="_blank" rel="noopener">Official bot: @LeewayProBot</a><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram channel</a><a href="https://t.me/+j7N96cmnZ24yMGQ1" target="_blank" rel="noopener">Community chat</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="feedback.html" data-feedback>Feedback</a><a href="privacy.html#cookies" data-consent-open>Cookie settings</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
       </div>
       <div class="footer__bottom">
         <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>
@@ -1038,5 +1039,8 @@
   <script type="module" src="js/cursor.js"></script>
   <script type="module" src="js/burns.js"></script>
   <script type="module" src="js/install.js"></script>
+  <script type="module" src="js/consent.js"></script>
+  <script type="module" src="js/analytics.js"></script>
+  <script type="module" src="js/feedback.js"></script>
 </body>
 </html>

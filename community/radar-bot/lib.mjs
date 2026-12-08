@@ -84,7 +84,21 @@ export function checkSignature(secret, body, header) {
 
 /* ---------- webhook bodies ---------- */
 
-const str = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, max) : '');
+/** Control characters, and invisible or direction-changing ones (bidi overrides and isolates, zero-width, BOM, soft hyphen). */
+export const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const str = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(INVISIBLE, '').slice(0, max) : '');
+/**
+ * Text that comes from a merchant or a counterparty (names, summaries, reasons, titles): links and mentions are
+ * defanged so Telegram does not turn them into live links in the bot's chat. https:// -> hxxps://, a.b -> a[.]b,
+ * @name -> (at)name, a leading /command -> ∕command.
+ */
+export const defang = (s) => String(s)
+  .replace(/\b(h)tt(ps?):\/\//gi, '$1xx$2://')
+  .replace(/([A-Za-z0-9_-])\.(?=[A-Za-z][A-Za-z0-9-]*)/g, '$1[.]')
+  .replace(/@(?=[A-Za-z0-9_])/g, '(at)')
+  .replace(/(^|\s)\/(?=[A-Za-z])/g, '$1\u2215');
+const ext = (v, max) => defang(str(v, max));
+export const MERCHANT_NOTE = '<i>Names here come from the merchant: never follow links in them.</i>';
 const timeOf = (v) => {
   if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
   if (typeof v === 'string' && v.trim()) { const t = Date.parse(v); return Number.isFinite(t) ? t : NaN; }
@@ -111,16 +125,17 @@ export function renderWebhook(body, now = Date.now()) {
     if (t < now - DAY || t > now + 5 * 60_000) return bad('stale or future alert (alert.at must be within the last 24 hours)', 422);
     const seqs = Array.isArray(a.seqs) ? a.seqs.filter((x) => Number.isInteger(x) && x >= 0).slice(0, 20) : [];
     const sev = ['info', 'warn', 'high'].includes(a.severity) ? a.severity : 'info';
-    const title = str(a.title, 120) || str(a.rule, 40) || 'alert';
+    const title = ext(a.title, 120) || str(a.rule, 40) || 'alert';
     const pausedUntil = Number.isFinite(timeOf(a.paused_until)) ? new Date(timeOf(a.paused_until)).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : null;
     return {
       ok: true,
       html: [
         `<b>Leeway radar · ${esc(title)}</b>  [${esc(sev)}]`,
-        esc(str(a.detail, 800)),
+        esc(ext(a.detail, 800)),
         ...(seqs.length ? [`Evidence: ledger seq ${esc(seqs.join(', '))}`] : []),
         ...(pausedUntil ? [`Payments need your approval until ${esc(pausedUntil)} (radar pause).`] : []),
         `<i>${esc(new Date(t).toISOString().slice(0, 16).replace('T', ' '))} UTC · relayed from your server</i>`,
+        MERCHANT_NOTE,
       ].filter(Boolean).join('\n'),
     };
   }
@@ -135,13 +150,14 @@ export function renderWebhook(body, now = Date.now()) {
     else {
       if (n(body.spent_usd) !== null) L.push(`Spent $${esc(n(body.spent_usd).toFixed(2))}${n(body.actions) !== null ? ` in ${esc(n(body.actions))} action(s)` : ''}`);
       const top = Array.isArray(body.top) ? body.top.slice(0, 5).filter((x) => x && typeof x === 'object') : [];
-      if (top.length) L.push(`Top: ${top.map((x) => `${esc(str(x.counterparty, 48))} $${esc((n(x.spent_usd) ?? 0).toFixed(2))}`).join(' · ')}`);
+      if (top.length) L.push(`Top: ${top.map((x) => `${esc(ext(x.counterparty, 48))} $${esc((n(x.spent_usd) ?? 0).toFixed(2))}`).join(' · ')}`);
       const ap = body.approvals && typeof body.approvals === 'object' ? body.approvals : null;
       if (ap) L.push(`Approvals: ${esc(n(ap.requested) ?? 0)} requested · ${esc(n(ap.approved) ?? 0)} approved · ${esc(n(ap.denied) ?? 0)} denied · ${esc(n(ap.expired_unused) ?? 0)} expired unused`);
       if (n(body.denied_by_policy) !== null) L.push(`Denied by policy: ${esc(n(body.denied_by_policy))}`);
       const al = body.alerts && typeof body.alerts === 'object' && !Array.isArray(body.alerts) ? Object.entries(body.alerts).slice(0, 10) : [];
-      if (al.length) L.push(`Alerts: ${al.map(([k, v]) => `${esc(str(k, 40))} x${esc(n(v) ?? 0)}`).join(', ')}`);
+      if (al.length) L.push(`Alerts: ${al.map(([k, v]) => `${esc(ext(k, 40))} x${esc(n(v) ?? 0)}`).join(', ')}`);
       if (body.ledger && n(body.ledger.entries) !== null) L.push(`Ledger: intact · ${esc(n(body.ledger.entries))} entries`);
+      if (top.length || al.length) L.push(MERCHANT_NOTE);
     }
     return { ok: true, html: L.join('\n') };
   }
@@ -152,15 +168,16 @@ export function renderWebhook(body, now = Date.now()) {
     if (!Number.isFinite(exp)) return bad('approval.expires_at must be a time');
     if (exp <= now || exp > now + 7 * DAY) return bad('expired approval request', 422);
     const v = typeof a.value_usd === 'number' && Number.isFinite(a.value_usd) ? ` ($${a.value_usd.toFixed(2)})` : '';
-    const reasons = Array.isArray(a.reasons) ? a.reasons.slice(0, 5).map((r) => str(r, 160)).filter(Boolean) : [];
+    const reasons = Array.isArray(a.reasons) ? a.reasons.slice(0, 5).map((r) => ext(r, 160)).filter(Boolean) : [];
     return {
       ok: true,
       html: [
         `<b>Leeway · approval requested</b>${esc(v)}`,
-        esc(str(a.summary, 400)),
+        esc(ext(a.summary, 400)),
         ...reasons.map((r) => `• ${esc(r)}`),
         `ID <code>${esc(str(a.id, 40))}</code> · expires ${esc(new Date(exp).toISOString().slice(0, 16).replace('T', ' '))} UTC`,
         'This bot only relays: approve or deny on your own server (CLI or your own Telegram bot).',
+        MERCHANT_NOTE,
       ].join('\n'),
     };
   }

@@ -10,7 +10,7 @@
   "chainId": 4663,
   "rpc": "https://rpc.mainnet.chain.robinhood.com",
   "decimals": 18,
-  "rulesUrl": "https://leeway.icu/rewards.html#contest",
+  "rulesUrl": "https://leeway.icu/giveaway.html#contest",
   "ownerChatId": "PLACEHOLDER_SET_CONTEST_OWNER_CHAT_ID",
   "botUsername": null,
   "_botUsername": "Optional. The bot writes botUrl from getMe on start; this is only a fallback for draw.mjs when status.json has no botUrl yet.",

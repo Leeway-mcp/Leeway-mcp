@@ -11,6 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="ops.css" />
   <meta property="og:title" content="Privacy | Leeway" />
   <meta property="og:description" content="No accounts, no telemetry: what Leeway Guard and Leeway MCP send to which public API and why." />
   <meta property="og:type" content="website" />
@@ -51,7 +52,7 @@
   <main class="legal container">
     <p class="label">[ Privacy ]</p>
     <h1>Privacy</h1>
-    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 6 December 2026</p>
+    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website, the Leeway community bot and Leeway Crew Pass · Last updated 8 December 2026</p>
 
     <div class="legal-sum corners">
       <b>In short</b>
@@ -59,8 +60,10 @@
         <li>The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry. The one request Leeway Guard (0.4 and later) makes to leeway.icu is a public profile file when a page links a Leeway agent profile; it carries no identifiers (section 1).</li>
         <li>Both products run on your device. To do their job they query a few public APIs directly from your device, listed below.</li>
         <li>Neither product can read, store or use your private keys, seed phrase or wallet password.</li>
-        <li>The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. No cookies and no trackers. Some pages load data straight from public services in your browser (fonts, prices, the burn ledger, the playground), listed in section 3.</li>
+        <li>The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. It sets one first-party cookie, only to remember your cookie choice. Page-view analytics run on our own server and only with your consent; they are pseudonymous: no cookies, no identifiers stored in your browser, and only a shortened IP is kept. No third-party trackers. Some pages load data straight from public services in your browser (fonts, prices, the burn ledger, the playground), listed in section 3.</li>
+        <li>If you send a ticket through the feedback form, we keep what you typed (contact details only if you give them), and your full IP address for at most 14 days to prevent abuse. IP lookups run offline, never through a third-party service. Deleted data is overwritten, and our backups never contain full IP addresses.</li>
         <li>The Telegram community bot stores only what it needs to run contests and seasons. Only wallets and points are published.</li>
+        <li>Crew Pass (@LeewayProBot) stores your Telegram id, the wallets you link and watch, and your pass status, on our own server. Who holds or watches what is never published, and <code>/delete</code> erases it at once.</li>
       </ul>
     </div>
 
@@ -119,9 +122,9 @@
     <h2>3. Website (leeway.icu)</h2>
     <p>This section is about the website only. It does not change anything above: the extension and the MCP server still send nothing to us.</p>
     <ul class="legal-list">
-      <li><b>Server access logs.</b> Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example <code>203.0.113.0</code>), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read.</li>
+      <li><b>Server access logs.</b> Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example <code>203.0.113.0</code>), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read. Requests to the analytics and feedback endpoints (<code>/api/</code>) are not written to these logs.</li>
       <li><b>Kept for up to 30 days.</b> Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.</li>
-      <li><b>No cookies, no trackers.</b> The site sets no cookies and runs no analytics or tracking scripts. Logs stay on our server and are never sold or shared.</li>
+      <li><b>No third-party trackers.</b> The site runs no third-party analytics, advertising or tracking scripts. Its only cookie remembers your cookie choice, and page-view analytics are first-party and opt-in (section 4). Logs stay on our server and are never sold or shared.</li>
       <li><b>Public services your browser contacts.</b> Some pages fetch data directly from your browser. These are direct requests from your browser to each service: no Leeway server sees them or their answers. Each service receives your IP address and browser details, as with any website you visit, and handles them under its own privacy policy.</li>
     </ul>
     <div class="legal-table" tabindex="0" role="region" aria-label="Public services the website contacts from your browser">
@@ -140,23 +143,92 @@
       </table>
     </div>
 
-    <h2>4. Community bot (Telegram)</h2>
+    <h2 id="cookies">4. Cookies and analytics (website)</h2>
+    <h3>The one cookie</h3>
+    <p>When you choose in the cookie banner, the site stores that choice in a first-party cookie named <code>leeway_consent</code> and in your browser's local storage. It holds only <code>analytics</code> or <code>necessary</code>, lasts 180 days, is sent only to leeway.icu (<code>SameSite=Lax</code>) and is never shared. It is strictly necessary, so it is always on. No cookie is used for analytics beyond this banner choice, and there are no third-party cookies.</p>
+    <h3>Analytics only with your consent</h3>
+    <p>Nothing is counted until you press <em>Accept analytics</em> (or tick <em>Analytics</em> in Settings). <em>Decline</em> means no analytics request is ever sent. Analytics are pseudonymous: no cookies and no identifiers stored in your browser. After you accept, each page you open sends one request to our own server (<code>leeway.icu/api/t/event</code>), without cookies, carrying:</p>
+    <ul class="legal-list">
+      <li>the page path, without the query string (for example <code>/docs.html</code>);</li>
+      <li>the site you came from, if it was another site: its address without the page (for example <code>https://x.com</code>), of which only the domain (<code>x.com</code>) is stored. Moving between leeway.icu pages sends no referrer;</li>
+      <li>the <code>utm_source</code>, <code>utm_medium</code> and <code>utm_campaign</code> fields, if the link you followed had them;</li>
+      <li>your browser language (for example <code>en</code>) and your screen size rounded to 10 px (for example <code>1440x900</code>).</li>
+    </ul>
+    <p>On our server, your IP address is used to look up the country, the network (ASN) and its type (internet provider, hosting or Tor) in an offline database (see <a href="#ip-lookups">IP lookups</a>), and only its shortened form is kept: the network part, for example <code>203.0.113.0/24</code> for IPv4 or the first 48 bits for IPv6. The shortened IP stays with the raw records only so that a flood of automated or forged page views can be found and removed; it is never matched against tickets and never shown in our IP checker. Your browser's user agent is not stored. To count daily visitors without following anyone from one day to the next, the server derives a daily visitor code from the shortened IP and the user agent with a secret that changes every day and is never written to disk. No name, cookie or identifier from your browser is involved, which is why we call these records pseudonymous; they could still relate to you, so we treat them as personal data. Visits that look automated (crawlers, headless browsers, hosting networks, requests without JavaScript) are flagged and left out of the counts. Raw records are kept for 90 days (fewer if the database reaches its size limit, when the oldest are deleted first); after that only daily totals remain. <b>Legal basis:</b> your consent.</p>
+    <h3>Global Privacy Control and Do Not Track</h3>
+    <p>If your browser sends Global Privacy Control or Do Not Track, we treat it as a decline: the banner is not shown and nothing is counted.</p>
+    <h3>Changing your mind</h3>
+    <p>Use <em>Cookie settings</em> in the footer of any page to accept or withdraw analytics at any time. Withdrawing takes effect immediately for every page you open next. You can also delete the <code>leeway_consent</code> cookie and the site's local storage in your browser.</p>
+
+    <h2 id="tickets">5. Feedback tickets (website)</h2>
+    <p>The feedback form (in the footer of every page and on the <a href="feedback.html">feedback page</a>) sends a ticket to our own server only when you press <em>Send</em>. It does not depend on analytics consent.</p>
+    <ul class="legal-list">
+      <li><b>What is stored.</b> Your message, the page you were on (its path only, without any query string; for another site's address, only that site and path), the kind of ticket, the rating if you leave a review, the time, including your device's clock when you pressed <em>Send</em> (if it is more than a day off, the ticket is marked <em>suspect</em> for a second look, nothing more), and your contact (an email or a Telegram handle) only if you give it. We add a status and internal notes. Your browser's user agent and cookies are not stored.</li>
+      <li><b>IP address.</b> Your full IP address is kept for at most 14 days, for abuse prevention (rate limits and spam), then deleted; only its shortened form (<code>/24</code> or <code>/48</code>) stays with the ticket. Our IP checker, which looks up a network offline, lists only the tickets sent from it, never page-view analytics.</li>
+      <li><b>How long.</b> Spam is deleted after 30 days. Contact details are deleted 180 days after the ticket is closed, unless you agreed to be credited. Closed reports and our notes on them are deleted 2 years after closing.</li>
+      <li><b>Deletion and backups.</b> What is deleted or erased is overwritten in our database file, not just hidden. The database is backed up once a day; backups never contain full IP addresses and each one is overwritten after 7 days, so a deleted ticket or contact is gone from every backup within 7 days.</li>
+      <li><b>Notice to the maintainer.</b> A new ticket may send the maintainer a Telegram message with its number, kind, page, rating, length and whether a contact was left. Your message and your contact are not included.</li>
+      <li><b>Credit.</b> If your report leads to a fix, we credit you publicly only with your consent.</li>
+      <li><b>Security issues</b> go through <a href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new" target="_blank" rel="noopener">GitHub private reporting</a> or <a href="mailto:security@leeway.icu">security@leeway.icu</a>, not the form (see the <a href="break-leeway.html">bug bounty</a>). If you pick <em>Security</em> in the form anyway, the ticket is stored as restricted: only the maintainer can open it. It is never exported to a public issue, and the form points you to private reporting. Never put a private key, seed phrase or password in a ticket.</li>
+      <li><b>Legal basis:</b> our legitimate interest in answering you, fixing what you report and keeping the form free of abuse.</li>
+      <li><b>Deletion.</b> Write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> with your ticket number (it looks like <code>T-xxxxxx</code>).</li>
+    </ul>
+    <h3 id="ip-lookups">IP lookups and attribution</h3>
+    <p>Country and network lookups for analytics and abuse prevention run offline on our server; IP addresses are never sent to a lookup service. Abuse lookups (the IP checker) cover tickets only, never page-view analytics. We use <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a> (licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) the Tor Project's public list of exit nodes and public lists of hosting networks.</p>
+
+    <h2>6. Community bot (Telegram)</h2>
     <p>If you use the Leeway community bot on Telegram for contests or seasons, it stores:</p>
     <ul class="legal-list">
       <li>your Telegram user id and username, and the wallet address you link;</li>
       <li>your GitHub username, only if you choose to add it;</li>
       <li>your answers to surveys, if you take part in one.</li>
     </ul>
-    <p>This data is used only to run contests and seasons: checking eligibility, counting points and sending rewards. Only wallet addresses and points are published (for example on the <a href="rewards.html">rewards page</a>), never your Telegram or GitHub identity. To have your data deleted, write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> with your Telegram username; published on-chain transactions cannot be removed.</p>
+    <p>This data is used only to run contests and seasons: checking eligibility, counting points and sending prizes. Only wallet addresses and points are published (for example on the <a href="leaderboard.html">leaderboard</a> and the <a href="giveaway.html">giveaway page</a>), never your Telegram or GitHub identity. To have your data deleted, write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> with your Telegram username; published on-chain transactions cannot be removed.</p>
 
-    <h2>5. Open source</h2>
-    <p>The extension, the MCP server, the community bot and this website are open source under the MIT license, so every statement on this page can be checked in the code.</p>
+    <h2 id="crew">7. Crew Pass (@LeewayProBot and leeway.icu/crew)</h2>
+    <p>Linking a wallet to a Telegram account is sensitive: it connects an identity to a balance. Crew Pass keeps this to the minimum, runs on our own server and says so plainly here.</p>
+    <h3>What is stored</h3>
+    <ul class="legal-list">
+      <li><b>Your Telegram user id</b> (also the id of your private chat with the bot), to send you pass notices and alerts.</li>
+      <li><b>The wallets you link</b>, when you linked them, and whether the signature came from a regular wallet or a contract wallet (ERC-1271). The sign-in message and its signature are checked and then discarded, not stored.</li>
+      <li><b>Your pass status</b>, computed from public Robinhood Chain data: the state (pending, active, grace or paused), the lowest and the current combined balance of your linked wallets, and when it was last checked.</li>
+      <li><b>The public $LEEWAY Transfer logs of your linked wallets</b> for the holding window plus one hour: a cache of public chain data, so hourly checks read only new blocks. It is dropped when you unlink a wallet or delete your data.</li>
+      <li><b>A wallet move</b>: if another Telegram account signs in with one of your linked wallets, the request is kept until the notice period ends or you keep the wallet with <code>/keep</code>.</li>
+      <li><b>The wallets you watch</b> with Wallet Watch, their chain and alert settings, and the alerts sent about them. To do its job, Wallet Watch also keeps each watched wallet's last ETH balance and up to 50 addresses it recently sent tokens to (for 90 days, to spot look-alike addresses), and the time Telegram reported that you blocked the bot, if it did.</li>
+      <li><b>Your agent alert feed</b>, if you create one with <code>/alerts</code>, and <b>your agent profiles</b>, if you submit any with <code>/profile</code> (both below).</li>
+    </ul>
+    <p>Not stored: your phone number or email address. The Crew API does not store IP addresses: it uses the network part of an address (for example <code>203.0.113.0/24</code>) in memory only, to limit abuse, and its requests are not written to access logs. Join links are stored only as a one-way hash, together with your Telegram @username or first name, so the join page and the sign-in message can show which account the wallet goes to; they work once for 10 minutes and are deleted within two hours. A sign-in request (nonce) names the wallet you connected until the link succeeds or fails (a failed or refused attempt drops it at once), and is deleted within two hours too. An internal audit log records events such as "wallet linked" or "pass paused" against a random internal id, never your Telegram id or a wallet address, and keeps them at most one year.</p>
+    <h3>What is never published</h3>
+    <p>The member list, who holds what, and who watches which wallet. Only totals may be shown, such as the number of crew members and wallets guarded, read live from the service. Agent profiles are the one thing a member chooses to publish (below), and they never show who submitted them.</p>
+    <h3>How long, and how to delete it</h3>
+    <ul class="legal-list">
+      <li><b><code>/delete</code></b> in the bot removes your member record, linked wallets, watches with their alerts and what Wallet Watch kept about them, your agent alert feed with any alert text still queued, your agent profiles (their pages and badges go offline within minutes), join links and the audit entries about you, immediately. The database is then rewritten, so the deleted data is not left behind in its files. The only exception is a burn payment record for agent alerts (below).</li>
+      <li>Alert texts are kept at most 7 days.</li>
+      <li>Your tokens and wallets are never touched: deleting your data only ends the pass.</li>
+    </ul>
+    <h3>What the join page sends</h3>
+    <p>The join page talks only to your browser wallet and to <code>leeway.icu/api/crew</code>. It sends your join code, the wallet address, the sign-in message and its signature. The signature only proves that you control the wallet; it cannot move funds. To read balances and check contract-wallet signatures, our server queries the public Robinhood Chain RPC (<code>rpc.mainnet.chain.robinhood.com</code>) with your linked wallet addresses, as any block explorer does.</p>
 
-    <h2>6. Changes and contact</h2>
-    <p>If this policy changes, we will update this page and the date above. Questions: <a href="mailto:support@leeway.icu">support@leeway.icu</a>, <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a>, <a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X</a> or an <a href="https://github.com/Leeway-mcp/Leeway-mcp/issues" target="_blank" rel="noopener">issue on GitHub</a>.</p>
+    <h3>What Wallet Watch sends</h3>
+    <p>To watch a wallet, our server reads public chain data for its address: logs and balances from the Base RPC (by default the public <code>base-rpc.publicnode.com</code>; if we move to a paid RPC provider for wider coverage, that provider receives the same queries) and from the Robinhood Chain RPC (<code>rpc.mainnet.chain.robinhood.com</code>). When a new approval shows up, the spender's address goes to GoPlus Security (<code>api.gopluslabs.io</code>) for a reputation check, and so does a new recipient of an outgoing transfer of a known token (counterparty check). Token prices come from DefiLlama (<code>coins.llama.fi</code>) and CoinGecko (<code>api.coingecko.com</code>), which receive token contract addresses only. None of these requests carries your Telegram id. Alerts reach you through the Telegram Bot API, like any message from the bot. If Telegram reports that you blocked the bot, your watches pause until you message it again.</p>
+
+    <h3>Agent alerts</h3>
+    <p>With <code>/alerts</code> you connect your own leeway-mcp server to the bot. We store a random feed id and a random salt for your feed. Your webhook secret is computed from them and a key that exists only in the service's environment: the secret is never stored. Your server sends what it chooses to send (approval requests, and Spend radar alerts and the daily digest where it has them). The bot checks the signature and relays the text to your chat: the text is deleted as soon as Telegram accepts it and kept at most 7 days if it cannot be delivered. To refuse replays, SHA-256 hashes of received bodies (not the text) are kept for 7 days. The bot never stores your server's address, your keys, your policy or your ledger, and it cannot approve anything: you decide on your own server. Crew members get agent alerts included; while a pass is paused, alerts are refused and not stored. Without Crew Pass, the relay can be paid by burning $LEEWAY (prices are not set yet): the payment record (transaction hash, amount, payer address, your Telegram user id, plan and period) is kept for the life of the service, because your paid period rests on it, and <code>/delete</code> does not remove it. Open payment codes are deleted by <code>/delete</code> and when their claim window ends.</p>
+
+    <h3>Agent profiles (public by design)</h3>
+    <p>A "Guarded by Leeway" profile is meant to be public. Once the Leeway team approves it, <code>leeway.icu/agent/&lt;name&gt;</code> and its badge publish: the name and the display name you chose, the owner key fingerprint, and the Leeway Verified statement you submitted, exactly as you signed it. That statement holds only the fields you chose to disclose when you issued it (by default limits, approval rules, counts, hashes and the ledger entry number; addresses only if you issued it with <code>--disclose wallet</code> or <code>onchain</code>). Wallet salts attached to a statement are dropped, never published. Your Telegram id, your linked wallets and your pass are never on the page. Until it is approved, a submission is seen only by the Leeway team, who review every name and every text the page will show by hand. To limit spam, the times of your submissions are kept for 24 hours against a one-way hash of your Telegram id. A published profile stays up while a pass is paused (it shows as expired once its statement runs out) until you delete it. Profile pages are marked <code>noindex</code> and the check runs in the visitor's browser, which loads only leeway.icu. <code>/profile delete</code> and <code>/delete</code> remove our record and the files at once, and the page and the badge go offline within minutes (cached copies expire after 5 minutes); copies other people made of a public page are outside our control.</p>
+
+    <h2>8. Open source</h2>
+    <p>The extension, the MCP server, the community bot, Crew Pass and this website (including the consent banner, the analytics client and the feedback form) are open source under the MIT license, so every statement on this page can be checked in the code.</p>
+
+    <h2>9. Changes and contact</h2>
+    <p>If this policy changes, we will update this page and the date above. Questions about this policy, analytics, tickets or Crew Pass: <a href="mailto:support@leeway.icu">support@leeway.icu</a>, <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a>, <a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X</a> or an <a href="https://github.com/Leeway-mcp/Leeway-mcp/issues" target="_blank" rel="noopener">issue on GitHub</a>.</p>
   </main>
 
-  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="developers.html">Build with Leeway</a><a href="docs.html#guard">Leeway Guard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a></footer>
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="developers.html">Build with Leeway</a><a href="docs.html#guard">Leeway Guard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="crew.html">Crew Pass</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a><a href="feedback.html" data-feedback>Feedback</a><a href="privacy.html#cookies" data-consent-open>Cookie settings</a></footer>
   <script type="module" src="js/cursor.js"></script>
+  <script type="module" src="js/consent.js"></script>
+  <script type="module" src="js/analytics.js"></script>
+  <script type="module" src="js/feedback.js"></script>
 </body>
 </html>

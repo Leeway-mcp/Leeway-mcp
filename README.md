@@ -668,6 +668,7 @@ Releases go branch → pull request → CI → merge → GitHub Release `vX.Y.Z`
 ## Community
 
 - **X:** [@Leewayicu](https://x.com/Leewayicu)
+- **Telegram bot:** [@LeewayProBot](https://t.me/LeewayProBot), the only official Leeway bot (Crew Pass and Wallet Watch). It never DMs first and never asks for a seed phrase, a private key, a token transfer or an approval.
 - **Telegram:** [t.me/leewaymcp](https://t.me/leewaymcp)
 - **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md). Good first issues are labelled.
 

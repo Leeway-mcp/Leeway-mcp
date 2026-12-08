@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- strict: scripts and styles only from this site, the only request is the profile JSON on this site; no fonts, no analytics -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex" />
+  <title>Guarded by Leeway: agent profile | Leeway</title>
+  <meta name="description" content="A Guarded by Leeway agent profile: the agent's spending limits and who approves its spends, from a statement signed by its owner and verified in your browser." />
+  <meta name="theme-color" content="#06060a" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/agent/agent.css" />
+  <script type="module" src="/agent/agent.js"></script>
+</head>
+<body class="legal-body ag-body">
+  <div class="noise" aria-hidden="true"></div>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="/" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <div class="nav__cta">
+        <a href="/crew.html" class="legal-back">Crew Pass →</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="legal container ag" id="main">
+    <p class="label">[ Guarded by Leeway ]</p>
+
+    <div id="state" class="ag-state" role="status" aria-live="polite">
+      <h1 id="stateTitle">Loading the profile…</h1>
+      <p id="stateText">This page checks the agent's signed statement in your browser. It needs JavaScript.</p>
+    </div>
+
+    <article id="profile" hidden>
+      <header class="ag-head">
+        <h1 id="name"></h1>
+        <p class="ag-sub"><span id="where" class="ag-mono"></span> · display name reviewed by Leeway</p>
+        <div class="ag-verdict">
+          <span id="verdict" class="ag-badge"></span>
+          <span id="verdictText" class="ag-verdict__text"></span>
+        </div>
+      </header>
+
+      <p id="summary" class="ag-summary" hidden></p>
+
+      <section class="ag-card">
+        <h2 id="factsTitle">What the owner signed</h2>
+        <dl id="facts" class="ag-kv"></dl>
+      </section>
+
+      <section class="ag-card">
+        <h2>Checks run in your browser just now</h2>
+        <ul id="checks" class="ag-checks"></ul>
+        <p class="ag-note">The same verifier as <code>npx leeway-mcp verified verify</code>, with Ed25519 and SHA-256 from your browser. The key is the one this profile was registered with when Leeway reviewed it; this page cannot tell you whose key it is. Compare its fingerprint with one the owner publishes elsewhere (a site, a repository).</p>
+      </section>
+
+      <section class="ag-card">
+        <h2>Badge for a README</h2>
+        <p><img id="badgeImg" class="ag-badgeimg" alt="Guarded by Leeway · verified" width="190" height="20" /></p>
+        <pre id="snippet" class="ag-pre"></pre>
+        <button id="copy" class="btn btn--ghost btn--sm" type="button">Copy the Markdown</button>
+        <p class="ag-note">The badge turns grey ("expired") when the statement expires, like this page.</p>
+      </section>
+
+      <section class="ag-card">
+        <h2>Check it yourself</h2>
+        <p>Download the statement and verify it on your own machine, or paste it into <a href="/verify.html">leeway.icu/verify.html</a>:</p>
+        <p><button id="download" class="btn btn--ghost btn--sm" type="button">Download the statement</button></p>
+        <pre id="cli" class="ag-pre"></pre>
+      </section>
+
+      <section class="ag-card">
+        <h2>What this proves, and what it does not</h2>
+        <ul class="ag-facts">
+          <li>It proves that the holder of the owner key above signed these limits and approval rules for this agent, for this period, and that nobody changed them since.</li>
+          <li>It does not prove who the owner is (the key is a pseudonym until they publish its fingerprint), that the agent has no other wallet outside Leeway, or how the agent behaves in the future.</li>
+          <li>Statements are short-lived on purpose (90 days at most). An expired statement says nothing about today.</li>
+          <li>Leeway checks the signature when a profile is published and reviews the display name. It is not a certification or an audit, and it is not financial advice.</li>
+        </ul>
+        <p class="ag-note">Spec: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md" target="_blank" rel="noopener">Leeway Verified</a>. Profiles are published by Crew Pass members with <code>/profile</code> in <a href="https://t.me/LeewayProBot" target="_blank" rel="noopener">@LeewayProBot</a>.</p>
+      </section>
+    </article>
+  </main>
+
+  <footer class="ag-footer container">
+    <p>Leeway ©2026. Open source, MIT. <a href="/privacy.html#crew">Privacy</a> · <a href="/crew.html">Crew Pass</a> · <a href="/">leeway.icu</a></p>
+  </footer>
+</body>
+</html>

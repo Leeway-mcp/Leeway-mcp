@@ -84,7 +84,7 @@
     "test:redteam-075e": "node test/redteam-075e.js",
     "test:redteam-075f": "node test/redteam-075f.js",
     "test:review-075": "node test/review-075.js",
-    "test:site-claims": "node test/site-claims-treasury.js",
+    "test:site-claims": "node test/site-claims-treasury.js && node test/site-claims-rewards.js && node test/site-claims-ops.js",
     "test:verified": "node test/verified.js && node scripts/verified-vectors.mjs --check && node test/verified-10.js",
     "test:signers": "node test/signers.js && node test/signers-safe.js && node test/signers-roles.js && node test/signers-09.js && node test/signers-10.js && node test/signers-e2e/run.mjs",
     "test:signers-e2e": "node test/signers-e2e/run.mjs",
@@ -102,7 +102,9 @@
     "test:mpp-e2e": "node test/mpp-e2e/run.mjs",
     "test:mpp-e2e-anvil": "node test/mpp-e2e/run.mjs --anvil",
     "test:image-claims": "node test/image-claims.js",
-    "test:container-smoke": "node scripts/container-smoke.mjs"
+    "test:container-smoke": "node scripts/container-smoke.mjs",
+    "test:crew-claims": "node test/crew-claims.js",
+    "test:agent-claims": "node test/agent-claims.js"
   },
   "keywords": [
     "mcp",

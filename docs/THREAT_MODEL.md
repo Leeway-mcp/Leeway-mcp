@@ -43,7 +43,7 @@ Leeway Guard runs the same simulation core (`server/src/onchain.js`, copied to `
 | **Agent HTTP token** | `LEEWAY_HTTP_TOKEN` | Lets a remote agent call tools. Must never reach owner endpoints. |
 | **Agent registry and agent tokens** (multi-agent mode) | `LEEWAY_AGENTS` (inline) or the file named by `LEEWAY_AGENTS_FILE`, env-only (`server/src/agents.js`); only the SHA-256 of each 32-byte token is stored | Decides which agent a request is, its tools and its budget. A forged or widened entry would give an agent more than the owner meant (still within the global limits). |
 | **Guard user data** | `storage.local` in the browser: settings, last 5 checks, counterparties you used (`extension/background.js`) | Privacy of the user's browsing and wallet activity. |
-| **Treasury key** (community) | Owner's machine only: `--key-file`, hidden prompt `--key-prompt`, or `LEEWAY_TREASURY_KEY` (`community/rewards/pay.mjs` `loadKey`) | Pays $LEEWAY holder rewards and contest prizes. Never used by the MCP server. |
+| **Treasury key** (community) | Owner's machine only: `--key-file`, hidden prompt `--key-prompt`, or `LEEWAY_TREASURY_KEY` (`community/rewards/pay.mjs` `loadKey`) | Pays $LEEWAY contest and bug-hunt prizes (giveaways, season prizes, bounties). There are no holder rewards. Never used by the MCP server. |
 | **Reward and contest integrity** | `community/rewards/out/*`, `community/contest` data, published manifests | Holders must be able to check they were paid what the published rules say. |
 
 ## 3. Actors and trust boundaries
