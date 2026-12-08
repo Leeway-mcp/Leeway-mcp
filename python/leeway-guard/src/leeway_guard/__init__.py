@@ -9,8 +9,9 @@
         o.tx_hash         # when Leeway sent a transaction
         o.unknown         # "outcome unknown": the same tool call asked again is answered from Leeway's record
 
-Integrations (optional extras): `leeway_guard.openai_agents` (`pip install leeway-guard[openai-agents]`) and
-`leeway_guard.langchain` (`pip install leeway-guard[langchain]`).
+Integrations (optional extras): `leeway_guard.openai_agents` (`pip install leeway-guard[openai-agents]`),
+`leeway_guard.langchain` (`[langchain]`), `leeway_guard.pydantic_ai` (`[pydantic-ai]`) and `leeway_guard.crewai`
+(`[crewai]`).
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ from .outcomes import (
 )
 from .store import FileStore, MemoryStore
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__", "LeewayGuard", "Outcome", "OutcomeStatus", "ApprovalStatus", "FileStore", "MemoryStore",

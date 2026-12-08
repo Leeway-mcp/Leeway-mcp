@@ -15,7 +15,7 @@
 // The firewall's upstream is a local stand-in for the public Base Sepolia node (see below); outputs show the public URL.
 // Scenarios run the repository's examples: the framework examples only with LEEWAY_TUTORIAL_EXAMPLES=1 (after `npm ci`
 // in each examples/adapters/<framework> folder), the Python ones only with LEEWAY_PYTHON_EXAMPLES=<python of a venv
-// with both requirements files>. Without them, the Leeway answers in those outputs (the JSON lines) are still checked,
+// with the folders' requirements files> (a folder that needs its own venv, such as crewai: LEEWAY_PYTHON_EXAMPLES_CREWAI). Without them, the Leeway answers in those outputs (the JSON lines) are still checked,
 // against the same scripted calls sent to Leeway directly.
 // Also: every relative link in docs/tutorials resolves (files and #anchors), and the index lists every tutorial.
 import fs from 'node:fs';
@@ -38,6 +38,7 @@ const STUB = pathToFileURL(path.join(HERE, 'fixtures', 'tutorial-stub.mjs')).hre
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-tutorials-'));
 const RUN_EXAMPLES = process.env.LEEWAY_TUTORIAL_EXAMPLES === '1';
 const PY = process.env.LEEWAY_PYTHON_EXAMPLES || '';
+const pyFor = (dir) => process.env[`LEEWAY_PYTHON_EXAMPLES_${dir.toUpperCase().replace(/-/g, '_')}`] || PY;
 
 let failed = 0, skipped = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -169,9 +170,13 @@ finally { await demo.close(); }
 async function pythonExample(dir, args) {
   const cwd = path.join(ADAPTERS, 'python', dir);
   const home = fs.mkdtempSync(path.join(ROOT, `py-${dir}-`));
+  // CrewAI finds its storage folder through the Windows known-folder API, which resolves under USERPROFILE: without
+  // AppData there, `import crewai` fails. The folders keep its files inside this run's home.
+  for (const d of ['Local', 'Roaming']) fs.mkdirSync(path.join(home, 'AppData', d), { recursive: true });
   const env = baseEnv(home, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONUNBUFFERED: '1', LEEWAY_MCP_COMMAND: JSON.stringify([process.execPath, '--import', STUB, SERVER]), LEEWAY_DEMO_STATE: path.join(home, 'state') });
-  const owner = ownerApproves(/agent\.py approve "(.+)" ([0-9A-F]{16})/, (st, id) => spawn(PY, ['agent.py', 'approve', st, id], { cwd, env, windowsHide: true }));
-  const r = await runUntil(PY, ['agent.py', ...args], { cwd, env, timeout: 400_000, onLine: args.includes('--wait') ? owner.onLine : null });
+  const py = pyFor(dir);
+  const owner = ownerApproves(/agent\.py approve "(.+)" ([0-9A-F]{16})/, (st, id) => spawn(py, ['agent.py', 'approve', st, id], { cwd, env, windowsHide: true }));
+  const r = await runUntil(py, ['agent.py', ...args], { cwd, env, timeout: 400_000, onLine: args.includes('--wait') ? owner.onLine : null });
   return { out: r.out() + String.fromCharCode(10) + (await owner.output()), status: r.status };
 }
 
@@ -218,10 +223,10 @@ const SCENARIOS = {
     [`example-${d}-wait`, () => (RUN_EXAMPLES ? adapterExample(d, true) : null)],
     [`example-${d}-fallback`, () => adapterFallback(d)],
   ])),
-  ...Object.fromEntries(['openai-agents', 'langchain'].flatMap((d) => [
-    [`python-${d}`, () => (PY ? pythonExample(d, []) : null)],
-    [`python-${d}-spend`, () => (PY ? pythonExample(d, ['--spend']) : null)],
-    [`python-${d}-wait`, () => (PY ? pythonExample(d, ['--spend', '--wait']) : null)],
+  ...Object.fromEntries(['openai-agents', 'langchain', 'pydantic-ai', 'crewai'].flatMap((d) => [
+    [`python-${d}`, () => (pyFor(d) ? pythonExample(d, []) : null)],
+    [`python-${d}-spend`, () => (pyFor(d) ? pythonExample(d, ['--spend']) : null)],
+    [`python-${d}-wait`, () => (pyFor(d) ? pythonExample(d, ['--spend', '--wait']) : null)],
   ])),
   'python-fallback': pythonFallback,
 };

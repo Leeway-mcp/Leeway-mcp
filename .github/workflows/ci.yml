@@ -97,6 +97,8 @@ jobs:
         run: |
           (cd server && npm ci)
           python -m pip install -e "python/leeway-guard" "mcp==2.3.0" "pytest==9.2.0" "openai-agents==0.26.2" "langchain==1.5.2" "langgraph==1.2.25"
+          # Pydantic AI needs Python 3.11+: its binding tests skip on 3.10
+          if [ "${{ matrix.python }}" != "3.10" ]; then python -m pip install "pydantic-ai-slim==2.79.0"; fi
       - name: "Python guard: key vectors, then pytest (offline: fake Leeway, scripted models, the server with the chain stub)"
         env:
           LEEWAY_PYTHON_GUARD: python
@@ -105,6 +107,16 @@ jobs:
         run: |
           python -m pip install "mcp==1.30.0"
           cd python/leeway-guard && python -m pytest -q tests/test_keys.py tests/test_outcomes.py tests/test_store.py tests/test_guard.py tests/test_connect.py tests/test_real_server.py
+      - name: "Python guard: CrewAI in its own environment (crewai needs openai<3, the Agents SDK openai>=3)"
+        if: matrix.python == '3.13'
+        env:
+          CREWAI_TRACING_ENABLED: "false"
+          CREWAI_DISABLE_TELEMETRY: "true"
+          OTEL_SDK_DISABLED: "true"
+        run: |
+          python -m venv "$RUNNER_TEMP/crewai"
+          "$RUNNER_TEMP/crewai/bin/python" -m pip install -e "python/leeway-guard[test-crewai]"
+          cd python/leeway-guard && "$RUNNER_TEMP/crewai/bin/python" -m pytest -q tests/test_crewai.py tests/test_guard.py
   community:
     runs-on: ubuntu-latest
     steps:

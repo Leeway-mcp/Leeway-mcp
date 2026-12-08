@@ -374,7 +374,7 @@ class LeewayGuard:
         async def settle_unknown(u: dict[str, Any]) -> Outcome:
             o = await self._reask(u)
             if o is None:
-                return u["outcome"]
+                return u["outcome"].but(replayed=True)
             if o.unknown:
                 self._set(UNKNOWN_PREFIX + call_key, {**u, "outcome": o, "at": _now()})
             else:
@@ -395,7 +395,8 @@ class LeewayGuard:
             return remember(await self._invoke(name, a))
 
         if key in self._inflight:
-            return await asyncio.shield(self._inflight[key])
+            # the same call already on its way under this key: this caller gets its outcome, nothing new is sent
+            return (await asyncio.shield(self._inflight[key])).but(replayed=True)
         before = self._inflight_call.get(call_key)
 
         async def job() -> Outcome:
@@ -422,11 +423,12 @@ class LeewayGuard:
                     approval_id = rec["parked"].approval_id if rec.get("parked_once") and rec.get("parked") else None
                     o = await self._reask({**rec, "approval_id": approval_id})
                     if o is None:
-                        return prev
+                        return prev.but(replayed=True)
                     self._set(key, self._settled(rec, o))
                     return remember(o, {"idempotency_key": rec.get("idempotency_key"), "approval_id": approval_id})
                 if prev.status != "parked":
-                    return prev
+                    # the same call (tool, arguments, key) answered before: the guard's record, nothing new is sent
+                    return prev.but(replayed=True)
                 idk = rec.get("idempotency_key") or self._idem(name, canon, key)
                 o = remember(await self._resume(rec, wait=wait, key=key), {"idempotency_key": idk, "approval_id": prev.approval_id})
                 self._set(key, {**rec, "outcome": o, "at": _now()})

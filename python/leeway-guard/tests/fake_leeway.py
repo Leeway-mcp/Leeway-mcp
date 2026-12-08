@@ -16,6 +16,7 @@ file (`FAKE_LEEWAY_STATE`) so a test can approve as the owner, count sends, and 
   client times out first: "outcome unknown").
 - `FAKE_LEEWAY_NO_KEYS=1`: a server before 1.0.1 (no idempotency_key in the schemas, keys ignored).
 - `FAKE_LEEWAY_NAME`: another serverInfo name (not Leeway).
+- simulate_tx (read-only): echoes `from` and `to` (a parameter named with a Python keyword).
 """
 from __future__ import annotations
 
@@ -57,6 +58,8 @@ def schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 TOOLS = [
     {"name": "policy_check", "description": "Check a payment against the policy (read-only).",
      "inputSchema": {"type": "object", "properties": {"value_usd": {"type": "number"}, "merchant": {"type": "string"}}, "required": ["value_usd"]}},
+    {"name": "simulate_tx", "description": "Simulate a transaction (read-only). Its `from` is a Python keyword.",
+     "inputSchema": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "value": {"type": "string"}}, "required": ["to"]}},
     {"name": "approval_status", "description": "The owner's decision on an approval (read-only).",
      "inputSchema": {"type": "object", "properties": {"approval_id": {"type": "string"}}, "required": ["approval_id"]}},
     {"name": "send_transaction", "description": "Send a transaction through Leeway's policy.",
@@ -123,6 +126,9 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         v = float(args.get("value_usd", 0))
         decision = "deny" if v > 50 else "needs_approval" if v > 5 else "allow"
         return text({"decision": decision, "value_usd": v})
+    if name == "simulate_tx":
+        save(s)
+        return text({"simulated": True, "from": args.get("from"), "to": args.get("to")})
     if name == "approval_status":
         a = s.get("approvals", {}).get(str(args.get("approval_id", "")).upper())
         save(s)
@@ -183,7 +189,7 @@ def main() -> None:
             continue  # a notification
         if method == "initialize":
             pv = (msg.get("params") or {}).get("protocolVersion") or "2025-06-18"
-            reply(msg_id, {"protocolVersion": pv, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": NAME, "version": "1.0.2"}})
+            reply(msg_id, {"protocolVersion": pv, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": NAME, "version": "1.1.0"}})
         elif method == "tools/list":
             reply(msg_id, {"tools": TOOLS})
         elif method == "tools/call":

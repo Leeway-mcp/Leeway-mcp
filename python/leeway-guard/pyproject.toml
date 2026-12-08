@@ -1,26 +1,31 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+# 1.27+: PEP 639 license metadata (`license` as an SPDX expression, `license-files` as a list)
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "leeway-guard"
-version = "0.1.0"
-description = "Leeway's framework guard for Python agents: route OpenAI Agents SDK and LangChain tool calls through a Leeway MCP server, with idempotency keys and the owner's approvals mapped to the framework's interrupts."
+version = "0.2.0"
+description = "Leeway's framework guard for Python agents: route OpenAI Agents SDK, LangChain, Pydantic AI and CrewAI tool calls through a Leeway MCP server, with idempotency keys and the owner's approvals mapped to the framework's own approval flow."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Leeway contributors" }]
-keywords = ["leeway", "mcp", "agents", "langchain", "openai-agents", "approvals", "idempotency"]
+keywords = ["leeway", "mcp", "agents", "langchain", "openai-agents", "pydantic-ai", "crewai", "approvals", "idempotency"]
 classifiers = [
   "Development Status :: 3 - Alpha",
+  "Framework :: AsyncIO",
   "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Software Development :: Libraries :: Python Modules",
   "Typing :: Typed",
 ]
 dependencies = ["mcp>=1.30,<3"]
@@ -28,18 +33,30 @@ dependencies = ["mcp>=1.30,<3"]
 [project.optional-dependencies]
 openai-agents = ["openai-agents>=0.26.2"]
 langchain = ["langchain>=1.5.2", "langgraph>=1.2.12"]
+# Pydantic AI needs Python 3.11+. CrewAI needs openai<3 and the OpenAI Agents SDK openai>=3: install the crewai extra in
+# its own environment, not together with openai-agents.
+pydantic-ai = ["pydantic-ai-slim>=2.79.0,<3; python_version >= '3.11'"]
+crewai = ["crewai>=1.15.50,<2"]
 test = ["pytest>=8"]
+# the exact framework versions the binding tests ran with (offline, scripted models)
+test-pydantic-ai = ["pytest>=8", "pydantic-ai-slim==2.79.0; python_version >= '3.11'"]
+test-crewai = ["pytest>=8", "crewai==1.15.50"]
 
 [project.urls]
 Homepage = "https://github.com/Leeway-mcp/Leeway-mcp"
 Source = "https://github.com/Leeway-mcp/Leeway-mcp/tree/main/python/leeway-guard"
 Documentation = "https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md"
+Changelog = "https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Leeway-mcp/Leeway-mcp/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/leeway_guard"]
 
 [tool.hatch.build.targets.sdist]
+# an explicit list: nothing else in the folder (a venv, dist/, caches, state files) can reach the sdist; hatchling
+# always adds PKG-INFO and the folder's .gitignore (91 bytes of ignore rules)
 include = ["src/leeway_guard", "tests", "README.md", "LICENSE", "pyproject.toml"]
+exclude = ["__pycache__", "*.py[cod]"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -29,11 +29,33 @@ check('every key fits Leeway\'s key rule (1-128 of letters, digits, _ . : -)', f
 /* ---------------- package layout and pins ---------------- */
 const pyproject = fs.readFileSync(path.join(PKG, 'pyproject.toml'), 'utf8');
 check('pyproject: name leeway-guard, Python >=3.10, MIT, mcp the only runtime dependency', /^name = "leeway-guard"$/m.test(pyproject) && /^requires-python = ">=3\.10"$/m.test(pyproject) && /^license = "MIT"$/m.test(pyproject) && /^dependencies = \["mcp>=1\.30,<3"\]$/m.test(pyproject));
-check('pyproject: the framework integrations are optional extras', /^openai-agents = \[/m.test(pyproject) && /^langchain = \[/m.test(pyproject));
+check('pyproject: the framework integrations are optional extras', /^openai-agents = \[/m.test(pyproject) && /^langchain = \[/m.test(pyproject) && /^pydantic-ai = \[/m.test(pyproject) && /^crewai = \[/m.test(pyproject));
+check('pyproject: the test extras pin the framework versions the binding tests ran with', /^test-pydantic-ai = \[.*"pydantic-ai-slim==\d+\.\d+\.\d+/m.test(pyproject) && /^test-crewai = \[.*"crewai==\d+\.\d+\.\d+"/m.test(pyproject));
 const client = fs.readFileSync(path.join(PKG, 'src', 'leeway_guard', 'client.py'), 'utf8');
 const serverVersion = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8')).version;
 const pinned = /^LEEWAY_MCP_VERSION = "([^"]+)"$/m.exec(client)?.[1];
 check('the default stdio command pins a released leeway-mcp (not @latest)', /^\d+\.\d+\.\d+$/.test(pinned ?? '') && !/leeway-mcp@latest/.test(client), `pinned ${pinned}, server ${serverVersion}`);
+// the pin moves with server releases (docs/PYPI.md): never ahead of this repository's server, and at least 1.1.0,
+// the first leeway-mcp that reports a partly sent batch as status "partial" (Outcome.partial)
+const semver = (v) => String(v ?? '').split('.').map(Number);
+const cmp = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) - (y[i] ?? 0); return 0; };
+check('the pin is at least 1.1.0 (status "partial") and not ahead of server/package.json', cmp(pinned, '1.1.0') >= 0 && cmp(pinned, serverVersion) <= 0, `pinned ${pinned}, server ${serverVersion}`);
+// one pin: every doc that names the guard's default server names this one
+const ROOT = path.join(HERE, '..', '..');
+const pinDocs = ['python/leeway-guard/README.md', 'docs/ADAPTERS.md', 'examples/adapters/python/README.md', 'docs/tutorials/python.md'];
+const stale = pinDocs.flatMap((f) => [...fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/leeway-mcp@(\d+\.\d+\.\d+)/g)].filter((m) => m[1] !== pinned).map((m) => `${f}: ${m[0]}`));
+check('the README and the Python docs name the pinned release, no other', stale.length === 0 && fs.readFileSync(path.join(PKG, 'README.md'), 'utf8').includes(`npx -y leeway-mcp@${pinned}`), stale.join(', '));
+// the README is PyPI's long description: no relative links (they break on pypi.org), and every link into this
+// repository names a file or folder that exists
+const readme = fs.readFileSync(path.join(PKG, 'README.md'), 'utf8');
+const relative = [...readme.matchAll(/\]\((?!https:\/\/|http:\/\/)([^)]+)\)/g)].map((m) => m[1]);
+check('the package README has no relative links (PyPI long description)', relative.length === 0, relative.join(', '));
+const repoLinks = [...readme.matchAll(/https:\/\/github\.com\/Leeway-mcp\/Leeway-mcp\/(?:blob|tree)\/main\/([^)>#\s]+)/g)].map((m) => m[1]);
+const missing = repoLinks.filter((p) => !fs.existsSync(path.join(ROOT, p)));
+check('every repository link in the package README exists on this branch', repoLinks.length > 0 && missing.length === 0, missing.join(', ') || `${repoLinks.length} links`);
+const pyver = /^version = "([^"]+)"$/m.exec(pyproject)?.[1];
+const initver = /^__version__ = "([^"]+)"$/m.exec(fs.readFileSync(path.join(PKG, 'src', 'leeway_guard', '__init__.py'), 'utf8'))?.[1];
+check('pyproject version equals leeway_guard.__version__ (the PyPI workflow checks the tag against both)', !!pyver && pyver === initver, `${pyver} / ${initver}`);
 const signing = /SIGNING_TOOLS: tuple\[str, \.\.\.\] = \(([^)]*)\)/.exec(fs.readFileSync(path.join(PKG, 'src', 'leeway_guard', 'outcomes.py'), 'utf8'))?.[1] ?? '';
 const { SIGNING_TOOLS } = await import('../src/adapters/index.js');
 check('the Python signing tools are the JS adapters\' SIGNING_TOOLS', JSON.stringify([...signing.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1])) === JSON.stringify([...SIGNING_TOOLS]));
