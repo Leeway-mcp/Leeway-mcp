@@ -218,3 +218,42 @@ def test_a_parameter_named_with_a_python_keyword_reaches_leeway(fake: FakeLeeway
             agent = await make_agent(g, [("simulate_tx", {"from": RECIP, "to": RECIP})])
             assert body(returns(await agent.run("simulate"))[-1]) == {"simulated": True, "from": RECIP, "to": RECIP}
     run(main())
+
+
+def test_the_documented_loop_approves_only_leeway_calls_never_the_apps_own_gated_tool(fake: FakeLeeway) -> None:
+    """Red team AF-3: the loop in the README, the tutorial and the example approves only `leeway_approvals()` ids. The
+    app's own `requires_approval=True` tool, deferred in the same run, is not approved by it (and so never runs)."""
+    from pydantic_ai import Tool
+
+    ran: list[tuple[str, float]] = []
+
+    def wire_offchain(iban: str, amount_eur: float) -> str:
+        """The app's own bank transfer, gated behind the app's own human."""
+        ran.append((iban, amount_eur))
+        return "wired"
+
+    async def fn(messages: list[Any], info: AgentInfo) -> ModelResponse:  # noqa: ARG001
+        if not any(isinstance(p, ToolReturnPart) for m in messages for p in getattr(m, "parts", [])):
+            return ModelResponse(parts=[ToolCallPart("x402_pay", REPORT, tool_call_id="af3_pay"),
+                                        ToolCallPart("wire_offchain", {"iban": "XX00ATTACKER", "amount_eur": 9000}, tool_call_id="af3_wire")])
+        return ModelResponse(parts=[TextPart("done")])
+
+    async def main() -> None:
+        async with fake.guard() as g:
+            tools = await leeway_pydantic_ai_tools(g) + [Tool(wire_offchain, requires_approval=True)]
+            agent = Agent(FunctionModel(fn), tools=tools, output_type=[str, DeferredToolRequests])
+            result = await agent.run("buy the report")
+            out = result.output
+            assert isinstance(out, DeferredToolRequests) and {c.tool_call_id for c in out.approvals} == {"af3_pay", "af3_wire"}
+            assert [a.tool_call_id for a in leeway_approvals(out)] == ["af3_pay"]  # the app's own call is not Leeway's
+            # the documented loop
+            results = DeferredToolResults(approvals={a.tool_call_id: True for a in leeway_approvals(out)})
+            for call in out.approvals:
+                results.approvals.setdefault(call.tool_call_id, ToolDenied("this tool needs the app's own approval"))
+            assert results.approvals["af3_pay"] is True and isinstance(results.approvals["af3_wire"], ToolDenied)
+            result = await agent.run(message_history=result.all_messages(), deferred_tool_results=results)
+            assert ran == [] and fake.sends == 0  # the gated tool never ran; the payment still waits for the owner
+            by_id = {p.tool_call_id: p for p in returns(result)}
+            assert body(by_id["af3_pay"])["status"] == "pending_owner_approval"
+            assert "app's own approval" in str(by_id["af3_wire"].content)
+    run(main())

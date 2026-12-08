@@ -82,11 +82,19 @@ The $60 payment is refused: the tool raised `ToolFailed`, so the model sees a fa
 agent = Agent(model, tools=await leeway_pydantic_ai_tools(guard), output_type=[str, DeferredToolRequests])
 result = await agent.run(task)
 while isinstance(result.output, DeferredToolRequests):
-    for a in leeway_approvals(result.output):
+    out = result.output
+    for a in leeway_approvals(out):
         print(a.prompt)                       # Leeway's approval id and reason
-    result = await agent.run(message_history=result.all_messages(),
-                             deferred_tool_results=result.output.build_results(approve_all=True))
+    # "look again" for Leeway's parked calls only
+    results = DeferredToolResults(approvals={a.tool_call_id: True for a in leeway_approvals(out)})
+    for call in out.approvals:                # any other deferred call: your own tool, never approved here
+        results.approvals.setdefault(call.tool_call_id, ToolDenied("this tool needs the app's own approval"))
+    result = await agent.run(message_history=result.all_messages(), deferred_tool_results=results)
 ```
+
+Approve only the calls `leeway_approvals()` returns. Any other deferred call belongs to your own tools (`requires_approval=True`, your own `ApprovalRequired`) and waits for your own human. `build_results(approve_all=True)` would approve it too and run it with no human at all, and `leeway_approvals()` does not list it. So the loop denies it here; in your app, send it to your own approval flow.
+
+To resume in another process (the agent restarted between the deferral and the resume), give the guard a persistent store: `LeewayGuard.connect(store=FileStore(path))`. With the default in-memory store the approved call stays waiting even after the owner approved: nothing is sent, but it does not complete.
 
 `ToolDenied(...)` (or `False`) instead drops the call: Pydantic AI does not run the tool, and the parked request stays open in Leeway until it expires. `ToolApproved(override_args=...)` is refused: other arguments under the same tool call id are a different call ("tool call id reused with other arguments; nothing was sent").
 

@@ -27,7 +27,7 @@ from typing import Any
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
-from pydantic_ai import Agent, DeferredToolRequests
+from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, ToolDenied
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -70,11 +70,19 @@ async def run_agent(agent: Agent, task: str, state: str) -> str | None:
     seen = print_new(result)
     parked_id = None
     while isinstance(result.output, DeferredToolRequests):
-        for a in leeway_approvals(result.output):
+        out = result.output
+        for a in leeway_approvals(out):
             parked_id = a.approval_id
             print(f"Pydantic AI deferred tool call: {a.tool} {json.dumps(a.args)}\n  {a.prompt}\n  {L.approve_command(state, a.approval_id)}\n")
-        # the app approves: "look again", never the owner's approval
-        result = await agent.run(message_history=result.all_messages(), deferred_tool_results=result.output.build_results(approve_all=True))
+        # the app approves Leeway's parked calls only: "look again", never the owner's approval
+        results = DeferredToolResults(approvals={a.tool_call_id: True for a in leeway_approvals(out)})
+        # any other deferred call is one of the app's own tools (requires_approval=True, its own ApprovalRequired): it
+        # waits for the app's own human, so this loop never approves it (approve_all=True would run it unreviewed)
+        for call in out.approvals:
+            if call.tool_call_id not in results.approvals:
+                print(f"Not a Leeway call, denied here (it needs the app's own approval): {call.tool_name}\n")
+                results.approvals[call.tool_call_id] = ToolDenied("this tool needs the app's own approval")
+        result = await agent.run(message_history=result.all_messages(), deferred_tool_results=results)
         seen = print_new(result, seen)
     print(f"Agent: {result.output}\n")
     return parked_id

@@ -34,13 +34,24 @@ refuses would wait too). So this binding does not fake an interrupt. The honest 
   `tool_failure_policy`).
 - outcome unknown: the tool returns the outcome (Leeway may have run it). The same call asked again in the same run is
   sent to Leeway under the SAME idempotency key and gets Leeway's recorded outcome, never a second spend.
+- the worker thread's wait for the guard is bounded (`bridge_timeout`, default `wait_for_owner` + 2 x the guard's
+  `signing_timeout` + 30 s). Expired before the guard started the call: refused, nothing was sent. Expired after: the
+  tool returns "outcome unknown" (the call may have reached Leeway); the guard finishes the call and records it, and the
+  same call asked again in this run gets that outcome.
 
 The tool call id: CrewAI does not give a tool its call id (`_run(**arguments)` only). The guard's key for a call is
-derived from CrewAI's run instead: the kickoff's execution id (or the task id), the tool and its canonical arguments
-(`crewai_call_id`). So the same tool with the same arguments in one kickoff is one call: asked again it is answered
-from Leeway's record (a second identical payment in the same kickoff is not made: pay twice in two kickoffs), and a
-new kickoff is a new call, which Leeway decides afresh (except that a call identical to a parked one waits on that
-approval). `call_id=` replaces the derivation (for example with your job id and step); a call id your function gives
+derived from CrewAI's run instead (`crewai_call_id`): the kickoff's execution id, the current task id
+(`crewai.context.get_current_task_id()`), the calling agent's role and id (noted by a global before-tool-call hook that
+this module registers once; it never blocks a call), the tool and its canonical arguments. So the same agent asking the
+same call again in the same task of one kickoff is one call: it is answered from the guard's record, marked
+`replayed: true` with a note that nothing new was sent. Another task, another agent or a new kickoff is a new call that
+Leeway decides afresh (except that a call identical to a parked one waits on that approval).
+
+Flows: every crew kicked off inside a Flow inherits the Flow's execution id. The task id and the agent keep two crews
+(two tasks, two agents) apart, so two invoices of the same amount to the same supplier are two payments. A crashed
+kickoff run again is a new kickoff, so a new key: a payment the crash left sent would be decided afresh and could be
+sent again. For runs that must survive a crash and a re-run, pass `call_id=` built from a durable job id (your job or
+invoice id and the step), so the re-run reuses the key and Leeway answers from its record. A call id your function gives
 again with other arguments is refused, like the JS adapters ("tool call id reused with other arguments; nothing was
 sent").
 
@@ -54,15 +65,18 @@ guard's event loop is running: a tool called on the guard's own loop thread woul
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextvars
 import hashlib
 import json
 import keyword
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 
 from .guard import LeewayGuard
 from .keys import canonical_json, model_args, model_schema
-from .outcomes import Outcome, approval_prompt, refused
+from .outcomes import Outcome, approval_prompt, refused, unknown_bridge
 
 __all__ = ["leeway_crewai_tools", "leeway_crewai_parked", "crewai_call_id", "LeewayParked", "args_model"]
 
@@ -87,26 +101,69 @@ class LeewayParked:
     prompt: str
 
 
+#: Which agent (and task) is calling a tool right now, noted by a CrewAI before-tool-call hook that runs in the same
+#: thread just before the tool (`_note_crew_call`): (tool name, agent role and id, task id). Consumed by the tool.
+_CREW_CALL: contextvars.ContextVar["tuple[str, str, str] | None"] = contextvars.ContextVar("leeway_crewai_call", default=None)
+_HOOK_LOCK = threading.Lock()
+
+
+def _note_crew_call(ctx: Any) -> None:
+    """CrewAI before-tool-call hook (global, registered once by `leeway_crewai_tools`): notes the calling agent and its
+    task for `crewai_call_id`. Never blocks a call (returns None) and never raises."""
+    try:
+        agent = getattr(ctx, "agent", None)
+        task = getattr(ctx, "task", None)
+        who = f"{getattr(agent, 'role', '')}\x1f{getattr(agent, 'id', '')}" if agent is not None else ""
+        _CREW_CALL.set((str(getattr(ctx, "tool_name", "") or ""), who, str(getattr(task, "id", "") or "") if task is not None else ""))
+    except Exception:  # noqa: BLE001 - a hook must never break the crew
+        pass
+    return None
+
+
+def _ensure_hook() -> None:
+    try:
+        from crewai.hooks import get_before_tool_call_hooks, register_before_tool_call_hook
+    except Exception:  # noqa: BLE001 - a CrewAI without tool hooks: the key uses the task id alone
+        return
+    with _HOOK_LOCK:
+        if _note_crew_call not in get_before_tool_call_hooks():
+            register_before_tool_call_hook(_note_crew_call)
+
+
 def crewai_call_id(name: str, args: dict[str, Any]) -> str | None:
-    """The guard's key for a CrewAI tool call: the kickoff's execution id (or the task id), the tool and its canonical
-    arguments. None outside a crew run (the call is then routed without a key: nothing is remembered)."""
-    scope = None
+    """The guard's key for a CrewAI tool call: the kickoff's execution id, the current task id, the calling agent (role
+    and id), the tool and its canonical arguments. None outside a crew run (the call is then routed without a key:
+    nothing is remembered).
+
+    Crews kicked off inside a Flow share the Flow's execution id; the task id and the agent keep their calls apart, so
+    two crews (or two tasks, or two agents) paying the same arguments in one Flow are two calls. The same agent asking
+    the same call again in the same task of the same kickoff is one call (answered from the guard's record, marked
+    `replayed`). For a re-run that must not pay twice (a crashed kickoff run again), pass `call_id=` from a durable job
+    id."""
+    execution = task = None
     try:
         from crewai.execution import get_execution_uuid
 
-        scope = get_execution_uuid()
+        execution = get_execution_uuid()
     except Exception:  # noqa: BLE001 - an older CrewAI without execution ids
-        scope = None
-    if not scope:
-        try:
-            from crewai.context import get_current_task_id
+        execution = None
+    try:
+        from crewai.context import get_current_task_id
 
-            scope = get_current_task_id()
-        except Exception:  # noqa: BLE001
-            scope = None
+        task = get_current_task_id()
+    except Exception:  # noqa: BLE001
+        task = None
+    noted = _CREW_CALL.get()
+    _CREW_CALL.set(None)  # one note per tool call: never reused by a later call in this thread
+    agent = hook_task = ""
+    if noted is not None and noted[0] == name:
+        agent, hook_task = noted[1], noted[2]
+    scope = execution or task or hook_task
     if not scope:
         return None
-    digest = hashlib.sha256(f"{name}\n{canonical_json(model_args(args))}".encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha256(
+        f"{task or ''}\n{hook_task}\n{agent}\n{name}\n{canonical_json(model_args(args))}".encode("utf-8")
+    ).hexdigest()[:24]
     return f"crewai:{scope}:{digest}"
 
 
@@ -188,16 +245,23 @@ def _for_agent(o: Outcome) -> Any:
 
 
 async def leeway_crewai_tools(guard: LeewayGuard, *, names: Sequence[str] | None = None, wait_for_owner: float = 0.0,
-                              call_id: CallIdFn | None = None) -> list[Any]:
+                              call_id: CallIdFn | None = None, bridge_timeout: float | None = None) -> list[Any]:
     """Leeway's tools (or `names` of them) as CrewAI `BaseTool`s routed through `guard`.
 
     Call it in the event loop that holds the guard's connection; the tools send their calls to that loop.
     `wait_for_owner`: how long a parked call polls for the owner's decision inside the tool call (seconds).
     `call_id(tool, args)`: the guard's key for a call (default `crewai_call_id`).
+    `bridge_timeout`: how long CrewAI's worker thread waits for the guard's answer (seconds; default `wait_for_owner`
+    plus twice the guard's `signing_timeout` plus 30). When it expires before the guard started the call, nothing was
+    sent (refused); after, the tool returns "outcome unknown" and the guard finishes the call and records it, so the same
+    call asked again in this run gets that outcome.
     """
     loop = asyncio.get_running_loop()
     cls = _tool_class()
     derive = call_id or crewai_call_id
+    if call_id is None:
+        _ensure_hook()
+    limit = bridge_timeout if bridge_timeout is not None else wait_for_owner + 2 * float(guard.signing_timeout) + 30.0
 
     def make(name: str, signing: bool, required: set[str], props: Sequence[str]) -> Callable[[dict[str, Any]], Any]:
         aliases = {_py_name(p): p for p in props if _py_name(p) not in (None, p)}  # from_ -> from: CrewAI dumps field names
@@ -221,7 +285,32 @@ async def leeway_crewai_tools(guard: LeewayGuard, *, names: Sequence[str] | None
             if loop.is_closed():
                 return _for_agent(refused(name, "the guard's event loop is closed: nothing was sent", unreachable=True))
             key = derive(name, args)
-            return _for_agent(asyncio.run_coroutine_threadsafe(route(args, key), loop).result())
+            lock = threading.Lock()
+            state = {"started": False, "abandoned": False}
+
+            async def bridged() -> Outcome | None:
+                with lock:
+                    if state["abandoned"]:
+                        return None  # the worker thread gave up before the guard started: nothing is sent
+                    state["started"] = True
+                return await route(args, key)
+
+            fut = asyncio.run_coroutine_threadsafe(bridged(), loop)
+            try:
+                o = fut.result(timeout=limit)
+            except concurrent.futures.TimeoutError:
+                with lock:
+                    state["abandoned"] = True
+                    started = state["started"]
+                if not started:
+                    fut.cancel()
+                    return _for_agent(refused(name, f"the guard's event loop did not take the call within {limit:g} s (is it "
+                                                    "blocked?): nothing was sent", unreachable=True))
+                # the guard has the call (it may be with Leeway): not cancelled, it finishes and is recorded under the key
+                return _for_agent(unknown_bridge(name, limit, signing=signing, keyed=bool(key)))
+            if o is None:
+                return _for_agent(refused(name, "the guard did not start the call in time: nothing was sent", unreachable=True))
+            return _for_agent(o)
 
         return call
 

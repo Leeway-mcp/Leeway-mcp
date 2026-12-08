@@ -51,7 +51,10 @@ def test_allowed_spend_is_done_once_with_tx_hash(fake: FakeLeeway) -> None:
             assert o.done and o.tx_hash and o.tx_hash.startswith("0x")
             assert fake.keys_seen == [key_of("send_transaction", tx("0.001"), "call_1")]
             again = await g.run("send_transaction", tx("0.001"), key="call_1")
-            assert again == o and fake.sends == 1 and len(fake.signing_calls()) == 1  # the same tool call: no second call
+            assert again == o.but(replayed=True) and fake.sends == 1 and len(fake.signing_calls()) == 1  # the same tool call: no second call
+            assert not o.replayed and again.replayed  # served from the guard's record, and marked so
+            seen = json.loads(again.to_model())
+            assert seen["replayed"] is True and "nothing new was sent" in seen["replay_note"] and seen["tx_hash"] == o.tx_hash
     run(main())
 
 
@@ -182,7 +185,8 @@ def test_parallel_identical_calls_reach_leeway_once(fake: FakeLeeway) -> None:
     async def main() -> None:
         async with fake.guard() as g:
             a, b = await asyncio.gather(g.run("send_transaction", tx("0.001"), key="call_par"), g.run("send_transaction", tx("0.001"), key="call_par"))
-            assert a == b and fake.sends == 1 and len(fake.signing_calls()) == 1
+            assert sorted([a.replayed, b.replayed]) == [False, True]  # one sent, the other joined it (nothing new sent)
+            assert a.but(replayed=False) == b.but(replayed=False) and fake.sends == 1 and len(fake.signing_calls()) == 1
     run(main())
 
 

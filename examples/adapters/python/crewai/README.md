@@ -36,6 +36,6 @@ async with LeewayGuard.connect(command=cmd, env=env) as guard:
             await crew_with(tools).kickoff_async()    # the same call: sent once, with the owner's approval
 ```
 
-The tool call id: CrewAI does not give a tool its call id. The guard's key for a call is the kickoff's execution id, the tool and its canonical arguments. So the same call asked again in one kickoff is answered from Leeway's record, never sent twice, and a new kickoff is a new call (except that a call identical to a parked one waits on that approval). Pass `call_id=` to use your own ids.
+The tool call id: CrewAI does not give a tool its call id. The guard's key for a call is the kickoff's execution id, the current task id, the calling agent, the tool and its canonical arguments. So the same call asked again by the same agent in one task of one kickoff is answered from the guard's record (marked `"replayed": true`: nothing new was sent), and another task, agent or kickoff is a new call (except that a call identical to a parked one waits on that approval). Crews inside one Flow share its execution id; their tasks keep them apart. A crashed kickoff run again is a new call: pass `call_id=` built from a durable job id when a re-run must not pay twice.
 
 The example sets `CREWAI_TRACING_ENABLED=false`, `CREWAI_DISABLE_TELEMETRY=true` and `OTEL_SDK_DISABLED=true` unless you set them. With `OPENAI_API_KEY` the real model runs (`OPENAI_MODEL`, default `gpt-4.1-mini`). The key never reaches the Leeway process.

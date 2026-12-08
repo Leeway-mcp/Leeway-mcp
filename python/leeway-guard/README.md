@@ -145,7 +145,7 @@ async with LeewayGuard.connect() as guard:
 ## Pydantic AI
 
 ```python
-from pydantic_ai import Agent, DeferredToolRequests
+from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, ToolDenied
 from leeway_guard import LeewayGuard
 from leeway_guard.pydantic_ai import leeway_approvals, leeway_pydantic_ai_tools
 
@@ -153,11 +153,16 @@ async with LeewayGuard.connect() as guard:
     agent = Agent(model, tools=await leeway_pydantic_ai_tools(guard), output_type=[str, DeferredToolRequests])
     result = await agent.run("Buy the report at https://merchant.example/report")
     while isinstance(result.output, DeferredToolRequests):
-        for a in leeway_approvals(result.output):
+        out = result.output
+        for a in leeway_approvals(out):
             print(a.prompt)                                  # approval_id, reason, for your approval UI
-        result = await agent.run(message_history=result.all_messages(),
-                                 deferred_tool_results=result.output.build_results(approve_all=True))
+        results = DeferredToolResults(approvals={a.tool_call_id: True for a in leeway_approvals(out)})
+        for call in out.approvals:                           # your own tools' approvals: never approved here
+            results.approvals.setdefault(call.tool_call_id, ToolDenied("this tool needs the app's own approval"))
+        result = await agent.run(message_history=result.all_messages(), deferred_tool_results=results)
 ```
+
+- **Approve only Leeway's parked calls** (the ids `leeway_approvals()` returns). Any other deferred call belongs to your own tools (`requires_approval=True`, your own `ApprovalRequired`) and waits for your own human. `build_results(approve_all=True)` would approve those too and run them with no human at all, and `leeway_approvals()` does not list them. Decide them in your own approval flow (the loop above denies them). External calls (`out.calls`) need results from your own code.
 
 - Every Leeway tool becomes a Pydantic AI `Tool` (`Tool.from_schema`) with Leeway's JSON schema, without `approval_id` or `idempotency_key`. The tool call id is Pydantic AI's `ctx.tool_call_id`.
 - **Parked:** the tool raises `ApprovalRequired` with Leeway's approval id, reason and expiry in its metadata (`DeferredToolRequests.metadata[tool_call_id]["leeway"]`; `leeway_approvals()` reads them). The run ends with `DeferredToolRequests`, so the agent's `output_type` must include it. Approving the call (`True`, `ToolApproved()`) runs the tool again with `ctx.tool_call_approved`. The guard asks `approval_status` and sends the same call with the approval id only once the **owner** approved it. Until then the model is told it is still waiting. `False` or `ToolDenied(message)` drops the call: Pydantic AI does not run the tool, and the parked request stays open in Leeway until its TTL.
@@ -166,6 +171,7 @@ async with LeewayGuard.connect() as guard:
 - **`ToolApproved(override_args=...)`** gives the approved call other arguments under the same tool call id. That is refused ("tool call id reused with other arguments; nothing was sent"), and the parked call stays resumable with its own arguments.
 - Why not `requires_approval=True`: it defers every call of the tool before the tool runs, so the app would approve calls Leeway has not decided yet, and calls Leeway allows or refuses would wait too. Raised inside the tool, `ApprovalRequired` is the conditional form Pydantic AI documents.
 - Run the agent with `await agent.run(...)` in the event loop that holds the guard's connection: the guard's MCP session belongs to the loop that opened it.
+- **Resuming in another process** (the agent restarted between the deferral and the resume) needs a persistent store: `LeewayGuard.connect(store=FileStore(path))`. With the default in-memory store, the new process does not know the parked call, so the approved call is asked as a new one under the same key, Leeway answers with its recorded "pending approval", and the call stays waiting even after the owner approved. It fails closed (nothing is sent), but it does not complete.
 - Tested with `pydantic-ai-slim` 2.79.0 (Python 3.11+).
 
 ## CrewAI
@@ -197,7 +203,10 @@ The honest mapping:
 - **Parked:** the tool polls `approval_status` for up to `wait_for_owner` seconds (default 0), blocking that one tool call the way CrewAI's own human input blocks. If the owner approves in that time, the guard sends the same call with the approval id, once. If not, the tool returns a structured result: `"status": "pending_owner_approval"`, the approval id, the reason, "nothing was signed or sent; only the owner can approve", and a `next` telling the agent to report it. After the run, `leeway_crewai_parked(guard)` lists what waits. The app polls `guard.wait_for_approval()` and kicks the crew off again. The same call (same tool and arguments) waits on that approval instead of filing a second request.
 - **Refused**, a **failed** payment, a **partial** batch: the tool returns CrewAI's `ToolFailure` (`code` `refused_by_leeway`, `failed` or `partial`, `retryable=False`, and for a partial batch the sent hashes in `details`). The agent sees it, and the task records it in `tool_failures` under the crew's `tool_failure_policy`.
 - **Outcome unknown:** the tool returns the outcome. The same call asked again in the same run goes to Leeway under the **same** key.
-- **The tool call id.** CrewAI does not give a tool its call id: `_run(**arguments)` gets the arguments only. The guard's key for a call is derived from the run: the kickoff's execution id (else the task id), the tool and its canonical arguments (`crewai_call_id`). So the same tool with the same arguments in one kickoff is one call. Asked again, it is answered from Leeway's record: a second identical payment in the same kickoff is not made (make it in a new kickoff). A new kickoff is a new call that Leeway decides afresh, except that a call identical to a parked one waits on that approval. Outside a crew run there is no key, and nothing is remembered. `call_id=lambda tool, args: ...` replaces the derivation (your job id and step, for example). An id your function gives again with other arguments is refused, like the JS adapters.
+- **A bounded wait.** CrewAI's worker thread waits for the guard at most `bridge_timeout` seconds (default `wait_for_owner` + 2 × the guard's `signing_timeout` + 30). If it expires before the guard started the call, the tool is refused and nothing was sent. If it expires after, the tool returns "outcome unknown" (the call may have reached Leeway); the guard finishes the call and records it, and the same call asked again in this run gets that outcome.
+- **The tool call id.** CrewAI does not give a tool its call id: `_run(**arguments)` gets the arguments only. The guard's key for a call is derived from the run (`crewai_call_id`): the kickoff's execution id, the current task id (`crewai.context.get_current_task_id()`), the calling agent's role and id (noted by a global before-tool-call hook the binding registers once; it never blocks a call), the tool and its canonical arguments. So the same agent asking the same call again in the same task of one kickoff is one call: it is answered from the guard's record and marked `"replayed": true`, with a note that nothing new was sent. Another task, another agent or a new kickoff is a new call that Leeway decides afresh, except that a call identical to a parked one waits on that approval. Outside a crew run there is no key, and nothing is remembered. An id your `call_id=` function gives again with other arguments is refused, like the JS adapters.
+- **Flows.** Every crew kicked off inside a Flow inherits the Flow's execution id. The task id and the agent keep two crews apart, so two invoices of the same amount to the same supplier in one Flow are two payments.
+- **Re-running a crashed kickoff.** A re-run is a new kickoff with a new execution id, so a new key. A payment the crash left sent is then decided afresh by Leeway and can be sent again. For work that must survive a crash, pass `call_id=lambda tool, args: f"{job_id}:{step}:{tool}"` built from a durable job id (an invoice or job id from your own database): the re-run reuses the key, and Leeway answers from its record instead of paying twice.
 - Run the crew with `await crew.kickoff_async()` or `await crew.akickoff()` (both run tools in a worker thread in 1.15.50), or `kickoff()` from another thread, while the guard's event loop runs. A tool called on the guard's own loop thread would block that loop, so it is refused and nothing is sent.
 - CrewAI uploads traces and sends telemetry unless told not to. The tests and the example set `CREWAI_TRACING_ENABLED=false`, `CREWAI_DISABLE_TELEMETRY=true` and `OTEL_SDK_DISABLED=true`.
 - On Windows, CrewAI finds its storage folder through the known-folder API, which resolves under `USERPROFILE`. With `USERPROFILE` pointed at a folder without `AppData\Local` (a sandboxed run), `import crewai` itself fails. That is CrewAI's behavior, not this package's.

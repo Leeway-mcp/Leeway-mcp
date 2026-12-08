@@ -18,7 +18,7 @@ python agent.py --spend --wait  # then approve as the owner from another termina
 The core of the mapping (`agent.py`):
 
 ```python
-from pydantic_ai import Agent, DeferredToolRequests
+from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, ToolDenied
 from leeway_guard import LeewayGuard
 from leeway_guard.pydantic_ai import leeway_approvals, leeway_pydantic_ai_tools
 
@@ -27,11 +27,16 @@ async with LeewayGuard.connect(command=cmd, env=env) as guard:
     agent = Agent(model, tools=tools, output_type=[str, DeferredToolRequests])   # a parked call ends the run here
     result = await agent.run(task)
     while isinstance(result.output, DeferredToolRequests):
-        for a in leeway_approvals(result.output):
+        out = result.output
+        for a in leeway_approvals(out):
             print(a.prompt)                                    # Leeway's approval id and reason
-        result = await agent.run(message_history=result.all_messages(),
-                                 deferred_tool_results=result.output.build_results(approve_all=True))  # "look again"
+        results = DeferredToolResults(approvals={a.tool_call_id: True for a in leeway_approvals(out)})  # "look again"
+        for call in out.approvals:                             # your own tools' approvals: never approved here
+            results.approvals.setdefault(call.tool_call_id, ToolDenied("this tool needs the app's own approval"))
+        result = await agent.run(message_history=result.all_messages(), deferred_tool_results=results)
 ```
+
+Approve only Leeway's parked calls (`leeway_approvals()`). Any other deferred call belongs to your own tools (`requires_approval=True`, your own `ApprovalRequired`) and waits for your own human: `build_results(approve_all=True)` would run it with no human at all. Decide it in your own approval flow; the loop above denies it.
 
 Why `ApprovalRequired` raised in the tool and not `requires_approval=True`: `requires_approval` defers every call of the tool before it runs, so the app would approve calls Leeway has not decided yet (and calls Leeway allows or refuses would wait too). Raised inside the tool, the deferral happens only when Leeway parked the call. Pydantic AI documents this conditional form (`ctx.tool_call_approved`).
 

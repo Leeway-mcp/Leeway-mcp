@@ -1,6 +1,6 @@
 """Leeway in Pydantic AI: `pip install leeway-guard[pydantic-ai]`. Tested with pydantic-ai-slim 2.79.0.
 
-    from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults
+    from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, ToolDenied
     from leeway_guard import LeewayGuard
     from leeway_guard.pydantic_ai import leeway_pydantic_ai_tools, leeway_approvals
 
@@ -8,10 +8,19 @@
         agent = Agent(model, tools=await leeway_pydantic_ai_tools(guard), output_type=[str, DeferredToolRequests])
         result = await agent.run("Buy the report at https://...")
         while isinstance(result.output, DeferredToolRequests):
-            for a in leeway_approvals(result.output):
+            out = result.output
+            for a in leeway_approvals(out):
                 print(a.prompt)                       # approval id, reason: for your approval UI
-            results = result.output.build_results(approve_all=True)   # "look again": only the owner approves the spend
+            # "look again" for Leeway's parked calls only: only the owner approves the spend
+            results = DeferredToolResults(approvals={a.tool_call_id: True for a in leeway_approvals(out)})
+            for call in out.approvals:                # your own tools' approvals: never approved by this loop
+                results.approvals.setdefault(call.tool_call_id, ToolDenied("this tool needs the app's own approval"))
             result = await agent.run(message_history=result.all_messages(), deferred_tool_results=results)
+
+Approve only the calls `leeway_approvals()` returns. Any other deferred call belongs to your own tools
+(`requires_approval=True`, your own `ApprovalRequired`) and waits for your own human: `build_results(approve_all=True)`
+would run those with no human at all, and `leeway_approvals()` does not list them. Decide them in your own approval
+flow (the loop above denies them); external calls (`out.calls`) need results from your own code.
 
 Every Leeway tool becomes a Pydantic AI `Tool` (`Tool.from_schema`, Leeway's JSON schema without `approval_id` /
 `idempotency_key`) routed through the guard, keyed by Pydantic AI's `ctx.tool_call_id`. The mapping:
@@ -34,6 +43,11 @@ Every Leeway tool becomes a Pydantic AI `Tool` (`Tool.from_schema`, Leeway's JSO
 
 Run the agent with `await agent.run(...)` in the event loop that holds the guard's connection: the guard's MCP session
 belongs to the loop that opened it.
+
+Resuming in another process (a restart between the deferral and the resume) needs a persistent store
+(`LeewayGuard.connect(store=FileStore(path))`). With the default in-memory store the new process does not know the
+parked call: the approved call is asked again under the same key, Leeway answers with its recorded "pending approval",
+and the call stays waiting even after the owner approved (it fails closed: nothing is sent).
 """
 from __future__ import annotations
 

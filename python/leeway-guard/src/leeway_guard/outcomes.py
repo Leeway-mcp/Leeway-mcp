@@ -6,6 +6,9 @@
     failed   let through, then failed (the node refused it, a payment failed), or sent and then no answer:
              `unknown=True` ("outcome unknown": Leeway may have run it; the guard asks again under the same key);
              `partial=True`: a sequential batch whose earlier steps were sent and a later one refused (`sent_hashes`)
+
+`replayed=True` on any of them: the guard answered from its own record of an identical earlier call under the same key
+(same tool, arguments and call key) and sent nothing new to Leeway. The model sees `"replayed": true` and a note.
 """
 from __future__ import annotations
 
@@ -15,8 +18,8 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, Mapping
 
 __all__ = [
-    "Outcome", "OutcomeStatus", "ApprovalStatus", "classify_tool_result", "refused", "unknown_idempotency",
-    "outcome_for_model", "approval_prompt", "SIGNING_TOOLS", "UNKNOWN_STATES",
+    "Outcome", "OutcomeStatus", "ApprovalStatus", "classify_tool_result", "refused", "unknown_idempotency", "unknown_bridge",
+    "outcome_for_model", "approval_prompt", "SIGNING_TOOLS", "UNKNOWN_STATES", "REPLAY_NOTE",
 ]
 
 OutcomeStatus = Literal["done", "parked", "refused", "failed"]
@@ -30,6 +33,11 @@ UNKNOWN_STATES = frozenset({"in_flight", "unknown", "conflict", "store_unreadabl
 _UNKNOWN_ERROR = re.compile(r"recorded outcome, replayed|idempotency store|could not be recorded|outcome unknown")
 _ERROR_PREFIX = re.compile(r"^Error:\s*")
 _APPROVAL_ID = re.compile(r"^[0-9A-Fa-f]{16}$|^[0-9A-Fa-f]{6}$")
+#: What the model is told about an outcome the guard answered from its record (`replayed=True`).
+REPLAY_NOTE = (
+    "Answered from the guard's record of an identical earlier call (same tool, arguments and call key): nothing new was "
+    "sent to Leeway. If you meant a second, separate action, it was not made."
+)
 _STILL_PENDING = re.compile(r"\bapproval ([0-9A-Fa-f]{6}|[0-9A-Fa-f]{16}) (is pending|does not have its quorum)")
 
 
@@ -50,6 +58,7 @@ class Outcome:
     idempotency: str | None = None
     store_write_failed: bool = False  # the guard's store could not be written for this call (the outcome is real)
     partial: bool = False  # failed after earlier steps of a sequential batch were sent (Leeway's status "partial")
+    replayed: bool = False  # answered from the guard's record of an identical earlier call: nothing new was sent
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -159,6 +168,22 @@ def unknown_idempotency(tool: str, reason: str, data: Any = None) -> Outcome:
     )
 
 
+def unknown_bridge(tool: str, seconds: float, *, signing: bool, keyed: bool) -> Outcome:
+    """A framework thread stopped waiting for the guard after the guard had started the call (it may be with Leeway)."""
+    if not signing:
+        return refused(tool, f"Leeway's answer did not come within {seconds:g} s (a read: nothing was spent)", unreachable=True)
+    again = (
+        "The call carries an idempotency key: the guard finishes it and records Leeway's answer, and the same tool call asked "
+        "again in this run gets that outcome, never a second spend. "
+        if keyed else ""
+    )
+    return Outcome(
+        status="failed", tool=tool, unknown=True,
+        reason=f"outcome unknown: the guard did not answer within {seconds:g} s and the call may have reached Leeway. {again}"
+               "Check spending_report / list_approvals / the explorer before making a new call",
+    )
+
+
 def classify_tool_result(tool: str, result: Any, *, signing: bool | None = None) -> Outcome:
     """Turn a Leeway MCP tool result (an SDK `CallToolResult` or its JSON dict) into an outcome.
 
@@ -224,6 +249,15 @@ def classify_tool_result(tool: str, result: Any, *, signing: bool | None = None)
 
 def outcome_for_model(o: Outcome) -> str:
     """What the model sees: short JSON that says what happened and what may happen next."""
+    if o.replayed:
+        text = outcome_for_model(o.but(replayed=False))
+        try:
+            d = json.loads(text)
+        except ValueError:
+            d = None
+        if not isinstance(d, dict):
+            d = {"answer": d if d is not None else text}
+        return json.dumps({**d, "replayed": True, "replay_note": REPLAY_NOTE}, ensure_ascii=False, default=str)
     if o.status == "done":
         return o.data if isinstance(o.data, str) else json.dumps(o.data, ensure_ascii=False)
     if o.status == "parked":
