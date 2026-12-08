@@ -175,7 +175,7 @@
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">
             <span class="wn__top"><span class="chip">Ledger</span><em class="st st--done">Shipped</em></span>
             <b class="wn__title">A decision no longer re-reads the ledger</b>
-            <p>The ledger is verified incrementally. On a Windows laptop at 100,000 entries, a decision right after a write went from 249 ms to 0.57 ms. The ledger lock now records its owner and is never broken while that owner is alive. <code>npm run bench</code> reproduces the numbers.</p>
+            <p>The ledger is verified incrementally. On a Windows laptop at 100,000 entries, a decision right after a write went from 249 ms to under 1 ms, and an append to about 2 ms (exact numbers in BENCHMARKS.md). The ledger lock now records its owner and is never broken while that owner is alive. <code>npm run bench</code> reproduces the numbers.</p>
             <span class="wn__go">Benchmarks ↗</span>
           </a>
           <a class="wn__card corners reveal" href="docs.html#guard">
