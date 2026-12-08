@@ -165,14 +165,14 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 
 ### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes ✅ (on npm)
 
-Prepared as `leeway-mcp@1.0.3`, not on npm yet: this section says "on npm" only after the owner publishes it. Release notes: [v1.0.3](releases/v1.0.3.md). Fixes only, no new features; 36 tools, unchanged.
+Published on npm as `leeway-mcp@1.0.3` on 2026-12-08. Release notes: [v1.0.3](releases/v1.0.3.md). Fixes only, no new features; 36 tools, unchanged.
 
 | Area | What | Status |
 |---|---|---|
-| x402 schemes | Every scheme but `exact` and `upto` refused by name before signing and recorded in the ledger; `exact` with several payees (`extra.splits`), `upto` through EIP-3009 and payment flows other than `authorization` refused | 🔨 1.0.3 · publish pending |
-| EIP-7702 / EIP-5792 | The Firewall forwards `wallet_sendCalls` with `atomicRequired: true` and refuses delegation signatures with the delegate named; the AgentKit adapter refuses `signAuthorization` ([FIREWALL.md](FIREWALL.md)) | 🔨 1.0.3 · publish pending |
-| Framework adapters | A tool call id reused with other arguments is refused instead of answered from another call's record | 🔨 1.0.3 · publish pending |
-| Robinhood Chain simulation | Reads only the stock tokens a transaction can touch, in requests of at most 20 calls, so the public RPC does not answer 429; registry unchanged (5 tokens) | 🔨 1.0.3 · publish pending |
+| x402 schemes | Every scheme but `exact` and `upto` refused by name before signing and recorded in the ledger; `exact` with several payees (`extra.splits`), `upto` through EIP-3009 and payment flows other than `authorization` refused | ✅ 1.0.3 |
+| EIP-7702 / EIP-5792 | The Firewall forwards `wallet_sendCalls` with `atomicRequired: true` and refuses delegation signatures with the delegate named; the AgentKit adapter refuses `signAuthorization` ([FIREWALL.md](FIREWALL.md)) | ✅ 1.0.3 |
+| Framework adapters | A tool call id reused with other arguments is refused instead of answered from another call's record | ✅ 1.0.3 |
+| Robinhood Chain simulation | Reads only the stock tokens a transaction can touch, in requests of at most 20 calls, so the public RPC does not answer 429; registry unchanged (5 tokens) | ✅ 1.0.3 |
 | Leeway Guard | EIP-7702 delegations and ERC-7715 permission requests held for a verdict, in the repository; ships with the next store build (version unchanged) | 🔨 in code · next store build |
 
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 ✅ (on npm)
