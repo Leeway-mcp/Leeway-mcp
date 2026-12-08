@@ -17,6 +17,8 @@
 //      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
 //      date they were checked (offline, except the npm lookup).
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
+//  11. `leeway-mcp try` (1.2.0): while no published leeway-mcp version has it, every site page that offers
+//      `npx -y leeway-mcp try` also says "available from 1.2.0" (try.html does).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -130,6 +132,14 @@ for (const n of names) {
   if (latest) check(`npm: ${n}@latest is a real release, not a staged placeholder`, !/stage|placeholder/i.test(latest) && Boolean(m.versions?.[latest]?.bin), latest);
 }
 const main = registry['leeway-mcp'];
+{
+  // the try command ships in 1.2.0: until npm has a version at or above it, an npx snippet for it must say so
+  const tryOut = Object.keys(main?.versions ?? {}).some((v) => { const [a, b] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (a > 1 || (a === 1 && b >= 2)); });
+  for (const f of fs.readdirSync(path.join(root, 'site')).filter((x) => x.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(root, 'site', f), 'utf8');
+    if (/npx\s+(?:-y\s+)?leeway-mcp\s+try\b/.test(html)) check(`${f}: npx -y leeway-mcp try is marked "available from 1.2.0" until it is on npm`, tryOut || html.includes('available from 1.2.0'), tryOut ? 'published' : 'not on npm yet');
+  }
+}
 check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
 if (shown && main?.versions) check(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`);
 for (const [name, html] of devPages) {
