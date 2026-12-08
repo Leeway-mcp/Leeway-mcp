@@ -1,0 +1,12 @@
+{
+  "name": "leeway-adapter-eliza-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway adapter for ElizaOS (preview): spends through the Leeway MCP server, parked spends as ElizaOS confirmations",
+  "engines": { "node": ">=24" },
+  "scripts": { "agent": "node agent.mjs" },
+  "dependencies": {
+    "@elizaos/core": "2.0.5",
+    "leeway-mcp": "file:../../../server"
+  }
+}

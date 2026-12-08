@@ -13,19 +13,22 @@ One folder per framework. Each runs with **no keys and nothing that can sign**: 
 | [`langchain/`](langchain/) | LangChain.js 1.6 | `humanInTheLoopMiddleware` → `__interrupt__` |
 | [`mastra/`](mastra/) | Mastra 1.87 | `suspend()` in the tool → `finishReason: 'suspended'` → `resumeGenerate` |
 | [`adk/`](adk/) | Google ADK (TypeScript) 2.5 | `requestConfirmation()` in the tool → `adk_request_confirmation` → FunctionResponse |
+| [`eliza/`](eliza/) | ElizaOS 2.0 (preview) | the MCP server's spend tools, the key in Leeway; parked → core's `requireConfirmation` → the user's "yes" makes the plugin look again (its own `leeway-demo.mjs`, no firewall; Node 24) |
 | [`agentkit/`](agentkit/) | Coinbase AgentKit 0.10 | the AgentKit wallet sends through the firewall |
 | [`python/openai-agents/`](python/openai-agents/) | OpenAI Agents SDK (Python) 0.26 | the `leeway-guard` package over MCP: `needs_approval` → `result.interruptions` |
 | [`python/langchain/`](python/langchain/) | LangChain (Python) 1.5 | the `leeway-guard` package over MCP: `interrupt()` in the tool → `__interrupt__` |
 
 The Python examples work differently from the JS ones (MCP only, no firewall; the guard is the [`leeway-guard`](../../python/leeway-guard/) package): Leeway runs read-only by default, and `--spend` turns execution on for a throwaway key against a local x402 merchant. See [`python/`](python/).
 
-What every example does (`leeway-demo.mjs`, the same file in each folder):
+The ElizaOS example (preview) is MCP only too: its own `leeway-demo.mjs` runs the MCP server with execution on for Base Sepolia and a fresh key Leeway makes for itself in the demo folder (`leeway-mcp init-wallet`), so the spends go through `send_transaction` with the key in Leeway. See [`eliza/`](eliza/).
+
+What every other JS example does (`leeway-demo.mjs`, the same file in each of those folders):
 
 - starts this repository's Leeway MCP server read-only (`LEEWAY_EXECUTION=off`) and the Leeway Firewall in front of `https://base-sepolia-rpc.publicnode.com` (override with `LEEWAY_PROXY_UPSTREAM`);
 - keeps all Leeway state in a new temp folder (`LEEWAY_DEMO_STATE` to choose one), never `~/.leeway-mcp`;
 - uses `0x000000000000000000000000000000000000dEaD` as the wallet: it holds test ETH, so the firewall's simulation on live Base Sepolia works, and nobody holds its key;
 - for tests only, `LEEWAY_DEMO_PRELOAD` names a module node preloads into the two Leeway processes: `server/test/tutorials.js` runs these examples offline that way, with the repository's chain stub and a local stand-in for the upstream node ([tutorials](../../docs/tutorials/README.md)).
 
-The examples need network access (Base Sepolia RPC, price feeds) and Node 22 (LangChain: 20). They depend on this repository's `server/` (`"leeway-mcp": "file:../../../server"`); outside the repository, use the released `leeway-mcp` version that ships the adapters. Docs: [docs/ADAPTERS.md](../../docs/ADAPTERS.md).
+The examples need network access (Base Sepolia RPC, price feeds) and Node 22 (LangChain: 20; ElizaOS: 24). They depend on this repository's `server/` (`"leeway-mcp": "file:../../../server"`); outside the repository, use the released `leeway-mcp` version that ships the adapters. Docs: [docs/ADAPTERS.md](../../docs/ADAPTERS.md).
 
 Install each example with `npm ci` (the lockfiles were generated with npm 11); a plain `npm install` under another npm version may rewrite them.
