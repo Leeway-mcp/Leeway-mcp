@@ -27,11 +27,13 @@ spans.
 ```
 
 Restart the server. The start-up line ends with `otel → http://127.0.0.1:4318`, and `doctor` shows an `otel export` row.
+The endpoint is always shown as scheme and host only, with `(path set)` when it has a path: some hosted collectors put
+a token in the path, so the path is never printed, written to `otel-status.json` or shown by `doctor`.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `LEEWAY_OTEL_ENDPOINT` | (unset: off) | The collector's OTLP/HTTP base URL. Leeway posts to `<base>/v1/traces` and `<base>/v1/metrics` (a URL that already ends in `/v1/traces` is taken as the same base). `http` or `https`; no credentials, query string or fragment in the URL |
-| `LEEWAY_OTEL_HEADERS` | (empty) | Headers for the collector, like `OTEL_EXPORTER_OTLP_HEADERS`: `key=value` pairs, comma separated, values percent-decoded (`Authorization=Basic%20abc...`). At most 16. Refused over plain `http` to a host other than this machine, so a collector token never crosses the network in clear text. `doctor` shows the header names, never the values |
+| `LEEWAY_OTEL_ENDPOINT` | (unset: off) | The collector's OTLP/HTTP base URL. Leeway posts to `<base>/v1/traces` and `<base>/v1/metrics` (a URL that already ends in `/v1/traces` is taken as the same base). `http` or `https`; no credentials, query string or fragment in the URL. A token-like path segment (16+ characters mixing letters and digits) is refused over plain `http` to a host other than this machine |
+| `LEEWAY_OTEL_HEADERS` | (empty) | Headers for the collector, like `OTEL_EXPORTER_OTLP_HEADERS`: `key=value` pairs, comma separated, values percent-decoded (`Authorization=Basic%20abc...`; a comma inside a value is written `%2C`). At most 16. A bad entry is reported by its position, never by its text. Refused over plain `http` to a host other than this machine, so a collector token never crosses the network in clear text. `doctor` shows the header names, never the values |
 | `LEEWAY_OTEL_INCLUDE_MEMO` | off | `1` adds the ledger memo text (scrubbed, at most 200 characters) to spend spans. Off by default because the memo is free text |
 | `LEEWAY_OTEL_SERVICE_NAME` | `leeway-mcp` | `service.name` of the resource, for example one per agent host |
 | `LEEWAY_OTEL_TIMEOUT_MS` | `3000` | Timeout of one export request, 100 to 30000 |
@@ -50,6 +52,8 @@ in a compose file), with a `doctor` warning: the attributes below then cross tha
 context in `params._meta` (`traceparent`, `tracestate`, the propagation the OpenTelemetry MCP semantic conventions
 describe) the span is a child of the agent's span in the agent's trace. Over Streamable HTTP the request's `traceparent`
 header is used when `_meta` has none. Without either, the span starts a new trace (`leeway.trace.parent` = `root`).
+The `tracestate` the agent sends is kept only when it follows the W3C grammar and the scrubber below would not change it
+(no URL, token or long run in it); otherwise the span is exported without one.
 Every span is exported: Leeway has no sampler and ignores the sampled flag, so let the collector sample if you need to.
 
 **One span per ledger entry written outside a tool call**, named `leeway.ledger <kind>`, kind `INTERNAL`: spends and
@@ -106,9 +110,14 @@ tokens, decision-link secrets or links, the owner or approver identity behind a 
 strings: a host only), tool arguments or results as such, and memo text unless `LEEWAY_OTEL_INCLUDE_MEMO=1`.
 
 The attributes are built from a whitelist (nothing is copied from a tool's arguments or result wholesale), and every
-string passes a scrubber on top: control characters are removed, URLs become their host, hex runs of 32 bytes or more
-(keys, signatures, calldata, hashes) and long base64 runs (payment headers) are cut out, and anything that looks like a
-bot token or `Bearer` / `token=` / `secret=` value is redacted. `test/otel.js` greps every exported byte for the test's
+string passes a scrubber on top: control characters are removed; URLs, with or without a scheme, become their host;
+every query value is redacted; hex runs of 16 bytes or more (keys, also typo'd or split, signatures, calldata, hashes;
+a `0x` address is kept) are cut out, and so are runs of 40+ token characters that mix upper case, lower case and digits
+(base64 or base58 secrets, payment headers), JSON web tokens and `payload.mac` tokens; bot tokens, `Authorization` and
+`Bearer` values and `token`, `secret`, `password`, `api-key`, `sig`, `signature`, `code`, `auth` values are redacted.
+Secrets are replaced before anything is cut, and the scrubber reads at most 16 KB of one string. A counterparty that is
+neither a `0x` address nor a host is exported as `[other]`. Free words cannot be told from a seed phrase, so the
+whitelist, not the scrubber, is what keeps one out: no exported field carries free text from a key or wallet file. `test/otel.js` greps every exported byte for the test's
 key, Telegram token, decision-link secret, URL path and query, collector token and memo.
 
 **Counterparty addresses and hosts are exported**, with amounts, chains and reasons. That is the point of the feature
@@ -119,10 +128,18 @@ exports.
 ## Never slows down or breaks a decision
 
 - The tool call returns first. The span is finished in a later turn of the event loop and put in a queue; a timer sends
-  the queue every second in batches of up to 256 spans, one request at a time.
-- The queue holds 2048 spans. Past that, new spans are dropped and counted (`leeway.otel.spans.dropped`).
-- Each request has a timeout (`LEEWAY_OTEL_TIMEOUT_MS`, 3 s by default). No redirect is followed, no keep-alive socket
-  is kept, the answer's body is discarded.
+  the queue every second in batches of up to 256 spans, one request at a time, back to back while a backlog remains (up
+  to 8 batches, 2048 spans, per second).
+- The queue holds 2048 spans in two classes. **Payments, approvals, refusals and failures come first:** a span with
+  ledger events, an outcome `paid`, `parked`, `denied`, `proposed`, `failed` or `error`, and every ledger span. Dry
+  runs and plain reads are low priority. When the queue is full, a high-priority span evicts the oldest low-priority
+  one, so an agent flooding cheap calls cannot push its own payments out of your traces; a high-priority span is dropped
+  only when the whole queue is high priority. High-priority spans are sent first. Drops are counted per class
+  (`leeway.otel.spans.dropped`, attribute `class`: `high` or `low`) and shown in `doctor`.
+- Each request has a timeout (`LEEWAY_OTEL_TIMEOUT_MS`, 3 s by default) that covers name resolution. The collector's
+  name is resolved through c-ares (`dns.promises`, not the thread pool the ledger uses) and cached for a minute. No
+  redirect is followed, no keep-alive socket is kept, and the request is settled on the answer's status line: the
+  response is closed at once, so a collector that streams a body costs nothing.
 - No retries: a batch that fails (timeout, refused connection, a non-2xx answer) is dropped and counted, and the
   exporter waits 1 s before the next request, doubling up to 60 s while the collector keeps failing.
 - Every exporter error is swallowed. A decision never waits for, or fails because of, the collector. `test/otel.js`
@@ -132,6 +149,7 @@ exports.
 
 ```
   ✓ otel export          → http://127.0.0.1:4318 (OTLP/HTTP JSON) · memo text excluded · timeout 3000 ms · server pid 4242 at 2026-12-07T10:00:05.000Z: 120 span(s) sent, 0 queued, 0 dropped (queue full), 0 lost in 0 export error(s)
+  ! otel export          → http://127.0.0.1:4318 ... · 0 span(s) sent, 2048 queued, 710 dropped (queue full: 0 payment, approval or refusal span(s), 710 read or dry-run span(s)), 0 lost in 0 export error(s)
   ! otel export          → http://127.0.0.1:4318 ... · 0 span(s) sent, 151 queued, 0 dropped (queue full), 256 lost in 1 export error(s) · last error timeout after 3000 ms at ...
 ```
 
@@ -212,6 +230,14 @@ For a hosted OTLP endpoint that needs a token, put it in `LEEWAY_OTEL_HEADERS` (
   spans, or more while the collector is failing. A normal exit sends what is queued, within the timeout.
 - Spans are dropped, not retried, when the collector fails; the counters are cumulative, so the next successful metrics
   request carries the totals.
+- Priority protects payment, approval and refusal spans from a flood of cheap calls, not from a flood of high-priority
+  ones: an agent that makes more than about 2000 refused or parked calls a second while the collector is slow can still
+  crowd out other high-priority spans. Every such call is in the ledger regardless, the drops are counted per class,
+  and `leeway.spend.usd` and `leeway.decisions` still count every spend and decision.
+- **Owner decisions made through the CLI produce no span**: `leeway-mcp approve` / `deny` (and the other owner
+  commands) run as CLI processes, which never export. The decision is in the ledger (`approval_decided`), and a later
+  retry of the parked call by the agent is a span with the approval id. Decisions made in Telegram or through a decision
+  link inside a running server are `leeway.ledger approval_decided` spans.
 - A tool span's decision attributes come from the tool's answer and the policy evaluations made during the call. A
   ledger entry written later by a background task (a journal flush, a Telegram decision) is a span of its own, not part
   of the call's span.

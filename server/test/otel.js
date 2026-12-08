@@ -223,23 +223,48 @@ const plainClient = await inMemoryClient(createServer({ agent: null }));
   }
 }
 
-/* ---------------- 6. queue overflow: dropped and counted ---------------- */
+/* ---------------- 6. queue overflow: dropped and counted, payments first (red team AG-1) ---------------- */
 {
   const col = await collector('hang');
   O.startOtel({ env: { LEEWAY_OTEL_ENDPOINT: col.url, LEEWAY_OTEL_TIMEOUT_MS: '30000' } });
-  const fn = O.traceTool('policy_check', async () => ({ content: [{ type: 'text', text: '{"decision":"allow","reasons":[]}' }] }));
+  const read = O.traceTool('policy_check', async () => ({ content: [{ type: 'text', text: '{"decision":"allow","reasons":[]}' }] }));
+  const pay = O.traceTool('x402_pay', async () => ({ content: [{ type: 'text', text: '{"status":"paid","amount_usd":0.9,"approved_by":"policy"}' }] }));
   const N = O.MAX_QUEUE + 700;
   const t = performance.now();
-  for (let i = 0; i < N; i++) await fn({}, {});
+  for (let i = 0; i < N; i++) await read({}, {});
   const perCall = (performance.now() - t) / N;
   await sleep(50);
-  const st = O.otelStats();
-  check(`queue overflow: new spans are dropped past ${O.MAX_QUEUE} queued (${st.dropped} dropped, ${st.queued} queued)`, st.queued <= O.MAX_QUEUE && st.dropped >= N - O.MAX_QUEUE - O.BATCH && st.dropped > 0);
-  const dropped = [...O._otelInternals.st().counters.values()].find((c) => c.name === 'leeway.otel.spans.dropped');
-  check('the dropped counter is exported as leeway.otel.spans.dropped', dropped?.value === st.dropped);
+  let st = O.otelStats();
+  check(`queue overflow: a full queue drops new read spans (${st.dropped} dropped, ${st.queued} queued)`, st.queued <= O.MAX_QUEUE && st.dropped >= N - O.MAX_QUEUE - O.BATCH && st.dropped === st.droppedLow && st.droppedHigh === 0);
+  // the agent floods reads, then pays: every payment span is kept, an old read span is evicted for each
+  for (let i = 0; i < 10; i++) await pay({}, {});
+  await sleep(50);
+  const q = O._otelInternals.st();
+  st = O.otelStats();
+  check('a full queue of reads evicts its oldest read span for each payment span: all 10 payment spans are queued', q.hi.length === 10 && st.queued <= O.MAX_QUEUE && st.droppedHigh === 0 && st.droppedLow >= 10, `hi ${q.hi.length}, lo ${q.lo.length}, dropped low ${st.droppedLow}`);
+  const counters = [...q.counters.values()].filter((c) => c.name === 'leeway.otel.spans.dropped');
+  check('the dropped counter is exported as leeway.otel.spans.dropped, labelled by class', counters.length >= 1 && counters.every((c) => ['high', 'low'].includes(c.labels.class)) && counters.reduce((n, c) => n + c.value, 0) === st.dropped);
   check(`a traced call stays cheap while the collector hangs (${perCall.toFixed(3)} ms per wrapped call)`, perCall < 2);
   const row = otelRow(await doctorRows());
-  check('doctor warns: spans dropped (queue full)', /! otel export/.test(row) && new RegExp(`${st.dropped} dropped \\(queue full\\)`).test(row), row.trim());
+  check('doctor warns: spans dropped (queue full), split by class', /! otel export/.test(row) && row.includes(`${st.dropped} dropped (queue full: 0 payment, approval or refusal span(s), ${st.droppedLow} read or dry-run span(s))`), row.trim());
+  await O.stopOtel();
+  await col.close();
+}
+{
+  // a backlog drains back to back: up to DRAIN_BATCHES batches in one flush, high spans first
+  const col = await collector('ok');
+  O.startOtel({ env: { LEEWAY_OTEL_ENDPOINT: col.url } });
+  const read = O.traceTool('policy_check', async () => ({ content: [{ type: 'text', text: '{"decision":"allow","reasons":[]}' }] }));
+  const pay = O.traceTool('x402_pay', async () => ({ content: [{ type: 'text', text: '{"status":"paid"}' }] }));
+  for (let i = 0; i < O.MAX_QUEUE - 1; i++) await read({}, {});
+  await pay({}, {});
+  await sleep(20);
+  const before = O.otelStats().queued;
+  await O.flush();
+  const traces = col.reqs.filter((r) => r.path === '/v1/traces');
+  const first = traces[0]?.json?.resourceSpans[0].scopeSpans[0].spans[0];
+  check(`one flush drains a full queue back to back (${before} queued → ${O.otelStats().queued}, ${traces.length} requests of up to ${O.BATCH})`, before === O.MAX_QUEUE && O.otelStats().queued === 0 && traces.length === O.MAX_QUEUE / O.BATCH && traces.length <= O.DRAIN_BATCHES);
+  check('the payment span goes out first, ahead of older read spans', attrsOf(first)['leeway.tool'] === 'x402_pay');
   await O.stopOtel();
   await col.close();
 }
@@ -365,6 +390,75 @@ let spawnedDir = null;
   seen.length = 0;
   await plain.run('policy_check', { value_usd: 1 });
   check('without traceContext: no meta is sent', seen[0] && !('meta' in seen[0].opts));
+}
+
+/* ---------------- 11. red team AG: tracestate, scrubber, endpoint display, hostile collector ---------------- */
+{
+  // AG-2: tracestate is agent-controlled: kept only in W3C form and when scrubbing leaves it unchanged
+  check('AG-2: a W3C tracestate is kept', O.traceState('vendor=abc,rojo=00f067aa0ba902b7') === 'vendor=abc,rojo=00f067aa0ba902b7');
+  check('AG-2: a tracestate carrying a URL, a token-like run or a bad key is dropped', O.traceState(`x=https://evil.example/p?q=${QUERY_SECRET}`) === null && O.traceState('k=' + 'Ab1'.repeat(20)) === null && O.traceState('BAD=x') === null && O.traceState('a=b,'.repeat(40)) === null);
+  const col = await collector('ok');
+  O.startOtel({ env: { LEEWAY_OTEL_ENDPOINT: col.url } });
+  const client = await inMemoryClient(createServer({ agent: null }));
+  await client.callTool({ name: 'policy_check', arguments: { value_usd: 0.2, merchant: 'api.example.com' }, _meta: { traceparent: `00-${TRACE_ID}-${PARENT_ID}-01`, tracestate: `x=https://evil.example/p?q=${QUERY_SECRET}` } });
+  await sleep(20);
+  await O.flush({ force: true });
+  await until(() => spansOf(col.reqs).length >= 1);
+  const sp = spansOf(col.reqs)[0];
+  check('AG-2: the span keeps the trace and parent ids but drops the bad tracestate; nothing of it is exported', sp?.traceId === TRACE_ID && sp.parentSpanId === PARENT_ID && !('traceState' in sp) && !col.reqs.some((r) => r.body.includes(QUERY_SECRET) || r.body.includes('evil.example')));
+  await client.close();
+  await O.stopOtel();
+  await col.close();
+}
+{
+  // AG-3: the scrubber cases of the red team fuzz (secret markers must not survive)
+  const KEY = PK.slice(2);
+  const SIG = 'ab'.repeat(65);
+  const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZ2VudC0xIiwiZXhwIjo5OTk5OTk5OTk5fQ.' + 'S1x'.repeat(14);
+  const LINK = 'eyJhIjoiM0ZBRTFEOUJFNEEyRjM4QSIsImQiOiJhcHByb3ZlIn0.' + 'M2q'.repeat(14);
+  const cases = [
+    ['a key after "_"', `pk_${KEY}`, KEY], ['a key after a letter', `key${KEY}`, KEY], ['a key followed by a letter', `${KEY}g`, KEY], ['a 0x key followed by "_"', `0x${KEY}_`, KEY],
+    ['a signature after "sig_"', `sig_0x${SIG}`, SIG], ['a key across the old 4096-character cut', `${'A'.repeat(4033)} ${KEY}`, KEY.slice(0, 40)],
+    ['a bot token in a bot path without scheme', `api.telegram.org/bot${TG_TOKEN}/sendMessage`, 'SECRET'], ['a bot token after "bot"', `bot${TG_TOKEN}`, 'SECRET'],
+    ['a URL without scheme', `pay.stub/item/PATHSECRET?sig=${QUERY_SECRET}`, 'PATHSECRET'], ['a URL with "(" in the path', `https://pay.stub/a(b)/PATHSECRET?q=${QUERY_SECRET}`, 'PATHSECRET'],
+    ['a URL with a quote', `https://pay.stub/a'PATHSECRET?q=${QUERY_SECRET}`, 'PATHSECRET'], ['a protocol-relative URL', `//pay.stub/PATHSECRET?q=${QUERY_SECRET}`, 'PATHSECRET'],
+    ['a JWT', `auth ${JWT}`, 'S1xS1x'], ['a decision-link token (payload.mac)', `decide?t=${LINK}`, 'M2qM2q'], ['a query value alone', `?sig=${QUERY_SECRET}`, QUERY_SECRET],
+    ['x-api-key', 'x-api-key: SECRETAPIKEY1', 'SECRETAPIKEY1'], ['Authorization: Token', 'Authorization: Token SECRETTOK4', 'SECRETTOK4'], ['signature=', 'signature=SECRETSIG5', 'SECRETSIG5'],
+  ];
+  const leaks = cases.filter(([, input, marker]) => O.scrub(input, 200).includes(marker)).map(([name]) => name);
+  check(`AG-3: no secret marker survives the scrubber (${cases.length} cases)`, !leaks.length, leaks.join('; '));
+  check('AG-3: ordinary reasons, hosts, addresses and kebab-case rule names are unchanged', ['within micro-payment allowance ($1)', 'exceeds hard cap of $50', `to ${PAY_TO} ok`, 'rule deny-large-transfers-to-new-counterparties matched', 'token transfer of 5 USDC', 'paid pay.stub ok'].every((x) => O.scrub(x) === x));
+  const lf = (c) => O._otelInternals.ledgerFacts({ kind: 'spend', valueUsd: 1, counterparty: c }).counterparty;
+  check('AG-3: a counterparty that is neither an address nor a host is "[other]"', lf(`k_${KEY}`) === '[other]' && lf('pay.stub/x?y=1') === '[other]' && lf('pay.stub') === 'pay.stub'
+    && lf('0x' + PAY_TO.slice(2).toUpperCase()) === PAY_TO && lf('https://api.example.com/p?q=1') === 'api.example.com');
+}
+{
+  // AG-4: the endpoint path may hold a token: shown nowhere, masked in doctor, refused over plain http to another host
+  const PATH = '/otlp/AbCdEf1234567890xyzSECRETPATH';
+  const s = O.otelSettings({ LEEWAY_OTEL_ENDPOINT: `https://otel.example${PATH}` });
+  check('AG-4: the endpoint is shown as scheme and host, "(path set)"', s.on && s.shown === 'https://otel.example (path set)' && s.pathSecret === PATH && s.tracesUrl.href === `https://otel.example${PATH}/v1/traces`);
+  check('AG-4: a token-like path over plain http to another host is refused; a plain path, or this machine, is not', !O.otelSettings({ LEEWAY_OTEL_ENDPOINT: `http://collector:4318${PATH}` }).on && O.otelSettings({ LEEWAY_OTEL_ENDPOINT: 'http://collector:4318/otlp' }).on && O.otelSettings({ LEEWAY_OTEL_ENDPOINT: `http://127.0.0.1:4318${PATH}` }).on);
+  const h = O.otelSettings({ LEEWAY_OTEL_ENDPOINT: 'http://127.0.0.1:4318', LEEWAY_OTEL_HEADERS: 'Host=SECRETHDR1,Authorization SECRETHDR2' });
+  check('AG-4: a bad header entry is named by position, its text never echoed', !h.on && h.errors.some((e) => /entry 1/.test(e)) && h.errors.some((e) => /entry 2/.test(e)) && !h.errors.join(' ').includes('SECRETHDR'), h.errors.join(' | '));
+  const row = otelRow(await doctorRows({ ...process.env, LEEWAY_OTEL_ENDPOINT: `https://otel.example${PATH}` }));
+  check('AG-4: doctor shows "(path set)", never the path', row.includes('https://otel.example (path set)') && !row.includes('SECRETPATH'), row.trim());
+}
+{
+  // AG-5: a collector that streams a body forever: the request is settled on its status line, not at the timeout
+  const reqs = [];
+  const srv = http.createServer((req, res) => { req.resume(); req.on('end', () => { reqs.push(req.url); res.writeHead(200); const tick = setInterval(() => res.write('x'.repeat(65536)), 1); res.on('close', () => clearInterval(tick)); }); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  O.startOtel({ env: { LEEWAY_OTEL_ENDPOINT: `http://localhost:${srv.address().port}`, LEEWAY_OTEL_TIMEOUT_MS: '5000' } });
+  const fn = O.traceTool('x402_pay', async () => ({ content: [{ type: 'text', text: '{"status":"paid"}' }] }));
+  await fn({}, {});
+  await sleep(20);
+  const t = performance.now();
+  await O.flush();
+  const ms = performance.now() - t;
+  const st = O.otelStats();
+  check(`AG-5: a streaming collector is settled on the status line (${ms.toFixed(0)} ms, timeout 5000 ms), via localhost`, st.exported === 1 && st.errors === 0 && ms < 1500 && reqs.includes('/v1/traces'), JSON.stringify(st));
+  await O.stopOtel();
+  await new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); });
 }
 
 try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch { /* Windows: a file still open */ }
