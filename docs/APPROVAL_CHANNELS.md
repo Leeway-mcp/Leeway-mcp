@@ -100,6 +100,7 @@ Email with STARTTLS: when the server sends anything after its reply to STARTTLS 
 - The confirmation page of an approve link (one minted before team mode was turned on, or with a leaked secret) shows no approve button, its POST is refused (403), and `decide` refuses a link approval as well, whatever approver or key comes with it.
 - A link deny denies the whole request, like `deny` without `--as`, and is recorded as `approval_decided` (by `decision-link`), never as an `approval_vote`. A rule flagged `via:key` therefore treats every link action as non-key: a link is never a vote at all.
 - `doctor` shows `decision links … team mode: links can only deny`.
+- Chat-client prompts (preview, below) are never sent in team mode.
 
 ## Team grant notifications (preview)
 
@@ -115,6 +116,27 @@ When an approver proposes a grant or budget session, when it reaches its quorum 
 Text that came with the request (counterparty, merchants, agent, reasons) is cleaned and defanged like the Telegram approval cards: bidi, zero-width and control characters removed, URLs and host names broken with a zero-width space so no client links them, cut to bounded lengths, then escaped for each channel (Discord mentions disabled). The webhook's `terms` keep the exact values for machines; its `text` is the cleaned text.
 
 Each event is sent once per grant or session. Rate limits, shared by every process on the server through `team-grant-notices.json` next to `grants.json`: "proposed" notices at most 3 an hour per proposer and 10 an hour in all; a withdrawal or a deny is announced only for a proposal whose "proposed" notice went out (one per proposal, charged to nobody: withdrawing another approver's junk never uses up your own notices); notices of created and revoked grants at most 30 an hour, counted apart so a proposal flood cannot crowd them out. A notice over a limit is dropped, not queued (approvers list proposals with `leeway-mcp grant proposals`), is not marked sent, and the next notice sent says how many were dropped (`suppressed` in the webhook body). The "only notifies" sentence comes right after the title, and every notice fits Discord's 2000 characters after Discord's escaping (a long merchant list is trimmed to "+N more"). A failed or slow channel never changes a proposal, a vote or a revocation.
+
+## Approvals opened from the chat client (preview)
+
+_Unreleased (1.3.0), preview, off by default. **Not for release: it needs a red team first.** Only with `LEEWAY_ELICIT=preview` in the environment of a stdio server. Design and threat model: [design/elicitation-approvals.md](design/elicitation-approvals.md)._
+
+When a spend parks, Leeway asks your MCP client to open your own decision page for that request, through an MCP URL-mode elicitation (MCP 2025-11-25). Your client shows its own "open this link?" prompt with the full URL; you open it in your browser, check the request and approve there **with your owner passphrase**. Nothing in the chat, the model or the client approves anything.
+
+```bash
+npx leeway-mcp owner-key init                                  # required: the page approves with your passphrase
+npx leeway-mcp decision-secret init
+export LEEWAY_DECISION_BASE_URL=http://127.0.0.1:3334          # https, or a loopback address on this machine
+export LEEWAY_DECISION_PORT=3334                               # or run `leeway-mcp decisions`
+export LEEWAY_ELICIT=preview                                   # in the MCP client config env
+```
+
+- **Which clients.** Only a client that declares `elicitation.url` gets a prompt: today Claude Code 2.1.287 or later (for servers in your own MCP config) and VS Code 1.107 or later. Claude.ai and Claude Desktop connectors declare no elicitation; Cursor documents none. Every other client, and HTTP mode, gets nothing, and every configured channel (Telegram, Slack, Discord, email, the CLI) is notified exactly as before.
+- **What "accept" means.** Only that you agreed to open the URL. Declining, dismissing or ignoring the prompt changes nothing; the request stays pending until you decide on a decision surface or it expires. The agent gets the same parked result as without the preview.
+- **What is sent.** One prompt per request (at most 5 per 10 minutes) with fixed text (the request id and your decision host) and a URL to `<base>/decide?t=…`. No passphrase, code, deny link, secret or token goes to the client.
+- **The link is not a credential.** It is an approve-only decision link marked as a chat-client link: its page always asks for the owner passphrase, never the 4-character code; it has no deny twin; and wrong passphrases through it are counted apart from your Slack, Discord and email links (5 per request, 10 an hour, then 15 minutes locked), so an agent that sees the URL cannot lock you out of the other links. Every other rule of decision links applies: GET never decides, CSRF pair and same origin, binding to the exact request and agent, re-checked under the lock, single use, short lifetime.
+- **When nothing is sent.** No owner key (or its encrypted file is not on this server), decision links off, a plain-http base URL on another host, team mode (links can only deny there), HTTP mode. The stdio start-up log says which.
+- **Check the address.** The prompt names your decision host and the page names your base URL. Leeway never asks for a passphrase, code or key inside a chat.
 
 ## Settings
 
@@ -132,6 +154,7 @@ Each event is sent once per grant or session. Rate limits, shared by every proce
 | `LEEWAY_DECISION_PORT` / `LEEWAY_DECISION_HOST` | (unset) / `127.0.0.1` | Serve `/decide` from a stdio server |
 | `LEEWAY_DECISION_LINK_TTL_MIN` | 15 (max 60) | Link lifetime; a config file can only lower it |
 | `LEEWAY_WEBHOOK_ALLOW_LOOPBACK` | off | Allow loopback webhook hosts (and plain http to them) |
+| `LEEWAY_ELICIT` | (unset, off) | `preview`: ask the MCP client to open the decision page of a parked spend (stdio only, owner key required; not red-teamed) |
 
 All except `LEEWAY_DECISION_LINK_TTL_MIN` are environment only.
 
