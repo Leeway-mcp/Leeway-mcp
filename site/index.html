@@ -151,7 +151,7 @@
         <header class="sec-head reveal">
           <p class="label">[ What's new · v1.2.0 ]</p>
           <h2 class="title" id="wn-title">Test a policy in your browser, <span class="fade">try Leeway in a minute</span></h2>
-          <p class="sec-sub">Leeway 1.2.0: a policy playground runs the server's own policy engine in the browser, <code>leeway-mcp try</code> shows the whole loop in 60 seconds with no wallet and no network, and teams that trace their agents can send Leeway's decisions to their own OpenTelemetry collector. It comes after 1.1.0 and contains its fixes. Shipped items say shipped; previews are off by default and say so.</p>
+          <p class="sec-sub">Leeway 1.2.0: a policy playground runs the server's own policy engine in the browser, <code>leeway-mcp try</code> shows the whole loop in 60 seconds with no wallet and no network (or watch a recorded run in your browser), and teams that trace their agents can send Leeway's decisions to their own OpenTelemetry collector. It comes after 1.1.0 and contains its fixes. Shipped items say shipped; previews are off by default and say so.</p>
         </header>
         <div class="wn">
           <a class="wn__card wn__card--hero corners reveal" href="playground.html">
@@ -167,11 +167,11 @@
             <p>Still 36 tools. No new dependency and no setting you have to change. The notes cover the playground, the demo, the OpenTelemetry export and their limits.</p>
             <span class="wn__go">Release notes ↗</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TRY.md" target="_blank" rel="noopener">
+          <a class="wn__card corners reveal" href="try.html">
             <span class="wn__top"><span class="chip">Demo</span><em class="st st--done">Shipped</em></span>
-            <b class="wn__title"><code>npx -y leeway-mcp try</code></b>
-            <p>A scripted agent calls Leeway's real tools and the real policy engine decides, on a throwaway ledger: micro-payments go through, a bigger one waits for you to approve it in the terminal, a denylisted merchant is refused, a prompt injection finds no tool that raises a limit, and <code>verify_ledger</code> checks the hash chain. No wallet, no network, no config.</p>
-            <span class="wn__go">What the demo shows ↗</span>
+            <b class="wn__title"><code>leeway-mcp try</code>: Leeway in 60 seconds</b>
+            <p>A scripted agent calls Leeway's real tools and the real policy engine decides, on a throwaway ledger: micro-payments go through, a bigger one waits for you to approve it in the terminal, a denylisted merchant is refused, a prompt injection finds no tool that raises a limit, and <code>verify_ledger</code> checks the hash chain. No wallet, no network, no config. Watch a recorded run in your browser first.</p>
+            <span class="wn__go">Try it in your browser →</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/OTEL.md" target="_blank" rel="noopener">
             <span class="wn__top"><span class="chip">Observability</span><em class="st st--done">Shipped · opt-in</em></span>

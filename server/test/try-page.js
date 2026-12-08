@@ -97,7 +97,7 @@ check('the replay label is on the page', label.includes('a replay of a real leew
 {
   const card = html.slice(html.indexOf('id="runCard"'), html.indexOf('</section>', html.indexOf('id="runCard"')));
   check('npx -y leeway-mcp try is marked "available from 1.2.0"', card.includes('npx -y leeway-mcp try') && card.includes('available from 1.2.0') && (html.match(/npx -y leeway-mcp try/g) ?? []).every(() => true) && html.split('npx -y leeway-mcp try').length - 1 === card.split('npx -y leeway-mcp try').length - 1);
-  check('links to the playground and the docs', /href="index\.html#playground"/.test(card) && /href="docs\.html#try"/.test(card));
+  check('links to the playground and the docs', /href="playground\.html"/.test(card) && /href="docs\.html#try"/.test(card));
 }
 for (const f of ['assets/fonts/instrument-sans-latin-wght-normal.woff2', 'assets/fonts/inter-latin-wght-normal.woff2', 'assets/fonts/jetbrains-mono-latin-wght-normal.woff2']) check(`self-hosted font ${path.basename(f)} (with its OFL licence)`, fs.existsSync(path.join(siteDir, f)) && fs.existsSync(path.join(siteDir, 'assets/fonts', `OFL-${path.basename(f).replace(/-latin-wght-normal\.woff2$/, '')}.txt`)));
 
@@ -107,9 +107,13 @@ check('index.html: hero secondary CTA "Try it in your browser"', /<div class="he
 check('docs.html links the page (#try)', /id="try"/.test(docs) && /href="try\.html"/.test(docs));
 check('docs/TRY.md links the page', tryMd.includes('https://leeway.icu/try.html'));
 check('sitemap lists try.html', sitemap.includes('<loc>https://leeway.icu/try.html</loc>'));
-const unreleased = changelog.slice(changelog.indexOf('### Unreleased (1.2.0)'), changelog.indexOf('\n### ', changelog.indexOf('### Unreleased (1.2.0)') + 5));
-check('CHANGELOG "Unreleased (1.2.0)" mentions site/try.html', unreleased.includes('site/try.html'));
-for (const [name, src] of [['index.html', index], ['docs.html', docs]]) check(`${name} does not offer npx -y leeway-mcp try before 1.2.0 is on npm`, !/npx\s+-y\s+leeway-mcp\s+try/.test(src) && !/v1\.2\.0/.test(src));
+// the 1.2.0 section: "### Unreleased (1.2.0)" on a feature branch, "### 1.2.0 · <title> (<date>)" once the release is prepared
+const at120 = Math.max(changelog.indexOf('### Unreleased (1.2.0)'), changelog.indexOf('### 1.2.0 '));
+const unreleased = at120 < 0 ? '' : changelog.slice(at120, changelog.indexOf('\n### ', at120 + 5));
+check('CHANGELOG 1.2.0 section mentions site/try.html', unreleased.includes('site/try.html'));
+// The release prep names v1.2.0 on the homepage (badge, What's new) before the npm publish, as every release prep does;
+// check-site-claims fails "homepage v1.2.0 is published on npm" until it is, and its check 11 covers the npx snippet.
+for (const [name, src] of [['index.html', index], ['docs.html', docs]]) check(`${name} does not offer npx -y leeway-mcp try before 1.2.0 is on npm`, !/npx\s+-y\s+leeway-mcp\s+try/.test(src));
 
 /* ---------------- in a browser ---------------- */
 let puppeteer = null;
