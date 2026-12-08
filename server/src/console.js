@@ -28,6 +28,7 @@ import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { listIntents } from './intents.js';
 import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
+import { otelSettings, otelSourceEnv, otelStats, readOtelStatus, otelActiveSettings } from './otel.js';
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
@@ -586,6 +587,22 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (fwLive?.chain && CHAINS[fwLive.chain] && !CHAINS[fwLive.chain].testnet) warn('firewall proxy', `guards a MAINNET (${fwLive.chain}): real funds move through it`, 'prove your limits on a testnet first');
   }
 
+  // OpenTelemetry export (otel.js, opt-in): off unless LEEWAY_OTEL_ENDPOINT is in the environment. The counters come from
+  // this process when it exports, else from the status file the server writes next to the ledger (otel-status.json)
+  const otel = (env === process.env && otelActiveSettings()) || otelSettings(env === process.env ? otelSourceEnv() : env);
+  if (!otel.endpoint) ok('otel export', 'off (LEEWAY_OTEL_ENDPOINT unset): no telemetry leaves this machine');
+  else if (!otel.on) bad('otel export', otel.errors.join('; '), 'fix the LEEWAY_OTEL_* settings in the server environment (docs/OTEL.md); until then nothing is exported. Decisions are not affected');
+  else {
+    const mine = otelStats();
+    const live = mine ?? readOtelStatus(env);
+    const what = `→ ${otel.shown} (OTLP/HTTP JSON) · memo text ${otel.includeMemo ? 'included (LEEWAY_OTEL_INCLUDE_MEMO)' : 'excluded'}${otel.headerNames.length ? ` · headers ${otel.headerNames.join(', ')}` : ''} · timeout ${otel.timeoutMs} ms`;
+    const counts = live ? ` · ${mine ? 'this process' : `server pid ${live.pid} at ${live.at}`}: ${live.exported} span(s) sent, ${live.queued ?? 0} queued, ${live.dropped} dropped (queue full${live.dropped ? `: ${live.droppedHigh ?? '?'} payment, approval or refusal span(s), ${live.droppedLow ?? '?'} read or dry-run span(s)` : ''}), ${live.failed} lost in ${live.errors} export error(s)${live.lastError ? ` · last error ${live.lastError} at ${live.lastErrorAt}` : ''}` : ' · no export status yet (a running server writes otel-status.json next to the ledger)';
+    const failing = live && live.lastErrorAt && (!live.lastOkAt || live.lastErrorAt > live.lastOkAt);
+    if (failing || live?.dropped) warn('otel export', what + counts, 'check that the collector is up and reachable from the server (OTLP/HTTP, usually port 4318). Export errors never change a decision: the spans are dropped and counted');
+    else if (otel.warnings.length) warn('otel export', what + counts, otel.warnings.join('; '));
+    else ok('otel export', what + counts);
+  }
+
   // --health: this server answers on its own /health (HTTP mode or an explicit loopback probe URL)
   if (health) {
     const target = probe || (agentT || agentsEnabled() ? `http://127.0.0.1:${prt}/health` : null);
@@ -605,7 +622,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // print, scrubbing any secret that slipped into an error message
   const decisionSecret = (() => { try { return fs.readFileSync(env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key'), 'utf8').trim(); } catch { return null; } })();
   const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL,
-    env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret].filter((s) => s && s.length >= 8);
+    env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret, ...Object.values(otel.headers), otel.pathSecret].filter((s) => s && s.length >= 8);
   const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
   out(`Leeway doctor${health ? ' --health' : ''}${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {

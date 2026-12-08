@@ -524,6 +524,8 @@ leeway-mcp ledger verify                      # the head the export names, or a 
 
 Details and the re-verification steps: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md).
 
+**OpenTelemetry export (1.2.0, unreleased, opt-in):** set `LEEWAY_OTEL_ENDPOINT` in the server's environment and each decision (outcome, tool, chain, USD amount, counterparty address or host, rules, reasons, approval id, agent, ledger seq) becomes an OTLP span in **your own** collector, joined to the agent's trace; off by default, no Leeway collector, never keys, memo text or URLs with their path and query ([docs/OTEL.md](docs/OTEL.md)).
+
 ## Recipient screening (1.0)
 
 **A sanctioned address is a hard deny.** Leeway ships the U.S. Treasury OFAC SDN list's digital currency addresses in 0x form, pinned with its source URL, publish date and SHA-256, and refuses any spend whose counterparty or any simulated recipient is on it: `sanctioned address (OFAC SDN, list dated …)`. No owner approval, grant, budget session or intent mandate can cover it. The firewall refuses such calls, batches and signatures before simulating them, and every signer refuses them before signing. A plain revoke of a listed spender's allowance is still allowed.
@@ -639,6 +641,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |
+| `LEEWAY_OTEL_ENDPOINT` / `LEEWAY_OTEL_HEADERS` / `LEEWAY_OTEL_INCLUDE_MEMO` | (unset: off) / (empty) / off | 1.2.0, unreleased: your own OTLP/HTTP collector for decision spans and counters, its headers, and whether ledger memo text is included. Environment only: a config file cannot set them. See [docs/OTEL.md](docs/OTEL.md) |
 | `LEEWAY_MPP` | `off` | `preview`: `x402_pay` also pays MPP `charge` challenges (Stripe / Tempo Machine Payments Protocol) in pinned Circle USDC through the same gate; see [docs/MPP.md](docs/MPP.md). Read from the client config env only: a config file can only set it to `off`; any other value stops the server |
 | `LEEWAY_ONCHAIN_LIMITS` | `off` | `spend-permissions`: on-chain limits (0.8, opt-in, end-to-end test pending; adds `onchain_limits` to every profile and `revoke_onchain_permission` to `payments` / `full`); see [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md). The on-chain limit settings are read from the client config env only: an untrusted config file can only set `LEEWAY_SP_FALLBACK=block` or a lower `LEEWAY_SP_DAYS` |
 | `LEEWAY_SP_ACCOUNT` / `LEEWAY_SP_CHAIN` / `LEEWAY_SP_PERIOD` / `LEEWAY_SP_DAYS` / `LEEWAY_SP_RENEW_HOURS` / `LEEWAY_SP_FALLBACK` | (empty) / `base-sepolia` / `86400` / `7` / `48` / `approval` | On-chain limits: your smart wallet, chain, period, term, renewal reminder, and what happens to spends the permission does not cover (`approval` or `block`) |

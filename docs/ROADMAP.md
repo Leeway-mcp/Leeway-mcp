@@ -163,13 +163,14 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
 
-### 1.2.0 · Policy playground 🔨 (in code)
+### 1.2.0 · Policy playground, OpenTelemetry export 🔨 (in code)
 
 In the repository only; nothing here is on npm or on leeway.icu yet.
 
 | Area | What | Status |
 |---|---|---|
 | Policy playground | `site/playground.html`: edit a version 2 policy file, load a template, test a payment and see the decision, reasons and budget left in the browser, from the server's own engine file (`policy-core.js`, synced and checked in CI); a share link in the URL fragment. Models the policy file layer only (no environment limits, ledger, approvals or simulation) | 🔨 in code · site deploy pending |
+| OpenTelemetry export | Opt-in (`LEEWAY_OTEL_ENDPOINT`, environment only): each tool call's decision as an OTLP/HTTP JSON span in the owner's own collector, joined to the agent's trace through `params._meta`, plus a few counters; whitelisted, scrubbed attributes (counterparties and amounts included, never keys, URL paths and queries or memo text unless asked); bounded queue, timeout, no retries, counters in `doctor`. No default endpoint, no Leeway collector, no new dependency ([OTEL.md](OTEL.md)) | 🔨 in code |
 
 ### 1.1.0 · Policy file version 2, look-alike recipients, templates, Mastra and ADK adapters, Guard 0.4.2 🔨 (prepared · npm publish pending)
 
@@ -285,7 +286,7 @@ The owner should approve from the app they already have open, with the same simu
 | Public weekly metrics | [leeway.icu/metrics.html](https://leeway.icu/metrics.html), fed by [`community/metrics/`](../community/metrics/README.md): GitHub stars, forks, open issues and pull requests, contributors and commits; npm versions and weekly downloads; Guard users where the stores show them; burns and holders. Each value carries its source link and fetch time; a value we cannot read is shown as not available, never estimated. A scheduled job refreshes it every Monday. Directory listings and site visitors are not tracked yet | ✅ page and weekly job (first snapshot 2026-12-04) |
 | Site analytics | Private, privacy-first analytics from the web server's own logs: IPs shortened before writing, 30-day retention, no cookies, no tracking scripts | 🔨 |
 
-The server itself sends no telemetry, and that stays the default. Any opt-in usage signal would be discussed in public first.
+The server itself sends no telemetry, and that stays the default. Any opt-in usage signal would be discussed in public first. The OpenTelemetry export (1.2.0, opt-in, [OTEL.md](OTEL.md)) is not one: it sends decisions only to a collector the owner runs and names in the server's environment, never to us.
 
 ### Community and site 🔨
 

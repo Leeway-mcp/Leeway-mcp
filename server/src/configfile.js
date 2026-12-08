@@ -13,6 +13,8 @@
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
 //   - LEEWAY_POLICY_FILE, LEEWAY_X402_INDEX and LEEWAY_X402_INDEX_PUBKEY are environment-only (ignored here, trusted file or not): see ENV_ONLY
+//   - OpenTelemetry export (otel.js): every LEEWAY_OTEL_* key is env-only (trusted file or not), so no file can turn the
+//     export on, redirect it, add memo text or change the collector credentials
 //   - team approvals (team.js): the approver registry (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE) is env-only;
 //     LEEWAY_QUORUM is tighten-only (the file's rules are added, the higher N wins per rule, so it can only raise what
 //     a request needs; a "via:key" rule is a rule of its own) and LEEWAY_QUORUM_DENY_VETO can only be turned on
@@ -106,6 +108,14 @@ export const ENV_ONLY = {
   LEEWAY_TEAM_SERVER: 'the team server is env-only: set it with `leeway-mcp team join --server` or in the environment',
   // distributed-team grants (teamgrants.js, preview): a new way to create grants is turned on by the owner, never by a file
   LEEWAY_TEAM_GRANTS: "distributed-team grants (a preview) are turned on in the team server's environment only; approvers' --server subcommands need no flag",
+  // OpenTelemetry export (otel.js, 1.2.0): whether decisions leave the machine, where to and with which credentials is the
+  // owner's call. A writable file could otherwise turn the export on, point it at a collector the agent controls, add
+  // memo text or swap the collector token
+  LEEWAY_OTEL_ENDPOINT: "the OpenTelemetry export is turned on, and pointed at a collector, in the server's environment only",
+  LEEWAY_OTEL_HEADERS: "OpenTelemetry collector headers (credentials) are env-only",
+  LEEWAY_OTEL_INCLUDE_MEMO: "exporting ledger memo text over OpenTelemetry is the owner's call: env-only",
+  LEEWAY_OTEL_SERVICE_NAME: "OpenTelemetry settings are env-only, as a group",
+  LEEWAY_OTEL_TIMEOUT_MS: "OpenTelemetry settings are env-only, as a group",
   ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
 };
 export const KEY_GROUPS = [
@@ -237,6 +247,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE',
   // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
+  // OpenTelemetry export (otel.js): env-only (ENV_ONLY), trusted file or not
+  'LEEWAY_OTEL_ENDPOINT', 'LEEWAY_OTEL_HEADERS', 'LEEWAY_OTEL_INCLUDE_MEMO', 'LEEWAY_OTEL_SERVICE_NAME', 'LEEWAY_OTEL_TIMEOUT_MS',
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {

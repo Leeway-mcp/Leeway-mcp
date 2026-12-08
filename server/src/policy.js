@@ -17,6 +17,7 @@ import { canonicalize as verifiedCanonical, policyDigestInput } from './verified
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
 import { loaded as configLoaded } from './configfile.js';
+import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
 
 const env = process.env;
 // Canonical counterparty (lower case, IDN in ASCII, no trailing dots, no port, IPv6 in brackets): see config.js.
@@ -662,6 +663,7 @@ function appendEntry(body) {
   // a spend this process wrote counts in the day's high-water mark at once (red team AB-2, stateSeen)
   if (typeof entry.valueUsd === 'number' && !badAmount(entry)) { const t = Date.parse(entry.at); if (Number.isFinite(t)) for (const a of new Set([undefined, entry.agentId ?? null])) stateSeen(after, t, [], a); }
   for (const fn of appendListeners) { try { fn(entry); } catch { /* a listener never breaks a write */ } }
+  otelNoteLedger(entry); // OpenTelemetry (otel.js, opt-in): returns at once when the export is off, never throws
   return entry;
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
@@ -1416,7 +1418,10 @@ export const _stateAtForTest = (now = Date.now(), agent = undefined) => { const 
  *   3. radarLayer: the spend radar pause (tighten only).
  */
 export function evaluate(args = {}) {
-  return radarLayer(policyLayer(evaluateEnv(args), args), args);
+  const t0 = otelEvalStart(); // OpenTelemetry (otel.js, opt-in): 0 and no work when the export is off
+  const r = radarLayer(policyLayer(evaluateEnv(args), args), args);
+  if (t0) otelNoteEvaluation(r, args, t0);
+  return r;
 }
 
 /**

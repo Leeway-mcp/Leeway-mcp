@@ -105,6 +105,7 @@
     "test:claude-plugin": "node test/claude-plugin.js",
     "test:install-links": "node test/install-links.js",
     "test:idempotency": "node test/idempotency.js",
+    "test:otel": "node test/otel.js",
     "test:adapters": "node test/adapters.js && node test/adapters-mastra-adk.js",
     "test:python-examples": "node test/python-examples.js",
     "test:python-guard": "node test/python-guard.js",
