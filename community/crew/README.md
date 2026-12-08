@@ -418,14 +418,14 @@ Local run: `cd community && CREW_ALLOW_LOCALHOST=1 node crew/server.mjs` (API on
 
 ## Deploy
 
-One guide for the shared VPS: [docs/OPS-DEPLOY.md](../../docs/OPS-DEPLOY.md), section "Crew Pass (release/crew)". The
-order is **Ops first, then crew, then the site**: the crew container (`CREW_BOT_TOKEN`, `CREW_PROXY_SECRET`, optional
+One guide for the shared VPS: [docs/OPS-DEPLOY.md](../../docs/OPS-DEPLOY.md), part 2, "Crew Pass launch checklist". The
+order is **the crew service first, then the site** (Leeway Ops is a separate service, part 3): the crew container (`CREW_BOT_TOKEN`, `CREW_PROXY_SECRET`, optional
 `CREW_WATCH_RPC_BASE`), the community `node_modules` install, the Caddy `@crewapi` block and the static site's log
 filter all come before `main` moves. Only on the owner's go, after the hands-on review and the red-team pass.
 
 ## What the owner still provides
 
-- [ ] A fresh production token for `@LeewayProBot` (docs/telegram/BOT.md, "Token hygiene"), only in `/opt/leeway/crew/crew.env`.
+- [ ] The `@LeewayProBot` token, entered at a hidden prompt into `/opt/leeway/crew/crew.env` only (docs/OPS-DEPLOY.md C3).
 - [ ] `CREW_PROXY_SECRET` in `crew.env` and the edge site file; optionally `CREW_OWNER_ID`.
 - [ ] Go for the deploy (M1 + M2 are integrated in M3; hands-on review and red team still open); the guide includes the leeway-web log filter.
 - [ ] Decide on `CREW_WATCH_RPC_BASE` (a paid Base RPC for full coverage) or keep the curated Base scope.

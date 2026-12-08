@@ -1,28 +1,585 @@
-# Deploying Leeway Ops (wave 2) and Crew Pass
+# Deploying on the shared VPS: the site gate, Crew Pass and Leeway Ops
 
-The step-by-step deployment on the shared VPS, plus recovery, backups and day-to-day commands. Design, data and privacy:
-[docs/OPS.md](OPS.md). This replaces the earlier Russian draft (`DEPLOY.ru.md`).
+How leeway.icu, the Crew Pass service and Leeway Ops are deployed on the shared VPS, how to check them, and how to roll
+back. Design, data and privacy: [docs/OPS.md](OPS.md) (Ops), [docs/design/crew-pass.md](design/crew-pass.md) and
+[community/crew/README.md](../community/crew/README.md) (Crew Pass).
 
-**Order across releases: Ops first, then crew, then the site.** Wave 2 (cookie consent, analytics, tickets, owner
-dashboard: steps 0-11) goes live first. Crew Pass (`release/crew`, which contains wave 2) follows in its own section,
-[Crew Pass (release/crew)](#crew-pass-releasecrew-after-ops-before-the-site): its service and `/api/crew` come up
-before `main` moves, so the site changes go live last.
+| Part | What | When |
+|---|---|---|
+| [1. Site deploy gate](#1-site-deploy-gate-pull-only-after-ci-is-green) | how a commit on `main` reaches leeway.icu | always (installed) |
+| [2. Crew Pass launch](#2-crew-pass-launch-checklist) | the owner's inputs, steps C0 to C11, verify, roll back | the Crew Pass launch |
+| [3. Leeway Ops reference](#3-leeway-ops-wave-2-reference) | cookie consent, analytics, tickets, owner dashboard | before or after Crew Pass (a separate service) |
 
-- Server: the shared VPS that also hosts other projects. The edge Caddy runs in docker (`edge-caddy-1`, compose in
-  `/opt/edge`) and owns ports 80/443; each project adds a site file under `/opt/edge/sites/`.
-- **Never run `deploy/setup.sh` on this host** (it installs nginx and a firewall that would fight the edge Caddy).
-  **In `/opt/edge`, touch only the two site files named below.** Validate before every reload: a broken site file
+## Rules for this host (read first)
+
+- **The VPS is shared** with other projects. The edge Caddy (`edge-caddy-1`, compose in `/opt/edge`) owns ports 80 and
+  443; each project has its own site file in `/opt/edge/sites/`. In `/opt/edge` touch only the Leeway site files named
+  here (`leeway.caddy`, and `leeway-ops.caddy` for Ops), and run `caddy validate` before every reload: a broken site file
   breaks every project on the host.
-- Commands are run as the deploy user with `sudo`. Placeholders look like `<THIS>`.
+- **Never run `deploy/setup.sh` on this host.** It installs nginx and a firewall that would fight the edge Caddy.
+- **Never run git with `sudo` in `/opt/leeway/repo`, and never `sudo git pull`.** The checkout belongs to the deploy
+  user (`hopdeploy`); a root-owned file in it stops the 10-minute auto-pull half-way (this happened on 2026-12-07). The
+  site moves only through `main` and the gate in part 1. Git commands on the server run as the deploy user, without
+  `sudo`; `sudo` is for docker, `/opt/edge`, `/etc` and `/var/lib` only.
+- **Secrets live only in the service's environment on the server**: `/opt/leeway/crew/crew.env` and
+  `/opt/leeway/ops/ops.env` (root, mode 600), read by docker as the container environment. Never in the repository, a
+  chat, a ticket, a commit, shell history or a command line. The commands below read secrets with `read -rs` or
+  generate them with `openssl` and pipe them into the file, so they never appear in `ps` or in the history.
+- Where a command runs is marked **[laptop]** (your clone of the repository), **[server]** (SSH as the deploy user) or
+  **[Telegram]** (your own account talking to @LeewayProBot). Placeholders look like `<THIS>`.
+- Pushing a branch, moving `main` and flipping the launch switch happen only on the owner's explicit go.
 
-## Why this order
+## 1. Site deploy gate: pull only after CI is green
 
-`/opt/leeway/repo` pulls `main` every 10 minutes and the site is served straight from it. As soon as `main` with
-wave 2 is pushed, the banner, analytics and the ticket form are live within 10 minutes. So: first run Leeway Ops from a
-separate checkout of the branch and open `/api` on leeway.icu, and only then push `main`. The current site never
-calls `/api`, so opening it early breaks nothing.
+leeway.icu is served from `/opt/leeway/repo/site` on the shared VPS (see [deploy/leeway-web/README.md](../deploy/leeway-web/README.md); **never run `deploy/setup.sh` on that host**). The repository moves only through `main`: a cron job, run as the deploy user every 10 minutes, fast-forwards `/opt/leeway/repo` to a new `origin/main` commit once CI is green on it ("Installed version" below). Nobody pulls by hand with `sudo`. The original, ungated auto-pull fetched `origin/main` and reset to it, so a commit went live **before** CI had checked it; the rest of this part explains why that changed and how the gate was installed.
 
-## 0. Checks before you start (read-only)
+For most of the site that is a small risk. For [Break Leeway](BREAK_LEEWAY.md) it is not: the Round 1 dates, prizes, leaderboard and winners are only trustworthy because CI refuses a page or a `community/bounty/rounds/` file that no owner signature backs (`server/scripts/check-site-claims.mjs`, including the history check against the previous `main`). The page also verifies the signatures in the browser, but a bad commit should never reach the server in the first place. So the pull must wait for green CI.
+
+### The change (owner, on the server)
+
+Nothing in this repository changes the server. The owner applies this once, by hand.
+
+1. Find the current auto-pull (a cron line or a systemd timer that runs `git fetch` / `git reset` in `/opt/leeway/repo`):
+
+   ```sh
+   grep -rn "opt/leeway/repo" /etc/cron.d /etc/crontab /var/spool/cron 2>/dev/null; systemctl list-timers --all | grep -i leeway
+   ```
+
+2. Install the gate script (needs `curl` and `jq`: `apt-get install -y jq`):
+
+   ```sh
+   install -d -m 755 /opt/leeway/bin
+   cat > /opt/leeway/bin/pull-if-green.sh <<'SH'
+   #!/bin/sh
+   # Moves /opt/leeway/repo to the newest origin/main commit only when every CI job on that commit succeeded.
+   set -eu
+   REPO=/opt/leeway/repo
+   API=https://api.github.com/repos/Leeway-mcp/Leeway-mcp
+   git -C "$REPO" fetch -q --depth 1 origin main
+   SHA=$(git -C "$REPO" rev-parse FETCH_HEAD)
+   [ "$SHA" = "$(git -C "$REPO" rev-parse HEAD)" ] && exit 0
+   RUNS=$(curl -fsS -H 'Accept: application/vnd.github+json' "$API/commits/$SHA/check-runs?per_page=100") || exit 0
+   # the CI jobs of .github/workflows/ci.yml: "checks (18)", "checks (22)" and "community"; all completed, all success
+   if printf '%s' "$RUNS" | jq -e '[.check_runs[] | select(.name | test("^(checks|community)"))] as $r
+        | ($r | length) >= 3 and all($r[]; .status == "completed" and .conclusion == "success")' >/dev/null; then
+     git -C "$REPO" reset -q --hard "$SHA"
+     echo "$(date -u +%FT%TZ) deployed $SHA"
+   else
+     echo "$(date -u +%FT%TZ) waiting: CI not green for $SHA"
+   fi
+   SH
+   chmod 755 /opt/leeway/bin/pull-if-green.sh
+   /opt/leeway/bin/pull-if-green.sh   # try it once by hand
+   ```
+
+3. Replace the old auto-pull with the gate (same 10-minute schedule). For a cron file, the line becomes:
+
+   ```cron
+   */10 * * * * root /opt/leeway/bin/pull-if-green.sh >> /var/log/leeway-pull.log 2>&1
+   ```
+
+   Keep whatever ownership step the old line had (for example `&& chown -R www-data:www-data /opt/leeway/repo`) after the script. For a systemd timer, point its service's `ExecStart=` at the script instead.
+
+4. Check: `tail /var/log/leeway-pull.log` shows "deployed <sha>" only for commits whose checks are green on GitHub (Actions tab), and "waiting" otherwise.
+
+Notes: the GitHub API is read anonymously (60 requests per hour per IP; the gate makes at most 6). A commit whose CI fails is never deployed; the next green commit is. To deploy by hand in an emergency, run `git -C /opt/leeway/repo reset --hard <sha>` yourself, knowing that it skips the gate.
+
+`deploy/setup.sh` (for a dedicated server, not the shared VPS) installs the same ungated pull; anyone using it should apply the same change.
+
+### Installed version (2026-12-06, updated 2026-12-07)
+
+The gate that runs on leeway.icu is [`deploy/leeway-web/pull-if-green.py`](../deploy/leeway-web/pull-if-green.py) (Python 3, no `jq`), installed as `/opt/leeway/bin/pull-if-green.py` and run from `/etc/cron.d/leeway-site` as the repo owner every 10 minutes, logging to `/opt/leeway/pull.log`. It fast-forwards only and never resets.
+
+- **Green means the CI workflow run itself.** For a commit it asks `GET /repos/Leeway-mcp/Leeway-mcp/actions/workflows/ci.yml/runs?head_sha=<sha>&event=push&branch=main` and takes the newest run (by run number and attempt). Only `completed` + `success` deploys; a queued or in-progress run, a failure, a cancellation or no run at all means wait. Check runs from other apps or workflows are not consulted. The tip of `main` is checked first, so the usual case costs one request.
+- **Bot commits.** GitHub runs no CI on the pushes of the scheduled supply and metrics workflows, so a commit is also let through when its parent is already deployed and every file it changes is one of exactly `site/api/supply.json`, `site/api/supply/{total,circulating}.{txt,json}`, `site/metrics/latest.json`, `site/metrics/history.json`, each a regular file (mode `100644`, never a symlink), the JSON files parse and the `.txt` files hold a plain decimal number. Anything else waits for green CI.
+- **No overlap.** The script holds an exclusive `flock` on `/opt/leeway/repo/.git/leeway-pull-if-green.lock`; a cron run that starts while the previous one is still working exits at once.
+- **Optional token.** Anonymous reads are limited to 60 per hour per IP. To read authenticated, give the cron line a `GITHUB_TOKEN` (a fine-grained token with read-only access to this public repository's Actions is enough), for example through an `EnvironmentFile` or a root-only file sourced by the cron line. The script never prints it.
+
+To update the installed copy (owner, on the server): `install -m 755 /opt/leeway/repo/deploy/leeway-web/pull-if-green.py /opt/leeway/bin/pull-if-green.py` after the change has been deployed and reviewed.
+
+CI also refuses any symlink under `site/` (`git ls-files -s site`, mode `120000`), so the web container only ever serves regular files from the repository.
+
+### Recommended: keep private mounts outside the served site root (owner step)
+
+The `web` container serves `/srv` (the repository's `site/`) and also mounts the Caddyfile at `/etc/caddy/Caddyfile` and the private GoAccess report at `/stats` (served only under `/_stats/` with basic auth). Keep it that way: never mount `/stats`, the Caddyfile or any other private file inside `/srv` or another directory that `file_server` serves without authentication, so that nothing in a commit can expose them. This is a recommendation for the server configuration; nothing in this repository changes it.
+
+## 2. Crew Pass launch checklist
+
+One deploy covers Crew Pass M1 to M5. The Crew Pass service (`community/crew/server.mjs`) is one container: the API
+behind `leeway.icu/api/crew`, the bot @LeewayProBot, Wallet Watch (alerts through the same bot), agent alerts (M4: the
+hosted relay, webhook `leeway.icu/api/crew/hook/<feed id>`), agent profiles (M5: files served at `leeway.icu/agent/` by a
+tiny separate container, C6b), the hourly pass re-check and a one-minute due sweep, with one SQLite file.
+
+**What ships.** The branch `feat/crew-launch` is today's `main` plus `release/crew`: Crew Pass M1 to M5, the Leeway
+Ops site parts (cookie consent, opt-in first-party analytics, the feedback form; they degrade quietly when Ops is not
+running: analytics send nothing and the form offers email), and the no-holder-payouts cleanup. Nothing in it changes
+the MCP server package or Leeway Guard.
+
+**Soft launch first.** `community/crew/config.json` has `"launched": false`. With the service running, the bot, join
+links, Wallet Watch, agent alerts and profiles all work for whoever uses them, while every Crew Pass label on the site
+says "coming soon" (crew.html, token.html, index.html, rewards.html, docs.html; check-site-claims enforces it). The
+launch switch (C11) only flips those labels to "live". Nothing on the server changes with it.
+
+**Order: crew service first, then the site.** C0 to C7 bring the service and `/api/crew` up from a separate checkout of
+the branch; the current site never calls `/api/crew`, so this breaks nothing. Only then `main` moves (C8) and the gate
+(part 1) publishes the pages within about 10 minutes of green CI. Leeway Ops (part 3) is a separate service: deploy it before,
+after, or not at all.
+
+### What the owner provides
+
+| Input | Where it goes | Notes |
+|---|---|---|
+| The @LeewayProBot token (the current one; the owner keeps it) | typed at a hidden prompt in C3, into `/opt/leeway/crew/crew.env` only | never in the repo, a chat, a ticket or a command line. No other process may poll it (C3 checks) |
+| `CREW_OWNER_ID`: your **numeric** Telegram id | C3 | @userinfobot answers `Id: 123456789`; or leave it empty, start (C4), send `/myid` to the bot, add it and restart. It is the only account that can approve agent profiles and it gets the owner alarms |
+| The go to push `feat/crew-launch` | C1 | branch only, not `main` |
+| The go to move `main` | C8 | publishes the pages ("coming soon") |
+| The go to flip the launch switch | C11 | after the soft launch looks right |
+| Optional: a paid Base RPC URL | `CREW_WATCH_RPC_BASE` in C3 | without it Base runs in curated scope (USDC, WETH, cbBTC, DAI, AERO, Permit2) |
+
+Generated on the server in C3, never typed by anyone: `CREW_PROXY_SECRET`, `CREW_ALERTS_FEED_KEY`, `CREW_LEDGER_KEY`.
+Copy the last two into your password manager afterwards (`sudo grep -E '^CREW_(ALERTS_FEED|LEDGER)_KEY=' /opt/leeway/crew/crew.env`
+on your own terminal): losing the feed key revokes every agent alert feed, losing the ledger key breaks the payment
+record's chain.
+
+### C0. Checks (read-only)
+
+**[server]**
+
+```sh
+git -C /opt/leeway/repo log -1 --oneline                        # what the site serves now (no sudo)
+git -C /opt/leeway/repo status --short | head -3                # must print nothing
+find /opt/leeway/repo ! -user "$(id -un)" -print -quit          # must print nothing (no root-owned files)
+cat /etc/cron.d/leeway-site; tail -3 /opt/leeway/pull.log       # the gate from part 1, run as the deploy user
+curl -s https://leeway.icu/api/health; echo                     # Leeway Ops if it runs ({"ok":true,...}); anything else = not running
+sudo docker exec edge-caddy-1 caddy version                     # 2.8+ for log_skip (2.5-2.7: write skip_log instead)
+sudo cp /opt/edge/sites/leeway.caddy /root/leeway.caddy.bak-crew-$(date +%F)
+sudo cp /opt/leeway/Caddyfile /root/leeway-web.Caddyfile.bak-crew-$(date +%F)
+sudo cp /opt/leeway/docker-compose.yml /root/leeway-web.compose.bak-crew-$(date +%F)
+sudo grep -nE '^\s*log(\s|$|\{)' /opt/edge/sites/leeway.caddy || echo "no log directive in the leeway.icu site block"
+```
+
+The last line must print `no log directive in the leeway.icu site block`: the edge keeps no access log for leeway.icu
+(the only one is the `leeway-web` container's, filtered in C6). If it finds one, stop and add the same `c` query filter
+as in C6 to it first. If `find` prints a path, do not go on: the checkout needs the owner's repair
+(`sudo chown -R hopdeploy:hopdeploy /opt/leeway/repo`, with the owner's explicit OK) before anything else.
+
+**[laptop]**: note where `main` is now, for the rollback:
+
+```sh
+git fetch origin && git rev-parse origin/main | tee ~/leeway-main-before-crew.txt
+```
+
+### C1. Push the branch (not `main`), owner's go
+
+**[laptop]**
+
+```sh
+git fetch origin
+git merge-base --is-ancestor origin/main feat/crew-launch && echo "contains main" || echo "main moved: see 'If main moved' in C8 first"
+git push origin feat/crew-launch
+```
+
+### C2. A temporary checkout, and the community dependencies
+
+**[server]**, as the deploy user (git without `sudo`):
+
+```sh
+sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 755 /opt/leeway/crew-src
+git clone -q --depth 1 --branch feat/crew-launch https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/crew-src
+git -C /opt/leeway/crew-src log -1 --oneline                     # the head you pushed in C1
+# viem for the API (signatures, balances); files owned by the deploy user, npm cache in the container's /tmp
+sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/crew-src/community:/c -w /c \
+  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+```
+
+The container mounts the whole checkout read-only: Wallet Watch also loads `server/src/data.js`,
+`server/src/onchain.js` and `extension/lib/poison.js`, which have no dependencies, so `community/node_modules` is the
+only install.
+
+### C3. Files and secrets
+
+**[server]**
+
+```sh
+sudo install -d -m 755 /opt/leeway/crew
+sudo cp /opt/leeway/crew-src/deploy/leeway-crew/docker-compose.yml /opt/leeway/crew/
+sudo install -m 600 -o root -g root /opt/leeway/crew-src/deploy/leeway-crew/crew.env.example /opt/leeway/crew/crew.env
+# drop the empty secret lines of the example; each value is appended once below
+sudo sed -i -E '/^(CREW_BOT_TOKEN|CREW_PROXY_SECRET|CREW_OWNER_ID|CREW_ALERTS_FEED_KEY|CREW_LEDGER_KEY)=$/d' /opt/leeway/crew/crew.env
+
+# the bot token at a hidden prompt: not echoed, not in the shell history, not in ps (printf is a shell builtin)
+read -rsp 'CREW_BOT_TOKEN: ' T; echo; printf 'CREW_BOT_TOKEN=%s\n' "$T" | sudo tee -a /opt/leeway/crew/crew.env >/dev/null; unset T
+
+# your numeric Telegram id (leave it empty now if you will use /myid after C4)
+read -rp 'CREW_OWNER_ID (digits): ' ID
+case "$ID" in ''|*[!0-9]*) echo "not set (digits only)";; *) printf 'CREW_OWNER_ID=%s\n' "$ID" | sudo tee -a /opt/leeway/crew/crew.env >/dev/null;; esac; unset ID
+
+# three random values, made here and written straight into the file
+printf 'CREW_PROXY_SECRET=%s\n'    "$(openssl rand -hex 24)" | sudo tee -a /opt/leeway/crew/crew.env >/dev/null
+printf 'CREW_ALERTS_FEED_KEY=%s\n' "$(openssl rand -hex 32)" | sudo tee -a /opt/leeway/crew/crew.env >/dev/null
+printf 'CREW_LEDGER_KEY=%s\n'      "$(openssl rand -hex 32)" | sudo tee -a /opt/leeway/crew/crew.env >/dev/null
+
+# check names, never values: each secret exactly once and set
+sudo awk -F= '/^CREW_[A-Z_]+=/{n[$1]++; s[$1]=(length($2)?"set":"EMPTY")} END{for(k in n) print k, s[k], n[k]"x"}' /opt/leeway/crew/crew.env | sort
+sudo stat -c '%U %a' /opt/leeway/crew/crew.env                  # root 600
+
+sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-crew
+sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public /var/lib/leeway-crew-public/agent   # published profiles (public by design)
+# TEMPORARY: run the service from the release checkout (C9 switches it back to /opt/leeway/repo)
+sudo sed -i 's#- /opt/leeway/repo:/repo:ro#- /opt/leeway/crew-src:/repo:ro#' /opt/leeway/crew/docker-compose.yml
+sudo grep -n ':/repo:ro' /opt/leeway/crew/docker-compose.yml    # - /opt/leeway/crew-src:/repo:ro
+```
+
+Optional, the same way: `CREW_WATCH_RPC_BASE` (a paid `https://` Base RPC that allows topic-only `eth_getLogs`; it
+often holds an API key, so read it with `read -rsp`), `CREW_MEM_ALARM_MB` (default 400 of the 512 MB limit). Leave
+`CREW_ALLOW_LOCALHOST` unset (tests only) and `CREW_PROFILES_DIR` as the compose file sets it.
+
+**The token must be polled by this service only.** Telegram delivers updates to one `getUpdates` poller or to a
+webhook, never both. Sending messages with the same token (for example the release announcer) is fine. Check, with the
+token kept out of the command line (`curl -K -` reads the URL from stdin):
+
+```sh
+TOKEN=$(sudo sed -n 's/^CREW_BOT_TOKEN=//p' /opt/leeway/crew/crew.env)
+tg() { printf 'url = "https://api.telegram.org/bot%s/%s"\n' "$TOKEN" "$1" | curl -s -K -; echo; }
+tg getMe | head -c 200                          # "username":"LeewayProBot"
+tg getWebhookInfo | head -c 300                 # "url":"" means no webhook; otherwise run: tg deleteWebhook
+tg 'getUpdates?timeout=0&limit=1' | head -c 120 # {"ok":true,...}; error 409 Conflict = something else polls this token
+unset TOKEN; unset -f tg
+sudo docker ps --format '{{.Names}} {{.Image}}' | grep -iE 'bot|crew|telegram' || echo "no other bot container"
+```
+
+A 409 means another container, an old test run or a laptop polls the token: find it and stop it before C4.
+
+### C4. Start
+
+**[server]**
+
+```sh
+cd /opt/leeway/crew && sudo docker compose up -d && sudo docker compose logs --tail=30 crew
+sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health; echo   # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
+```
+
+The log must show `bot @LeewayProBot polling` and `Wallet Watch started: base (curated scope), robinhood (full
+scope)` (with `CREW_WATCH_RPC_BASE`: `base (full scope, custom RPC)`), one `[watch base] started at block ...` line per
+chain, and after about 30 seconds a `re-check {...}` line. It must not say "X-Forwarded-For is believed only from
+127.0.0.1" (that means `CREW_PROXY_SECRET` is empty). Without `CREW_OWNER_ID` it says profiles cannot be approved.
+Outbound HTTPS is needed to `api.telegram.org`, `rpc.mainnet.chain.robinhood.com`, `base-rpc.publicnode.com` (or your
+Base RPC), `api.gopluslabs.io`, `coins.llama.fi` and `api.coingecko.com`.
+
+### C5. Caddy: `/api/crew` on leeway.icu (same origin)
+
+**[server]**: in `/opt/edge/sites/leeway.caddy` (`sudo nano`), add this handle **before** the catch-all proxy. If the
+block is still a single `reverse_proxy leeway-web:8080`, wrap that line in `handle { }` so the handle below comes first.
+If Leeway Ops runs, its `@opsapi` handle stays as it is (the matchers do not overlap).
+
+```caddy
+	# Leeway Crew Pass API (same origin as the site)
+	@crewapi path /api/crew/*
+	handle @crewapi {
+		log_skip
+		request_body {
+			max_size 32KB
+		}
+		reverse_proxy leeway-crew:8791 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Leeway-Proxy "REPLACE_WITH_CREW_PROXY_SECRET"
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 20s
+			}
+		}
+	}
+
+	# Everything else: the static site container, as before.
+	handle {
+		reverse_proxy leeway-web:8080
+	}
+```
+
+`log_skip` is required (privacy.html says Crew API requests are not written to access logs), and so is overwriting
+`X-Forwarded-For`. Then put the secret in, validate, reload and check:
+
+```sh
+SECRET=$(sudo sed -n 's/^CREW_PROXY_SECRET=//p' /opt/leeway/crew/crew.env)
+sudo sed -i "s/REPLACE_WITH_CREW_PROXY_SECRET/$SECRET/" /opt/edge/sites/leeway.caddy; unset SECRET
+sudo grep -c REPLACE_WITH /opt/edge/sites/leeway.caddy          # must print 0
+sudo chmod 600 /opt/edge/sites/leeway.caddy
+sudo docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
+curl -s https://leeway.icu/api/crew/health; echo                # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
+curl -sI https://leeway.icu/ | head -1                          # the site still answers 200
+```
+
+If `validate` fails, restore the copy from C0 (`sudo cp /root/leeway.caddy.bak-crew-<date> /opt/edge/sites/leeway.caddy`)
+and validate again before any reload.
+
+### C6. The static site's access log must not keep join codes
+
+**[server]**: join links look like `leeway.icu/crew/join.html?c=<code>`. Add the `c` filter from
+`deploy/leeway-web/Caddyfile` to the live `/opt/leeway/Caddyfile` (`sudo nano`; inside `format filter { fields {
+... } }`, next to the other `delete` lines; keep the live file's stats password hash):
+
+```caddy
+				request>uri query {
+					delete c
+				}
+```
+
+```sh
+cd /opt/leeway
+sudo docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo docker compose up -d --force-recreate web                  # log settings are read only at start
+curl -sI 'https://leeway.icu/?c=test-code' | head -1            # 200
+sudo docker compose exec web tail -n 1 /var/log/caddy/access.log   # the uri has no c=
+```
+
+### C6b. Agent profiles: serve the published files
+
+The crew container writes approved profiles to `/var/lib/leeway-crew-public/agent/` (`<name>.json` and
+`badge/<name>.svg`). They are served under `leeway.icu/agent/`, next to the page in git (`site/agent/index.html`), by a
+**separate minimal container** (`agent-files`, `caddy:2.11-alpine`, read-only, user 65534, 32 MB) that mounts only that
+directory read-only; the site container never mounts it. The public contract of these files (URLs, JSON shape,
+headers, what a badge verifies) is `docs/specs/agent-profile-v1.md`: the profile page and Leeway Guard 0.4 both read
+`/agent/<name>.json`.
+
+**[server]**: compare the live files with the versioned ones, then copy over what is missing (do not retype it):
+
+```sh
+sudo diff -u /opt/leeway/docker-compose.yml /opt/leeway/crew-src/deploy/leeway-web/docker-compose.yml
+sudo diff -u /opt/leeway/Caddyfile /opt/leeway/crew-src/deploy/leeway-web/Caddyfile
+```
+
+In `/opt/leeway/docker-compose.yml` copy the whole `agent-files` service from the versioned file. In
+`/opt/leeway/Caddyfile`, before the final `handle { file_server }`, copy the two `/agent` blocks (keep the live file's
+own differences, such as the stats password hash):
+
+```caddy
+	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$
+	handle @agentdata {
+		uri strip_prefix /agent
+		reverse_proxy leeway-agent-files:8080 {
+			header_down Cache-Control "public, max-age=300"
+			header_down Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+			header_down X-Content-Type-Options nosniff
+			header_down -Server
+		}
+	}
+	@agentpage path_regexp agentpage ^/agent/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]/?$
+	rewrite @agentpage /agent/index.html
+```
+
+```sh
+cd /opt/leeway
+sudo docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo docker compose up -d agent-files && sudo docker compose up -d --force-recreate web
+curl -sI https://leeway.icu/agent/badge/none-yet.svg | head -1  # 404 (nothing published yet), not the site's 200 page
+curl -sI https://leeway.icu/agent/none-yet.json | head -1       # 404 as well
+```
+
+### C7. Check before the site moves
+
+**[Telegram]**: `/help`, `/privacy` and `/myid` answer; `/alerts` answers (agent alerts on); `/queue` answers you as the
+owner ("No agent profile waits for review"); `/crew` gives a join link (do not share it yet: `crew/join.html` is not on
+the site until C8).
+
+### C8. Move `main` (owner's go)
+
+**[laptop]**
+
+```sh
+git fetch origin
+git checkout main && git merge --ff-only origin/main             # local main = remote main
+git merge --ff-only origin/feat/crew-launch                      # exactly the commit CI and the review saw
+node server/scripts/check-site-claims.mjs                        # must pass
+git push origin main
+```
+
+Then CI runs on `main`; the gate (part 1) fast-forwards `/opt/leeway/repo` within 10 minutes of green CI. Watch it
+**[server]**: `tail -f /opt/leeway/pull.log` until `deployed <sha>`, then `git -C /opt/leeway/repo log -1 --oneline`.
+
+**If main moved** (`--ff-only` fails): do not force anything and do not merge on `main`. Bring the branch up to date,
+re-run the suites, push the branch, and start C8 again:
+
+```sh
+git checkout feat/crew-launch && git pull --ff-only origin feat/crew-launch
+git merge origin/main                                            # resolve conflicts if any
+# run tests with HOME, USERPROFILE, TEMP/TMP/TMPDIR and LEEWAY_LEDGER/GRANTS/APPROVALS/SESSIONS pointed at a scratch folder
+(cd community && npm ci && npm test && npm run test:crew && npm run test:crew-watch && npm run test:crew-m45 && npm run test:ops)
+(cd server && npm ci && npm test) && node server/scripts/check-site-claims.mjs
+git push origin feat/crew-launch
+```
+
+If that merge changed `community/`, update the service's checkout too **[server]** (no `sudo` for git):
+`git -C /opt/leeway/crew-src pull -q --ff-only`, re-run the `npm ci` line of C2 if `community/package-lock.json`
+changed, then `cd /opt/leeway/crew && sudo docker compose restart crew`.
+
+### C9. Point the crew service at the main checkout
+
+**[server]**, once `main` has been live for a day:
+
+```sh
+git -C /opt/leeway/repo log -1 --oneline                         # the C8 commit (or later) has arrived
+sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/repo/community:/c -w /c \
+  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+find /opt/leeway/repo ! -user "$(id -un)" -print -quit           # must print nothing
+sudo sed -i 's#- /opt/leeway/crew-src:/repo:ro#- /opt/leeway/repo:/repo:ro#' /opt/leeway/crew/docker-compose.yml
+sudo grep -n ':/repo:ro' /opt/leeway/crew/docker-compose.yml     # - /opt/leeway/repo:/repo:ro
+cd /opt/leeway/crew && sudo docker compose up -d && sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health; echo
+```
+
+`community/node_modules` is gitignored, so the auto-pull never touches it; it belongs to the deploy user, so it never
+blocks a pull. Keep `/opt/leeway/crew-src` for a week (rollback), then `rm -rf /opt/leeway/crew-src` (no `sudo`
+needed: it is the deploy user's). Re-run the `npm ci` line whenever `community/package-lock.json` changes; after any
+change in `community/crew/` that reaches `main`: `cd /opt/leeway/crew && sudo docker compose restart crew`.
+
+### C10. Verify after the deploy
+
+**[server or laptop]**, after the gate has deployed the C8 commit:
+
+```sh
+curl -s https://leeway.icu/api/crew/health; echo                                    # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
+curl -s https://leeway.icu/crew.html | grep -o 'data-crew="launch-hero">[^<]*'       # data-crew="launch-hero">Beta · coming soon
+curl -s https://leeway.icu/token.html | grep -o 'data-crew="launch-token">[^<]*'     # ...>Coming soon
+curl -s https://leeway.icu/docs.html | grep -o 'data-crew="launch-docs">[^<]*' | sort -u   # ...>Coming soon
+curl -sI https://leeway.icu/crew/join.html | head -1                                 # 200
+curl -s https://leeway.icu/rewards.html | grep -c noindex                            # 1 or more (the short notice page)
+curl -sI https://leeway.icu/agent/none-yet.json | head -1                            # 404
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://leeway.icu/api/crew/nonce   # 4xx: no Origin, refused
+```
+
+**[Telegram]** and a browser (the soft launch, with your own wallets):
+
+- `/crew`, open the link: the page shows your own @username before you connect; connect a wallet and sign the one
+  message: "Wallet linked" on the page and in Telegram; `/status` shows `pending` with the countdown (or `active` for a
+  wallet that held the threshold for the whole window).
+- `/watch <your wallet> base`: the reply says what Base covers. Optional: from a throwaway wallet approve 1 USDC on Base
+  to any contract; an alert arrives within about a minute. Revoke it afterwards.
+- `/threshold 5000`, `/watches` (the new level).
+- Agent alerts: `/alerts` (as crew, or after `/alerts grant <your id> 1`) shows the two env lines; put them in a test
+  leeway-mcp's environment, trigger an approval request, the message arrives in the bot chat; `/alerts revoke`.
+- Agent profiles: **[laptop]** `npx leeway-mcp verified issue`; `/profile new <name> <Display Name>` with the statement;
+  as the owner `/approve <name> <statement id>`; `https://leeway.icu/agent/<name>` shows VERIFIED and the badge loads;
+  `/profile delete <name>`, then the page answers "No such profile".
+- `/delete`, then `/delete confirm`.
+- **[server]** `sudo docker compose -f /opt/leeway/docker-compose.yml exec web tail -n 20 /var/log/caddy/access.log | grep -c 'c='` prints 0.
+- In the first days: `sudo docker stats --no-stream leeway-crew` (memory under the alarm), `/crewstats` (counts only).
+
+### C11. The launch switch (owner's go), and the bot menu
+
+**The bot menu and texts** (once, after C4; no BotFather chat needed). **[server]**:
+
+```sh
+TOKEN=$(sudo sed -n 's/^CREW_BOT_TOKEN=//p' /opt/leeway/crew/crew.env)
+cat > /tmp/cmds.json <<'JSON'
+{"commands":[{"command":"crew","description":"Crew Pass and your one-time join link"},{"command":"status","description":"your pass, countdown, linked wallets"},{"command":"watch","description":"watch a wallet: /watch 0x… [chain]"},{"command":"watches","description":"your watched wallets"},{"command":"unwatch","description":"stop watching: /unwatch <id>"},{"command":"threshold","description":"outflow alert level: /threshold [id] <usd>"},{"command":"alerts","description":"agent alerts from your leeway-mcp server"},{"command":"profile","description":"Guarded by Leeway agent profiles"},{"command":"wallets","description":"your linked wallets"},{"command":"unlink","description":"unlink a wallet: /unlink 0x…"},{"command":"keep","description":"keep a wallet another account asked to move: /keep 0x…"},{"command":"privacy","description":"what is stored and for how long"},{"command":"delete","description":"delete all your data now"},{"command":"help","description":"how Leeway Crew works"}]}
+JSON
+printf 'url = "https://api.telegram.org/bot%s/setMyCommands"\n' "$TOKEN" | curl -s -K - -H 'content-type: application/json' -d @/tmp/cmds.json; echo   # {"ok":true,"result":true}
+# description and short description: the texts in docs/telegram/BOT.md ("Profile texts"), as {"description": "..."} and
+# {"short_description": "..."}, posted the same way to setMyDescription and setMyShortDescription
+rm /tmp/cmds.json; unset TOKEN
+```
+
+**The switch** (when the owner announces the launch, not before). **[laptop]**, on an up-to-date `main`:
+
+```sh
+git checkout main && git pull --ff-only origin main
+# in community/crew/config.json set "launched": true, then rewrite the labels and check:
+node server/scripts/crew-claims.mjs --apply-launch               # crew, token, index, rewards and docs pages: "live" labels
+node server/scripts/check-site-claims.mjs                        # must pass
+# also move the Crew Pass rows in docs/ROADMAP.md from "coming soon" to live in the same commit
+git commit -am "Crew Pass: launched" && git push origin main     # the gate publishes it after green CI
+```
+
+Nothing on the server changes: the switch only flips the site's labels, and check-site-claims refuses a page whose
+labels do not match `launched`.
+
+### Roll back
+
+| What went wrong | Roll back | Effect |
+|---|---|---|
+| The launch was announced too early | **[laptop]** set `"launched": false`, `node server/scripts/crew-claims.mjs --apply-launch`, check, commit, push | labels say "coming soon" again; the service keeps running |
+| The site misbehaves after C8 | the site rollback below | the old pages return after green CI; the service keeps running from `/opt/leeway/crew-src` (before C9) |
+| The service misbehaves | **[server]** `cd /opt/leeway/crew && sudo docker compose stop crew` (`start` to resume) | the bot stops answering, the join page shows an error, Wallet Watch and alerts pause; data is kept |
+| `/api/crew` must close | **[server]** restore `/root/leeway.caddy.bak-crew-<date>` to `/opt/edge/sites/leeway.caddy`, validate, reload | `/api/crew` answers with the site again; other projects untouched |
+| The static site container | **[server]** restore `/root/leeway-web.Caddyfile.bak-crew-<date>` and `/root/leeway-web.compose.bak-crew-<date>`, validate, `sudo docker compose up -d --remove-orphans --force-recreate web` | the `/agent` routes and the `c` log filter are gone |
+| Everything | "Remove" below | |
+
+**Site rollback** **[laptop]**: one new commit on top of `main` whose tree is the tree `main` had before C8. It is a
+fast-forward (no force-push), the gate takes it after green CI, and nothing in your working copy is touched (no
+checkout, no `git clean`):
+
+```sh
+OLD=$(cat ~/leeway-main-before-crew.txt)
+git fetch origin
+NEW=$(git commit-tree "$OLD^{tree}" -p origin/main -m "Roll back the Crew Pass site release (tree of $OLD)")
+git show --stat "$NEW" | head -20                                # review what changes back
+git push origin "$NEW:refs/heads/main"
+```
+
+If other commits landed on `main` after C8 and must stay, revert only the Crew Pass range instead
+(`git revert --no-edit <first>^..<last>` on a clean checkout of `main`). In an emergency, after CI is green on the
+rollback commit, the deploy user can skip the 10-minute wait **[server]**:
+`git -C /opt/leeway/repo fetch -q origin main && git -C /opt/leeway/repo merge -q --ff-only FETCH_HEAD` (no `sudo`).
+After C9 the crew service runs from `/opt/leeway/repo`, so before a site rollback point it back at the release checkout:
+`sudo sed -i 's#- /opt/leeway/repo:/repo:ro#- /opt/leeway/crew-src:/repo:ro#' /opt/leeway/crew/docker-compose.yml`, then
+`cd /opt/leeway/crew && sudo docker compose up -d` (that is why C9 keeps the checkout for a week).
+
+### Crew alarms
+
+The service sends these to `CREW_OWNER_ID` (or `CREW_OPS_CHAT_ID`), counts only, never an address or a Telegram id:
+
+- **Memory** above `CREW_MEM_ALARM_MB` (default 400 of the 512 MB limit): check `/crewstats` and `sudo docker stats
+  --no-stream leeway-crew`. A restart is safe: `cd /opt/leeway/crew && sudo docker compose restart crew`.
+- **Holding cache**: a linked wallet with more than 20,000 Transfer logs in the holding window, or more than 500,000
+  cached logs. Someone is sending token dust to members' wallets; checks stay correct (the cache holds only members'
+  wallets, is pruned to the window plus an hour, and zero-value transfers are dropped). Watch memory and disk
+  (`sudo du -sh /var/lib/leeway-crew`).
+- **Re-checks failing for more than an hour** (the Robinhood Chain RPC is down or rate-limits the server): passes stay
+  as they were, but grace periods still end on time. Retries run every 10 minutes; a second message says when they
+  work again. Check `sudo docker compose logs --tail=50 crew` and, if needed, set `CREW_RPC_URL` to another Robinhood
+  Chain RPC in `crew.env` (then `sudo docker compose up -d`).
+- **VACUUM failed** (after `/delete` or the daily one): deleted rows are already zeroed (`secure_delete`); free pages
+  stay until a VACUUM works. Usually the disk is too full (`SQLITE_TMPDIR` is `/data`). Free space, then run it by
+  hand: `sudo docker exec leeway-crew node -e "const {DatabaseSync}=require('node:sqlite');const d=new
+  DatabaseSync('/data/crew.db');d.exec('VACUUM');d.exec('PRAGMA wal_checkpoint(TRUNCATE)');console.log('ok')"`.
+- Wallet Watch chain failures (15 minutes) and long outages: see `community/crew/WATCH.md`. After an outage longer
+  than 6 hours the members are told, and the skipped blocks are read again in the background (alerts marked late).
+
+### Remove
+
+**[server]**
+
+```sh
+cd /opt/leeway/crew && sudo docker compose down
+sudo cp /root/leeway.caddy.bak-crew-<date> /opt/edge/sites/leeway.caddy     # or take the @crewapi handle out by hand
+sudo docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo rm -rf /var/lib/leeway-crew /var/lib/leeway-crew-public /opt/leeway/crew
+# and take the agent-files service and the two /agent blocks out of /opt/leeway (C6b), then:
+cd /opt/leeway && sudo docker compose up -d --remove-orphans --force-recreate web
+```
+
+Without `/api/crew` the join page cannot link a wallet (it shows an error) and the bot is gone; nothing else on the
+site calls the API. Removing `/var/lib/leeway-crew` also deletes the agent alerts payment record: export it first if a
+paid period may still be running.
+
+## 3. Leeway Ops (wave 2) reference
+
+Leeway Ops is the self-hosted backend for the site's cookie consent, opt-in first-party analytics and feedback tickets,
+plus the owner dashboard at `ops.leeway.icu`. Its site parts ship with `feat/crew-launch` (C8). The Ops service itself
+is separate from Crew Pass: the crew service only shares code from `community/ops/lib/` (IP truncation, rate limits,
+the trusted-proxy rule), not the running Ops service. These steps were written for the wave 2 branch; today they run
+from a checkout of `feat/crew-launch`, and git on the server always runs as the deploy user, without `sudo`.
+
+### Why this order
+
+`/opt/leeway/repo` follows `main` (part 1) and the site is served straight from it. Once `main` contains wave 2 (C8),
+the banner, analytics and the ticket form are on the site. Without the Ops service they degrade quietly (analytics
+send nothing, the form offers email), so Ops may also come later. To have them working from the first minute: run Leeway
+Ops from a separate checkout of the branch and open `/api` on leeway.icu before C8. The current site never calls `/api`,
+so opening it early breaks nothing.
+
+### 0. Checks before you start (read-only)
 
 ```sh
 dig +short ops.leeway.icu                         # must print the VPS address; add an A record "ops" first if not
@@ -43,19 +600,20 @@ exists since Caddy 2.8. In Caddy 2.5 to 2.7 the same directive is called `skip_l
 older release, write `skip_log` wherever this guide says `log_skip`. `caddy validate` (steps 6 and 7) catches a wrong
 name before anything is reloaded.
 
-## 1. Push the branch (not `main`)
+### 1. Push the branch (not `main`)
+
+The branch is `feat/crew-launch`, pushed in C1 (owner's go). Nothing else to push for Ops.
+
+### 2. A separate checkout for Leeway Ops (temporary)
+
+**[server]**, as the deploy user (git without `sudo`):
 
 ```sh
-git push origin release/wave2          # the branch only; main stays as it is for now
+sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 755 /opt/leeway/ops-src
+git clone -q --depth 1 --branch feat/crew-launch https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/ops-src
 ```
 
-## 2. A separate checkout for Leeway Ops (temporary)
-
-```sh
-sudo git clone --depth 1 --branch release/wave2 https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/ops-src
-```
-
-## 3. Secrets: password, authenticator, proxy secret
+### 3. Secrets: password, authenticator, proxy secret
 
 ```sh
 cd /opt/leeway/ops-src/community
@@ -80,7 +638,7 @@ openssl rand -hex 24                                                            
   only when the header carries it (why: "The shared edge network" below). It goes into `ops.env` and into both
   edge site files.
 
-## 4. Files and compose
+### 4. Files and compose
 
 ```sh
 sudo install -d -m 755 /opt/leeway/ops
@@ -103,7 +661,7 @@ sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-ops /var/backups/leeway-o
     node ops/scripts/setup-totp.mjs --check <code from the app>          # -> Code OK.
   ```
 
-## 5. Offline IP data and start
+### 5. Offline IP data and start
 
 ```sh
 cd /opt/leeway/ops && sudo docker compose run --rm ops node ops/scripts/refresh-geo.mjs   # ~12 MB download, ~15 s
@@ -113,7 +671,7 @@ sudo docker exec leeway-ops wget -qO- http://127.0.0.1:8790/api/health          
 
 The log must not say "X-Forwarded-For is believed only from 127.0.0.1": that means `OPS_PROXY_SECRET` is empty.
 
-## 6. Caddy: the dashboard at ops.leeway.icu
+### 6. Caddy: the dashboard at ops.leeway.icu
 
 ```sh
 sudo install -m 600 /opt/leeway/ops-src/deploy/leeway-ops/ops.caddy /opt/edge/sites/leeway-ops.caddy
@@ -128,7 +686,7 @@ Open https://ops.leeway.icu/ops/, sign in (password and code), open **Audit log*
 own network** (for example `203.0.113.0/24`), not a `172.x` docker address. A `172.x` network means the secret in the
 Caddy file and in `ops.env` differ.
 
-## 7. Caddy: `/api` on leeway.icu (same origin)
+### 7. Caddy: `/api` on leeway.icu (same origin)
 
 The leeway.icu site file should end up like this. Keep anything else your current block has (compare with the copy
 from step 0); what matters is that the `@opsapi` handle comes **before** the catch-all proxy (wrap the existing
@@ -174,25 +732,24 @@ curl -s https://leeway.icu/api/health          # {"ok":true,"version":"1.0.0"}
 curl -sI https://leeway.icu/ | head -1         # the site still answers 200
 ```
 
-## 8. Only now: `main`
+### 8. `main`
+
+`main` moves once, for Ops and Crew Pass together: C8 in part 2. The gate deploys it after green CI.
+
+### 9. Point Leeway Ops back at the main checkout
+
+**[server]**, once `main` has been live for a day (Ops uses Node built-ins only, so no `npm ci` is needed for it):
 
 ```sh
-git checkout main && git merge --ff-only release/wave2 && git push origin main
-```
-
-The cron pulls `main` into `/opt/leeway/repo` within 10 minutes. CI (check-site-claims) must be green.
-
-## 9. Point Leeway Ops back at the main checkout
-
-```sh
-# in /opt/leeway/ops/docker-compose.yml restore:   - /opt/leeway/repo:/repo:ro
+sudo sed -i 's#- /opt/leeway/ops-src:/repo:ro#- /opt/leeway/repo:/repo:ro#' /opt/leeway/ops/docker-compose.yml
+sudo grep -n ':/repo:ro' /opt/leeway/ops/docker-compose.yml     # - /opt/leeway/repo:/repo:ro
 cd /opt/leeway/ops && sudo docker compose up -d && sudo docker exec leeway-ops wget -qO- http://127.0.0.1:8790/api/health
-sudo rm -rf /opt/leeway/ops-src
+rm -rf /opt/leeway/ops-src                                       # a week later; it is the deploy user's, no sudo
 ```
 
 After any later change in `community/ops/` (the cron pulls it): `cd /opt/leeway/ops && sudo docker compose restart ops`.
 
-## 10. Live check
+### 10. Live check
 
 - leeway.icu in a private window: the banner shows; before **Accept analytics** the browser's network panel has no
   request to `/api/t/event`; after it, one request per page (204), and the dashboard's Live tile goes up.
@@ -200,7 +757,7 @@ After any later change in `community/ops/` (the cron pulls it): `cd /opt/leeway/
   ticket**).
 - A browser with Global Privacy Control or Do Not Track: no banner, no events.
 
-## 11. Scheduled jobs
+### 11. Scheduled jobs
 
 `/etc/cron.d/leeway-ops`:
 
@@ -213,7 +770,7 @@ After any later change in `community/ops/` (the cron pulls it): `cd /opt/leeway/
 
 No `sqlite3` on the host is needed for anything: the backup runs inside the container.
 
-## Locked out
+### Locked out
 
 | What the sign-in page says | What it means | What to do |
 |---|---|---|
@@ -237,14 +794,14 @@ sudo docker compose exec ops node ops/scripts/unlock.mjs --sessions             
 - **A Telegram alert says the correct password was used with a wrong code, and it was not you**: change the password now
   (next section), then **Sign out everywhere** (Audit log page) or `unlock.mjs --sessions`.
 
-## Rotate the password or TOTP secret
+### Rotate the password or TOTP secret
 
 Generate the new value (step 3), edit `/opt/leeway/ops/ops.env`, then `cd /opt/leeway/ops && sudo docker compose up -d`
 (a restart is not enough: `up -d` recreates the container with the new environment). Sign out everywhere afterwards.
 For a new proxy secret, change it in `ops.env` and in both edge site files at the same time, validate, reload the edge,
 then `docker compose up -d`.
 
-## Backup and restore
+### Backup and restore
 
 **Backup**: the cron line above, or by hand: `sudo docker exec leeway-ops node ops/scripts/backup.mjs /backups`.
 It writes `/var/backups/leeway-ops/leeway-ops-<1-7>.db` (1 = Monday, UTC), mode 0600: a consistent copy taken while
@@ -270,7 +827,7 @@ After a restore: sign in again (sessions are not in backups); restored tickets h
 tickets deleted after the backup was taken are back, so delete them again (the `ticket.delete` rows in the old
 database's Audit log list them: look before you remove `ops.db.before-restore`).
 
-## SQL from the container
+### SQL from the container
 
 The host needs no `sqlite3`: run Node's built-in `node:sqlite` inside the running container. Reading is always safe
 while the service runs (WAL mode); for changes, go through `lib/db.mjs` so `secure_delete` and the ticket-table rebuild
@@ -296,7 +853,7 @@ sudo docker exec leeway-ops node --input-type=module -e "const {openDb}=await im
 For a finished day that was already rolled up, also delete its row from `aggregated_days` (and its `daily` rows) so
 the next hourly job aggregates it again from what is left. Sign every session out: `unlock.mjs --sessions` (above).
 
-## The shared edge network
+### The shared edge network
 
 Leeway Ops publishes no host port, so nothing outside docker can reach it. It is **not** as closed as a service on
 127.0.0.1, though: every container on the shared `edge` docker network, including other projects' containers, can
@@ -313,7 +870,7 @@ any client IP, to dodge the per-network limits or to get someone else's network 
 - `deploy/leeway-web/Caddyfile` (the static site container) trusts `X-Forwarded-For` from private ranges for its own
   access log only; there it decides nothing but the (already shortened) IP in a log line.
 
-## Remove
+### Remove
 
 ```sh
 cd /opt/leeway/ops && sudo docker compose down
@@ -325,454 +882,3 @@ sudo rm -rf /var/lib/leeway-ops /var/backups/leeway-ops /etc/cron.d/leeway-ops
 ```
 
 If the site already runs wave 2, it degrades quietly without `/api`: analytics send nothing and the form offers email.
-
-## Crew Pass (release/crew): after Ops, before the site
-
-One deploy covers Crew Pass M1 to M5. The Crew Pass service (`community/crew/server.mjs`) is one container: the API
-behind `leeway.icu/api/crew`, the bot @LeewayProBot, Wallet Watch (alerts through the same bot), agent alerts (M4: the
-hosted relay, webhook `leeway.icu/api/crew/hook/<feed id>`), agent profiles (M5: files served at `leeway.icu/agent/` by a
-tiny separate container, C6b), the hourly pass re-check and a one-minute due sweep, with one SQLite file. Design: `docs/design/crew-pass.md`; service and bot: `community/crew/README.md`; Wallet Watch:
-`community/crew/WATCH.md`.
-
-**Where each command runs.** Every block below is marked:
-
-- **[laptop]**: your own clone of the repository (git push and the move of `main`). Never on the server.
-- **[server]**: an SSH session on the VPS as the deploy user. Every command that touches docker, `/opt` or
-  `/var/lib` starts with `sudo`, as written; nothing here needs a root shell.
-- **[Telegram]**: your own Telegram account, talking to @LeewayProBot.
-
-**What `main` is today.** `main` is the released 1.0.0 (`2f5137c`, 2026-12-06). It does **not** contain wave 2
-(`community/ops`): wave 2 was deployed from the temporary checkout `/opt/leeway/ops-src` (steps 2-7) and step 8 ("main
-moves to release/wave2") never happened. `release/crew` contains wave 2, Crew Pass and a merge of `main` at 1.0.0, so in
-C8 `main` moves to `release/crew` without losing anything released in 1.0.0, and Ops comes along.
-
-**1.0.0 notes for this deploy.** The site part of 1.0.0 is static and ships with C8: `site/x402-index.html` plus the
-dataset under `site/x402-index/` (refreshed by `.github/workflows/x402-index.yml`, which opens a branch, not a push to
-`main`), the 1.0 homepage and docs. `check-site-claims` now also asserts every tool count on the site against
-`server/src/profiles.js` (36 tools), so a release that changes the tool list must update the site in the same commit.
-Nothing in 1.0.0 changes the Ops or Crew containers, their env files or the Caddy blocks below; the published Docker
-image `ghcr.io/leeway-mcp/leeway-mcp:1.0.0` is the MCP server for users, not something this VPS runs.
-
-**Owner inputs** (have them ready before C3): a fresh @LeewayProBot token from BotFather; your numeric Telegram id
-(C3 says how to get it); three random values made on the server with `openssl` (C3: `CREW_PROXY_SECRET`,
-`CREW_ALERTS_FEED_KEY`, `CREW_LEDGER_KEY`); optionally a paid Base RPC URL (`CREW_WATCH_RPC_BASE`); and the decision
-when to flip the launch switch (C11).
-
-**Order: Ops first, then crew, then the site.**
-
-1. **Ops** answers on `https://leeway.icu/api/health` (from `/opt/leeway/ops-src`). If it does not, do wave 2 steps
-   0-7 first, then come back here; skip steps 8-9 (C8 and C9 below do them).
-2. **Crew**: the service runs from a temporary checkout of `release/crew` and `/api/crew` is opened on leeway.icu
-   (C1-C7). The current site never calls `/api/crew`, so opening it early breaks nothing.
-3. **The site**: only then `main` moves to `release/crew` (C8). The cron publishes the crew pages, the footers and the
-   privacy policy within 10 minutes, and the join links the bot hands out start working. Do the live check (C10)
-   after this step, not before: until then `leeway.icu/crew/join.html` does not exist yet.
-
-### C0. Checks (read-only)
-
-**[server]**
-
-```sh
-curl -s https://leeway.icu/api/health                          # Ops is up: {"ok":true,"version":"1.0.0"}
-sudo git -C /opt/leeway/repo log -1 --oneline                  # main as the site serves it (1.0.0, 2f5137c, or later)
-sudo git -C /opt/leeway/ops-src log -1 --oneline               # the checkout Ops runs from (release/wave2)
-sudo cat /etc/cron.d/leeway-site                               # the auto-pull: fetch + reset --hard origin/main
-sudo docker exec edge-caddy-1 caddy version                    # 2.8+ for log_skip (2.5-2.7: write skip_log)
-sudo cp /opt/edge/sites/leeway.caddy /root/leeway.caddy.bak-crew-$(date +%F)
-sudo grep -nE '^\s*log(\s|$|\{)' /opt/edge/sites/leeway.caddy || echo "no log directive in the leeway.icu site block"
-```
-
-The last line must print `no log directive in the leeway.icu site block`: the edge Caddy keeps no access log for
-leeway.icu (the only access log is the `leeway-web` container's, filtered in C6). If it finds a `log` directive,
-stop and add the same `c` query filter as in C6 to it before going on (the `@crewapi` handle in C5 has `log_skip`, so
-API requests stay out either way, but join pages would not).
-
-**[laptop]**: note where `main` is now, for the rollback in C8:
-
-```sh
-git fetch origin && git rev-parse origin/main | tee ~/leeway-main-before-crew.txt
-```
-
-### C1. Push the branch (not `main`)
-
-**[laptop]**
-
-```sh
-git push origin release/crew
-```
-
-### C2. A temporary checkout, and the community dependencies
-
-**[server]**
-
-```sh
-sudo git clone --depth 1 --branch release/crew https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/crew-src
-# viem for the API (signatures, balances); re-run whenever community/package-lock.json changes
-sudo docker run --rm -v /opt/leeway/crew-src/community:/c -w /c node:24-alpine npm ci --omit=dev --ignore-scripts
-```
-
-The container mounts the whole repository read-only: Wallet Watch also loads `server/src/data.js`,
-`server/src/onchain.js` (RPCs, explorers, curated tokens) and `extension/lib/poison.js` (the look-alike rule). Those
-have no dependencies of their own, so `community/node_modules` is the only install.
-
-### C3. Files and secrets
-
-**[server]**
-
-```sh
-sudo install -d -m 755 /opt/leeway/crew
-sudo cp /opt/leeway/crew-src/deploy/leeway-crew/docker-compose.yml /opt/leeway/crew/
-sudo install -m 600 /opt/leeway/crew-src/deploy/leeway-crew/crew.env.example /opt/leeway/crew/crew.env
-openssl rand -hex 24                                           # -> CREW_PROXY_SECRET
-openssl rand -hex 32                                           # -> CREW_ALERTS_FEED_KEY
-openssl rand -hex 32                                           # -> CREW_LEDGER_KEY
-sudo nano /opt/leeway/crew/crew.env                            # paste the three values (and the rest, below)
-sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-crew
-sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public /var/lib/leeway-crew-public/agent   # published agent profiles (public by design)
-# TEMPORARY: run the service from the release checkout (C9 switches it back to /opt/leeway/repo)
-sudo sed -i 's#- /opt/leeway/repo:/repo:ro#- /opt/leeway/crew-src:/repo:ro#' /opt/leeway/crew/docker-compose.yml
-sudo grep -n ':/repo:ro' /opt/leeway/crew/docker-compose.yml   # must print: - /opt/leeway/crew-src:/repo:ro
-sudo grep -nE 'mem_limit|memswap_limit' /opt/leeway/crew/docker-compose.yml   # 512m and 512m
-```
-
-In `crew.env`:
-
-- **`CREW_BOT_TOKEN`**: a fresh production token of @LeewayProBot from BotFather (`docs/telegram/BOT.md`, "Token
-  hygiene"). It is read from the environment only and never logged. Never reuse the token of another Leeway bot (Ops,
-  Radar, contest, holders).
-- **`CREW_PROXY_SECRET`**: the value from `openssl rand -hex 24` (at least 24 characters, or the service refuses to
-  start). The edge Caddy sends it in `X-Leeway-Proxy`, and the service believes `X-Forwarded-For` only when the
-  header carries it (same rule and same shared code as Leeway Ops, see "The shared edge network").
-- **`CREW_OWNER_ID`**: your **numeric** Telegram id (digits, not your @username). It allows `/crewstats` and receives
-  the owner alarms (chain failures, memory, holding cache, re-checks, VACUUM; see "Crew alarms"), unless
-  `CREW_OPS_CHAT_ID` names another chat. Two ways to get it: send any message to @userinfobot, which answers with
-  `Id: 123456789`; or leave `CREW_OWNER_ID` empty, start the service (C4), send `/myid` to @LeewayProBot (it answers
-  `Your numeric Telegram id: 123456789`), put the number here and restart: `cd /opt/leeway/crew && sudo docker
-  compose up -d`.
-- **`CREW_WATCH_RPC_BASE`** (optional, a paid RPC): an `https://` Base RPC that allows topic-only `eth_getLogs`. With
-  it, Base runs in full scope: every token and NFT approval, `ApprovalForAll`, and fake-token poisoning. Without it,
-  the public `base-rpc.publicnode.com` answers log queries only for named contracts, so Base runs in curated scope
-  (USDC, WETH, cbBTC, DAI, AERO and Permit2). The bot says which in every `/watch` reply, and the owner gets one
-  notice. An RPC URL often contains an API key: keep it only in `crew.env` (failure notices never include the URL).
-  The provider receives the watched addresses, which `site/privacy.html#crew` already says.
-- **`CREW_ALERTS_FEED_KEY`** (agent alerts, M4): the first `openssl rand -hex 32`. Every member's webhook secret is
-  derived from it, so it is as sensitive as the bot token: only in `crew.env`, never logged, backed up somewhere safe.
-  Changing it revokes every feed (members run `/alerts` again). Without it agent alerts stay off (`/alerts` says so,
-  the hook answers 404). The standalone Radar bot is **not** deployed as a hosted service: the hosted relay is this one.
-- **`CREW_LEDGER_KEY`**: the second `openssl rand -hex 32`, set before the first payment. It keys the hash chain of the
-  agent alerts payment ledger (HMAC), so whoever could write the data directory still could not rewrite the record;
-  back it up with the data. Without it the service warns at start and chains with plain SHA-256.
-- `CREW_OWNER_ID` is also the only account that can approve agent profiles (`/queue`, `/approve <name> <statement
-  id>`, `/reject`, `/takedown`); without it profiles can be submitted but never published.
-- `CREW_MEM_ALARM_MB` (optional, default 400): the owner alarm threshold for the service's memory. The compose file
-  allows 512 MB and half a CPU (`cpus: 0.5`: the bot, two Wallet Watch pollers and the hourly holding walk). On day
-  one, look at `sudo docker stats --no-stream leeway-crew`; if Watch polls lag (`/crewstats`, the log), raise it. Leave `CREW_PROFILES_DIR` as the compose file sets it.
-- Leave `CREW_ALLOW_LOCALHOST` unset (tests only).
-
-**The bot token must be polled by this service only.** Telegram delivers updates either to a webhook or to one
-`getUpdates` poller, never both. Check, without putting the token in your shell history:
-
-```sh
-TOKEN=$(sudo sed -n 's/^CREW_BOT_TOKEN=//p' /opt/leeway/crew/crew.env)
-curl -s "https://api.telegram.org/bot$TOKEN/getWebhookInfo"     # "url":"" means no webhook is set
-# only if "url" is not empty (a webhook from an earlier setup or another tool):
-curl -s "https://api.telegram.org/bot$TOKEN/deleteWebhook"      # {"ok":true,"result":true,...}
-curl -s "https://api.telegram.org/bot$TOKEN/getUpdates?timeout=0&limit=1" | head -c 300; echo
-unset TOKEN
-sudo docker ps --format '{{.Names}} {{.Image}}' | grep -iE 'bot|crew|telegram' || echo "no other bot container"
-```
-
-`getUpdates` must answer `{"ok":true,...}`. `{"ok":false,"error_code":409,...Conflict...}` means something else polls
-this token (another container, an old test run, a laptop): find it and stop it before C4. The service itself also logs
-`poll error: telegram getUpdates: Conflict` if that ever happens later.
-
-### C4. Start
-
-**[server]**
-
-```sh
-cd /opt/leeway/crew && sudo docker compose up -d && sudo docker compose logs --tail=30 crew
-sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health     # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
-```
-
-The log must show `bot @LeewayProBot polling` and `Wallet Watch started: base (curated scope), robinhood (full
-scope)` (with `CREW_WATCH_RPC_BASE`: `base (full scope, custom RPC)`), then one `[watch base] started at block ...`
-line per chain, and after about 30 seconds a `re-check {...}` line. Without `CREW_ALERTS_FEED_KEY` it says agent
-alerts are off; without `CREW_OWNER_ID`, that profiles cannot be approved. It must not say "X-Forwarded-For is believed only
-from 127.0.0.1" (that means `CREW_PROXY_SECRET` is empty). Wallet Watch needs outbound HTTPS from the container to
-`api.telegram.org`, `rpc.mainnet.chain.robinhood.com`, `base-rpc.publicnode.com` (or your Base RPC),
-`api.gopluslabs.io`, `coins.llama.fi` and `api.coingecko.com`. Its poller state and the holding check's per-wallet
-Transfer-log cache live in `crew.db`, so there are no other files to back up or to erase.
-
-### C5. Caddy: `/api/crew` on leeway.icu (same origin)
-
-**[server]**: in `/opt/edge/sites/leeway.caddy` (`sudo nano`), next to the Ops `@opsapi` handle and **before** the
-catch-all `handle { reverse_proxy leeway-web:8080 }`:
-
-```caddy
-	# Leeway Crew Pass API (same origin as the site)
-	@crewapi path /api/crew/*
-	handle @crewapi {
-		log_skip
-		request_body {
-			max_size 32KB
-		}
-		reverse_proxy leeway-crew:8791 {
-			header_up X-Forwarded-For {remote_host}
-			header_up X-Leeway-Proxy "REPLACE_WITH_CREW_PROXY_SECRET"
-			transport http {
-				dial_timeout 5s
-				response_header_timeout 20s
-			}
-		}
-	}
-```
-
-`request_body max_size` caps every crew request (the API takes at most 16 KB, the agent alerts webhook too) before it
-reaches the service, and the transport timeouts bound a slow upstream; the service itself checks the webhook's
-network limits and feed on the headers before it reads a body, and caps its connections. `log_skip` is required
-(privacy.html says Crew API requests are not written to access logs), and so is overwriting
-`X-Forwarded-For`. The two matchers do not overlap (`@opsapi` is `/api/t/event /api/tickets /api/health`). Then:
-
-```sh
-SECRET=$(sudo sed -n 's/^CREW_PROXY_SECRET=//p' /opt/leeway/crew/crew.env)
-sudo sed -i "s/REPLACE_WITH_CREW_PROXY_SECRET/$SECRET/" /opt/edge/sites/leeway.caddy; unset SECRET
-sudo grep -c REPLACE_WITH /opt/edge/sites/leeway.caddy         # must print 0
-sudo docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
-curl -s https://leeway.icu/api/crew/health                     # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
-curl -s https://leeway.icu/api/health                          # Ops still answers
-```
-
-### C6. The static site's access log must not keep join codes
-
-**[server]**: join links look like `leeway.icu/crew/join.html?c=<code>`. Add the `c` filter from
-`deploy/leeway-web/Caddyfile` to the live `/opt/leeway/Caddyfile` (`sudo nano`; inside `format filter { fields {
-... } }`, next to the other `delete` lines; keep the live file's stats password hash):
-
-```caddy
-				request>uri query {
-					delete c
-				}
-```
-
-```sh
-cd /opt/leeway
-sudo docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo docker compose up -d --force-recreate web                 # log settings are read only at start
-curl -sI 'https://leeway.icu/?c=test-code' | head -1           # 200
-sudo docker compose exec web tail -n 1 /var/log/caddy/access.log   # the uri has no c=
-```
-
-### C6b. Agent profiles: serve the published files
-
-The crew container writes approved profiles to `/var/lib/leeway-crew-public/agent/` (`<name>.json` and
-`badge/<name>.svg`; its compose file mounts `/var/lib/leeway-crew-public` as `/public` and sets
-`CREW_PROFILES_DIR=/public/agent`). They are served under `leeway.icu/agent/`, next to the page in git
-(`site/agent/index.html`), by a **separate minimal container** (`agent-files`, image `caddy:2.11-alpine`, read-only,
-user 65534, 32 MB) that mounts only that directory read-only. The site container never mounts it, and the crew service
-refuses to keep links there. The public contract of these files (URLs, the JSON shape, headers, what a badge
-verifies) is `docs/specs/agent-profile-v1.md`: the profile page and Leeway Guard 0.4 both read `/agent/<name>.json`
-(there is no `/agent/<name>/statement.json`).
-
-**[server]**: compare the live files with the versioned ones first, then copy over what is missing (do not retype it):
-
-```sh
-sudo diff -u /opt/leeway/docker-compose.yml /opt/leeway/crew-src/deploy/leeway-web/docker-compose.yml
-sudo diff -u /opt/leeway/Caddyfile /opt/leeway/crew-src/deploy/leeway-web/Caddyfile
-```
-
-In `/opt/leeway/docker-compose.yml` (`sudo nano`) copy the whole `agent-files` service from the versioned file. In
-`/opt/leeway/Caddyfile`, before the final `handle { file_server }`, copy the two `/agent` blocks from the versioned
-Caddyfile (they are shown below; keep the live file's own differences, such as the stats password hash):
-
-```caddy
-	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$
-	handle @agentdata {
-		uri strip_prefix /agent
-		reverse_proxy leeway-agent-files:8080 {
-			header_down Cache-Control "public, max-age=300"
-			header_down Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-			header_down X-Content-Type-Options nosniff
-			header_down -Server
-		}
-	}
-	@agentpage path_regexp agentpage ^/agent/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]/?$
-	rewrite @agentpage /agent/index.html
-```
-
-```sh
-cd /opt/leeway
-sudo docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo docker compose up -d agent-files && sudo docker compose up -d --force-recreate web
-curl -sI https://leeway.icu/agent/badge/none-yet.svg | head -1    # 404 (nothing published yet), not the site's 200 page
-curl -sI https://leeway.icu/agent/none-yet.json | head -1          # 404 as well: the profile document Guard reads
-```
-
-The page `leeway.icu/agent/<name>` itself only exists after C8 (it is in git); the files exist after the first
-`/approve`. A published badge answers with `Cache-Control: public, max-age=300`, so a README badge turns "expired"
-within minutes of the hourly refresh. After the first `/approve`, `curl -sI https://leeway.icu/agent/<name>.json` shows `200`,
-`Content-Type: application/json` and that cache header.
-
-### C7. Check before the site goes live
-
-**[Telegram]**: `/help`, `/privacy` and `/myid` answer (the bot is up), `/alerts` answers (agent alerts on, or "off"
-without `CREW_ALERTS_FEED_KEY`), and `/queue` answers you as the owner ("No agent profile waits for review"). Do not
-hand out join links yet.
-
-### C8. Only now: `main`
-
-**[laptop]**
-
-```sh
-git fetch origin
-git checkout main && git merge --ff-only origin/main            # your local main = the remote main
-git merge --ff-only release/crew && git push origin main
-```
-
-`--ff-only` succeeds when `release/crew` already contains everything on `main`. **If it fails** ("Not possible to
-fast-forward"), `main` moved after `release/crew` was prepared (for example a 0.9.1 release). Do not force anything and
-do not merge on `main`; bring the release up to date instead, then try again:
-
-```sh
-git checkout release/crew && git merge origin/main              # resolve conflicts if any (server/package.json:
-                                                                # keep main's version and test list, plus
-                                                                # site-claims-ops and crew-claims)
-(cd community && npm ci && npm run test:crew && npm run test:crew-watch && npm test)
-(cd server && npm ci && npm test) && node server/scripts/check-site-claims.mjs
-git push origin release/crew                                    # then C8 again from the top
-```
-
-If the merge brought changes to `community/crew/`, also `sudo git -C /opt/leeway/crew-src pull` **[server]** and
-`cd /opt/leeway/crew && sudo docker compose restart crew`.
-
-The cron pulls `main` into `/opt/leeway/repo` within 10 minutes. CI (check-site-claims, which also checks the crew pages,
-the launch labels and the Crew Pass privacy section) must be green.
-
-**Rollback of C8** (the site misbehaves after `main` moved). Do not force-push `main`: add one commit that puts back the
-tree `main` had before, so the cron (`fetch` + `reset --hard origin/main`) simply takes it.
-
-**[laptop]**
-
-```sh
-OLD=$(cat ~/leeway-main-before-crew.txt)
-git checkout main && git pull --ff-only origin main
-git rm -r -q --cached . && git restore --source="$OLD" --staged --worktree -- . && git clean -fdq
-git commit -m "Roll back the Crew Pass site release (main back to $OLD)" && git push origin main
-```
-
-**[server]**: Ops and Crew keep running from their own checkouts (`/opt/leeway/ops-src`, `/opt/leeway/crew-src`) until
-C9, so a rollback before C9 needs nothing else. After C9, point them back first: in
-`/opt/leeway/ops/docker-compose.yml` and `/opt/leeway/crew/docker-compose.yml` change `/opt/leeway/repo:/repo:ro` to
-`/opt/leeway/ops-src:/repo:ro` and `/opt/leeway/crew-src:/repo:ro` (`sudo sed -i 's#- /opt/leeway/repo:/repo:ro#-
-/opt/leeway/ops-src:/repo:ro#' /opt/leeway/ops/docker-compose.yml`, the same with `crew-src` for crew), then `sudo
-docker compose up -d` in each directory. That is why C9 keeps both checkouts for a week.
-
-### C9. Point Ops and the crew service at the main checkout
-
-**[server]**, once `main` has been live for a day:
-
-```sh
-sudo git -C /opt/leeway/repo log -1 --oneline                  # the release/crew commit has arrived
-sudo docker run --rm -v /opt/leeway/repo/community:/c -w /c node:24-alpine npm ci --omit=dev --ignore-scripts
-sudo sed -i 's#- /opt/leeway/crew-src:/repo:ro#- /opt/leeway/repo:/repo:ro#' /opt/leeway/crew/docker-compose.yml
-sudo sed -i 's#- /opt/leeway/ops-src:/repo:ro#- /opt/leeway/repo:/repo:ro#' /opt/leeway/ops/docker-compose.yml
-sudo grep -n ':/repo:ro' /opt/leeway/crew/docker-compose.yml /opt/leeway/ops/docker-compose.yml   # both /opt/leeway/repo
-cd /opt/leeway/crew && sudo docker compose up -d && sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health
-cd /opt/leeway/ops && sudo docker compose up -d && sudo docker exec leeway-ops wget -qO- http://127.0.0.1:8790/api/health
-sudo rm -rf /var/lib/leeway-crew/cache                         # the old full-history Transfer cache (logs.json), unused now
-```
-
-Keep `/opt/leeway/crew-src` and `/opt/leeway/ops-src` for a week (rollback), then `sudo rm -rf` them. Re-run the `npm
-ci` line whenever `community/package-lock.json` changes. After any later change in `community/crew/`: `cd
-/opt/leeway/crew && sudo docker compose restart crew`.
-
-### C10. Live check
-
-**[Telegram]** and a browser:
-
-- `/crew` in the bot, open the link (on leeway.icu; the page must show your own @username before you connect), connect
-  a wallet, sign the one message: "Wallet linked" on the page and in Telegram; `/status`.
-- `/watch <your wallet> base`: the reply says what Base covers (curated tokens and Permit2 on the public RPC, or
-  everything with `CREW_WATCH_RPC_BASE`). Optional: from a throwaway wallet, approve 1 USDC on Base to any contract;
-  an alert should arrive within about a minute. Revoke it afterwards.
-- `/threshold 5000`, `/watches` (the new level).
-- Agent alerts: `/alerts` (as crew) shows the two env lines; put them in a test leeway-mcp's environment, trigger an
-  approval request (a payment above the micro-allowance), and the message arrives in the bot chat. `/alerts revoke`.
-- Agent profiles: **[laptop]** `npx leeway-mcp verified issue`; **[Telegram]** `/profile new <name> <Display Name>` with
-  the statement file; as the owner, `/approve <name> <statement id>` (both are in the review notice);
-  `https://leeway.icu/agent/<name>` shows VERIFIED and the badge loads; `/profile delete <name>`, then the page answers
-  "No such profile".
-- `/delete`, then `/delete confirm`.
-- In the Ops dashboard's Audit log, a fresh sign-in still shows your own network (the shared trusted-proxy code).
-
-### C11. After the deploy: the bot menu, its description and the launch switch
-
-**[laptop or server]**: the bot menu and texts are set with the Bot API (no BotFather chat needed). With M4 and M5
-deployed, the live description (agent alerts, "Guarded by Leeway" profiles) is now true. Re-apply the menu (it gained
-`/threshold`, `/alerts`, `/profile` and `/keep`) and the texts from `docs/telegram/BOT.md`, with the token in the
-environment only:
-
-```sh
-read -rs TOKEN   # paste the @LeewayProBot token, Enter (nothing is echoed or kept in the history)
-cat > /tmp/cmds.json <<'JSON'
-{"commands":[{"command":"crew","description":"Crew Pass and your one-time join link"},{"command":"status","description":"your pass, countdown, linked wallets"},{"command":"watch","description":"watch a wallet: /watch 0x… [chain]"},{"command":"watches","description":"your watched wallets"},{"command":"unwatch","description":"stop watching: /unwatch <id>"},{"command":"threshold","description":"outflow alert level: /threshold [id] <usd>"},{"command":"alerts","description":"agent alerts from your leeway-mcp server"},{"command":"profile","description":"Guarded by Leeway agent profiles"},{"command":"wallets","description":"your linked wallets"},{"command":"unlink","description":"unlink a wallet: /unlink 0x…"},{"command":"keep","description":"keep a wallet another account asked to move: /keep 0x…"},{"command":"privacy","description":"what is stored and for how long"},{"command":"delete","description":"delete all your data now"},{"command":"help","description":"how Leeway Crew works"}]}
-JSON
-curl -s -H 'content-type: application/json' -d @/tmp/cmds.json "https://api.telegram.org/bot$TOKEN/setMyCommands"   # {"ok":true,"result":true}
-# description and short description: the texts in docs/telegram/BOT.md ("Profile texts"), as JSON {"description": "..."}
-# and {"short_description": "..."}, posted to setMyDescription and setMyShortDescription the same way
-rm /tmp/cmds.json; unset TOKEN
-```
-
-**[Telegram]**: open @LeewayProBot: the menu lists the 14 commands; the empty-chat text matches BOT.md.
-
-**The launch switch** (when the owner announces the launch, not before): **[laptop]**
-
-```sh
-# in community/crew/config.json set "launched": true, then rewrite the labels and check:
-node server/scripts/crew-claims.mjs --apply-launch                 # crew.html and token.html: "Beta · live", "Live"
-node server/scripts/check-site-claims.mjs                           # must pass
-git commit -am "Crew Pass: launched" && git push origin main       # the cron publishes it within 10 minutes
-```
-
-Nothing on the server changes: the switch only flips the site's labels, and check-site-claims refuses a page whose
-labels do not match `launched`.
-
-### Crew alarms
-
-The service sends these to `CREW_OWNER_ID` (or `CREW_OPS_CHAT_ID`), counts only, never an address or a Telegram id:
-
-- **Memory** above `CREW_MEM_ALARM_MB` (default 400 of the 512 MB limit): check `/crewstats` (it shows memory and the
-  holding cache size) and `sudo docker stats --no-stream leeway-crew`. A restart is safe: `cd /opt/leeway/crew && sudo
-  docker compose restart crew`.
-- **Holding cache**: a linked wallet with more than 20,000 Transfer logs in the holding window, or more than 500,000
-  cached logs. Someone is sending token dust to members' wallets; checks stay correct (the cache holds only members'
-  wallets, is pruned to the window plus an hour, and zero-value transfers are dropped). Watch memory and disk (`sudo du
-  -sh /var/lib/leeway-crew`).
-- **Re-checks failing for more than an hour** (the Robinhood Chain RPC is down or rate-limits the server): passes stay
-  as they were, but grace periods still end on time. Retries run every 10 minutes; a second message says when they
-  work again. Check `sudo docker compose logs --tail=50 crew` and, if needed, set `CREW_RPC_URL` to another Robinhood
-  Chain RPC in `crew.env`.
-- **VACUUM failed** (after `/delete` or the daily one): deleted rows are already zeroed (`secure_delete`); free pages
-  stay until a VACUUM works. Usually the disk is too full (`SQLITE_TMPDIR` is `/data`). Free space, then run it by
-  hand: `sudo docker exec leeway-crew node -e "const {DatabaseSync}=require('node:sqlite');const d=new
-  DatabaseSync('/data/crew.db');d.exec('VACUUM');d.exec('PRAGMA wal_checkpoint(TRUNCATE)');console.log('ok')"`.
-- Wallet Watch chain failures (15 minutes) and long outages: see `community/crew/WATCH.md`. After an outage longer
-  than 6 hours the members are told, and the skipped blocks are read again in the background (alerts marked late).
-
-### Remove
-
-**[server]**
-
-```sh
-cd /opt/leeway/crew && sudo docker compose down
-# take the @crewapi handle out of /opt/edge/sites/leeway.caddy (or restore the copy from C0), then:
-sudo docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo rm -rf /var/lib/leeway-crew /var/lib/leeway-crew-public /opt/leeway/crew
-# and take the agent-files service and the two /agent blocks out of /opt/leeway (C6b), then:
-cd /opt/leeway && sudo docker compose up -d --remove-orphans --force-recreate web
-```
-
-Without `/api/crew` the join page cannot link a wallet (it shows an error) and the bot is gone; nothing else on the site
-calls the API.

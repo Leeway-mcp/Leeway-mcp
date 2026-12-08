@@ -2,8 +2,8 @@
 # Ops, so the shared edge Caddy can reach it as leeway-crew:8791 for leeway.icu/api/crew. No host port is published.
 # Every container on the shared `edge` network can still reach leeway-crew:8791, which is why X-Forwarded-For is
 # believed only when the request carries CREW_PROXY_SECRET in X-Leeway-Proxy (only the edge Caddy sets it).
-# The service runs the API, the bot, Wallet Watch and the hourly re-check. Runbook: docs/OPS-DEPLOY.md, section
-# "Crew Pass (release/crew)" (Ops first, then crew, then the site).
+# The service runs the API, the bot, Wallet Watch and the hourly re-check. Runbook: docs/OPS-DEPLOY.md, part 2
+# "Crew Pass launch checklist" (the crew service first, then the site).
 #
 #   live copy: /opt/leeway/crew/docker-compose.yml   secrets: /opt/leeway/crew/crew.env (chmod 600, never in git)
 #   data:      /var/lib/leeway-crew (crew.db incl. Wallet Watch state, the per-wallet Transfer-log cache, the agent alerts payment record)

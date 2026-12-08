@@ -4,7 +4,7 @@ Wallet Watch is the Crew Pass perk that sends a Telegram alert when something ri
 (design: `docs/design/crew-pass.md`, section 7.1). This folder holds the engine: per-chain pollers, the alert rules,
 dedup, rate caps and Telegram delivery through the official bot, @LeewayProBot. It runs inside the Crew service
 (`server.mjs`, M3) on the crew core's store: members, wallet linking and the bot commands live there (README.md).
-Deploy: `docs/OPS-DEPLOY.md`, section "Crew Pass (release/crew)". Nothing is deployed yet.
+Deploy: `docs/OPS-DEPLOY.md`, part 2, "Crew Pass launch checklist". Nothing is deployed yet.
 
 ```
 community/crew/
