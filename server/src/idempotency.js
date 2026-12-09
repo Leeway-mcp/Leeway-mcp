@@ -47,6 +47,8 @@ import crypto from 'node:crypto';
 import { runWithIdempotencyKey } from './idempotency-context.js';
 import { recordEvent } from './policy.js';
 import { hashParams, getApprovalRecord } from './approvals.js';
+import { scrubRpcUrls } from './data.js';
+import { maskKeyHost } from './rpcenv.js';
 
 const env = process.env;
 const approvalsFile = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
@@ -207,7 +209,12 @@ export const toolScope = (agentBindId) => (agentBindId != null && agentBindId !=
 export const firewallScope = (agentBindId, client) => `${toolScope(agentBindId)}|client:${client ?? ''}`;
 
 const info = (r, state, key) => ({ key, state, ...(r?.startedAt && { started_at: r.startedAt }), ...(r?.finishedAt && { finished_at: r.finishedAt }), ...(r?.approvalId && { approval_id: r.approvalId }), ...(r?.flags && Object.keys(r.flags).length && { flags: Object.keys(r.flags) }) });
-const cut = (v, n) => (v == null ? undefined : String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n));
+// Text a record keeps on disk (reasons, notes, errors, flags) never keeps an RPC override or another endpoint that may
+// carry an API key, nor any URL's path, query or credentials, nor a subdomain that looks like a key: scrubbed before the
+// cut, so a secret is never left half visible (red team AM, info 3)
+const URL_IN_TEXT = /\b([a-z][a-z0-9+.-]{1,15}:\/\/)(?:[^\s/?#@"<>]*@)?([^\s/?#"<>]+)([^\s"<>]*)/gi;
+export const scrubStored = (v) => scrubRpcUrls(String(v)).replace(URL_IN_TEXT, (m, scheme, host, rest) => `${scheme}${maskKeyHost(host)}${rest && rest !== '/' ? '/…' : ''}`);
+const cut = (v, n) => (v == null ? undefined : scrubStored(String(v).slice(0, 4 * n)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n));
 const stable = (v) => { try { return JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x)) ?? 'undefined'; } catch { return 'unserializable'; } };
 
 /**
@@ -374,7 +381,7 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
   };
   const unknownError = (orig, why) => Object.assign(new Error(`${String(orig?.message ?? orig)} (idempotency key "${key}": the outcome could not be recorded (${why}); outcome unknown, Leeway may have run it: check spending_report, list_approvals or the explorer before a new attempt)`), { outcomeUnknown: true, cause: orig });
   let result, error = null, thrown = null;
-  try { result = await runWithIdempotencyKey({ key, scope: scope ?? '', tool: String(tool) }, () => fn(ctx)); } catch (e) { thrown = e; error = String(e?.message ?? e).slice(0, 2000); }
+  try { result = await runWithIdempotencyKey({ key, scope: scope ?? '', tool: String(tool) }, () => fn(ctx)); } catch (e) { thrown = e; error = scrubStored(String(e?.message ?? e).slice(0, 8000)).slice(0, 2000); }
   if (commitFailed) {
     // the record stays `running`: refused (in flight, then unknown), never released, never re-run
     if (thrown) throw thrown;

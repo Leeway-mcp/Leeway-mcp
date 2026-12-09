@@ -10,7 +10,8 @@
 //   - over plain http, no user name or password in the URL: credentials would cross the network in the clear;
 //   - an unknown LEEWAY_RPC_* name (a typo, or a chain Leeway does not know) is an error too, so a mistyped
 //     override can never fall back silently to the public RPC.
-// What is shown (doctor, errors) is the host and port only.
+// What is shown (doctor, errors) is the host and port only, with a host label that looks like a key masked (some
+// providers carry the API key in a subdomain: <key>.rpc.example.com).
 
 /** The variable for each chain. Every chain in data.js CHAINS has one (test/rpc-override.js checks it). */
 export const RPC_ENV = Object.freeze({
@@ -32,9 +33,29 @@ export const RPC_ENV = Object.freeze({
 const PREFIX = RPC_ENV.ethereum.slice(0, -'ETHEREUM'.length); // the shared prefix, spelled once above
 const MAX_LEN = 2048;
 
-/** Host (and port) of an RPC URL, for display; never the path, query or credentials. */
+// Shannon entropy of a string, in bits per character
+const entropy = (s) => { const n = new Map(); for (const ch of s) n.set(ch, (n.get(ch) ?? 0) + 1); let h = 0; for (const c of n.values()) { const p = c / s.length; h -= p * Math.log2(p); } return h; };
+/**
+ * Whether one host label looks like a key rather than a name: at least 16 characters mixing letters and digits with at
+ * least 3 bits of entropy per character, or at least 24 characters with 3.5 (a 32-hex project id, a random token).
+ * Names (eth-mainnet, base-sepolia-rpc, nd-123-456-789) are not.
+ */
+export const keyLikeLabel = (l) => { const s = String(l); return s.length >= 16 && ((/\d/.test(s) && /[a-z]/i.test(s) && entropy(s) >= 3) || (s.length >= 24 && entropy(s) >= 3.5)); };
+/**
+ * A host (and port) for display: every label but the last two (the provider's own domain) that looks like a key is
+ * replaced with "…" (red team AM, info 4). IP literals and the port are kept.
+ */
+export function maskKeyHost(host) {
+  const s = String(host ?? '');
+  if (!s || s.startsWith('[')) return s;
+  const m = /^(.*?)(:\d{1,5})?$/.exec(s);
+  const labels = m[1].split('.');
+  if (labels.length < 3 || labels.every((x) => /^\d{1,3}$/.test(x))) return s;
+  return [...labels.slice(0, -2).map((x) => (keyLikeLabel(x) ? '…' : x)), ...labels.slice(-2)].join('.') + (m[2] ?? '');
+}
+/** Host (and port) of an RPC URL, for display; never the path, query or credentials, and no key-like subdomain. */
 export function rpcHost(url) {
-  try { return new URL(url).host || '(no host)'; } catch { return '(invalid URL)'; }
+  try { return maskKeyHost(new URL(url).host) || '(no host)'; } catch { return '(invalid URL)'; }
 }
 
 /**

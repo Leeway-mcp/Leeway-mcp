@@ -65,6 +65,18 @@ const typo = rpcOverrides(CHAIN_NAMES, { LEEWAY_RPC_GNOSISS: 'http://127.0.0.1:8
 check('an unknown LEEWAY_RPC_* name is an error (a typo never falls back to the public RPC)', typo.errors.length === 2 && typo.errors.every((e) => /not a known RPC override/.test(e)) && !Object.keys(typo.overrides).length, typo.errors.join(' | ').slice(0, 160));
 check('rpcHost shows host and port only', rpcHost(`https://u:${SECRET}@node.example:8443/v1/${KEYPATH}?k=1`) === 'node.example:8443');
 check('parseRpcOverride: unset for an empty value', parseRpcOverride('LEEWAY_RPC_BASE', '').unset === true);
+// red team AM info 4: a provider that carries the key in a subdomain (<key>.rpc.example.net) shows as ….rpc.example.net
+{
+  const SUB = '0123456789abcdef0123456789abcdef', MIXED = 'a8Kd93LmQ2xP7zR4';
+  const { maskKeyHost, keyLikeLabel } = await import('../src/rpcenv.js');
+  check('AM info 4: rpcHost masks a key-like subdomain (32 hex, or 16 mixed characters), keeps the provider domain and port', rpcHost(`https://${SUB}.rpc.example.net/v2/${KEYPATH}`) === '….rpc.example.net' && rpcHost(`https://${MIXED}.base.example.org:8443/`) === '….base.example.org:8443', rpcHost(`https://${SUB}.rpc.example.net/`));
+  check('AM info 4: names are not keys (eth-mainnet, base-sepolia-rpc, nd-123-456-789, the built-in RPC hosts, IP literals)', ['base-mainnet.g.alchemy.com', 'nd-123-456-789.p2pify.com', '127.0.0.1:8545', 'localhost:8545', ...CHAIN_NAMES.map((c) => new URL(RPC_DEFAULTS[c]).host)].every((h) => maskKeyHost(h) === h) && !keyLikeLabel('base-sepolia-rpc') && keyLikeLabel(SUB));
+  const sub = spawnSync(process.execPath, ['--input-type=module', '-e', "const d = await import('./src/data.js'); console.log(JSON.stringify(d.scrubRpcUrls('failed: ' + process.env.LEEWAY_RPC_BASE + ' 429')))"], { env: { ...BASE, LEEWAY_RPC_BASE: `https://${SUB}.rpc.example.net/v2/${KEYPATH}` }, encoding: 'utf8' });
+  const subOut = (() => { try { return JSON.parse(sub.stdout.trim()); } catch { return sub.stdout + sub.stderr; } })();
+  check('AM info 4: error text that quotes the override keeps neither the path nor the key-like subdomain', subOut === 'failed: https://….rpc.example.net/… 429', String(subOut).slice(0, 200));
+  const O = await import('../src/otel.js');
+  check('AM info 4: OTel attribute scrub masks the key-like subdomain too', O.scrub(`rpc https://${SUB}.rpc.example.net/v2/${KEYPATH} down`) === 'rpc ….rpc.example.net down', O.scrub(`rpc https://${SUB}.rpc.example.net/v2/${KEYPATH} down`));
+}
 
 /* ---------- every chain overridden at once: CHAINS, rpc() and the viem clients all use the override ---------- */
 const overrideEnv = Object.fromEntries(CHAIN_NAMES.map((c) => [RPC_ENV[c], `https://${CHAINS[c].id}.fork.test/rpc/${KEYPATH}`]));

@@ -126,6 +126,16 @@ const A1 = 'ABCDEF0123456789';
   try { await I.withIdempotency({ key: 'u-7', scope, tool: 't', params, releaseOn: (e) => e?.sentNothing === true }, fn({ status: 'sent' })); } catch (e) { e4b = e; }
   check('an error nobody vouched for is recorded, never released: the same key replays it, nothing runs again', /EISDIR/.test(e4?.message) && /EISDIR/.test(e4b?.message) && /replayed/.test(e4b?.message) && I.idempotencyRecord(scope, 'u-7').error);
 
+  // red team AM info 3: what a record keeps on disk never holds a URL's path or query, credentials or a key-like subdomain
+  {
+    const SECRET = 'k3yS3cr3tP4th0123456789abcdef', SUB = '0123456789abcdef0123456789abcdef';
+    let e5 = null;
+    try { await I.withIdempotency({ key: 'u-8', scope, tool: 't', params }, async () => { runs++; throw new Error(`HTTP request failed. URL: https://user:pw@base-mainnet.example-rpc.com/v2/${SECRET}?apikey=${SECRET} Status: 429; also https://${SUB}.rpc.example.net/x`); }); } catch (e) { e5 = e; }
+    const r8 = await I.withIdempotency({ key: 'u-9', scope, tool: 't', params }, fn({ status: 'failed', reason: `node said 503 at https://eth.example-rpc.com/v3/${SECRET}`, note: `retry https://${SUB}.rpc.example.net/?k=${SECRET}` }));
+    const disk = [I.recordFileForTest(scope, 'u-8'), I.recordFileForTest(scope, 'u-9')].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    check('AM info 3: a recorded error and a recorded reason / note keep the host (key-like subdomain masked), never the path, query, credentials or the key', /HTTP request failed/.test(e5?.message) && r8.status === 'failed' && !disk.includes(SECRET) && !disk.includes(SUB) && !disk.includes('user:pw') && disk.includes('https://base-mainnet.example-rpc.com/…') && disk.includes('https://….rpc.example.net/…') && disk.includes('https://eth.example-rpc.com/…'), disk.slice(0, 600));
+    check('AM info 3: scrubStored keeps text without URLs as it is', I.scrubStored('above per-transaction limit of $5 (0x1234 to merchant.example)') === 'above per-transaction limit of $5 (0x1234 to merchant.example)');
+  }
   // a custom result shape (the firewall's JSON-RPC answers)
   const rpcOut = (r) => (r?.error?.code === -32040 ? { parked: true, resumable: false, approvalId: r.error.data.approval_id } : { parked: false, resumable: false, approvalId: null });
   const fw = { key: 'u-8', scope: I.firewallScope(null, 'bot'), tool: 'eth_sendTransaction', params, outcomeOf: rpcOut, refuse: (reason) => ({ error: { code: -32041, message: reason } }), replay: (r) => ({ ...r, id: 99 }) };

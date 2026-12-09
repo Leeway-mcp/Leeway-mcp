@@ -1,6 +1,6 @@
 // Data sources: free public APIs only, no keys needed.
 import { configErrors } from './config.js';
-import { rpcOverrides } from './rpcenv.js';
+import { rpcOverrides, maskKeyHost } from './rpcenv.js';
 
 export const CHAINS = {
   ethereum: { id: 1, rpc: 'https://ethereum-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum' },
@@ -44,7 +44,8 @@ export const RPC_OVERRIDDEN = Object.freeze(Object.keys(rpcEnv.overrides));
 // The other endpoints that may carry a key (spend-permission RPC, ERC-4337 bundler and paymaster) are read from the
 // environment at each call and scrubbed the same way (red team AL I-E).
 const SECRET_URL_KEYS = ['LEEWAY_SP_RPC', 'LEEWAY_BUNDLER_URL', 'LEEWAY_PAYMASTER_URL'];
-const hostOnly = (u) => { try { const x = new URL(u); return `${x.protocol}//${x.host}/…`; } catch { return '[URL]'; } };
+// a subdomain that looks like a key is masked too (maskKeyHost: <key>.rpc.example.com shows as ….rpc.example.com)
+const hostOnly = (u) => { try { const x = new URL(u); return `${x.protocol}//${maskKeyHost(x.host)}/…`; } catch { return '[URL]'; } };
 export function scrubRpcUrls(text) {
   let s = String(text);
   const extra = SECRET_URL_KEYS.map((k) => String(process.env[k] ?? '').trim()).filter((u) => u.length >= 8);

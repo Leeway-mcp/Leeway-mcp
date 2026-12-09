@@ -35,6 +35,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import { createRequire } from 'node:module';
 import { loaded } from './configfile.js';
+import { maskKeyHost } from './rpcenv.js';
 
 const VERSION = (() => { try { return createRequire(import.meta.url)('../package.json').version; } catch { return 'unknown'; } })();
 export const OTEL_KEYS = ['LEEWAY_OTEL_ENDPOINT', 'LEEWAY_OTEL_HEADERS', 'LEEWAY_OTEL_INCLUDE_MEMO', 'LEEWAY_OTEL_SERVICE_NAME', 'LEEWAY_OTEL_TIMEOUT_MS'];
@@ -177,7 +178,8 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const LONG_B64 = /[A-Za-z0-9+/_-]{40,}={0,2}/g;                                       // base64 / base58 secrets, payment headers
 // a random token mixes upper case, lower case and digits; kebab-case rule names and words do not
 const tokenLike = (m) => /[A-Z]/.test(m) && /[a-z]/.test(m) && /\d/.test(m);
-const hostOf = (u) => { try { return new URL(u).host || '[url]'; } catch { return '[url]'; } };
+// a subdomain that looks like a key (<key>.rpc.example.com) is masked (rpcenv.js maskKeyHost)
+const hostOf = (u) => { try { return maskKeyHost(new URL(u).host) || '[url]'; } catch { return '[url]'; } };
 /** One attribute string: control characters out, URLs to their host, secrets-looking runs cut, at most `max` chars. */
 export function scrub(v, max = 200) {
   let s = String(v ?? '');
@@ -186,8 +188,8 @@ export function scrub(v, max = 200) {
   if (s.length > SCRUB_IN) s = s.slice(0, SCRUB_IN).replace(/[A-Za-z0-9+/_=.-]+$/, '');
   s = s.replace(CTRL, ' ')
     .replace(URL_RE, (m) => hostOf(m))
-    .replace(PROTO_REL, (m, h) => h.toLowerCase())
-    .replace(BARE_URL, (m, h) => h.toLowerCase())
+    .replace(PROTO_REL, (m, h) => maskKeyHost(h.toLowerCase()))
+    .replace(BARE_URL, (m, h) => maskKeyHost(h.toLowerCase()))
     .replace(QUERY_KV, '$1=[redacted]')
     .replace(AUTH_HDR, '$1$2[redacted]')
     .replace(BEARER, '$1$2[redacted]')

@@ -15,7 +15,7 @@ import { idempotencyHealth, idempotencyDir } from './idempotency.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls } from './data.js';
-import { RPC_ENV, rpcHost } from './rpcenv.js';
+import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
@@ -86,7 +86,7 @@ const olSummary = async (env) => (await (await import('./onchainFunding.js')).de
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s`)), ms).unref())]);
 
 /** Masks the userinfo and query string of every URL in `s` (API keys live there: bundler, paymaster, webhooks); `?token=<PLACEHOLDER>` stays readable. */
-export const redactUrls = (s) => String(s).replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/?#@]*@)?([^\s/?#]*)([^\s?#]*)(\?[^\s#]*)?(#\S*)?/gi, (m, scheme, user, host, p, q, h) => `${scheme}${user ? '…@' : ''}${host}${p}${q ? (/^\?([\w-]+=<[A-Z_]+>&?)+$/.test(q) ? q : '?…') : ''}${h ? '#…' : ''}`);
+export const redactUrls = (s) => String(s).replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/?#@]*@)?([^\s/?#]*)([^\s?#]*)(\?[^\s#]*)?(#\S*)?/gi, (m, scheme, user, host, p, q, h) => `${scheme}${user ? '…@' : ''}${maskKeyHost(host)}${p}${q ? (/^\?([\w-]+=<[A-Z_]+>&?)+$/.test(q) ? q : '?…') : ''}${h ? '#…' : ''}`);
 
 /* ---------------- doctor ---------------- */
 
