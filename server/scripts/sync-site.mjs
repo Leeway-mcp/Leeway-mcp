@@ -1,19 +1,22 @@
-// Copies isomorphic server modules into the site so the browser runs the exact code the MCP server runs:
+// Copies isomorphic modules into the site so the browser runs the exact code the MCP server and Leeway Guard run:
 //   server/src/onchain.js       -> site/js/onchain.js        (guard core for the playground)
 //   server/src/verified-core.js -> site/js/verified-core.js  (Leeway Verified verifier for site/verify.html)
 //   server/src/policy-core.js   -> site/js/policy-core.js    (policy file engine for site/playground.html)
 //   server/src/hosts-core.js    -> site/js/hosts-core.js     (host rules the policy engine uses)
+//   extension/background.js     -> site/js/guard/background.js   (Leeway Guard's decoder and verdicts, with every module
+//   extension/lib/*.js          -> site/js/guard/lib/*.js         it imports, for site/sign-or-dont.html)
 // and generates the data the policy playground needs from the server's own sources:
 //   site/js/policy-data.js      chain names (src/data.js), the vendored Public Suffix List (src/public_suffix_list.dat)
 //                               and the shipped templates (examples/policies/templates/<name>/leeway.policy.json, cases.json)
 // and the "Open in playground" deep links (https://leeway.icu/playground.html#t=<template>, one per shipped template)
 // between the playground-links markers in docs/POLICY.md and examples/policies/templates/README.md.
-// `node scripts/sync-site.mjs --check` fails if any of them drifted.
+// `node scripts/sync-site.mjs --check` fails if any of them drifted, or if site/js/guard/ holds a file the extension does not.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const check = process.argv.includes('--check');
 const lf = (s) => s.replace(/\r\n/g, '\n'); // embedded texts are the same bytes on every checkout (core.autocrlf)
 
 async function policyData() {
@@ -53,24 +56,28 @@ function playgroundLinks() {
 }
 const LINK_DOCS = ['docs/POLICY.md', 'examples/policies/templates/README.md'];
 
+const copy = (from) => `// GENERATED from ${from} by \`npm run sync-site\`. Do not edit here.\n` + fs.readFileSync(path.join(root, from), 'utf8');
 const outputs = [];
-for (const name of ['onchain.js', 'verified-core.js', 'policy-core.js', 'hosts-core.js']) {
-  const src = path.join(root, 'server', 'src', name);
-  outputs.push({ name, from: path.relative(root, src), want: `// GENERATED from server/src/${name} by \`npm run sync-site\`. Do not edit here.\n` + fs.readFileSync(src, 'utf8') });
-}
-outputs.push({ name: 'policy-data.js', from: 'server/src/data.js, server/src/public_suffix_list.dat, examples/policies/templates', want: await policyData() });
+for (const name of ['onchain.js', 'verified-core.js', 'policy-core.js', 'hosts-core.js']) outputs.push({ from: `server/src/${name}`, to: `site/js/${name}`, want: copy(`server/src/${name}`) });
+outputs.push({ from: 'server/src/data.js, server/src/public_suffix_list.dat, examples/policies/templates', to: 'site/js/policy-data.js', want: await policyData() });
+// Leeway Guard: background.js and its whole lib/ folder (background.js imports from most of it; lib/ imports only lib/)
+const libDir = path.join(root, 'extension', 'lib');
+const guardFiles = ['background.js', ...fs.readdirSync(libDir).filter((f) => f.endsWith('.js')).sort().map((f) => `lib/${f}`)];
+for (const f of guardFiles) outputs.push({ from: `extension/${f}`, to: `site/js/guard/${f}`, want: copy(`extension/${f}`) });
 
 let bad = 0;
-for (const { name, from, want } of outputs) {
-  const dst = path.join(root, 'site', 'js', name);
-  if (process.argv.includes('--check')) {
+for (const { from, to, want } of outputs) {
+  const dst = path.join(root, to);
+  if (check) {
     const have = fs.existsSync(dst) ? fs.readFileSync(dst, 'utf8') : '';
-    if (have !== want) { console.error(`site/js/${name} is out of date: run \`npm run sync-site\``); bad++; } else console.log(`site/js/${name} is in sync`);
+    if (have !== want) { console.error(`${to} is out of date: run \`npm run sync-site\``); bad++; } else console.log(`${to} is in sync`);
   } else {
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.writeFileSync(dst, want);
-    console.log(`synced ${from} → ${path.relative(root, dst)}`);
+    console.log(`synced ${from} → ${to}`);
   }
 }
+
 const block = playgroundLinks();
 for (const rel of LINK_DOCS) {
   const file = path.join(root, rel);
@@ -80,11 +87,23 @@ for (const rel of LINK_DOCS) {
   const a = text.indexOf(LINKS_BEGIN), b = text.indexOf(LINKS_END);
   if (a < 0 || b < a) { console.error(`${rel}: the playground-links markers are missing`); bad++; continue; }
   const want = text.slice(0, a) + block + text.slice(b + LINKS_END.length);
-  if (process.argv.includes('--check')) {
+  if (check) {
     if (want !== text) { console.error(`${rel}: the playground links are out of date: run \`npm run sync-site\``); bad++; } else console.log(`${rel}: playground links are in sync`);
   } else if (want !== text) {
     fs.writeFileSync(file, crlf ? want.replace(/\n/g, '\r\n') : want);
     console.log(`updated the playground links in ${rel}`);
+  }
+}
+
+// nothing else may sit in site/js/guard/: a module the extension dropped must not keep being served from the site
+const guardDir = path.join(root, 'site', 'js', 'guard');
+const wanted = new Set(guardFiles.map((f) => path.normalize(f)));
+const walk = (dir, rel = '') => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name), path.join(rel, e.name)) : [path.join(rel, e.name)])) : []);
+for (const extra of walk(guardDir).filter((f) => !wanted.has(path.normalize(f)))) {
+  const shown = `site/js/guard/${extra.replace(/\\/g, '/')}`;
+  if (check) { console.error(`${shown} is not a file of extension/: run \`npm run sync-site\``); bad++; } else {
+    fs.rmSync(path.join(guardDir, extra));
+    console.log(`removed ${shown} (not in extension/)`);
   }
 }
 if (bad) process.exit(1);
