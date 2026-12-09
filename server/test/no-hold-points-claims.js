@@ -1,8 +1,13 @@
 // "No points for holding" claims (offline): the committed site, season texts and leaderboard files pass; the wording
 // that was live on leaderboard.html before the fix, and other ways of saying it, are caught; negated wording passes.
+// Same for "no holder rewards": the committed tree passes, the wording that was live on rewards.html, token.html and
+// index.html is caught, denials and bounty prize wording pass, and the rewards.html notice / sitemap / link rules hold.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkNoHoldPoints, holdPointClaims, htmlText, leaderboardHoldKeys, readNoHoldFiles } from '../scripts/no-hold-points-claims.mjs';
+import {
+  checkNoHoldPoints, holdPointClaims, htmlText, leaderboardHoldKeys, readNoHoldFiles,
+  checkNoHolderRewards, holderRewardClaims, htmlClaimText, readNoHolderRewardsFiles,
+} from '../scripts/no-hold-points-claims.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -61,6 +66,73 @@ check('quests config: points.hold or minHoldTokens fails, the action-only season
   && cfgRows({ id: 's1', minGithubPoints: 25, points: { telegram: 50, survey: 100, github: {} } })[2][1]);
 const lbRows = checkNoHoldPoints([{ rel: 'x.html', kind: 'html', body: '<p>ok</p>' }, { rel: 'site/leaderboard/latest.json', kind: 'leaderboard', body: JSON.stringify({ points: { hold: 'x' } }) }]);
 check('checkNoHoldPoints fails a leaderboard file with a hold source', !lbRows[1][1] && /latest\.json/.test(lbRows[1][2]));
+
+// ---------------------------------------------------------------------------------------------------------------
+// No holder rewards
+// ---------------------------------------------------------------------------------------------------------------
+
+// 6. the committed tree passes
+const hr = readNoHolderRewardsFiles(root);
+const hrRows = checkNoHolderRewards(hr);
+const hrBad = hrRows.filter(([, ok]) => !ok);
+check(`holder rewards: committed site, llms.txt, README, roadmap and threat model pass (${hr.files.length} files, ${hrRows.length} rows)`, hr.files.length >= 30 && hrRows.length === 9 && hrBad.length === 0, hrBad.map(([n, , e]) => `${n}: ${e}`).join('; '));
+check('holder rewards: the token, home, rewards and leaderboard pages, llms.txt and the roadmap are among the files checked',
+  ['site/token.html', 'site/index.html', 'site/rewards.html', 'site/leaderboard.html', 'site/llms.txt', 'README.md', 'docs/ROADMAP.md', 'docs/THREAT_MODEL.md'].every((r) => hr.files.some((f) => f.rel === r)));
+
+// 7. what was live before the fix (all of it is caught)
+const OLD_HR = [
+  '<title>$LEEWAY Holder Rewards &amp; Giveaway | Leeway</title>',
+  '<meta name="description" content="Hold $LEEWAY on Robinhood Chain and get rewarded every epoch. Rewards follow how much you held and for how long." />',
+  '<p class="label reveal">[ Holder rewards ]</p>',
+  '<script type="application/ld+json">{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":2,"name":"Holder rewards","item":"https://leeway.icu/rewards.html"}]}</script>',
+  '<a href="rewards.html" class="btn btn--ghost">Holder rewards <i>→</i></a>',
+  '<p>Holder rewards are discretionary distributions from the team\'s allocation, not yield; they are being replaced by activity-based seasons.</p>',
+];
+for (const h of OLD_HR) check(`caught: old "${h.replace(/<[^>]+>/g, '').slice(0, 50)}…"`, holderRewardClaims(htmlClaimText(h)).length > 0, holderRewardClaims(htmlClaimText(h)).join(' | '));
+
+// 8. other ways of saying it
+const HR_FALSE = [
+  'Hold $LEEWAY and get rewarded every epoch.',
+  'Rewards for holders are paid weekly.',
+  'Earn rewards for holding $LEEWAY.',
+  'Past reward epochs with manifest hashes.',
+  'The next epoch payout goes out on Friday.',
+  'Hold to earn: the longer you hold, the more you get.',
+  'Staking rewards up to 12% APY.',
+  'Holders earn yield from protocol fees.',
+  'Holding $LEEWAY pays you a share every week.',
+  'Holder rewards every epoch, no staking needed.',
+];
+for (const t of HR_FALSE) check(`caught: "${t}"`, holderRewardClaims(t).length > 0);
+
+// 9. denials and legitimate prize wording pass
+const HR_TRUE = [
+  '$LEEWAY has no holder rewards, no staking, no payouts and no points for holding.',
+  'Holder rewards were dropped.',
+  'Holder rewards dropped | Leeway',
+  'MCP and Guard stay free and never require it; no revenue share, no staking, no holder rewards.',
+  'Pays $LEEWAY contest, season and bounty prizes (there are no holder rewards).',
+  'Break Leeway pays for security research that was done and reported. It is not yield, interest or a return on holding anything.',
+  'After the window ends the top 3 by points receive prizes in $LEEWAY.',
+  'Bounties are discretionary payments for specific work. They are not an investment return, interest or yield.',
+  'Holding $LEEWAY pays nothing out: no holder rewards, no staking.',
+  'Dividend and split awareness for tokenized stocks.',
+];
+for (const t of HR_TRUE) check(`passes: "${t.slice(0, 70)}"`, holderRewardClaims(t).length === 0, holderRewardClaims(t).join(' | '));
+
+// 10. structure: links, sitemap, the notice page, published epochs
+const NOTICE = '<html><head><title>Holder rewards dropped | Leeway</title><meta name="robots" content="noindex, follow" /></head><body><h1>Holder rewards<br />were dropped</h1><p>Leeway Crew Pass access, burns and bounty prizes. <a href="token.html">Token</a></p></body></html>';
+const good = { files: [{ rel: 'site/index.html', kind: 'html', body: '<a href="token.html">Token</a>' }], sitemap: '<urlset><url><loc>https://leeway.icu/token.html</loc></url></urlset>', rewardsHtml: NOTICE, rewardsDir: [] };
+const rowOk = (input, name) => checkNoHolderRewards(input).find(([n]) => n.includes(name))[1];
+check('structure: a clean tree passes every row', checkNoHolderRewards(good).every(([, ok]) => ok), checkNoHolderRewards(good).filter(([, ok]) => !ok).map(([n]) => n).join('; '));
+check('structure: a nav link to rewards.html fails', !rowOk({ ...good, files: [{ rel: 'site/token.html', kind: 'html', body: '<a href="rewards.html">Rewards</a>' }] }, 'links rewards.html'));
+check('structure: a script fetching rewards/latest.json fails', !rowOk({ ...good, files: [{ rel: 'site/js/x.js', kind: 'text', body: "fetch('rewards/latest.json')" }] }, 'links rewards.html'));
+check('structure: the sitemap listing rewards.html fails', !rowOk({ ...good, sitemap: '<loc>https://leeway.icu/rewards.html</loc>' }, 'sitemap'));
+check('structure: a missing rewards.html fails (old links would 404)', !rowOk({ ...good, rewardsHtml: null }, 'exists'));
+check('structure: rewards.html without noindex fails', !rowOk({ ...good, rewardsHtml: NOTICE.replace(/<meta name="robots"[^>]*>/, '') }, 'noindex'));
+check('structure: rewards.html with an epoch or a form fails', !rowOk({ ...good, rewardsHtml: NOTICE.replace('</body>', '<h2>Current epoch</h2></body>') }, 'mentions no epoch') && !rowOk({ ...good, rewardsHtml: NOTICE.replace('</body>', '<form></form></body>') }, 'mentions no epoch'));
+check('structure: rewards.html that does not say rewards were dropped, or does not link token.html, fails', !rowOk({ ...good, rewardsHtml: NOTICE.replace(/(?:were )?dropped/g, 'are live') }, 'were dropped') && !rowOk({ ...good, rewardsHtml: NOTICE.replace('href="token.html"', 'href="index.html"') }, 'links token.html'));
+check('structure: epoch files under site/rewards/ fail', !rowOk({ ...good, rewardsDir: ['site/rewards/epoch-1.json'] }, 'epoch results'));
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall no-hold-points checks passed');
 process.exit(failed ? 1 : 0);

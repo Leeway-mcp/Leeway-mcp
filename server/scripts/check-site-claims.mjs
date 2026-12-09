@@ -19,6 +19,9 @@
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
 //  11. no site page, site script, season text or leaderboard file says points come from holding $LEEWAY, and the season
 //      config has no hold source (owner rule: no hold-to-earn; offline, no-hold-points-claims.mjs).
+//  12. no site page, site script, llms.txt, README, roadmap or threat model claims holder rewards (holder rewards, epoch
+//      payouts, hold to earn, staking yield, ...); nothing links rewards.html, the sitemap does not list it, and
+//      rewards.html stays a noindex notice that holder rewards were dropped (offline, no-hold-points-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -28,7 +31,7 @@ import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkImageClaims } from './image-claims.mjs';
-import { checkNoHoldPoints, readNoHoldFiles } from './no-hold-points-claims.mjs';
+import { checkNoHoldPoints, readNoHoldFiles, checkNoHolderRewards, readNoHolderRewardsFiles } from './no-hold-points-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -114,6 +117,9 @@ for (const [name, ok, extra] of checkImageClaims(root)) check(name, ok, ok ? '' 
 
 // No points for holding: season points come only from verifiable actions (owner rule: no hold-to-earn).
 for (const [name, ok, extra] of checkNoHoldPoints(readNoHoldFiles(root))) check(name, ok, ok ? '' : extra);
+
+// No holder rewards: no holder rewards, staking, payouts or points for holding (owner decision, 2026-12-09).
+for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, ok ? '' : extra);
 
 let registry;
 try {

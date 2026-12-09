@@ -48,7 +48,7 @@ jobs:
           node server/test/break-leeway-claims.js
           node server/test/break-leeway-history.js
           node server/test/break-leeway-page.js
-      - name: "No points for holding: site and season claims test (offline)"
+      - name: "No points for holding, no holder rewards: site and season claims test (offline)"
         run: node server/test/no-hold-points-claims.js
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
