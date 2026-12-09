@@ -26,7 +26,10 @@
 // Versions: "version": 1 files load exactly as before (same canonical form, same sha256). "version": 2 adds list
 // membership ({ "in": [...], "not_in": [...] } on every list condition), the merchant and agent conditions, local
 // time windows (hours + tz, IANA names through Intl, DST included) and weekly / monthly budgets (calendar or rolling,
-// per counterparty or per agent). A version 1 file that uses any of them is refused with the reason, and an engine
+// per counterparty or per agent), and the recipient condition ("recipient": "new" or "known": whether the counterparty
+// and the recipients the agent named are known to the owner, policy.js recipientKnown; the same test as
+// LEEWAY_NEW_RECIPIENT, so a file can refuse or park first payments without the environment setting). A version 1 file
+// that uses any of them is refused with the reason, and an engine
 // older than version 2 refuses a version 2 file ("version" must be 1): never a silent partial read.
 //
 // The engine itself (parser, schema, matching, budgets, the decision) is policy-core.js: isomorphic, so the site's
@@ -43,7 +46,7 @@ import { createPolicyCore } from './policy-core.js';
 export {
   POLICY_VERSION, POLICY_VERSIONS, MAX_RULES, SINGLE_AGENT, ACTIONS, X402_INDEX_BOOL, X402_INDEX_RANGE, X402_INDEX_KEYS, X402_INDEX_FLAGS,
   EFFECTS, DAYS, stricter, rank, parseStrictJson, PROTOCOLS, LIST_CONDITIONS, BUDGET_WINDOWS, BUDGET_PER, canonTz, normIndexFacts, canonicalJson,
-  normAgentId, localTime, calendarKey, calendarRange, historyDays, BUDGET_LIMITS, describeRule, ASSET_MAX,
+  normAgentId, localTime, calendarKey, calendarRange, historyDays, BUDGET_LIMITS, describeRule, ASSET_MAX, RECIPIENT_STATES,
 } from './policy-core.js';
 
 const core = createPolicyCore({

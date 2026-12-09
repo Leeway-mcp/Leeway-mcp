@@ -31,6 +31,7 @@
 //     could not be traced, need a human.
 // The pinned KyberSwap router is NOT exempt here: only the swap route execute_swap builds and re-checks itself
 // is sent to it automatically. LEEWAY_STRICT_CONTRACT_CALLS=off restores the pre-0.7.4 behaviour: unsafe.
+import { pinnedApproveCall } from './approvalpins.js';
 import { TOKENS, isRevokeCall, accountWalk, rpcFailure } from './onchain.js';
 import { TOKENIZED } from './equities.js';
 import { CHAINS, X402_USDC } from './data.js';
@@ -242,6 +243,9 @@ export async function contractCallCheck(chain, to, data, { from, rpc } = {}) {
   const d = lc(data || '0x');
   if (!strictContractCalls || d === '0x') return null;
   const t = lc(to);
+  // an allowance pin (LEEWAY_APPROVE_ALLOW): exactly approve(spender, amount) on the pinned token, for the pinned spender,
+  // within the pinned amount, is the owner's own allowlisting of that one call (approvalpins.js)
+  if (await pinnedApproveCall(lc(chain), t, d, { rpc })) return null;
   const entry = allowEntry(chain, t);
   if (entry) return allowlistedCheck(lc(chain), t, d, entry, { from, rpc });
   if (isPlainTransfer(d) && knownToken(chain, t)) return null;

@@ -401,7 +401,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   // unless they grant nothing, then `fwd` (rebuilt) is forwarded
   async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null }) {
     const cx = ctxFor(agent);
-    let policy = cx.evaluate({ valueUsd, recipient: counterparty, parties, grants: !forced.length, action });
+    let policy = cx.evaluate({ valueUsd, recipient: counterparty, parties, grants: !forced.length, action, recipients: [] });
     if (forced.length && policy.decision !== 'deny') {
       const { grant, coveredReasons, ...rest } = policy;
       policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), ...forced] };

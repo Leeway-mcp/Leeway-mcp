@@ -47,8 +47,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry } from './config.js';
+import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry, parseApprovePins, formatPin } from './config.js';
 import { SIGNER_ENV_KEYS } from './signers/config.js';
+import { RPC_ENV } from './rpcenv.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
 export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
@@ -119,6 +120,9 @@ export const ENV_ONLY = {
   LEEWAY_OTEL_SERVICE_NAME: "OpenTelemetry settings are env-only, as a group",
   LEEWAY_OTEL_TIMEOUT_MS: "OpenTelemetry settings are env-only, as a group",
   ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
+  // per-chain RPC overrides (rpcenv.js): the RPC decides which chain state Leeway reads, simulates and prices against,
+  // and where signed transactions go, so a writable file must never point a chain elsewhere (even a trusted one)
+  ...Object.fromEntries(Object.values(RPC_ENV).map((k) => [k, 'a chain RPC override is env-only: it decides what Leeway reads and where it sends transactions; set it in the MCP client config env'])),
 };
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
@@ -165,10 +169,12 @@ const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
 const OFF_WORDS = ['off', 'false', '0', 'no'];
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on' };
+// LEEWAY_UNATTENDED=deny (execute.js) refuses what would wait for a human: a file may turn it on, never off
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
 // Firewall signature modes, strictest first: an untrusted file may only move toward the front
-const TIGHT_ENUM = { LEEWAY_PROXY_PERSONAL_SIGN: ['refuse', 'approve'], LEEWAY_PROXY_TYPED_DATA: ['refuse', 'approve'] };
+// LEEWAY_NEW_RECIPIENT (policy.js): deny is stricter than approve, approve than off
+const TIGHT_ENUM = { LEEWAY_PROXY_PERSONAL_SIGN: ['refuse', 'approve'], LEEWAY_PROXY_TYPED_DATA: ['refuse', 'approve'], LEEWAY_NEW_RECIPIENT: ['deny', 'approve', 'off'] };
 // Firewall keys that point the proxy somewhere, open it up or authenticate clients: environment only, like the
 // agent registry and the policy file path (one table, ENV_ONLY above)
 Object.assign(ENV_ONLY, {
@@ -255,6 +261,13 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
   // OpenTelemetry export (otel.js): env-only (ENV_ONLY), trusted file or not
   'LEEWAY_OTEL_ENDPOINT', 'LEEWAY_OTEL_HEADERS', 'LEEWAY_OTEL_INCLUDE_MEMO', 'LEEWAY_OTEL_SERVICE_NAME', 'LEEWAY_OTEL_TIMEOUT_MS',
+  // unattended mode (execute.js): on-only in a config file
+  'LEEWAY_UNATTENDED',
+  // first payments to new recipients (policy.js): tighten-only in a config file; allowance pins (approvalpins.js): an
+  // untrusted file can only narrow the environment's pins
+  'LEEWAY_NEW_RECIPIENT', 'LEEWAY_APPROVE_ALLOW',
+  // per-chain RPC overrides (rpcenv.js): env-only
+  ...Object.values(RPC_ENV),
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {
@@ -427,6 +440,19 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
         for (const c of chains) if (want[c] && !empty(want[c])) out.push(formatAllowEntry({ chain: c, address, ...want[c] }));
       }
       set(k, out.join(','), how);
+    } else if (k === 'LEEWAY_APPROVE_ALLOW') {
+      // allowance pins let an approval pass without a human: an untrusted file cannot add one. It may narrow the
+      // environment's: env ∩ file, pin by pin (same spender and token; an every-chain pin meets a chain pin on that
+      // chain), the lower max. A file entry that names nothing the environment pins is dropped.
+      if (!isSet(env, k)) { ignore(k, 'an untrusted config file cannot pin allowances: set LEEWAY_APPROVE_ALLOW in the client config env'); continue; }
+      const f = parseApprovePins(fv, 'LEEWAY_APPROVE_ALLOW in the config file');
+      if (f.errors.length) { st.errors.push(...f.errors); continue; }
+      const out = [];
+      for (const a of parseApprovePins(env[k]).pins) for (const b of f.pins) {
+        if (a.spender !== b.spender || a.token !== b.token || !(a.chain === b.chain || a.chain === '*' || b.chain === '*')) continue;
+        out.push({ chain: a.chain === '*' ? b.chain : a.chain, spender: a.spender, token: a.token, max: Number(b.max) < Number(a.max) ? b.max : a.max });
+      }
+      set(k, out.map(formatPin).join(','), how);
     } else if (k === 'LEEWAY_QUORUM') {
       // tighten-only: the file's rules are added to the environment's, and the higher N wins for the same rule (rules
       // are combined with AND, so an added rule can only raise what a request needs)

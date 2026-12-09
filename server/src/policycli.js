@@ -188,8 +188,13 @@ export function parseSince(s, now = Date.now()) {
  * today for daily budgets, up to 33 days for monthly ones). Pure. `multiAgent`: the acting agent is the one each entry
  * records (multi-agent mode), otherwise SINGLE_AGENT, as in the live decision.
  */
-export function replayEntries(doc, entries, { since = null, multiAgent = false } = {}) {
+export function replayEntries(doc, entries, { since = null, multiAgent = false, knownConfig = [] } = {}) {
   const rows = [];
+  // the recipient condition (a decision-time fact, never stored): rebuilt from the counterparties of earlier entries an
+  // owner approval covered or a grant, session or mandate was charged to, and the configured ones the caller passes
+  // (knownConfig). An approximation: grants on record and recipients behind a contract are not seen here
+  const usesRecipient = doc.rules.some((r) => r.when.recipient);
+  const ownerSeen = new Set(knownConfig.map((x) => String(x).toLowerCase()));
   const days = historyDays(doc);
   const DAY = 86400000;
   let seen = []; // earlier entries; trimmed to the last 40 days of the newest one (only ever more than a window needs)
@@ -197,6 +202,8 @@ export function replayEntries(doc, entries, { since = null, multiAgent = false }
   for (const e of entries) {
     const ctx = entryContext(e, { multiAgent });
     if (!Number.isFinite(ctx.at)) continue;
+    if (usesRecipient && ctx.counterparty) ctx.recipient = ownerSeen.has(String(ctx.counterparty).toLowerCase()) ? 'known' : 'new';
+    if (usesRecipient && ctx.counterparty && ((typeof e.approval === 'string' && e.approval) || /^approval:/.test(String(e.approvedBy ?? '')) || e.grant || e.session || e.mandate)) ownerSeen.add(String(ctx.counterparty).toLowerCase());
     const dayStart = Math.floor(ctx.at / DAY) * DAY;
     // exactly the live history: entries recorded before this one whose UTC day is one of the `days` days ending today
     const history = seen.filter((h) => h.at >= dayStart - (days - 1) * DAY && h.at < dayStart + DAY);
@@ -235,17 +242,18 @@ async function replay({ file, since, limit, json, env, out, err }) {
   if (Number.isNaN(from)) { err(`--since "${since}" is not a date (YYYY-MM-DD), an ISO time or a duration (7d, 24h)`); return 2; }
   const n = limit == null ? 20 : Number(limit);
   if (!Number.isInteger(n) || n < 0) { err('--limit must be a whole number'); return 2; }
-  const { readLedgerSpends, activePolicyFile, stateFiles, policyMultiAgent } = await import('./policy.js');
+  const { readLedgerSpends, activePolicyFile, stateFiles, policyMultiAgent, configKnownCounterparties } = await import('./policy.js');
   await import('./agents.js'); // the registry decides multi-agent mode, as in the server
   const multiAgent = policyMultiAgent();
   const { entries, verify } = readLedgerSpends();
-  const rows = replayEntries(p.doc, entries, { since: from, multiAgent });
+  const knownConfig = configKnownCounterparties();
+  const rows = replayEntries(p.doc, entries, { since: from, multiAgent, knownConfig });
   const sum = summarise(rows);
   // against the file in force, when replaying a different candidate
   const active = activePolicyFile();
   let vs = null;
   if (file && active.doc && active.doc.sha256 !== p.doc.sha256) {
-    const cur = replayEntries(active.doc, entries, { since: from, multiAgent });
+    const cur = replayEntries(active.doc, entries, { since: from, multiAgent, knownConfig });
     const RANK = { allow: 0, needs_approval: 1, deny: 2 };
     vs = { file: active.file, sha256: active.doc.sha256, stricter: 0, looser: 0, same: 0, changed: [] };
     rows.forEach((r, i) => {

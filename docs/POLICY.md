@@ -129,6 +129,7 @@ string is a one-entry list. Empty lists are refused (they would never match). Wi
 | `hours` | Version 2. Local time of the action in `tz` (default UTC), `"HH:MM"` or whole hours, `from` inclusive to `to` exclusive (`"24:00"` for midnight); wraps past midnight, never the whole day ([Time zones](#time-zones)) | `{ "from": "09:30", "to": "16:00" }` |
 | `tz` | Version 2. An IANA time zone name for `hours` and `days` in this rule (default UTC). Offsets such as `+02:00` are refused: they do not follow daylight saving time | `"America/New_York"` |
 | `days` | Weekday, in `tz` when the rule has one, else UTC | `["sat", "sun"]` |
+| `recipient` | Version 2. `"new"`: the counterparty, or an address the agent named that receives value, is not known to the owner (never paid with an owner approval or under a grant, session or mandate, not configured); `"known"`: all of them are. The same test as `LEEWAY_NEW_RECIPIENT` ([SCREENING.md](SCREENING.md#new-recipients-first-payments)), computed at decision time and never stored: unknown in budget history (counted) and rebuilt approximately by `policy replay` (from earlier owner-approved entries and the configured counterparties). Applies to `transfer`, `contract_call` and `x402`; swaps are never tested | `"new"` |
 | `x402_index` | x402 payments only: facts about the paid endpoint and its pay-to from an x402 Endpoint Facts index you point it at (`LEEWAY_X402_INDEX`; whoever serves it decides whether these rules fire), an object of facts that must all match ([below](#x402-endpoint-facts-x402_index)) | `{ "uptime_7d": { "max": 0.89 } }` |
 
 A condition on something the action does not have (slippage on a transfer, a contract on an x402 payment) does not
@@ -210,6 +211,19 @@ everything stays UTC, and `utc_hours` is always UTC. A rule's wall clock follows
 
 If the runtime cannot resolve a zone the file names (a zone removed in a later version of the time zone data), the
 time is unknown and restricting rules apply (fail closed).
+
+### First payments to new recipients
+
+A version 2 file can refuse or park first payments without the environment setting, for some actions only:
+
+```json
+{ "name": "first-payments-need-me", "when": { "recipient": "new", "action": ["transfer", "x402"], "usd": { "min": 0.01 } }, "effect": "needs_approval" }
+```
+
+Unlike `LEEWAY_NEW_RECIPIENT`, a rule also sees $0 actions (add a `usd` minimum to skip them). The opposite direction,
+letting a token approval pass without a human, cannot be a policy-file rule (the file only restricts): it is the
+environment setting `LEEWAY_APPROVE_ALLOW` ([SCREENING.md](SCREENING.md#allowance-pins-leeway_approve_allow)).
+`policy test` fixtures take `"recipient": "new" | "known"` (left out, it is unknown and fails closed).
 
 ### Screening and reputation
 

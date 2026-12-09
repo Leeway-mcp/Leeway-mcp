@@ -27,6 +27,39 @@ export function elicitSetting(env = process.env) {
 }
 
 /**
+ * LEEWAY_UNATTENDED: `deny` or `off` (default; unset or empty is off). With `deny`, nothing ever waits for a human:
+ * every action the policy would park for an approval is refused at once with a clear reason (benchmarks, headless
+ * agents, CI). It only turns a would-be approval into a refusal: it never turns a deny or a refusal into anything
+ * else, and an allow stays an allow. Any other value is a configuration error (the server refuses to start) and reads
+ * as `deny`, the stricter reading.
+ */
+export const UNATTENDED_REASON = 'unattended mode (LEEWAY_UNATTENDED=deny): this action needs a human approval and no human is available, so it is refused';
+export function unattendedSetting(env = process.env) {
+  const raw = env.LEEWAY_UNATTENDED;
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === 'deny') return { deny: true, error: null };
+  if (v === '' || v === 'off') return { deny: false, error: null };
+  return { deny: true, error: `LEEWAY_UNATTENDED="${raw}" is invalid: expected deny or off` };
+}
+
+/**
+ * LEEWAY_NEW_RECIPIENT: `off` (default; unset or empty is off), `approve` or `deny`. A value transfer or x402 / MPP
+ * payment to a counterparty the owner never dealt with (not on the allowlist or in the counterparty budgets, not owner
+ * approved before, not named by an owner grant, session or intent mandate: policy.js recipientKnown) is parked for the
+ * owner (`approve`) or refused (`deny`), the micro-allowance included. With LEEWAY_UNATTENDED=deny, `approve` reads as
+ * `deny` (no human will ever decide). Any other value is a configuration error (the server refuses to start) and
+ * reads as `deny`, the strictest reading.
+ */
+export const NEW_RECIPIENT_MODES = ['off', 'approve', 'deny'];
+export function newRecipientSetting(env = process.env) {
+  const raw = env.LEEWAY_NEW_RECIPIENT;
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === '' || v === 'off') return { mode: 'off', error: null };
+  if (v === 'approve' || v === 'deny') return { mode: v, error: null };
+  return { mode: 'deny', error: `LEEWAY_NEW_RECIPIENT="${raw}" is invalid: expected off, approve or deny` };
+}
+
+/**
  * @param {string} name   environment variable
  * @param {number} def    default when unset
  * @param {{min?: number, max?: number, minExclusive?: boolean, failClosed: number}} opts
@@ -90,6 +123,38 @@ export function parseContractAllowlist(v) {
   }
   return { entries, errors };
 }
+/**
+ * LEEWAY_APPROVE_ALLOW (allowance pins, approvalpins.js): comma or space separated entries
+ *   <chain>:<spender 0x address>:<token 0x address>:<max whole token units>   (the chain is required)
+ * The same chain, spender and token given twice keep the LOWER max. Pure (no environment); chain names are checked by
+ * approvalpins.js, like contracts.js checks the contract allowlist's.
+ * @returns {{pins: {chain: string, spender: string, token: string, max: string}[], errors: string[]}}
+ */
+export function parseApprovePins(v, name = 'LEEWAY_APPROVE_ALLOW') {
+  const pins = [], errors = [];
+  const ADDR = /^0x[0-9a-f]{40}$/, ZERO = '0x' + '0'.repeat(40);
+  for (const raw of String(v ?? '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)) {
+    const parts = raw.toLowerCase().split(':');
+    const [chain, spender, token, max] = parts.length === 4 ? parts : [];
+    // the chain is required (red team AL I-2): the same address on another chain may be another contract (CREATE2 /
+    // CREATE3 deployers let anyone claim an address there)
+    const why = parts.length === 3 ? 'name the chain: <chain>:<spender 0x address>:<token 0x address>:<max token units> (the same address can be a different contract on another chain)'
+      : !spender ? 'expected <chain>:<spender 0x address>:<token 0x address>:<max token units>'
+      : !/^[a-z0-9][a-z0-9-]*$/.test(chain) ? `"${chain}" is not a chain name`
+      : !ADDR.test(spender) ? 'the spender is not a 0x address'
+      : !ADDR.test(token) ? 'the token is not a 0x address'
+      : spender === ZERO || token === ZERO ? 'the zero address cannot be pinned'
+      : !/^\+?(\d+(\.\d*)?|\.\d+)$/.test(max) || !(Number(max) > 0) || !Number.isFinite(Number(max)) ? 'the max must be a positive number of token units'
+      : null;
+    if (why) { errors.push(`${name} entry "${raw}" is invalid: ${why}`); continue; }
+    const m = max.replace(/^\+/, '');
+    const same = pins.find((x) => x.chain === chain && x.spender === spender && x.token === token);
+    if (same) { if (Number(m) < Number(same.max)) same.max = m; } else pins.push({ chain, spender, token, max: m });
+  }
+  return { pins, errors };
+}
+/** One allowance pin in its text form. */
+export const formatPin = (x) => `${x.chain === '*' ? '' : `${x.chain}:`}${x.spender}:${x.token}:${x.max}`;
 /** One allowlist entry in its canonical text form (flags joined with +, so it is one list item). */
 export function formatAllowEntry(e) {
   const flags = [...(e.account ? ['account'] : []), ...(e.methods ?? [])];

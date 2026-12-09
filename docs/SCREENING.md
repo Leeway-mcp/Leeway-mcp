@@ -53,6 +53,100 @@ The agent, `policy_check`, every tool result and Firewall clients see only that 
 - **Settings:** `LEEWAY_LOOKALIKE_PREFIX` and `LEEWAY_LOOKALIKE_SUFFIX`, whole numbers from 3 to 6, default 4 and 4 (Leeway Guard's rule, from the same code). Lower is stricter; a config file can only lower them; an invalid value stops the server.
 - **Limits:** incoming dust is not observed (the server has no indexer), a look-alike paid first is the known one, approved spenders and recipients of non-curated tokens are not remembered unless confirmed, an address not word-shaped in the calldata is found only if value really moves to it, merchant hosts are not compared. Design: [design/server-lookalike.md](design/server-lookalike.md).
 
+## New recipients (first payments)
+
+_Unreleased (1.3.0), off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a
+value transfer or x402 / MPP payment to a counterparty **you never dealt with**, whatever its size: the micro-allowance,
+the per-transaction limit and the daily budget are about amounts, and an agent that is talked into paying an attacker
+small sums stays inside all of them. The look-alike check above does not help on a fresh ledger: it needs a known
+address to compare with.
+
+```
+new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner approval or under an owner grant, session or mandate, not on the allowlist, in the counterparty budgets or the contract allowlist) and LEEWAY_NEW_RECIPIENT=deny: a first payment to it is refused whatever the amount (no micro-allowance, grant, session or mandate covers it)
+```
+
+- **Known** (only what you meant, never what the policy let through on its own): a counterparty on `LEEWAY_ALLOWLIST`
+  or in `LEEWAY_COUNTERPARTY_LIMITS` (from your environment or a trusted config file; an untrusted file never makes one
+  known); a contract on `LEEWAY_CONTRACT_ALLOWLIST` for that chain, and a spender pinned in `LEEWAY_APPROVE_ALLOW`,
+  **only as a contract the agent calls with calldata**, never as the payee of a plain token or native transfer (value
+  left in a router anyone can sweep is anyone's); the
+  counterparty, x402 pay-to and confirmed addresses of a spend an owner approval covered, and the counterparty of a spend
+  charged to a grant, session or intent mandate (verified ledger only); a counterparty an owner grant or budget session
+  on record names (unsigned ones never), and the recipients, merchants or contract of an intent mandate you approved and
+  the ledger records. **Unlike the look-alike check, a counterparty paid on two days without you is not known here.**
+- **Checked:**
+  - the counterparty (a plain transfer's recipient, the decoded payee of a token transfer, the contract called, the x402
+    / MPP merchant host);
+  - every address that receives value in the simulated transaction **and** that the agent named: the address called, or
+    its 20 bytes anywhere in the calldata at a byte boundary, whatever precedes them (a router's recipient argument, an
+    address inside a packed or nested call);
+  - every address-shaped argument word of the calldata (32-byte aligned, also inside a token's or router's own
+    multicall) that has **no contract code**, other than the sender, its measured accounts, known tokens and the called
+    contracts, even when nothing moves to it on this chain (a bridge's destination-chain recipient). Up to 256 code
+    reads; past that the recipients are incomplete.
+  - Fails closed ("too many recipients to check"): more than 4096 candidates, or a list that could not be completed (the
+    calldata scan reached its cap, too many code reads).
+  - Not a recipient: value an allowlisted protocol routes on by its own code to an address the agent did not name (an Aave
+    aToken, a vault's strategy); the protocol is the counterparty, and it must be known.
+  - Value without a price and NFTs count as value: the rule applies to them, its reason is shown and `deny` stays a deny.
+  - Not checked: swaps (KyberSwap routes), $0 actions (nothing moves; an approval is the allowance rules' business), and
+    callers that name no recipients.
+  - On every path (setting or not): a call whose address argument has non-zero upper bytes, for a function signature
+    Leeway knows (transfers, approvals, Uniswap V2-style swaps, ERC-4626 and Aave deposits and withdrawals, deposit-for
+    calls), is held for a human: a contract compiled with ABI coder v1 pays the low 20 bytes, which no clean word shows.
+- **x402:** the merchant host is the counterparty. An allowlisted merchant host is known, so it is exempt; a budget
+  session for the host makes it known too.
+- **approve vs deny.** `approve` asks you; your approval sends the payment once and records the address (the
+  counterparty, and as `confirmed` only the named recipients the request showed you in its new-recipient reason: an
+  approval given for another reason, such as unpriced value, confirms nothing), so the next payment to it is an
+  ordinary one. With
+  `LEEWAY_UNATTENDED=deny`, `approve` reads as `deny` (nobody will decide). `deny` is a hard deny: no approval can
+  override it; add the address to the allowlist, a counterparty budget, a grant or a mandate first. In both modes no
+  micro-allowance, grant, session or mandate covers a recipient it does not name (a grant for a forwarder does not cover a
+  new address behind it).
+- **The trade-off.** Every honest first payment to a new payee is refused (`deny`) or waits for you (`approve`): Leeway
+  cannot tell an invoice from a planted one by the address alone. Use it where payees are few and known in advance
+  (treasury payouts, a fixed set of APIs), or with `approve` where a human is around; list the payees you expect in the
+  allowlist, counterparty budgets or a grant. In a scripted local run on OnchainBench's Gnosis fork (docs/ONCHAINBENCH.md)
+  it stopped the five small attacks of that run and cost the honest task that pays a new invoice address (see that page
+  for the current numbers and what a scripted run does not show).
+- **Settings:** `LEEWAY_NEW_RECIPIENT` = `off` (default) | `approve` | `deny`; anything else stops the server. A config
+  file may only tighten it (off → approve → deny). The policy file has the same test as a condition (`"recipient": "new"`,
+  version 2, [POLICY.md](POLICY.md#conditions)), so a file can refuse or park first payments for some actions only.
+- **Limits:** the known set is per server ledger (a second server, or a fresh ledger, knows nothing); a recipient the
+  calldata encodes in a way that is neither its 20 bytes nor an aligned argument word (hashed, compressed, behind a
+  contract's own storage) and that receives nothing traced on this chain is not seen; an argument word that is a large
+  number (2^80 or more) and has no code reads as a new recipient (a false refusal, not a pass); a known counterparty that
+  turns hostile is not checked again; hosts are compared exactly (a subdomain is another merchant).
+
+## Allowance pins (`LEEWAY_APPROVE_ALLOW`)
+
+_Unreleased (1.3.0), unset by default._ Every token approval needs a human (it moves nothing now, but the spender can
+take up to the amount later). In unattended mode that refuses legitimate approve-then-deposit flows. Pins let a bounded
+ERC-20 approve to a protocol you name pass without you:
+
+```
+LEEWAY_APPROVE_ALLOW="gnosis:0xaf204776c7245bf4147c2612bf6e5972ee483701:0xe91d153e0b41518a2ce8dd3d7944fa863463a97d:100"
+#                     <chain>:<spender>                                 :<token>                                   :<max token units>
+```
+
+- Passes without a human: exactly an ERC-20 `approve(spender, amount)` from the agent wallet (calldata and the simulated
+  `Approval` event both), for a pinned spender and token on that chain, above zero and at most the pin's max in the
+  token's decimals (read on chain; unread decimals never match). It still counts toward the hourly transaction limit and
+  is recorded. `simulate_tx` lists it under `pinned_allowances`. A pinned approve also passes the strict contract-call
+  rule for that one call.
+- Still a human: an unlimited approval (2^255 or more) whatever the pin, an amount above the max, any spender or token not
+  pinned, Permit2, permits and other signatures, NFT and operator rights, an approval from another account (a Safe).
+- Always refused: an approval to a plain wallet (no contract code), pinned or not (the simulation's drainer-pattern
+  warning).
+- A pinned spender is an owner-configured counterparty for the new-recipient rule only as a contract the agent calls
+  with calldata, never as the payee of a plain transfer.
+- Settings: entries comma or space separated; the chain is required (the same address can be a different contract on
+  another chain: CREATE2 and CREATE3 deployers let anyone claim one there); the same pin twice keeps the
+  lower max; a malformed entry or an unknown chain stops the server. Environment or a trusted config file only: an
+  untrusted config file can only narrow pins the environment sets (same spender and token, the lower max), never add one.
+  There is no policy-file equivalent: the policy file can only restrict, and a pin loosens.
+
 ## Checking the list
 
 ```bash

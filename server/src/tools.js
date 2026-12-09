@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget } from './policy.js';
+import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget, recipientRuleActive } from './policy.js';
 import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
@@ -11,6 +11,7 @@ import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOncha
 import { getApproval, listApprovals, agentApprovalView } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList, touchedOnlyTokenList } from './contracts.js';
+import { pinAllows } from './approvalpins.js';
 import { telegramEnabled, notifyIntent } from './telegram.js';
 import { enabledChannels } from './notify.js';
 import { proposeIntent, getIntent, listIntents, INTENT_ACTIONS } from './intents.js';
@@ -31,7 +32,7 @@ import { traceTool } from './otel.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
-export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList };
+export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList, approvalPinned: pinAllows, recipientRule: recipientRuleActive };
 
 /**
  * The execution context of one agent (agents.js): every policy evaluation is made for that agent (its own budget,
@@ -46,8 +47,11 @@ export function contextFor(agent) {
 }
 
 
-const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
-const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${err?.message ?? err}` }] });
+// every result is scrubbed like an error (red team AL-5): text that quotes an LEEWAY_RPC_<CHAIN> URL keeps scheme and host only
+const ok = (obj) => ({ content: [{ type: 'text', text: data.scrubRpcUrls(JSON.stringify(obj, null, 2)) }] });
+// the first line of a library error (viem's shortMessage has no request details or URL), scrubbed
+const errLine = (e) => data.scrubRpcUrls(String(e?.shortMessage ?? e?.message ?? e).split('\n')[0]).slice(0, 300);
+const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${data.scrubRpcUrls(err?.message ?? err)}` }] });
 const safe = (fn) => async (args) => { try { return ok(await fn(args)); } catch (e) { return fail(e); } };
 
 const Address = z.string().regex(/^0x[a-fA-F0-9]{40}$/, 'must be a 0x-prefixed 20-byte hex address');
@@ -239,7 +243,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
         flagged = flags.length > 0;
       } catch { reputationUnavailable = true; } // reputation service down: unknown, so a human decides
     }
-    return { ...ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
+    return { ...ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable, recipients: [] }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
   }));
 
   server.registerTool('policy_explain', {
@@ -267,7 +271,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     // x402 Endpoint Facts (LEEWAY_X402_INDEX): the facts for this URL (and the first party as the pay-to, on chain base)
     const ix = action === 'x402' && url ? await x402IndexFacts({ url, payTo: parties[0] ?? null, network: chain === 'base' ? 'base' : chain ?? null }) : null;
     const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps, ...(ix && { x402Index: ix.policy }), ...(action === 'x402' && { protocol: 'x402' }) };
-    const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
+    const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), ...(['transfer', 'contract_call', 'x402'].includes(action) && { recipients: [] }), trace: true };
     const full = ctx.evaluate(args);
     const env = ctx.evaluate({ ...args, policyDoc: null });
     const pf = activePolicyFile();
@@ -508,7 +512,7 @@ async function remoteWalletInfo(signer) {
       sender = signer.sender ? await signer.sender(c).catch(() => null) : null;
       const [bal, gas] = await Promise.all([data.rpc(c, 'eth_getBalance', [addr, 'latest']), sender ? data.rpc(c, 'eth_getBalance', [sender, 'latest']).catch(() => null) : null]);
       return { chain: c, address: addr, testnet: Boolean(data.CHAINS[c].testnet), balance: data.formatUnits(BigInt(bal)), symbol: data.CHAINS[c].symbol, ...(sender && { sender, sender_balance: gas != null ? data.formatUnits(BigInt(gas)) : null }) };
-    } catch (e) { return { chain: c, ...(addr && { address: addr }), ...(sender && { sender }), error: e.message }; }
+    } catch (e) { return { chain: c, ...(addr && { address: addr }), ...(sender && { sender }), error: errLine(e) }; }
   }));
   const open = signer.open ? signer.open().map((p) => ({ safe_tx_hash: p.safeTxHash, nonce: p.nonce, usd: p.usd, counterparty: p.counterparty, proposed_at: p.at })) : null;
   return {
@@ -539,7 +543,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
         const [bal, code] = await Promise.all([data.rpc(c, 'eth_getBalance', [addr, 'latest']), accountMode === 'smart' ? data.rpc(c, 'eth_getCode', [addr, 'latest']) : null]);
         return { chain: c, address: addr, testnet: Boolean(data.CHAINS[c].testnet), balance: data.formatUnits(BigInt(bal)), symbol: data.CHAINS[c].symbol, ...(accountMode === 'smart' && { smart_account_deployed: Boolean(code && code !== '0x') }) };
       }
-      catch (e) { return { chain: c, error: e.message }; }
+      catch (e) { return { chain: c, error: errLine(e) }; }
     }));
     return { configured: true, signer: signer.name, account_mode: accountMode, owner_address: a.address, address: accountMode === 'smart' ? balances[0]?.address ?? null : a.address, ...(accountMode === 'smart' && { smart_account: 'Coinbase Smart Wallet (ERC-4337, EntryPoint v0.6), owned by the agent key; deployed on the first user operation', x402_payer: a.address }), key_source: a.keySource, execution_enabled: execution.enabled, execution_chains: execution.chains, balances, approvals: enabledChannels().length ? `${enabledChannels().join(' + ')} + cli` : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)' };
   }));

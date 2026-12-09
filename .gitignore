@@ -38,3 +38,7 @@ docs/twitter/creatives/**/frames/
 docs/twitter/creatives/**/cap/
 docs/twitter/creatives/**/node_modules/
 server/LICENSE
+
+# Python packaging leftovers (pip install -e)
+*.egg-info/
+__pycache__/

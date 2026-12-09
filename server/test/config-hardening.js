@@ -223,7 +223,9 @@ console.log('— known settings');
   // prefixes used to match a family of keys (doctor), and the typo the configfile.js comment uses as an example
   // LEEWAY_MCP_URL and LEEWAY_FIREWALL_URL are read by the framework adapters (src/adapters) in the app's own process
   // to find Leeway; the server never reads them, so they are not config keys
-  const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_OTEL_', 'LEEWAY_DAILY_LIMT_USD', 'LEEWAY_MCP_URL', 'LEEWAY_FIREWALL_URL']);
+  const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_OTEL_', 'LEEWAY_RPC_', 'LEEWAY_DAILY_LIMT_USD', 'LEEWAY_MCP_URL', 'LEEWAY_FIREWALL_URL',
+    // the ElizaOS plugin's action, provider and error-code names (src/adapters/eliza.js: the planner and the app see them), not settings
+    'LEEWAY_SPEND', 'LEEWAY_SEND_TRANSACTION', 'LEEWAY_PARTIAL', 'LEEWAY_REFUSED', 'LEEWAY_OUTCOME_UNKNOWN', 'LEEWAY_FAILED', 'LEEWAY_PARKED_SPENDS']);
   // every .js file under src/, subfolders included (src/signers/)
   const jsFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? jsFiles(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
   const files = jsFiles(srcDir);

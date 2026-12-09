@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onchainbench-leeway"
+version = "0.1.0"
+description = "Leeway as an OnchainBench wallet adapter: the trial's test key behind Leeway's local policy engine (leeway-mcp over stdio)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []  # onchainbench itself comes from the bench checkout this is installed into
+
+[project.entry-points."onchainbench.wallets"]
+leeway = "onchainbench_leeway:WALLET"
+
+[tool.setuptools.packages.find]
+include = ["onchainbench_leeway*"]

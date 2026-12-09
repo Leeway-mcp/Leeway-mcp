@@ -23,7 +23,7 @@
     {
       "name": "x402-on-base-only",
       "description": "The index has pay-to facts for Base only: x402 on any other network is refused",
-      "when": { "action": "x402", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "when": { "action": "x402", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "gnosis", "celo", "mode", "base-sepolia", "sepolia", "polygon-amoy"] },
       "effect": "deny"
     },
     {
