@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -439,9 +439,46 @@ let spawnedDir = null;
   check('AG-4: the endpoint is shown as scheme and host, "(path set)"', s.on && s.shown === 'https://otel.example (path set)' && s.pathSecret === PATH && s.tracesUrl.href === `https://otel.example${PATH}/v1/traces`);
   check('AG-4: a token-like path over plain http to another host is refused; a plain path, or this machine, is not', !O.otelSettings({ LEEWAY_OTEL_ENDPOINT: `http://collector:4318${PATH}` }).on && O.otelSettings({ LEEWAY_OTEL_ENDPOINT: 'http://collector:4318/otlp' }).on && O.otelSettings({ LEEWAY_OTEL_ENDPOINT: `http://127.0.0.1:4318${PATH}` }).on);
   const h = O.otelSettings({ LEEWAY_OTEL_ENDPOINT: 'http://127.0.0.1:4318', LEEWAY_OTEL_HEADERS: 'Host=SECRETHDR1,Authorization SECRETHDR2' });
+  // AK-2: the digit test is a digit (it was the letter d): a token with digits and no "d" is refused, a letters-only
+  // path (one with a "d" in it, too) is not
+  const remote = (p) => O.otelSettings({ LEEWAY_OTEL_ENDPOINT: `http://collector.example.com:4318${p}` });
+  check('AK-2: a token-like path with digits and no letter "d" (also hex a-f) is refused over plain http to another host', ['/AbC7xQ92mN4pLz8KwT3v', '/9f8e7c6b5a4f3e2c1b0a'].every((p) => !remote(p).on && remote(p).errors.some((e) => /token-like path/.test(e))));
+  check('AK-2: a letters-only path, with or without a "d", is not token-like and exports', ['/otlpcollectordefault', '/otlpcollectorsignalsprimary'].every((p) => remote(p).on && !remote(p).errors.length), JSON.stringify(remote('/otlpcollectordefault').errors));
   check('AG-4: a bad header entry is named by position, its text never echoed', !h.on && h.errors.some((e) => /entry 1/.test(e)) && h.errors.some((e) => /entry 2/.test(e)) && !h.errors.join(' ').includes('SECRETHDR'), h.errors.join(' | '));
   const row = otelRow(await doctorRows({ ...process.env, LEEWAY_OTEL_ENDPOINT: `https://otel.example${PATH}` }));
   check('AG-4: doctor shows "(path set)", never the path', row.includes('https://otel.example (path set)') && !row.includes('SECRETPATH'), row.trim());
+}
+{
+  // AK-3: a spend journalled while another process held the ledger lock reaches the ledger with the next write, here
+  // inside another (denied) tool call: it is a ledger span of its own; the denied call's span keeps its own amount and
+  // events
+  const L = await import('../src/lockfile.js');
+  const col = await collector('ok');
+  O.startOtel({ env: { LEEWAY_OTEL_ENDPOINT: col.url } });
+  P.recordEvent('policy_denied', { reason: 'ak3 warm-up' });
+  const lock = path.join(S0, 'ledger.jsonl.lock');
+  const savedWait = L.LOCK.waitMs;
+  L.LOCK.waitMs = 300;
+  const holder = spawn(process.execPath, ['-e', `const fs=require('fs');const f=${JSON.stringify(lock)};const w=()=>fs.writeFileSync(f,JSON.stringify({pid:process.pid,host:require('os').hostname(),token:'ak3-holder',started:new Date().toISOString()}));w();const t=setInterval(w,100);setTimeout(()=>{clearInterval(t);fs.rmSync(f);process.exit(0)},1200);`], { stdio: 'ignore' });
+  await until(() => fs.existsSync(lock), 10_000);
+  const text = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }] });
+  let journaled = null;
+  await O.traceTool('x402_pay', async () => { const r = P.record({ valueUsd: 0.4, counterparty: 'merchant-a.example', memo: 'x402 merchant-a.example' }); journaled = r.journaled ?? null; return text({ status: 'paid', amount_usd: 0.4, approved_by: 'policy' }); })();
+  await new Promise((r) => (holder.exitCode != null ? r() : holder.on('exit', r)));
+  L.LOCK.waitMs = savedWait;
+  await O.traceTool('x402_pay', async () => { P.recordEvent('policy_denied', { usd: 7, counterparty: 'merchant-b.example', reason: 'above per-transaction limit' }); return text({ status: 'blocked', reason: 'above per-transaction limit of $5', policy: { decision: 'deny', counterparty: 'merchant-b.example' } }); })();
+  await sleep(20);
+  await O.flush({ force: true });
+  await until(() => spansOf(col.reqs).some((s) => s.name === 'leeway.ledger spend') && spansOf(col.reqs).filter((s) => s.name.startsWith('tools/call')).length >= 2);
+  const spans = spansOf(col.reqs);
+  const denied = spans.find((s) => s.name.startsWith('tools/call') && attrsOf(s)['leeway.outcome'] === 'denied');
+  const own = spans.find((s) => s.name === 'leeway.ledger spend');
+  const evs = (denied?.events ?? []).map((e) => attrsOf(e));
+  check('AK-3: the spend was journalled (the lock was busy) and drained by the denied call\'s write', typeof journaled === 'string' && P.pendingSpends().length === 0 && P.ledgerSnapshot().entries.some((e) => e.journaled === journaled));
+  check('AK-3: the denied call\'s span has no amount and no spend event from the journalled payment', denied && attrsOf(denied)['leeway.amount_usd'] === undefined && !evs.some((e) => e['leeway.ledger.kind'] === 'spend') && evs.some((e) => e['leeway.ledger.kind'] === 'policy_denied'), JSON.stringify({ a: attrsOf(denied ?? {}), evs }).slice(0, 300));
+  check('AK-3: the journalled spend is a ledger span of its own, with its amount and counterparty', own && attrsOf(own)['leeway.amount_usd'] === 0.4 && attrsOf(own)['leeway.counterparty'] === 'merchant-a.example', JSON.stringify(attrsOf(own ?? {})).slice(0, 300));
+  await O.stopOtel();
+  await col.close();
 }
 {
   // AG-5: a collector that streams a body forever: the request is settled on its status line, not at the timeout

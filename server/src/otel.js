@@ -72,7 +72,7 @@ export function otelSettings(env = {}) {
   s.shown = `${u.protocol}//${u.host}${base ? ' (path set)' : ''}`;
   if (base.length >= 8) s.pathSecret = base;
   // a token-like path segment (16+ characters mixing letters and digits) never goes over plain http to another host
-  if (u.protocol === 'http:' && !LOOPBACK(u.hostname) && base.split('/').some((seg) => seg.length >= 16 && /[A-Za-z]/.test(seg) && /d/.test(seg))) s.errors.push(`refusing a token-like path over plain http to ${u.host}: use https, or a collector on this machine (127.0.0.1, ::1, localhost)`);
+  if (u.protocol === 'http:' && !LOOPBACK(u.hostname) && base.split('/').some((seg) => seg.length >= 16 && /[A-Za-z]/.test(seg) && /\d/.test(seg))) s.errors.push(`refusing a token-like path over plain http to ${u.host}: use https, or a collector on this machine (127.0.0.1, ::1, localhost)`);
   // headers, as OTEL_EXPORTER_OTLP_HEADERS: key=value pairs, comma separated, values percent-decoded
   const hv = String(env.LEEWAY_OTEL_HEADERS ?? '').trim();
   if (hv) {
@@ -307,7 +307,9 @@ export function otelNoteLedger(entry) {
   try {
     const e = ledgerFacts(entry);
     if (e.kind === 'spend' && e.usd > 0) count('leeway.spend.usd', { tool: e.tool ?? 'other', chain: e.chain ?? 'unknown' }, e.usd);
-    const span = als.getStore();
+    // a journalled spend (made while the ledger was locked) reaches the ledger with whichever write comes next, often
+    // inside another tool call: it gets its own ledger span, never that call's amount or events (red team AK-3)
+    const span = entry.journaled ? null : als.getStore();
     if (span && !span.finished) { if (span.ledger.length < 32) span.ledger.push(e); return; }
     if (STANDALONE.has(e.kind)) enqueue(ledgerSpan(e), true);
   } catch { /* never breaks a write */ }
