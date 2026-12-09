@@ -64,6 +64,10 @@ const { initOwnerKey } = await import('../src/owner.js');
 
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
+// spawned CLI runs: a generous timeout (a loaded machine starts node slowly), and a failing check says how the child
+// ended (exitWhy: status, signal, spawn error) besides its stderr
+const SPAWN_MS = 120_000;
+const exitWhy = (r) => `status ${r.status}, signal ${r.signal}${r.error ? `, ${r.error.code ?? r.error.message}` : ''}: ${String(r.stderr ?? '').slice(0, 160)}`;
 const throws = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
 const DAY = 24 * 3600_000;
 const why = (r) => `${r.status ?? r.decision}: ${r.reason ?? (r.reasons || []).join('; ')}`;
@@ -318,8 +322,8 @@ policy.requireApproval = false;
   const b = JSON.parse((await cl.callTool({ name: 'my_budget', arguments: {} })).content[0].text);
   await cl.close();
   check('config file e2e: a tightened global limit clamps the agent (min of 30 and 10)', b.agent?.id === 'beta' && b.dailyLimitUsd === 10 && b.treasury.dailyLimitUsd === 10, JSON.stringify({ agent: b.agent, daily: b.dailyLimitUsd }));
-  const r2 = spawnSync(process.execPath, ['src/index.js'], { cwd: SERVER, env: { ...process.env, LEEWAY_CONFIG: cfg, LEEWAY_AGENT_ID: '' }, encoding: 'utf8', input: '', timeout: 30000 });
-  check('config file e2e: its LEEWAY_AGENT_ID does not pick the stdio agent', r2.status === 1 && /set LEEWAY_AGENT_ID/.test(r2.stderr), r2.stderr.slice(0, 160));
+  const r2 = spawnSync(process.execPath, ['src/index.js'], { cwd: SERVER, env: { ...process.env, LEEWAY_CONFIG: cfg, LEEWAY_AGENT_ID: '' }, encoding: 'utf8', input: '', timeout: SPAWN_MS });
+  check('config file e2e: its LEEWAY_AGENT_ID does not pick the stdio agent', r2.status === 1 && /set LEEWAY_AGENT_ID/.test(r2.stderr), exitWhy(r2));
 }
 
 /* ================= stdio: one default agent ================= */
@@ -337,12 +341,12 @@ policy.requireApproval = false;
   check('stdio: my_budget answers for beta', b.agent?.id === 'beta' && b.dailyLimitUsd === 30 && b.perTxLimitUsd === 25);
   check('stdio: the leeway://my-budget resource answers for beta', rb.agent?.id === 'beta' && rb.dailyLimitUsd === 30);
   check('stdio: a tool outside the agent profile cannot be called', sendTry.isError === true);
-  const none = spawnSync(process.execPath, ['src/index.js'], { cwd: SERVER, env: { ...process.env, LEEWAY_AGENT_ID: '' }, encoding: 'utf8', input: '', timeout: 30000 });
-  check('stdio: multi-agent mode without LEEWAY_AGENT_ID refuses to start', none.status === 1 && /set LEEWAY_AGENT_ID/.test(none.stderr));
-  const off = spawnSync(process.execPath, ['src/index.js'], { cwd: SERVER, env: { ...process.env, LEEWAY_AGENT_ID: 'off' }, encoding: 'utf8', input: '', timeout: 30000 });
-  check('stdio: a disabled agent cannot start a stdio server', off.status === 1 && /not an active registered agent/.test(off.stderr));
-  const single = spawnSync(process.execPath, ['src/index.js', 'agents', 'list'], { cwd: SERVER, env: { ...process.env, LEEWAY_AGENTS_FILE: '' }, encoding: 'utf8', timeout: 30000 });
-  check('single-agent mode (no registry) is unchanged', single.status === 0 && /Multi-agent mode is off/.test(single.stdout));
+  const none = spawnSync(process.execPath, ['src/index.js'], { cwd: SERVER, env: { ...process.env, LEEWAY_AGENT_ID: '' }, encoding: 'utf8', input: '', timeout: SPAWN_MS });
+  check('stdio: multi-agent mode without LEEWAY_AGENT_ID refuses to start', none.status === 1 && /set LEEWAY_AGENT_ID/.test(none.stderr), exitWhy(none));
+  const off = spawnSync(process.execPath, ['src/index.js'], { cwd: SERVER, env: { ...process.env, LEEWAY_AGENT_ID: 'off' }, encoding: 'utf8', input: '', timeout: SPAWN_MS });
+  check('stdio: a disabled agent cannot start a stdio server', off.status === 1 && /not an active registered agent/.test(off.stderr), exitWhy(off));
+  const single = spawnSync(process.execPath, ['src/index.js', 'agents', 'list'], { cwd: SERVER, env: { ...process.env, LEEWAY_AGENTS_FILE: '' }, encoding: 'utf8', timeout: SPAWN_MS });
+  check('single-agent mode (no registry) is unchanged', single.status === 0 && /Multi-agent mode is off/.test(single.stdout), exitWhy(single));
 }
 
 /* ================= HTTP: one identity per request, profile per agent ================= */
@@ -374,26 +378,27 @@ globalThis.fetch = realFetch; // the MCP HTTP client below talks to a real local
   const asAdminAgent = await fetch(`${url}/approvals`, { headers: { Authorization: `Bearer ${T.alpha}` } });
   check('HTTP: an agent token cannot reach the approval endpoint', asAdminAgent.status === 401);
   srv.kill();
-  const shared = spawnSync(process.execPath, ['src/index.js', 'http', '--port', String(port + 1)], { cwd: SERVER, env: { ...process.env, LEEWAY_HTTP_TOKEN: 'shared-token-0123456789' }, encoding: 'utf8', timeout: 30000 });
-  check('HTTP: multi-agent mode refuses the single shared LEEWAY_HTTP_TOKEN', shared.status === 1 && /one token per agent/.test(shared.stderr));
-  const clash = spawnSync(process.execPath, ['src/index.js', 'http', '--port', String(port + 2)], { cwd: SERVER, env: { ...process.env, LEEWAY_ADMIN_TOKEN: T.alpha }, encoding: 'utf8', timeout: 30000 });
-  check('HTTP: the owner token may not be an agent token', clash.status === 1 && /also an agent token/.test(clash.stderr));
+  const shared = spawnSync(process.execPath, ['src/index.js', 'http', '--port', String(port + 1)], { cwd: SERVER, env: { ...process.env, LEEWAY_HTTP_TOKEN: 'shared-token-0123456789' }, encoding: 'utf8', timeout: SPAWN_MS });
+  check('HTTP: multi-agent mode refuses the single shared LEEWAY_HTTP_TOKEN', shared.status === 1 && /one token per agent/.test(shared.stderr), exitWhy(shared));
+  const clash = spawnSync(process.execPath, ['src/index.js', 'http', '--port', String(port + 2)], { cwd: SERVER, env: { ...process.env, LEEWAY_ADMIN_TOKEN: T.alpha }, encoding: 'utf8', timeout: SPAWN_MS });
+  check('HTTP: the owner token may not be an agent token', clash.status === 1 && /also an agent token/.test(clash.stderr), exitWhy(clash));
 }
 
 /* ================= owner CLI: add prints the token once, rotate, disable ================= */
 {
-  const cli = (args, extra = {}) => spawnSync(process.execPath, ['src/index.js', 'agents', ...args], { cwd: SERVER, env: { ...process.env, ...extra }, encoding: 'utf8', timeout: 30000 });
+  const cli = (args, extra = {}) => spawnSync(process.execPath, ['src/index.js', 'agents', ...args], { cwd: SERVER, env: { ...process.env, ...extra }, encoding: 'utf8', timeout: SPAWN_MS });
   const add = cli(['add', 'cli1', '--name', 'CLI bot', '--profile', 'payments', '--daily', '7', '--per-tx', '99']);
   const token = /\b(lwa_[A-Za-z0-9_-]{43})\b/.exec(add.stdout)?.[1];
   const file = fs.readFileSync(registry, 'utf8');
-  check('agents add prints a 32-byte token once', add.status === 0 && Boolean(token), add.stderr.slice(0, 200));
+  check('agents add prints a 32-byte token once', add.status === 0 && Boolean(token), exitWhy(add));
   check('the registry stores only the SHA-256 of the token', token && !file.includes(token) && file.includes(sha(token)));
   const au = A.authenticate(token);
   check('the new agent authenticates, limits clamped (per-tx 99 -> 25)', au.ok && au.agent.id === 'cli1' && au.agent.limits.dailyLimitUsd === 7 && au.agent.limits.perTxLimitUsd === 25 && same(au.agent.tools, PROFILES.payments));
-  check('agents add refuses an existing id', cli(['add', 'cli1']).status === 1);
+  const dup = cli(['add', 'cli1']);
+  check('agents add refuses an existing id', dup.status === 1, exitWhy(dup));
   const rot = cli(['rotate', 'cli1']);
   const token2 = /\b(lwa_[A-Za-z0-9_-]{43})\b/.exec(rot.stdout)?.[1];
-  check('agents rotate: the new token works, the old one is refused at once', rot.status === 0 && token2 && token2 !== token && A.authenticate(token2).ok && !A.authenticate(token).ok);
+  check('agents rotate: the new token works, the old one is refused at once', rot.status === 0 && token2 && token2 !== token && A.authenticate(token2).ok && !A.authenticate(token).ok, exitWhy(rot));
   const revoked = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).some((e) => e.kind === 'agent_token_revoked' && e.tokenHash === sha(token));
   check('the old token hash is revoked in the ledger', revoked);
   // restoring the pre-rotation file does not bring the old token back (ledger revocation)
@@ -402,14 +407,15 @@ globalThis.fetch = realFetch; // the MCP HTTP client below talks to a real local
   check('restoring an older registry file does not revive a rotated token', !A.authenticate(token).ok);
   fs.writeFileSync(registry, rotated);
   const dis = cli(['disable', 'cli1']);
-  check('agents disable: its token is refused from then on', dis.status === 0 && !A.authenticate(token2).ok && A.getAgent('cli1') === null);
+  check('agents disable: its token is refused from then on', dis.status === 0 && !A.authenticate(token2).ok && A.getAgent('cli1') === null, exitWhy(dis));
   const pre = JSON.parse(rotated); // the copy before disable, cli1 not disabled
   fs.writeFileSync(registry, JSON.stringify(pre));
   check('restoring the file from before disable does not revive the agent', !A.authenticate(token2).ok);
   fs.writeFileSync(registry, fs.readFileSync(registry, 'utf8')); // keep the restored copy: cli1 stays refused by the ledger
   const list = cli(['list']);
-  check('agents list shows every agent and its status', list.status === 0 && /cli1\s+disabled/.test(list.stdout) && /alpha\s+active/.test(list.stdout));
-  check('agents add refuses an inline registry (LEEWAY_AGENTS)', /inline/.test(cli(['add', 'x1'], { LEEWAY_AGENTS_FILE: '', LEEWAY_AGENTS: '{"agents":[]}' }).stderr));
+  check('agents list shows every agent and its status', list.status === 0 && /cli1\s+disabled/.test(list.stdout) && /alpha\s+active/.test(list.stdout), exitWhy(list));
+  const inline = cli(['add', 'x1'], { LEEWAY_AGENTS_FILE: '', LEEWAY_AGENTS: '{"agents":[]}' });
+  check('agents add refuses an inline registry (LEEWAY_AGENTS)', /inline/.test(inline.stderr), exitWhy(inline));
   check('the agents have no MCP tool that adds, rotates or disables an agent', !PROFILES.full.some((x) => /agent/.test(x)));
 }
 
@@ -460,15 +466,15 @@ fs.writeFileSync(reg, JSON.stringify(d));
 out.restored = A.getAgent('s1') !== null;
 console.log(JSON.stringify(out));`);
   const env2 = { ...process.env, LEEWAY_OWNER_KEY_FILE: keyFile, LEEWAY_AGENTS_FILE: reg2, LEEWAY_LEDGER: path.join(kdir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(kdir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(kdir, 'grants.json'), LEEWAY_SESSIONS: path.join(kdir, 'sessions.json'), LEEWAY_APPROVALS: path.join(kdir, 'approvals.json') };
-  const o = spawnSync(process.execPath, [script, pathToFileURL(path.join(SERVER, 'src', 'agents.js')).href, pathToFileURL(path.join(SERVER, 'src', 'owner.js')).href, reg2, uTok], { env: env2, encoding: 'utf8', timeout: 60000 });
+  const o = spawnSync(process.execPath, [script, pathToFileURL(path.join(SERVER, 'src', 'agents.js')).href, pathToFileURL(path.join(SERVER, 'src', 'owner.js')).href, reg2, uTok], { env: env2, encoding: 'utf8', timeout: SPAWN_MS });
   let res = {};
   try { res = JSON.parse(o.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
-  check('owner key: an unsigned registry entry is refused', res.unsigned === true, o.stderr.slice(0, 200));
+  check('owner key: an unsigned registry entry is refused', res.unsigned === true, exitWhy(o));
   check('owner key: adding an agent without the owner signature is refused', res.noSigner === true);
   check('owner key: a signed entry is accepted', res.signed === true);
   check('owner key: raising a limit in the file breaks the signature (agent refused)', res.tampered === true && res.restored === true);
-  const cliAdd = spawnSync(process.execPath, ['src/index.js', 'agents', 'add', 'tty1'], { cwd: SERVER, env: env2, encoding: 'utf8', input: '', timeout: 30000 });
-  check('owner key: `agents add` needs a terminal (owner passphrase)', cliAdd.status === 1 && /terminal/.test(cliAdd.stderr), cliAdd.stderr.slice(0, 160));
+  const cliAdd = spawnSync(process.execPath, ['src/index.js', 'agents', 'add', 'tty1'], { cwd: SERVER, env: env2, encoding: 'utf8', input: '', timeout: SPAWN_MS });
+  check('owner key: `agents add` needs a terminal (owner passphrase)', cliAdd.status === 1 && /terminal/.test(cliAdd.stderr), exitWhy(cliAdd));
 }
 
 merchant.close();
