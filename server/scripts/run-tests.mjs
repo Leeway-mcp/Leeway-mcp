@@ -113,6 +113,7 @@ export const STEPS = [
   "node scripts/verified-vectors.mjs --check",
   "node test/verified-10.js",
   "node test/mpp.js",
+  "node test/paid-mcp.js",
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
   "node test/try.js",

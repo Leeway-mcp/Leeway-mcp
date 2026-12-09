@@ -26,7 +26,7 @@ export { elicitSetting };
 { const s = elicitSetting(); if (s.error) configErrors.push(s.error); }
 
 /** The tools whose parked result can start an elicitation (the tools that park a spend for an owner decision). */
-export const ELICIT_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'];
+export const ELICIT_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay', 'revoke_allowance']; // x402_mcp_pay: LEEWAY_PAID_MCP=preview only
 export const ELICIT_MAX_PER_WINDOW = 5;
 export const ELICIT_WINDOW_MS = 10 * 60_000;
 const MAX_WAIT_MS = 15 * 60_000;

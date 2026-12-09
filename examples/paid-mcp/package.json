@@ -1,0 +1,20 @@
+{
+  "name": "leeway-paid-mcp-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway as the payer for x402-priced MCP tools (@x402/mcp), preview: a local paid MCP server with a stub facilitator, testnet terms, nothing settled",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "agent": "node agent.mjs",
+    "agent:offline": "node agent.mjs --offline"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@x402/core": "2.33.0",
+    "@x402/evm": "2.33.0",
+    "@x402/mcp": "2.33.0",
+    "leeway-mcp": "file:../../server",
+    "viem": "2.57.17",
+    "zod": "4.6.7"
+  }
+}

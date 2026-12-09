@@ -90,7 +90,8 @@ check('on: descriptions and input schemas are unchanged', toolsOn.every((t, i) =
 {
   const byName = Object.fromEntries(toolsOn.map((t) => [t.name, t]));
   const cardTools = toolsOn.filter((t) => CARD_TOOLS.includes(t.name));
-  check('every card tool is in the full profile', cardTools.length === CARD_TOOLS.length, cardTools.map((t) => t.name).join(','));
+  // x402_mcp_pay is a card tool registered only with LEEWAY_PAID_MCP=preview (flag off here)
+  check('every card tool is in the full profile (x402_mcp_pay only with LEEWAY_PAID_MCP=preview)', cardTools.length === CARD_TOOLS.filter((t) => t !== 'x402_mcp_pay').length && CARD_TOOLS.includes('x402_mcp_pay'), cardTools.map((t) => t.name).join(','));
   check('card tools link the card: _meta.ui.resourceUri and the legacy flat _meta["ui/resourceUri"] are ui://leeway/approval-card', cardTools.every((t) => t._meta?.ui?.resourceUri === CARD_URI && t._meta['ui/resourceUri'] === CARD_URI));
   check('non-card tools link no UI', toolsOn.filter((t) => !CARD_TOOLS.includes(t.name)).every((t) => !t._meta?.ui?.resourceUri && !t._meta?.['ui/resourceUri']));
   const writes = toolsOn.filter((t) => t.annotations?.readOnlyHint !== true);

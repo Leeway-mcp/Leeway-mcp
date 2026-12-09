@@ -44,7 +44,8 @@ check('the profile catalogue names every registered tool exactly once (no drift)
 const registered = [...fs.readFileSync('src/tools.js', 'utf8').matchAll(/server\.registerTool\('([a-z0-9_]+)'/g)].map((m) => m[1]);
 check('every tool registered in tools.js is in the profile catalogue', same(registered, KNOWN_TOOLS), registered.filter((t) => !KNOWN_TOOLS.includes(t)).concat(KNOWN_TOOLS.filter((t) => !registered.includes(t))).join(', ') || `${registered.length} tools`);
 // 0.8 on-chain limits: with the flag on, every registered tool is in a profile; the two extra tools exist only then
-const OLENV = { LEEWAY_ONCHAIN_LIMITS: 'spend-permissions' };
+// LEEWAY_PAID_MCP=preview adds x402_mcp_pay the same way (flag-gated); with both flags on, the catalogue is every registered tool
+const OLENV = { LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_PAID_MCP: 'preview' };
 const olCat = catalogue(OLENV);
 check('flag on: the catalogue is every registered tool (on-chain limit tools included)', same(olCat.all, registered) && same(olCat.profiles.full, registered), `${olCat.all.length} tools`);
 check('flag on: every registered tool is in at least one profile', registered.every((t) => Object.values(olCat.profiles).some((p) => p.includes(t))));

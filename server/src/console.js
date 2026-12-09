@@ -272,7 +272,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const tp = env === process.env ? activeTools : resolveTools(env);
   if (tp.errors.length) bad('tool profile', tp.errors.join('; '), `use LEEWAY_PROFILE=${Object.keys(PROFILES).join('|')} or a valid LEEWAY_TOOLS list; the server refuses to start until then`);
   else {
-    const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].includes(t));
+    const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay'].includes(t));
     ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
     if (tp.source === 'LEEWAY_TOOLS' && String(env.LEEWAY_PROFILE ?? '').trim()) warn('tool profile', `LEEWAY_TOOLS replaces LEEWAY_PROFILE=${String(env.LEEWAY_PROFILE).trim()}: the profile is not applied`, 'unset one of them; LEEWAY_TOOLS wins whenever it is set');
   }

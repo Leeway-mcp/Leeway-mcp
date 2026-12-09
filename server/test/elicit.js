@@ -398,6 +398,13 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   await client.close();
 }
 
+/* ---- next/1.3.0: every card tool that parks a spend can start a prompt (x402_mcp_pay, paid MCP preview) ---- */
+{
+  const { CARD_TOOLS, READ_BACK } = await import('../src/card.js');
+  const parking = CARD_TOOLS.filter((t) => !(t in READ_BACK) && t !== 'propose_intent');
+  check('ELICIT_TOOLS covers every card tool that parks a spend (x402_mcp_pay included)', parking.every((t) => elicit.ELICIT_TOOLS.includes(t)) && elicit.ELICIT_TOOLS.includes('x402_mcp_pay'), parking.filter((t) => !elicit.ELICIT_TOOLS.includes(t)).join(','));
+}
+
 /* ---- logs ---- */
 {
   const tokens = [link, ...serverLogs].filter((x) => /decide\?t=/.test(x)).map((u) => new URL(u).searchParams.get('t').split('.')[1]);

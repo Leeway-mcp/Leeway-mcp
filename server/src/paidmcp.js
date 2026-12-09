@@ -1,0 +1,341 @@
+// Paid MCP tools (x402 over the MCP transport), preview: off by default (LEEWAY_PAID_MCP=preview).
+// Design and threat model: docs/design/paid-mcp-tools.md.
+//
+// An MCP server that charges per tool call answers an unpaid tools/call with a payment challenge (x402 PaymentRequired)
+// and runs the tool when the retried call carries a signed payment in params._meta["x402/payment"]. Spec read
+// 2026-12-08: specs/transports-v2/mcp.md of the x402 repo (isError result, PaymentRequired in structuredContent and as
+// JSON in content[0].text; settlement in result._meta["x402/payment-response"]). Clients read 2026-12-08: @x402/mcp
+// 2.33.0 (also takes the challenge from a JSON-RPC error 402 or -32042, error.data or error.data.x402) and Cloudflare
+// agents 0.35.1 `agents/x402` (challenge in result._meta["x402/error"], payment sent as a base64 string).
+//
+// Leeway is the payer: x402_mcp_pay returns a PaymentPayload the agent's MCP client puts in _meta, and every payment
+// goes through payX402, the same gate as x402_pay (schemes, splits, pinned USDC domain, pay-to reputation, look-alikes,
+// recipient screening, policy file, budget sessions, approvals, ledger). Three rules are specific to this path:
+//
+//   1. Provenance: the requirements are never taken from the caller. Leeway asks the server itself (its own MCP
+//      connection to server_url, the same tool and arguments, no payment) and pays only an option that is in BOTH the
+//      server's answer to Leeway and the `accepts` the caller saw. Policy, sessions and the counterparty are decided on
+//      the server's host, exactly as x402_pay decides on the URL it fetched.
+//   2. Pins: the first paid call to a server (host:port) pins its pay-to, and each tool's price per Leeway chain and
+//      asset, on what payX402 signs (the atomic amount; for upto the maximum), never on the merchant's spelling of it.
+//      A later pay-to switch or a raised price goes to the owner (x402Hold in payX402): no micro-allowance, grant,
+//      session or mandate covers it. An approved payment moves the pins. Checks and writes run under a per-server lock.
+//   3. One payment per call: the caller's idempotency key covers one tool call. A retry with the same key and the same
+//      accepts gets the recorded PaymentPayload back (same EIP-3009 nonce: it can be settled once at most); the same key
+//      with other accepts (a server that asks again at another price or pay-to inside one call) is refused.
+//
+// Nothing here signs: payX402 does, after the gate. The synthetic fetch below hands payX402 the challenge Leeway read
+// and captures the signed payload instead of sending it anywhere; the client sends it to the server it is talking to.
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { payX402 } from './execute.js';
+import { recordEvent, normCounterparty } from './policy.js';
+import { configErrors } from './config.js';
+import { showDiff } from './lookalike-core.js';
+import { challengeFromResult, challengeFromError, META_PAYMENT } from './paidmcp-core.js';
+export { challengeFromResult, challengeFromError, META_PAYMENT, META_PAYMENT_RESPONSE, META_CF_ERROR } from './paidmcp-core.js';
+
+const env = process.env;
+const lc = (s) => String(s ?? '').toLowerCase();
+
+/* ---------------- flags ---------------- */
+// LEEWAY_PAID_MCP: off (default) | preview. LEEWAY_PAID_MCP_LOCAL: off (default) | on, lets server_url name this machine
+// or a private network (plain http on loopback, private / loopback / link-local IP literals on https), for local
+// servers and tests. Both are read at call time; any other value is a configuration error and counts as off (fail
+// closed). configfile.js lets a config file set them to off only: they are enabled from the client env.
+{
+  const raw = String(env.LEEWAY_PAID_MCP ?? '').trim().toLowerCase();
+  if (raw && !['off', 'preview'].includes(raw)) configErrors.push(`LEEWAY_PAID_MCP="${env.LEEWAY_PAID_MCP}" is invalid: expected off or preview`);
+  const loc = String(env.LEEWAY_PAID_MCP_LOCAL ?? '').trim().toLowerCase();
+  if (loc && !['off', 'on'].includes(loc)) configErrors.push(`LEEWAY_PAID_MCP_LOCAL="${env.LEEWAY_PAID_MCP_LOCAL}" is invalid: expected off or on`);
+}
+export const paidMcpOn = (e = process.env) => String(e.LEEWAY_PAID_MCP ?? '').trim().toLowerCase() === 'preview';
+export const paidMcpLocal = (e = process.env) => String(e.LEEWAY_PAID_MCP_LOCAL ?? '').trim().toLowerCase() === 'on';
+export const PAID_MCP_DISABLED = 'paid MCP tools are disabled (LEEWAY_PAID_MCP is off; set LEEWAY_PAID_MCP=preview in the MCP client config env to pay x402-priced MCP tool calls). Nothing was signed';
+
+/* ---------------- input checks ---------------- */
+const TOOL_RE = /^[A-Za-z0-9_.\-/]{1,128}$/;
+const MAX_ARGS_CHARS = 65536;
+const MAX_ACCEPTS = 8;
+/** A challenge larger than this (as JSON) is refused: no honest PaymentRequired is near it. */
+export const MAX_CHALLENGE_CHARS = 65536;
+const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h) || h === '[::1]';
+// IP literals of this machine or a private network (the WHATWG parser has already normalised IPv4 forms like 0x7f.1)
+function privateLiteral(h) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (h.startsWith('[')) {
+    const v6 = h.slice(1, -1);
+    return v6 === '::1' || v6 === '::' || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith('::ffff:');
+  }
+  return h === 'localhost' || h.endsWith('.localhost');
+}
+/**
+ * Why `serverUrl` cannot be a paid MCP server Leeway talks to, or null. Streamable HTTP only (a stdio server has no
+ * host the policy could name); https; no credentials in the URL, no fragment. This machine and private networks
+ * (plain http on loopback, private, loopback and link-local IP literals on https) only with LEEWAY_PAID_MCP_LOCAL=on.
+ * A host NAME that resolves to a private address is not caught here (see the design, limits).
+ */
+export function serverUrlProblem(serverUrl, e = process.env) {
+  let u;
+  try { u = new URL(String(serverUrl)); } catch { return 'server_url is not a URL'; }
+  const local = paidMcpLocal(e);
+  if (u.protocol === 'http:') {
+    if (!LOOPBACK(u.hostname)) return `server_url must be https, not ${u.protocol}//${u.hostname}: a payment is decided on the server's host, so nobody on the path may change the price or the pay-to`;
+    if (!local) return 'server_url is plain http on this machine: allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env (local servers and tests)';
+  } else if (u.protocol !== 'https:') return `server_url must be https, not ${u.protocol}`;
+  else if (privateLiteral(u.hostname) && !local) return `server_url names this machine or a private network (${u.hostname}): allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env`;
+  if (u.username || u.password) return 'server_url must not carry credentials';
+  if (u.hash) return 'server_url must not carry a fragment';
+  if (/^0x[0-9a-f]{40}$/i.test(u.hostname)) return 'server_url host looks like an address: paid MCP servers are identified by their host';
+  return null;
+}
+/** The URL payX402 decides on: the server endpoint, with the tool in the fragment (the ledger's urlKey drops it; the approval binds it). */
+export const resourceUrlOf = (serverUrl, tool) => { const u = new URL(String(serverUrl)); u.hash = `tool=${encodeURIComponent(tool)}`; return u.href; };
+
+/* ---------------- what Leeway asks the server itself ---------------- */
+/** Leeway's own refusals of a probe (deadline, size): their message is ours, never the server's text. */
+export class ProbeError extends Error {}
+export const PROBE_DEADLINE_MS = 30_000;
+export const PROBE_MAX_BYTES = 1 << 20;
+// a fetch for the MCP SDK: no redirect, every request aborted with the probe, and every answer cut at `maxBytes` (an
+// endless SSE event or a huge JSON body errors instead of growing in memory)
+function boundedFetch(fetchImpl, ctrl, maxBytes) {
+  return async (input, init = {}) => {
+    const c = new AbortController();
+    const stop = () => c.abort();
+    if (ctrl.signal.aborted || init.signal?.aborted) c.abort();
+    ctrl.signal.addEventListener('abort', stop, { once: true });
+    init.signal?.addEventListener?.('abort', stop, { once: true });
+    const res = await fetchImpl(input, { ...init, redirect: 'error', signal: c.signal });
+    const declared = Number(res.headers?.get?.('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) { const err = new ProbeError(`the server's answer is larger than ${maxBytes} bytes`); ctrl.abort(err); throw err; }
+    if (!res.body) return res;
+    let n = 0;
+    const limited = res.body.pipeThrough(new TransformStream({
+      transform(chunk, out) {
+        n += chunk.byteLength;
+        if (n > maxBytes) { const err = new ProbeError(`the server's answer is larger than ${maxBytes} bytes`); out.error(err); ctrl.abort(err); return; }
+        out.enqueue(chunk);
+      },
+    }));
+    return new Response(limited, { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
+}
+/**
+ * Calls `tool` on the Streamable HTTP MCP server at `serverUrl` with `args` and no payment, over Leeway's own MCP
+ * connection, and returns the payment challenge it answers with. Redirects are refused (as for x402); the whole probe
+ * (connect, initialized notification, the call) has one deadline, every request is aborted with it, and every answer
+ * is cut at PROBE_MAX_BYTES. The call is a real tools/call: a tool that does not ask for payment RUNS (it was free).
+ * @returns {Promise<{ paymentRequired: object, form: string } | { free: true }>}
+ */
+export async function probeTool({ serverUrl, tool, args, fetchImpl = globalThis.fetch, timeoutMs = 15000, deadlineMs = PROBE_DEADLINE_MS, maxBytes = PROBE_MAX_BYTES }) {
+  const ctrl = new AbortController();
+  const client = new Client({ name: 'leeway-paid-mcp', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(serverUrl), { fetch: boundedFetch(fetchImpl, ctrl, maxBytes) });
+  const run = (async () => {
+    await client.connect(transport, { timeout: timeoutMs, signal: ctrl.signal });
+    let result;
+    try { result = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: timeoutMs, signal: ctrl.signal }); } catch (e) {
+      const c = challengeFromError(e);
+      if (c) return c;
+      throw e;
+    }
+    return challengeFromResult(result) ?? { free: true };
+  })();
+  run.catch(() => {}); // when the deadline wins, the abandoned run's rejection is expected
+  let timer;
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => { const err = new ProbeError(`no complete answer within ${Math.round(deadlineMs / 1000)} s`); ctrl.abort(err); reject(err); }, deadlineMs); });
+  try {
+    return await Promise.race([run, deadline]);
+  } catch (e) {
+    // Leeway's own reason (size cap, deadline) wins over whatever the SDK made of the aborted request
+    if (ctrl.signal.reason instanceof ProbeError) throw ctrl.signal.reason;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    ctrl.abort();
+    await client.close().catch(() => {});
+  }
+}
+// what the caller is told when the probe fails: Leeway's own words, or the HTTP / MCP status, never the server's text
+function probeFailure(e) {
+  if (e instanceof ProbeError) return e.message;
+  if (e?.cause instanceof ProbeError) return e.cause.message;
+  if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return 'the server redirected; redirects are not followed';
+  if (Number.isInteger(e?.code) && e.code >= 100 && e.code <= 599) return `HTTP ${e.code}`;
+  if (Number.isInteger(e?.code)) return `MCP error ${e.code}`;
+  if (e?.name === 'AbortError' || /aborted/i.test(String(e?.message))) return 'the request was aborted';
+  return 'the connection failed or the answer was not MCP';
+}
+
+/* ---------------- pins: pay-to per server, price per tool ---------------- */
+const PINS_V = 2;
+const pinsFile = () => env.LEEWAY_PAID_MCP_PINS || path.join(path.dirname(env.LEEWAY_SESSIONS || env.LEEWAY_LEDGER || path.join(os.homedir(), '.leeway-mcp', 'ledger.json')), 'paid-mcp-pins.json');
+const isMap = (o) => Boolean(o && typeof o === 'object' && !Array.isArray(o));
+/** The pins; `corrupt` (a file that cannot be read or is not version 2) makes every payment go to the owner. */
+function readPins() {
+  let text;
+  try { text = fs.readFileSync(pinsFile(), 'utf8'); } catch (e) {
+    return e?.code === 'ENOENT' ? { v: PINS_V, payTo: {}, price: {} } : { corrupt: true, why: `cannot read ${pinsFile()} (${e?.code ?? e?.message})` };
+  }
+  try {
+    const p = JSON.parse(text);
+    if (isMap(p) && p.v === PINS_V && isMap(p.payTo) && isMap(p.price)) return p;
+  } catch { /* corrupt below */ }
+  return { corrupt: true, why: `${pinsFile()} is not a version ${PINS_V} pins file` };
+}
+function writePins(p) {
+  const f = pinsFile();
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const tmp = `${f}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(p), { mode: 0o600, flag: 'wx' }); // exclusive: never through a planted file
+  try { fs.renameSync(tmp, f); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* gone */ } throw e; }
+}
+// one server = host:port as the WHATWG parser writes it (lower case, punycode, default port dropped), whatever the path
+const serverKey = (scope, serverUrl) => `${scope}|${new URL(serverUrl).host}`;
+const priceKey = (scope, serverUrl, tool, chain, asset) => `${serverKey(scope, serverUrl)}|${tool}|${chain}|${lc(asset)}`;
+const when = (at) => String(at ?? '').slice(0, 16).replace('T', ' ');
+/**
+ * What changed against the pins for this server and tool: owner-facing reasons (empty when nothing did). `atomic` and
+ * `chain` are what payX402 signs. An unreadable pins file, pinned price or current price holds for the owner.
+ */
+export function pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset, pins = readPins() }) {
+  const host = new URL(serverUrl).host;
+  if (pins.corrupt) return [`paid MCP pins unreadable (${pins.why}): every paid MCP payment goes to the owner until the file is repaired or removed`];
+  const out = [];
+  const pt = pins.payTo[serverKey(scope, serverUrl)];
+  if (pt && lc(pt.payTo) !== lc(payTo)) out.push(`paid MCP pay-to switch: ${host} was paid at ${lc(pt.payTo)} (pinned ${when(pt.at)} UTC) and now asks for ${lc(payTo)} (differs at ${showDiff(payTo, pt.payTo)}); the owner compares the full address (no micro-allowance, grant, session or mandate covers it)`);
+  if (typeof atomic !== 'bigint' || !chain) { out.push(`paid MCP price unreadable for tool ${tool} on ${host}: the owner decides`); return out; }
+  const pr = pins.price[priceKey(scope, serverUrl, tool, chain, asset)];
+  if (pr && !/^\d{1,78}$/.test(String(pr.amount))) out.push(`paid MCP pinned price unreadable for tool ${tool} on ${host}: the owner decides`);
+  else if (pr && atomic > BigInt(pr.amount)) out.push(`paid MCP price raised: tool ${tool} on ${host} was ${BigInt(pr.amount)} atomic units on ${chain} (pinned ${when(pr.at)} UTC) and now asks for ${atomic} (no micro-allowance, grant, session or mandate covers a raised price)`);
+  return out;
+}
+/**
+ * After a payment was handed out: pin its pay-to and price (what was signed). A pin that differs from what the check
+ * saw (another process wrote it meanwhile) is only replaced when the owner approved this payment. A corrupt file is
+ * never overwritten (it keeps holding until the owner repairs it).
+ */
+function pinAfterPayment({ scope, serverUrl, tool, signed, seen, ownerApproved, now = new Date() }) {
+  try {
+    const p = readPins();
+    if (p.corrupt) return;
+    const at = now.toISOString();
+    const sk = serverKey(scope, serverUrl), pk = priceKey(scope, serverUrl, tool, signed.chain, signed.asset);
+    const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    if (ownerApproved || same(p.payTo[sk], seen.payTo)) p.payTo[sk] = { payTo: lc(signed.payTo), at };
+    if (ownerApproved || same(p.price[pk], seen.price)) p.price[pk] = { amount: signed.atomic.toString(), scheme: signed.scheme, at };
+    writePins(p);
+  } catch { /* best effort: a pin that could not be written only means the next change is not seen as one */ }
+}
+/** Test and doctor helper: the pins as stored. */
+export const pinsForTest = () => readPins();
+
+// per-server lock (in this process): the pin check inside payX402 and the pin write after it run one payment at a time
+// per server, so parallel first payments cannot each pass "no pin yet" (red team AJ-2). Across processes, see the design.
+const locks = new Map();
+async function withServerLock(key, fn) {
+  const prev = locks.get(key) ?? Promise.resolve();
+  let release;
+  const mine = new Promise((r) => { release = r; });
+  const chain = prev.then(() => mine);
+  locks.set(key, chain);
+  await prev;
+  try { return await fn(); } finally { release(); if (locks.get(key) === chain) locks.delete(key); }
+}
+
+/* ---------------- x402_mcp_pay ---------------- */
+// the fields an option is matched on between the server's answer to Leeway and the caller's view
+const optionKey = (o) => JSON.stringify([o?.scheme, o?.network, lc(o?.asset), String(o?.amount ?? o?.maxAmountRequired ?? ''), lc(o?.payTo), lc(o?.extra?.facilitatorAddress ?? '')]);
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
+const unb64 = (s) => { try { return JSON.parse(Buffer.from(String(s), 'base64').toString('utf8')); } catch { return null; } };
+const NOT_SENT = 'Nothing was signed';
+const OWNER_APPROVAL = /^[0-9A-F]{6}([0-9A-F]{10})?$/i;
+
+/**
+ * x402_mcp_pay: a signed x402 PaymentPayload for one paid MCP tool call, or why not. Leeway asks `serverUrl` for the
+ * tool's price itself, pays only an option the caller's `accepts` also lists, through the x402_pay gate. The payload is
+ * returned as `result` (put it in params._meta["x402/payment"]; `payment_token` is its base64 form for servers that
+ * read a string, such as Cloudflare's agents/x402). The spend is recorded when the payload is returned: from then on
+ * the server can settle it until it expires, whatever it answers.
+ */
+export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, maxUsd, approvalId, probe = probeTool }) {
+  if (!paidMcpOn()) return { status: 'blocked', reason: PAID_MCP_DISABLED };
+  const bad = serverUrlProblem(serverUrl);
+  if (bad) return { status: 'blocked', reason: `${bad}. ${NOT_SENT}` };
+  if (typeof tool !== 'string' || !TOOL_RE.test(tool)) return { status: 'blocked', reason: `tool must be an MCP tool name (1-128 characters: letters, digits, _ . - /). ${NOT_SENT}` };
+  if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > MAX_ARGS_CHARS) return { status: 'blocked', reason: `arguments must be an object of at most ${MAX_ARGS_CHARS} characters as JSON. ${NOT_SENT}` };
+  if (!Array.isArray(accepts) || !accepts.length || accepts.length > MAX_ACCEPTS) return { status: 'blocked', reason: `accepts must list the 1 to ${MAX_ACCEPTS} payment options the server offered the client. ${NOT_SENT}` };
+  const host = new URL(serverUrl).host;
+  const counterparty = normCounterparty(new URL(serverUrl).hostname);
+  // a refusal the server's own answer caused: its own ledger kind (x402_mcp_refused, capped per hour like x402_unsupported),
+  // never policy_denied, so a server cannot drive spend radar's denial_burst or a radar pause (red team AJ-4)
+  const refuse = (reason, extra = {}) => {
+    recordEvent('x402_mcp_refused', { tool: 'x402_mcp', mcpTool: tool, usd: 0, counterparty, reasons: [reason.slice(0, 160)], ...(ctx.agent?.id && { agentId: ctx.agent.id }) });
+    return { status: 'blocked', reason, server: host, tool, ...extra };
+  };
+
+  // 1. the server's own answer to Leeway
+  let seen;
+  try { seen = await probe({ serverUrl, tool, args, fetchImpl: ctx.paidMcpFetch ?? globalThis.fetch }); } catch (e) {
+    return { status: 'blocked', reason: `Leeway could not read the price of ${tool} from ${host} itself (${probeFailure(e)}): a payment is only signed for requirements the server gave Leeway. ${NOT_SENT}`, server: host, tool };
+  }
+  if (seen.free) return { status: 'free', server: host, tool, note: `${host} did not ask Leeway to pay for ${tool}: the tool ran on Leeway's call without payment. Call it again without payment, or check the server.` };
+  const pr = seen.paymentRequired;
+  let prChars = Infinity;
+  try { prChars = JSON.stringify(pr).length; } catch { /* refused below */ }
+  if (prChars > MAX_CHALLENGE_CHARS) return refuse(`${host} answered with a payment challenge of more than ${MAX_CHALLENGE_CHARS} characters: refused. ${NOT_SENT}`);
+  if (pr.x402Version !== 2) return refuse(`${host} answered with x402 version ${JSON.stringify(pr.x402Version ?? null)}: the MCP transport is defined for x402 v2 only. ${NOT_SENT}`);
+
+  // 2. pay only what both the server told Leeway and the caller saw
+  const theirs = new Set(accepts.filter((o) => o && typeof o === 'object').map(optionKey));
+  const both = (Array.isArray(pr.accepts) ? pr.accepts : []).filter((o) => o && typeof o === 'object' && theirs.has(optionKey(o)));
+  if (!both.length) {
+    const shown = (pr.accepts ?? []).slice(0, 3).map((o) => `${String(o?.scheme).slice(0, 20)}/${String(o?.network).slice(0, 30)} ${String(o?.amount ?? o?.maxAmountRequired).slice(0, 40)} to ${String(o?.payTo).slice(0, 42)}`).join('; ');
+    return refuse(`the payment options ${host} gave Leeway for ${tool} (${shown || 'none'}) are not the ones the client saw: the price or the pay-to changed between the two answers, or something between the client and the server altered them. Leeway pays only an option both answers name. ${NOT_SENT}`);
+  }
+
+  // 3. the x402_pay gate, fed the server's own challenge; the signed payload is captured, never sent by Leeway
+  const scope = ctx.agent?.bindId ?? '';
+  const url = resourceUrlOf(serverUrl, tool);
+  const challenge = { ...pr, x402Version: 2, accepts: both };
+  return withServerLock(serverKey(scope, serverUrl), async () => {
+    let captured = null, signed = null, seenPins = null;
+    const fetchImpl = async (_u, init = {}) => {
+      const sig = init.headers?.['PAYMENT-SIGNATURE'];
+      if (!sig) return new Response('{}', { status: 402, headers: { 'PAYMENT-REQUIRED': b64(challenge), 'content-type': 'application/json' } });
+      captured = unb64(sig);
+      return new Response(JSON.stringify({ handed_to_client: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    // payX402 hands the hold what it will sign: the atomic amount (upto: the maximum), the Leeway chain, the asset, the pay-to
+    const x402Hold = ({ atomic, chain, asset, payTo, scheme }) => {
+      const pins = readPins();
+      signed = { atomic, chain, asset, payTo, scheme };
+      seenPins = pins.corrupt ? null : { payTo: pins.payTo[serverKey(scope, serverUrl)], price: typeof atomic === 'bigint' && chain ? pins.price[priceKey(scope, serverUrl, tool, chain, asset)] : undefined };
+      return pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset, pins });
+    };
+    const r = await payX402({ ...ctx, x402Hold }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
+
+    if (r.status === 'paid' && captured) {
+      if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins, ownerApproved: Boolean(approvalId) && OWNER_APPROVAL.test(String(r.approved_by ?? '')) });
+      const validBefore = captured.payload?.authorization?.validBefore ?? captured.payload?.permit2Authorization?.deadline ?? null;
+      const { body: _b, receipt: _r, content_type: _c, http_status: _h, status: _s, ...rest } = r;
+      return {
+        status: 'authorized', ...rest, server: host, tool,
+        ...(validBefore && { valid_until: new Date(Number(validBefore) * 1000).toISOString() }),
+        result: captured, payment_token: b64(captured),
+        note: `Put result in params._meta["${META_PAYMENT}"] of the same tools/call (payment_token is the base64 form for servers that read a string). Recorded as spent now: ${host} can settle it until it expires, whatever it answers. Retry a lost call with the same idempotency_key to get the same payment back, never a second one.`,
+      };
+    }
+    if (r.status === 'pending_approval') return { ...r, server: host, tool, next: `${r.next ?? ''} Call x402_mcp_pay again with the same arguments, the same idempotency_key and approval_id.`.trim() };
+    return { ...r, server: host, tool };
+  });
+}

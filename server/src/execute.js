@@ -991,13 +991,23 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     const { grant, session, coveredReasons, ...rest } = pol;
     pol = { ...rest, decision: 'needs_approval', reasons: [...(pol.decision === 'allow' ? coveredReasons ?? [] : pol.reasons), 'on-chain limits: an "upto" payment is not funded by the on-chain permission; if you approve, the agent pays the maximum from its own wallet'] };
   }
+  // paid MCP tools (paidmcp.js, LEEWAY_PAID_MCP=preview): what the caller pinned for this server and tool (its pay-to,
+  // its price) changed. The owner decides this one payment: no micro-allowance, grant, budget session or intent mandate
+  // covers it, and no session is offered from the approval. Never turns a deny into anything else. Unset for x402_pay.
+  // It is given what is signed below (red team AJ-1): the atomic amount (for upto: the maximum) and the Leeway chain,
+  // never the merchant's spelling of them (legacy network names, maxAmountRequired, zero-padded amounts, the scheme).
+  const held = typeof ctx.x402Hold === 'function' && pol.decision !== 'deny' ? ctx.x402Hold({ url, option, usd, atomic, chain, asset: lc(option.asset), payTo: lc(option.payTo), scheme: option.scheme }) : null;
+  if (held?.length) {
+    const { grant, session, coveredReasons, ...rest } = pol;
+    pol = { ...rest, decision: 'needs_approval', reasons: [...(pol.decision === 'allow' ? coveredReasons ?? [] : pol.reasons), ...held] };
+  }
   const what = upto ? `up to $${usd} USDC (upto, charged at the maximum)` : `$${usd} USDC`;
   const g = await gate({
     kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${url}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
     details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} USDC → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: upto ? ['upto: the merchant decides the final amount, up to this maximum'] : [], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
-    grantable: false, sessionHost: x402Host, meta: x402Meta, agent: ctx.agent,
+    grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent,
     // an intent mandate covers x402 only for the scheme it names (exact unless the owner approved upto)
-    intent: f || (ol && upto) ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable },
+    intent: f || (ol && upto) || held?.length ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable },
   });
   if (!g.ok) return { ...g.out, ...view };
   let pull = null;

@@ -28,7 +28,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SERVER_ENTRY = path.join(HERE, '..', 'index.js');
 
 /** Leeway MCP tools that sign or move value. A framework binding maps their "parked" outcome to its approval flow. */
-export const SIGNING_TOOLS = Object.freeze(['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission']);
+// x402_mcp_pay (paid MCP tools preview): signs an x402 payment, so a lost answer is never "nothing was sent" (red team AJ-6)
+export const SIGNING_TOOLS = Object.freeze(['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay']);
 
 /** Default per-call timeout for reads. */
 export const DEFAULT_CALL_TIMEOUT_MS = 120_000;

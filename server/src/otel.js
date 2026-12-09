@@ -255,7 +255,7 @@ function parentOf(extra) {
 
 /* ---------------- tool spans ---------------- */
 // tools whose result carries a decision, an approval or a payment outcome: their JSON result is read (whitelisted fields)
-const DECISION_TOOLS = new Set(['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'policy_check', 'policy_explain', 'simulate_tx', 'approval_status', 'propose_intent', 'equity_policy_check', 'swap_quote']);
+const DECISION_TOOLS = new Set(['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay', 'revoke_allowance', 'revoke_onchain_permission', 'policy_check', 'policy_explain', 'simulate_tx', 'approval_status', 'propose_intent', 'equity_policy_check', 'swap_quote']);
 const DRY_RUN = new Set(['policy_check', 'policy_explain', 'simulate_tx', 'equity_policy_check', 'swap_quote']);
 const DECISIONS = new Set(['allow', 'needs_approval', 'deny']);
 

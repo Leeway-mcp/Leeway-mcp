@@ -321,6 +321,7 @@ Budget sessions shipped for x402 in 0.7.5. Next on the payments side:
 |---|---|---|
 | Docs in market language | A side-by-side of how budget sessions relate to sessions and mandates in other payment protocols: [MARKET.md](MARKET.md) (plain-English mapping, honest gaps, site follow-up proposal) | 🔨 drafted, pending review |
 | More protocols | MPP (Machine Payments Protocol) `charge` payments under the same policy as x402, as a preview behind `LEEWAY_MPP=preview` ([MPP.md](MPP.md)); Tempo and Stripe methods stay refused until reviewed ([E2E-MPP.md](E2E-MPP.md)) | 🟡 1.0.0 (preview) · e2e against a local reference server: done · live run: owner step |
+| Paid MCP tools | Leeway as the payer for x402-priced MCP tool calls (`@x402/mcp` hook, `leeway-mcp/adapters/x402-mcp`; any MCP SDK client): Leeway checks the price with the server itself, pays through the `x402_pay` gate, parks a pay-to switch or a raised price, one payment per call by idempotency key; preview behind `LEEWAY_PAID_MCP=preview` ([design](design/paid-mcp-tools.md), [example](../examples/paid-mcp/)). Needs a hands-on red team before any release | 🟡 preview · 1.3.0 target · on `feat/paid-mcp`, not merged · red team: pending |
 
 ### Robinhood stocks as a niche demo 🧭
 
