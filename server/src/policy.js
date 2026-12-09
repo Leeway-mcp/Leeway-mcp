@@ -1073,6 +1073,8 @@ function cleanMeta(m) {
   // when an owner approval covered the spend, or once it is paid at least $0.01 on two different UTC days (rememberCounterparty)
   if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.payTo === 'string' && /^0x[0-9a-f]{40}$/.test(m.payTo.toLowerCase())) out.payTo = m.payTo.toLowerCase();
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
+  // an x402 spend made for a paid MCP tool call (x402_mcp_pay): paidmcp.js reads it to tell a missing pins file from none yet
+  if (out.tool === 'x402' && m.via === 'mcp') out.via = 'mcp';
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
   // a module signer path (safe-allowance, safe-roles): which signer, the module or Roles modifier, and the role key
@@ -2760,6 +2762,13 @@ export function ledgerEntries({ days = 2, now = Date.now() } = {}) {
   const c = readLog();
   const t = new Date(now).getTime();
   return Array.from({ length: Math.max(1, days) }, (_, i) => dayOf(t - (days - 1 - i) * 24 * HOUR_MS)).flatMap((d) => c.byDay.get(d) ?? []);
+}
+
+/** Whether the ledger holds an x402 spend made for a paid MCP tool call (`via: "mcp"`): a missing pins file is then corrupt. */
+export function ledgerHasPaidMcpSpend() {
+  const c = readLog();
+  for (const es of c.byDay.values()) if (es.some((e) => e.via === 'mcp')) return true;
+  return false;
 }
 
 /**

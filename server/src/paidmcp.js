@@ -33,7 +33,7 @@ import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { payX402 } from './execute.js';
-import { recordEvent, normCounterparty } from './policy.js';
+import { recordEvent, normCounterparty, ledgerHasPaidMcpSpend } from './policy.js';
 import { configErrors } from './config.js';
 import { showDiff } from './lookalike-core.js';
 import { challengeFromResult, challengeFromError, META_PAYMENT } from './paidmcp-core.js';
@@ -180,11 +180,18 @@ function probeFailure(e) {
 const PINS_V = 2;
 const pinsFile = () => env.LEEWAY_PAID_MCP_PINS || path.join(path.dirname(env.LEEWAY_SESSIONS || env.LEEWAY_LEDGER || path.join(os.homedir(), '.leeway-mcp', 'ledger.json')), 'paid-mcp-pins.json');
 const isMap = (o) => Boolean(o && typeof o === 'object' && !Array.isArray(o));
-/** The pins; `corrupt` (a file that cannot be read or is not version 2) makes every payment go to the owner. */
+/**
+ * The pins; `corrupt` (a file that cannot be read or is not version 2) makes every payment go to the owner. A missing
+ * file is "no pins yet" only while the ledger holds no paid MCP spend: once one was paid, a missing file means the pins
+ * were deleted or moved, and deleting them must not reset what changed since (red team AM, info 6).
+ */
 function readPins() {
   let text;
   try { text = fs.readFileSync(pinsFile(), 'utf8'); } catch (e) {
-    return e?.code === 'ENOENT' ? { v: PINS_V, payTo: {}, price: {} } : { corrupt: true, why: `cannot read ${pinsFile()} (${e?.code ?? e?.message})` };
+    if (e?.code !== 'ENOENT') return { corrupt: true, why: `cannot read ${pinsFile()} (${e?.code ?? e?.message})` };
+    let paidBefore = true; // a ledger that cannot be read fails closed
+    try { paidBefore = ledgerHasPaidMcpSpend(); } catch { /* fail closed */ }
+    return paidBefore ? { corrupt: true, missing: true, why: `${pinsFile()} is missing although the ledger has paid MCP payments; restore it, or write {"v":${PINS_V},"payTo":{},"price":{}} to it to start over` } : { v: PINS_V, payTo: {}, price: {}, absent: true };
   }
   try {
     const p = JSON.parse(text);
@@ -209,6 +216,7 @@ const when = (at) => String(at ?? '').slice(0, 16).replace('T', ' ');
  */
 export function pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset, pins = readPins() }) {
   const host = new URL(serverUrl).host;
+  if (pins.corrupt && pins.missing) return [`paid MCP pins missing (${pins.why}): every paid MCP payment goes to the owner until then`];
   if (pins.corrupt) return [`paid MCP pins unreadable (${pins.why}): every paid MCP payment goes to the owner until the file is repaired or removed`];
   const out = [];
   const pt = pins.payTo[serverKey(scope, serverUrl)];
@@ -226,8 +234,11 @@ export function pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset
  */
 function pinAfterPayment({ scope, serverUrl, tool, signed, seen, ownerApproved, now = new Date() }) {
   try {
-    const p = readPins();
+    let p = readPins();
+    // the first paid MCP payment ever: the check saw no file and no paid MCP spend, and this payment's spend is in the ledger now
+    if (p.corrupt && p.missing && seen.absent) p = { v: PINS_V, payTo: {}, price: {} };
     if (p.corrupt) return;
+    delete p.absent;
     const at = now.toISOString();
     const sk = serverKey(scope, serverUrl), pk = priceKey(scope, serverUrl, tool, signed.chain, signed.asset);
     const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -319,10 +330,12 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
     const x402Hold = ({ atomic, chain, asset, payTo, scheme }) => {
       const pins = readPins();
       signed = { atomic, chain, asset, payTo, scheme };
-      seenPins = pins.corrupt ? null : { payTo: pins.payTo[serverKey(scope, serverUrl)], price: typeof atomic === 'bigint' && chain ? pins.price[priceKey(scope, serverUrl, tool, chain, asset)] : undefined };
+      seenPins = pins.corrupt ? null : { payTo: pins.payTo[serverKey(scope, serverUrl)], price: typeof atomic === 'bigint' && chain ? pins.price[priceKey(scope, serverUrl, tool, chain, asset)] : undefined, absent: pins.absent === true };
       return pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset, pins });
     };
-    const r = await payX402({ ...ctx, x402Hold }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
+    // unattended mode: a hold only the pins raised is refused as the server's own doing (x402_mcp_refused), see payX402
+    const x402HoldRefuse = (why) => refuse(`${why}. ${NOT_SENT}`);
+    const r = await payX402({ ...ctx, x402Hold, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
 
     if (r.status === 'paid' && captured) {
       if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins, ownerApproved: Boolean(approvalId) && OWNER_APPROVAL.test(String(r.approved_by ?? '')) });

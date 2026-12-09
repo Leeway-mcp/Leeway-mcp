@@ -976,7 +976,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
-  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(option.payTo), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(option.payTo), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
@@ -1008,6 +1008,12 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // It is given what is signed below (red team AJ-1): the atomic amount (for upto: the maximum) and the Leeway chain,
   // never the merchant's spelling of them (legacy network names, maxAmountRequired, zero-padded amounts, the scheme).
   const held = typeof ctx.x402Hold === 'function' && pol.decision !== 'deny' ? ctx.x402Hold({ url, option, usd, atomic, chain, asset: lc(option.asset), payTo: lc(option.payTo), scheme: option.scheme }) : null;
+  // Unattended mode (red team AM-2): when only the caller's hold would park this payment (the policy alone allows it), the
+  // refusal is the caller's own kind (paid MCP: x402_mcp_refused, capped per hour), never a policy deny: what the paid
+  // server answers must not drive spend radar's denial_burst or a radar pause. With an approval id the gate decides.
+  if (held?.length && pol.decision === 'allow' && !approvalId && unattendedSetting().deny && typeof ctx.x402HoldRefuse === 'function') {
+    return { ...ctx.x402HoldRefuse(`${UNATTENDED_REASON}. Would have asked because: ${held.join('; ')}`), unattended: true, ...view };
+  }
   if (held?.length) {
     const { grant, session, coveredReasons, ...rest } = pol;
     pol = { ...rest, decision: 'needs_approval', reasons: [...(pol.decision === 'allow' ? coveredReasons ?? [] : pol.reasons), ...held] };

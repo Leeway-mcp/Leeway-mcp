@@ -256,6 +256,12 @@ fs.writeFileSync(pinsPath, '{not json');
 const j1f = await payAt(aj1);
 check('I-2: a corrupt pins file holds every paid MCP payment for the owner', j1f.status === 'pending_approval' && (j1f.reasons ?? []).some((x) => /pins unreadable/.test(x)), why(j1f));
 check('I-2: ...and is left as it is (not reset by a later payment)', fs.readFileSync(pinsPath, 'utf8') === '{not json');
+// red team AM info 6: a missing pins file while the ledger has paid MCP spends is corrupt (deleting it resets nothing)
+check('AM info 6: paid MCP spends are marked in the ledger (via "mcp"), plain x402 fields unchanged', spends().filter((e) => e.via === 'mcp').length > 0 && spends().filter((e) => e.via === 'mcp').every((e) => e.tool === 'x402'), JSON.stringify(spends().at(-1)));
+fs.unlinkSync(pinsPath);
+const j1g = await payAt(aj1);
+check('AM info 6: a deleted pins file (the ledger has paid MCP spends) holds every paid MCP payment for the owner', j1g.status === 'pending_approval' && (j1g.reasons ?? []).some((x) => /pins missing/.test(x)), `${j1g.status} ${why(j1g)}`);
+check('AM info 6: ...and is not recreated by a later payment', !fs.existsSync(pinsPath));
 fs.writeFileSync(pinsPath, keepPins);
 
 // AJ-2: parallel first payments to one server: one pins, the others see the pin
@@ -285,6 +291,28 @@ const { cfg: rcfg } = radar.loadRadarConfig({ LEEWAY_RADAR: 'on' });
 for (let i = 0; i < 6; i++) await payMcpTool(ctx, { serverUrl: aj3.url, tool: 'weather', args: {}, accepts: [{ ...requirement(s3st), amount: String(2 + i) }] });
 const rres = await radar.check({ cfg: rcfg, send: async () => [] });
 check('AJ-4: repeated server-caused refusals raise no denial_burst', !rres.alerts.some((a) => a.rule === 'denial_burst'), rres.alerts.map((a) => a.rule).join(','));
+
+// red team AM-2: under LEEWAY_UNATTENDED=deny a hold only the pins raise (the server raised its price) is refused as the
+// server's own doing (x402_mcp_refused), never policy_denied; a payment the policy itself would park stays policy_denied
+{
+  const s9 = { amount: '10000', payTo: PAY_TO };
+  const am2 = await startPaidMcpServer(s9);
+  const p0 = await payAt(am2);
+  process.env.LEEWAY_UNATTENDED = 'deny';
+  try {
+    const kinds0 = lines().length;
+    const rs = [];
+    for (let i = 0; i < 6; i++) { s9.amount = String(10000 + (i + 1) * 1000); rs.push(await payAt(am2)); }
+    const after = lines().slice(kinds0).map((e) => e.kind ?? 'spend');
+    check('AM-2: six raised prices under unattended mode are refused (blocked, unattended, the price raise named), nothing signed', p0.status === 'authorized' && rs.every((r) => r.status === 'blocked' && r.unattended === true && /unattended/i.test(r.reason) && /price raised/.test(r.reason) && !r.result), rs.map((r) => `${r.status}:${String(r.reason).slice(0, 80)}`).join(' | '));
+    check('AM-2: ...recorded as x402_mcp_refused (6), policy_denied 0', after.filter((k) => k === 'policy_denied').length === 0 && after.filter((k) => k === 'x402_mcp_refused').length === 6, JSON.stringify(after));
+    s9.amount = '200000'; // $0.20: over the micro-allowance, the policy itself parks it (and the price is raised)
+    const k1 = lines().length;
+    const over = await payAt(am2);
+    check('AM-2: a payment the policy itself would park is still a policy deny under unattended mode', over.status === 'blocked' && over.unattended === true && lines().slice(k1).some((e) => e.kind === 'policy_denied') && !lines().slice(k1).some((e) => e.kind === 'x402_mcp_refused'), `${over.status} ${JSON.stringify(lines().slice(k1).map((e) => e.kind))}`);
+  } finally { delete process.env.LEEWAY_UNATTENDED; }
+  await am2.close?.();
+}
 
 // AJ-5: the bare hook keys a call by its arguments object (the corrective retry of one callTool reuses it)
 const s5st = { amount: '10000', payTo: PAY_TO };

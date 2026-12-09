@@ -159,10 +159,12 @@ Not covered by this preview: stdio paid servers; servers that need client creden
 
 ## 6. Limits of the prototype
 
-- The per-server lock is per process. Two Leeway processes sharing one pins file (stdio and HTTP) can still race on a first payment to the same server: each may pass "no pin yet" once (the payments are still reserved under the ledger lock, and a pin another process wrote is not overwritten without the owner). Pins do not expire; an owner approval moves them. A tool the server renames starts with no price pin.
+- The per-server lock is per process. Two Leeway processes sharing one pins file (stdio and HTTP) can still race on a first payment to the same server: each may pass "no pin yet" once (the payments are still reserved under the ledger lock, and a pin another process wrote is not overwritten without the owner). Pins do not expire; an owner approval moves them. A tool the server renames starts with no price pin. A missing pins file is "no pins yet" only while the ledger holds no paid MCP spend (those carry `via: "mcp"`); after that it holds every payment for the owner, like a corrupt file, until it is restored or the owner writes an empty version 2 file.
 - `LEEWAY_PAID_MCP_LOCAL` checks IP literals only: a public host name that resolves to a private address is not refused.
+- A paid server's identity is its `host:port` (pins, the per-server lock, the counterparty): several servers that one host routes by path (a multi-tenant gateway) are one server to Leeway.
 - One extra unpaid tool call per payment (Leeway's price check), and its latency.
 - The ledger memo says `x402 <host>`; the tool name is only in the approval and the `urlKey`'s URL fragment (not stored). A `tool: x402_mcp` marker in the ledger is a follow-up.
+- Under `LEEWAY_UNATTENDED=deny`, a payment that only a pin change would park is refused as `x402_mcp_refused` (the server's doing, capped per hour), never `policy_denied`.
 - The idempotency record keeps the signed payload (until the record expires, 24 h): it is useless after its 300 s validity, but it is a signed authorization on disk in the meantime, next to the approvals file.
 - The example runs the paid server and Leeway on loopback; nothing was tested against a live paid MCP server or a real facilitator (by design: no real payment).
 
