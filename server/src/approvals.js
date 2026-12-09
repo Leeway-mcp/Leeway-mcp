@@ -31,6 +31,7 @@ import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason } from './policy.js';
+import { verifyPasskeyProof, notePasskeyUse } from './passkeys.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 /** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
@@ -84,7 +85,9 @@ const quorumOf = (a) => {
 };
 const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
-const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
+export const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
+/** Minutes an approved request stays usable (LEEWAY_APPROVAL_USE_MIN): passkey challenges fix the use-by time up front. */
+export const approvalUseMin = () => USE_MIN;
 
 // `counterparty` + `grantable` let the owner turn this approval into a spend grant (Telegram button);
 // `grantScope` (swaps: kyberswap:<chain>:<sellToken>) narrows that grant to what this request did;
@@ -224,9 +227,21 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // readDecidedApprovals): approving one now would make that exception cover a 0.7.5 decision
     if (decision === 'approve' && LEGACY_ID.test(a.id)) throw new Error(`approval ${a.id} was requested before 0.7.5 and can no longer be approved: deny it, and ask the agent to request it again (the new request gets a new id)`);
     const now = Date.now();
+    // a passkey approval (passkeys.js, preview: LEEWAY_PASSKEY=preview): the assertion signed a challenge over this request's
+    // id, parameters hash and the use-by time fixed when the page was opened; it is checked again here, under the lock
+    const pk = decision === 'approve' && signer && typeof signer === 'object' && signer.via === 'passkey' ? signer : null;
     if (decision === 'approve') {
-      const useBy = new Date(now + USE_MIN * 60_000).toISOString();
-      const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
+      let useBy, proof;
+      if (pk) {
+        const t = Date.parse(pk.useBy);
+        if (!(t > now && t <= now + USE_MIN * 60_000)) throw new Error(`the passkey approval of ${a.id} is outside its use window: nothing was decided`);
+        useBy = new Date(t).toISOString();
+        proof = verifyPasskeyProof(decisionPayload(a.id, a.paramsHash, useBy), pk.proof) ? pk.proof : null;
+        if (!proof) throw new Error(`the passkey assertion does not cover approval ${a.id} with these parameters: nothing was decided`);
+      } else {
+        useBy = new Date(now + USE_MIN * 60_000).toISOString();
+        proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
+      }
       if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat, or from a decision link confirmed with the owner passphrase');
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
@@ -235,8 +250,9 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // One approval_decided ledger entry per decision (approve or deny), written before the decision is stored and
     // never rate-limited: a ledger later emptied while an approved request can still be used reads as a rewind (D-6),
     // and spend radar counts approvals, denials and approvals expiring unused from the same entry.
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null }, now);
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs } : null }, now);
     write(db);
+    if (pk && a.status === 'approved') notePasskeyUse(pk.proof.cred, pk.signCount);
     return pub(a);
   });
 }
@@ -348,7 +364,8 @@ function unusable(a, hash, agentId = null) {
     return null;
   }
   // the signature covers the id, the parameters actually being executed and the use-by time
-  if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
+  // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked
+  if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
   return null;
 }
 

@@ -1,0 +1,512 @@
+// Passkey (WebAuthn) approvals, preview (LEEWAY_PASSKEY=preview): passkeys.js, webauthn.js, the decision-link page.
+// Offline. A software authenticator built here (ES256 and EdDSA keys generated in the test) makes valid and invalid
+// registrations and assertions; nothing talks to a browser or a real authenticator.
+// Covers: enrollment (one-time link, the code typed back, owner-key signature, the ledger first); the happy path (page,
+// assertion, approval, ledger entry with the credential id hash and counter, single use, exact parameters); every refusal
+// the design lists (wrong challenge, RP ID, origin, type, flags; a replayed assertion; a counter that went back; an expired
+// challenge or approval; a revoked or unknown credential; an assertion for another approval; team mode); with an owner key
+// the passkey proof is verified again when the approval is used (edited approvals.json, revoked passkey, preview off);
+// with the preview off nothing changes (no button, no script, the POST ignores passkey fields, /passkey/enroll is 404).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-passkeys-'));
+for (const k of ['LEEWAY_LEDGER_LOG', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_POLICY_FILE', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN', 'LEEWAY_DECISION_LINK_TTL_MIN', 'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_DISCORD_WEBHOOK_URL', 'LEEWAY_SMTP_HOST', 'LEEWAY_APPROVAL_WEBHOOK']) delete process.env[k];
+Object.assign(process.env, {
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
+  LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_DECISION_SECRET_FILE: path.join(dir, 'decision-link.key'),
+  LEEWAY_PASSKEYS: path.join(dir, 'passkeys.json'), LEEWAY_PASSKEY: 'preview', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '',
+  LEEWAY_EXECUTION: 'off', LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_CONFIG: 'none', LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '',
+});
+
+let failed = 0, passed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
+
+const decisions = await import('../src/decisions.js');
+const passkeys = await import('../src/passkeys.js');
+const webauthn = await import('../src/webauthn.js');
+const owner = await import('../src/owner.js');
+const policy = await import('../src/policy.js');
+const { createApproval, getApproval, getApprovalRecord, consume, decide, approvalsFile, decisionPayload } = await import('../src/approvals.js');
+const { doctor } = await import('../src/console.js');
+
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest();
+const b64u = (b) => Buffer.from(b).toString('base64url');
+
+/* ---------- a software authenticator ---------- */
+const head = (major, n) => {
+  if (n < 24) return Buffer.from([(major << 5) | n]);
+  if (n < 256) return Buffer.from([(major << 5) | 24, n]);
+  const b = Buffer.alloc(3); b[0] = (major << 5) | 25; b.writeUInt16BE(n, 1); return b;
+};
+function cbor(v) {
+  if (typeof v === 'number') return v >= 0 ? head(0, v) : head(1, -1 - v);
+  if (Buffer.isBuffer(v)) return Buffer.concat([head(2, v.length), v]);
+  if (typeof v === 'string') { const b = Buffer.from(v); return Buffer.concat([head(3, b.length), b]); }
+  if (Array.isArray(v)) return Buffer.concat([head(4, v.length), ...v.map(cbor)]);
+  if (v instanceof Map) return Buffer.concat([head(5, v.size), ...[...v].flatMap(([k, x]) => [cbor(k), cbor(x)])]);
+  throw new Error('cbor: unsupported');
+}
+class SoftAuth {
+  constructor(alg = -7, { counter = true } = {}) {
+    this.alg = alg; this.counter = counter; this.count = 0; this.credId = crypto.randomBytes(32);
+    const kp = alg === -7 ? crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }) : crypto.generateKeyPairSync('ed25519');
+    this.priv = kp.privateKey;
+    const j = kp.publicKey.export({ format: 'jwk' });
+    this.cose = alg === -7 ? new Map([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(j.x, 'base64url')], [-3, Buffer.from(j.y, 'base64url')]]) : new Map([[1, 1], [3, -8], [-1, 6], [-2, Buffer.from(j.x, 'base64url')]]);
+  }
+  authData({ rpId, flags, count, attested = false, cose = this.cose }) {
+    const c = Buffer.alloc(4); c.writeUInt32BE(count);
+    const parts = [sha256(Buffer.from(rpId)), Buffer.from([flags | (attested ? 0x40 : 0)]), c];
+    if (attested) { const l = Buffer.alloc(2); l.writeUInt16BE(this.credId.length); parts.push(Buffer.alloc(16), l, this.credId, cbor(cose)); }
+    return Buffer.concat(parts);
+  }
+  register({ challenge, rpId, origin, flags = 0x05, type = 'webauthn.create', cose, extra = {}, count = 0 }) {
+    const cdj = Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false, ...extra }));
+    const att = cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', this.authData({ rpId, flags, count, attested: true, cose })]]));
+    return { att: b64u(att), cdj: b64u(cdj) };
+  }
+  assert({ challenge, rpId, origin, flags = 0x05, type = 'webauthn.get', count, extra = {}, signWith }) {
+    const n = count ?? (this.counter ? ++this.count : 0);
+    const cdj = Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false, ...extra }));
+    const ad = this.authData({ rpId, flags, count: n });
+    const data = Buffer.concat([ad, sha256(cdj)]);
+    const key = signWith ?? this.priv;
+    const sig = this.alg === -7 ? crypto.sign('sha256', data, key) : crypto.sign(null, data, key);
+    return { id: b64u(this.credId), ad: b64u(ad), cdj: b64u(cdj), sig: b64u(sig) };
+  }
+}
+
+/* ---------- the decision endpoint on http://localhost:<port> ---------- */
+decisions.initDecisionSecret();
+const dsrv = await decisions.startDecisionServer({ port: 0 });
+const P = dsrv.address().port;
+const D = `http://localhost:${P}`; // the base URL (origin and RP ID "localhost")
+const H = `http://127.0.0.1:${P}`; // where this test connects
+process.env.LEEWAY_DECISION_BASE_URL = D;
+const go = (u) => u.replace(D, H);
+const tok = (u) => new URL(u).searchParams.get('t');
+const unesc = (s) => String(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const params = (n) => ({ kind: 'x402', url: `https://shop.example/item/${n}`, payTo: '0x2222222222222222222222222222222222222222', amount: '8000000', network: 'base-sepolia' });
+const newReq = (n) => createApproval({ kind: 'x402', params: params(n), summary: `Pay 8 USDC to shop.example (item ${n})`, valueUsd: 8, reasons: ['owner requires approval for non-micro spends'], counterparty: 'shop.example' });
+const editStore = (id, fn) => { const db = JSON.parse(fs.readFileSync(approvalsFile, 'utf8')); fn(db.items.find((x) => x.id === id), db); fs.writeFileSync(approvalsFile, JSON.stringify(db)); };
+const ledger = () => fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+async function openApprove(rec) {
+  const l = decisions.decisionLinks(rec.id);
+  const r = await fetch(go(l.approve));
+  const html = await r.text();
+  const m = (re) => re.exec(html)?.[1] ?? null;
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  return { t: tok(l.approve), session: cookie.split('=')[1] ?? '', html, status: r.status, csp: r.headers.get('content-security-policy') || '', cookie: (r.headers.get('set-cookie') || '').split(';')[0], csrf: m(/name="csrf" value="([^"]+)"/), nonce: m(/name="pk_nonce" value="([^"]+)"/), challenge: m(/data-challenge="([^"]+)"/), rpId: m(/data-rpid="([^"]+)"/), allow: JSON.parse(unesc(m(/data-allow="([^"]+)"/) ?? '[]')) };
+}
+const postPk = async (pg, a, over = {}) => {
+  const r = await fetch(`${H}/decide`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: D, Cookie: pg.cookie }, body: new URLSearchParams({ t: pg.t, csrf: pg.csrf, pk_nonce: pg.nonce ?? '', pk_id: a.id, pk_ad: a.ad, pk_cdj: a.cdj, pk_sig: a.sig, ...over }).toString() });
+  return { status: r.status, html: await r.text() };
+};
+// the same check the POST runs, called directly (does not count toward the per-process wrong-attempt budget)
+const direct = (pg, rec, a, now = Date.now()) => {
+  const r = getApprovalRecord(rec.id);
+  return passkeys.verifyApprovalAssertion({ record: r, contentDigest: decisions.contentDigest(r), payloadFor: (u) => decisionPayload(r.id, r.paramsHash, u), form: { nonce: pg.nonce, ...a }, session: pg.session, now });
+};
+async function enroll(auth, label, { signer = null, mutate = {}, origin = D } = {}) {
+  const { url, token } = passkeys.beginEnrollment({ label });
+  const g = await fetch(go(url));
+  const html = await g.text();
+  const challenge = /data-challenge="([^"]+)"/.exec(html)?.[1];
+  const reg = auth.register({ challenge, rpId: 'localhost', origin: D, ...mutate });
+  const p = await fetch(`${H}/passkey/enroll`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin }, body: new URLSearchParams({ t: token, att: reg.att, cdj: reg.cdj }).toString() });
+  const ph = await p.text();
+  return { status: p.status, html: ph, page: html, pageStatus: g.status, csp: g.headers.get('content-security-policy') || '', code: /class="code">([A-Z0-9-]+)</.exec(ph)?.[1] ?? null, token, url, signer };
+}
+
+/* ---------- webauthn.js unit checks ---------- */
+{
+  const a = new SoftAuth(-7);
+  const ch = crypto.randomBytes(32);
+  const reg = (o = {}) => { const r = a.register({ challenge: b64u(ch), rpId: 'localhost', origin: D, ...o }); return () => webauthn.verifyRegistration({ attestationObject: Buffer.from(r.att, 'base64url'), clientDataJSON: Buffer.from(r.cdj, 'base64url'), challenge: ch, rpId: 'localhost', origin: D }); };
+  const refused = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
+  const good = reg()();
+  check('registration: a valid ES256 response gives the SPKI key, alg -7 and flags', good.alg === -7 && good.uv && good.credId.equals(a.credId) && typeof good.publicKey === 'string');
+  const e = new SoftAuth(-8);
+  const ge = webauthn.verifyRegistration({ attestationObject: Buffer.from(e.register({ challenge: b64u(ch), rpId: 'localhost', origin: D }).att, 'base64url'), clientDataJSON: Buffer.from(e.register({ challenge: b64u(ch), rpId: 'localhost', origin: D }).cdj, 'base64url'), challenge: ch, rpId: 'localhost', origin: D });
+  check('registration: a valid EdDSA response gives alg -8', ge.alg === -8);
+  check('registration refused: wrong challenge', refused(reg({ challenge: b64u(crypto.randomBytes(32)) }), /challenge/));
+  check('registration refused: wrong origin', refused(reg({ origin: 'https://evil.example' }), /origin/));
+  check('registration refused: wrong RP ID', refused(reg({ rpId: 'evil.example' }), /RP ID/));
+  check('registration refused: no user verification (UP only)', refused(reg({ flags: 0x01 }), /user verification/));
+  check('registration refused: no user presence', refused(reg({ flags: 0x04 }), /user presence/));
+  check('registration refused: an assertion type (webauthn.get)', refused(reg({ type: 'webauthn.get' }), /type/));
+  check('registration refused: an embedded (cross-origin) ceremony', refused(reg({ extra: { crossOrigin: true } }), /cross-origin/) && refused(reg({ extra: { topOrigin: 'https://evil.example' } }), /cross-origin/));
+  check('registration refused: RS256 (COSE -257) and ES256 on another curve', refused(reg({ cose: new Map([[1, 3], [3, -257], [-1, Buffer.alloc(256, 1)], [-2, Buffer.from([1, 0, 1])]]) }), /not supported/) && refused(reg({ cose: new Map([[1, 2], [3, -7], [-1, 2], [-2, Buffer.alloc(48, 1)], [-3, Buffer.alloc(48, 1)]]) }), /P-256/));
+  check('CBOR: indefinite lengths, tags, floats and trailing bytes are refused', refused(() => webauthn.cborDecode(Buffer.from([0x5f, 0x41, 0x00, 0xff])), /indefinite/) && refused(() => webauthn.cborDecode(Buffer.from([0xc2, 0x40])), /tag/) && refused(() => webauthn.cborDecode(Buffer.from([0xf9, 0x3c, 0x00])), /refused/) && refused(() => webauthn.parseAuthData(Buffer.concat([a.authData({ rpId: 'localhost', flags: 5, count: 1 }), Buffer.from([0])])), /trailing/));
+  check('base64url: padding, other alphabets and non-canonical encodings are refused', refused(() => webauthn.fromB64u('AAA='), /base64url/) && refused(() => webauthn.fromB64u('AA+/'), /base64url/) && refused(() => webauthn.fromB64u('AB'), /canonical/));
+}
+
+/* ---------- with the preview off: nothing changes ---------- */
+process.env.LEEWAY_PASSKEY = '';
+const r0 = newReq(0);
+const g0 = await openApprove(r0);
+const enroll404 = await fetch(`${H}/passkey/enroll?t=${'A'.repeat(43)}`);
+let beginOff = '';
+try { passkeys.beginEnrollment({ label: 'x' }); } catch (e) { beginOff = e.message; }
+check('preview off: the approve page has no passkey button, no script, and the usual CSP (no script-src)', g0.status === 200 && g0.nonce === null && !/<script/.test(g0.html) && !/script-src/.test(g0.csp) && /Confirm: approve once/.test(g0.html));
+check('preview off: /passkey/enroll is 404 and enrollment refuses to start', enroll404.status === 404 && /preview/.test(beginOff));
+const doctorOff = []; await doctor({ env: process.env, out: (l) => doctorOff.push(l) });
+check('preview off: doctor shows no passkey row', doctorOff.length > 5 && !/^\s*[✓!✗] passkey/m.test(doctorOff.join('\n')));
+process.env.LEEWAY_PASSKEY = 'preview';
+
+/* ---------- enrollment (no owner key yet) ---------- */
+const A1 = new SoftAuth(-7); // ES256, with a counter
+const noKeys = await openApprove(newReq(1));
+check('preview on but no passkey enrolled: no passkey button', noKeys.nonce === null && !/<script/.test(noKeys.html));
+const en1 = await enroll(A1, 'laptop');
+check('enrollment page: GET renders the create button with a strict CSP that allows only its own nonce script', en1.pageStatus === 200 && /Create passkey/.test(en1.page) && /script-src 'nonce-[A-Za-z0-9_-]+'/.test(en1.csp) && /default-src 'none'/.test(en1.csp) && /data-rpid="localhost"/.test(en1.page));
+check('enrollment: the POST verifies the registration and shows a 50-bit code (XXXXX-XXXXX)', en1.status === 200 && /^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(en1.code || ''), String(en1.status));
+check('enrollment: nothing can approve before the code is typed back in the terminal', passkeys.activeCredentials().length === 0);
+const reused = await fetch(`${H}/passkey/enroll`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: D }, body: new URLSearchParams({ t: en1.token, att: 'AA', cdj: 'AA' }).toString() });
+check('enrollment: the link works once (a second POST is refused, 409)', reused.status === 409);
+const reg1 = await passkeys.awaitRegistration(en1.token, { pollMs: 10 });
+let wrongCode = '';
+try { passkeys.confirmEnrollment(en1.token, { code: 'AAAA-AAAA' }); } catch (e) { wrongCode = e.message; }
+check('enrollment: a wrong code enrolls nothing', /code does not match/.test(wrongCode) && passkeys.activeCredentials().length === 0);
+// someone with file access swaps the public key in the pending file: the code no longer matches
+const pend = JSON.parse(fs.readFileSync(passkeys.enrollFile, 'utf8'));
+fs.writeFileSync(passkeys.enrollFile, JSON.stringify({ ...pend, registered: { ...pend.registered, publicKey: new SoftAuth(-7).cose && crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'der', type: 'spki' }).toString('base64') } }));
+let swapped = '';
+try { passkeys.confirmEnrollment(en1.token, { code: en1.code }); } catch (e) { swapped = e.message; }
+check('enrollment: a public key swapped in the pending file changes the code, so the owner\'s code enrolls nothing', /code does not match/.test(swapped));
+fs.writeFileSync(passkeys.enrollFile, JSON.stringify(pend));
+const e1 = passkeys.confirmEnrollment(en1.token, { code: en1.code.toLowerCase().replace('-', ' ') });
+check('enrollment: the right code (case and separator free) enrolls the passkey; reg matches', e1.cred === passkeys.credHash(A1.credId) && reg1.credId === b64u(A1.credId) && passkeys.activeCredentials().length === 1);
+const enrolledEntry = ledger().find((x) => x.kind === 'passkey_enrolled');
+check('ledger: passkey_enrolled records the credential id hash, a key hash, alg and label, never the credential id or the key', enrolledEntry?.cred === e1.cred && /^[0-9a-f]{32}$/.test(enrolledEntry.keyHash) && enrolledEntry.alg === -7 && enrolledEntry.label === 'laptop' && !JSON.stringify(ledger()).includes(b64u(A1.credId)) && !JSON.stringify(ledger()).includes(e1.publicKey));
+check('enrollment: the pending file is removed', !fs.existsSync(passkeys.enrollFile));
+// enrollment negatives through the endpoint
+const bad1 = await enroll(new SoftAuth(-7), 'x', { mutate: { origin: 'https://evil.example' } });
+const bad2 = await enroll(new SoftAuth(-7), 'x', { mutate: { rpId: 'evil.example' } });
+const bad3 = await enroll(new SoftAuth(-7), 'x', { mutate: { flags: 0x01 } });
+const bad4 = await enroll(new SoftAuth(-7), 'x', { mutate: { challenge: b64u(crypto.randomBytes(32)) } });
+const bad5 = await enroll(new SoftAuth(-7), 'x', { origin: 'https://evil.example' });
+check('enrollment refused through the endpoint: wrong origin, wrong RP ID, no user verification, wrong challenge (400); cross-origin POST (403)', [bad1, bad2, bad3, bad4].every((b) => b.status === 400 && b.code === null) && bad5.status === 403, [bad1, bad2, bad3, bad4, bad5].map((b) => b.status).join(','));
+let waitFailed = '';
+const bad6 = await enroll(new SoftAuth(-7), 'x', { mutate: { flags: 0x01 } });
+try { await passkeys.awaitRegistration(bad6.token, { pollMs: 10 }); } catch (e) { waitFailed = e.message; }
+check('enrollment: a refused registration stops the waiting terminal at once (nothing enrolled)', /was refused/.test(waitFailed) && passkeys.activeCredentials().length === 1);
+const late = passkeys.beginEnrollment({ label: 'late' });
+check('enrollment: a link is refused after 10 minutes (410) and with a wrong token (403)', passkeys.enrollmentFor(late.token, Date.now() + 11 * 60_000).code === 410 && passkeys.enrollmentFor('B'.repeat(43)).code === 403);
+fs.rmSync(passkeys.enrollFile, { force: true });
+check('enrollment: an IP-address or plain-http non-local base URL cannot use passkeys', /IP address/.test(passkeys.passkeyRp('http://127.0.0.1:3334').error) && /plain http/.test(passkeys.passkeyRp('http://leeway.example:3334').error) && passkeys.passkeyRp('https://leeway.example').rpId === 'leeway.example');
+
+/* ---------- approving with a passkey (no owner key) ---------- */
+const r2 = newReq(2);
+const g2 = await openApprove(r2);
+check('approve page: a passkey button with a challenge, the RP ID and the enrolled credential; CSP allows only its nonce script', g2.nonce && g2.challenge && g2.rpId === 'localhost' && g2.allow.length === 1 && g2.allow[0] === b64u(A1.credId) && /script-src 'nonce-/.test(g2.csp) && /Approve once with a passkey/.test(g2.html));
+check('approve page: the passphrase or code path is still there as the alternative', /Confirm: approve once/.test(g2.html) && /Type this code/.test(g2.html));
+const a2 = A1.assert({ challenge: g2.challenge, rpId: 'localhost', origin: D });
+const p2 = await postPk(g2, a2);
+check('a valid passkey assertion approves (200), decided_by decision-link', p2.status === 200 && /Approved/.test(p2.html) && getApproval(r2.id).status === 'approved' && getApproval(r2.id).decided_by === 'decision-link', String(p2.status));
+const dec2 = ledger().filter((x) => x.kind === 'approval_decided' && x.approval === r2.id);
+check('ledger: approval_decided carries the passkey credential id hash and its signature counter', dec2.length === 1 && dec2[0].passkey?.cred === e1.cred && dec2[0].passkey.signCount === A1.count && dec2[0].decision === 'approve');
+check('the stored approval carries the assertion as its proof (via passkey); the agent view does not', getApprovalRecord(r2.id).proof?.via === 'passkey' && !('proof' in getApproval(r2.id)));
+const replaySame = await postPk(g2, a2);
+check('replayed assertion: the identical POST again is refused (already approved, challenge used)', replaySame.status === 409 && getApproval(r2.id).status === 'approved');
+check('single use and exact parameters: other parameters are refused, the approved ones work once', /different|hash|parameters/i.test(consume(r2.id, params(99)) || '') && consume(r2.id, params(2)) === null && /already used/.test(consume(r2.id, params(2)) || ''));
+
+// refusals: each leaves the request pending
+const r3 = newReq(3), g3 = await openApprove(r3);
+const wrongChallenge = await postPk(g3, A1.assert({ challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', origin: D }));
+check('refused: an assertion over another challenge (403)', wrongChallenge.status === 403 && /challenge does not match/.test(wrongChallenge.html) && getApproval(r3.id).status === 'pending');
+const g3b = await openApprove(r3);
+const wrongOrigin = await postPk(g3b, A1.assert({ challenge: g3b.challenge, rpId: 'localhost', origin: `http://localhost:${P + 1}` }));
+check('refused: an assertion made on another origin (another port of localhost) (403)', wrongOrigin.status === 403 && /origin/.test(wrongOrigin.html) && getApproval(r3.id).status === 'pending');
+const reuseNonce = await postPk(g3b, A1.assert({ challenge: g3b.challenge, rpId: 'localhost', origin: D }));
+check('refused: a challenge is single use, even after a failed try (409, not counted as a wrong attempt)', reuseNonce.status === 409 && /unknown or was already used/.test(reuseNonce.html) && getApproval(r3.id).status === 'pending');
+// an assertion made for request X, posted on request Y's page
+const r4 = newReq(4), r5 = newReq(5);
+const g4 = await openApprove(r4), g5 = await openApprove(r5);
+const forX = A1.assert({ challenge: g4.challenge, rpId: 'localhost', origin: D });
+const onY = await postPk(g5, forX);
+check('refused: an assertion for another approval, posted with this approval\'s page (403)', onY.status === 403 && /challenge does not match/.test(onY.html) && getApproval(r5.id).status === 'pending' && getApproval(r4.id).status === 'pending');
+const crossNonce = direct({ nonce: g4.nonce }, r5, A1.assert({ challenge: g4.challenge, rpId: 'localhost', origin: D }));
+check('refused: another approval\'s challenge nonce', !crossNonce.ok && /another request/.test(crossNonce.error));
+// replay of the successful assertion of r2 on a fresh page of r4: the nonce is new, the challenge is not
+const g4b = await openApprove(r4);
+const replayOther = await postPk(g4b, a2);
+check('refused: a replayed assertion (r2\'s, accepted before) on another request\'s fresh page (403)', replayOther.status === 403 && getApproval(r4.id).status === 'pending');
+// the rest through the same check, called directly (the wrong-attempt budget of the page is per process)
+const g6 = await openApprove(r4);
+const rp6 = direct(g6, r4, A1.assert({ challenge: g6.challenge, rpId: 'evil.example', origin: D }));
+check('refused: wrong RP ID in the authenticator data', !rp6.ok && /RP ID/.test(rp6.error));
+const g7 = await openApprove(r4);
+const uv7 = direct(g7, r4, A1.assert({ challenge: g7.challenge, rpId: 'localhost', origin: D, flags: 0x01 }));
+check('refused: no user verification (presence only)', !uv7.ok && /user verification/.test(uv7.error));
+const g8 = await openApprove(r4);
+const ty8 = direct(g8, r4, A1.assert({ challenge: g8.challenge, rpId: 'localhost', origin: D, type: 'webauthn.create' }));
+check('refused: a registration-type client data', !ty8.ok && /type/.test(ty8.error));
+const g9 = await openApprove(r4);
+const cnt9 = direct(g9, r4, A1.assert({ challenge: g9.challenge, rpId: 'localhost', origin: D, count: dec2[0].passkey.signCount }));
+const g9b = await openApprove(r4);
+const cnt9b = direct(g9b, r4, A1.assert({ challenge: g9b.challenge, rpId: 'localhost', origin: D, count: 0 }));
+check('refused: a counter that did not move forward (equal, or lower: replay or cloned authenticator)', !cnt9.ok && /counter went backwards/.test(cnt9.error) && !cnt9b.ok && /counter/.test(cnt9b.error));
+const g10 = await openApprove(r4);
+const exp10 = direct(g10, r4, A1.assert({ challenge: g10.challenge, rpId: 'localhost', origin: D }), Date.now() + 6 * 60_000);
+check('refused: an expired challenge (5 minutes)', !exp10.ok && /expired/.test(exp10.error));
+const g11 = await openApprove(r4);
+const other = new SoftAuth(-7);
+const unk11 = direct(g11, r4, other.assert({ challenge: g11.challenge, rpId: 'localhost', origin: D }));
+check('refused: a credential that is not enrolled', !unk11.ok && /not enrolled/.test(unk11.error));
+const g12 = await openApprove(r4);
+const sig12 = direct(g12, r4, A1.assert({ challenge: g12.challenge, rpId: 'localhost', origin: D, signWith: other.priv }));
+check('refused: a signature by another key over the right data', !sig12.ok && /signature does not verify/.test(sig12.error));
+const g13 = await openApprove(r4);
+const mal13 = direct(g13, r4, { id: 'not base64!', ad: 'AA', cdj: 'AA', sig: 'AA' });
+check('refused: a malformed response', !mal13.ok && /malformed/.test(mal13.error));
+// the request changed under the page (summary edited): the stored text no longer matches what the page showed
+const g14 = await openApprove(r4);
+editStore(r4.id, (a) => { a.summary = 'Pay 8 USDC to shop.example (edited)'; });
+const ch14 = direct(g14, r4, A1.assert({ challenge: g14.challenge, rpId: 'localhost', origin: D }));
+check('refused: the request text changed after the page was opened', !ch14.ok && /changed/.test(ch14.error));
+check('after every refusal the request is still pending', getApproval(r4.id).status === 'pending' && getApproval(r3.id).status === 'pending' && getApproval(r5.id).status === 'pending');
+// an expired approval: the decision is refused even with a valid passkey signer for it
+const r15 = newReq(15), g15 = await openApprove(r15);
+const ok15 = direct(g15, r15, A1.assert({ challenge: g15.challenge, rpId: 'localhost', origin: D }));
+editStore(r15.id, (a) => { a.expiresAt = new Date(Date.now() - 1000).toISOString(); });
+let exp15 = '';
+try { decide(r15.id, 'approve', 'decision-link', { signer: ok15.signer }); } catch (e) { exp15 = e.message; }
+check('refused: an expired approval, even with a valid passkey assertion for it', ok15.ok && /already expired/.test(exp15) && getApproval(r15.id).status === 'expired');
+let use15 = '';
+const r16 = newReq(16), g16 = await openApprove(r16);
+const ok16 = direct(g16, r16, A1.assert({ challenge: g16.challenge, rpId: 'localhost', origin: D }));
+try { decide(r16.id, 'approve', 'decision-link', { signer: { ...ok16.signer, useBy: new Date(Date.now() + 120 * 60_000).toISOString() } }); } catch (e) { use15 = e.message; }
+check('refused: a use-by time other than the one the passkey signed (or outside the use window)', /use window|does not cover/.test(use15) && getApproval(r16.id).status === 'pending');
+let other17 = '';
+try { decide(r5.id, 'approve', 'decision-link', { signer: ok16.signer }); } catch (e) { other17 = e.message; }
+check('refused under the lock: a passkey signer for one approval given to decide() for another', /does not cover/.test(other17) && getApproval(r5.id).status === 'pending');
+
+// a passkey with no counter (synced passkeys report 0): accepted, replay is stopped by the single-use challenge instead
+const A0 = new SoftAuth(-8, { counter: false });
+const en0 = await enroll(A0, 'synced');
+passkeys.confirmEnrollment(en0.token, { code: en0.code });
+const r18 = newReq(18), g18 = await openApprove(r18);
+const p18 = await postPk(g18, A0.assert({ challenge: g18.challenge, rpId: 'localhost', origin: D }));
+const r19 = newReq(19), g19 = await openApprove(r19);
+const p19 = await postPk(g19, A0.assert({ challenge: g19.challenge, rpId: 'localhost', origin: D }));
+check('EdDSA passkey without a counter (always 0): approves, twice in a row (counter rule skipped when both are 0)', p18.status === 200 && p19.status === 200 && g18.allow.length === 2);
+
+// team mode: a link only denies, with or without a passkey
+process.env.LEEWAY_QUORUM = '2';
+const r20 = newReq(20);
+const l20 = decisions.decisionLinks(r20.id);
+const tLink = `${D}/decide?t=${decisions.mintToken(getApprovalRecord(r20.id), 'approve')}`;
+const gT = await fetch(go(tLink)); const gTh = await gT.text();
+const tPage = { t: tok(tLink), cookie: (gT.headers.get('set-cookie') || '').split(';')[0], csrf: /name="csrf" value="([^"]+)"/.exec(gTh)?.[1], nonce: 'x' };
+const tPost = await postPk(tPage, A1.assert({ challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', origin: D }));
+check('team mode: no approve link, no passkey button on a hand-minted approve link, and its POST is refused', l20.approve === null && !/pk_nonce/.test(gTh) && /can only deny/.test(gTh) && tPost.status === 403 && getApproval(r20.id).status === 'pending');
+delete process.env.LEEWAY_QUORUM;
+
+/* ---------- with an owner key ---------- */
+const PASS = 'correct horse battery staple';
+owner.initOwnerKey(PASS);
+const signer = owner.unlockOwnerKey(PASS);
+check('owner key on: passkeys enrolled without it (unsigned) can no longer approve', passkeys.activeCredentials().length === 0 && passkeys.listPasskeys().every((k) => /not signed with the owner key/.test(k.problem)));
+const rU = newReq(21), gU = await openApprove(rU);
+check('owner key on, only unsigned passkeys: no passkey button', gU.nonce === null);
+let noSigner = '';
+const A2 = new SoftAuth(-8);
+const en2 = await enroll(A2, 'phone');
+try { passkeys.confirmEnrollment(en2.token, { code: en2.code }); } catch (e) { noSigner = e.message; }
+check('owner key on: enrolling without the owner passphrase (signer) is refused', /owner passphrase/.test(noSigner));
+const e2 = passkeys.confirmEnrollment(en2.token, { code: en2.code, signer });
+check('owner key on: the enrolled passkey is signed with the owner key and can approve', e2.proof?.via === 'owner' && passkeys.activeCredentials().length === 1);
+// an unsigned passkey assertion (A1) is refused
+const r22 = newReq(22), g22 = await openApprove(r22);
+const unsigned22 = await postPk(g22, A1.assert({ challenge: g22.challenge, rpId: 'localhost', origin: D }));
+check('owner key on: an assertion from an unsigned passkey is refused (403)', unsigned22.status === 403 && /not signed with the owner key/.test(unsigned22.html) && getApproval(r22.id).status === 'pending');
+// hand-added passkey: an entry written into passkeys.json without the owner signature or the ledger
+const store = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+const evil = new SoftAuth(-7);
+const evilSpki = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(evil.cose.get(-2)), y: b64u(evil.cose.get(-3)) }, format: 'jwk' }).export({ format: 'der', type: 'spki' }).toString('base64');
+store.credentials.push({ ...e2, cred: passkeys.credHash(evil.credId), credId: b64u(evil.credId), publicKey: evilSpki, alg: -7 });
+fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(store));
+check('a passkey added to passkeys.json by hand (owner signature copied from another entry, no ledger entry) cannot approve', passkeys.activeCredentials().length === 1 && /not recorded in the ledger|not signed/.test(passkeys.listPasskeys().find((k) => k.cred === passkeys.credHash(evil.credId))?.problem || ''));
+// the owner key file is not on this server (only the public key, the Docker layout): a passkey still approves
+const keyPath = process.env.LEEWAY_OWNER_KEY_FILE;
+const g23 = await (async () => { fs.renameSync(keyPath, `${keyPath}.away`); try { return await openApprove(newReq(23)); } finally { /* restored below */ } })();
+const r23 = getApprovalRecord(JSON.parse(fs.readFileSync(approvalsFile, 'utf8')).items.at(-1).id);
+const p23 = await postPk(g23, A2.assert({ challenge: g23.challenge, rpId: 'localhost', origin: D }));
+fs.renameSync(`${keyPath}.away`, keyPath);
+check('owner key on, key file not on this server: the page offers the passkey and the passkey approves', /owner key file is not on this server/.test(g23.html) && g23.nonce && p23.status === 200 && getApproval(r23.id).status === 'approved', String(p23.status));
+check('owner key on: a passkey approval is verified again when it is used, and works once', consume(r23.id, params(23)) === null && /already used/.test(consume(r23.id, params(23)) || ''));
+// approved and not used yet: then approvals.json is edited
+const r24 = newReq(24), g24 = await openApprove(r24);
+const p24 = await postPk(g24, A2.assert({ challenge: g24.challenge, rpId: 'localhost', origin: D }));
+const r25 = newReq(25);
+editStore(r25.id, (a, db) => { const src = db.items.find((x) => x.id === r24.id); Object.assign(a, { status: 'approved', useBy: src.useBy, proof: src.proof, decidedBy: 'decision-link', decidedAt: src.decidedAt }); });
+check('owner key on: r24\'s passkey proof copied onto another request does not make it usable', p24.status === 200 && /no valid owner signature/.test(consume(r25.id, params(25)) || ''));
+const useBy24 = getApprovalRecord(r24.id).useBy;
+editStore(r24.id, (a) => { a.useBy = new Date(Date.parse(a.useBy) + 30 * 60_000).toISOString(); });
+check('owner key on: extending the use-by time in approvals.json voids the passkey proof', /no valid owner signature/.test(consume(r24.id, params(24)) || ''));
+editStore(r24.id, (a) => { a.useBy = useBy24; });
+process.env.LEEWAY_PASSKEY = '';
+const offUse = consume(r24.id, params(24));
+process.env.LEEWAY_PASSKEY = 'preview';
+check('owner key on: with the preview turned off, a passkey-approved request is not usable (fail closed)', /no valid owner signature/.test(offUse || ''));
+// preview off: POST with passkey fields is the plain passphrase path (no passphrase: refused)
+const r26 = newReq(26), g26 = await openApprove(r26);
+process.env.LEEWAY_PASSKEY = '';
+const off26 = await postPk(g26, A2.assert({ challenge: g26.challenge, rpId: 'localhost', origin: D }));
+process.env.LEEWAY_PASSKEY = 'preview';
+check('preview off: passkey fields in the POST are ignored (the passphrase is still required, nothing decided)', off26.status === 403 && /passphrase/i.test(off26.html) && getApproval(r26.id).status === 'pending');
+// revocation: an approved, unused request signed with the revoked passkey is void; the passkey approves nothing more
+const r27 = newReq(27), g27 = await openApprove(r27);
+const p27 = await postPk(g27, A2.assert({ challenge: g27.challenge, rpId: 'localhost', origin: D }));
+const r28 = newReq(28), g28 = await openApprove(r28);
+const rv = passkeys.revokePasskey(e2.cred.slice(0, 8));
+const revokedUse = consume(r27.id, params(27));
+const p28 = await postPk(g28, A2.assert({ challenge: g28.challenge, rpId: 'localhost', origin: D }));
+check('revoked: recorded in the ledger (passkey_revoked) and removed from passkeys.json', rv.cred === e2.cred && ledger().some((x) => x.kind === 'passkey_revoked' && x.cred === e2.cred) && !passkeys.listPasskeys().some((k) => k.cred === e2.cred));
+check('revoked: an approved, unused request it signed is void (owner key on)', p27.status === 200 && /no valid owner signature/.test(revokedUse || ''));
+check('revoked: its assertion is refused (403), the request stays pending', p28.status === 403 && /revoked/.test(p28.html) && getApproval(r28.id).status === 'pending');
+// restoring an older passkeys.json does not bring it back
+const st2 = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+st2.credentials.push(e2);
+fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st2));
+check('revoked: putting it back into passkeys.json does not revive it (the ledger entry stands)', /revoked/.test(passkeys.listPasskeys().find((k) => k.cred === e2.cred)?.problem || '') && !passkeys.activeCredentials().some((k) => k.cred === e2.cred));
+let reEnroll = '';
+try { passkeys.revokePasskey(e2.cred); } catch (e) { reEnroll = e.message; }
+check('revoked: revoking twice is refused', /already revoked/.test(reEnroll));
+
+/* ---------- doctor and the ledger ---------- */
+const A3 = new SoftAuth(-7);
+const en3 = await enroll(A3, 'key');
+passkeys.confirmEnrollment(en3.token, { code: en3.code, signer });
+const doc = []; await doctor({ env: process.env, out: (l) => doc.push(l) });
+const docText = doc.join('\n');
+check('doctor: a passkeys (preview) row with the usable count, the origin and RP ID, and the red team note', /passkeys \(preview\)/.test(docText) && /1 passkey\(s\) can approve on http:\/\/localhost/.test(docText) && /RP ID localhost/.test(docText) && /re-check pending/.test(docText));
+check('doctor: a row for each passkey that cannot approve (unsigned, revoked, hand-added)', (docText.match(/cannot approve:/g) || []).length >= 3);
+const doc2 = []; await doctor({ env: { ...process.env, LEEWAY_DECISION_BASE_URL: 'http://127.0.0.1:3334' }, out: (l) => doc2.push(l) });
+check('doctor: an IP-address base URL is flagged (browsers refuse passkeys there)', /passkeys \(preview\).*IP address/.test(doc2.join('\n')));
+const v = policy.verifyLedger();
+check('the ledger still verifies after every enrollment, approval and revocation', v.ok, v.error || '');
+
+/* ---------- red team AH regressions ---------- */
+const refusedWith = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
+// AH-1: the enrollment code is an HMAC keyed by the one-time token; the pending file never holds the token
+{
+  const owner1 = new SoftAuth(-7), attacker = new SoftAuth(-7);
+  const { url, token } = passkeys.beginEnrollment({ label: 'ah1' });
+  const html = await (await fetch(go(url))).text();
+  const challenge = /data-challenge="([^"]+)"/.exec(html)[1];
+  const reg = owner1.register({ challenge, rpId: 'localhost', origin: D });
+  const post = await fetch(`${H}/passkey/enroll`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: D }, body: new URLSearchParams({ t: token, att: reg.att, cdj: reg.cdj }).toString() });
+  const shown = /class="code">([A-Z0-9-]+)</.exec(await post.text())?.[1];
+  const raw = fs.readFileSync(passkeys.enrollFile, 'utf8');
+  const pend1 = JSON.parse(raw);
+  check('AH-1: the pending enrollment file holds the token hash, never the token', !raw.includes(token) && /^[0-9a-f]{64}$/.test(pend1.tokenHash));
+  const r = pend1.registered;
+  const fields = { credId: r.credId, publicKey: r.publicKey, alg: r.alg, challenge: pend1.challenge, signCount: r.signCount, be: r.be, bs: r.bs };
+  check('AH-1: the code depends on the token (another token gives another code for the same registration)', passkeys.enrollCode(token, fields) === shown && passkeys.enrollCode('B'.repeat(43), fields) !== shown);
+  // a same-user process swaps its own credential into the registered pending enrollment (it cannot compute the code)
+  const atkSpki = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(attacker.cose.get(-2)), y: b64u(attacker.cose.get(-3)) }, format: 'jwk' }).export({ format: 'der', type: 'spki' }).toString('base64');
+  fs.writeFileSync(passkeys.enrollFile, JSON.stringify({ ...pend1, registered: { ...r, credId: b64u(attacker.credId), publicKey: atkSpki, alg: -7 } }));
+  let sub = '';
+  try { passkeys.confirmEnrollment(token, { code: shown, signer }); } catch (e) { sub = e.message; }
+  check('AH-1: a credential substituted in the pending file is refused with the code the owner saw (nothing enrolled)', /code does not match/.test(sub) && !passkeys.listPasskeys().some((k) => k.cred === passkeys.credHash(attacker.credId)));
+  fs.writeFileSync(passkeys.enrollFile, JSON.stringify({ ...pend1, registered: { ...r, signCount: 999999 } }));
+  let cnt = '';
+  try { passkeys.confirmEnrollment(token, { code: shown, signer }); } catch (e) { cnt = e.message; }
+  check('AH-1: the code also covers the registration counter and flags (an edited counter is refused)', /code does not match/.test(cnt));
+  fs.rmSync(passkeys.enrollFile, { force: true });
+}
+// AH-2: small-order Ed25519 keys are refused at registration and as stored keys
+{
+  const ID = Buffer.alloc(32); ID[0] = 1;
+  const small = new SoftAuth(-8);
+  const ch = crypto.randomBytes(32);
+  const rr = small.register({ challenge: b64u(ch), rpId: 'localhost', origin: D, cose: new Map([[1, 1], [3, -8], [-1, 6], [-2, ID]]) });
+  check('AH-2: registration with the neutral-element Ed25519 key is refused', refusedWith(() => webauthn.verifyRegistration({ attestationObject: Buffer.from(rr.att, 'base64url'), clientDataJSON: Buffer.from(rr.cdj, 'base64url'), challenge: ch, rpId: 'localhost', origin: D }), /small-order/));
+  const spki = (x) => Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), x]).toString('base64');
+  const order8 = Buffer.from('c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a', 'hex');
+  const nonCanon = Buffer.from('eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', 'hex');
+  check('AH-2: stored small-order or non-canonical Ed25519 keys are refused (neutral, order 8, p+1)', [ID, order8, nonCanon].every((x) => refusedWith(() => webauthn.spkiToKey(spki(x), -8), /small-order|canonical|ed25519|key/i)));
+  const forged = Buffer.concat([ID, Buffer.alloc(32)]);
+  const ad = Buffer.concat([sha256(Buffer.from('localhost')), Buffer.from([5]), Buffer.alloc(4)]);
+  const cdj = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: b64u(ch), origin: D }));
+  check('AH-2: the fixed forged signature (R = identity, S = 0) is refused', refusedWith(() => webauthn.verifyAssertion({ authenticatorData: ad, clientDataJSON: cdj, signature: forged, challenge: ch, rpId: 'localhost', origin: D, publicKey: spki(ID), alg: -8, storedSignCount: 0 }), /small-order/));
+  let good = 0;
+  for (let i = 0; i < 200; i++) if (!webauthn.ed25519KeyProblem(Buffer.from(crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x, 'base64url'))) good++;
+  check('AH-2: 200 random Ed25519 keys are all accepted', good === 200);
+}
+// AH-5: CBOR integers and lengths in their shortest form only; text must be valid UTF-8
+check('AH-5: non-minimal CBOR integers and lengths are refused (24 as 0x18 0x01, a 2-byte 0x0001, a 1-byte length 0x05)', [[0x18, 0x01], [0x19, 0x00, 0x01], [0x58, 0x05, 1, 2, 3, 4, 5]].every((b) => refusedWith(() => webauthn.cborDecode(Buffer.from(b)), /shortest/)) && webauthn.cborDecode(Buffer.from([0x18, 0x18]))[0] === 24);
+check('AH-5: CBOR text that is not valid UTF-8 is refused', refusedWith(() => webauthn.cborDecode(Buffer.from([0x62, 0xc3, 0x28])), /UTF-8/) && webauthn.cborDecode(Buffer.from([0x62, 0xc3, 0xa9]))[0] === 'é');
+{
+  const a = new SoftAuth(-7);
+  const ch = crypto.randomBytes(32);
+  const wideCose = Buffer.concat([Buffer.from([0xa5, 0x18, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21]), cbor(a.cose.get(-2)), Buffer.from([0x22]), cbor(a.cose.get(-3))]);
+  const ad = Buffer.concat([sha256(Buffer.from('localhost')), Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), Buffer.from([0, 32]), a.credId, wideCose]);
+  const att = cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', ad]]));
+  const cdj = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: b64u(ch), origin: D }));
+  check('AH-5: a COSE key with a non-minimal integer is refused at registration', refusedWith(() => webauthn.verifyRegistration({ attestationObject: att, clientDataJSON: cdj, challenge: ch, rpId: 'localhost', origin: D }), /shortest/));
+}
+// AH-4: the registration counter is the floor; N-2: backup eligibility must match, a backup-state change is shown
+const A4 = new SoftAuth(-7);
+A4.count = 1000;
+const en4 = await enroll(A4, 'counter', { mutate: { count: 1000, flags: 0x0d } }); // UP | UV | BE, counter 1000
+const e4 = passkeys.confirmEnrollment(en4.token, { code: en4.code, signer });
+check('AH-4: the registration counter is stored (passkeys.json and passkey_enrolled)', e4.signCount === 1000 && ledger().find((x) => x.kind === 'passkey_enrolled' && x.cred === e4.cred)?.signCount === 1000);
+const r40 = newReq(40);
+const g40 = await openApprove(r40);
+const low = direct(g40, r40, A4.assert({ challenge: g40.challenge, rpId: 'localhost', origin: D, count: 5, flags: 0x0d }));
+check('AH-4: a first assertion with a counter below the registration\'s is refused', !low.ok && /counter went backwards \(5 after 1000\)/.test(low.error));
+const g41 = await openApprove(r40);
+const noBe = direct(g41, r40, A4.assert({ challenge: g41.challenge, rpId: 'localhost', origin: D, count: 1001, flags: 0x05 }));
+check('N-2: an assertion whose backup eligibility differs from enrollment is refused', !noBe.ok && /backup eligibility changed/.test(noBe.error));
+const g42 = await openApprove(r40);
+const p42 = await postPk(g42, A4.assert({ challenge: g42.challenge, rpId: 'localhost', origin: D, count: 1002, flags: 0x1d })); // now backed up
+check('AH-4 / N-2: a counter above the registration\'s approves; a backup-state change alone does not refuse', p42.status === 200 && getApproval(r40.id).status === 'approved', String(p42.status));
+check('N-2: passkey list shows the backup state changed since enrollment', /now backed up/.test(passkeys.listPasskeys().find((k) => k.cred === e4.cred)?.flagsChanged || ''));
+const docN2 = []; await doctor({ env: process.env, out: (l) => docN2.push(l) });
+check('N-2: doctor shows the backup-state change for that passkey', new RegExp(`${e4.cred.slice(0, 12)}.*now backed up`).test(docN2.join('\n')));
+// AH-3: the challenge is bound to the page session, and a POST refused before the passkey check uses it up
+{
+  const r43 = newReq(43);
+  const gA = await openApprove(r43);
+  const asr = A4.assert({ challenge: gA.challenge, rpId: 'localhost', origin: D, count: 1003, flags: 0x1d });
+  const noCookie = await postPk({ ...gA, cookie: '' }, asr);
+  const again = await postPk(gA, asr);
+  check('AH-3: a POST that fails the CSRF check still uses up the passkey challenge (the same assertion then fails)', noCookie.status === 403 && again.status === 409 && /unknown or was already used/.test(again.html) && getApproval(r43.id).status === 'pending');
+  const gO = await openApprove(r43), gB = await openApprove(r43);
+  const asr2 = A4.assert({ challenge: gO.challenge, rpId: 'localhost', origin: D, count: 1004, flags: 0x1d });
+  const cross = await postPk({ ...gB, nonce: gO.nonce }, asr2);
+  check('AH-3: the owner\'s assertion posted from another page session (its own cookie and CSRF, the owner\'s nonce) is refused', cross.status === 409 && /another page/.test(cross.html) && getApproval(r43.id).status === 'pending');
+}
+// AH-6: no challenge for HEAD, a per-request cap, no cross-request eviction, stale challenges are not wrong attempts
+{
+  const rX = newReq(44), rY = newReq(45);
+  const lX = decisions.decisionLinks(rX.id).approve;
+  const before = passkeys.openChallenges(rX.id);
+  for (let i = 0; i < 30; i++) await fetch(go(lX), { method: 'HEAD' });
+  check('AH-6: HEAD requests mint no challenge', passkeys.openChallenges(rX.id) === before);
+  const gY = await openApprove(rY);
+  for (let i = 0; i < 40; i++) await fetch(go(lX));
+  check('AH-6: page loads of one request keep at most 8 of its challenges', passkeys.openChallenges(rX.id) <= 8, String(passkeys.openChallenges(rX.id)));
+  const y = direct(gY, rY, A4.assert({ challenge: gY.challenge, rpId: 'localhost', origin: D, count: 1005, flags: 0x1d }));
+  check('AH-6: another request\'s page loads do not push out the owner\'s open challenge', y.ok, y.error || '');
+  const rZ = newReq(46);
+  const bogus = [];
+  for (let i = 0; i < 12; i++) { const gZ = await openApprove(rZ); bogus.push((await postPk({ ...gZ, nonce: b64u(crypto.randomBytes(18)) }, A4.assert({ challenge: gZ.challenge, rpId: 'localhost', origin: D, count: 1006 + i, flags: 0x1d }))).status); }
+  const gZ = await openApprove(rZ);
+  const pZ = await postPk(gZ, A4.assert({ challenge: gZ.challenge, rpId: 'localhost', origin: D, count: 2000, flags: 0x1d }));
+  check('AH-6: 12 unknown challenges are not wrong attempts (no per-request or global lock): the owner still approves', bogus.every((s) => s === 409) && pZ.status === 200 && getApproval(rZ.id).status === 'approved', `${bogus.join(',')} then ${pZ.status}`);
+}
+const vEnd = policy.verifyLedger();
+check('the ledger still verifies after the red team AH regressions', vEnd.ok, vEnd.error || '');
+
+dsrv.close();
+try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

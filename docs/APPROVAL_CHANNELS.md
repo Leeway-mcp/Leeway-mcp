@@ -116,6 +116,29 @@ Text that came with the request (counterparty, merchants, agent, reasons) is cle
 
 Each event is sent once per grant or session. Rate limits, shared by every process on the server through `team-grant-notices.json` next to `grants.json`: "proposed" notices at most 3 an hour per proposer and 10 an hour in all; a withdrawal or a deny is announced only for a proposal whose "proposed" notice went out (one per proposal, charged to nobody: withdrawing another approver's junk never uses up your own notices); notices of created and revoked grants at most 30 an hour, counted apart so a proposal flood cannot crowd them out. A notice over a limit is dropped, not queued (approvers list proposals with `leeway-mcp grant proposals`), is not marked sent, and the next notice sent says how many were dropped (`suppressed` in the webhook body). The "only notifies" sentence comes right after the title, and every notice fits Discord's 2000 characters after Discord's escaping (a long merchant list is trimmed to "+N more"). A failed or slow channel never changes a proposal, a vote or a revocation.
 
+## Passkey approvals (preview)
+
+_Unreleased (1.3.0 line), preview. Off unless `LEEWAY_PASSKEY=preview` is set in the environment; with it unset, decision links work exactly as described above. **One internal red team so far** (no P0 or P1, fixes in place); it still needs a re-check and a real-device test: do not rely on it for real funds yet. Design, threat model and limits: [design/passkey-approvals.md](design/passkey-approvals.md)._
+
+With the preview on and a passkey enrolled, the confirmation page of an **approve** link also shows **Approve once with a passkey**. Your device asks for your PIN, fingerprint or face, signs a challenge the server derived from this request (its id, its exact parameters hash, the use-by time, the text the page shows, a 5-minute expiry and a one-time nonce), and the page posts the result. It replaces the passphrase or the typed code; the CSRF pair, the same-origin check, the attempt limits and single use stay. Denying is unchanged.
+
+```bash
+export LEEWAY_PASSKEY=preview                       # the server AND the CLI
+export LEEWAY_DECISION_BASE_URL=https://leeway.example.com   # or http://localhost:3334 on this machine (not 127.0.0.1)
+npx leeway-mcp decisions                            # the decision endpoint must be running
+npx leeway-mcp passkey add --label phone            # in a terminal; asks for the owner passphrase if an owner key is set
+#   open the printed link on the device that will hold the passkey, create it, type the code the page shows (XXXXX-XXXXX) back in
+npx leeway-mcp passkey list                         # which passkeys can approve, which cannot and why
+npx leeway-mcp passkey revoke <id or label>         # lost device: recorded in the ledger, approves nothing from then on
+```
+
+- **Where it works.** Browsers allow passkeys only on `https://` with a domain name, or on `http://localhost`. An IP address (`http://127.0.0.1:…`) does not work; `doctor` says so. The passkey belongs to that address: change the domain and you enroll again. From a laptop you can use your phone's passkey through the browser's QR flow.
+- **With an owner key** a passkey counts only if the owner key signed it at enrollment and the ledger has its `passkey_enrolled` entry. The assertion is stored as the approval's proof and checked again when the agent uses the approval, like an owner signature; revoking the passkey voids an approved request it signed that was not used yet. The owner key file does not need to be on the server (the Docker layout with only the public key works).
+- **Without an owner key** a passkey replaces the typed code; `approvals.json` and the CLI are still trusted (threat model L2).
+- **Team mode**: unchanged. A link only denies, so there is no passkey button.
+- **Synced passkeys** (iCloud Keychain, Google Password Manager, most password managers) are copied to every device of that account: whoever controls the account can approve. A security key or a device-bound passkey is stronger. `passkey list` shows which is which.
+- A refused assertion counts as a wrong attempt (`link_auth_failed`, `by: passkey`). The ledger records which passkey approved (a hash of its credential id, never the id) and its signature counter.
+
 ## Settings
 
 | Setting | Default | What it does |
@@ -132,6 +155,8 @@ Each event is sent once per grant or session. Rate limits, shared by every proce
 | `LEEWAY_DECISION_PORT` / `LEEWAY_DECISION_HOST` | (unset) / `127.0.0.1` | Serve `/decide` from a stdio server |
 | `LEEWAY_DECISION_LINK_TTL_MIN` | 15 (max 60) | Link lifetime; a config file can only lower it |
 | `LEEWAY_WEBHOOK_ALLOW_LOOPBACK` | off | Allow loopback webhook hosts (and plain http to them) |
+| `LEEWAY_PASSKEY` | (unset) | `preview` turns on passkey approvals on decision links (preview) |
+| `LEEWAY_PASSKEYS` | `~/.leeway-mcp/passkeys.json` | The enrolled passkeys (public keys only) |
 
 All except `LEEWAY_DECISION_LINK_TTL_MIN` are environment only.
 

@@ -433,6 +433,9 @@ function ingest(c, line) {
   // Safe transaction used its nonce)
   if (e?.kind === 'safe_proposed' && typeof e.safeTxHash === 'string') { c.safeProposed.set(e.safeTxHash, e); c.valid++; c.last = e; return; }
   if (e?.kind === 'safe_settled' && typeof e.safeTxHash === 'string') { c.safeSettled.add(e.safeTxHash); c.valid++; c.last = e; return; }
+  // passkey approvals (passkeys.js, preview): an enrolled and a revoked passkey; not spends. A revocation stands whatever
+  // passkeys.json says later (restoring an older copy of it does not bring a revoked passkey back)
+  if ((e?.kind === 'passkey_enrolled' || e?.kind === 'passkey_revoked') && typeof e.cred === 'string') { c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number' || badAmount(e)) return; // never counted, also after a break in the chain
   if (typeof e.journaled === 'string') c.journaled.add(e.journaled); // a journalled spend (see journalSpend) is in the ledger now
   // the owner approvals spend entries were written with (a journalled spend keeps one only while no other spend has it)
@@ -1166,13 +1169,52 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
  * approvals therefore always has entries and a head marker, so emptying it and removing the marker while
  * approvals.json still lists a usable approval counts as a rewind. Not a spend.
  */
-export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null } = {}, now = Date.now()) {
+export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null, passkey = null } = {}, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
     const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
-    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: decision === 'approve' ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...agentTag(agentId) });
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: decision === 'approve' ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...passkeyTag(passkey), ...agentTag(agentId) });
   });
+}
+// passkey approvals (preview): which passkey approved (a hash of its credential id, never the id) and its signature counter
+const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.isSafeInteger(p.signCount) && p.signCount >= 0 ? { passkey: { cred: String(p.cred), signCount: p.signCount, ...(p.be != null && { be: !!p.be, bs: !!p.bs }) } } : {});
+/**
+ * Passkey approvals (passkeys.js, preview): records an enrolled (`passkey_enrolled`) or revoked (`passkey_revoked`)
+ * passkey in the hash-chained ledger, before the passkey store is changed. Never rate-limited, not best effort: it throws
+ * when the ledger cannot be written, fails verification or went backwards (then nothing is enrolled or revoked).
+ */
+export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, label = null, be = null, bs = null, signCount = null, reason = null } = {}, now = Date.now()) {
+  if (kind !== 'passkey_enrolled' && kind !== 'passkey_revoked') throw new Error(`unknown passkey event ${kind}`);
+  if (!/^[0-9a-f]{32}$/.test(String(cred))) throw new Error('a passkey event needs the credential id hash');
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const v = verifyLedger();
+    if (!v.ok) throw new Error(`the ledger fails verification (${v.error}, entry ${v.firstBadSeq}): no passkey is ${kind === 'passkey_enrolled' ? 'enrolled' : 'revoked'}`);
+    if (ledgerRewind().rewound) throw new Error('the ledger went backwards: no passkey change until the owner checks it');
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind, cred: String(cred), ...(keyHash && { keyHash: String(keyHash) }), ...(alg != null && { alg: Number(alg) }),
+      ...(label && { label: String(label).replace(CTRL_RE, ' ').slice(0, 40) }), ...(be != null && { be: !!be, bs: !!bs }), ...(Number.isSafeInteger(signCount) && signCount >= 0 && { signCount }), ...(reason && { reason: String(reason).replace(CTRL_RE, ' ').slice(0, 120) }) });
+  });
+}
+/**
+ * Passkey state from the VERIFIED ledger: { enrolled: Map(cred -> {keyHash, seq}), revoked: Set(cred), counters: Map(cred
+ * -> highest signCount an approval recorded) }, or null when the ledger fails verification or went backwards (then no
+ * passkey approves anything: fail closed).
+ */
+export function ledgerPasskeys() {
+  const snap = ledgerSnapshot();
+  if (!snap.ok || snap.rewind?.rewound) return null;
+  const enrolled = new Map(), revoked = new Set(), counters = new Map(), flags = new Map();
+  for (const e of snap.entries) {
+    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: String(e.keyHash ?? ''), seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0 });
+    else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') revoked.add(e.cred);
+    else if (e.kind === 'approval_decided' && e.passkey && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount)) {
+      counters.set(e.passkey.cred, Math.max(counters.get(e.passkey.cred) ?? 0, e.passkey.signCount));
+      if (typeof e.passkey.bs === 'boolean') flags.set(e.passkey.cred, { be: !!e.passkey.be, bs: e.passkey.bs }); // the latest approval's
+    }
+  }
+  return { enrolled, revoked, counters, flags };
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 

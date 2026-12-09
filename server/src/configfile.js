@@ -202,6 +202,8 @@ export const CHANNEL_ENV_ONLY = {
   LEEWAY_DECISION_HOST: 'the decision endpoint bind address decides who can reach it',
   LEEWAY_WEBHOOK_ALLOW_LOOPBACK: 'allowing loopback webhook hosts widens the SSRF guard',
   LEEWAY_AGENT_UID: 'the agent OS user id tells doctor whom the decision-link secret must be hidden from (a file could silence that warning)',
+  LEEWAY_PASSKEY: 'passkey approvals (preview) add a way to approve from a decision link: only the environment turns them on',
+  LEEWAY_PASSKEYS: 'the passkey store decides which passkeys may approve',
 };
 Object.assign(ENV_ONLY, Object.fromEntries(Object.entries(CHANNEL_ENV_ONLY).map(([k, why]) => [k, `${why}: set it in the environment (approval channels are env-only)`])));
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
@@ -237,6 +239,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
   'LEEWAY_DECISION_BASE_URL', 'LEEWAY_DECISION_SECRET_FILE', 'LEEWAY_DECISION_PORT', 'LEEWAY_DECISION_HOST', 'LEEWAY_DECISION_LINK_TTL_MIN',
   'LEEWAY_WEBHOOK_ALLOW_LOOPBACK', 'LEEWAY_AGENT_UID',
+  // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
+  'LEEWAY_PASSKEY', 'LEEWAY_PASSKEYS',
   // pluggable signers (signers/config.js SIGNER_ENV_KEYS): env-only, except LEEWAY_SIGNER safe-allowance -> safe-propose
   'LEEWAY_SIGNER', 'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL',
   'LEEWAY_PRIVY_BROADCAST', 'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH',
