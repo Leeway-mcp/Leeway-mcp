@@ -59,17 +59,21 @@
 //   leeway-mcp safe-proposals [--json]   LEEWAY_SIGNER=safe-propose: settle executed proposals, list the open ones
 //   leeway-mcp scan [--json] [--project <dir> | --no-project]   which AI tools on this machine can spend money: MCP configs and
 //                                    skills of Claude, Cursor, VS Code, Windsurf, Cline, Zed, Codex (offline, read-only, docs/SCAN.md)
+//   leeway-mcp new [<template>] [<dir>]   list the starter templates, or copy one into a new or empty folder (offline,
+//                                    writes only inside that folder, pins leeway-mcp to this version; docs/tutorials)
 //   leeway-mcp --version
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
 // Early commands, first of all and in this order. Each module acts only when argv[2] is exactly its own command and then
 // exits; for any other command it does nothing. ESM evaluates them one after the other, so `try` exits before replay.js or
-// scan.js is even loaded, and `replay` before scan.js; for every other command they load only Node built-ins (and viem's
-// BIP-39 word list for scan), never a Leeway module that reads settings or state. test/early-dispatch.js checks all this.
+// scan.js is even evaluated, `replay` before scan.js, and `scan` before new.js; for every other command they load only Node
+// built-ins (and viem's BIP-39 word list for scan), never a Leeway module that reads settings or state.
+// test/early-dispatch.js checks all this.
 import './trylaunch.js'; // `leeway-mcp try`: the demo in a child process with an allow-listed environment (try.js)
 import './replay-early.js'; // `leeway-mcp replay`: offline, each case in its own scratch environment (replay.js)
 import './scan-entry.js'; // `leeway-mcp scan`: read-only and offline, without loading the server (scan.js)
+import './new-entry.js'; // `leeway-mcp new`: copy a starter template, offline, writing only inside the new folder (new.js)
 import './load-config.js'; // first: the config file fills process.env before any module reads it
 import http from 'node:http';
 import fs from 'node:fs';
@@ -107,7 +111,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
 const TEAM_GRANT_USAGE = {
   grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
@@ -122,7 +126,7 @@ const USAGE = passkeyPreview() ? USAGE_TEAM.replace(' | decision-secret ', ` | $
 // USAGE as one alternative per line, and the lines of one command
 const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
 const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'scan', 'help', 'version', 'team'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'help', 'version', 'team'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);

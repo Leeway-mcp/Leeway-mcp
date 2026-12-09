@@ -1,6 +1,6 @@
-// Early commands in index.js (next/1.3.0): `try` (trylaunch.js), `replay` (replay-early.js) and `scan` (scan-entry.js)
-// each run before the config file is loaded and exit. Checks: they are the first imports of index.js, in a fixed order
-// and before load-config.js; each acts only on its own exact argv[2] and the three names differ, so none can take
+// Early commands in index.js: `try` (trylaunch.js), `replay` (replay-early.js), `scan` (scan-entry.js) and `new`
+// (new-entry.js) each run before the config file is loaded and exit. Checks: they are the first imports of index.js, in a
+// fixed order and before load-config.js; each acts only on its own exact argv[2] and the four names differ, so none can take
 // another's command; what they load for every other command is Node built-ins and npm packages, never a Leeway module
 // that reads settings or state; and each command runs end to end without creating ~/.leeway-mcp. Offline.
 import fs from 'node:fs';
@@ -13,12 +13,12 @@ const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
 
-const EARLY = [['trylaunch.js', 'try'], ['replay-early.js', 'replay'], ['scan-entry.js', 'scan']];
+const EARLY = [['trylaunch.js', 'try'], ['replay-early.js', 'replay'], ['scan-entry.js', 'scan'], ['new-entry.js', 'new']];
 
 /* ---- order in index.js ---- */
 const index = fs.readFileSync(path.join(SRC, 'index.js'), 'utf8');
 const imports = [...index.matchAll(/^import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-check('index.js: the first imports are trylaunch.js, replay-early.js, scan-entry.js, then load-config.js', JSON.stringify(imports.slice(0, 4)) === JSON.stringify(['./trylaunch.js', './replay-early.js', './scan-entry.js', './load-config.js']), imports.slice(0, 4).join(' '));
+check('index.js: the first imports are trylaunch.js, replay-early.js, scan-entry.js, new-entry.js, then load-config.js', JSON.stringify(imports.slice(0, 5)) === JSON.stringify(['./trylaunch.js', './replay-early.js', './scan-entry.js', './new-entry.js', './load-config.js']), imports.slice(0, 5).join(' '));
 
 /* ---- each acts on its own exact command only ---- */
 const names = new Set();
@@ -30,10 +30,10 @@ for (const [file, cmd] of EARLY) {
   check(`${file}: the ${cmd} branch exits the process`, new RegExp(`if \\(process\\.argv\\[2\\] === '${cmd}'\\)[\\s\\S]{0,600}process\\.exit\\(`).test(src));
   names.add(cmd);
 }
-check('the three early commands are distinct', names.size === EARLY.length);
+check('the four early commands are distinct', names.size === EARLY.length);
 
 /* ---- what they load: no Leeway module that reads settings or state ---- */
-const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js']);
+const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js', 'new-entry.js', 'new.js']);
 function closure(file, seen = new Set()) {
   if (seen.has(file)) return seen;
   seen.add(file);
@@ -47,6 +47,13 @@ for (const [file] of EARLY) {
   const c = [...closure(file)];
   const extra = c.filter((f) => !ALLOWED.has(f));
   check(`${file}: loads only ${[...ALLOWED].filter((f) => c.includes(f)).join(', ')} (no config, policy, ledger or state module)`, extra.length === 0, extra.join(','));
+}
+{
+  // new.js: Node built-ins only (no npm package either), and no module that could open a socket
+  const src = fs.readFileSync(path.join(SRC, 'new.js'), 'utf8');
+  const specs = [...src.matchAll(/(?:^import\s+(?:[^'"]*?\s+from\s+)?|import\(\s*)['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  check('new.js imports only node:fs, node:os, node:path and node:url', specs.length > 0 && specs.every((x) => ['node:fs', 'node:os', 'node:path', 'node:url'].includes(x)), specs.join(','));
+  check('new.js reads no environment variable to decide where templates come from or where files go', !/process\.env/.test(src));
 }
 {
   const src = fs.readFileSync(path.join(SRC, 'trylaunch.js'), 'utf8');
@@ -69,6 +76,10 @@ const run = (args) => spawnSync(process.execPath, [path.join(SRC, 'index.js'), .
   let rep = null; try { rep = JSON.parse(r.stdout); } catch {}
   check('scan --json: the scan report, from scan.js', r.status === 0 && rep?.tool === 'leeway-mcp scan' && rep.readOnly === true, `exit ${r.status}`);
   fs.rmSync(empty, { recursive: true, force: true });
+}
+{
+  const r = run(['new']);
+  check('new: the template list, from new.js', r.status === 0 && /^usage: leeway-mcp new \[<template>\] \[<dir>\]/.test(r.stdout), `exit ${r.status}`);
 }
 for (const [, cmd] of EARLY) {
   const r = run(['help', cmd]);

@@ -126,6 +126,7 @@ export const STEPS = [
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
   "node test/try.js",
+  "node test/new.js",
   "node test/early-dispatch.js",
   "node test/try-page.js",
   "node bench/run.mjs --quick --check",

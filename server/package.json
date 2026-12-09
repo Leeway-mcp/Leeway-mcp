@@ -29,7 +29,8 @@
     "server.json",
     "CHANGELOG.md",
     "LICENSE",
-    "examples"
+    "examples",
+    "templates"
   ],
   "scripts": {
     "start": "node src/index.js",
@@ -126,7 +127,8 @@
     "test:try-page": "node test/try-page.js",
     "try-transcript": "node scripts/try-transcript.mjs",
     "test:container-smoke": "node scripts/container-smoke.mjs",
-    "test:scan": "node test/scan.js"
+    "test:scan": "node test/scan.js",
+    "test:new": "node test/new.js && node test/early-dispatch.js"
   },
   "keywords": [
     "mcp",
