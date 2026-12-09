@@ -9,14 +9,14 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); tool description
 
 #### Fixed
 - **The allowlist applies to every amount when the micro-allowance is 0.** With `LEEWAY_ALLOWLIST` set and `LEEWAY_MICRO_ALLOWANCE_USD=0`, every counterparty off the allowlist is refused, whatever the amount. With a micro-allowance above 0, a priced payment within it may still go to any counterparty, as before. The same rule applies to an agent's own allowlist in multi-agent mode.
-- **A $0 or unpriced transfer is never a micro-payment.** With an allowlist set, a transfer worth $0, or one whose value could not be priced, to a counterparty off the allowlist is refused. Unpriced value always needs a human: the micro-allowance, grants and budget sessions never cover it.
+- **A $0 or unpriced transfer is never a micro-payment.** With an allowlist set, value to a counterparty off the allowlist is refused, an unpriced token included. A call that moves no value at all (a revoke, a $0 call or transfer, a $0 permit through the Firewall) is parked for the owner instead of passing as a micro-payment; no grant, session or intent mandate covers that. Unpriced value always needs a human: the micro-allowance, grants and budget sessions never cover it.
 - **Limits use unrounded values.** Policy decisions, reservations and ledger entries use the unrounded USD value of a transaction or swap; values are rounded only for display. Small spends now count toward the daily, per-counterparty, grant, session and mandate totals at their real value.
 - **Ledger entries record the raw amount.** A spend entry now also records the amount in the token's base units and the token (`amountRaw`, `token`) for transactions, x402 and MPP payments. Older entries are unchanged and the ledger still verifies.
 - The equity position cap compares the unrounded position value.
 
 #### Changed
 - **New fields with the unrounded value.** `simulate_tx` adds `value_out_usd_exact` (the unrounded outgoing value the policy evaluated) and `amount_raw` on each asset change; `swap_quote` adds `value_in_usd_exact`. `value_out_usd` and `value_in_usd` stay rounded to cents.
-- **Firewall: $0 permits off the allowlist are refused.** A $0 permit signature to a spender off the allowlist is refused (`-32041`) instead of parked for a human.
+- **What "moves value" means.** The simulation decides from raw amounts: any asset or NFT leaving an account counts, the network fee does not, and a sender's native balance drop within the gas allowance is read as gas, not as value sent. A Firewall EIP-3009 authorization of a token without a price counts as moving value.
 - Docs: the `LEEWAY_ALLOWLIST` rows in the README and site docs and the agent `allowlist` row in docs/MULTI_AGENT.md describe the rule above. The policy playground on the site follows it.
 - Tests: `test/allowlist-micro.js` (in `npm test`): micro-allowance 0 and above 0 with an allowlist, sub-cent, $0 and unpriced transfers, the per-agent allowlist, the daily limit counting small spends, raw amounts in the ledger.
 

@@ -399,12 +399,13 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
 
   // signatures: decoded, evaluated (deny lists, budgets, the policy file with the signature's action context), parked
   // unless they grant nothing, then `fwd` (rebuilt) is forwarded
-  async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null }) {
+  async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, unpriced = false, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null }) {
     const cx = ctxFor(agent);
-    let policy = cx.evaluate({ valueUsd, recipient: counterparty, parties, grants: !forced.length, action });
+    // `unpriced`: a transfer authorization of a token without a price moves value all the same (allowlist: refused, not parked)
+    let policy = cx.evaluate({ valueUsd, ...(unpriced && { unpriced: true }), recipient: counterparty, parties, grants: !forced.length, action });
     if (forced.length && policy.decision !== 'deny') {
       const { grant, coveredReasons, ...rest } = policy;
-      policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), ...forced] };
+      policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), ...forced].filter((r, i, a) => a.indexOf(r) === i) };
     }
     const params = { kind: 'proxy_sign', chain, method, from: lc(from), payload, ...(client && { client }) };
     const g = await X.gate({ kind: 'proxy_sign', params, summary: `Firewall${who(client)}: ${summary} from ${from} on ${chain}`, valueUsd, policy, verdict: 'OK', approvalId: approvalId ?? A.approvedFor(bound(params, agent)), details: { out: [], in: [], approvals: [], warnings: [], risk: null, ...details }, grantable: false, next, agent, meta: { chain } });
@@ -529,7 +530,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const listed = screenPayloadDetail(canonTyped);
       if (listed) throw refuseListed(listed);
       const forced = [], parties = [];
-      let valueUsd = 0, counterparty = '', details = {}, summary, action;
+      let valueUsd = 0, unpriced = false, counterparty = '', details = {}, summary, action;
       const label = `${c.primaryType ?? 'typed data'}${c.app ? ` · ${c.app}` : ''}`;
       const actChain = chainById(c.chainId); // the chain the signature names (the proxied one when the domain names none)
       if (c.chainMismatch) forced.push(`the signature names chain id ${c.chainId}, not the proxied chain (${chainId})`);
@@ -556,7 +557,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         if (t.to) { counterparty = t.to; parties.push(t.to); }
         if (t.from && t.from !== lc(from)) forced.push('the authorization moves funds of another account than the signer');
         if (dec != null && t.value != null) valueUsd = Number(t.value) / 10 ** dec;
-        else forced.push('outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)');
+        else { unpriced = t.value == null || t.value !== 0n; forced.push('outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)'); }
         details = { out: [{ amount: t.value != null && dec != null ? String(valueUsd) : String(t.value ?? '?'), symbol: dec != null ? 'USD stablecoin' : t.token ?? '?', value_usd: dec != null ? valueUsd : null }] };
         summary = `sign ${label}: transfer authorization to ${t.to ? short(t.to) : '?'}${dec != null ? ` for $${valueUsd}` : ''}`;
         // EIP-3009 moves the token like a transfer: rules on transfers, the chain and the asset apply
@@ -579,7 +580,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         action = { type: 'signature', chain: actChain };
       }
       const out = asText ? JSON.stringify(canonTyped) : canonTyped;
-      return guardSignature({ req, fwd: req.build(at === 0 ? [from, out] : [out, from]), method: req.method, from: getAddress(from), payload: sha(canon(canonTyped)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, counterparty, parties, forced, action, summary, details, ...x });
+      return guardSignature({ req, fwd: req.build(at === 0 ? [from, out] : [out, from]), method: req.method, from: getAddress(from), payload: sha(canon(canonTyped)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, unpriced, counterparty, parties, forced, action, summary, details, ...x });
     },
     async personal_sign(req, x) {
       const ps = Array.isArray(req.params) && req.params.length === 2 ? req.params : [];

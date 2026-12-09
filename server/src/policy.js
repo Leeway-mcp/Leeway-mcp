@@ -1059,8 +1059,9 @@ function stateSeen(c, now, claims = readClaims(), agent = undefined) {
 /** Why unpriced value needs a human (onchain.js simulateTx and firewall.js give the same reason). */
 export const UNPRICED_REASON = 'outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)';
 // `valueUsd` is the unrounded USD value (callers never round it; round only for display). `unpriced`: part of the value
-// could not be priced (valueUsd holds the priced part only).
-function evaluateEnv({ valueUsd, unpriced = false, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
+// could not be priced (valueUsd holds the priced part only). `movesValue` (simulateTx): whether anything leaves at all,
+// from raw amounts (gas left out); undefined for callers without a simulation.
+function evaluateEnv({ valueUsd, unpriced = false, movesValue, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -1098,13 +1099,19 @@ function evaluateEnv({ valueUsd, unpriced = false, recipient = '', merchant = ''
   if (valueUsd > policy.hardCapUsd) deny(`exceeds hard cap of $${policy.hardCapUsd}`);
   else if (A && valueUsd > A.hardCapUsd) deny(`exceeds the hard cap of agent ${agentId} ($${A.hardCapUsd})`);
   // The allowlist applies to every amount except a priced payment within the micro-allowance. With a micro-allowance of
-  // 0 nothing is exempt: every counterparty off the allowlist is refused whatever the amount. A $0 or unpriced transfer
-  // is never a micro-payment. The same rule for the agent's own allowlist (multi-agent mode).
+  // 0 nothing is exempt. A spend off the allowlist that moves value (any raw outflow, priced or not: dust, 1 wei, an
+  // unpriced token) is refused. A call that moves no value at all (a revoke, a $0 call, a $0 permit) is parked: the
+  // owner decides, and no micro-allowance, grant, session or mandate covers it. The same rule for the agent's own
+  // allowlist (multi-agent mode). `movesValue` comes from the simulation (raw outflows, gas left out); callers without
+  // one fall back to the value they name.
   const microExempt = !unpriced && valueUsd > 0 && valueUsd <= policy.microAllowanceUsd;
-  if (policy.allowlist.length && who && !policy.allowlist.includes(who) && !microExempt) {
-    deny(`${who} is not on the allowlist`);
-  } else if (A?.allowlist && who && !A.allowlist.includes(who) && !microExempt) {
-    deny(`${who} is not on the allowlist of agent ${agentId}`);
+  const valueMoves = typeof movesValue === 'boolean' ? movesValue : (valueUsd > 0 || unpriced === true);
+  const offList = policy.allowlist.length && who && !policy.allowlist.includes(who) ? `${who} is not on the allowlist`
+    : A?.allowlist && who && !A.allowlist.includes(who) ? `${who} is not on the allowlist of agent ${agentId}` : null;
+  const allowlistPark = Boolean(offList) && !microExempt && !valueMoves;
+  if (offList && !microExempt) {
+    if (valueMoves) deny(offList);
+    else ask(`${offList}: the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
   }
   // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
   // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)
@@ -1156,7 +1163,7 @@ function evaluateEnv({ valueUsd, unpriced = false, recipient = '', merchant = ''
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
-  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !unpriced && !distrust && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !unpriced && !allowlistPark && !distrust && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
@@ -1166,7 +1173,7 @@ function evaluateEnv({ valueUsd, unpriced = false, recipient = '', merchant = ''
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
   // a grant covers only the agent it was made for (agentId), never another one
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !unpriced && !distrust && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !unpriced && !allowlistPark && !distrust && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {

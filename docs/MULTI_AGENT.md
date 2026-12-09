@@ -75,7 +75,7 @@ LEEWAY_AGENT_ID=research npx leeway-mcp
 | `profile` or `tools` | `readonly` (default), `payments`, `full`, or an explicit list | the server's own profile (`LEEWAY_PROFILE` / `LEEWAY_TOOLS`) |
 | `dailyLimitUsd`, `perTxLimitUsd`, `hardCapUsd` | The agent's own budget | the global limit of the same name |
 | `maxTxPerHour`, `maxMicroPerHour` | The agent's own velocity limits | the global velocity limits |
-| `allowlist` | Counterparties this agent may pay, except a priced payment within the micro-allowance (with a micro-allowance of 0, no exception; a $0 or unpriced transfer is never a micro-payment) | `LEEWAY_ALLOWLIST`, when set (intersection) |
+| `allowlist` | Counterparties this agent may pay, except a priced payment within the micro-allowance (with a micro-allowance of 0, no exception, unpriced tokens included); a call to anyone else that moves no value is parked for the owner | `LEEWAY_ALLOWLIST`, when set (intersection) |
 | `chains` | Chains this agent may sign on | `LEEWAY_EXECUTION_CHAINS` (intersection) |
 | `disabled` | Set by `agents disable` | |
 | `proof` | Owner signature over every other field (owner-key mode) | |

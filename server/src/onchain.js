@@ -1256,7 +1256,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     const funded = fundingAccount && o === fundingAccount && funding?.token && t === lc(funding.token) ? fundingPulled : 0n;
     const lo = (logOut.get(k) ?? 0n) - funded;
     const decF = dec > funded ? dec - funded : 0n;
-    const out = maxOf(decF, lo, declared);
+    // a node that charges gas in the simulation lowers the sender's native balance by the fee: a drop within the gas
+    // allowance beyond what the logs and the declared value explain is gas, not value sent (a drop above it still counts)
+    const traced = maxOf(lo, declared);
+    const gasOnly = o === from && t === NATIVE && decF > traced && decF - traced <= gasAllowance;
+    const out = maxOf(gasOnly ? traced : decF, lo, declared);
     if (out > 0n) outs.push([o, t, out]);
     const inn = maxOf(d > 0n ? d : 0n, logIn.get(k) ?? 0n);
     if (inn > 0n) ins.push([o, t, inn]);
@@ -1399,9 +1403,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
   // else the called address
   const payee = !merchant && !pre.length && (curatedToken(chain, to) || hostTokens.some((t) => lc(t) === to)) ? tokenPayee(data) : null;
-  // the unrounded value (never rounded before a policy decision: a sub-cent amount is not $0), and whether part of it
-  // could not be priced (then the allowlist applies whatever the priced part, and no micro-allowance covers it)
-  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
+  // the unrounded value (never rounded before a policy decision: a sub-cent amount is not $0), whether part of it could
+  // not be priced (no micro-allowance covers it), and whether anything leaves at all: a raw outflow of any asset or an
+  // NFT, the network fee left out (off the allowlist, value moved is refused; a call that moves nothing is parked)
+  const movesValue = outs.length > 0 || nfts.length > 0;
+  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
