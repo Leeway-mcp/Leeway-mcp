@@ -1768,6 +1768,14 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !contractReasons.includes(r)), ...contractReasons] };
   }
+  // The simulation-level holds above, by kind, on the policy the host gets back: a host's own re-evaluation (an intent
+  // mandate's claim in intents.js / policy.js claimMandate) sees only the environment limits, so it must not drop a hold
+  // that only the simulation can know. Every park() above that is not a policy rule has its kind here.
+  const simulationHolds = [
+    dirty.length && 'dirty_address_args', untracedAccount && 'untraced_account', unmeasuredBlocks && 'unmeasured_balances',
+    unattributed.length && 'unattributed_balance_drop', untracedValue && 'untraced_value', unpriced && 'unpriced', reputationUnavailable && 'reputation_unavailable',
+  ].filter(Boolean);
+  if (simulationHolds.length && policy.decision !== 'deny') policy = { ...policy, simulationHolds };
 
   const high = warnings.some((w) => w.severity === 'high');
   const verdict = status === 'reverted' ? 'WILL_REVERT'

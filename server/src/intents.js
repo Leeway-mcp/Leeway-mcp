@@ -451,6 +451,9 @@ function factRefusal(fact, prior) {
   if (fact.stock) return 'tokenized-stock buys are never covered by a mandate (equity guardrails)';
   if (fact.authority) return 'the transaction changes ownership, admin rights, roles, code or account owners';
   if (fact.untraced) return 'the simulation could not trace asset changes (no eth_simulateV1)';
+  // a hold only the simulation can know (an address argument with non-zero upper bytes, a balance drop no transfer
+  // explains, a smart account whose transfers were not traced, ...): the mandate's own re-evaluation would not see it
+  if (fact.simulationHolds?.length) return `the simulation held it for a human (${fact.simulationHolds.join(', ')})`;
   if (fact.otherAccount) return 'value leaves an account other than the agent wallet (a Safe or smart account in the call chain): a human decides';
   if (fact.warnings) return `the simulation raised warnings: ${fact.warnings}`;
   if (fact.checksFailing) return `the quote did not pass every check: ${fact.checksFailing}`;
@@ -510,6 +513,9 @@ export function txFact({ chain, to, data, sim, strict }) {
     valueUsd: sim?.value_out_usd ?? 0, outAssets: outs.map((x) => lc(x.token)),
     unpriced: outs.some((x) => x.value_usd == null), reputationUnavailable: sim?.reputation === 'unavailable',
     untraced: !sim?.traced,
+    // every simulation-level hold by kind (onchain.js simulateTx: dirty address arguments, unattributed balance drops,
+    // an untraced smart-account call, ...): no mandate covers any of them
+    simulationHolds: Array.isArray(sim?.policy?.simulationHolds) ? sim.policy.simulationHolds.map(String) : [],
     // since 0.7.5 (D-1) value that leaves another account of the wrapper chain counts; a mandate never covers it
     otherAccount: outs.some((x) => x.account), warnings: (sim?.warnings || []).map((w) => w.message).join('; '),
     authority: allowances.some((g) => g.authority),

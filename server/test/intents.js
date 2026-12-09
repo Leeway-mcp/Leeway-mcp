@@ -225,6 +225,13 @@ check('never: simulation warnings', /warnings/.test(refusedWhy(take(callFact({ w
 check('never: untraced simulation', /could not trace/.test(refusedWhy(take(callFact({ untraced: true }), txPrior(0, A.USDC_BS)))));
 check('never: unpriced value', /could not be priced/.test(refusedWhy(take(nativeFact(10, R1, { unpriced: true }), txPrior(10)))));
 check('never: reputation unavailable (fail closed)', /reputation is unavailable/.test(refusedWhy(take(nativeFact(10, R1, { reputationUnavailable: true }), evaluate({ valueUsd: 10, recipient: R1, reputationUnavailable: true })))));
+// red team AM-1: a hold only the simulation can know (dirty address arguments, an unattributed balance drop, an untraced
+// smart-account call) is never covered, from the fact (txFact) or from the prior decision (claimMandate)
+for (const k of ['dirty_address_args', 'unattributed_balance_drop', 'untraced_account']) {
+  check(`never: a simulation hold (${k}) in the fact`, refusedWhy(take(nativeFact(10, R1, { simulationHolds: [k] }), txPrior(10))).includes(`simulation held it for a human (${k})`));
+  check(`never: a simulation hold (${k}) on the prior decision (the claim refuses it whatever the fact says)`, refusedWhy(take(nativeFact(10), { ...txPrior(10), simulationHolds: [k] })).includes(`never covers what the simulation held for a human (${k})`));
+}
+check('txFact: carries the simulation holds by kind (none: an empty list)', JSON.stringify(I.txFact({ chain: 'base-sepolia', to: R1, data: '0x', sim: { traced: true, asset_changes: [], policy: { decision: 'needs_approval', reasons: ['x'], simulationHolds: ['dirty_address_args'] } } }).simulationHolds) === '["dirty_address_args"]' && JSON.stringify(I.txFact({ chain: 'base-sepolia', to: R1, data: '0x', sim: { traced: true, asset_changes: [], policy: { decision: 'allow', reasons: [] } } }).simulationHolds) === '[]');
 check('never: the smart-account rule of strict contract calls', /no mandate covers/.test(refusedWhy(take(callFact({ strictOther: 'call to an allowlisted smart account (x)' }), txPrior(0, A.USDC_BS)))));
 check('never: a deny (flagged counterparty)', !take(nativeFact(10), evaluate({ valueUsd: 10, recipient: R1, flagged: true })).claim);
 check('never: a counterparty budget', /never waives: above daily budget/.test(refusedWhy(coverByMandate(nativeFact(5, CAPPED), txPrior(5, CAPPED)))) || !coverByMandate(nativeFact(5, CAPPED), txPrior(5, CAPPED)).claim);

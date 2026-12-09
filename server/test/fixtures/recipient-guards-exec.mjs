@@ -24,6 +24,8 @@ const BRIDGE = A('b4'), TKN = A('7c'), NEW6 = A('76'), NEW7 = A('77'), NEW8 = A(
 // red team AL re-check: a V2-style and a V3-style router (allowlisted), their pools, a priced output token, a Multicall3-style
 // aggregator (allowlisted), an EOA with an EIP-7702 delegation, a vanity address with 10 leading zero bytes
 const V2R = A('a2'), V3R = A('a3'), PAIR = A('e1'), POOL3 = A('e3'), GOODT = A('e4'), MC3 = A('ca'), NEW7702 = A('79'), VANITY = '0x00000000000000000000' + '7a'.repeat(10), NEW9 = A('7b');
+// red team AM-1: a contract with deposit(address recipient) payable (not allowlisted), covered by a contract-call mandate
+const DEP = A('d5');
 const T_XFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 const xfer = (token, a, b, v) => ({ address: token, topics: [T_XFER, '0x' + pad(a), '0x' + pad(b)], data: '0x' + word(v) });
@@ -31,7 +33,7 @@ const approval = (token, owner, spender, v) => ({ address: token, topics: [T_APP
 
 const base = chainMock({ usdc: USDC });
 const rpc = async (c, method, params) => {
-  if (method === 'eth_getCode' && [ROUTER, POOL, POOL_SHARE, SPENDER, SPENDER2, BRIDGE, TKN, V2R, V3R, PAIR, POOL3, GOODT, MC3].includes(lc(params[0]))) return '0x6080';
+  if (method === 'eth_getCode' && [ROUTER, POOL, POOL_SHARE, SPENDER, SPENDER2, BRIDGE, TKN, V2R, V3R, PAIR, POOL3, GOODT, MC3, DEP].includes(lc(params[0]))) return '0x6080';
   if (method === 'eth_getCode' && lc(params[0]) === NEW7702) return '0xef0100' + 'ab'.repeat(20);
   if (method === 'eth_call' && lc(params[0]?.to) === TKN) { const sel = lc(params[0].data).slice(0, 10); if (sel === '0x313ce567') return '0x' + word(18); if (sel === '0x95d89b41') return '0x' + word(0x20) + word(3) + '544b4e'.padEnd(64, '0'); }
   if (method === 'eth_simulateV1') {
@@ -52,6 +54,7 @@ const rpc = async (c, method, params) => {
       if (to === V2R) { const outT = '0x' + d.slice(-40); return [xfer(USDC, x.from, PAIR, BigInt('0x' + d.slice(10, 74))), xfer(outT, PAIR, x.from, 10n ** 18n)]; }
       if (to === V3R) return [xfer(USDC, x.from, POOL3, 900_000n), xfer(GOODT, POOL3, x.from, 10n ** 18n)];
       // aggregate3Value: the value goes to the aggregator, which forwards it to the bridge
+      if (to === DEP) return [xfer(NATIVE, x.from, DEP, v)];
       if (to === MC3) return [xfer(NATIVE, x.from, MC3, v), xfer(NATIVE, MC3, BRIDGE, v)];
       // deposit(depositor, recipient, token, amount, destChainId): the bridge takes the tokens here, pays `recipient` elsewhere
       if (to === BRIDGE) return v > 0n ? [xfer(NATIVE, x.from, BRIDGE, v)] : [xfer(USDC, x.from, BRIDGE, BigInt('0x' + d.slice(10 + 64 * 3, 10 + 64 * 4)))];
@@ -81,7 +84,7 @@ const step = async (name, to, { data = '0x', valueWei = 0n, approvalId } = {}) =
   if (name === unattendedAt) process.env.LEEWAY_UNATTENDED = 'deny';
   const n = sent.length;
   const r = await X.executeTx(ctx, { chain: 'base-sepolia', to, data, valueWei, ...(approvalId && { approvalId }) });
-  out[name] = { status: r.status, sent: sent.length - n, approved_by: r.approved_by ?? null, approval_id: r.approval_id ?? null, reason: String(r.reason ?? ''), reasons: r.reasons ?? r.simulation?.policy?.reasons ?? r.policy?.reasons ?? [], unattended: Boolean(r.unattended), pinned: r.simulation?.pinned_allowances ?? null };
+  out[name] = { status: r.status, sent: sent.length - n, approved_by: r.approved_by ?? null, approval_id: r.approval_id ?? null, reason: String(r.reason ?? ''), reasons: r.reasons ?? r.simulation?.policy?.reasons ?? r.policy?.reasons ?? [], unattended: Boolean(r.unattended), mandate_refused: r.mandate_refused ?? null, pinned: r.simulation?.pinned_allowances ?? null };
   return r;
 };
 
@@ -166,6 +169,16 @@ await step('ib_swap_big_min', V2R, { data: v2swap(2n * 10n ** 24n, [USDC, GOODT]
 await step('ib_v3_price_limit', V3R, { data: '0x04e45aaf' + pad(USDC) + pad(GOODT) + word(500) + pad(FROM) + word(900_000n) + word(1) + word(1461446703485210103287273052203988822378723970341n) });
 // I-A: a router swap paying a vanity address (10 leading zero bytes) is checked like any recipient
 await step('ia_router_to_vanity', ROUTER, { data: routerSwap(VANITY), valueWei: ETH_030 });
+// red team AM-1: an approved contract-call mandate covers deposit(KNOWN) on DEP, never the same call with an address
+// argument whose upper bytes are not zero (the simulation holds it; the mandate's own re-evaluation cannot see that)
+{
+  const u = process.env.LEEWAY_UNATTENDED; delete process.env.LEEWAY_UNATTENDED;
+  I.decideIntent(I.proposeIntent({ action: 'contract-call', chain: 'base-sepolia', contract: DEP, methods: ['0xf340fa01'], assets: ['native'], max_total_usd: 10, max_per_tx_usd: 5, hours: 1, max_transactions: 5, purpose: 'deposits' }).id, 'approve', 'test');
+  if (u != null) process.env.LEEWAY_UNATTENDED = u;
+}
+await step('am1_mandate_clean', DEP, { data: '0xf340fa01' + pad(KNOWN), valueWei: ETH_030 });
+await step('am1_mandate_dirty', DEP, { data: '0xf340fa01' + 'ff'.repeat(12) + lc(KNOWN).slice(2), valueWei: ETH_030 });
+await step('am1_mandate_dirty_new', DEP, { data: '0xf340fa01' + 'ff'.repeat(12) + lc(NEW9).slice(2), valueWei: ETH_030 });
 // unattended from here on when RG_UNATTENDED_AT=late (the approve mode then refuses)
 await step('late', NEW5, { valueWei: ETH_030 });
 await step('late_pinned', USDC, { data: approve(SPENDER, 10_000_000n) });

@@ -118,7 +118,8 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
   - On every path (setting or not): a call whose address argument has non-zero upper bytes, for a function signature
     Leeway knows (transfers, approvals, Uniswap V2 and V3 router swaps, ERC-4626 and Aave deposits and withdrawals,
     deposit-for calls, the address arguments of the bridge methods above), also inside a decoded container, is held for a
-    human: a contract compiled with ABI coder v1 pays the low 20 bytes, which no clean word shows.
+    human: a contract compiled with ABI coder v1 pays the low 20 bytes, which no clean word shows. No micro-allowance,
+    grant, session or intent mandate covers it, unattended mode refuses it, and Leeway Guard shows the reason.
 - **x402:** the merchant host is the counterparty. An allowlisted merchant host is known, so it is exempt; a budget
   session for the host makes it known too.
 - **approve vs deny.** `approve` asks you; your approval sends the payment once and records the address (the

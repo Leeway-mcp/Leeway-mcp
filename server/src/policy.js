@@ -2836,6 +2836,10 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
     // the re-evaluation below sees only the counterparty: a look-alike the first evaluation found among the parties
     // (a pay-to, a token recipient, a spender) still refuses the mandate
+    // a hold only the simulation can know (onchain.js simulationHolds: an address argument with non-zero upper bytes, an
+    // unattributed balance drop, an untraced smart-account call, ...): the re-evaluation below cannot see it, so no
+    // mandate covers it, whichever executor built the fact
+    if (Array.isArray(prior?.simulationHolds) && prior.simulationHolds.length) return { refused: [{ why: `a mandate never covers what the simulation held for a human (${prior.simulationHolds.map(String).join(', ')})` }], policy: prior };
     if (prior?.lookalikeIncomplete) return { refused: [{ why: 'a mandate never covers a call whose recipients could not all be checked for look-alikes' }], policy: prior };
     if (Array.isArray(prior?.lookalike) && prior.lookalike.length) return { refused: [{ why: `a mandate never covers a look-alike address (${prior.lookalike.map((l) => `${l.address} looks like ${l.looks_like}`).join('; ')})` }], policy: prior };
     // a recipient no mandate names (LEEWAY_NEW_RECIPIENT; a counterparty an approved mandate names is known already)
