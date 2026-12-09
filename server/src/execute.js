@@ -64,6 +64,13 @@ function settle(results, calls, pulls) {
 // The simulation measures the balances of every address this host treats as account-like (#account entries, detected
 // account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
 const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList });
+// The unrounded USD value a simulation (or a swap quote) evaluated: what gate() reserves and record() writes, so a
+// sub-cent spend is never charged as $0. value_out_usd / value_in_usd are the same rounded to cents, for display only.
+const simUsd = (sim) => (sim?.value_out_usd_exact !== undefined ? sim.value_out_usd_exact : sim?.value_out_usd);
+const quoteUsd = (q) => (q?.value_in_usd_exact !== undefined ? q.value_in_usd_exact : q?.value_in_usd);
+const cents = (v) => (v == null || !Number.isFinite(Number(v)) ? v : Math.round(Number(v) * 100) / 100);
+// the raw amount that left (base units) and its token, for the ledger entry (policy.js cleanMeta)
+const rawOut = (change) => (change?.amount_raw != null ? { amountRaw: String(change.amount_raw), token: lc(change.token) } : {});
 // safe-allowance: the simulated call is the AllowanceModule call Leeway built, so the strict contract rule applies to the
 // transfer the Safe makes (as if the Safe called the token itself), and the Safe is measured whatever the walk finds
 const plannedCtx = (ctx, plan) => ({
@@ -331,7 +338,7 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !stricts.includes(r)), ...stricts] };
   }
   const meta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }), ...(client && { by: `firewall client ${client}` }) };
-  const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next, meta, agent });
+  const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: simUsd(sim), policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next, meta, agent });
   if (!g.ok) return { ok: false, out: { ...g.out, simulation: sim } };
   return { ok: true, sim, policy, g };
 }
@@ -384,7 +391,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
   const strict = plan ? await contractCallCheck(chain, plan.inner.to, plan.inner.data, { from: plan.safe, rpc: ctx.rpc }) : await contractCallCheck(chain, to, data, { from, rpc: ctx.rpc });
-  let policy = sim.policy, valueUsd = sim.value_out_usd;
+  let policy = sim.policy, valueUsd = simUsd(sim);
   if (f?.route === 'approval') ({ policy, valueUsd } = ol.fallbackPolicy(ctx, f, { policy, valueUsd, recipient: lc(to), parties: [t.recipient], reverted: sim.status === 'reverted' }));
   // a module plan can ask for a human too (safe-roles: a native top-up of the agent's own member key)
   const human = strict || plan?.needsHuman || null;
@@ -392,11 +399,11 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== human), human] };
   }
-  const summary = (plan ? plan.summary : `${sim.method} → ${to} on ${chain}`) + (valueUsd ? `, sends $${valueUsd}` : '') + (funded ? ', from your wallet via the on-chain permission' : '');
+  const summary = (plan ? plan.summary : `${sim.method} → ${to} on ${chain}`) + (cents(valueUsd) ? `, sends $${cents(valueUsd)}` : valueUsd > 0 ? ', sends less than $0.01' : '') + (funded ? ', from your wallet via the on-chain permission' : '');
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;
   // a module plan records which signer path carried the spend (and the Roles modifier and role) in the ledger entry
-  const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...(outChange?.amount != null && { amount: String(outChange.amount) }), ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(plan?.ledger || {}) };
+  const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...(outChange?.amount != null && { amount: String(outChange.amount) }), ...rawOut(outChange), ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(plan?.ledger || {}) };
   // with an approval: what the node would refuse before signing (no funds for gas, a failing estimate) is checked
   // before the approval is used, so that failure leaves it usable for a retry. The approval is checked with the agent
   // binding gate() adds to the parameters. Not for a spend the on-chain permission funds: its pull comes first in the
@@ -432,7 +439,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
   record({ valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: memo(sent.hash || sent.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy, meta });
-  return { status: 'sent', ...sent, from, ...(plan && (plan.result ?? { sender: plan.from, safe: plan.safe })), account_mode: accountMode, signer: signer.name, asset_changes: sim.asset_changes, value_usd: valueUsd, approved_by: g.approvedBy ?? 'policy', ...view, ...(results.length > 1 && { steps: results }) };
+  return { status: 'sent', ...sent, from, ...(plan && (plan.result ?? { sender: plan.from, safe: plan.safe })), account_mode: accountMode, signer: signer.name, asset_changes: sim.asset_changes, value_usd: cents(valueUsd), approved_by: g.approvedBy ?? 'policy', ...view, ...(results.length > 1 && { steps: results }) };
 }
 
 // The origin a proposal carries (Safe{Wallet} shows it next to the transaction): who proposed it and the policy outcome.
@@ -472,8 +479,9 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
   }
-  const outAsset = (sim.asset_changes || []).find((x) => x.direction === 'out')?.symbol;
-  const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
+  const outAsset = outChange?.symbol;
+  const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...rawOut(outChange), ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (policy.decision === 'deny') { denied(policy, meta, sim.value_out_usd); return { status: 'blocked', reason: 'policy denied', policy, simulation: sim, signer: signer.name, note: 'nothing was proposed' }; }
   // a loop of proposals would flood the owners' queue: the hourly transaction limit counts proposals too. Checked here
   // (cheap), then again when the slot is reserved under the ledger lock, together with the nonce (reserveSafeProposal):
@@ -495,7 +503,7 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
     return { status: 'failed', reason: broadcastReason(e), note: 'nothing was proposed: the Safe owners see nothing new. Fix the cause, then retry', signer: signer.name };
   }
   let ledgerWarning = null;
-  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, block: p.block, slot, usd: sim.value_out_usd ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null }); }
+  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, block: p.block, slot, usd: simUsd(sim) ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null }); }
   catch (e) { releaseSafeSlot(slot); ledgerWarning = `the proposal was made but could not be recorded in the ledger (${e?.message ?? e}); its spend will not be counted when it executes`; }
   return {
     status: 'proposed', safe, chain, safe_tx_hash: p.safeTxHash, nonce: p.nonce, proposer: p.sender, signer: signer.name,
@@ -547,14 +555,14 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const stock = q.buy.token !== 'native' ? findTokenized(chain, q.buy.token) : null;
   if (stock) {
     // spend grants never cover equity buys: decide on the plain policy
-    if (policy.grant) policy = ctx.evaluate({ valueUsd: q.value_in_usd ?? 0, merchant: 'kyberswap', grants: false, action: q.policy?.action });
-    equity = await equityGuard({ ticker: stock.ticker, token: stock.token, valueUsd: q.value_in_usd ?? 0, chain, owner: sender, rpc: ctx.rpc });
+    if (policy.grant) policy = ctx.evaluate({ valueUsd: quoteUsd(q) ?? 0, unpriced: quoteUsd(q) == null, merchant: 'kyberswap', grants: false, action: q.policy?.action });
+    equity = await equityGuard({ ticker: stock.ticker, token: stock.token, valueUsd: quoteUsd(q) ?? 0, chain, owner: sender, rpc: ctx.rpc });
     if (equity.decision === 'deny') { recordEvent('policy_denied', { tool: 'swap', agentId: ctx.agent?.id ?? undefined, chain, asset: q.sell?.symbol, usd: q.value_in_usd ?? 0, counterparty: policy.counterparty || 'kyberswap', reasons: ['equity guardrails', ...equity.checks.filter((c) => c.status === 'fail').map((c) => c.detail)] }); return { status: 'blocked', reason: 'equity guardrails', equity, quote: q, ...view }; }
     if (equity.decision === 'needs_approval' && policy.decision === 'allow') {
       policy = { ...policy, decision: 'needs_approval', reasons: [...policy.reasons, ...equity.checks.filter((c) => c.status === 'warn').map((c) => c.detail)] };
     }
   }
-  let valueUsd = q.value_in_usd;
+  let valueUsd = quoteUsd(q);
   if (f?.route === 'approval') ({ policy, valueUsd } = ol.fallbackPolicy(ctx, f, { policy, valueUsd, merchant: 'kyberswap' }));
   const steps = (funded ? `pull ${amount} ${q.sell.symbol} from your wallet via the on-chain permission, ` : '') + (q.plan?.length > 1 ? `approve exactly ${q.plan[0].amount} ${q.plan[0].symbol}, then swap` : 'swap');
   const swapMeta = { tool: 'swap', chain, asset: q.sell?.symbol, ...(q.sell?.amount != null && { amount: String(q.sell.amount) }) };
@@ -933,7 +941,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
-  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
@@ -1129,7 +1137,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, 
   } catch { reputationUnavailable = true; }
   const x402Host = sessionHostOf(url);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [recipient], x402: true, x402Host: x402Host || '', action: mppAction(f) });
-  const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), method, challengeId: f.ref, nonce, ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), method, challengeId: f.ref, nonce, ...(/^\d+$/.test(String(f.atomic ?? '')) && { amountRaw: String(f.atomic), token: lc(f.pin?.address ?? '') }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (policy.decision === 'deny') { denied(policy, meta, usd); return { status: 'blocked', reason: 'policy denied', policy, protocol: 'mpp', ...(flags.length && { pay_to_flags: flags }) }; }
   // the approval is bound to the protocol, method and intent as well as the URL, recipient, asset, amount and network: an
   // approval for an x402 option never pays an MPP challenge and the reverse. Not to the challenge id: a merchant issues a

@@ -451,7 +451,7 @@ export function coverByMandate(fact, prior, now = Date.now()) {
   if (!cands.length) return { refused: [] };
   const why = factRefusal(fact, prior);
   if (why) return { refused: [{ why: `no mandate covers this: ${why}` }] };
-  const value = round(Number(fact.valueUsd) || 0);
+  const value = Number(fact.valueUsd) || 0; // unrounded: the spend is re-evaluated and charged at its exact value
   return claimMandate({
     prior, valueUsd: value, now,
     pick: (usage) => {
@@ -488,7 +488,7 @@ export function txFact({ chain, to, data, sim, strict }) {
   const allowances = sim?.granted_allowances || [];
   return {
     action: 'tx', chain, to: t, data: d, selector: d === '0x' ? null : d.slice(0, 10), transfer,
-    valueUsd: sim?.value_out_usd ?? 0, outAssets: outs.map((x) => lc(x.token)),
+    valueUsd: sim?.value_out_usd_exact ?? sim?.value_out_usd ?? 0, outAssets: outs.map((x) => lc(x.token)),
     unpriced: outs.some((x) => x.value_usd == null), reputationUnavailable: sim?.reputation === 'unavailable',
     untraced: !sim?.traced,
     // since 0.7.5 (D-1) value that leaves another account of the wrapper chain counts; a mandate never covers it

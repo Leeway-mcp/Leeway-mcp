@@ -1281,12 +1281,18 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
 
   const warnings = [];
   const warn = (severity, message) => warnings.push({ severity, message });
+  // USD value of `v` base units of token `t` from every digit (formatUnits with the token's full decimals), unrounded:
+  // what the policy and the limits use. `value_usd` and `amount` in asset_changes are rounded for display only.
+  const exactUsd = (t, v) => {
+    const m = meta[t] ?? { decimals: 18 };
+    return px[t] != null ? Number(formatUnits(v, m.decimals, m.decimals)) * px[t] : null;
+  };
   const change = ([o, t, v], direction) => {
     const m = meta[t] ?? { symbol: '???', decimals: 18 };
     const amount = formatUnits(v, m.decimals);
-    const usd = px[t] != null ? round(Number(amount) * px[t]) : null;
+    const usd = round(exactUsd(t, v));
     if (direction === 'out' && usd == null) warn('medium', `could not price outgoing ${m.symbol}; policy value may be understated`);
-    return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, value_usd: usd, ...(o !== from && { account: o }) };
+    return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, amount_raw: v.toString(), value_usd: usd, ...(o !== from && { account: o }) };
   };
   const changes = [...outs.map((x) => change(x, 'out')), ...ins.map((x) => change(x, 'in'))];
   // `fee`: network fee fields the client set (the firewall's eth_sendTransaction / eth_signTransaction, where the upstream
@@ -1303,8 +1309,9 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     maxFee = { wei: wei.toString(), amount, symbol: c.symbol, gas: gasLimit.toString(), per_gas_wei: perGas.toString(), value_usd: px[NATIVE] != null ? round(Number(amount) * px[NATIVE]) : null, note: 'the most the network fee the client set can cost: valued as an outflow of the sender' };
     if (maxFee.value_usd == null) warn('medium', `could not price the network fee the client set (${amount} ${c.symbol}); policy value may be understated`);
   }
-  const outUsd = changes.filter((x) => x.direction === 'out').reduce((a, x) => a + (x.value_usd ?? 0), 0) + (maxFee?.value_usd ?? 0);
-  const inUsd = changes.filter((x) => x.direction === 'in').reduce((a, x) => a + (x.value_usd ?? 0), 0);
+  // unrounded totals (the policy, the limits and the ledger use them); value_out_usd / value_in_usd round them for display
+  const outUsd = outs.reduce((a, [, t, v]) => a + (exactUsd(t, v) ?? 0), 0) + (maxFee && px[NATIVE] != null ? exactUsd(NATIVE, BigInt(maxFee.wei)) : 0);
+  const inUsd = ins.reduce((a, [, t, v]) => a + (exactUsd(t, v) ?? 0), 0);
 
   const approvalsOut = approvals.map((a, i) => {
     const isEoa = !spenderCode[i] || spenderCode[i] === '0x';
@@ -1392,7 +1399,9 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
   // else the called address
   const payee = !merchant && !pre.length && (curatedToken(chain, to) || hostTokens.some((t) => lc(t) === to)) ? tokenPayee(data) : null;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
+  // the unrounded value (never rounded before a policy decision: a sub-cent amount is not $0), and whether part of it
+  // could not be priced (then the allowlist applies whatever the priced part, and no micro-allowance covers it)
+  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
@@ -1437,6 +1446,8 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(nfts.length && { nfts_out: nfts }), ...(maxFee && { max_fee: maxFee }),
     ...(revoked.length && { allowances_revoked: revoked }),
     value_out_usd: round(outUsd), value_in_usd: round(inUsd),
+    // the unrounded outgoing value the policy evaluated: executors reserve and record this one (value_out_usd is for display)
+    value_out_usd_exact: outUsd,
     gas: { used: Number(gasUsed), cost_usd: gasUsd },
     warnings, policy, reputation: reputationUnavailable ? 'unavailable' : 'checked', traced: method === 'eth_simulateV1' && !untracedValue && !unmeasuredBlocks,
     balances: unmeasured.length ? { measured: false, why: unmeasured } : { measured: true, accounts: [...measured] },
@@ -1546,7 +1557,9 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
   // a spend grant can only cover swaps that sell this token on this chain
   const grantScope = `kyberswap:${chain}:${lc(tin.address)}`;
   const swapAction = { type: 'swap', chain, slippageBps, assets: [...new Set([tin.native ? 'native' : lc(tin.address), tin.symbol, tout.native ? 'native' : lc(tout.address), tout.symbol].filter(Boolean).map(lc))] };
-  const policy = ctx.evaluate({ valueUsd: round(inUsd) ?? 0, merchant: 'kyberswap', grantScope, action: swapAction });
+  // the unrounded value sold; a sale the aggregator could not price is unpriced (never a $0 micro-payment)
+  const inPriced = Number.isFinite(inUsd) && inUsd >= 0;
+  const policy = ctx.evaluate({ valueUsd: inPriced ? inUsd : 0, unpriced: !inPriced, merchant: 'kyberswap', grantScope, action: swapAction });
   check('policy', policy.decision === 'allow' ? 'pass' : policy.decision === 'deny' ? 'fail' : 'warn', `${policy.decision}: ${policy.reasons.join('; ')}`);
 
   let simulation, tx, approveTx, plan;
@@ -1596,7 +1609,7 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
     sell: { symbol: tin.symbol, token: tin.native ? 'native' : tin.address, amount: String(amount) },
     buy: { symbol: tout.symbol, token: tout.native ? 'native' : tout.address, amount_out: outAmount, min_out: formatUnits(minOut, tout.decimals), slippage_bps: slippageBps },
     rate: `1 ${tin.symbol} = ${round(Number(outAmount) / Number(amount), 6)} ${tout.symbol}`,
-    value_in_usd: round(inUsd), value_out_usd: round(outUsd), price_impact_pct: round(impact, 3), gas_usd: round(gasUsd, 4),
+    value_in_usd: round(inUsd), value_out_usd: round(outUsd), value_in_usd_exact: inPriced ? inUsd : null, price_impact_pct: round(impact, 3), gas_usd: round(gasUsd, 4),
     route: { aggregator: 'KyberSwap', exchanges, paths: r.route.length, max_hops: Math.max(...r.route.map((p) => p.length)) },
     checks, policy, ...(risk && { token_risk: risk }), ...(plan && { plan }), ...(simulation && { simulation }), ...(includeTx && tx && { tx }), ...(includeTx && approveTx && { approve_tx: approveTx }),
     note: 'Quote only. Nothing was signed or sent.',

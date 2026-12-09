@@ -21,6 +21,7 @@ export const STEPS = [
   "node ../extension/test/eip7702.test.mjs",
   "node test/smoke.js",
   "node test/policy.js",
+  "node test/allowlist-micro.js",
   "node test/equities.js",
   "node test/execution.js",
   "node test/smart.js",

@@ -354,7 +354,7 @@ const d4 = await rpc(P3, 'wallet_sendCalls', [{ version: '2.0.0', chainId: '0x14
 check('D-3 via wallet_sendCalls: the same inner call in a batch needs a human and is not forwarded', d4.error?.code === -32040 && !sawSince(n, 'wallet_sendCalls'), JSON.stringify(d4.error ?? d4.result));
 n = seen.length;
 const d5 = await rpc(P3, 'eth_sendTransaction', [{ from: SENDER, to: ACCT, data: exe(FRIEND, '0x', BigInt(wei(0.5))) }]);
-check('legit: $0.50 of ETH sent through the account to a clean recipient is forwarded and recorded at $0.50', d5.result && sawSince(n, 'eth_sendTransaction') && ledger(D3).some((e) => e.valueUsd === 0.5), JSON.stringify(d5.error ?? ''));
+check('legit: $0.50 of ETH sent through the account to a clean recipient is forwarded and recorded at $0.50 (unrounded: the wei amount is worth 0.4999… at the mock price)', d5.result && sawSince(n, 'eth_sendTransaction') && ledger(D3).some((e) => Math.abs(e.valueUsd - 0.5) < 1e-9), JSON.stringify(d5.error ?? ''));
 p3.child.kill();
 
 p1.child.kill(); p2p.child.kill();

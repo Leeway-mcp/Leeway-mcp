@@ -384,7 +384,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       log(`${client ?? 'local'} ${method} ${from} → ${main.to}: forwarded, but the idempotency record could not be completed (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}); the key stays refused (outcome unknown)`);
     } finally {
       try {
-        settle(f, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(main.to), memo: `firewall ${method} ${tag(f)} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: method !== 'eth_signTransaction' });
+        settle(f, g, { valueUsd: (sim.value_out_usd_exact ?? sim.value_out_usd) || 0, counterparty: policy?.counterparty || lc(main.to), memo: `firewall ${method} ${tag(f)} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: method !== 'eth_signTransaction' });
       } catch (e) {
         // the transaction is out and the ledger could not be written: the key keeps the answer (flagged), the client gets
         // the hash, doctor shows the gap. Never thrown: a thrown error here would read as "nothing was forwarded"

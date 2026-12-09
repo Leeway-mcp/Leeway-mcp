@@ -212,7 +212,7 @@ r = await pay('deny.example', at(F.v2([F.exact('10000')])));
 const policyDeny = ledger().slice(beforeDeny).find((e) => e.kind === 'policy_denied');
 r = await pay('ac.example', at(F.v2([F.authCapture('10000')])));
 const schemeDeny = ledger().at(-1);
-const shape = (e) => Object.keys(e).filter((k) => !['at', 'day', 'seq', 'prev', 'hash', 'chain', 'asset', 'amount'].includes(k)).sort().join(',');
+const shape = (e) => Object.keys(e).filter((k) => !['at', 'day', 'seq', 'prev', 'hash', 'chain', 'asset', 'amount', 'amountRaw', 'token'].includes(k)).sort().join(',');
 check('a scheme refusal is an x402_unsupported entry with the fields of a policy deny (kind, tool, counterparty, usd, reasons, urlKey)', policyDeny && schemeDeny.kind === 'x402_unsupported' && shape(schemeDeny) === shape(policyDeny), `${shape(schemeDeny)} vs ${policyDeny && shape(policyDeny)}`);
 
 /* ================= Y-S1: a merchant cannot raise spend radar's denial_burst with refused schemes ================= */
