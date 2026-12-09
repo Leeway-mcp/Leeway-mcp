@@ -1,8 +1,9 @@
 // Allowlist and the micro-allowance at every amount, and limits on unrounded values. With LEEWAY_MICRO_ALLOWANCE_USD=0
-// and an allowlist, every recipient off the allowlist is refused whatever the value: sub-cent amounts (1 wei, one USDC
-// base unit, 0.0049 USDC), $0 transfers and unpriced tokens. With a micro-allowance above 0, a priced amount within it
-// still goes anywhere (unchanged), while a $0 or unpriced transfer off the allowlist is refused. Policy decisions and
-// the daily limit use the unrounded USD value, so small sends add up, and ledger entries record the raw token amount.
+// and an allowlist, value to any recipient off the allowlist is refused whatever the amount: sub-cent amounts (1 wei,
+// one USDC base unit, 0.0049 USDC) and unpriced tokens. A call that moves no value (a $0 transfer, a revoke on an
+// unlisted token) is parked for the owner, never signed without one. With a micro-allowance above 0, a priced amount
+// within it still goes anywhere (unchanged). Policy decisions and the daily limit use the unrounded USD value, so small
+// sends add up, and ledger entries record the raw token amount.
 // Offline: the chain and the prices are mocked (fixtures/signer-mocks.mjs), the signer is a stub. Each mode runs in its
 // own process (the policy reads its limits once, at load) with its own temp directory.
 import fs from 'node:fs';
@@ -83,6 +84,10 @@ const ctx = { CHAINS, rpc, getJSON: noOddPrice, tokenSecurity: async () => null,
 const send = async (o) => { const n = sent.length; const r = await X.executeTx(ctx, { chain: 'base-sepolia', ...o }); return { r, broadcast: sent.length - n }; };
 const refused = ({ r, broadcast }) => broadcast === 0 && r.status === 'blocked';
 const offList = ({ r }) => /not on the allowlist/.test(why(r));
+// a call that moves no value to a counterparty off the allowlist: parked for the owner, never signed or forwarded
+const PARK_RE = /not on the allowlist: the call moves no value, so the owner decides/;
+const parked = ({ r, broadcast }) => broadcast === 0 && r.status === 'pending_approval' && PARK_RE.test(why(r));
+const approveData = (spender, amount) => '0x095ea7b3' + lc(spender).slice(2).padStart(64, '0') + BigInt(amount).toString(16).padStart(64, '0');
 const spends = () => P.ledgerSnapshot().entries.filter((e) => typeof e.valueUsd === 'number');
 
 // the sub-cent and $0 shapes (value is ETH in wei, or a token transfer in base units)
@@ -99,8 +104,14 @@ if (MODE === 'zero') {
   check('setup: micro-allowance 0, allowlist = the sink only', P.policy.microAllowanceUsd === 0 && P.policy.allowlist.length === 1 && P.policy.allowlist[0] === SINK, JSON.stringify(P.policy.allowlist));
   for (const [name, o] of DUST) {
     const x = await send(o);
-    check(`micro 0 + allowlist: ${name} to an address off the allowlist is refused before signing (allowlist deny)`, refused(x) && offList(x), why(x.r));
+    if (ZERO_SHAPES.has(name)) check(`micro 0 + allowlist: ${name} (moves no value) to an address off the allowlist is parked for the owner, nothing signed`, parked(x), why(x.r));
+    else check(`micro 0 + allowlist: ${name} to an address off the allowlist is refused before signing (allowlist deny)`, refused(x) && offList(x), why(x.r));
   }
+  // revoking an approval on a token that is not on the allowlist moves no value: the owner can approve it
+  const rv = await send({ to: ODD, data: approveData(ATT, 0n) });
+  check('micro 0 + allowlist: a revoke on an unlisted token is parked for the owner (not refused), nothing signed', parked(rv), why(rv.r));
+  const rv2 = await send({ to: USDC, data: approveData(ATT, 0n) });
+  check('micro 0 + allowlist: a revoke on USDC (not on the allowlist) is parked as well', parked(rv2), why(rv2.r));
   const odd = await send({ to: ODD, data: transferData(ATT, 5n * 10n ** 18n) });
   check('micro 0 + allowlist: an unpriced token transfer is refused, not signed', refused(odd), why(odd.r));
   // a host that knows the odd token: the decoded recipient is the counterparty, and the transfer is unpriced
@@ -110,9 +121,17 @@ if (MODE === 'zero') {
 
   // the policy layer itself, every amount (and the per-agent allowlist, the same rule)
   const ev = (valueUsd, o = {}) => P.evaluate({ valueUsd, recipient: ATT, ...o });
-  for (const v of [0, 3e-15, 1e-6, 0.0049, 0.004999, 0.005, 0.2]) check(`evaluate: $${v} to an address off the allowlist with micro 0 is a deny`, ev(v).decision === 'deny' && ev(v).reasons.includes(`${ATT} is not on the allowlist`), ev(v).reasons.join('; '));
+  for (const v of [3e-15, 1e-6, 0.0049, 0.004999, 0.005, 0.2]) check(`evaluate: $${v} to an address off the allowlist with micro 0 is a deny`, ev(v).decision === 'deny' && ev(v).reasons.includes(`${ATT} is not on the allowlist`), ev(v).reasons.join('; '));
+  check('evaluate: $0 (moves no value) off the allowlist is parked, not denied', ev(0).decision === 'needs_approval' && PARK_RE.test(ev(0).reasons.join('; ')), ev(0).reasons.join('; '));
+  check('evaluate: a raw outflow worth $0 by the price feed (movesValue) off the allowlist is a deny', ev(0, { movesValue: true }).decision === 'deny', ev(0, { movesValue: true }).reasons.join('; '));
+  check('evaluate: a network fee alone (valueUsd > 0, no outflow) off the allowlist is parked', ev(0.002, { movesValue: false }).decision === 'needs_approval' && PARK_RE.test(ev(0.002, { movesValue: false }).reasons.join('; ')), ev(0.002, { movesValue: false }).reasons.join('; '));
   check('evaluate: an unpriced transfer to an address off the allowlist is a deny', ev(0, { unpriced: true }).decision === 'deny', ev(0, { unpriced: true }).reasons.join('; '));
-  check('evaluate: an x402 payment of $0 to a merchant off the allowlist is a deny', P.evaluate({ valueUsd: 0, merchant: 'api.example.com', x402: true }).decision === 'deny');
+  check('evaluate: an x402 payment of $0 to a merchant off the allowlist is parked', P.evaluate({ valueUsd: 0, merchant: 'api.example.com', x402: true }).decision === 'needs_approval');
+  // the park is the owner's decision alone: a grant for that counterparty does not cover it
+  const gr = P.createGrant({ counterparty: ATT, maxUsdTotal: 0.25, hours: 1 });
+  const gp = ev(0.002, { movesValue: false });
+  check('evaluate: a grant for the counterparty does not cover the allowlist park', gp.decision === 'needs_approval' && !gp.grant, JSON.stringify({ grant: gr?.id, decision: gp.decision, covered: gp.grant }));
+  P.revokeGrant(gr.id);
   check('evaluate: an x402 payment of one USDC base unit to a merchant off the allowlist is a deny', P.evaluate({ valueUsd: 1e-6, merchant: 'api.example.com', x402: true, x402Host: 'api.example.com' }).decision === 'deny');
   const sinkTiny = P.evaluate({ valueUsd: 0.0049, recipient: SINK });
   check('evaluate: 0.0049 to the sink (on the allowlist) is allowed', sinkTiny.decision === 'allow', sinkTiny.reasons.join('; '));
@@ -130,17 +149,19 @@ if (MODE === 'zero') {
 
   // per-agent allowlist (multi-agent mode), no global allowlist in the rule: the same refusal at every amount
   P.setAgentResolver((id) => (id === 'bot' ? { id: 'bot', name: 'bot', limits: { dailyLimitUsd: 0.5, perTxLimitUsd: 0.25, hardCapUsd: 1, maxTxPerHour: 1000, maxMicroPerHour: 1000, allowlist: [SINK, VENDOR], chains: ['base-sepolia'] } } : null), { enabled: () => true });
-  for (const v of [0, 1e-6, 0.0049]) {
+  for (const v of [1e-6, 0.0049]) {
     const r = P.evaluate({ valueUsd: v, recipient: ATT, agent: 'bot', policyDoc: null });
     check(`per-agent allowlist: $${v} off the agent's allowlist with micro 0 is a deny`, r.decision === 'deny' && r.reasons.some((x) => /not on the allowlist/.test(x)), r.reasons.join('; '));
   }
+  const r0 = P.evaluate({ valueUsd: 0, recipient: ATT, agent: 'bot', policyDoc: null });
+  check('per-agent allowlist: $0 off the agent\'s allowlist is parked', r0.decision === 'needs_approval' && r0.reasons.some((x) => PARK_RE.test(x)), r0.reasons.join('; '));
 }
 
 if (MODE === 'one') {
   check('setup: micro-allowance $1, allowlist = the sink only, approval above micro', P.policy.microAllowanceUsd === 1 && P.policy.allowlist[0] === SINK && P.policy.requireApproval === true);
   for (const [name, o] of DUST) {
     const x = await send(o);
-    if (ZERO_SHAPES.has(name)) check(`micro $1 + allowlist: ${name} to an address off the allowlist is refused (a $0 transfer is never waved through)`, refused(x) && offList(x), why(x.r));
+    if (ZERO_SHAPES.has(name)) check(`micro $1 + allowlist: ${name} to an address off the allowlist is parked for the owner (a $0 transfer is never waved through)`, parked(x), why(x.r));
     else check(`micro $1 + allowlist: ${name} to any address is still a micro-payment (unchanged)`, x.r.status === 'sent' && x.broadcast === 1, why(x.r));
   }
   const odd = await send({ to: ODD, data: transferData(ATT, 5n * 10n ** 18n) });
@@ -153,7 +174,7 @@ if (MODE === 'one') {
   check('evaluate: $0.5 off the allowlist is a micro-payment (unchanged)', ev(0.5).decision === 'allow' && /within micro-payment allowance/.test(ev(0.5).reasons.join('; ')), ev(0.5).reasons.join('; '));
   check('evaluate: $1 (exactly the micro-allowance) off the allowlist is allowed (unchanged)', ev(1).decision === 'allow', ev(1).reasons.join('; '));
   check('evaluate: $1.01 off the allowlist is a deny (unchanged)', ev(1.01).decision === 'deny', ev(1.01).reasons.join('; '));
-  check('evaluate: $0 off the allowlist is a deny', ev(0).decision === 'deny', ev(0).reasons.join('; '));
+  check('evaluate: $0 off the allowlist is parked for the owner', ev(0).decision === 'needs_approval' && PARK_RE.test(ev(0).reasons.join('; ')), ev(0).reasons.join('; '));
   check('evaluate: unpriced off the allowlist is a deny', ev(0.3, { unpriced: true }).decision === 'deny', ev(0.3, { unpriced: true }).reasons.join('; '));
   const unpricedNoList = P.evaluate({ valueUsd: 0.3, recipient: SINK, unpriced: true });
   check('evaluate: unpriced to the sink needs a human (the micro-allowance never covers unpriced value)', unpricedNoList.decision === 'needs_approval' && /could not be priced/.test(unpricedNoList.reasons.join('; ')), unpricedNoList.reasons.join('; '));

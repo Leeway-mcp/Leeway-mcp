@@ -211,13 +211,16 @@ for (const [label, v] of [['"false"', 'false'], ['"0"', '0'], ['1', 1], ['null',
 }
 n = seen.length;
 r = await rpc(PA, 'eth_signTypedData_v4', [SENDER, JSON.stringify(daiPermit(false))]);
-check('G-3: a DAI permit with allowed:false to a spender off the allowlist is refused, never forwarded (since 1.0.4 a $0 grant off the allowlist is never a micro-payment)', !reached(n, 'eth_signTypedData_v4') && errOf(r)?.code === -32041 && /is not on the allowlist/.test(errOf(r)?.message ?? ''), short(r));
+// the spender is off this host's allowlist and a permit moves no value now: parked for the owner (never refused outright,
+// never forwarded), and the park names the allowlist
+const parkedOffList = (x) => errOf(x)?.code === -32040 && /not on the allowlist: the call moves no value/.test(JSON.stringify(errOf(x)));
+check('G-3: a DAI permit with allowed:false still needs a human (every permit does)', !reached(n, 'eth_signTypedData_v4') && parkedOffList(r), short(r));
 n = seen.length;
 r = await rpc(PA, 'eth_signTypedData_v4', [SENDER, JSON.stringify(eip2612('0'))]);
-check('G-3: an EIP-2612 permit for 0 to a spender off the allowlist is refused, never forwarded', !reached(n, 'eth_signTypedData_v4') && errOf(r)?.code === -32041 && /is not on the allowlist/.test(errOf(r)?.message ?? ''), short(r));
+check('G-3: an EIP-2612 permit for 0 needs a human', !reached(n, 'eth_signTypedData_v4') && parkedOffList(r), short(r));
 n = seen.length;
 r = await rpc(PA, 'eth_signTypedData_v4', [SENDER, JSON.stringify(permit2('0'))]);
-check('G-3: a Permit2 PermitSingle for 0 to a spender off the allowlist is refused, never forwarded', !reached(n, 'eth_signTypedData_v4') && errOf(r)?.code === -32041 && /is not on the allowlist/.test(errOf(r)?.message ?? ''), short(r));
+check('G-3: a Permit2 PermitSingle for 0 needs a human', !reached(n, 'eth_signTypedData_v4') && parkedOffList(r), short(r));
 for (const [label, v] of [['"1e3"', '1e3'], ['"0123"', '0123'], ['"-1"', '-1'], ['" 1"', ' 1'], ['"+1"', '+1'], ['true', true], ['""', '']]) {
   n = seen.length;
   r = await rpc(PA, 'eth_signTypedData_v4', [SENDER, t3009(ALLOWED, '0c', { validBefore: v })]);
