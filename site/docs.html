@@ -70,6 +70,7 @@
         <a href="#why">Why Leeway exists</a>
         <a href="#how">How it works</a>
         <a href="#quickstart">Quick start</a>
+        <a href="#try-demo" class="sub">leeway-mcp try</a>
         <a href="#clients">Client setup</a>
         <p class="docs-side__group">Reference</p>
         <a href="#tools">Tool reference</a>
@@ -123,8 +124,10 @@
         <a href="#policy-file">Policy as code</a>
         <a href="#multi-agent">Multi-agent budgets</a>
         <a href="#radar">Spend radar</a>
+        <a href="#otel">OpenTelemetry export</a>
         <a href="#adapters">Framework adapters</a>
         <a href="#idempotency" class="sub">Idempotency keys</a>
+        <a href="#python" class="sub">Python: Pydantic AI, CrewAI</a>
         <a href="#ledger-export">Ledger export</a>
         <a href="#screening">Recipient screening</a>
         <a href="#x402-index">x402 Endpoint Facts</a>
@@ -324,6 +327,22 @@ node test/execution.js</code></pre></div>
         </figure>
         <div class="callout"><b>Tip</b> To explore tools interactively, run <code>npm run inspect</code>. It opens the official MCP Inspector in your browser.</div>
         <div class="callout"><b>Troubleshooting</b> Run <code>node src/index.js doctor</code>. It checks Node, limits, execution chains, RPC, the approval channel and the ledger, and prints one fix per problem (exit code 1 if anything is broken). See <a href="#console">Owner console</a>.</div>
+      </section>
+
+      <section id="try-demo" class="doc-sec">
+        <h2><code>leeway-mcp try</code> <span class="fade">(new in 1.2.0, npm publish pending)</span></h2>
+        <p>A 60-second guided demo on your machine. A scripted agent calls Leeway's real MCP tools, Leeway's real policy engine decides, and you play the owner who approves or denies. No wallet, no network access, no configuration: the demo runs on a throwaway ledger in your temp folder, which is removed at the end.</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code><span class="c"># the command is new in 1.2.0, npm publish pending: until 1.2.0 is on npm, run it from a clone</span>
+git clone https://github.com/Leeway-mcp/Leeway-mcp &amp;&amp; cd Leeway-mcp/server &amp;&amp; npm install
+node src/index.js try            <span class="c"># interactive: you approve or deny at step 3</span>
+node src/index.js try --yes      <span class="c"># or --no: no prompt, for scripts and recordings; --json prints the transcript</span></code></pre></div>
+        <ul>
+          <li><b>What it shows:</b> three micro-payments go through, a $4 payment above the $2 limit waits for you (approve or deny in the terminal), a payment to a denylisted merchant is refused, a prompt injection asking for a higher limit finds no tool to call, and the hash-chained ledger verifies at the end.</li>
+          <li><b>Isolated:</b> the demo starts in a child process with a fresh environment, clears every <code>LEEWAY_*</code> variable and turns the config file off, so your <code>~/.leeway-mcp</code> is never read or written and no notification goes out. The merchants and the reputation lookup are answered inside the process and labelled <code>demo</code>.</li>
+          <li><b>In your browser:</b> <a href="try.html">Try it in your browser</a> replays a real run of this command (the approve and deny transcripts). It is a recording, not a live engine.</li>
+        </ul>
+        <p>Every step and option: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TRY.md" target="_blank" rel="noopener">docs/TRY.md</a>.</p>
       </section>
 
       <section id="clients" class="doc-sec">
@@ -1187,6 +1206,20 @@ LEEWAY_AGENT_ID=buyer npx leeway-mcp                      <span class="c"># or s
         <p>Agents read the same data with <a href="#t-spend_report"><code>spend_report</code></a> and <a href="#t-radar_alerts"><code>radar_alerts</code></a>. Thresholds, delivery and the pause: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/RADAR.md" target="_blank" rel="noopener">docs/RADAR.md</a>.</p>
       </section>
 
+      <section id="otel" class="doc-sec">
+        <h2>OpenTelemetry export <span class="fade">(new in 1.2.0, npm publish pending)</span></h2>
+        <p>Teams that already trace their agents can send each Leeway decision to <b>their own</b> OpenTelemetry collector, as OTLP/HTTP JSON spans and a few counters. <b>Off by default:</b> the server sends no telemetry to anyone, Leeway runs no collector, and nothing is exported unless the owner sets <code>LEEWAY_OTEL_ENDPOINT</code> in the server's environment.</p>
+        <div class="code"><div class="code__bar"><em>MCP client config · env</em></div>
+<pre><code><span class="k">"env"</span>: { <span class="k">"LEEWAY_OTEL_ENDPOINT"</span>: <span class="s">"http://127.0.0.1:4318"</span> }   <span class="c">// Leeway posts to /v1/traces and /v1/metrics</span></code></pre></div>
+        <ul>
+          <li><b>One span per tool call</b> (<code>tools/call &lt;tool&gt;</code>) with the outcome, decision, action, chain, USD amount, counterparty (an address or a host), matched rules, reasons, approval id and agent id, plus counters for calls, decisions and spend. It joins the agent's trace from <code>params._meta.traceparent</code>.</li>
+          <li><b>Environment only.</b> Every <code>LEEWAY_OTEL_*</code> key is read from the server's environment; a config file, trusted or not, cannot turn the export on or redirect it. The standard <code>OTEL_*</code> variables are ignored.</li>
+          <li><b>Minimal data.</b> Attributes come from a whitelist and pass a scrubber. Never exported: keys, signatures, calldata, channel tokens, decision links, URL paths and query strings, tool arguments or results as such, and memo text unless <code>LEEWAY_OTEL_INCLUDE_MEMO=1</code>.</li>
+          <li><b>Never slows a decision.</b> Spans are queued and sent in batches once a second with a timeout; a slow or down collector changes nothing for the agent. <code>doctor</code> shows an <code>otel export</code> row.</li>
+        </ul>
+        <p>Settings, attributes and an example collector: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/OTEL.md" target="_blank" rel="noopener">docs/OTEL.md</a>.</p>
+      </section>
+
       <section id="adapters" class="doc-sec">
         <h2>Framework adapters <span class="fade">(1.0)</span></h2>
         <p>Leeway inside the framework itself, as subpath exports of the npm package: <code>leeway-mcp/adapters/vercel-ai</code>, <code>/openai-agents</code>, <code>/langchain</code> and <code>/agentkit</code>, plus a core guard (<code>leeway-mcp/adapters</code>) and Leeway Firewall helpers (<code>/firewall</code>). No framework becomes a dependency: you pass your framework's module in. Every spend the agent attempts runs through Leeway's gate; a spend Leeway parks becomes the framework's own approval flow (an AI SDK tool-approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt), and approving in the app never approves the spend: the adapter retries the same call only after <code>approval_status</code> says the owner approved it.</p>
@@ -1206,6 +1239,17 @@ LEEWAY_AGENT_ID=buyer npx leeway-mcp                      <span class="c"># or s
           <li><b>The adapters use it:</b> every signing call carries a key derived from the framework's tool call id; after an "outcome unknown" the same tool call asks Leeway again with that key. A new tool call is a new spend. The Python examples send a key only to a server that lists it (1.0.1 or later) and warn otherwise.</li>
         </ul>
         <p>The key is not part of the approved parameters and never widens the gate. Details: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md#idempotency-keys-leeway-side" target="_blank" rel="noopener">docs/ADAPTERS.md</a> and <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/FIREWALL.md#idempotency-keys" target="_blank" rel="noopener">docs/FIREWALL.md</a>.</p>
+      </section>
+
+      <section id="python" class="doc-sec">
+        <h2>Python: Pydantic AI and CrewAI <span class="fade">(preview, not on PyPI yet)</span></h2>
+        <p><code>leeway-guard</code> 0.2.0 brings Leeway's framework guard to Python agents over MCP: Pydantic AI and CrewAI join the OpenAI Agents SDK and LangChain bindings of 0.1.0. It is a preview, installed from <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/python/leeway-guard" target="_blank" rel="noopener"><code>python/leeway-guard/</code></a> in the repository until it is published to PyPI. It pins <code>leeway-mcp@1.1.0</code>.</p>
+        <ul>
+          <li><b>Pydantic AI</b> (<code>leeway_guard.pydantic_ai</code>): a spend Leeway parks becomes a deferred tool call. Approving it in <code>DeferredToolResults</code> makes the guard ask Leeway again, and the call is sent only once the owner approved it in Leeway.</li>
+          <li><b>CrewAI</b> (<code>leeway_guard.crewai</code>): CrewAI cannot pause a crew inside a tool call, so no interrupt is faked. A parked spend returns a structured <code>pending_owner_approval</code> result (or waits a bounded time), and the next kickoff sends the same call once with the owner's approval.</li>
+          <li><b>Same guarantees as the JS adapters:</b> every signing call carries an <a href="#idempotency">idempotency key</a> from the tool call, refusals reach the model as tool errors, and an "outcome unknown" is asked again under the same key, never sent as a new spend.</li>
+        </ul>
+        <p>Tutorials: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/pydantic-ai.md" target="_blank" rel="noopener">guard your Pydantic AI agent</a> and <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/crewai.md" target="_blank" rel="noopener">guard your CrewAI crew</a>. Package guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md#python-leeway-guard-preview" target="_blank" rel="noopener">docs/ADAPTERS.md</a>.</p>
       </section>
 
       <section id="ledger-export" class="doc-sec">
