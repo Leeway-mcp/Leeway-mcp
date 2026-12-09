@@ -2,6 +2,24 @@
 
 ## Server
 
+### 1.0.4 · Allowlist and limit fixes (2026-12-XX)
+A fixes-only release, no new features: the allowlist now applies to every amount when the micro-allowance is 0, and policy decisions and limits use unrounded values. Release notes: [docs/releases/v1.0.4.md](docs/releases/v1.0.4.md).
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); tool descriptions unchanged.
+
+#### Fixed
+- **The allowlist applies to every amount when the micro-allowance is 0.** With `LEEWAY_ALLOWLIST` set and `LEEWAY_MICRO_ALLOWANCE_USD=0`, every counterparty off the allowlist is refused, whatever the amount. With a micro-allowance above 0, a priced payment within it may still go to any counterparty, as before. The same rule applies to an agent's own allowlist in multi-agent mode.
+- **A $0 or unpriced transfer is never a micro-payment.** With an allowlist set, a transfer worth $0, or one whose value could not be priced, to a counterparty off the allowlist is refused. Unpriced value always needs a human: the micro-allowance, grants and budget sessions never cover it.
+- **Limits use unrounded values.** Policy decisions, reservations and ledger entries use the unrounded USD value of a transaction or swap; values are rounded only for display. Small spends now count toward the daily, per-counterparty, grant, session and mandate totals at their real value.
+- **Ledger entries record the raw amount.** A spend entry now also records the amount in the token's base units and the token (`amountRaw`, `token`) for transactions, x402 and MPP payments. Older entries are unchanged and the ledger still verifies.
+- The equity position cap compares the unrounded position value.
+
+#### Changed
+- **New fields with the unrounded value.** `simulate_tx` adds `value_out_usd_exact` (the unrounded outgoing value the policy evaluated) and `amount_raw` on each asset change; `swap_quote` adds `value_in_usd_exact`. `value_out_usd` and `value_in_usd` stay rounded to cents.
+- **Firewall: $0 permits off the allowlist are refused.** A $0 permit signature to a spender off the allowlist is refused (`-32041`) instead of parked for a human.
+- Docs: the `LEEWAY_ALLOWLIST` rows in the README and site docs and the agent `allowlist` row in docs/MULTI_AGENT.md describe the rule above. The policy playground on the site follows it.
+- Tests: `test/allowlist-micro.js` (in `npm test`): micro-allowance 0 and above 0 with an allowlist, sub-cent, $0 and unpriced transfers, the per-agent allowlist, the daily limit counting small spends, raw amounts in the ledger.
+
 ### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes (2026-12-08)
 A correctness and security release, no new features: x402 payment options Leeway does not pay are refused by name before anything is signed (an `exact` option with several payees used to pay `payTo` the whole amount, and an `upto` option asking for EIP-3009 got a Permit2 authorization); the Firewall forwards `wallet_sendCalls` with `atomicRequired: true` and refuses every EIP-7702 delegation signature with the delegate named, and the AgentKit adapter refuses `signAuthorization`; the framework adapters refuse a tool call id reused with other arguments instead of answering from another call's record; the simulation on Robinhood Chain reads only the stock tokens a transaction can touch, in requests small enough for the chain's public RPC; and a spend ledger that fails verification or went backwards now stops spending until the owner checks it, a ledger line with a negative amount no longer lowers the day's total, and a policy-file budget on a counterparty counts every spend it was a party to. Release notes: [docs/releases/v1.0.3.md](docs/releases/v1.0.3.md).
 

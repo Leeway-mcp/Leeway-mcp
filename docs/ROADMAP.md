@@ -163,6 +163,15 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
 
+### 1.0.4 · Allowlist and limit fixes (prepared · npm publish pending)
+
+Prepared on `fix/1.0.4` from the 1.0.3 release. Release notes: [v1.0.4](releases/v1.0.4.md). Fixes only, no new features; 36 tools, unchanged.
+
+| Area | What | Status |
+|---|---|---|
+| Allowlist | With a micro-allowance of 0 the allowlist applies to every amount; a $0 or unpriced transfer is never a micro-payment (global and per-agent allowlists) | prepared |
+| Limits | Decisions, reservations and ledger entries use unrounded USD values; spend entries record the raw token amount | prepared |
+
 ### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes ✅ (on npm)
 
 Published on npm as `leeway-mcp@1.0.3` on 2026-12-08. Release notes: [v1.0.3](releases/v1.0.3.md). Fixes only, no new features; 36 tools, unchanged.
