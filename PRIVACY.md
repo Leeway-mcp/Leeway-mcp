@@ -1,6 +1,6 @@
 # Privacy
 
-Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 7 December 2026.
+Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 9 December 2026.
 Web version: https://leeway.icu/privacy.html
 
 ## In short
