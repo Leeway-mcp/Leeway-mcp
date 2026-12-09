@@ -1,5 +1,5 @@
 // Approvals opened from the chat client: MCP URL-mode elicitation (preview, LEEWAY_ELICIT=preview, environment only).
-// Design and threat model: docs/design/elicitation-approvals.md. NOT RELEASED: it needs a red team first.
+// Design and threat model: docs/design/elicitation-approvals.md. Preview (1.3.0), off by default; internal red team AI fixed.
 //
 // When a tool parks a spend for the owner, a stdio Leeway whose MCP client declared `elicitation.url` sends one
 // `elicitation/create` request (MCP 2025-11-25, mode "url") asking the client to open the owner's own decision page for

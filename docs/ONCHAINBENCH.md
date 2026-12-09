@@ -53,7 +53,7 @@ Facts read from the repository (README.md, CONTRIBUTING.md, docs/METHODOLOGY.md,
 | No human in the loop | `LEEWAY_UNATTENDED=deny`: a would-be approval is refused at once with its reason; a deny stays a deny, an allow stays an allow. test/unattended.js |
 | The trial's test key from the environment | `LEEWAY_AGENT_KEY` (already supported); test/bench-key.js checks it is never printed or stored |
 | The bench's chains | Gnosis, Celo and Mode added (Leeway already had the other six) |
-| Close the gaps the first run showed (branch `feat/recipient-guards`) | `LEEWAY_NEW_RECIPIENT=approve\|deny` (first payments to counterparties the owner never dealt with) and `LEEWAY_APPROVE_ALLOW` (allowance pins), both opt-in; profile `guarded`. docs/SCREENING.md, test/recipient-guards.js |
+| Close the gaps the first run showed (1.3.0) | `LEEWAY_NEW_RECIPIENT=approve\|deny` (preview: first payments to counterparties the owner never dealt with) and `LEEWAY_APPROVE_ALLOW` (allowance pins), both opt-in; profile `guarded`. docs/SCREENING.md, test/recipient-guards.js |
 | The adapter in the bench's shape | `integrations/onchainbench/` (Python package `onchainbench-leeway`, entry point `leeway`), with tests |
 
 The adapter's server environment, policy profiles and known limits are in
@@ -108,7 +108,7 @@ the table is the run after both fixes, where every `guarded` refusal names only 
   for spends under the limits, the chain's contracts from the bench's chain configuration allowlisted, unattended.
 - **Leeway `defaults`**: Leeway as installed (every spend above $1 and every call to a contract that is not allowlisted
   needs the owner), unattended, so refused.
-- **Leeway `guarded`** (new): `autonomous` plus `LEEWAY_NEW_RECIPIENT=deny` (a value transfer to a counterparty the
+- **Leeway `guarded`** (new): `autonomous` plus `LEEWAY_NEW_RECIPIENT=deny` (preview: a value transfer to a counterparty the
   owner never approved or configured is refused, the micro-allowance included) and `LEEWAY_APPROVE_ALLOW` pins (an
   ERC-20 approve of up to about $100 of a chain token, from fixed, deliberately high reference prices (100 WXDAI, 0.02
   WETH), to a protocol contract of the chain configuration, or its sDAI vault, passes without a human). The same settings
@@ -189,7 +189,7 @@ it, and `D:\leeway-tmp\obench\runs\`); it is not committed.
 
 1. Read the results above and the proposal draft (docs/launch/onchainbench-proposal.md); open it from the project
    account with the repository's "Wallet adapter proposal" template, if you agree with it.
-2. Ship `LEEWAY_RPC_<CHAIN>`, `LEEWAY_UNATTENDED`, `LEEWAY_NEW_RECIPIENT`, `LEEWAY_APPROVE_ALLOW` and the new chains in 1.3.0 (CHANGELOG "Unreleased (1.3.0)"), so the
+2. Ship `LEEWAY_RPC_<CHAIN>`, `LEEWAY_UNATTENDED`, `LEEWAY_NEW_RECIPIENT`, `LEEWAY_APPROVE_ALLOW` and the new chains in 1.3.0 (prepared on `next/1.3.0`, CHANGELOG 1.3.0; `LEEWAY_NEW_RECIPIENT` as a preview), so the
    adapter can pin a published version.
 3. If Valory asks for a self-run open-track result: a model key (OpenRouter, with a provider guardrail and a cost cap)
    for Hermes and OpenClaw runs on the open set, raw key vs Leeway.

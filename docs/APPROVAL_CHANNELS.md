@@ -119,7 +119,7 @@ Each event is sent once per grant or session. Rate limits, shared by every proce
 
 ## Passkey approvals (preview)
 
-_Unreleased (1.3.0 line), preview. Off unless `LEEWAY_PASSKEY=preview` is set in the environment; with it unset, decision links work exactly as described above. **One internal red team so far** (no P0 or P1, fixes in place); it still needs a re-check and a real-device test: do not rely on it for real funds yet. Design, threat model and limits: [design/passkey-approvals.md](design/passkey-approvals.md)._
+_New in 1.3.0, preview._ Off unless `LEEWAY_PASSKEY=preview` is set in the environment; with it unset, decision links work exactly as described above. **One internal red team so far** (no P0 or P1, fixes in place); it still needs a re-check and a real-device test: do not rely on it for real funds yet. Design, threat model and limits: [design/passkey-approvals.md](design/passkey-approvals.md)._
 
 With the preview on and a passkey enrolled, the confirmation page of an **approve** link also shows **Approve once with a passkey**. Your device asks for your PIN, fingerprint or face, signs a challenge the server derived from this request (its id, its exact parameters hash, the use-by time, the text the page shows, a 5-minute expiry and a one-time nonce), and the page posts the result. It replaces the passphrase or the typed code; the CSRF pair, the same-origin check, the attempt limits and single use stay. Denying is unchanged.
 
@@ -141,7 +141,7 @@ npx leeway-mcp passkey revoke <id or label>         # lost device: recorded in t
 - A refused assertion counts as a wrong attempt (`link_auth_failed`, `by: passkey`). The ledger records which passkey approved (a hash of its credential id, never the id) and its signature counter.
 ## Approvals opened from the chat client (preview)
 
-_Unreleased (1.3.0), preview, off by default. **Not for release: it needs a red team first.** Only with `LEEWAY_ELICIT=preview` in the environment of a stdio server. Design and threat model: [design/elicitation-approvals.md](design/elicitation-approvals.md)._
+_New in 1.3.0, preview, off by default. One internal red team so far (AI: no approval bypass; its residual risks are in the design note). A chat-client link never offers or takes a passkey: it approves only with the owner passphrase._ Only with `LEEWAY_ELICIT=preview` in the environment of a stdio server. Design and threat model: [design/elicitation-approvals.md](design/elicitation-approvals.md)._
 
 When a spend parks, Leeway asks your MCP client to open your own decision page for that request, through an MCP URL-mode elicitation (MCP 2025-11-25). Your client shows its own "open this link?" prompt with the full URL; you open it in your browser, check the request and approve there **with your owner passphrase**. Nothing in the chat, the model or the client approves anything.
 
@@ -180,7 +180,7 @@ export LEEWAY_ELICIT=preview                                   # in the MCP clie
 | `LEEWAY_WEBHOOK_ALLOW_LOOPBACK` | off | Allow loopback webhook hosts (and plain http to them) |
 | `LEEWAY_PASSKEY` | (unset) | `preview` turns on passkey approvals on decision links (preview) |
 | `LEEWAY_PASSKEYS` | `~/.leeway-mcp/passkeys.json` | The enrolled passkeys (public keys only) |
-| `LEEWAY_ELICIT` | (unset, off) | `preview`: ask the MCP client to open the decision page of a parked spend (stdio only, owner key required; not red-teamed) |
+| `LEEWAY_ELICIT` | (unset, off) | `preview`: ask the MCP client to open the decision page of a parked spend (stdio only, owner key required; one internal red team) |
 
 All except `LEEWAY_DECISION_LINK_TTL_MIN` are environment only.
 

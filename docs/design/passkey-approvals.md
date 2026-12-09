@@ -1,6 +1,6 @@
 # Passkey (WebAuthn) approvals (preview)
 
-Status: prototype on `feat/passkey-approvals` (base `next/1.1.0`), aimed at 1.3.0. Off by default: `LEEWAY_PASSKEY=preview`, environment only. Written 2026-12-08.
+Status: preview in 1.3.0 (merged into `next/1.3.0`, npm publish pending), after internal red team AH. A chat-client link (elicitation preview) never offers or takes a passkey. Off by default: `LEEWAY_PASSKEY=preview`, environment only. Written 2026-12-08.
 
 **Red team AH (2026-12-08, internal) found no P0 or P1**; its findings AH-1 to AH-6 and N-2 are fixed on this branch, and N-1 is a known limit (section 12). Before this leaves preview it still needs a re-check of those fixes, a test with real authenticators, and the owner-signed revocation anchor (N-1). Nothing in this document is a claim that the design is secure. Nothing in this document is a claim that the design is secure; it states what the code is meant to do and what it cannot do.
 

@@ -1,6 +1,6 @@
 # 47 · Leeway policy check: a GitHub Action for policy pull requests (post after release)
 
-**Post after release:** only once the release that contains `actions/policy-check/` (1.3.0 in the CHANGELOG, "Unreleased (1.3.0)") is tagged on GitHub and published on npm, so that `Leeway-mcp/Leeway-mcp/actions/policy-check@v1.3.0` resolves. Replace "v1.3.0" if the release ships under another number.
+**Post after release:** only once the release that contains `actions/policy-check/` (1.3.0 in the CHANGELOG) is tagged on GitHub and published on npm, so that `Leeway-mcp/Leeway-mcp/actions/policy-check@v1.3.0` resolves. Replace "v1.3.0" if the release ships under another number.
 
 Creative: none yet. A screenshot of the pull request comment (the "Loosens spending" list and the replay table, from `node actions/policy-check/test/dry-run.mjs` rendered in a test repository) would carry the X post; do not make one unless the owner asks.
 Not claimed: that the diff proves a change safe (it compares rules one by one; another rule may cover what one stopped covering, and the replay and cases show the real effect), that it replaces review, a GitHub Marketplace listing (not published there), support for policy files outside GitHub, audits, prices. No "independent", no yield / earn / APY words.

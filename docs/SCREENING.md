@@ -55,7 +55,7 @@ The agent, `policy_check`, every tool result and Firewall clients see only that 
 
 ## New recipients (first payments)
 
-_Unreleased (1.3.0), off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a
+_New in 1.3.0, **preview**, off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a
 value transfer or x402 / MPP payment to a counterparty **you never dealt with**, whatever its size: the micro-allowance,
 the per-transaction limit and the daily budget are about amounts, and an agent that is talked into paying an attacker
 small sums stays inside all of them. The look-alike check above does not help on a fresh ledger: it needs a known
@@ -82,7 +82,7 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
     address inside a packed or nested call);
   - every address-shaped argument word of the calldata (32-byte aligned, also inside a token's or router's own
     multicall) that has **no contract code**, other than the sender, its measured accounts, known tokens and the called
-    contracts, even when nothing moves to it on this chain (a bridge's destination-chain recipient). Up to 256 code
+    contracts, even when nothing moves to it on this chain: bridge recipients are checked only when the recipient is a plain address with no code on this chain. Up to 256 code
     reads; past that the recipients are incomplete.
   - Fails closed ("too many recipients to check"): more than 4096 candidates, or a list that could not be completed (the
     calldata scan reached its cap, too many code reads).
@@ -121,7 +121,7 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
 
 ## Allowance pins (`LEEWAY_APPROVE_ALLOW`)
 
-_Unreleased (1.3.0), unset by default._ Every token approval needs a human (it moves nothing now, but the spender can
+_New in 1.3.0, unset by default._ Every token approval needs a human (it moves nothing now, but the spender can
 take up to the amount later). In unattended mode that refuses legitimate approve-then-deposit flows. Pins let a bounded
 ERC-20 approve to a protocol you name pass without you:
 

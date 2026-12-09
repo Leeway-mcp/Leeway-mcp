@@ -31,7 +31,7 @@
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
   <meta name="twitter:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.2.0","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
+  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.3.0","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
   </script>
 </head>
 <body>
@@ -145,50 +145,50 @@
       </article>
     </section>
 
-    <!-- ============ WHAT'S NEW (1.2.0) ============ -->
+    <!-- ============ WHAT'S NEW (1.3.0) ============ -->
     <section class="section section--wn" id="whats-new" aria-labelledby="wn-title">
       <div class="container">
         <header class="sec-head reveal">
-          <p class="label">[ What's new · v1.2.0 ]</p>
-          <h2 class="title" id="wn-title">Test a policy in your browser, <span class="fade">try Leeway in a minute</span></h2>
-          <p class="sec-sub">Leeway 1.2.0: a policy playground runs the server's own policy engine in the browser, <code>leeway-mcp try</code> shows the whole loop in 60 seconds with no wallet and no network (or watch a recorded run in your browser), and teams that trace their agents can send Leeway's decisions to their own OpenTelemetry collector. It comes after 1.1.0 and contains its fixes. Shipped items say shipped; previews are off by default and say so.</p>
+          <p class="label">[ What's new · v1.3.0 ]</p>
+          <h2 class="title" id="wn-title">See who can spend <span class="fade">before your agent does</span></h2>
+          <p class="sec-sub">Leeway 1.3.0: <code>leeway-mcp scan</code> shows which AI tools on your machine can already pay or sign, <code>leeway-mcp replay</code> re-runs public agent losses offline through Leeway's real policy path, an opt-in preview stops first payments to addresses you never dealt with, and a GitHub Action reviews policy file changes. It comes after 1.2.0 and contains its fixes. Shipped items say shipped; previews are off by default and say so.</p>
         </header>
         <div class="wn">
-          <a class="wn__card wn__card--hero corners reveal" href="playground.html">
-            <span class="wn__top"><span class="chip">Policy playground</span><em class="st st--done">Shipped</em></span>
+          <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCAN.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Scan</span><em class="st st--done">Shipped</em></span>
             <span class="wn__ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z"/></svg></span>
-            <b class="wn__title">Test a policy file before an agent meets it.</b>
-            <p>Edit a <code>leeway.policy.json</code> or start from one of the ten templates, describe a payment (amount, counterparty, action, agent, time, chain) and see the decision, the reasons, the rule trace and what is left of each budget. The page runs the same engine file as the server, byte for byte, and makes no network requests: a share link keeps the policy in the URL fragment, which the browser never sends. It models the policy file only, not your environment limits or ledger.</p>
-            <span class="wn__btn">Open the playground →</span>
+            <b class="wn__title">Which of your AI tools can spend your money?</b>
+            <p><code>leeway-mcp scan</code> reads the MCP configs and skill folders of Claude, Cursor, VS Code, Copilot, Windsurf, Cline, Zed and Codex and reports servers that can pay or sign, plain-text private keys and seed phrases, payment servers with no limit, payment tools that run without a prompt and skills that read keys, each with the file, the line and a fix. Secrets are never printed. Offline and read-only: it writes nothing.</p>
+            <span class="wn__btn">How scan works →</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.2.0.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.2.0</em></span>
-            <b class="wn__title">1.2.0: release notes</b>
-            <p>Still 36 tools. No new dependency and no setting you have to change. The notes cover the playground, the demo, the OpenTelemetry export and their limits.</p>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.3.0.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.3.0</em></span>
+            <b class="wn__title">1.3.0: release notes</b>
+            <p>Still 36 tools. No new dependency and no setting you have to change. One behaviour change: a contract call with a malformed address argument now waits for you. Every feature had an internal red team before release.</p>
             <span class="wn__go">Release notes ↗</span>
           </a>
-          <a class="wn__card corners reveal" href="try.html">
-            <span class="wn__top"><span class="chip">Demo</span><em class="st st--done">Shipped</em></span>
-            <b class="wn__title"><code>leeway-mcp try</code>: Leeway in 60 seconds</b>
-            <p>A scripted agent calls Leeway's real tools and the real policy engine decides, on a throwaway ledger: micro-payments go through, a bigger one waits for you to approve it in the terminal, a denylisted merchant is refused, a prompt injection finds no tool that raises a limit, and <code>verify_ledger</code> checks the hash chain. No wallet, no network, no config. Watch a recorded run in your browser first.</p>
-            <span class="wn__go">Try it in your browser →</span>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/REPLAY.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Replay</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">Public agent losses, re-run offline</b>
+            <p><code>leeway-mcp replay</code> runs Freysa, AIXBT and Grok/Bankr through the same simulation and policy path a real spend takes, on recorded chain state, and shows the decision and the rule that decided under stated configurations, including the ones where Leeway does not refuse. Never a "would have saved" number.</p>
+            <span class="wn__go">Incident replay ↗</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/OTEL.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Observability</span><em class="st st--done">Shipped · opt-in</em></span>
-            <b class="wn__title">Decisions in your own OpenTelemetry collector</b>
-            <p>Set <code>LEEWAY_OTEL_ENDPOINT</code> and each tool call's decision becomes a span in your collector, joined to the agent's trace. Off by default: no default endpoint, no Leeway collector, never keys, calldata, URL paths or memo text, and a slow collector never slows a decision.</p>
-            <span class="wn__go">OpenTelemetry export ↗</span>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCREENING.md#new-recipients-first-payments" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">New recipients</span><em class="st st--soon">Preview · opt-in</em></span>
+            <b class="wn__title">No first payment to a stranger</b>
+            <p>With <code>LEEWAY_NEW_RECIPIENT</code>, a payment to an address you never dealt with waits for you or is refused, whatever the amount: an agent talked into paying an attacker small sums stays inside every amount limit. The trade-off: honest first payments wait too. Off by default.</p>
+            <span class="wn__go">New recipients ↗</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.1.0.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Since 1.1.0</span><em class="st st--done">Shipped</em></span>
-            <b class="wn__title">Policies that say "only these"</b>
-            <p>Policy file version 2 (allow-lists, the acting agent, local hours, weekly and monthly budgets), ten policy templates, look-alike recipients held for the owner, Mastra and Google ADK adapters, and a ledger that is no longer re-read on every decision.</p>
-            <span class="wn__go">1.1.0 release notes ↗</span>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/actions/policy-check/README.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">GitHub Action</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">Policy changes, reviewed in the pull request</b>
+            <p>The "Leeway policy check" action tests both versions of a <code>leeway.policy.json</code>, lists rule by rule what loosens spending and what tightens it, replays a sample ledger under both, and fails a loosening change until someone approves it with a label.</p>
+            <span class="wn__go">The action ↗</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.2.0.md#previews-off-by-default" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Previews</span><em class="st st--soon">Preview · not on PyPI yet</em></span>
-            <b class="wn__title">Python: Pydantic AI and CrewAI</b>
-            <p>The Python <code>leeway-guard</code> 0.2.0 guards Pydantic AI agents (a parked spend becomes a deferred tool call) and CrewAI crews (a structured "waiting for the owner" result). A preview, installed from the repository until it is on PyPI. The team grant, pluggable signer, MPP and approval card previews stay off by default.</p>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.3.0.md#previews-off-by-default" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Previews</span><em class="st st--soon">Preview · off by default</em></span>
+            <b class="wn__title">Passkeys, chat-client approvals, paid MCP tools</b>
+            <p>Approve once with a passkey on a decision link; let your MCP client open your own decision page for a parked spend (accepting the prompt approves nothing); let Leeway pay x402-priced MCP tool calls under your limits; an ElizaOS adapter. All off unless you turn them on.</p>
             <span class="wn__go">What is a preview ↗</span>
           </a>
         </div>
@@ -648,7 +648,7 @@
           </div>
           <div class="glass glass--c" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" fill="currentColor"/></svg>
-            <b>36</b><span>MCP tools in v1.2.0</span>
+            <b>36</b><span>MCP tools in v1.3.0</span>
           </div>
           <div class="glass glass--r" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z" fill="currentColor"/></svg>
@@ -757,7 +757,7 @@
         <div class="ascent-stats reveal">
           <div><b>Phases 3, 4 + 6</b><span>in progress</span></div>
           <div><b id="msDone">0</b><span>of <span id="msTotal">0</span> listed milestones shipped</span></div>
-          <div><b>v1.2.0</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
+          <div><b>v1.3.0</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
           <div class="ascent-stats__bar"><span>Milestones checked off below</span><i><em id="msBar" style="--p:0%"></em></i><small id="msPct">0%</small></div>
         </div>
 
@@ -923,9 +923,15 @@
           <p class="sec-sub">What actually shipped, newest first. Every entry links to the source.</p>
         </header>
         <div class="news news--log corners-outer reveal">
-          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.2.0.md" target="_blank" rel="noopener">
+          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.3.0.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
             <div class="post__img" aria-hidden="true"><canvas class="post-art" data-art="net"></canvas></div>
+            <h3>Leeway 1.3.0: leeway-mcp scan, incident replay, new-recipient guards, the policy check action</h3>
+            <p class="post__text"><code>leeway-mcp scan</code> shows which AI tools on your machine can pay or sign, and where plain-text keys sit, offline and read-only. <code>leeway-mcp replay</code> re-runs three public agent losses through Leeway's real policy path. <code>LEEWAY_NEW_RECIPIENT</code> (opt-in preview) holds or refuses first payments to addresses you never dealt with; allowance pins, unattended mode and per-chain RPC overrides serve benchmarks and CI. A GitHub Action reviews policy file pull requests. The "Sign or Don't?" quiz explains real signature requests with Leeway Guard's decoder. Passkey approvals, approvals from the chat client, paid MCP tools and an ElizaOS adapter are previews, off by default. Still 36 tools.</p>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>
+          </a>
+          <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.2.0.md" target="_blank" rel="noopener">
+            <span class="chip">Release</span>
             <h3>Leeway 1.2.0: policy playground, leeway-mcp try, OpenTelemetry export, Pydantic AI and CrewAI for Python</h3>
             <p class="post__text">A policy file can be tested in the browser: the policy playground runs the server's own engine file and shows the decision, the reasons and the budgets left for a payment you describe, with no network requests. <code>leeway-mcp try</code> is a 60-second guided demo against the real MCP server, offline, on a throwaway ledger, with an approval you answer in the terminal. With <code>LEEWAY_OTEL_ENDPOINT</code> set, each decision becomes an OpenTelemetry span in your own collector, joined to the agent's trace; off by default. The Python <code>leeway-guard</code> 0.2.0 adds Pydantic AI and CrewAI (preview, not on PyPI yet). Still 36 tools.</p>
             <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>

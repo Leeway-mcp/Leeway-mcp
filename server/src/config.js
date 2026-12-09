@@ -17,7 +17,7 @@ export function mcpAppsSetting(env = process.env) {
 /**
  * LEEWAY_ELICIT (elicit.js, preview): `preview` turns on approvals opened from the chat client (MCP URL-mode
  * elicitation); unset or `off` keeps it off (the default). Anything else is a configuration error (the server refuses to
- * start) and reads as off. Deliberately not `on`: the feature has not had a red team yet.
+ * start) and reads as off. Deliberately not `on`: the feature is a preview (one internal red team so far).
  */
 export function elicitSetting(env = process.env) {
   const v = String(env.LEEWAY_ELICIT ?? '').trim().toLowerCase();

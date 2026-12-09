@@ -50,6 +50,7 @@ Conditions in `when` (all must match; a list matches when any entry does; in ver
 | `usd` | `{ "min": ..., "max": ... }`, inclusive |
 | `slippage_bps` | `{ "min": ..., "max": ... }` |
 | `protocol` | `x402` or `mpp` (with `action: x402` only) |
+| `recipient` | version 2, leeway-mcp 1.3.0 and later (preview): `"new"` (the counterparty, or an address the agent named that receives value, is not known to the owner) or `"known"`; the same test as `LEEWAY_NEW_RECIPIENT`, for `transfer`, `contract_call` and `x402` |
 | `utc_hours` | `{ "from": 0-23, "to": 1-24 }` in UTC, wraps past midnight |
 | `hours` | version 2: `{ "from": "HH:MM", "to": "HH:MM" }` local time in the rule's `tz` (default UTC), `to` exclusive, wraps past midnight |
 | `tz` | version 2: an IANA time zone name, such as `Europe/London`, for `hours` and `days` in this rule (offsets such as `+02:00` are refused) |
