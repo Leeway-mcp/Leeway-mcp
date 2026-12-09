@@ -268,6 +268,28 @@ const plainClient = await inMemoryClient(createServer({ agent: null }));
   await O.stopOtel();
   await col.close();
 }
+{
+  // x402_mcp_pay (paid MCP tools): an authorized payment is "paid" and a HIGH-class span (kept under a read flood), also
+  // when it is an idempotent replay with no ledger event in the span (red team AM-4); parked and blocked map as for x402_pay
+  const col = await collector('hang');
+  O.startOtel({ env: { LEEWAY_OTEL_ENDPOINT: col.url, LEEWAY_OTEL_TIMEOUT_MS: '30000' } });
+  const res = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }] });
+  const read = O.traceTool('policy_check', async () => res({ decision: 'allow', reasons: [] }));
+  const mcp = (o) => O.traceTool('x402_mcp_pay', async () => res(o));
+  for (let i = 0; i < O.MAX_QUEUE + 50; i++) await read({}, {});
+  await mcp({ status: 'authorized', approved_by: 'policy', amount_usd: 0.01, server: 'tools.example.com', tool: 'weather', idempotency: { state: 'replayed' } })({}, {});
+  await mcp({ status: 'pending_approval', approval_id: 'ABCDEF', reasons: ['paid MCP price raised'] })({}, {});
+  await mcp({ status: 'blocked', reason: 'refused' })({}, {});
+  await sleep(50);
+  const q = O._otelInternals.st();
+  const outcomeOf = (s) => s.attrs.find((a) => a[0] === 'leeway.outcome')?.[1];
+  const mine = q.hi.filter((s) => s.name === 'tools/call x402_mcp_pay');
+  check('x402_mcp_pay: authorized is outcome "paid", parked and blocked are "parked" and "denied", all HIGH-class spans kept under a read flood', JSON.stringify(mine.map(outcomeOf)) === '["paid","parked","denied"]' && !q.lo.some((s) => s.name === 'tools/call x402_mcp_pay'), JSON.stringify([mine.map(outcomeOf), q.lo.filter((s) => s.name === 'tools/call x402_mcp_pay').map(outcomeOf)]));
+  const calls = [...q.counters.values()].filter((c) => c.name === 'leeway.tool.calls' && c.labels.tool === 'x402_mcp_pay').map((c) => c.labels.outcome).sort();
+  check('x402_mcp_pay: leeway.tool.calls counts paid, parked and denied (never "ok")', JSON.stringify(calls) === '["denied","paid","parked"]', JSON.stringify(calls));
+  await O.stopOtel();
+  await col.close();
+}
 await plainClient.close();
 
 /* ---------------- 7. spawned server: allow / park / deny / paid, secrets, status file ---------------- */

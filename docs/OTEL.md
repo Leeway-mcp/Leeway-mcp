@@ -68,7 +68,7 @@ refusals of the Leeway Firewall, an owner's decision (`approval_decided`), and s
 | `mcp.method.name` | string | tool spans | `tools/call` |
 | `gen_ai.operation.name` | string | tool spans | `execute_tool` |
 | `gen_ai.tool.name`, `leeway.tool` | string | tool spans, events | The MCP tool (`x402_pay`, `send_transaction`, `policy_check`, ...). On ledger spans and events: the ledger's tool (`tx`, `swap`, `x402`, `mpp`) |
-| `leeway.outcome` | string | tool spans | `allowed`, `parked`, `denied`, `paid`, `proposed`, `failed`, `error` or `ok` (a tool without a decision) |
+| `leeway.outcome` | string | tool spans | `allowed`, `parked`, `denied`, `paid` (also an `authorized` paid MCP payment, `x402_mcp_pay`), `proposed`, `failed`, `error` or `ok` (a tool without a decision) |
 | `leeway.decision` | string | tool spans | The policy decision: `allow`, `needs_approval` or `deny` (a call refused after the policy allowed it, by the simulation for example, is `outcome` `denied` with `decision` `allow` and a `reason_code`) |
 | `leeway.dry_run` | bool | tool spans | `true` for `policy_check`, `policy_explain`, `simulate_tx`, `equity_policy_check` and `swap_quote`: nothing was signed |
 | `leeway.action` | string | spans, events | The policy action type (`transfer`, `contract_call`, `swap`, `x402`, ...) |

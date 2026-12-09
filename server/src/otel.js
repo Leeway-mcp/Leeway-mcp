@@ -332,7 +332,8 @@ function resultOf(tool, res) {
   if (typeof text !== 'string' || text.length > 512 * 1024 || res.isError) return null;
   try { const o = JSON.parse(text); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; }
 }
-const OUTCOME_OF_STATUS = { pending_approval: 'parked', blocked: 'denied', sent: 'paid', paid: 'paid', proposed: 'proposed', failed: 'failed', payment_failed: 'failed', partial: 'failed', free: 'ok' };
+// authorized: x402_mcp_pay handed out a signed payment (spent when returned, also on an idempotent replay)
+const OUTCOME_OF_STATUS = { pending_approval: 'parked', blocked: 'denied', sent: 'paid', paid: 'paid', authorized: 'paid', proposed: 'proposed', failed: 'failed', payment_failed: 'failed', partial: 'failed', free: 'ok' };
 const OUTCOME_OF_DECISION = { allow: 'allowed', needs_approval: 'parked', deny: 'denied' };
 
 function finishToolSpan(span, res, err, end, t1) {
