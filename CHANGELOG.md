@@ -2,7 +2,7 @@
 
 ## Server
 
-### 1.0.4 · Allowlist and limit fixes (2026-12-XX)
+### 1.0.4 · Allowlist and limit fixes (2026-12-09)
 A fixes-only release, no new features: the allowlist now applies to every amount when the micro-allowance is 0, and policy decisions and limits use unrounded values. Release notes: [docs/releases/v1.0.4.md](docs/releases/v1.0.4.md).
 
 Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); tool descriptions unchanged.
