@@ -203,3 +203,12 @@ test('describeRule matches the shape of policy check', () => {
   const [, h] = fixture('loosen');
   assert.equal(describeRule(h.rules.find((r) => r.name === 'known-data-apis')), 'when action x402 and merchant *.example-data.com|api.example-weather.com → allow · budget $0.25/tx $20/day per counterparty, then needs_approval');
 });
+
+test('describeRule and the findings name the recipient condition', () => {
+  const base = canon({ version: 2, rules: [{ name: 'first-payments', when: { action: ['transfer', 'x402'], recipient: 'new' }, effect: 'deny' }] });
+  assert.equal(describeRule(base.rules[0]), 'when action transfer|x402 and recipient new → deny');
+  const removed = diffPolicies(base, canon({ version: 2, rules: [] }));
+  assert.ok(removed.loosens && removed.findings.some((f) => f.kind === 'loosen' && /recipient new/.test(f.text)), JSON.stringify(removed.findings));
+  const dropped = diffPolicies(base, canon({ version: 2, rules: [{ name: 'first-payments', when: { action: ['transfer', 'x402'] }, effect: 'deny' }] }));
+  assert.ok(dropped.findings.some((f) => f.kind === 'tighten' && /condition removed: recipient new/.test(f.text)), JSON.stringify(dropped.findings));
+});

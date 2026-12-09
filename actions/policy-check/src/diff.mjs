@@ -48,6 +48,7 @@ export function describeRule(r) {
   if (w.utc_hours) parts.push(`${String(w.utc_hours.from).padStart(2, '0')}:00-${String(w.utc_hours.to).padStart(2, '0')}:00 UTC`);
   if (w.hours) parts.push(`${w.hours.from}-${w.hours.to} ${w.tz ?? 'UTC'}`);
   if (w.days) parts.push(`on ${w.days.join(',')}${w.tz && !w.hours ? ` (${w.tz})` : ''}`);
+  if (w.recipient) parts.push(`recipient ${w.recipient}`);
   if (w.x402_index) parts.push(`x402 index ${Object.entries(w.x402_index).map(([k, c]) => (typeof c === 'boolean' ? `${k}=${c}` : Array.isArray(c) ? `${k} ${c.join('|')}` : `${k} ${c.min ?? 0}..${c.max ?? '∞'}`)).join(', ')}`);
   return `${parts.length ? `when ${parts.join(' and ')}` : 'always'} → ${r.effect}${r.budget ? ` · budget ${describeBudget(r.budget)}` : ''}`;
 }
@@ -181,6 +182,7 @@ function condText(k, c, w) {
   if (k === 'utc_hours') return fmtUtc(c);
   if (k === 'hours') return `hours ${c.from}-${c.to} ${w.tz ?? 'UTC'}`;
   if (k === 'x402_index') return `x402 index ${Object.entries(c).map(([f, v]) => `${f} ${factText(v)}`).join(', ')}`;
+  if (k === 'recipient') return `recipient ${c}`;
   return `${k} ${JSON.stringify(c)}`;
 }
 
