@@ -174,7 +174,7 @@ Prepared as `leeway-mcp@1.3.0`, not on npm yet, to be published after 1.2.0: thi
 | New-recipient guards | `LEEWAY_NEW_RECIPIENT=approve\|deny` (first payments to counterparties the owner never dealt with; a preview, limits in SCREENING.md) and the policy file's `recipient` condition; `LEEWAY_APPROVE_ALLOW` allowance pins; `LEEWAY_UNATTENDED=deny`; `LEEWAY_RPC_<CHAIN>` overrides; Gnosis, Celo and Mode ([SCREENING.md](SCREENING.md#new-recipients-first-payments)). Red team AL fixed | 🟡 new recipients: preview · the rest opt-in · 1.3.0, publish pending |
 | Policy check action | GitHub Action `actions/policy-check`: on a policy pull request, whether the change loosens spending, a replay of both versions, one comment, a label gate | 🔨 1.3.0 · usable from the v1.3.0 tag |
 | Previews | Passkey approvals (`LEEWAY_PASSKEY`, red team AH), approvals opened from the chat client (`LEEWAY_ELICIT`, red team AI), paid MCP tools (`LEEWAY_PAID_MCP`, `x402_mcp_pay`, red team AJ), ElizaOS adapter | 🟡 preview · off by default |
-| Outside the package | "Sign or Don't?" quiz on leeway.icu (Leeway Guard's own decoder); OnchainBench wallet adapter (`integrations/onchainbench`, scripted local run only) | 🔨 site deploy pending · adapter proposal: owner step |
+| Outside the package | "Sign or Don't?" quiz on leeway.icu (Leeway Guard's own decoder); OnchainBench wallet adapter (`integrations/onchainbench`, scripted local run only, not re-run after the last new-recipient change) | 🔨 site deploy pending · adapter proposal: owner step |
 
 ### 1.2.0 · Policy playground, `leeway-mcp try`, OpenTelemetry export, Pydantic AI and CrewAI 🔨 (prepared · npm publish pending)
 
