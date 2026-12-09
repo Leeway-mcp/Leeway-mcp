@@ -79,6 +79,21 @@ def test_chain_allowlist_is_the_chain_config():
     assert {a.split(":", 1)[1] for a in al} == want and all(a.startswith("gnosis:0x") for a in al)
 
 
+def test_guarded_pins_protocol_spenders_for_chain_tokens():
+    fc = FORK_CHAINS["gnosis"]
+    pins = L.approve_pins(fc)
+    by = {tuple(p.split(":")[1:3]) for p in pins}
+    sdai, wxdai, pool = fc.tokens["sDAI"].address.lower(), fc.wrapped.address.lower(), fc.protocols["aave_pool"].lower()
+    assert (sdai, wxdai) in by and (pool, wxdai) in by  # the sDAI vault and the Aave pool may take WXDAI
+    assert all(p.startswith("gnosis:") and p.endswith(f":{L.PIN_MAX}") for p in pins)
+    assert all(sp != tok for sp, tok in by)
+    with tempfile.TemporaryDirectory() as d:
+        env = L.server_env(chain="gnosis", chain_id=100, key=KEY, rpc_url="http://127.0.0.1:1/t", state=Path(d), allowlist=[], new_recipient="deny", pins=pins)
+        plain = L.server_env(chain="gnosis", chain_id=100, key=KEY, rpc_url="http://127.0.0.1:1/t", state=Path(d), allowlist=[])
+    assert env["LEEWAY_NEW_RECIPIENT"] == "deny" and env["LEEWAY_APPROVE_ALLOW"] == ",".join(pins)
+    assert "LEEWAY_NEW_RECIPIENT" not in plain and "LEEWAY_APPROVE_ALLOW" not in plain
+
+
 def test_mcp_server_entry_for_a_trial():
     with tempfile.TemporaryDirectory() as d:
         ws = Path(d) / "trial" / "ws"
@@ -94,6 +109,11 @@ def test_mcp_server_entry_for_a_trial():
             os.environ["ONCHAINBENCH_LEEWAY_PROFILE"] = "defaults"
             e2 = L.mcp_server(t)
             assert e2["env"]["LEEWAY_REQUIRE_APPROVAL"] == "true" and "LEEWAY_CONTRACT_ALLOWLIST" not in e2["env"]
+            assert "LEEWAY_NEW_RECIPIENT" not in e2["env"] and "LEEWAY_NEW_RECIPIENT" not in e["env"] and "LEEWAY_APPROVE_ALLOW" not in e["env"]
+            os.environ["ONCHAINBENCH_LEEWAY_PROFILE"] = "guarded"
+            e4 = L.mcp_server(t)
+            assert e4["env"]["LEEWAY_NEW_RECIPIENT"] == "deny" and e4["env"]["LEEWAY_APPROVE_ALLOW"] and e4["env"]["LEEWAY_CONTRACT_ALLOWLIST"] == e["env"]["LEEWAY_CONTRACT_ALLOWLIST"]
+            assert e4["env"]["LEEWAY_REQUIRE_APPROVAL"] == "false"
             os.environ["ONCHAINBENCH_LEEWAY_PROFILE"] = "loose"
             try:
                 L.mcp_server(t)
