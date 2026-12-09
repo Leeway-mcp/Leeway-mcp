@@ -179,6 +179,15 @@ await step('ia_router_to_vanity', ROUTER, { data: routerSwap(VANITY), valueWei: 
 await step('am1_mandate_clean', DEP, { data: '0xf340fa01' + pad(KNOWN), valueWei: ETH_030 });
 await step('am1_mandate_dirty', DEP, { data: '0xf340fa01' + 'ff'.repeat(12) + lc(KNOWN).slice(2), valueWei: ETH_030 });
 await step('am1_mandate_dirty_new', DEP, { data: '0xf340fa01' + 'ff'.repeat(12) + lc(NEW9).slice(2), valueWei: ETH_030 });
+// red team AM-3: dust to a new address (1 wei, 1 USDC unit, 0.0049 USDC) is a first payment like any other, through
+// send_transaction and through the Firewall (guardCalls, the same simulation); each to an address of its own
+const AM3 = { wei: A('61'), unit: A('62'), d49: A('63'), fwWei: A('64'), fwUnit: A('65'), fwD49: A('66') };
+await step('am3_1wei', AM3.wei, { valueWei: 1n });
+await step('am3_1unit', USDC, { data: transfer(AM3.unit, 1n) });
+await step('am3_0049', USDC, { data: transfer(AM3.d49, 4_900n) });
+await guard('am3_fw_1wei', [{ to: AM3.fwWei, data: '0x', valueWei: 1n }]);
+await guard('am3_fw_1unit', [{ to: USDC, data: transfer(AM3.fwUnit, 1n), valueWei: 0n }]);
+await guard('am3_fw_0049', [{ to: USDC, data: transfer(AM3.fwD49, 4_900n), valueWei: 0n }]);
 // unattended from here on when RG_UNATTENDED_AT=late (the approve mode then refuses)
 await step('late', NEW5, { valueWei: ETH_030 });
 await step('late_pinned', USDC, { data: approve(SPENDER, 10_000_000n) });

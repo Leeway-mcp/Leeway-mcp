@@ -1749,8 +1749,10 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const dirty = [...new Set(agentCalls.map((x) => dirtyAddressArgs(x.data)).filter(Boolean))];
   // the unrounded value (never rounded before a policy decision: a sub-cent amount is not $0), whether part of it could
   // not be priced (no micro-allowance covers it), and whether anything leaves at all: a raw outflow of any asset or an
-  // NFT, the network fee left out (off the allowlist, value moved is refused; a call that moves nothing is parked)
-  const movesValue = outs.length > 0 || nfts.length > 0;
+  // NFT, or native value the agent's calls send; the network fee left out (off the allowlist, value moved is refused; a
+  // call that moves nothing is parked). The new-recipient rule and the ledger check apply to every such spend, however
+  // small its USD estimate (red team AM-3).
+  const movesValue = outs.length > 0 || nfts.length > 0 || agentCalls.some((x) => BigInt(x.value || 0) > 0n);
   let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));

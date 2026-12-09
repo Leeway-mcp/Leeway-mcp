@@ -113,6 +113,8 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
   - Not a recipient: value an allowlisted protocol routes on by its own code to an address the agent did not name (an Aave
     aToken, a vault's strategy); the protocol is the counterparty, and it must be known.
   - Value without a price and NFTs count as value: the rule applies to them, its reason is shown and `deny` stays a deny.
+  - Any amount counts: the rule uses the unrounded value and applies whenever the simulation sees a raw outflow or native
+    value sent, so 1 wei or one USDC base unit to a new address is a first payment too.
   - Not checked: swaps (KyberSwap routes), $0 actions (nothing moves; an approval is the allowance rules' business), and
     callers that name no recipients.
   - On every path (setting or not): a call whose address argument has non-zero upper bytes, for a function signature

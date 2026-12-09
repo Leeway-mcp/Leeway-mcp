@@ -1763,8 +1763,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const rChain = typeof action?.chain === 'string' ? action.chain.toLowerCase() : null;
   const known = checked ? recipientChecker(c, { chain: rChain, host: typeof x402Host === 'string' ? x402Host : '', agentId: agent == null || agent === '' ? null : String(agent), now, claims, called }) : null;
   const newRecipients = checked ? checked.filter((x) => !known(x)) : [];
-  // value without a price and NFTs count as value (red team AL-4): the rule applies and its reason stays
-  const newRecipientBlock = policy.newRecipient !== 'off' && (newRecipients.length > 0 || tooMany) && (valueUsd > 0 || unpriced === true);
+  // value without a price and NFTs count as value (red team AL-4): the rule applies and its reason stays. So does any raw
+  // outflow the simulation saw (`movesValue`), however small its USD estimate: 1 wei or 1 USDC unit to a new address is a
+  // first payment too (red team AM-3). `valueUsd` is the unrounded value.
+  const spendsValue = valueUsd > 0 || unpriced === true || movesValue === true;
+  const newRecipientBlock = policy.newRecipient !== 'off' && (newRecipients.length > 0 || tooMany) && spendsValue;
   if (newRecipientBlock) {
     const unattended = unattendedSetting().deny; // nobody will decide: approve reads as deny
     const mode = policy.newRecipient === 'deny' || unattended ? 'deny' : 'approve';
@@ -1800,7 +1803,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute', 'reputation');
   // red team AB-2: fail closed on a ledger that cannot be trusted for budgets (see ledgerDistrust): no allowance, grant,
   // session or mandate covers a spend while it holds
-  const distrust = (valueUsd > 0 || unpriced) && decision !== 'deny' ? ledgerDistrust(c, ledgerLocked) : null;
+  const distrust = spendsValue && decision !== 'deny' ? ledgerDistrust(c, ledgerLocked) : null;
   if (distrust) {
     if (decision === 'allow') reasons.length = 0; // the allowance reasons no longer hold
     deny(distrust); // blocked: no approval can be used until the owner checks the ledger, so none is requested

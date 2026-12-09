@@ -122,6 +122,10 @@ async function scenario(name) {
       const m = ask(0.5, 'tiny.example');
       check('even a micro-payment is blocked, with no allowance reason left', m.decision === 'deny' && !m.reasons.some((x) => /^within /.test(x)), JSON.stringify(m.reasons));
       check('a $0 action is unaffected', ask(0, 'tiny.example').decision === 'allow');
+      // red team AM-3: a spend whose USD estimate is $0 (or a fraction of a cent) but that moves value is a spend
+      const dust = P.evaluate({ valueUsd: 0, movesValue: true, merchant: 'tiny.example' });
+      const sub = P.evaluate({ valueUsd: 0.0000001, merchant: 'tiny.example' });
+      check('AM-3: a spend that moves value with a $0 estimate (simulation: movesValue), and one of $0.0000001, are blocked too', dust.decision === 'deny' && dust.reasons.some((x) => /spending stops until the owner checks the ledger/.test(x)) && sub.decision === 'deny', JSON.stringify({ dust: dust.reasons, sub: sub.reasons }));
       check('a deny stays a deny', ask(500).decision === 'deny');
       if (name === 'rewound-fails-closed') { const e = P.verifyLedgerFull().error ?? ''; check('verify_ledger says "went backwards" once', (e.match(/went backwards/g) ?? []).length === 1, e); }
       if (name === 'broken-fails-closed') {

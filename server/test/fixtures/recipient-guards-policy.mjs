@@ -46,6 +46,10 @@ ev('al3_incomplete', { valueUsd: 0.5, recipient: KNOWN, recipients: [], recipien
 ev('al3_over_cap', { valueUsd: 0.5, recipient: KNOWN, recipients: Array.from({ length: 4097 }, (_, i) => '0x' + (0x100000 + i).toString(16).padStart(40, 'b')) });
 // red team AL-4: value without a price counts as value
 ev('al4_unpriced_new', { valueUsd: 0, unpriced: true, recipient: NEW, recipients: [] });
+// red team AM-3: a spend whose USD estimate is $0 or a fraction of a cent still moves value (the simulation says so)
+ev('am3_moves_zero_usd', { valueUsd: 0, movesValue: true, recipient: NEW, recipients: [] });
+ev('am3_sub_cent', { valueUsd: 0.0049, recipient: NEW, recipients: [] });
+ev('am3_no_move', { valueUsd: 0, movesValue: false, recipient: NEW, recipients: [] });
 ev('big_new', { valueUsd: 3, recipient: NEW, recipients: [] });
 ev('over_hard_cap_new', { valueUsd: 600, recipient: NEW, recipients: [] });
 
