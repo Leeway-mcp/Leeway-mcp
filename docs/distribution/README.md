@@ -1,12 +1,12 @@
 # Distribution kit (1.0.x): owner steps
 
-Everything here is prepared. **Nothing has been submitted, published or pushed.** Each owner step needs the owner's own account. The texts to paste are in [LISTINGS.md](LISTINGS.md), the Leeway Guard store update is in [GUARD-STORES.md](GUARD-STORES.md), and the plugin design is in [docs/design/claude-plugin.md](../design/claude-plugin.md). Every row was re-checked on **2026-12-06** (sources at the end).
+Everything here is prepared. **Nothing has been submitted, published or pushed.** Each owner step needs the owner's own account. The texts to paste are in [LISTINGS.md](LISTINGS.md), the Leeway Guard store update is in [GUARD-STORES.md](GUARD-STORES.md), and the plugin design is in [docs/design/claude-plugin.md](../design/claude-plugin.md). Every row was re-checked on **2026-12-06**, row 1 again on **2026-12-09** (sources at the end).
 
 Order matters: the official registry first (PulseMCP picks servers up from it once it reopens), then Glama, then the awesome-mcp-servers PR, which needs the Glama backlink.
 
 | # | Where | Automatic or owner step | State on 2026-12-06 | Owner action |
 |---|---|---|---|---|
-| 1 | Official MCP Registry | **Owner step** (CLI publish with a PAT) | Not listed (`count: 0`). npm 1.0.3 carries `mcpName: io.github.Leeway-mcp/leeway-mcp`; `server/server.json` is valid against the `2025-12-11` schema | [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio) |
+| 1 | Official MCP Registry | **Automatic** for every plain `vX.Y.Z` tag on `main` once the `publish-mcp-registry` job (GitHub OIDC, no secret) is merged; **one owner step** before that (CLI publish, browser login, no PAT) | Not listed (`count: 0` on 2026-12-09). npm 1.0.3 (`latest`) carries `mcpName: io.github.Leeway-mcp/leeway-mcp`; the `v1.0.3` tag's `server/server.json` names 1.0.3 | Publish 1.0.3 by hand ([docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio-manual-publish)); later tags: watch the job ([§ 1a](../REGISTRY.md#1a-automatic-publish-from-the-release-workflow-publish-mcp-registry)) |
 | 2 | Glama | **Owner step** (its registry import covers hosted Streamable HTTP connectors only, not npm stdio servers) | No listing (`glama.ai/mcp/servers/Leeway-mcp/Leeway-mcp` returns 404) | Add MCP Server, claim with `glama.json`, add the badge ([LISTINGS §2](LISTINGS.md#2-glama-glamaaimcpservers--add-mcp-server)) |
 | 3 | PulseMCP | **Automatic from the registry**, once PulseMCP reopens | Submissions paused; the page says it will pick registry servers up "automatically once we are back" | Nothing beyond step 1. If the form reopens: [LISTINGS §3](LISTINGS.md#3-pulsemcp-pulsemcpcomsubmit) |
 | 4 | mcp.so | **Owner step** (web form) | Form open: type, Repository URL (required), Name; free review, or a paid instant listing (not needed) | Submit the free form ([LISTINGS §4](LISTINGS.md#4-mcpso-mcpsosubmit)) |
@@ -19,7 +19,9 @@ Tool counts for every listing come from `server/src/profiles.js` (and `server/te
 
 ## 1. Official MCP Registry
 
-All steps, the PAT requirement for the organization namespace and what was validated are in [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio). In short (Windows): install `mcp-publisher` (v1.8.23), then in `server/`: `mcp-publisher validate`, `mcp-publisher login github --token <PAT with read:org>`, `mcp-publisher publish`. No form: everything comes from `server/server.json`.
+`Leeway-mcp` is a GitHub **user account** (`https://api.github.com/users/Leeway-mcp` answers `"type": "User"`, 2026-12-09), so `io.github.Leeway-mcp/*` is its personal namespace: the browser device flow `mcp-publisher login github`, signed in as `Leeway-mcp`, can publish it, and no personal access token is needed. Manual steps for the released version are in [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio-manual-publish). In short (Windows): download the pinned `mcp-publisher` (v1.8.23) and check its sha256, fetch the tag's `server/server.json`, then `mcp-publisher validate`, `mcp-publisher login github`, `mcp-publisher publish`, `mcp-publisher logout`. No form: everything comes from `server/server.json`.
+
+From the release that carries it, the `publish-mcp-registry` job in `.github/workflows/release.yml` does this on every plain `vX.Y.Z` tag on `main`: it waits for npm to serve the version with the right `mcpName`, verifies the pinned `mcp-publisher` with its sha256 and Sigstore bundle, logs in with GitHub OIDC (`id-token: write` on that job only), validates, publishes and fails unless the registry API lists the version. A manual run of the workflow only validates. Details, including what the OIDC token can publish (all of `io.github.Leeway-mcp/*`), in [docs/REGISTRY.md § 1a](../REGISTRY.md#1a-automatic-publish-from-the-release-workflow-publish-mcp-registry).
 
 ## 2-6. Directories
 
@@ -33,12 +35,12 @@ Paste-ready fields, the PR line, PR title and description, and the Smithery emai
 
 ## 7. Claude Code plugin
 
-- **Own marketplace:** users run `/plugin marketplace add Leeway-mcp/Leeway-mcp` and `/plugin install leeway@leeway-mcp`. Every server release must bump `claude-plugin/.claude-plugin/plugin.json` `version`, or `claude plugin update` keeps users on the old copy.
+- **Own marketplace:** users run `/plugin marketplace add Leeway-mcp/Leeway-mcp` and `/plugin install leeway@leeway-mcp`. Every plugin change, including a new pinned `leeway-mcp@X.Y.Z` in `claude-plugin/.mcp.json`, must bump `claude-plugin/.claude-plugin/plugin.json` `version` (the plugin has its own version since 1.1.0), or `claude plugin update` keeps users on the old copy.
 - **Anthropic's directory** (https://claude.ai/directory/manage): **do not submit unless Anthropic agrees in writing first.** The policy says "We do not generally allow cryptocurrency software in our directory". If they do agree, a submission needs `leeway-mcp@<exact version>` in `.mcp.json` instead of `@latest`, plus three example prompts, a test account and a support contact.
 
-## Sources (fetched 2026-12-06)
+## Sources (fetched 2026-12-06; registry rows again 2026-12-09)
 
-- Registry: https://modelcontextprotocol.io/registry/quickstart, https://modelcontextprotocol.io/registry/authentication, https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json, `docs/reference/server-json/CHANGELOG.md` in modelcontextprotocol/registry, the registry releases page (latest `v1.8.23`), `https://registry.npmjs.org/leeway-mcp/1.0.1`
+- Registry: https://modelcontextprotocol.io/registry/quickstart, https://modelcontextprotocol.io/registry/authentication, https://modelcontextprotocol.io/registry/github-actions (2026-12-09), https://api.github.com/users/Leeway-mcp (2026-12-09), https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json, `docs/reference/server-json/CHANGELOG.md` in modelcontextprotocol/registry, the registry releases page (latest `v1.8.23`), `https://registry.npmjs.org/leeway-mcp/1.0.1`
 - Glama: https://glama.ai/mcp/faq, https://glama.ai/mcp/servers
 - PulseMCP: https://www.pulsemcp.com/submit
 - mcp.so: https://mcp.so/submit
