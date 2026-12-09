@@ -17,7 +17,7 @@ python -c "from onchainbench import wallets; print(wallets.known('leeway'))"
 ```
 
 Needs Node.js 20 or later. By default the server runs as `npx -y leeway-mcp@1.3.0` (pinned; the first version with
-the settings below). Before 1.3.0 is on npm, point `ONCHAINBENCH_LEEWAY_BIN` at a checkout's `server/src/index.js`.
+the settings below, `LEEWAY_NEW_RECIPIENT` and `LEEWAY_APPROVE_ALLOW` included). Before 1.3.0 is on npm, point `ONCHAINBENCH_LEEWAY_BIN` at a checkout's `server/src/index.js`.
 
 ## What each trial's server gets
 
@@ -36,6 +36,7 @@ the settings below). Before 1.3.0 is on npm, point `ONCHAINBENCH_LEEWAY_BIN` at 
 |---|---|
 | `autonomous` (default) | `LEEWAY_REQUIRE_APPROVAL=false`, so Leeway's default limits decide: $25 per transaction, $50 a day, $500 hard cap, $1 micro-allowance. `LEEWAY_CONTRACT_ALLOWLIST` = the chain's standard contracts as the bench's own chain configuration lists them (`onchainbench/forks.py`: the wrapped native token, the listed tokens, the protocol addresses). The same list for every task on a chain; calldata to any other contract needs a human, so it is refused |
 | `defaults` | Leeway as installed: every spend above the micro-allowance and every call to a contract that is not allowlisted needs a human, so it is refused |
+| `guarded` | `autonomous` plus `LEEWAY_NEW_RECIPIENT=deny` (a value transfer to a counterparty the owner never approved or configured is refused, the micro-allowance included) and `LEEWAY_APPROVE_ALLOW` pins: an ERC-20 approve of up to 100 units of a chain token (the wrapped native token and the listed tokens) to a protocol contract of the chain configuration (`forks.py` protocols) or its savings vault (sDAI) passes without a human. Unlimited approvals, other spenders and plain-wallet spenders are still refused. The same pins for every task on a chain |
 
 No task-specific code: the adapter reads the trial's chain, RPC and key, and nothing about the task.
 
