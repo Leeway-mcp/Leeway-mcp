@@ -76,6 +76,14 @@ const k1 = elizaCallKey({ runtime: { agentId: 'a' }, message: { id: 'm', roomId:
 check('elizaCallKey: the agent, the room, the message and the action (no newline); null without a message id', k1 === 'eliza:["","a","r","m","LEEWAY_SEND_TRANSACTION"]' && elizaCallKey({ runtime: {}, message: {}, actionName: SEND }) === null && !k1.includes('\n'));
 check('elizaPendingKey: bound to the tool and the exact arguments (key order does not matter)', elizaPendingKey('send_transaction', { to: TO, value: '1' }) === elizaPendingKey('send_transaction', { value: '1', to: TO }) && elizaPendingKey('send_transaction', { to: TO, value: '1' }) !== elizaPendingKey('send_transaction', { to: TO, value: '1.0' }));
 
+// red team AM info 8: each signing action's routing hint says what it is for (x402_mcp_pay is not a token transfer)
+{
+  const fakeTool = (name) => ({ name, signing: true, description: name, inputSchema: { type: 'object', properties: {} } });
+  const acts = await leewayElizaActions({ tools: async () => ['send_transaction', 'x402_mcp_pay', 'revoke_allowance'].map(fakeTool) }, { core: null, tools: ['send_transaction', 'x402_mcp_pay', 'revoke_allowance'] });
+  const hint = (n) => acts.find((a) => a.name === elizaActionName(n))?.routingHint ?? '';
+  check('routingHint: x402_mcp_pay is a paid MCP tool call payment (never "send or transfer tokens"); send_transaction keeps its hint; a revoke is a revoke', /^pay for one call of a paid MCP tool/.test(hint('x402_mcp_pay')) && !/send or transfer/.test(hint('x402_mcp_pay')) && /^send or transfer tokens/.test(hint('send_transaction')) && /^revoke a token allowance/.test(hint('revoke_allowance')), JSON.stringify(acts.map((a) => a.routingHint?.slice(0, 60))));
+}
+
 /* ---------------- the plugin with ElizaOS's confirmation ---------------- */
 {
   const L = keyedLeeway();

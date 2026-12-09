@@ -221,6 +221,16 @@ export async function leewayElizaActions(guard, { core, tools: names = ELIZA_DEF
   return out;
 }
 
+// what each signing action is for, in the planner's routing hint (one line per Leeway signing tool)
+const ROUTING_WHAT = Object.freeze({
+  send_transaction: 'send or transfer tokens',
+  execute_swap: 'swap tokens',
+  x402_pay: 'pay an x402 (HTTP 402) URL',
+  x402_mcp_pay: 'pay for one call of a paid MCP tool (x402 price the paid server asks; Leeway signs the payment, the client passes it to that tool call)',
+  revoke_allowance: 'revoke a token allowance',
+  revoke_onchain_permission: 'revoke the on-chain spend permission',
+});
+
 function elizaAction(guard, t, { requireConfirmation, namespace, callId, contexts, roleGate }) {
   const name = t.name;
   const actionName = elizaActionName(name);
@@ -232,7 +242,7 @@ function elizaAction(guard, t, { requireConfirmation, namespace, callId, context
     parameters: elizaParameters(t.inputSchema),
     contexts: [...contexts],
     ...(signing && {
-      routingHint: `${name === 'execute_swap' ? 'swap tokens' : name === 'x402_pay' ? 'pay an x402 (HTTP 402) URL' : 'send or transfer tokens'} from the agent wallet -> ${actionName} (Leeway decides; it may park the spend for the owner). After a Leeway "awaiting owner approval" reply, a user "yes" or "no" -> ${actionName} again with exactly the same parameters`,
+      routingHint: `${ROUTING_WHAT[name] ?? 'send or transfer tokens'} from the agent wallet -> ${actionName} (Leeway decides; it may park the spend for the owner). After a Leeway "awaiting owner approval" reply, a user "yes" or "no" -> ${actionName} again with exactly the same parameters`,
       tags: ['capability:send'],
       ...(roleGate && { roleGate: structuredClone(roleGate) }),
     }),
