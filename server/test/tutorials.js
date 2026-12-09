@@ -152,7 +152,9 @@ async function adapterExample(dir, wait) {
   return { out: r.out() + String.fromCharCode(10) + (await owner.output()), status: r.status };
 }
 
-// The same two spends straight to Leeway, the answers as the model sees them (no framework installed)
+// The same spends straight to Leeway, the answers as the model sees them (no framework installed). The ElizaOS example
+// spends with the MCP server's send_transaction (Leeway holds the key) and asks a third time for the parked spend (the
+// user's "yes" before the owner decided); the others spend with the firewall action wallet_send.
 async function adapterFallback(dir) {
   const work = fs.mkdtempSync(path.join(ROOT, `fb-${dir}-`));
   fs.copyFileSync(path.join(ADAPTERS, dir, 'leeway-demo.mjs'), path.join(work, 'leeway-demo.mjs'));
@@ -161,7 +163,7 @@ async function adapterFallback(dir) {
 import { outcomeForModel } from 'leeway-mcp/adapters';
 import { startDemoLeeway, OVER_CAP, OVER_PER_TX } from './leeway-demo.mjs';
 const demo = await startDemoLeeway();
-try { for (const a of [OVER_CAP, OVER_PER_TX]) console.log(JSON.stringify(JSON.parse(outcomeForModel(await demo.guard.run('wallet_send', a))), null, 2)); }
+try { for (const [a, key] of ${dir === 'eliza' ? "[[OVER_CAP, 'k1'], [OVER_PER_TX, 'k2'], [OVER_PER_TX, 'k2']]" : '[[OVER_CAP], [OVER_PER_TX]]'}) console.log(JSON.stringify(JSON.parse(outcomeForModel(await demo.guard.run(${dir === 'eliza' ? "'send_transaction'" : "'wallet_send'"}, a, { key }))), null, 2)); }
 finally { await demo.close(); }
 `);
   return runSync(process.execPath, ['fb.mjs'], { cwd: work, env: baseEnv(work, { LEEWAY_DEMO_PRELOAD: STUB, LEEWAY_DEMO_STATE: path.join(work, 'state') }) });
@@ -218,7 +220,7 @@ const SCENARIOS = {
   'mcp-parked-agent': async () => (await scenario('mcp-parked')).agent,
   'mcp-parked-owner': async () => (await scenario('mcp-parked')).owner,
   'mcp-parked': mcpParked,
-  ...Object.fromEntries(['vercel-ai', 'openai-agents', 'langchain', 'agentkit', 'mastra', 'adk'].flatMap((d) => [
+  ...Object.fromEntries(['vercel-ai', 'openai-agents', 'langchain', 'agentkit', 'mastra', 'adk', 'eliza'].flatMap((d) => [
     [`example-${d}`, () => (RUN_EXAMPLES ? adapterExample(d, false) : null)],
     [`example-${d}-wait`, () => (RUN_EXAMPLES ? adapterExample(d, true) : null)],
     [`example-${d}-fallback`, () => adapterFallback(d)],

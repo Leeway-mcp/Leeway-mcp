@@ -19,6 +19,7 @@
     "./adapters/mastra": "./src/adapters/mastra.js",
     "./adapters/adk": "./src/adapters/adk.js",
     "./adapters/x402-mcp": "./src/adapters/x402-mcp.js",
+    "./adapters/eliza": "./src/adapters/eliza.js",
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
@@ -111,7 +112,7 @@
     "test:install-links": "node test/install-links.js",
     "test:idempotency": "node test/idempotency.js",
     "test:otel": "node test/otel.js",
-    "test:adapters": "node test/adapters.js && node test/adapters-mastra-adk.js",
+    "test:adapters": "node test/adapters.js && node test/adapters-mastra-adk.js && node test/adapters-eliza.js",
     "test:python-examples": "node test/python-examples.js",
     "test:python-guard": "node test/python-guard.js",
     "test:adapters-frameworks": "node test/adapters-frameworks.js",

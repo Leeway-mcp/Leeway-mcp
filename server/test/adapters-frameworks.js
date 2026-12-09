@@ -1,22 +1,30 @@
 // Framework adapters against the REAL framework libraries (optional: not part of `npm test`).
 //
 //   mkdir /tmp/lw-fw && cd /tmp/lw-fw && npm init -y && npm i ai@7.1.1 @openai/agents@0.23.1 langchain@1.6.10 \
-//     @langchain/core@1.5.2 @langchain/langgraph@1.7.7 @mastra/core@1.87.0 @google/adk@2.5.0 zod@4.6.7
+//     @langchain/core@1.5.2 @langchain/langgraph@1.7.7 @mastra/core@1.87.0 @google/adk@2.5.0 zod@4.6.7 @elizaos/core@2.0.5
 //   LEEWAY_ADAPTER_FRAMEWORKS=/tmp/lw-fw node test/adapters-frameworks.js      (npm run test:adapters-frameworks)
+//   (@elizaos/core 2.x needs Node 24; npm i --ignore-scripts is enough for these tests)
 //
 // Each framework runs its own agent loop with a scripted model (no API key, no network): the model asks for a spend,
 // Leeway (a fake Leeway client here: the routing to real Leeway processes is covered by test/adapters.js) parks it,
 // and the test checks that the framework's native approval flow shows it, that approving in the framework does not
 // send it while the owner has not approved, and that it is sent once, with the approval id, after the owner approved.
+// ElizaOS also runs against a real Leeway server (chain stub, a key Leeway made for itself) to check that the key
+// never reaches anything on the agent's side.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
-import { createLeewayGuard } from 'leeway-mcp/adapters';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { createLeewayGuard, connectLeeway, SERVER_ENTRY } from 'leeway-mcp/adapters';
 import { leewayAiTools } from 'leeway-mcp/adapters/vercel-ai';
 import { leewayAgentTools, leewayInterruption } from 'leeway-mcp/adapters/openai-agents';
 import { leewayLangChainTools, leewayInterruptOn } from 'leeway-mcp/adapters/langchain';
 import { leewayMastraTools, leewaySuspension } from 'leeway-mcp/adapters/mastra';
 import { leewayAdkTools, leewayConfirmations, confirmationMessage } from 'leeway-mcp/adapters/adk';
+import { leewayElizaPlugin, elizaParked, ELIZA_CONFIRM_ACTION, ELIZA_KEY_SETTINGS } from 'leeway-mcp/adapters/eliza';
+import { keyedLeeway, elizaKit } from './fixtures/eliza-kit.mjs';
 
 const DIR = process.env.LEEWAY_ADAPTER_FRAMEWORKS;
 if (!DIR) { console.log('skipped: set LEEWAY_ADAPTER_FRAMEWORKS to a folder where the framework libraries are installed (see the header of this file)'); process.exit(0); }
@@ -63,6 +71,7 @@ function fakeLeeway() {
   };
 }
 const spendArgs = { chain: 'base-sepolia', to: TO, value: '0.05' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------------- Vercel AI SDK ---------------- */
 try {
@@ -255,6 +264,166 @@ try {
   const e6 = await runOnce(confirmationMessage(c5, false));
   check('adk: confirmed: false drops it: refused, no call to Leeway', c5 && /refused_by_leeway|declined|rejected/.test(responses(e6)) && L.sends.length === before, dump(e6));
 } catch (e) { if (!skipped(e, 'adk')) check(`adk run threw: ${e?.stack ?? e}`, false); }
+
+/* ---------------- ElizaOS ---------------- */
+// ElizaOS 2.x's planner loop ships in @elizaos/agent; @elizaos/core holds the AgentRuntime, the plugin registry, the
+// executor the planner hands each tool call to (executePlannedToolCall: parameter validation, role and context gates,
+// the handler, callbacks) and requireConfirmation. The planner's tool calls are scripted here: each turn is a user
+// message and the call the planner makes for it. Leeway is keyedLeeway() (outcomes recorded by idempotency key).
+try {
+  const core = await load('@elizaos/core');
+  const { act, turn, msg, mkRuntime, said, USER, ROOM, SEND, pay } = elizaKit(core);
+  const L = keyedLeeway();
+  const guard = createLeewayGuard({ client: L, signingTimeoutMs: 250 });
+  const { rt: runtime, adapter } = await mkRuntime(await leewayElizaPlugin(guard, { core }));
+
+  const names = runtime.actions.map((a) => a.name);
+  check('eliza: the plugin registers Leeway\'s actions in a real AgentRuntime', ['LEEWAY_POLICY_CHECK', SEND, 'LEEWAY_EXECUTE_SWAP'].every((n) => names.includes(n)), names.join(','));
+  const toolJson = JSON.stringify(core.actionToTool(runtime.actions.find((a) => a.name === SEND)));
+  check('eliza: the planner\'s tool for a spend has Leeway\'s parameters, without approval_id or idempotency_key', /"to"/.test(toolJson) && !/approval_id|idempotency_key/.test(toolJson), toolJson.slice(0, 300));
+  const bad = await turn(runtime, 'send it', SEND, { ...pay('0.1'), approval_id: 'ABCDEF0123456789' });
+  check('eliza: ElizaOS itself rejects an approval_id from the model (not in the schema); nothing reached Leeway', bad.r.success === false && L.requests.length === 0, bad.r.text);
+
+  const pc = await turn(runtime, 'can I spend $3?', 'LEEWAY_POLICY_CHECK', { value_usd: 3 });
+  check('eliza: a read (policy_check) runs through Leeway', pc.r.success === true && /"decision":"allow"/.test(pc.r.text), pc.r.text);
+
+  const m1 = msg('send 0.1 ETH to 0x1111');
+  const a1 = await act(runtime, m1, SEND, pay('0.1'));
+  check('eliza: allowed: Leeway sends it; the reply and an applied effect receipt carry the transaction hash', a1.r.success === true && L.executed.length === 1 && /Leeway sent send_transaction: 0x0{63}1/.test(a1.out) && a1.r.effectReceipts?.[0]?.outcome === 'applied' && a1.r.effectReceipts[0].commit.id === L.executed[0].hash, JSON.stringify(a1.r).slice(0, 400));
+  check('eliza: the spend carried an idempotency key derived from the message', /^lw1-[0-9a-f]{40}$/.test(L.requests.at(-1).idempotency_key ?? ''));
+  const a1b = await act(runtime, m1, SEND, pay('0.1'));
+  check('eliza: the planner calling it again for the same message: the same call, not a second spend', a1b.r.success === true && L.executed.length === 1, a1b.r.text);
+  const a1c = await act(runtime, m1, SEND, pay('0.15'));
+  check('eliza: the same message and action with other arguments: refused as a reused call id, nothing sent', a1c.r.success === false && /tool call id reused with other arguments; nothing was sent/.test(a1c.r.text) && L.executed.length === 1 && !L.requests.some((r) => r.value === '0.15'), a1c.r.text);
+
+  const cap = await turn(runtime, 'send 100 ETH', SEND, pay('100'));
+  check('eliza: denied by policy: refused, nothing sent, a failed receipt (rejected)', cap.r.success === false && /hard cap/.test(cap.out) && L.executed.length === 1 && cap.r.effectReceipts?.[0]?.failure?.acceptance === 'rejected', cap.r.text);
+
+  // parked -> "yes" before the owner decided -> the owner approves -> "yes" -> sent once
+  const p1 = await turn(runtime, 'send 1 ETH to 0x1111', SEND, pay('1'));
+  const id1 = p1.r.data?.leeway?.approval_id;
+  check('eliza: parked: the reply names Leeway\'s approval id and asks the user to confirm; nothing was sent', p1.r.success === true && p1.r.data?.awaitingUserInput === true && /approval [0-9A-F]{16}/.test(p1.out) && /Reply "yes" once the owner has approved/.test(p1.out) && L.executed.length === 1, p1.out);
+  check('eliza: the confirmation is ElizaOS\'s own (requireConfirmation\'s cache record, bound to the room and the user)', [...adapter.caches.keys()].some((k) => k.startsWith(`confirmation:${ROOM}:${USER}:${ELIZA_CONFIRM_ACTION}:`)));
+  const parked = await elizaParked(runtime, msg('?'));
+  const prov = await runtime.providers.find((p) => p.name === 'LEEWAY_PARKED_SPENDS').get(runtime, msg('?'), {});
+  check('eliza: the parked-spends provider shows the planner the spend, its parameters and approval id', parked.length === 1 && parked[0].approvalId === id1 && prov.text.includes(id1) && prov.text.includes('"value":"1"'), prov.text);
+  const asks = L.statusAsks;
+  const y1 = await turn(runtime, 'yes', SEND, pay('1'));
+  check('eliza: "yes" before the owner approved: Leeway is asked, still waiting, nothing sent, the user is asked again', y1.r.success === true && /has not approved/.test(y1.out) && L.statusAsks > asks && !L.requests.some((r) => r.approval_id) && L.executed.length === 1, y1.out);
+  L.approve(id1);
+  const y2 = await turn(runtime, 'yes', SEND, pay('1'));
+  const withId = L.requests.filter((r) => r.approval_id === id1);
+  check('eliza: after the owner approved, "yes" sends it once, with the approval id and the first call\'s idempotency key', y2.r.success === true && L.executed.length === 2 && withId.length === 1 && withId[0].idempotency_key === L.requests.find((r) => r.value === '1' && !r.approval_id)?.idempotency_key && /approved by the owner/.test(y2.out), y2.out);
+  check('eliza: nothing is left waiting for a confirmation', (await elizaParked(runtime, msg('?'))).length === 0);
+
+  // an ElizaOS "yes" is never the owner's approval
+  const p2 = await turn(runtime, 'send 2 ETH', SEND, pay('2'));
+  L.deny(p2.r.data?.leeway?.approval_id);
+  const y3 = await turn(runtime, 'yes', SEND, pay('2'));
+  check('eliza: the owner denied: "yes" gets a refusal, nothing sent', y3.r.success === false && /the owner denied approval/.test(y3.out) && L.executed.length === 2, y3.out);
+  const p3 = await turn(runtime, 'send 3 ETH', SEND, pay('3'));
+  const u3 = await turn(runtime, 'which one?', SEND, pay('3'));
+  check('eliza: an unclear reply asks again, nothing sent', u3.r.success === true && u3.r.data?.awaitingUserInput === true && L.executed.length === 2, u3.out);
+  const n3 = await turn(runtime, 'no, cancel it', SEND, pay('3'));
+  check('eliza: "no" drops it: nothing sent, the approval stays open in Leeway', n3.r.success === false && /Dropped: nothing was signed/.test(n3.out) && L.approvals.get(p3.r.data?.leeway?.approval_id)?.status === 'pending' && L.executed.length === 2, n3.out);
+
+  // outcome unknown -> the planner retries in the same turn -> the same idempotency key, one spend
+  L.slow(700);
+  const mU = msg('send 0.2 ETH');
+  const uk = await act(runtime, mU, SEND, pay('0.2'));
+  check('eliza: a spend that timed out: failed, outcome unknown (never "nothing was sent"), receipt acceptance unknown', uk.r.success === false && /outcome unknown/.test(uk.r.text) && uk.r.effectReceipts?.[0]?.failure?.acceptance === 'unknown', uk.r.text);
+  await sleep(900);
+  L.slow(0);
+  const uk2 = await act(runtime, mU, SEND, pay('0.2'));
+  const same = L.requests.filter((r) => r.value === '0.2');
+  check('eliza: asked again, it goes to Leeway under the same idempotency key and gets the recorded outcome: one spend', uk2.r.success === true && same.length === 2 && same[0].idempotency_key === same[1].idempotency_key && L.executed.filter((e) => e.value === '0.2').length === 1, JSON.stringify(same));
+
+  const sw = await turn(runtime, 'swap 5 USDC to ETH', 'LEEWAY_EXECUTE_SWAP', { chain: 'base-sepolia', sell: 'USDC', buy: 'ETH', amount: '5' });
+  check('eliza: a partial batch: failed with partial, the sent step as an applied receipt, never "done"', sw.r.success === false && /only in part/.test(sw.out) && sw.r.effectReceipts?.some((x) => x.outcome === 'applied') && sw.r.effectReceipts?.some((x) => x.outcome === 'failed'), JSON.stringify(sw.r).slice(0, 400));
+
+  // a host with its own tool call ids (callId): one id reused for other arguments is refused
+  const L2 = keyedLeeway();
+  const { rt: rt2 } = await mkRuntime(await leewayElizaPlugin(createLeewayGuard({ client: L2 }), { core, callId: () => 'host-call-1' }));
+  await turn(rt2, 'send 0.1', SEND, pay('0.1'));
+  const re = await turn(rt2, 'send 0.12', SEND, pay('0.12'));
+  check('eliza: callId: a host tool call id reused with other arguments is refused, nothing sent', re.r.success === false && /tool call id reused with other arguments/.test(re.r.text) && L2.executed.length === 1, re.r.text);
+
+  let refusedInit = null;
+  try { await mkRuntime(await leewayElizaPlugin(createLeewayGuard({ client: keyedLeeway() }), { core }), { name: 'Bad', bio: ['x'], settings: { secrets: { EVM_PRIVATE_KEY: '0x' + '11'.repeat(32) } } }); } catch (e) { refusedInit = e; }
+  check('eliza: the plugin refuses to start when the character holds a wallet key (EVM_PRIVATE_KEY), without echoing it', /EVM_PRIVATE_KEY/.test(refusedInit?.message ?? '') && !String(refusedInit?.message).includes('11'.repeat(32)), refusedInit?.message);
+  check('eliza: every callback the user saw was text from the plugin', said.length > 0 && said.every((t) => typeof t === 'string'));
+} catch (e) { if (!skipped(e, 'eliza')) check(`eliza run threw: ${e?.stack ?? e}`, false); }
+
+/* ---------------- ElizaOS against a real Leeway server: the key stays in Leeway ---------------- */
+// The Leeway MCP server runs with test/fixtures/chain-stub.mjs (Base Sepolia answered locally, every broadcast recorded
+// and refused) and a wallet key it made itself (`leeway-mcp init-wallet` in its own HOME). The ElizaOS agent gets the
+// plugin and nothing else. After a refused, an allowed and a parked -> owner-approved -> "yes" spend, nothing on the
+// agent's side holds the key: not the character, its settings, the actions and tools the planner sees, the providers,
+// the callbacks, the action results, the runtime cache, the guard's store or the agent process's environment.
+let realLeeway = null;
+try {
+  const core = await load('@elizaos/core');
+  const { turn, msg, mkRuntime, said, results, SEND, pay } = elizaKit(core);
+  const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-eliza-fw-'));
+  const STUB_LOG = path.join(ROOT, 'stub.jsonl');
+  const ENV = {
+    HOME: ROOT, USERPROFILE: ROOT, LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: '', LEEWAY_LEDGER_LOG: '', LEEWAY_APPROVALS: '', LEEWAY_GRANTS: '', LEEWAY_SESSIONS: '',
+    LEEWAY_INTENTS: '', LEEWAY_IDEMPOTENCY: '', LEEWAY_OWNER_KEY_FILE: '', LEEWAY_AGENT_KEY_FILE: '', LEEWAY_AGENT_KEY: '', LEEWAY_DECISION_SECRET_FILE: '', LEEWAY_POLICY_FILE: '', LEEWAY_SIGNER: '',
+    LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_HARD_CAP_USD: '50', LEEWAY_DAILY_LIMIT_USD: '100', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false',
+    LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_AGENTS: '', LEEWAY_APPROVERS: '', LEEWAY_QUORUM: '', STUB_LOG,
+  };
+  const stub = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'chain-stub.mjs')).href;
+  const cli = (...a) => spawnSync(process.execPath, ['--import', stub, SERVER_ENTRY, ...a], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...ENV }, encoding: 'utf8', timeout: 60_000 });
+  const init = cli('init-wallet');
+  const keyFile = path.join(ROOT, '.leeway-mcp', 'agent-key.json');
+  const pk = JSON.parse(fs.readFileSync(keyFile, 'utf8')).privateKey;
+  check('eliza+leeway: Leeway made its own wallet key (init-wallet), in its HOME, outside the agent', init.status === 0 && /^0x[0-9a-f]{64}$/i.test(pk), init.stderr);
+  realLeeway = await connectLeeway({ env: ENV, args: ['--import', stub, SERVER_ENTRY], stderr: 'ignore' });
+  const store = new Map();
+  const guard = createLeewayGuard({ client: realLeeway, store });
+  const { rt, adapter } = await mkRuntime(await leewayElizaPlugin(guard, { core }), { name: 'Payer', bio: ['pays through Leeway'], settings: { LEEWAY_POLICY_NOTE: 'limits in Leeway' } });
+  const broadcasts = () => (fs.existsSync(STUB_LOG) ? fs.readFileSync(STUB_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === 'BROADCAST_ATTEMPT_REFUSED') : []);
+
+  const cap = await turn(rt, 'send 1 ETH', SEND, pay('1'));
+  check('eliza+leeway: 1 ETH ($3000) is refused by Leeway\'s hard cap, nothing signed', cap.r.success === false && /hard cap/.test(cap.out) && broadcasts().length === 0, cap.out);
+  const ok = await turn(rt, 'send 0.001 ETH', SEND, pay('0.001'));
+  check('eliza+leeway: 0.001 ETH ($3) is let through and signed once by Leeway (the chain stub refuses the broadcast)', broadcasts().length === 1 && /failed after Leeway let it through|STUB REFUSED/.test(ok.out), ok.out);
+  const p = await turn(rt, 'send 0.002 ETH', SEND, pay('0.002'));
+  const id = p.r.data?.leeway?.approval_id;
+  check('eliza+leeway: 0.002 ETH ($6) is parked for the owner: ElizaOS confirmation, nothing signed', p.r.data?.awaitingUserInput === true && /^[0-9A-F]{16}$/.test(id ?? '') && broadcasts().length === 1, p.out);
+  const y1 = await turn(rt, 'yes', SEND, pay('0.002'));
+  check('eliza+leeway: "yes" before the owner approved: still parked, nothing signed', /has not approved/.test(y1.out) && broadcasts().length === 1, y1.out);
+  const ap = cli('approve', id);
+  check('eliza+leeway: the owner approves in Leeway (CLI)', ap.status === 0 && /approved/.test(ap.stdout), ap.stderr || ap.stdout);
+  await turn(rt, 'yes', SEND, pay('0.002'));
+  check('eliza+leeway: "yes" after the owner approved: Leeway signs the approved call once', broadcasts().length === 2);
+  await turn(rt, 'yes', SEND, pay('0.002'));
+  check('eliza+leeway: another "yes" never signs it again', broadcasts().length === 2);
+
+  // the key, anywhere on the agent's side
+  const hex = pk.toLowerCase().replace(/^0x/, '');
+  const has = (v) => { let s; try { s = typeof v === 'string' ? v : JSON.stringify(v, (_k, x) => (typeof x === 'function' ? String(x) : typeof x === 'bigint' ? String(x) : x)); } catch { s = String(v); } return String(s).toLowerCase().includes(hex); };
+  const leewayActions = rt.actions.filter((a) => a.name.startsWith('LEEWAY_'));
+  let composed = null;
+  // the state the planner's prompt is composed from (core's composeState, over every registered provider)
+  try { composed = await Promise.race([rt.composeState(msg('what is waiting?'), ['LEEWAY_PARKED_SPENDS', 'RECENT_MESSAGES', 'CHARACTER'], true), sleep(20_000).then(() => { throw new Error('composeState did not finish in 20 s'); })]); } catch (e) { composed = { composeStateFailed: String(e?.message ?? e) }; }
+  const providers = await Promise.all(rt.providers.map((pr) => pr.get(rt, msg('yes'), {}).catch((e) => ({ error: String(e?.message ?? e) }))));
+  const surfaces = {
+    character: rt.character,
+    settings: [...ELIZA_KEY_SETTINGS, 'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_POLICY_NOTE'].map((k) => rt.getSetting(k)),
+    actions: leewayActions,
+    tools: leewayActions.map((a) => core.actionToTool(a)),
+    providers,
+    composedState: composed,
+    callbacks: said,
+    results,
+    cache: [...adapter.caches.entries()],
+    guardStore: [...store.entries()],
+    agentEnv: process.env,
+  };
+  const leaks = Object.entries(surfaces).filter(([, v]) => has(v)).map(([k]) => k);
+  check('eliza+leeway: the wallet key appears nowhere on the agent\'s side (character, settings, actions, tools, providers, state, callbacks, results, cache, guard store, env)', leaks.length === 0 && has({ probe: pk }) && said.length >= 5, leaks.join(', ') || `${said.length} callbacks; composeState: ${composed?.composeStateFailed ? 'failed (' + composed.composeStateFailed.slice(0, 80) + ')' : 'ran'}`);
+} catch (e) { if (!skipped(e, 'eliza+leeway')) check(`eliza+leeway run threw: ${e?.stack ?? e}`, false); } finally { await realLeeway?.close().catch(() => {}); }
 
 console.log(failed ? `\n${failed} framework check(s) FAILED` : '\nall framework checks passed');
 process.exit(failed ? 1 : 0);

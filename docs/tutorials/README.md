@@ -12,6 +12,7 @@ Everything here runs on testnet (Base Sepolia) or signs nothing at all. None of 
 | [LangChain.js](langchain-js.md) | a LangChain agent whose parked spends become human-in-the-loop interrupts |
 | [Mastra](mastra.md) | a Mastra agent whose parked spends become tool suspensions, resumed once the owner approves (and the workflow-step limit) |
 | [Google ADK (TypeScript)](google-adk.md) | an ADK agent whose parked spends arrive as ADK tool confirmations |
+| [ElizaOS (preview)](elizaos.md) | an ElizaOS agent with the wallet key in Leeway, whose parked spends become ElizaOS confirmations the owner settles in Leeway |
 | [Coinbase AgentKit](agentkit.md) | an AgentKit wallet that sends through the Leeway Firewall, with local-only signatures refused |
 | [Python: OpenAI Agents SDK and LangChain](python.md) | a Python agent on Leeway's MCP server, with a refused and a parked x402 payment in the framework's own approval flow |
 | [Pydantic AI](pydantic-ai.md) | a Pydantic AI agent whose parked spends arrive as deferred tool calls (`DeferredToolRequests`) and whose refused spends are tool errors the model sees |
