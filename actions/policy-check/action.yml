@@ -1,0 +1,98 @@
+name: Leeway policy check
+description: Review a change to a Leeway policy file (leeway.policy.json) in a pull request; what it loosens or tightens, its cases and a ledger replay, in one comment.
+author: Leeway
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  policy-files:
+    description: Policy files to watch, as globs, one per line (or comma separated). A pull request that changes one of them, its case files or its ledger is checked.
+    default: "**/leeway.policy.json"
+  tests:
+    description: >-
+      Case directories for `leeway-mcp policy test`, one per line. A plain directory applies to every policy file;
+      `path/to/leeway.policy.json=dir` to one. A trailing /* means every subdirectory. Default: the
+      `policy-tests/*/` folders next to each policy file (the layout `policy init` writes).
+    default: ""
+  require-tests:
+    description: Fail when a changed policy file has no case files.
+    default: "false"
+  ledger:
+    description: >-
+      A sample or anonymised ledger (ledger.jsonl) in the repository to replay before and after the change. A plain
+      path applies to every policy file; `path/to/leeway.policy.json=ledger.jsonl` to one. Empty: no replay.
+    default: ""
+  replay-since:
+    description: Replay only spends since this date (YYYY-MM-DD, an ISO time, or 30d / 24h back from now).
+    default: ""
+  label:
+    description: The pull request label that approves a loosening.
+    default: policy-loosen-approved
+  fail-on-loosen:
+    description: Fail the check when the change loosens spending and the label is missing.
+    default: "true"
+  comment:
+    description: Post (and update) the pull request comment.
+    default: "true"
+  comment-key:
+    description: Tells this action's comment apart from another use of it in the same pull request.
+    default: default
+  leeway-version:
+    description: The leeway-mcp version that checks the files (latest, next or an exact version such as 1.3.0). Pin it for reproducible checks.
+    default: latest
+  leeway-command:
+    description: Advanced. Run this leeway-mcp CLI instead of installing one (for example `node server/src/index.js` in a clone of leeway-mcp, or a JSON array for paths with spaces).
+    default: ""
+  base-ref:
+    description: The commit to compare with. Default the pull request's base (the merge commit's first parent when the checkout is the merge commit).
+    default: ""
+  node-version:
+    description: Set up this Node.js version first (actions/setup-node). Empty uses the runner's node (18.17 or later is needed).
+    default: ""
+  github-token:
+    description: Token for the labels and the comment. The job needs `pull-requests: write`.
+    default: ${{ github.token }}
+
+outputs:
+  result:
+    description: "no-change, pass, approved (loosens, label present), blocked (loosens, no label) or failed (policy check or policy test failed)"
+    value: ${{ steps.check.outputs.result }}
+  loosens:
+    description: "true when a change loosens spending (or its direction depends on the actions)"
+    value: ${{ steps.check.outputs.loosens }}
+  tightens:
+    description: "true when a change tightens spending"
+    value: ${{ steps.check.outputs.tightens }}
+  comment-url:
+    description: The pull request comment, when one was posted or updated
+    value: ${{ steps.check.outputs.comment-url }}
+  policy-files:
+    description: The policy files checked, one per line
+    value: ${{ steps.check.outputs.policy-files }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.node-version != ''
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    - id: check
+      shell: bash
+      # every input reaches the script through the environment, never through the script text
+      env:
+        INPUT_POLICY_FILES: ${{ inputs.policy-files }}
+        INPUT_TESTS: ${{ inputs.tests }}
+        INPUT_REQUIRE_TESTS: ${{ inputs.require-tests }}
+        INPUT_LEDGER: ${{ inputs.ledger }}
+        INPUT_REPLAY_SINCE: ${{ inputs.replay-since }}
+        INPUT_LABEL: ${{ inputs.label }}
+        INPUT_FAIL_ON_LOOSEN: ${{ inputs.fail-on-loosen }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_COMMENT_KEY: ${{ inputs.comment-key }}
+        INPUT_LEEWAY_VERSION: ${{ inputs.leeway-version }}
+        INPUT_LEEWAY_COMMAND: ${{ inputs.leeway-command }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs"

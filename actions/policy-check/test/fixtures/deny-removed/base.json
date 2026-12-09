@@ -1,0 +1,4 @@
+{ "version": 1, "rules": [
+  { "name": "x402-only", "when": { "action": ["transfer", "contract_call", "swap"] }, "effect": "deny" },
+  { "name": "pricey-call", "when": { "action": "x402", "usd": { "min": 1 } }, "effect": "needs_approval" }
+] }

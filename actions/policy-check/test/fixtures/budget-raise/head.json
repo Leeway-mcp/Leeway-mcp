@@ -1,0 +1,3 @@
+{ "version": 2, "rules": [
+  { "name": "vendor-month", "when": { "action": "transfer", "counterparty": ["0x3333333333333333333333333333333333333333"] }, "effect": "allow", "budget": { "per_tx_usd": 50, "monthly_usd": 500, "over": "deny" } }
+] }

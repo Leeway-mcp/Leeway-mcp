@@ -1,0 +1,4 @@
+{ "version": 1, "rules": [
+  { "name": "trading-off", "description": "This agent does not trade", "when": { "action": ["swap"] }, "effect": "deny" },
+  { "name": "cap", "when": { "usd": { "min": 100 } }, "effect": "needs_approval" }
+] }

@@ -1,0 +1,4 @@
+{ "version": 2, "rules": [
+  { "name": "listed-recipients-only", "when": { "action": "transfer", "counterparty": { "not_in": ["0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222", "0x4444444444444444444444444444444444444444"] } }, "effect": "deny" },
+  { "name": "base-only", "when": { "chain": { "not_in": ["base", "base-sepolia", "ethereum"] } }, "effect": "deny" }
+] }
