@@ -81,6 +81,7 @@ import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.j
 import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
 import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport, recordedReport, UNCONFIRMED_EXIT } from './teamhttp.js';
 import { configErrors } from './config.js';
+import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
@@ -958,12 +959,17 @@ switch (cmd) {
     let agent;
     try { agent = stdioAgent(); } catch (e) { console.error(`[leeway-mcp] refusing to start: ${e.message}`); process.exit(1); }
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment; before the tools are registered
-    const server = createServer({ agent });
+    // elicit: chat-client approvals (preview, elicit.js) are a stdio-only feature; HTTP mode never sends them
+    const server = createServer({ agent, elicit: true, log });
     await server.connect(new StdioServerTransport());
     startTelegramPolling();
     startRadar();
     await startStdioDecisions();
     banner('stdio', agent);
+    if (elicitSetting().on) {
+      const why = elicitStartupProblem();
+      log(why ? `LEEWAY_ELICIT=preview: no chat-client approval prompts will be sent: ${why}` : 'LEEWAY_ELICIT=preview: parked spends ask the MCP client (if it declares URL elicitation) to open your decision page; approving there needs your owner passphrase. Preview: not red-teamed yet.');
+    }
   }
 }
 

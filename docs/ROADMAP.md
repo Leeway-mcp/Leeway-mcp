@@ -281,6 +281,7 @@ The owner should approve from the app they already have open, with the same simu
 | Slack, Discord, email | Same content as the Telegram card, plus one-time signed decision links; with an owner key, approving still needs the owner's passphrase | ✅ (0.9) |
 | Passkey approvals | Approve from a decision link with a passkey on the device you hold (Face ID, Touch ID, Windows Hello, a security key, or a phone via QR): the passkey signs a challenge bound to the exact request, phishing-resistant, verified again when the approval is used. Owner's own server as the relying party, no relay. Internal red team AH done and fixed; needs a re-check, a real-device test and an owner-signed revocation anchor before leaving preview ([design](design/passkey-approvals.md)) | 🔨 preview in code (1.3.0, `LEEWAY_PASSKEY=preview`) |
 | Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | ✅ setups (0.9) · 🟡 image: smoke test fixed in 1.0.1, not published yet |
+| Approve from the chat client | `LEEWAY_ELICIT=preview` (stdio, off by default): a parked spend asks the MCP client, through MCP URL-mode elicitation, to open the owner's own decision page; approving there needs the owner passphrase, and the client's "accept" approves nothing. Clients that declare URL mode today: Claude Code 2.1.287+, VS Code 1.107+ ([design](design/elicitation-approvals.md)) | 🧪 preview (1.3.0, on `feat/elicitation-approvals`) · needs a red team before release |
 
 ### Measurement 🔨
 

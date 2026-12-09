@@ -20,6 +20,7 @@ import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 import { currentStatement, attestForTool } from './verified.js';
 import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource } from './card.js';
+import { elicitSetting, ELICIT_TOOLS, maybeElicit } from './elicit.js';
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
@@ -61,8 +62,11 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  * @param {{tools?: string[], agent?: object}} [opts] tool names to expose (default: the agent's tools, else the active
  *   profile, profiles.js). A tool outside the set is never registered, so the client cannot list or call it.
  *   `agent` (agents.js): the agent this server answers for; every tool then works for that agent only.
+ *   `elicit` (elicit.js, preview): true only for the stdio server; with LEEWAY_ELICIT=preview a parked spend then asks
+ *   the client (if it declared URL elicitation) to open the owner's decision page. The tool result is never changed.
+ *   `log`: where the elicitation answers are logged (never the URL).
  */
-export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools } = {}) {
+export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {} } = {}) {
   const server = new McpServer({ name: 'leeway-mcp', version: '1.2.0' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
@@ -80,7 +84,15 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // OpenTelemetry (otel.js, opt-in): one span per call when LEEWAY_OTEL_ENDPOINT is set; otherwise traceTool returns the
   // callback itself. It wraps the agent check too, so a call refused for a disabled agent is a span as well
   const traced = (name, cb) => traceTool(name, cb, { agentId: agent?.id ?? null });
-  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config) } : config, traced(name, alive(card(name, cb)))) : undefined);
+  // Chat-client approvals (preview, elicit.js): only on the stdio server with LEEWAY_ELICIT=preview. After a parking tool
+  // returns, maybeElicit may send one URL elicitation; it is not awaited and the result goes back exactly as it was.
+  const elicitOn = elicit === true && elicitSetting().on;
+  const elicitAfter = (name, cb) => (elicitOn && ELICIT_TOOLS.includes(name) ? async (args, extra) => {
+    const r = await cb(args, extra);
+    maybeElicit(server.server, r, { relatedRequestId: extra?.requestId, log });
+    return r;
+  } : cb);
+  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config) } : config, traced(name, alive(elicitAfter(name, card(name, cb))))) : undefined);
   if (apps) registerCardResource(server);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {

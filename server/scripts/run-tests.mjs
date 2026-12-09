@@ -91,6 +91,7 @@ export const STEPS = [
   "node test/signers-cdp.js",
   "node test/signers-e2e/run.mjs",
   "node test/mcp-apps.js",
+  "node test/elicit.js",
   "node test/x402-index.js",
   "node ../community/x402-index/test/x402-index.test.mjs",
   "node test/ledger-export.js",
