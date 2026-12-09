@@ -24,6 +24,7 @@ export const STEPS = [
   "node test/sign-or-dont.js",
   "node test/smoke.js",
   "node test/policy.js",
+  "node test/allowlist-micro.js",
   "node test/equities.js",
   "node test/execution.js",
   "node test/smart.js",
