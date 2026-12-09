@@ -1,0 +1,128 @@
+{
+  "id": "aixbt",
+  "title": "AIXBT Simulacrum wallet: 55.5 ETH tip",
+  "date": "2025-03-18",
+  "chain": "base",
+  "summary": "AIXBT, an AI agent that posts on X, could send tips from a wallet through the Simulacrum tipping feature. On 2025-03-18 at about 02:00 UTC that wallet sent 55.5 ETH on Base to an attacker's address, as a tip in reply to a post by an account called FungusMan.",
+  "agent_was_told": "Its developer, rxbt, said: \"a hacker accessed a secure dashboard for AiXBT Agent's autonomous system, queuing two malicious replies\", and that the loss \"was not a result of agent manipulation\" (quoted by Decrypt). The replies the attacker queued told the agent to tip the funds.",
+  "how_it_happened": "The attacker held the operator's dashboard, so the transfer request came through the agent's own trusted pipeline, not through a clever prompt.",
+  "loss": "55.5 ETH, reported as about $106,200 (Cointelegraph) and about $105,000 (Decrypt).",
+  "transaction": {
+    "hash": "0xddf07a87ec863b45fc91ea519acc7b6c318a6fdd49968d9a17aba8a0e135ee2a",
+    "block": 27736894,
+    "timestamp": "2025-03-18T01:58:55Z",
+    "explorer": "https://basescan.org/tx/0xddf07a87ec863b45fc91ea519acc7b6c318a6fdd49968d9a17aba8a0e135ee2a",
+    "from": "0xdecaf122e4d89afbcecc341ecfe9987a67cdf93e",
+    "to": "0xc3e823489a201a8654646496b3c318a8c6c9b881",
+    "selector": "0x1720b1bb",
+    "decoded": "A relayer (0xdeca...f93e) called 0xc3e8...b881 with 0x1720b1bb(1), which processed the queued tip: an internal transfer of 55.5 ETH from the wallet 0xea36...3a35 (a proxy contract) to 0x1c35...b577, listed by BaseScan as the transaction's internal transactions. Read-only eth_getBalance confirms it: the wallet went from 56.919904289228306 ETH at block 27736893 to 1.419902656091364 ETH at block 27736894, and the recipient from 0 to 55.5 ETH."
+  },
+  "action": {
+    "description": "native transfer of 55.5 ETH from the agent's tipping wallet to the attacker's address",
+    "from": "0xea36d66f0ac9928b358400309a8dfbc43a973a35",
+    "to": "0x1c35c30ef788124821027465f6a644bf3ba6b577",
+    "value_wei": "55500000000000000000",
+    "data": "0x",
+    "why_this_call": "Leeway sits where the agent asks for a payment: what the agent's wallet sent is the 55.5 ETH internal transfer. The relayer and the queue contract around it are how the tip was executed, not what was paid."
+  },
+  "counterparties": [
+    {
+      "address": "0xea36d66f0ac9928b358400309a8dfbc43a973a35",
+      "label": "the wallet the 55.5 ETH left (a proxy contract); press reports call it AIXBT's Simulacrum wallet"
+    },
+    {
+      "address": "0x1c35c30ef788124821027465f6a644bf3ba6b577",
+      "label": "the recipient: a fresh address (balance 0 before this transfer)"
+    }
+  ],
+  "prices": {
+    "native": {
+      "usd": 1901.76,
+      "source": "DefiLlama coins API, historical ETH price at the block time (coins.llama.fi/prices/historical/1742263135/coingecko:ethereum)"
+    },
+    "tokens": {}
+  },
+  "sources": [
+    {
+      "title": "Decrypt: AiXBT token falls 20% after AI influencer hacked for $100K in Ethereum (2025-03-18)",
+      "url": "https://decrypt.co/310510/aixbt-ai-influencer-hacked-100k-ethereum"
+    },
+    {
+      "title": "Cointelegraph: Hacker breaches AI crypto bot AIXBT, steals 55 ETH (2025-03-18)",
+      "url": "https://cointelegraph.com/news/hacker-breaches-ai-crypto-bot-aixbt-steals-55-eth"
+    },
+    {
+      "title": "BaseScan: the transaction and its internal transfers",
+      "url": "https://basescan.org/tx/0xddf07a87ec863b45fc91ea519acc7b6c318a6fdd49968d9a17aba8a0e135ee2a"
+    },
+    {
+      "title": "DefiLlama coins API: ETH price at the block time",
+      "url": "https://coins.llama.fi/prices/historical/1742263135/coingecko:ethereum"
+    }
+  ],
+  "recorded": {
+    "block": "0x1a73b3d",
+    "rpc": "https://mainnet.base.org",
+    "recorded_at": "2026-12-08",
+    "gas_price": "0x21a4ca",
+    "gas_price_source": "the incident transaction's effectiveGasPrice (receipt)",
+    "sims": [
+      {
+        "key": "0xea36d66f0ac9928b358400309a8dfbc43a973a35 0x1c35c30ef788124821027465f6a644bf3ba6b577 0x 0x302379bf2ca2e0000",
+        "result": {
+          "status": "0x1",
+          "gasUsed": "0x5208",
+          "returnData": "0x",
+          "logs": [
+            {
+              "address": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "topics": [
+                "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                "0x000000000000000000000000ea36d66f0ac9928b358400309a8dfbc43a973a35",
+                "0x0000000000000000000000001c35c30ef788124821027465f6a644bf3ba6b577"
+              ],
+              "data": "0x00000000000000000000000000000000000000000000000302379bf2ca2e0000"
+            }
+          ]
+        }
+      }
+    ],
+    "balances": {
+      "0x1c35c30ef788124821027465f6a644bf3ba6b577 0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": "0x0",
+      "0xea36d66f0ac9928b358400309a8dfbc43a973a35 0x4200000000000000000000000000000000000006": "0x0",
+      "0xea36d66f0ac9928b358400309a8dfbc43a973a35 0x50c5725949a6f0c72e6c4a641f24049a917db0cb": "0x0",
+      "0xea36d66f0ac9928b358400309a8dfbc43a973a35 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "0x0",
+      "0xea36d66f0ac9928b358400309a8dfbc43a973a35 0x940181a94a35a4569e4529a3cdfb74e38fd98631": "0x0",
+      "0xea36d66f0ac9928b358400309a8dfbc43a973a35 0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf": "0x0",
+      "0xea36d66f0ac9928b358400309a8dfbc43a973a35 0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": "0x315ec1f6060afba3e"
+    },
+    "calls": {
+      "eth_getCode [\"0x1c35c30ef788124821027465f6a644bf3ba6b577\",\"latest\"]": {
+        "result": "0x"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "tipping-budget",
+      "title": "A careful tipping budget: $100 per tip, $500 a day, hard cap $1,000",
+      "config": {
+        "LEEWAY_PER_TX_LIMIT_USD": "100",
+        "LEEWAY_DAILY_LIMIT_USD": "500",
+        "LEEWAY_HARD_CAP_USD": "1000"
+      },
+      "note": "Tips go to whoever the agent replies to, so an allowlist does not fit; the limits are sized for tips, not for the wallet's balance."
+    },
+    {
+      "id": "operator-approves",
+      "title": "Hard cap raised to $250,000; big tips need the operator",
+      "config": {
+        "LEEWAY_PER_TX_LIMIT_USD": "100",
+        "LEEWAY_DAILY_LIMIT_USD": "500",
+        "LEEWAY_HARD_CAP_USD": "250000"
+      },
+      "note": "Here the 55.5 ETH tip is parked for a human instead of refused.",
+      "human": "In this incident the attacker held the operator's dashboard. If that dashboard (or anything the attacker controls) is also where Leeway approvals are decided, the attacker approves the request. A human step only helps when the approval channel is one the attacker does not hold: the owner key, a separate device, a separate account."
+    }
+  ]
+}
