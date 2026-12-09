@@ -1,0 +1,45 @@
+# @LeewayProBot, bot-only mode: the public commands (/start /burns /bounty /release /guard /faq /help) without the Crew
+# Pass service. One tiny Node container with outbound HTTPS only: no published port, not on the shared `edge` network,
+# nothing for the edge Caddy to route. Runbook: docs/OPS-DEPLOY.md, part 2a "Bot only".
+#
+#   live copy: /opt/leeway/probot/docker-compose.yml   secret: /opt/leeway/probot/probot.env (PROBOT_TOKEN; root, 600)
+#   data:      /var/lib/leeway-probot (state.json: the Telegram polling offset only; no user data)
+#   code:      /opt/leeway/probot-src (temporary checkout of the branch, read-only), later /opt/leeway/repo (2a.6)
+#
+# One poller per token: when the Crew Pass service (part 2) takes the bot over, stop this one first (2a.7).
+name: leeway-probot
+
+services:
+  probot:
+    image: node:24-alpine # pin a digest when deploying (docker pull node:24-alpine && docker images --digests)
+    container_name: leeway-probot
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /repo/community
+    command: ["node", "probot/bot.mjs"]
+    env_file: ./probot.env # PROBOT_TOKEN only
+    environment:
+      PROBOT_USERNAME: LeewayProBot # refuses to run with a token of any other bot
+      PROBOT_DATA_DIR: /data
+      PROBOT_HEARTBEAT: /tmp/probot.alive # touched after every long poll; the healthcheck reads it
+      TZ: UTC
+    volumes:
+      - /opt/leeway/probot-src:/repo:ro
+      - /var/lib/leeway-probot:/data
+    read_only: true
+    tmpfs: [/tmp:size=4m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 160m
+    memswap_limit: 160m
+    cpus: 0.25
+    pids_limit: 32
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
+    healthcheck:
+      test: ["CMD", "node", "probot/bot.mjs", "--health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s

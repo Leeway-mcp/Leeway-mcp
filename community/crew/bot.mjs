@@ -85,6 +85,8 @@ export const PRIVACY_LINES = Object.freeze([
  * @param {object} [o.alerts]     agent alerts (lib/alerts.mjs); null = /alerts says it is not switched on
  * @param {object} [o.billing]    burn-to-pay for non-members (lib/alerts-billing.mjs)
  * @param {object} [o.profiles]   agent profiles (lib/profiles.mjs); null = /profile says it is not switched on
+ * @param {object} [o.front]      the public front door (probot/commands.mjs createPublicCommands): /start with its quick-link
+ *                                keyboard, /burns /bounty /release /guard /faq and their buttons; null = /start shows /help
  */
 export function createCrewBot(o) {
   const { store, cfg, linker, holding, exclusions } = o;
@@ -92,6 +94,7 @@ export function createCrewBot(o) {
   const alerts = o.alerts || null;
   const billing = o.billing || null;
   const profiles = o.profiles || null;
+  const front = o.front || null;
   const fetchImpl = o.fetchImpl || globalThis.fetch;
   const coverage = (key) => {
     try { return watch?.coverage?.(key) || coverageOf(chainConfig(key)); } catch { return null; }
@@ -165,6 +168,7 @@ export function createCrewBot(o) {
       '',
       `Wallet Watch: free with any linked wallet (${esc(freeLine())}); crew members get ${esc(crewLine())}.`,
       `Crew members also get agent alerts (/alerts) and up to ${PROFILE_LIMITS.perMember} agent profiles (/profile).`,
+      ...(front ? ['', 'Also: /burns · /bounty · /release · /guard · /faq'] : []),
       '',
       `<b>${esc(ANTI_PHISHING)}</b> The team never DMs first and never asks for a seed phrase or private key.`,
     ].join('\n');
@@ -665,7 +669,33 @@ export function createCrewBot(o) {
 
   const commands = { '/crew': cmdCrew, '/status': cmdStatus, '/watch': cmdWatch, '/watches': cmdWatches, '/unwatch': cmdUnwatch, '/threshold': cmdThreshold, '/alerts': cmdAlerts, '/wallets': cmdWallets, '/unlink': cmdUnlink, '/keep': cmdKeep, '/privacy': cmdPrivacy, '/delete': cmdDelete, '/help': cmdHelp, '/start': cmdHelp, '/myid': cmdMyId };
   const ownerCommands = { '/crewstats': cmdStats, '/queue': cmdQueue, '/approve': cmdApprove, '/reject': cmdReject, '/takedown': cmdTakedown };
-  const unknown = () => `I understand ${COMMANDS.join(' ')}.`;
+  // The public front door, when given: /start (with "/start burns" deep links) and the read-only public commands.
+  const FRONT_COMMANDS = ['/burns', '/bounty', '/release', '/guard', '/faq'];
+  if (front) {
+    commands['/start'] = (msg, arg) => { const p = front.startPayload(arg); return p ? p() : front.start(); };
+    for (const c of FRONT_COMMANDS) commands[c] = () => front.commands[c]();
+  }
+  const unknown = () => `I understand ${[...COMMANDS, ...(front ? FRONT_COMMANDS : [])].join(' ')}.`;
+
+  /** A button of the front door's keyboards (private chats only). The Crew Pass button gives the join link once launched. */
+  async function handleCallback(cq) {
+    const ack = (text, alert = false) => api('answerCallbackQuery', { callback_query_id: cq.id, ...(text && { text, show_alert: alert }) })
+      .catch((e) => log(`answerCallbackQuery failed: ${String(e.message).slice(0, 120)}`));
+    const chat = cq?.message?.chat;
+    if (!front || !cq?.from || cq.from.is_bot || chat?.type !== 'private' || typeof cq.data !== 'string') { if (cq?.id) await ack(); return null; }
+    const uid = String(cq.from.id);
+    if (allLimit.hit(uid) || cmdLimit.hit(uid)) { await ack('Too many taps. Please wait a minute.'); return null; }
+    let r = null;
+    try {
+      r = cq.data === 'pb:crew' && front.crewLaunched() && isOpen(cfg) ? { out: cmdCrew({ from: cq.from, chat }) } : await front.onCallback(cq.data);
+    } catch (e) { log(`button failed: ${String(e.message).slice(0, 160)}`); r = { toast: 'Something went wrong. Please try again in a minute.' }; }
+    if (!r) { await ack(); return null; }
+    await ack(r.toast, !!r.alert);
+    if (!r.out) return r.toast || null;
+    const text = typeof r.out === 'string' ? r.out : r.out.text;
+    await reply(chat.id, text, typeof r.out === 'string' ? null : r.out.buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
+    return text;
+  }
 
   /** Over a limit: one clear warning per minute, nothing processed. -> true when the message is refused. */
   async function limited(uid, chatId, cmd) {
@@ -686,6 +716,7 @@ export function createCrewBot(o) {
    * documents for /profile (the caption is the command, or the document follows /profile new|update).
    */
   async function handleUpdate(update) {
+    if (update?.callback_query) return handleCallback(update.callback_query);
     const msg = update?.message;
     if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot) return null;
     const doc = msg.document && typeof msg.document === 'object' ? msg.document : null;
@@ -718,7 +749,7 @@ export function createCrewBot(o) {
 
   async function pollOnce({ timeout = 30 } = {}) {
     const offset = Number(store.meta.get('tg_offset') || 0);
-    const updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: ['message'] });
+    const updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: front ? ['message', 'callback_query'] : ['message'] });
     for (const u of updates) {
       try { await handleUpdate(u); } catch (e) { log(`update failed: ${String(e.message).slice(0, 160)}`); }
       store.meta.set('tg_offset', u.update_id + 1);

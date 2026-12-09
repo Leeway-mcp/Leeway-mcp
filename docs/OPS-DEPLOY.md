@@ -7,6 +7,7 @@ back. Design, data and privacy: [docs/OPS.md](OPS.md) (Ops), [docs/design/crew-p
 | Part | What | When |
 |---|---|---|
 | [1. Site deploy gate](#1-site-deploy-gate-pull-only-after-ci-is-green) | how a commit on `main` reaches leeway.icu | always (installed) |
+| [2a. Bot only](#2a-bot-only-leewayprobot-answers-without-crew-pass) | @LeewayProBot online with its public commands, no Crew Pass, steps 2a.0 to 2a.7 | now: the bot is silent until this runs |
 | [2. Crew Pass launch](#2-crew-pass-launch-checklist) | the owner's inputs, steps C0 to C11, verify, roll back | the Crew Pass launch |
 | [3. Leeway Ops reference](#3-leeway-ops-wave-2-reference) | cookie consent, analytics, tickets, owner dashboard | before or after Crew Pass (a separate service) |
 
@@ -21,8 +22,8 @@ back. Design, data and privacy: [docs/OPS.md](OPS.md) (Ops), [docs/design/crew-p
   user (`hopdeploy`); a root-owned file in it stops the 10-minute auto-pull half-way (this happened on 2026-12-07). The
   site moves only through `main` and the gate in part 1. Git commands on the server run as the deploy user, without
   `sudo`; `sudo` is for docker, `/opt/edge`, `/etc` and `/var/lib` only.
-- **Secrets live only in the service's environment on the server**: `/opt/leeway/crew/crew.env` and
-  `/opt/leeway/ops/ops.env` (root, mode 600), read by docker as the container environment. Never in the repository, a
+- **Secrets live only in the service's environment on the server**: `/opt/leeway/probot/probot.env` (bot only),
+  `/opt/leeway/crew/crew.env` and `/opt/leeway/ops/ops.env` (root, mode 600), read by docker as the container environment. Never in the repository, a
   chat, a ticket, a commit, shell history or a command line. The commands below read secrets with `read -rs` or
   generate them with `openssl` and pipe them into the file, so they never appear in `ps` or in the history.
 - Where a command runs is marked **[laptop]** (your clone of the repository), **[server]** (SSH as the deploy user) or
@@ -102,6 +103,167 @@ CI also refuses any symlink under `site/` (`git ls-files -s site`, mode `120000`
 ### Recommended: keep private mounts outside the served site root (owner step)
 
 The `web` container serves `/srv` (the repository's `site/`) and also mounts the Caddyfile at `/etc/caddy/Caddyfile` and the private GoAccess report at `/stats` (served only under `/_stats/` with basic auth). Keep it that way: never mount `/stats`, the Caddyfile or any other private file inside `/srv` or another directory that `file_server` serves without authentication, so that nothing in a commit can expose them. This is a recommendation for the server configuration; nothing in this repository changes it.
+
+## 2a. Bot only: @LeewayProBot answers, without Crew Pass
+
+Today nothing polls @LeewayProBot, so `/start` gets silence. This part brings the bot online fast with its public commands
+only, and changes nothing else: no Crew Pass service, no API, no Caddy, no site change, no `main` move. Code and tests:
+[community/probot/](../community/probot/README.md).
+
+| Command | Reply |
+|---|---|
+| `/start` | a short welcome (what Leeway is, the token in one line, the safety line) with buttons: 🌐 Website · 📚 Docs · 🐛 Break Leeway (bounty) · 🔥 Burns · ⛵ Crew Pass ("coming soon" popup while `launched` is false) · 💬 Community chat · 🐦 X |
+| `/burns` | live total burned, % of supply, number of burns, the latest burn with its Blockscout proof link (5-minute cache; the last read or the published snapshot when the chain is down, labelled) |
+| `/bounty` | the current Break Leeway round from its owner-signed program only: open/upcoming/closed, time left, prizes, points, how to report privately; never a report |
+| `/release` | npm's latest leeway-mcp, three "what's new" lines from its release notes (`docs/releases/`, or CHANGELOG.md), the install command |
+| `/guard` | what Leeway Guard is, the Chrome and Firefox links, the store versions and an honest note when the stores lag the repo |
+| `/faq` | 7 short answers, with the safety line |
+| `/help` | the list |
+
+Groups: commands and mentions only, as a reply to the message; the same command in the same group at most once per 30
+seconds; 10 replies a minute per group; 6 commands a minute per user; no greeting on join. The bot never writes first:
+every message answers an update, in that update's chat. The Crew Pass commands of the old menu (`/crew`, `/watch`, …)
+answer "coming soon". At start the bot sets its command menu to the list above (`PROBOT_SET_MENU=0` keeps the old one).
+
+**What the owner provides:** the @LeewayProBot token, typed once at a hidden prompt in 2a.3 (never in a chat, a file in the
+repository or a command line), and the go to push `feat/bot-polish` (2a.1).
+
+### 2a.0 Checks (read-only)
+
+**[server]**
+
+```sh
+sudo docker ps --format '{{.Names}} {{.Status}}' | grep -iE 'probot|crew|bot' || echo "no bot container"   # expect: no bot container
+id -u; id -g                                                                                   # the deploy user's ids, for 2a.2
+```
+
+If `leeway-crew` runs, the Crew Pass service already polls the bot: stop here, the bot is not silent for that reason.
+
+### 2a.1 Push the branch (not `main`), owner's go
+
+**[laptop]**
+
+```sh
+git push origin feat/bot-polish
+```
+
+### 2a.2 A checkout of the branch, and the community dependencies
+
+**[server]**, as the deploy user (git without `sudo`):
+
+```sh
+sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 755 /opt/leeway/probot-src
+git clone -q --depth 1 --branch feat/bot-polish https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/probot-src
+git -C /opt/leeway/probot-src log -1 --oneline                   # the head you pushed in 2a.1
+sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/probot-src/community:/c -w /c \
+  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+```
+
+### 2a.3 Files and the token
+
+**[server]**
+
+```sh
+sudo install -d -m 755 /opt/leeway/probot
+sudo cp /opt/leeway/probot-src/deploy/leeway-probot/docker-compose.yml /opt/leeway/probot/
+sudo install -m 600 -o root -g root /opt/leeway/probot-src/deploy/leeway-probot/probot.env.example /opt/leeway/probot/probot.env
+sudo sed -i -E '/^PROBOT_TOKEN=$/d' /opt/leeway/probot/probot.env
+
+# the token at a hidden prompt: not echoed, not in the shell history, not in ps (printf is a shell builtin)
+read -rsp 'PROBOT_TOKEN (@LeewayProBot): ' T; echo; printf 'PROBOT_TOKEN=%s\n' "$T" | sudo tee -a /opt/leeway/probot/probot.env >/dev/null; unset T
+
+# check the name, never the value: exactly once and set; root 600
+sudo awk -F= '/^PROBOT_TOKEN=/{n++; s=(length($2)?"set":"EMPTY")} END{print "PROBOT_TOKEN", s, n"x"}' /opt/leeway/probot/probot.env
+sudo stat -c '%U %a' /opt/leeway/probot/probot.env
+sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-probot   # the polling offset only
+```
+
+### 2a.4 One poller per token
+
+Telegram delivers updates to one `getUpdates` poller or to a webhook, never both. Check, with the token kept out of the
+command line (`curl -K -` reads the URL from stdin):
+
+```sh
+TOKEN=$(sudo sed -n 's/^PROBOT_TOKEN=//p' /opt/leeway/probot/probot.env)
+tg() { printf 'url = "https://api.telegram.org/bot%s/%s"\n' "$TOKEN" "$1" | curl -s -K -; echo; }
+tg getMe | head -c 200                          # "username":"LeewayProBot"
+tg getWebhookInfo | head -c 300                 # "url":"" means no webhook; otherwise run: tg deleteWebhook
+tg 'getUpdates?timeout=0&limit=1' | head -c 120 # {"ok":true,...}; error 409 Conflict = something else polls this token
+unset TOKEN; unset -f tg
+```
+
+A 409 means another container, an old test run or a laptop polls the token: find it and stop it first.
+
+### 2a.5 Start, and health checks
+
+**[server]**
+
+```sh
+cd /opt/leeway/probot && sudo docker compose up -d && sudo docker compose logs --tail=20 probot
+#   [probot] bot @LeewayProBot polling (bot-only mode: public commands; Crew Pass not served here)
+sudo docker exec leeway-probot node probot/bot.mjs --health                 # ok   (it polled Telegram in the last 3 minutes)
+sudo docker inspect --format '{{.State.Health.Status}}' leeway-probot       # healthy (after about a minute)
+sudo docker compose logs probot | grep -cE '[0-9]{8,}:[A-Za-z0-9_-]{30,}'   # 0: the token never appears in the log
+```
+
+**[Telegram]**: open https://t.me/LeewayProBot and press Start: the welcome with seven buttons. Press 🔥 Burns (the burn
+total with a proof link) and ⛵ Crew Pass (a "coming soon" popup); send `/bounty` (Round 1 with the time left),
+`/release`, `/guard`, `/faq`. The menu button lists the seven commands.
+
+Optional, for the community chat: in @BotFather, `/setjoingroups` → Enable (if it was disabled) and keep
+`/setprivacy` → Enable (the bot then sees only commands and mentions); add @LeewayProBot to the chat as an ordinary member
+(no admin rights) and try `/burns@LeewayProBot`.
+
+What the log may say: `poll error: 409 Conflict, another process polls this token` (2a.4), `burns read failed` or
+`npm read failed` (the chain or npm did not answer; the bot answers from its cache or says it couldn't read right now).
+
+### 2a.6 Updates, and moving to the main checkout
+
+The checkout in `/opt/leeway/probot-src` does not auto-pull. To take a new commit of the branch:
+`git -C /opt/leeway/probot-src pull --ff-only` (deploy user, no `sudo`), then `cd /opt/leeway/probot && sudo docker compose restart`.
+
+Once `main` contains `community/probot/` (the owner merges the branch), point the bot at the auto-pulled main checkout,
+so `/bounty`, `/guard` and the CHANGELOG fallback follow `main`:
+
+```sh
+# community/node_modules in the main checkout (skip if the Crew Pass service already installed it, C9); deploy user's ids
+sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/repo/community:/c -w /c \
+  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+git -C /opt/leeway/repo status --short | head -3                 # must print nothing (node_modules is gitignored)
+sudo sed -i 's#- /opt/leeway/probot-src:/repo:ro#- /opt/leeway/repo:/repo:ro#' /opt/leeway/probot/docker-compose.yml
+cd /opt/leeway/probot && sudo docker compose up -d && sudo docker compose logs --tail=5 probot
+rm -rf /opt/leeway/probot-src                                    # deploy user's files, no sudo
+```
+
+### 2a.7 Stop, start, hand over to Crew Pass, remove
+
+```sh
+cd /opt/leeway/probot && sudo docker compose down     # stop: the bot is silent again
+cd /opt/leeway/probot && sudo docker compose up -d    # start again
+```
+
+**Hand over to the Crew Pass service (part 2).** The Crew Pass service polls the same token and serves the same public
+commands (plus `/crew`, `/watch` and the rest), so stop this service right before C4, and in C3 copy the token instead of
+typing it again:
+
+```sh
+sudo sed -n 's/^PROBOT_TOKEN=/CREW_BOT_TOKEN=/p' /opt/leeway/probot/probot.env | sudo tee -a /opt/leeway/crew/crew.env >/dev/null   # in C3, instead of the read -rsp line
+cd /opt/leeway/probot && sudo docker compose down                                                                                     # right before C4
+```
+
+If Crew Pass is rolled back, bring this service back with `sudo docker compose up -d` in `/opt/leeway/probot` once
+`leeway-crew` is down.
+
+**Remove** (the bot goes silent):
+
+```sh
+cd /opt/leeway/probot && sudo docker compose down
+sudo shred -u /opt/leeway/probot/probot.env && sudo rm -rf /opt/leeway/probot /var/lib/leeway-probot
+rm -rf /opt/leeway/probot-src
+```
+
+Never `deploy/setup.sh`, never `sudo git pull`: this part touches only `/opt/leeway/probot`, `/opt/leeway/probot-src` and
+`/var/lib/leeway-probot`.
 
 ## 2. Crew Pass launch checklist
 
@@ -208,6 +370,7 @@ sudo install -m 600 -o root -g root /opt/leeway/crew-src/deploy/leeway-crew/crew
 sudo sed -i -E '/^(CREW_BOT_TOKEN|CREW_PROXY_SECRET|CREW_OWNER_ID|CREW_ALERTS_FEED_KEY|CREW_LEDGER_KEY)=$/d' /opt/leeway/crew/crew.env
 
 # the bot token at a hidden prompt: not echoed, not in the shell history, not in ps (printf is a shell builtin)
+# (bot-only service running from 2a? copy its token instead of typing it: the sed line in 2a.7)
 read -rsp 'CREW_BOT_TOKEN: ' T; echo; printf 'CREW_BOT_TOKEN=%s\n' "$T" | sudo tee -a /opt/leeway/crew/crew.env >/dev/null; unset T
 
 # your numeric Telegram id (leave it empty now if you will use /myid after C4)
@@ -248,7 +411,11 @@ unset TOKEN; unset -f tg
 sudo docker ps --format '{{.Names}} {{.Image}}' | grep -iE 'bot|crew|telegram' || echo "no other bot container"
 ```
 
-A 409 means another container, an old test run or a laptop polls the token: find it and stop it before C4.
+A 409 means another container, an old test run or a laptop polls the token: find it and stop it before C4. The
+bot-only service of part 2a (`leeway-probot`) is such a poller: stop it right before C4
+(`cd /opt/leeway/probot && sudo docker compose down`). A Crew Pass checkout that contains `community/probot/` (the branch
+`feat/bot-polish`, or `main` once it is merged) serves the same public commands, `/start` keyboard included, so users see
+no change; an older checkout answers `/start` with its `/help`.
 
 ### C4. Start
 
@@ -264,7 +431,8 @@ scope)` (with `CREW_WATCH_RPC_BASE`: `base (full scope, custom RPC)`), one `[wat
 chain, and after about 30 seconds a `re-check {...}` line. It must not say "X-Forwarded-For is believed only from
 127.0.0.1" (that means `CREW_PROXY_SECRET` is empty). Without `CREW_OWNER_ID` it says profiles cannot be approved.
 Outbound HTTPS is needed to `api.telegram.org`, `rpc.mainnet.chain.robinhood.com`, `base-rpc.publicnode.com` (or your
-Base RPC), `api.gopluslabs.io`, `coins.llama.fi` and `api.coingecko.com`.
+Base RPC), `api.gopluslabs.io`, `coins.llama.fi` and `api.coingecko.com`, plus `registry.npmjs.org`, `api.github.com` and
+`raw.githubusercontent.com` for `/release` (the public commands).
 
 ### C5. Caddy: `/api/crew` on leeway.icu (same origin)
 

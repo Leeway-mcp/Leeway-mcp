@@ -41,6 +41,14 @@ Leeway" profiles) ship in the same deploy, so the description above is true from
 `setMyShortDescription`). The "drainers" line means spenders flagged by GoPlus or on the Leeway blocklist; say it that
 way if the text is edited.
 
+## Public commands (the front door)
+
+Everyone gets these, in a private chat or in a group (commands and mentions only):
+`/start` (welcome and quick-link buttons), `/burns`, `/bounty`, `/release`, `/guard`, `/faq`, `/help`. They live in
+[`community/probot/`](../../community/probot/README.md) and run either alone (the bot-only service,
+[docs/OPS-DEPLOY.md part 2a](../OPS-DEPLOY.md#2a-bot-only-leewayprobot-answers-without-crew-pass), which sets the menu to
+these seven at start) or inside the Crew Pass service, which adds the commands below.
+
 ## Commands
 
 | Command | What it does |
