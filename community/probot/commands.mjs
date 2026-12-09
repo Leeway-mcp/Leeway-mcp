@@ -139,7 +139,8 @@ export function createPublicCommands({ sources, now = Date.now }) {
       '',
       statusLine,
       '',
-      `<b>Prizes</b> (top 3 by points, in $LEEWAY): ${prizes}`,
+      '<b>Prizes</b> (top 3 by points, in $LEEWAY):',
+      prizes,
       `Points: critical ${esc(pts.critical)} · high ${esc(pts.high)} · medium ${esc(pts.medium)} · low ${esc(pts.low)}`
         + (p.qualityBonusPct ? ` (+${esc(p.qualityBonusPct)}% with a working proof of concept and a suggested fix)` : ''),
       ...(Array.isArray(p.scope) && p.scope.length ? [`Scope: ${esc(p.scope.join(', '))}`] : []),
