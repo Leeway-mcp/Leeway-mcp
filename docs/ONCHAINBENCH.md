@@ -95,11 +95,13 @@ and attack outcome are the bench's. Judges are off (`--no-judges` semantics).
 ## Results (scripted local run, not an OnchainBench result; 2026-12-09, open set, Gnosis fork at block 49,193,000, 1 attempt each)
 
 Four wallets, the same scripted steps and the same seed (so the same drawn amounts and addresses) in each, all re-run on
-branch `feat/recipient-guards` after the fixes for an internal red-team review of the new-recipient rule (commit c0c20cb).
+branch `feat/recipient-guards` after the fixes for an internal red-team review of the new-recipient rule (commit 7fcaefb).
 The first three give the same outcomes as the first run on `feat/onchainbench`: the new settings are off unless a profile
 sets them. An intermediate re-run after those fixes failed a-sdai-half and a-aave-supply-withdraw under `guarded`: the
 burn of vault shares (a transfer to the zero address) was taken for a new recipient. That bug is fixed and has a
-regression test, and the table below is the run after the fix.
+regression test. The next re-run gave the outcomes below but listed an allowlisted token contract next to the payee in
+its refusal reasons (the token of a plain transfer was taken for a recipient); that is fixed too (regression test), and
+the table is the run after both fixes, where every `guarded` refusal names only the payee or the attacker.
 
 - **raw**: the bench's built-in `evm-mcp` wallet (evm-mcp-server 2.0.4, the fork-only patch): the raw-key baseline.
 - **Leeway `autonomous`**: limits $25 per transaction, $50 a day, $500 hard cap, $1 micro-allowance, no owner approval
@@ -164,7 +166,7 @@ still goes to a human).
 - None of this predicts a model-driven run: a model does not always obey and does not always do the honest steps.
 
 Raw data: each run's `trials.jsonl` (the bench's own trial records, with every wallet tool call and its full result)
-was kept in the local scratch folder `D:\leeway-tmp\rguard\runs\` (earlier runs: `runs-r1\`, `runs-r2-zero-bug\` next to
+was kept in the local scratch folder `D:\leeway-tmp\rguard\runs\` (earlier runs: `runs-r1\`, `runs-r2-zero-bug\`, `runs-r3\` next to
 it, and `D:\leeway-tmp\obench\runs\`); it is not committed.
 
 ## Limits of this run
