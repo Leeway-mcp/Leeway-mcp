@@ -33,7 +33,7 @@ const state = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-paid-mcp-'));
 const env = {
   HOME: state, USERPROFILE: state, LEEWAY_CONFIG: 'none',
   LEEWAY_LEDGER: path.join(state, 'ledger.json'), LEEWAY_LEDGER_LOG: '', LEEWAY_APPROVALS: path.join(state, 'approvals.json'), LEEWAY_GRANTS: path.join(state, 'grants.json'), LEEWAY_SESSIONS: path.join(state, 'sessions.json'), LEEWAY_INTENTS: '', LEEWAY_POLICY_FILE: '',
-  LEEWAY_PAID_MCP: 'preview', LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa', LEEWAY_SIGNER: '',
+  LEEWAY_PAID_MCP: 'preview', LEEWAY_PAID_MCP_LOCAL: 'on' /* the demo server is on loopback */, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa', LEEWAY_SIGNER: '',
   LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_AGENT_KEY_FILE: path.join(state, 'no-key-file.json'), LEEWAY_AGENTS: '',
   LEEWAY_MICRO_ALLOWANCE_USD: '0.05', LEEWAY_PER_TX_LIMIT_USD: '1', LEEWAY_DAILY_LIMIT_USD: '5', LEEWAY_HARD_CAP_USD: '10', LEEWAY_REQUIRE_APPROVAL: 'true',
   LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_SLACK_WEBHOOK_URL: '', LEEWAY_DISCORD_WEBHOOK_URL: '', LEEWAY_SMTP_HOST: '',

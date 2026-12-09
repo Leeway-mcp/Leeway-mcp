@@ -994,7 +994,9 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // paid MCP tools (paidmcp.js, LEEWAY_PAID_MCP=preview): what the caller pinned for this server and tool (its pay-to,
   // its price) changed. The owner decides this one payment: no micro-allowance, grant, budget session or intent mandate
   // covers it, and no session is offered from the approval. Never turns a deny into anything else. Unset for x402_pay.
-  const held = typeof ctx.x402Hold === 'function' && pol.decision !== 'deny' ? ctx.x402Hold({ url, option, usd }) : null;
+  // It is given what is signed below (red team AJ-1): the atomic amount (for upto: the maximum) and the Leeway chain,
+  // never the merchant's spelling of them (legacy network names, maxAmountRequired, zero-padded amounts, the scheme).
+  const held = typeof ctx.x402Hold === 'function' && pol.decision !== 'deny' ? ctx.x402Hold({ url, option, usd, atomic, chain, asset: lc(option.asset), payTo: lc(option.payTo), scheme: option.scheme }) : null;
   if (held?.length) {
     const { grant, session, coveredReasons, ...rest } = pol;
     pol = { ...rest, decision: 'needs_approval', reasons: [...(pol.decision === 'allow' ? coveredReasons ?? [] : pol.reasons), ...held] };

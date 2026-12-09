@@ -410,7 +410,7 @@ function ingest(c, line) {
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
-  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed' || e?.kind === 'x402_unsupported') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
   if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
@@ -728,7 +728,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|x402_unsupported|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|x402_unsupported|x402_mcp_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -936,7 +936,8 @@ export function agentRevocations() {
 // which paid URL (as a 16-hex key: a URL can carry an API key, so the ledger never stores it). Every field is
 // optional, checked against a strict shape and dropped otherwise, so nothing free-form reaches the ledger or the
 // owner's alert messages. Entries written before 0.9 have none of them (radar derives tool and chain from the memo).
-const META_TOOLS = new Set(['tx', 'swap', 'x402', 'mpp']);
+// x402_mcp: paid MCP refusals (x402_mcp_refused events, paidmcp.js); spends of that path are recorded as x402
+const META_TOOLS = new Set(['tx', 'swap', 'x402', 'mpp', 'x402_mcp']);
 function cleanMeta(m) {
   if (!m || typeof m !== 'object') return {};
   const out = {};
@@ -946,6 +947,8 @@ function cleanMeta(m) {
   if (typeof m.method === 'string' && /^0x[0-9a-f]{8}$/.test(m.method)) out.method = m.method;
   // MPP (tool mpp): the payment method (usdc, evm) and the challenge id, bounded; the merchant's realm never reaches here
   if (out.tool === 'mpp' && typeof m.method === 'string' && /^[a-z]{1,16}$/.test(m.method)) out.method = m.method;
+  // paid MCP (tool x402_mcp): the MCP tool name, bounded like a tool name
+  if (out.tool === 'x402_mcp' && typeof m.mcpTool === 'string' && /^[A-Za-z0-9_./-]{1,128}$/.test(m.mcpTool)) out.mcpTool = m.mcpTool;
   if (out.tool === 'mpp' && typeof m.challengeId === 'string' && /^[A-Za-z0-9._~+/=:-]{1,128}$/.test(m.challengeId)) out.challengeId = m.challengeId;
   // the challenge-bound EIP-3009 nonce, how long its authorization lives and whether the chain showed it settled: the
   // re-signing guard (execute.js payMPP) and the radar rule re_signed_nonce read them
@@ -986,7 +989,10 @@ export function urlKeyOf(url) {
  * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
  * kind per hour reach the file.
  */
-const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
+// x402_mcp_refused (paidmcp.js): a paid MCP server's own answer refused (options that differ from what the client saw,
+// another x402 version, an oversized challenge). Like x402_unsupported, never policy_denied: the server chooses what it
+// answers, so these never count towards spend radar's denial_burst or a radar pause, and they have their own cap.
+const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
 const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
 const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
 const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };

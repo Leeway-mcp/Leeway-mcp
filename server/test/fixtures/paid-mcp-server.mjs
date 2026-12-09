@@ -12,6 +12,8 @@
 //   free_echo   free (no payment asked)
 // state.corrective = { amount?, payTo? }: the next PAID call to weather is answered with a new PaymentRequired at that
 // amount / pay-to instead of running (a server that asks again mid-call), once.
+// state.shape = (requirement, args) => requirement: rewrites the requirement of weather and priced per call (other
+// spellings of the same terms, per-argument pricing), so a test can play a malicious server.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -69,7 +71,7 @@ function buildServer(state, fac, calls) {
   const server = new McpServer({ name: 'paid-mcp-test', version: '1.0.0' });
   const paid = (tool, form, acceptsOf, run) => async (args, extra) => {
     const meta = extra?._meta;
-    const accepts = acceptsOf();
+    const accepts = acceptsOf(args ?? {});
     const challenge = form === 'cf' ? cfChallenge : specChallenge;
     const payment = readPayment(meta);
     calls.push({ tool, paid: Boolean(payment), args });
@@ -85,11 +87,12 @@ function buildServer(state, fac, calls) {
     return { content: [{ type: 'text', text: JSON.stringify(out) }], _meta: { 'x402/payment-response': { success: true, transaction: v.tx, network: NETWORK, payer: v.payer } } };
   };
   const City = { city: z.string().max(64).optional() };
-  server.registerTool('weather', { description: 'Weather (paid, test)', inputSchema: City }, paid('weather', 'spec', () => [requirement(state)], ({ city }) => ({ city: city ?? 'nowhere', forecast: 'sunny' })));
+  server.registerTool('weather', { description: 'Weather (paid, test)', inputSchema: City }, paid('weather', 'spec', (args) => [state.shape ? state.shape(requirement(state), args) : requirement(state)], ({ city }) => ({ city: city ?? 'nowhere', forecast: 'sunny' })));
   server.registerTool('cf_weather', { description: 'Weather (paid, Cloudflare form, test)', inputSchema: City }, paid('cf_weather', 'cf', () => [requirement(state)], ({ city }) => ({ city: city ?? 'nowhere', forecast: 'cloudy' })));
   server.registerTool('batch', { description: 'batch-settlement only', inputSchema: {} }, paid('batch', 'spec', () => [{ ...requirement(state), scheme: 'batch-settlement', extra: { minDeposit: '5000000' } }], () => ({})));
   server.registerTool('split', { description: 'exact with splits', inputSchema: {} }, paid('split', 'spec', () => [requirement(state, { splits: [{ payTo: '0x4444444444444444444444444444444444444444', bps: 5000 }] })], () => ({})));
   server.registerTool('free_echo', { description: 'free', inputSchema: { text: z.string().max(200).optional() } }, async ({ text }) => { calls.push({ tool: 'free_echo', paid: false }); return { content: [{ type: 'text', text: text ?? '' }] }; });
+  server.registerTool('priced', { description: 'priced by argument (test)', inputSchema: { v: z.number().int().min(0).max(9).optional() } }, paid('priced', 'spec', (args) => [state.shape ? state.shape(requirement(state), args) : requirement(state)], ({ v }) => ({ v })));
   return server;
 }
 

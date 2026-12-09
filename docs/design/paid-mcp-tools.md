@@ -1,6 +1,6 @@
 # Paid MCP tools: Leeway as the payer (preview)
 
-Status: preview, off by default (`LEEWAY_PAID_MCP=preview`), on branch `feat/paid-mcp` from `next/1.1.0`. Target: 1.3.0. **Needs a hands-on red team before any release** (a new signing entry point; see [Threat model](#threat-model) and [What the red team must try](#what-the-red-team-must-try)).
+Status: preview, off by default (`LEEWAY_PAID_MCP=preview`), on branch `feat/paid-mcp` from `next/1.1.0`. Target: 1.3.0. A first internal red team (AJ, 2026-12-09) found one P2 and seven P3 issues; the fixes are on this branch (see [Red team AJ fixes](#red-team-aj-fixes)). **The owner's release gate still applies: a hands-on review of the fixed branch before any release.**
 
 Idea #6 of the ideas list: MCP servers have started to charge per tool call over x402. Agents then need a payer. Leeway becomes that payer, so every paid tool call goes through Leeway's limits, approvals and ledger, and the agent's process holds no key.
 
@@ -108,14 +108,18 @@ The hook never returns nothing: it returns the payment or throws `LeewayPaymentE
 
 The `accepts` a caller passes are never trusted. Leeway opens its own MCP connection to `server_url`, calls the same tool with the same arguments without payment, and reads the server's `PaymentRequired`. It pays only an option that is in **both** that answer and the caller's `accepts` (matched on scheme, network, asset, amount, pay-to and the `upto` facilitator). This is the MCP counterpart of `x402_pay` fetching the URL itself: the host the policy names is the host that set the price and the pay-to. A client (or anything between the client and the server) that shows a cheaper price or another pay-to gets a refusal (`policy_denied` event), and an agent that names an allow-listed server while talking to another one only ever gets a payment to the allow-listed server's own pay-to.
 
-Server URL rules: Streamable HTTP; `https`, or plain `http` on loopback only; no credentials, no fragment, no address-shaped host; redirects refused on Leeway's call. A stdio server has no host the policy could name and is not supported.
+Server URL rules: Streamable HTTP; `https`; no credentials, no fragment, no address-shaped host; redirects refused on Leeway's call. This machine and private networks (plain `http` on loopback; private, loopback, link-local, CGNAT and ULA IP literals and `*.localhost` on `https`) only with `LEEWAY_PAID_MCP_LOCAL=on` in the client environment (a config file can only set it to `off`), for local servers and tests. A host **name** that resolves to a private address is not caught (nothing is resolved before the request). A stdio server has no host the policy could name and is not supported.
+
+The price check is bounded: one deadline for the whole probe (30 s: connect, the initialized notification, the call), every request aborted with it, every answer cut at 1 MiB, a challenge over 64 KiB refused. When it fails, the caller is told Leeway's own reason or the HTTP / MCP status, never the server's text.
 
 ### Pins: price and pay-to "mid-session"
 
-MCP has no payment session: each call is priced on its own. Leeway keeps pins per agent (multi-agent bind id) in `paid-mcp-pins.json` next to the sessions file (`LEEWAY_PAID_MCP_PINS`):
+MCP has no payment session: each call is priced on its own. Leeway keeps pins per agent (multi-agent bind id) in `paid-mcp-pins.json` next to the sessions file (`LEEWAY_PAID_MCP_PINS`, in the same config group as the other state paths):
 
-- the **pay-to of a server** (`scheme://host:port/path`), set by the first paid call;
-- the **price of a tool** per scheme, network and asset (the last paid price).
+- the **pay-to of a server** (`host:port` as the URL parser writes it, whatever the path), set by the first paid call;
+- the **price of a tool** per Leeway chain and asset, on what `payX402` signs: the atomic amount, for `upto` the maximum (an `upto` maximum is compared with an `exact` pin), never the merchant's spelling (legacy network names, `maxAmountRequired`, zero-padded amounts). The last paid price.
+
+The check (inside `payX402`) and the pin write run under a per-server lock in the process, so parallel first payments cannot each see "no pin yet". A pin that another process changed meanwhile is only replaced by an owner-approved payment. An unreadable pins file, pinned price or price holds for the owner; a corrupt file is never reset by a payment (the owner repairs or removes it). The pins file is written through an exclusive temporary file.
 
 On a later call, a different pay-to ("pay-to switch") or a higher price than the pin ("price raised") makes the payment `needs_approval` with the reason, even under the micro-allowance, and no grant, budget session or intent mandate covers it (`ctx.x402Hold`); the approval offers no session. A lower or equal price passes as usual. A payment the owner approves updates the pins; a parked or refused one does not.
 
@@ -140,24 +144,31 @@ Assets: the agent wallet's USDC; the owner's limits and approvals; the ledger's 
 | P4 | **Replay** (the server, or a client bug, submits one payment twice; a lost answer leads to a second signature) | EIP-3009 single-use nonce, validity at most 300 s; the idempotency key returns the same payload (same nonce) instead of signing again; one ledger entry. | "a retry with the same key returns the same payment (same nonce)", "one spend in the ledger", "cannot be settled twice" |
 | P5 | **Forged requirements** (the client, a proxy on the path, or a prompt-injected agent passes a cheaper price or another pay-to, or names an allow-listed host while talking to another server) | Provenance: Leeway asks `server_url` itself and pays only an option in both answers; the counterparty is the host Leeway called. The worst a lying caller achieves is a refusal, or a payment to the named server's own pay-to at its own price, under policy. | "the client claims another price … refused", "the client names another pay-to … refused" |
 | P6 | **Unsupported or dangerous schemes** (`batch-settlement` escrow, `auth-capture`, splits, unknown `paymentFlow`, a non-pinned asset or domain) | The same refusals as `x402_pay`, since the same code decides. | "scheme batch-settlement: refused with the x402_pay reason", "exact with extra.splits: refused" |
-| P7 | **A redirect or downgrade on Leeway's price check** | `https` only (http on loopback), redirects refused on the probe, no credentials in the URL. | "server_url: https or loopback http only" |
+| P7 | **A redirect or downgrade on Leeway's price check** | `https` only (loopback http only with `LEEWAY_PAID_MCP_LOCAL=on`), redirects refused on the probe, no credentials in the URL. | "server_url: https or loopback http only" |
 | P8 | **The hook falls through to another signer** (`@x402/mcp` signs with its own `x402Client` when a hook returns nothing) | The hook returns a payment or throws; `withLeewayPayments` uses an `x402Client` with no scheme and `autoPayment: false`. | "the hook never returns nothing" |
 | P9 | **Denylisted or flagged server** | Policy deny on the host (a deny holds even with an approval); pay-to reputation from `payX402`. | "a denylisted server host is denied" |
 | P10 | **The preview turned on behind the owner's back** | `LEEWAY_PAID_MCP` from the client environment only; a config file (trusted or not) can only set `off`; an invalid value stops the server (configuration error). Off: no tool, no profile change, the executor refuses. | "preview off" section |
 | P11 | **The payload is shown to the model** (a direct `x402_mcp_pay` call returns it as text) | The authorization pays the evaluated pay-to the evaluated amount, once, within 300 s; whoever submits it, the money goes there. It cannot be redirected. Not hidden from the model in this preview. | design note |
-| P12 | **Leeway's price check as a side channel** (the probe calls the tool: a free tool runs, arguments reach the server twice; Leeway reaches agent-chosen URLs) | Answered `free` with a note, nothing signed; https-only; the same exposure as `x402_pay` fetching agent-chosen URLs. Private-network targets are not blocked (as for `x402_pay`). | "a tool that does not ask Leeway for payment: status free" |
+| P12 | **Leeway's price check as a side channel** (the probe calls the tool: a free tool runs, arguments reach the server twice; Leeway POSTs to agent-chosen URLs; a huge or endless answer; a server that never answers) | Answered `free` with a note, nothing signed; https only; loopback and private IP literals only with `LEEWAY_PAID_MCP_LOCAL=on`; errors report the status only; one 30 s deadline, 1 MiB per answer, 64 KiB per challenge. Not covered: a public host name resolving to a private address. | AJ-7, AJ-8, AJ-9 checks |
+| P14 | **A server's answers drive Leeway's own alarms** (refusals it causes counted as policy denials, so spend radar's denial_burst or a radar pause hits the agent's other spends) | Refusals caused by the server's answer are `x402_mcp_refused` events (tool `x402_mcp`, the MCP tool name kept), capped per hour like `x402_unsupported`, never counted by denial_burst. | AJ-4 checks |
+| P15 | **The bare hook pays twice for one call** (used on an `x402MCPClient` of the app's own, a corrective retry calls it again) | The hook keys a call by the arguments object `@x402/mcp` passes for both payments of one `callTool` (5 minutes). Only the wrapped forms (`withLeewayPayments`, `callPaidTool`) guarantee one payment per call; reusing one arguments object for two calls makes the second replay the first payment (refused by the server: fails safe). | AJ-5 checks |
+| P16 | **A guard tells the model "nothing was sent" after Leeway signed** (a lost answer of `x402_mcp_pay` through `createLeewayGuard` or the Python guard) | `x402_mcp_pay` is in `SIGNING_TOOLS` (JS and Python, kept equal by a test): keyed by the tool call id, the signing timeout, a lost answer is "outcome unknown". Also a card tool, and named by `doctor` as a tool that can sign. | AJ-6 check, `test/python-guard.js` |
 | P13 | **Price differs between Leeway's call and the client's** (dynamic or per-session pricing, a race) | Refused (no common option); the agent retries. Fail closed. | provenance tests |
 
 Not covered by this preview: stdio paid servers; servers that need client credentials (headers) for the MCP connection, since Leeway's own call carries none; MPP over MCP; the Cloudflare **client** (`withX402Client`) as such (its only hook is a raw signer); MCP endpoints in x402 Endpoint Facts.
 
 ## 6. Limits of the prototype
 
-- Pins are a local JSON file with read-modify-write: two parallel first payments to one server can race on the pin (the payments themselves are still reserved under the ledger lock). Pins do not expire; an owner approval moves them.
+- The per-server lock is per process. Two Leeway processes sharing one pins file (stdio and HTTP) can still race on a first payment to the same server: each may pass "no pin yet" once (the payments are still reserved under the ledger lock, and a pin another process wrote is not overwritten without the owner). Pins do not expire; an owner approval moves them. A tool the server renames starts with no price pin.
+- `LEEWAY_PAID_MCP_LOCAL` checks IP literals only: a public host name that resolves to a private address is not refused.
 - One extra unpaid tool call per payment (Leeway's price check), and its latency.
 - The ledger memo says `x402 <host>`; the tool name is only in the approval and the `urlKey`'s URL fragment (not stored). A `tool: x402_mcp` marker in the ledger is a follow-up.
 - The idempotency record keeps the signed payload (until the record expires, 24 h): it is useless after its 300 s validity, but it is a signed authorization on disk in the meantime, next to the approvals file.
-- `x402_mcp_pay` is not in the adapters' `SIGNING_TOOLS` (that list must match the Python guard); `createLeewayGuard` does not treat it specially.
 - The example runs the paid server and Leeway on loopback; nothing was tested against a live paid MCP server or a real facilitator (by design: no real payment).
+
+## Red team AJ fixes
+
+Internal red team AJ (2026-12-09, on b1d6b95): P2 1, P3 7, info 7. Fixed on this branch: the price pin on what is signed (AJ-1, P2); the per-server lock (AJ-2, in process); pins per host:port (AJ-3); `x402_mcp_refused` (AJ-4); the bare hook's per-call key (AJ-5, with the limit above); `x402_mcp_pay` in `SIGNING_TOOLS`, the card tools and `doctor` (AJ-6); `LEEWAY_PAID_MCP_LOCAL` and status-only errors (AJ-7); size caps (AJ-8); the probe deadline (AJ-9); a corrupt pins file fails closed and the write is exclusive (I-2); the pins path in the state config group (I-6). Each has a check in `test/paid-mcp.js`. The remaining info items (the payload in the idempotency record, the ledger `urlKey` without the tool, an approval not bound to the tool arguments, a renamed tool) are listed under the limits above.
 
 ## What the red team must try
 

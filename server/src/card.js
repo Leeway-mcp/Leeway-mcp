@@ -33,7 +33,7 @@ export const APPS_EXTENSION = 'io.modelcontextprotocol/ui';
 /** Result `_meta` key that carries the card data (never a secret, nothing about the owner's setup). */
 export const CARD_META_KEY = 'icu.leeway/approval-card';
 /** Tools whose results the card renders: every tool that can park a request, plus the two that read one back. */
-export const CARD_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'propose_intent', 'approval_status', 'intent_status'];
+export const CARD_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay', 'revoke_allowance', 'propose_intent', 'approval_status', 'intent_status'];
 /** The only tools the card may call (read-only, to refresh what it shows), and their id argument. */
 export const READ_BACK = { approval_status: 'approval_id', intent_status: 'intent_id' };
 

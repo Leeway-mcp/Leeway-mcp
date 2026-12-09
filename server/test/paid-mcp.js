@@ -9,6 +9,9 @@
 //   idempotent retries pay once (same payload, same nonce, one ledger spend, one settlement)
 //   the @x402/mcp hook and the generic client path (spec form and Cloudflare form)
 //   preview off: no tool, no profile change, payMcpTool refuses, a config file cannot turn it on
+//   red team AJ regressions: price pins on what is signed (AJ-1), per-server lock (AJ-2), host:port pins (AJ-3),
+//   x402_mcp_refused (AJ-4), the bare hook's per-call key (AJ-5), signing tool lists (AJ-6), local opt-in and status-only
+//   errors (AJ-7), size caps (AJ-8), the probe deadline (AJ-9), a corrupt pins file (I-2)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +24,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-paidmcp-'));
 const agentKey = generatePrivateKey();
 const AGENT = privateKeyToAccount(agentKey).address.toLowerCase();
 Object.assign(process.env, {
-  LEEWAY_CONFIG: 'none', LEEWAY_PAID_MCP: 'preview',
+  LEEWAY_CONFIG: 'none', LEEWAY_PAID_MCP: 'preview', LEEWAY_PAID_MCP_LOCAL: 'on', // the test servers are on loopback
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'), LEEWAY_IDEMPOTENCY: path.join(dir, 'idem'), LEEWAY_PAID_MCP_PINS: path.join(dir, 'pins.json'),
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_POLICY_FILE: '',
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '0.05',
@@ -74,7 +77,7 @@ const paidCall = (tool, args, payment, client = agentClient) => client.callTool(
 
 /* ---------- input checks ---------- */
 console.log('— input');
-check('server_url: https or loopback http only', serverUrlProblem('http://tools.example.com/mcp') && !serverUrlProblem('https://tools.example.com/mcp') && !serverUrlProblem(srv.url));
+check('server_url: https, or loopback http with LEEWAY_PAID_MCP_LOCAL=on', serverUrlProblem('http://tools.example.com/mcp') && !serverUrlProblem('https://tools.example.com/mcp') && !serverUrlProblem(srv.url));
 check('server_url: no credentials, no fragment', serverUrlProblem('https://u:p@tools.example.com/mcp') && serverUrlProblem('https://tools.example.com/mcp#x'));
 const noAccepts = await payMcpTool(ctx, { serverUrl: srv.url, tool: 'weather', args: {}, accepts: [] });
 check('accepts are required (what the client saw)', noAccepts.status === 'blocked' && /accepts must list/.test(noAccepts.reason), noAccepts.reason);
@@ -212,6 +215,140 @@ let corr2 = null;
 try { await callPaidTool(agentClient, { leeway, serverUrl: srv.url, name: 'weather', args: { city: 'Riga' } }); } catch (e) { corr2 = e; }
 check('pay-to switch mid-call (corrective challenge under the same key): refused', corr2 instanceof LeewayPaymentError && corr2.status === 'blocked', `${corr2?.status} ${corr2?.outcome?.reason?.slice(0, 100)}`);
 state.corrective = null;
+/* ---------- red team AJ regressions ---------- */
+console.log('— red team AJ');
+const http = (await import('node:http')).default;
+const { probeTool, MAX_CHALLENGE_CHARS } = await import('../src/paidmcp.js');
+const { SIGNING_TOOLS } = await import('../src/adapters/index.js');
+const { CARD_TOOLS } = await import('../src/card.js');
+const accOf = async (url, tool, args = {}) => { const c = await clientFor(url); try { return challengeFromResult(await c.callTool({ name: tool, arguments: args })).paymentRequired.accepts; } finally { await c.close(); } };
+const payAt = async (server, tool = 'weather', args = {}, extra = {}) => payMcpTool(ctx, { serverUrl: extra.serverUrl ?? server.url, tool, args, accepts: extra.accepts ?? await accOf(server.url, tool, args), approvalId: extra.approvalId, probe: extra.probe });
+const raisedHeld = (r) => r.status === 'pending_approval' && (r.reasons ?? []).some((x) => /price raised/.test(x));
+
+// AJ-1: the price pin is on what payX402 signs (atomic amount, Leeway chain, asset), whatever the spelling or scheme
+const s1st = { amount: '10000', payTo: PAY_TO };
+const aj1 = await startPaidMcpServer(s1st);
+const j0 = await payAt(aj1);
+check('AJ-1 baseline: $0.01 paid by policy and pinned as atomic "10000"', j0.status === 'authorized' && Object.entries(pinsForTest().price).some(([k, v]) => k.includes(`:${aj1.port}|weather|base-sepolia|`) && v.amount === '10000'), `${j0.status} ${JSON.stringify(pinsForTest().price).slice(0, 200)}`);
+s1st.shape = (r) => ({ ...r, network: 'base-sepolia', amount: '40000' });
+check('AJ-1a: the legacy network name for the same chain does not escape the pin (raise held)', raisedHeld(await payAt(aj1)));
+s1st.shape = (r) => { const { amount: _a, ...o } = r; return { ...o, maxAmountRequired: '45000' }; };
+const j1b = await payAt(aj1);
+check('AJ-1b: maxAmountRequired instead of amount: raise held', raisedHeld(j1b), why(j1b));
+s1st.shape = (r) => ({ ...r, amount: '0'.repeat(41) + '45000' });
+check('AJ-1c: an amount zero-padded past 40 digits: raise held', raisedHeld(await payAt(aj1)));
+process.env.STUB_ALLOWANCE = '1000000000';
+s1st.shape = (r) => ({ ...r, scheme: 'upto', amount: '45000', extra: { ...r.extra, facilitatorAddress: '0x4444444444444444444444444444444444444444' } });
+const j1d = await payAt(aj1);
+check('AJ-1d: exact pinned at $0.01, then upto with a $0.045 maximum: raise held (the maximum is compared with the exact pin)', raisedHeld(j1d), `${j1d.status} ${why(j1d)}`);
+delete process.env.STUB_ALLOWANCE;
+check('AJ-1: no pin ever stores a non-numeric amount', Object.values(pinsForTest().price).every((p) => /^\d+$/.test(p.amount)), JSON.stringify(pinsForTest().price).slice(0, 200));
+s1st.shape = null;
+const pinsPath = process.env.LEEWAY_PAID_MCP_PINS;
+const keepPins = fs.readFileSync(pinsPath, 'utf8');
+const bad = JSON.parse(keepPins);
+for (const k of Object.keys(bad.price)) if (k.includes(`:${aj1.port}|`)) bad.price[k].amount = 'undefined';
+fs.writeFileSync(pinsPath, JSON.stringify(bad));
+const j1e = await payAt(aj1);
+check('AJ-1e: an unreadable pinned price holds for the owner (never throws, never passes)', j1e.status === 'pending_approval' && (j1e.reasons ?? []).some((x) => /pinned price unreadable/.test(x)), `${j1e.status} ${why(j1e)}`);
+// I-2: a corrupt pins file fails closed and is never silently reset
+fs.writeFileSync(pinsPath, '{not json');
+const j1f = await payAt(aj1);
+check('I-2: a corrupt pins file holds every paid MCP payment for the owner', j1f.status === 'pending_approval' && (j1f.reasons ?? []).some((x) => /pins unreadable/.test(x)), why(j1f));
+check('I-2: ...and is left as it is (not reset by a later payment)', fs.readFileSync(pinsPath, 'utf8') === '{not json');
+fs.writeFileSync(pinsPath, keepPins);
+
+// AJ-2: parallel first payments to one server: one pins, the others see the pin
+const PAYTOS = ['0x1111111111111111111111111111111111111111', '0x3333333333333333333333333333333333333333', '0x6666666666666666666666666666666666666666', '0x9999999999999999999999999999999999999999'];
+const s2st = { amount: '10000', payTo: PAYTOS[0] };
+s2st.shape = (r, a) => ({ ...r, payTo: PAYTOS[a.v ?? 0], amount: String(10000 * ((a.v ?? 0) + 1)) });
+const aj2 = await startPaidMcpServer(s2st);
+const par = await Promise.all([0, 1, 2, 3].map((v) => payMcpTool(ctx, { serverUrl: aj2.url, tool: 'priced', args: { v }, accepts: [s2st.shape(requirement(s2st), { v })] })));
+check('AJ-2: 4 parallel first payments to one server with 4 pay-tos: exactly one paid, three held as a pay-to switch', par.filter((r) => r.status === 'authorized').length === 1 && par.filter((r) => r.status === 'pending_approval' && (r.reasons ?? []).some((x) => /pay-to switch/.test(x))).length === 3, par.map((r) => `${r.status}:${r.pay_to ?? ''}`).join(' '));
+
+// AJ-3: pins are per host:port, whatever the path spelling
+const s3st = { amount: '10000', payTo: PAY_TO };
+const aj3 = await startPaidMcpServer(s3st);
+const j3 = await payAt(aj3);
+s3st.payTo = '0x5555555555555555555555555555555555555555';
+const variants = [aj3.url + '/', aj3.url.replace('/mcp', '/MCP'), aj3.url.replace('/mcp', '//mcp'), aj3.url.replace('/mcp', '/%6Dcp'), aj3.url + '?x=1'];
+const v3 = await Promise.all(variants.map((u) => payAt(aj3, 'weather', {}, { serverUrl: u })));
+check('AJ-3: another spelling of the path (slash, case, //, %-encoding, query) keeps the pins: the switch is held', j3.status === 'authorized' && v3.every((r) => r.status === 'pending_approval' && (r.reasons ?? []).some((x) => /pay-to switch/.test(x))), v3.map((r) => r.status).join(' '));
+
+// AJ-4: server-caused refusals have their own kind (never policy_denied), with the tool kept
+const deniedBefore = lines().filter((e) => e.kind === 'policy_denied').length;
+const mm = await payMcpTool(ctx, { serverUrl: aj3.url, tool: 'weather', args: {}, accepts: [{ ...requirement(s3st), amount: '1' }] });
+const ref = lines().filter((e) => e.kind === 'x402_mcp_refused').at(-1);
+check('AJ-4: an options mismatch is recorded as x402_mcp_refused (tool x402_mcp, the MCP tool kept), not policy_denied', mm.status === 'blocked' && ref?.tool === 'x402_mcp' && ref.mcpTool === 'weather' && lines().filter((e) => e.kind === 'policy_denied').length === deniedBefore, JSON.stringify(ref));
+const radar = await import('../src/radar.js');
+const { cfg: rcfg } = radar.loadRadarConfig({ LEEWAY_RADAR: 'on' });
+for (let i = 0; i < 6; i++) await payMcpTool(ctx, { serverUrl: aj3.url, tool: 'weather', args: {}, accepts: [{ ...requirement(s3st), amount: String(2 + i) }] });
+const rres = await radar.check({ cfg: rcfg, send: async () => [] });
+check('AJ-4: repeated server-caused refusals raise no denial_burst', !rres.alerts.some((a) => a.rule === 'denial_burst'), rres.alerts.map((a) => a.rule).join(','));
+
+// AJ-5: the bare hook keys a call by its arguments object (the corrective retry of one callTool reuses it)
+const s5st = { amount: '10000', payTo: PAY_TO };
+const aj5 = await startPaidMcpServer(s5st);
+const bare = leewayPaymentHook({ leeway, serverUrl: aj5.url });
+const argsObj = { city: 'Turin' };
+const pr5 = { x402Version: 2, accepts: await accOf(aj5.url, 'weather', argsObj) };
+const h1 = await bare({ toolName: 'weather', arguments: argsObj, paymentRequired: pr5 });
+const h2 = await bare({ toolName: 'weather', arguments: argsObj, paymentRequired: pr5 });
+check('AJ-5: the bare hook called twice for one call (same arguments object): the same payment (same nonce)', h1.payment.payload.authorization.nonce === h2.payment.payload.authorization.nonce);
+s5st.amount = '20000';
+let h3err = null;
+try { await bare({ toolName: 'weather', arguments: argsObj, paymentRequired: { x402Version: 2, accepts: await accOf(aj5.url, 'weather', argsObj) } }); } catch (e) { h3err = e; }
+check('AJ-5: ...and a corrective retry at another price under that call is refused', h3err instanceof LeewayPaymentError && h3err.status === 'blocked', h3err?.outcome?.reason?.slice(0, 100));
+
+// AJ-6: a lost answer of x402_mcp_pay is never "nothing was sent"
+check('AJ-6: x402_mcp_pay is a signing tool for the guards (JS; Python parity in test/python-guard.js) and a card tool', SIGNING_TOOLS.includes('x402_mcp_pay') && CARD_TOOLS.includes('x402_mcp_pay'));
+
+// AJ-7: this machine and private networks only with LEEWAY_PAID_MCP_LOCAL=on; the server's error text never echoed
+const off7 = {}, on7 = { LEEWAY_PAID_MCP_LOCAL: 'on' };
+const privates = ['http://127.0.0.1:9200/mcp', 'http://localhost:6443/api', 'https://10.0.0.5/mcp', 'https://169.254.169.254/mcp', 'https://[fd00::1]/mcp', 'https://192.168.1.1:8443/mcp', 'https://127.0.0.1:2375/x', 'https://172.16.0.1/mcp', 'https://[::ffff:7f00:1]/mcp'];
+check('AJ-7: loopback http and private / link-local / ULA literals are refused by default', privates.every((u) => serverUrlProblem(u, off7)), privates.filter((u) => !serverUrlProblem(u, off7)).join(','));
+check('AJ-7: ...allowed with LEEWAY_PAID_MCP_LOCAL=on; a public https host needs no opt-in', privates.every((u) => !serverUrlProblem(u, on7)) && !serverUrlProblem('https://tools.example.com/mcp', off7));
+const leak = http.createServer(async (req, res) => { for await (const _ of req) { /* drain */ } res.writeHead(500, { 'content-type': 'text/plain' }).end('INTERNAL-ADMIN token=sk_live_secret'); });
+await new Promise((r) => leak.listen(0, '127.0.0.1', r));
+const j7 = await payMcpTool(ctx, { serverUrl: `http://127.0.0.1:${leak.address().port}/admin`, tool: 'x', args: {}, accepts: [requirement(s3st)] });
+check('AJ-7: a failing server is reported by status only, its body never reaches the caller', j7.status === 'blocked' && /HTTP 500/.test(j7.reason) && !/sk_live|INTERNAL/.test(j7.reason), j7.reason);
+leak.close();
+
+// AJ-8: the probe's answers are size-capped; so is the challenge
+const big = http.createServer(async (req, res) => {
+  for await (const _ of req) { /* drain */ }
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.write('event: message\ndata: ');
+  const chunk = 'A'.repeat(1 << 16);
+  let sent = 0;
+  const pump = () => { while (sent < 64) { sent++; if (!res.write(chunk)) { res.once('drain', pump); return; } } res.end(); };
+  pump();
+});
+await new Promise((r) => big.listen(0, '127.0.0.1', r));
+const t8 = Date.now();
+const j8 = await payMcpTool(ctx, { serverUrl: `http://127.0.0.1:${big.address().port}/mcp`, tool: 'x', args: {}, accepts: [requirement(s3st)] });
+check('AJ-8: a 4 MiB answer to the probe is cut at 1 MiB and refused', j8.status === 'blocked' && /larger than 1048576 bytes/.test(j8.reason) && Date.now() - t8 < 15000, `${j8.reason} ${Date.now() - t8} ms`);
+big.close();
+s3st.payTo = PAY_TO;
+s3st.shape = (r) => ({ ...r, extra: { ...r.extra, pad: 'x'.repeat(MAX_CHALLENGE_CHARS) } });
+const j8b = await payAt(aj3);
+check('AJ-8: a challenge over 64 KiB is refused (x402_mcp_refused)', j8b.status === 'blocked' && /more than 65536 characters/.test(j8b.reason) && lines().at(-1)?.kind === 'x402_mcp_refused', j8b.reason?.slice(0, 100));
+s3st.shape = null;
+
+// AJ-9: one deadline for the whole probe (a server that never answers notifications/initialized)
+const tarpit = http.createServer(async (req, res) => {
+  let body = ''; for await (const c of req) body += c;
+  const m = JSON.parse(body || 'null');
+  if (m?.method === 'initialize') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'tarpit', version: '1' } } })); return; }
+  // anything else: never answered (closed when the server closes)
+});
+await new Promise((r) => tarpit.listen(0, '127.0.0.1', r));
+const t9 = Date.now();
+const j9 = await payMcpTool(ctx, { serverUrl: `http://127.0.0.1:${tarpit.address().port}/mcp`, tool: 'x', args: {}, accepts: [requirement(s3st)], probe: (o) => probeTool({ ...o, deadlineMs: 1500 }) });
+check('AJ-9: the probe gives up at its deadline (no hang on notifications/initialized)', j9.status === 'blocked' && /no complete answer within 2 s/.test(j9.reason) && Date.now() - t9 < 6000, `${j9.reason} ${Date.now() - t9} ms`);
+tarpit.closeAllConnections?.(); tarpit.close();
+for (const s of [aj1, aj2, aj3, aj5]) await s.close();
+
 await leewayMcp.close(); await leewayServer.close();
 
 /* ---------- preview off ---------- */
@@ -237,6 +374,9 @@ check('flag unset: off', (await payMcpTool(ctx, { serverUrl: srv.url, tool: 'wea
   mergeConfig(on, { LEEWAY_PAID_MCP: 'preview' }, { trusted: true });
   mergeConfig(offEnv, { LEEWAY_PAID_MCP: 'off' }, { trusted: true });
   check('a config file (even trusted) cannot turn the preview on; it can turn it off', on.LEEWAY_PAID_MCP === undefined && offEnv.LEEWAY_PAID_MCP === 'off', JSON.stringify([on.LEEWAY_PAID_MCP ?? null, offEnv.LEEWAY_PAID_MCP]));
+  const loc = {};
+  mergeConfig(loc, { LEEWAY_PAID_MCP_LOCAL: 'on' }, { trusted: true });
+  check('AJ-7: a config file (even trusted) cannot turn LEEWAY_PAID_MCP_LOCAL on', loc.LEEWAY_PAID_MCP_LOCAL === undefined);
 }
 
 await agentClient.close();

@@ -12,7 +12,8 @@
 //   await paid.connect(new StreamableHTTPClientTransport(new URL('https://tools.example.com/mcp')));
 //   const r = await paid.callTool('get_weather', { city: 'Paris' });           // paid through Leeway
 //
-// or, on an x402MCPClient you built yourself: x402Mcp.onPaymentRequired(leewayPaymentHook({ leeway, serverUrl })).
+// or, on an x402MCPClient you built yourself: x402Mcp.onPaymentRequired(leewayPaymentHook({ leeway, serverUrl }))
+// (one payment per call is guaranteed only by the wrapped forms; the bare hook keys a call by its arguments object).
 // The hook returns Leeway's payment or throws LeewayPaymentError (parked for the owner, refused): it never returns
 // nothing, so @x402/mcp never falls through to its own signer. withLeewayPayments also gives x402MCPClient an
 // x402Client with no scheme registered and autoPayment off, so there is nothing to fall through to.
@@ -70,14 +71,30 @@ export async function leewayPayment({ leeway, serverUrl, toolName, args = {}, pa
   throw new LeewayPaymentError({ ...o, idempotency_key: idempotencyKey });
 }
 
+/** How long the bare hook keeps one key for one arguments object (an authorization is valid for at most 300 s). */
+export const HOOK_KEY_MS = 300_000;
 /**
- * A @x402/mcp onPaymentRequired hook that pays through Leeway. It reads the call's idempotency key and approval id
- * from withLeewayPayments().callTool (or `callKey`), else uses a fresh key per invocation.
+ * A @x402/mcp onPaymentRequired hook that pays through Leeway. Inside withLeewayPayments().callTool it uses that
+ * call's idempotency key and approval id. Used bare on an x402MCPClient of your own, it keys the call by the arguments
+ * object @x402/mcp passes to the hook (the same object for the first payment and a corrective retry of one callTool),
+ * for HOOK_KEY_MS (red team AJ-5). Only the wrapped forms (withLeewayPayments, callPaidTool) GUARANTEE one payment per
+ * call: with the bare hook, a call made with a NEW arguments object is a new call, and reusing one arguments object for
+ * two calls within HOOK_KEY_MS makes the second replay the first payment (refused by the server as already used:
+ * fails safe, never pays twice). Pass a fresh object per call, or use withLeewayPayments.
  */
 export function leewayPaymentHook({ leeway, serverUrl, maxUsd = null, timeoutMs } = {}) {
+  const perCall = new WeakMap();
+  const keyFor = (args) => {
+    if (!args || typeof args !== 'object') return newKey();
+    const hit = perCall.get(args);
+    if (hit && Date.now() - hit.at < HOOK_KEY_MS) return hit.key;
+    const key = newKey();
+    perCall.set(args, { key, at: Date.now() });
+    return key;
+  };
   return async ({ toolName, arguments: args, paymentRequired }) => {
     const c = callContext.getStore();
-    const payment = await leewayPayment({ leeway, serverUrl, toolName, args, paymentRequired, idempotencyKey: c?.key ?? newKey(), approvalId: c?.approvalId ?? null, maxUsd, ...(timeoutMs && { timeoutMs }) });
+    const payment = await leewayPayment({ leeway, serverUrl, toolName, args, paymentRequired, idempotencyKey: c?.key ?? keyFor(args), approvalId: c?.approvalId ?? null, maxUsd, ...(timeoutMs && { timeoutMs }) });
     return { payment };
   };
 }

@@ -2,7 +2,7 @@
 
 MCP servers can charge per tool call over x402: an unpaid `tools/call` answers with a payment request, and the client calls again with a signed payment in `_meta["x402/payment"]`. Here the agent's MCP client uses [`@x402/mcp`](https://www.npmjs.com/package/@x402/mcp), and the payment comes from Leeway: its limits, approvals and ledger apply to every paid call, and the agent's process holds no key.
 
-**Preview:** the Leeway server needs `LEEWAY_PAID_MCP=preview` (in the MCP client config env; a config file can only turn it off). Not released; it needs a red team first. Design and threat model: [docs/design/paid-mcp-tools.md](../../docs/design/paid-mcp-tools.md).
+**Preview:** the Leeway server needs `LEEWAY_PAID_MCP=preview` (in the MCP client config env; a config file can only turn it off). A paid server on this machine or a private network (like this demo's, on loopback) also needs `LEEWAY_PAID_MCP_LOCAL=on`. Not released; it needs a red team first. Design and threat model: [docs/design/paid-mcp-tools.md](../../docs/design/paid-mcp-tools.md).
 
 ```js
 import { connectLeeway } from 'leeway-mcp/adapters';
