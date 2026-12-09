@@ -152,7 +152,13 @@ async function analyzeCalls(p, chain, list, batch) {
     if (!local && !undecoded) throw e;
     r = { verdict: local ? 'DO_NOT_SIGN' : 'REVIEW', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
   }
-  r = { ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict };
+  // A hold the simulation core parks for a human (needs_approval: an address argument with non-zero upper bytes, a
+  // balance drop no traced transfer explains, value without a price, ...) is shown with its reason, never as a bare
+  // "Review carefully": the reasons become warnings, and the first one the summary when no call has its own.
+  const held = r.verdict === 'NEEDS_APPROVAL' && r.policy?.decision === 'needs_approval' ? [...new Set((r.policy.reasons || []).filter((x) => typeof x === 'string' && x && x !== 'you decide'))] : [];
+  const heldNew = held.filter((m) => !(r.warnings || []).some((w) => w.message === m));
+  r = { ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict,
+    ...(held.length && { warnings: [...(r.warnings || []), ...heldNew.map((message) => ({ severity: 'medium', message }))], summary: r.summary || `Review carefully: ${held[0]}${held.length > 1 ? ` (+${held.length - 1} more)` : ''}.` }) };
   // GoPlus lists the canonical Universal Router itself as flagged, because drainers route through it too. The router only
   // moves tokens of the account that calls it, as its commands say, and Guard judges every command above: for the
   // canonical deployment that flag is an information line, not "Do not sign". Any other address keeps its flag.

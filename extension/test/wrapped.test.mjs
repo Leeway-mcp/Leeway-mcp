@@ -273,6 +273,17 @@ check('malformed calldata that still names a sanctioned address → Do not sign 
 r = await send({ type: 'analyze', payload: { kind: 'batch', chainId: '0x2105', origin: 'https://dapp.example', from: FROM, calls: [{ to: USDC, data: transfer(CLEAN) }, { to: SAFE, data: execTransaction({ to: USDC, data: approve(EOA, MAX) }) }] } });
 check('wallet_sendCalls: a Safe call in a batch shows its inner call 2.1, which drives the batch to Do not sign', r.verdict === 'DO_NOT_SIGN' && r.calls?.length === 3 && r.calls[2].ref === '2.1' && r.calls[2].inner && r.calls[2].verdict === 'DO_NOT_SIGN' && r.method === 'wallet_sendCalls · 2 calls', `${r.verdict} · ${r.method} · ${JSON.stringify(r.calls?.map((c) => [c.ref, c.verdict]))}`);
 
+/* ---------- 3a. a hold the simulation core parks shows its reason (red team AM, info 1) ---------- */
+{
+  const NEWR = '0x7e57555555555555555555555555555555c5ffee';
+  let c = await tx(ROUTER, '0xf340fa01' + pad(NEWR));
+  check('AM: deposit(address) with a clean address word → Looks safe, no hold reason', c.verdict === 'SAFE_TO_SIGN' && !c.warnings.some((w) => /non-zero upper bytes/.test(w.message)), `${c.verdict} ${JSON.stringify(c.warnings)}`);
+  c = await tx(ROUTER, '0xf340fa01' + 'ff'.repeat(12) + NEWR.slice(2));
+  check('AM: deposit(address) with dirty upper bytes → Review carefully, with the hold as a warning and in the summary (never a bare "Review carefully")', c.verdict === 'REVIEW' && c.warnings.some((w) => w.severity === 'medium' && /non-zero upper bytes/.test(w.message)) && /^Review carefully: an address argument has non-zero upper bytes/.test(c.summary || ''), `${c.verdict} ${c.summary} ${JSON.stringify(c.warnings).slice(0, 300)}`);
+  c = await tx(ROUTER, '0x6e553f65' + num(1000) + 'ab'.repeat(12) + NEWR.slice(2));
+  check('AM: ERC-4626 deposit(uint256,address) with dirty upper bytes → the same, naming argument 2', c.verdict === 'REVIEW' && c.warnings.some((w) => /address argument 2 has non-zero upper bytes/.test(w.message)) && /non-zero upper bytes/.test(c.summary || ''), `${c.verdict} ${c.summary}`);
+}
+
 /* ---------- 3b. revokes are confirmed by the simulation, for the account the call runs as (red team W, M1) ---------- */
 {
   const FAKE = '0x' + 'ee'.repeat(20);
