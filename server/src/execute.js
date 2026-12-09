@@ -18,6 +18,7 @@ import { record, recordEvent, reserveSpend, releaseClaim, lookalikeOwnerReasons,
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine } from './x402index.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
+import { pinAllows } from './approvalpins.js';
 import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
@@ -64,7 +65,7 @@ function settle(results, calls, pulls) {
 }
 // The simulation measures the balances of every address this host treats as account-like (#account entries, detected
 // account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
-const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList });
+const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList, approvalPinned: pinAllows });
 // safe-allowance: the simulated call is the AllowanceModule call Leeway built, so the strict contract rule applies to the
 // transfer the Safe makes (as if the Safe called the token itself), and the Safe is measured whatever the walk finds
 const plannedCtx = (ctx, plan) => ({
@@ -881,8 +882,8 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   const settleMpp = settle ? null : mpp.find(mppPayable)?.f ?? null;
   const merchant = normCounterparty(new URL(url).host);
   const ix = await indexFor(ctx, url, settle ?? accepts[0] ?? null);
-  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '', action: withIndex(x402Action(settle), ix) })
-    : settleMpp ? ctx.evaluate({ valueUsd: settleMpp.usd, merchant, parties: [settleMpp.recipient], x402: true, x402Host: sessionHostOf(url) || '', action: mppAction(settleMpp) }) : null;
+  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: withIndex(x402Action(settle), ix) })
+    : settleMpp ? ctx.evaluate({ valueUsd: settleMpp.usd, merchant, parties: [settleMpp.recipient], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: mppAction(settleMpp) }) : null;
   const reasons = [...new Set([...(req && !settle && accepts.length ? [noOptionReason(req, version)] : []), ...(!settle && !settleMpp ? mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`) : [])])];
   return {
     url, status: 402, paywalled: true, x402_version: req?.x402Version ?? null, options,
@@ -974,7 +975,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
   const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(option.payTo), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
@@ -1170,7 +1171,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, 
     else flags = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
   } catch { reputationUnavailable = true; }
   const x402Host = sessionHostOf(url);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [recipient], x402: true, x402Host: x402Host || '', action: mppAction(f) });
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [recipient], recipients: [], x402: true, x402Host: x402Host || '', action: mppAction(f) });
   const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(recipient), method, challengeId: f.ref, nonce, ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (policy.decision === 'deny') { denied(policy, meta, usd); return { status: 'blocked', reason: 'policy denied', policy, protocol: 'mpp', ...(flags.length && { pay_to_flags: flags }) }; }
   // the approval is bound to the protocol, method and intent as well as the URL, recipient, asset, amount and network: an

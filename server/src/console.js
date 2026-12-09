@@ -21,6 +21,7 @@ import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
+import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove, rosterState } from './team.js';
@@ -321,6 +322,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
+  // first payments to new recipients and allowance pins: shown only when set (unset, nothing changes)
+  if (p.newRecipient && p.newRecipient !== 'off') ok('new recipients', `LEEWAY_NEW_RECIPIENT=${p.newRecipient}: a first payment to a counterparty you never approved, configured or named in a grant, session or mandate is ${p.newRecipient === 'deny' ? 'refused' : 'parked for you'}, whatever the amount`);
+  const pins = approvePinsText();
+  if (pins.length) ok('allowance pins', `an ERC-20 approve up to the pinned amount passes without you (unlimited, other spenders and plain wallets never): ${pins.join(', ')}`);
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');
   else warn('approval rule', 'off: non-micro spends within limits pass without you (LEEWAY_REQUIRE_APPROVAL=false)', 'unset LEEWAY_REQUIRE_APPROVAL to approve every non-micro spend');
 

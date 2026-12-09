@@ -1308,7 +1308,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const moved = [...new Set([...outs, ...ins].map(([, t]) => t))];
   const tokens = [...new Set([...moved.filter((t) => t !== NATIVE), ...approvals.filter((a) => !a.all && !a.nft && !a.operator).map((a) => a.token)])];
   const [metas, px, spenderCode, rep] = await Promise.all([
-    Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => ({ address: t, symbol: '???', decimals: 18 })))),
+    Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => ({ address: t, symbol: '???', decimals: 18, unread: true })))),
     usdPrices(ctx, chain, [...new Set([...moved, NATIVE])]),
     Promise.all(approvals.map((a) => ctx.rpc(chain, 'eth_getCode', [a.spender, 'latest']).catch(() => null))),
     // a zero approval (a revoke) grants nothing, so its spender's reputation does not block it
@@ -1401,12 +1401,20 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // expected (the exact approve step of a swap, bound to that swap). Revokes (amount 0) grant nothing.
   // An expected approval is matched on token AND spender AND amount, on the log path and the calldata path alike.
   const isExpected = (token, spender, raw) => expectedApprovals.some((e) => lc(e.token) === token && lc(e.spender) === spender && raw <= BigInt(e.max));
-  const expected = (a) => !a.owner && !a.all && !a.nft && !a.permit2 && !a.operator && isExpected(a.token, a.spender, a.raw);
+  // Allowance pins (host option, the MCP server's LEEWAY_APPROVE_ALLOW): an ERC-20 allowance from the sender to a spender
+  // the owner pinned for that token, above zero, below "unlimited" and within the pinned amount (in the token's decimals,
+  // read here; unread decimals never match) is expected like a planned approve. The spender must be a contract: an
+  // allowance to a plain wallet is never pinned (and its high warning refuses it). Any other allowance is unchanged.
+  const contractSpenders = new Set(approvals.filter((a, i) => spenderCode[i] && spenderCode[i] !== '0x').map((a) => a.spender));
+  const isPinned = (token, spender, raw) => typeof ctx.approvalPinned === 'function' && !(meta[token]?.unread) && meta[token]?.decimals != null && contractSpenders.has(spender) && Boolean(ctx.approvalPinned(chain, token, spender, raw, meta[token].decimals));
+  const plainErc20 = (a) => !a.owner && !a.all && !a.nft && !a.permit2 && !a.operator;
+  const expected = (a) => plainErc20(a) && (isExpected(a.token, a.spender, a.raw) || isPinned(a.token, a.spender, a.raw));
+  const pinnedApprovals = approvals.filter((a) => granting(a) && plainErc20(a) && !isExpected(a.token, a.spender, a.raw) && isPinned(a.token, a.spender, a.raw));
   // calldata grants (every step, and inside the target's own multicall). One already seen as an unexpected
   // grant in the logs for the same token is not listed twice; everything else counts, including calldata
   // that cannot be decoded safely.
   const calldataGrants = all.filter((x) => !isFundingCall(x)).flatMap((x) => approvalCalls(x.data).filter((g) => g.grant).map((g) => ({ to: lc(x.to), g })))
-    .filter(({ to: t, g }) => !(g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(t, g.spender, g.amount)))
+    .filter(({ to: t, g }) => !(g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && (isExpected(t, g.spender, g.amount) || isPinned(t, g.spender, g.amount))))
     .filter(({ to: t, g }) => g.authority || !approvals.some((a) => (a.token === t || a.permit2 === t) && granting(a) && !expected(a)));
   for (const { g } of calldataGrants) if (g.malformed) warn('medium', `${g.label}: ${g.malformed}; treated as a grant`);
   // ownership / admin / role / upgrade calls: control of a contract or account changes hands. Read from the
@@ -1424,7 +1432,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // allowlisted needs a human whatever its USD value. The exact approve a swap planned is not counted.
   // A swap route built by swapQuote (router already pinned) is not a raw contract call.
   const contractReasons = typeof ctx.contractCallCheck === 'function'
-    ? [...new Set((await Promise.all([...pre, ...(swapRoute ? [] : [call])].filter((x) => x.data !== '0x' && !isFundingCall(x) && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(lc(x.to), g.spender, g.amount)))
+    ? [...new Set((await Promise.all([...pre, ...(swapRoute ? [] : [call])].filter((x) => x.data !== '0x' && !isFundingCall(x) && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && (isExpected(lc(x.to), g.spender, g.amount) || isPinned(lc(x.to), g.spender, g.amount))))
       .map((x) => ctx.contractCallCheck(chain, x.to, x.data, { from, rpc: ctx.rpc })))).filter(Boolean))]
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
@@ -1446,7 +1454,14 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     ...tracedTo, ...approvals.filter(granting).map((x) => x.spender),
     ...scans.flatMap((s) => s.filter((a) => !revokedSpenders.has(a))),
   ])].filter((a) => !measured.has(a) && a !== from);
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  // New-recipient candidates (policy.js, LEEWAY_NEW_RECIPIENT): besides the counterparty, every address that receives
+  // value in this transaction AND that the agent named (a called address, or an address-shaped word of its calldata): a
+  // payee in a transfer, a router or bridge recipient argument. Value an allowlisted protocol routes on by its own code
+  // (an Aave aToken, a vault's strategy) is not a recipient the agent chose; the protocol is the counterparty. Swap
+  // routes (merchant kyberswap) are not payments to a recipient: no candidates, the rule does not apply.
+  const named = new Set([...all.filter((x) => !isFundingCall(x)).map((x) => lc(x.to)), ...scans.flat()]);
+  const recipientCandidates = swapRoute ? null : [...new Set([...tracedTo, ...recipients])].filter((a) => named.has(a) && !measured.has(a) && a !== from);
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
@@ -1488,7 +1503,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     verdict, status, ...(revert && { revert_reason: revert }),
     chain, block, from, to, method: data === '0x' ? 'native transfer' : SELECTORS[selector] ?? `unknown (${selector})`,
     ...(steps && { steps }),
-    asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(nfts.length && { nfts_out: nfts }), ...(maxFee && { max_fee: maxFee }),
+    asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(pinnedApprovals.length && { pinned_allowances: [...new Map(pinnedApprovals.map((a) => [`${a.token} ${a.spender}`, { token: a.token, spender: a.spender, amount: a.raw.toString(), pinned_by: 'LEEWAY_APPROVE_ALLOW' }])).values()] }), ...(nfts.length && { nfts_out: nfts }), ...(maxFee && { max_fee: maxFee }),
     ...(revoked.length && { allowances_revoked: revoked }),
     value_out_usd: round(outUsd), value_in_usd: round(inUsd),
     gas: { used: Number(gasUsed), cost_usd: gasUsd },

@@ -26,7 +26,10 @@
 // Versions: "version": 1 files load exactly as before (same canonical form, same sha256). "version": 2 adds list
 // membership ({ "in": [...], "not_in": [...] } on every list condition), the merchant and agent conditions, local
 // time windows (hours + tz, IANA names through Intl, DST included) and weekly / monthly budgets (calendar or rolling,
-// per counterparty or per agent). A version 1 file that uses any of them is refused with the reason, and an engine
+// per counterparty or per agent), and the recipient condition ("recipient": "new" or "known": whether the counterparty
+// and the recipients the agent named are known to the owner, policy.js recipientKnown; the same test as
+// LEEWAY_NEW_RECIPIENT, so a file can refuse or park first payments without the environment setting). A version 1 file
+// that uses any of them is refused with the reason, and an engine
 // older than version 2 refuses a version 2 file ("version" must be 1): never a silent partial read.
 import crypto from 'node:crypto';
 import { toFunctionSelector } from 'viem';
@@ -59,6 +62,7 @@ const APPLIES = {
   x402_index: ['x402'],
   protocol: ['x402'],
   merchant: ['x402'], // the x402 / MPP merchant host
+  recipient: ['transfer', 'contract_call', 'x402'], // new or known to the owner (computed at decision time, never stored)
 };
 // x402 Endpoint Facts a rule can test (x402index.js FACT_KEYS): "x402_index": { "uptime_7d": { "max": 0.9 } }.
 // Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
@@ -166,12 +170,14 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const SYMBOL_RE = /^[a-z0-9][a-z0-9.$_-]{0,23}$/;
 const TOP_KEYS = ['version', 'description', 'rules'];
 const RULE_KEYS = ['name', 'description', 'when', 'effect', 'budget'];
-const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'usd', 'utc_hours', 'hours', 'tz', 'days', 'slippage_bps', 'x402_index', 'protocol'];
+const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'usd', 'utc_hours', 'hours', 'tz', 'days', 'slippage_bps', 'x402_index', 'protocol', 'recipient'];
+// the recipient condition: whether the counterparty (and every recipient the agent named) is known to the owner
+export const RECIPIENT_STATES = ['new', 'known'];
 // the wire protocol of an x402-type payment: x402, or mpp (MPP preview, LEEWAY_MPP). A rule can say "no MPP yet"
 export const PROTOCOLS = ['x402', 'mpp'];
 const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd', 'window', 'per', 'tz', 'over'];
 // keys a version 1 file cannot use (they did not exist then): refused with the reason, never ignored
-const V2_WHEN = ['merchant', 'agent', 'hours', 'tz'];
+const V2_WHEN = ['merchant', 'agent', 'hours', 'tz', 'recipient'];
 const V2_BUDGET = ['weekly_usd', 'monthly_usd', 'window', 'per', 'tz'];
 // conditions that take a list, and with version 2 { "in": [...], "not_in": [...] }
 export const LIST_CONDITIONS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'protocol'];
@@ -416,6 +422,10 @@ export function validatePolicy(raw) {
     if (w.days != null) when.days = listOf(w.days, `${W}.days`, errors, (x, bad) => (DAYS.includes(x.toLowerCase().slice(0, 3)) && /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.test(x.toLowerCase()) ? x.toLowerCase().slice(0, 3) : bad(`expected a day name (${DAYS.join(', ')})`)));
     if (when.days) when.days.sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
     if (w.x402_index != null) when.x402_index = indexCondition(w.x402_index, `${W}.x402_index`, errors);
+    if (v2 && w.recipient != null) {
+      if (!RECIPIENT_STATES.includes(w.recipient)) errors.push(`${W}.recipient: expected "new" (a counterparty or named recipient the owner does not know) or "known"`);
+      else when.recipient = w.recipient;
+    }
     if (w.utc_hours != null) {
       const h = w.utc_hours;
       const okKeys = isObj(h) && Object.keys(h).every((k) => ['from', 'to'].includes(k));
@@ -698,6 +708,8 @@ const CONDITIONS = [
   ['usd', (i) => i.valueUsd, (w, v) => inRange(w.usd, v)],
   ['slippage_bps', (i) => i.slippageBps, (w, v) => inRange(w.slippage_bps, v)],
   ['protocol', (i) => one(i.protocol), (w, v) => listTest(w.protocol, v)],
+  // computed by the policy engine for the decision (policy.js recipientKnown); unknown in ledger history and replay
+  ['recipient', (i) => one(RECIPIENT_STATES.includes(i.recipient) ? i.recipient : null), (w, v) => v[0] === w.recipient],
   ['utc_hours', (i) => i.at, (w, t) => { const h = new Date(t).getUTCHours(), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; }],
   // local time: "hours" and "days" in the rule's tz (default UTC); unknown time or zone data → unknown (fails closed)
   ['hours', (i) => i.at, (w, t) => { const l = localTime(t, w.tz ?? null); return l ? minutesIn(w.hours, l.min) : null; }],
@@ -962,6 +974,7 @@ export function describeRule(r) {
   if (w.utc_hours) parts.push(`${String(w.utc_hours.from).padStart(2, '0')}:00-${String(w.utc_hours.to).padStart(2, '0')}:00 UTC`);
   if (w.hours) parts.push(`${w.hours.from}-${w.hours.to} ${w.tz ?? 'UTC'}`);
   if (w.days) parts.push(`on ${w.days.join(',')}${w.tz && !w.hours ? ` (${w.tz})` : ''}`);
+  if (w.recipient) parts.push(`recipient ${w.recipient}`);
   if (w.x402_index) parts.push(`x402 index ${Object.entries(w.x402_index).map(([k, c]) => (typeof c === 'boolean' ? `${k}=${c}` : Array.isArray(c) ? `${k} ${c.join('|')}` : `${k} ${c.min ?? 0}..${c.max ?? 'inf'}`)).join(', ')}`);
   const b = r.budget;
   const win = b?.window === 'rolling' ? ' rolling' : '';

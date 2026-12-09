@@ -11,6 +11,7 @@ import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOncha
 import { getApproval, listApprovals, agentApprovalView } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList, touchedOnlyTokenList } from './contracts.js';
+import { pinAllows } from './approvalpins.js';
 import { telegramEnabled, notifyIntent } from './telegram.js';
 import { enabledChannels } from './notify.js';
 import { proposeIntent, getIntent, listIntents, INTENT_ACTIONS } from './intents.js';
@@ -28,7 +29,7 @@ import { MAX_HEX_DATA } from './hex.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
-export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList };
+export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList, approvalPinned: pinAllows };
 
 /**
  * The execution context of one agent (agents.js): every policy evaluation is made for that agent (its own budget,
@@ -222,7 +223,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
         flagged = flags.length > 0;
       } catch { reputationUnavailable = true; } // reputation service down: unknown, so a human decides
     }
-    return { ...ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
+    return { ...ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable, recipients: [] }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
   }));
 
   server.registerTool('policy_explain', {
@@ -250,7 +251,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     // x402 Endpoint Facts (LEEWAY_X402_INDEX): the facts for this URL (and the first party as the pay-to, on chain base)
     const ix = action === 'x402' && url ? await x402IndexFacts({ url, payTo: parties[0] ?? null, network: chain === 'base' ? 'base' : chain ?? null }) : null;
     const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps, ...(ix && { x402Index: ix.policy }), ...(action === 'x402' && { protocol: 'x402' }) };
-    const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
+    const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), ...(['transfer', 'contract_call', 'x402'].includes(action) && { recipients: [] }), trace: true };
     const full = ctx.evaluate(args);
     const env = ctx.evaluate({ ...args, policyDoc: null });
     const pf = activePolicyFile();

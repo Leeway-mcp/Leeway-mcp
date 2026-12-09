@@ -33,7 +33,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent } from './policy.js';
+import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent, setMandateNamesResolver, normCounterparty } from './policy.js';
 import { teamEnabled, requirementFor, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal } from './team.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { readNumEnv, unattendedSetting, UNATTENDED_REASON } from './config.js';
@@ -225,6 +225,23 @@ function statusOf(i, now, u = null) {
   if (remaining <= 0 || i.scope.maxTx - u.transactions - u.inFlight <= 0) return 'used_up';
   return 'active';
 }
+
+// New recipients (policy.js recipientKnown, LEEWAY_NEW_RECIPIENT): the counterparties an approved mandate names are
+// known to the owner: a transfer's recipients, an x402 mandate's merchants, a contract-call mandate's contract. Only a
+// mandate the owner approved and the ledger records (not invalid, unrecorded or unsigned), for the same agent.
+const NAMED_STATUSES = new Set(['active', 'used_up', 'expired', 'ended', 'over_limit', 'not_yet_valid']);
+setMandateNamesResolver((usage, now, agentId) => {
+  const out = new Set();
+  for (const i of read()) {
+    if (i.status !== 'approved' || !i.scope || (i.scope.agent ?? null) !== (agentId ?? null)) continue;
+    let st = 'invalid';
+    try { st = statusOf(i, now, usage(i.id)); } catch { /* invalid */ }
+    if (!NAMED_STATUSES.has(st)) continue;
+    for (const x of Array.isArray(i.scope.counterparties) ? i.scope.counterparties : []) if (typeof x === 'string') out.add(normCounterparty(x));
+    if (typeof i.scope.contract === 'string') out.add(lc(i.scope.contract));
+  }
+  return out;
+});
 
 const pubScope = (s) => ({
   action: s.action, chain: s.chain,
