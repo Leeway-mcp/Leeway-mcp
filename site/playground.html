@@ -7,13 +7,10 @@
   <meta name="description" content="Edit a Leeway policy file (version 2), start from a shipped template, describe a payment and see the decision, the reasons and the budget left, from the same engine file the Leeway server runs. Everything stays in your browser." />
   <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#06060a" />
-  <!-- static page: scripts only from this site, no network requests at all (connect-src 'none'); a share link keeps the policy in the URL fragment, which browsers never send -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <!-- static page: scripts, styles and fonts only from this site, nothing from any other origin, and no network requests from scripts (connect-src 'none'); a share link keeps the policy in the URL fragment, which browsers never send -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <link rel="canonical" href="https://leeway.icu/playground.html" />
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/playground.css" />
 </head>

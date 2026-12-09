@@ -306,6 +306,15 @@ group('7. the page in a browser');
 const html = fs.readFileSync(path.join(siteDir, 'playground.html'), 'utf8');
 const pageJs = fs.readFileSync(path.join(siteDir, 'js', 'policy-playground.js'), 'utf8');
 check('playground.html: CSP allows scripts from self only and no network (connect-src \'none\')', /script-src 'self';/.test(html) && /connect-src 'none'/.test(html));
+// red team AK-4: the page claims no outside request: nothing loaded from another origin (fonts are self-hosted, as on
+// try.html), and the CSP allows fonts and styles from this site only
+const ppCss = fs.readFileSync(path.join(siteDir, 'playground.css'), 'utf8');
+const loads = [...html.matchAll(/<(link|script|img|iframe|source|video|audio)\b[^>]*>/gi)].map((m) => m[0]).filter((t) => !/rel="canonical"/.test(t)).flatMap((t) => [...t.matchAll(/\b(?:href|src|srcset)="([^"]+)"/g)].map((m) => m[1])).filter((u) => /^(https?:)?\/\//i.test(u));
+const cssLoads = [...ppCss.matchAll(/(?:@import\s+(?:url\()?|url\()\s*["']?([^"')\s]+)/g)].map((m) => m[1]).filter((u) => /^(https?:)?\/\//i.test(u));
+const fontUrls = [...ppCss.matchAll(/url\("(assets\/fonts\/[^"]+)"\)/g)].map((m) => m[1]);
+check('playground.html: no request to another origin (no outside link, script or image; playground.css loads nothing from outside)', !loads.length && !cssLoads.length && !/googleapis|gstatic/.test(html + ppCss), [...loads, ...cssLoads].join(' '));
+check('playground.html: CSP takes fonts and styles from this site only (font-src \'self\', no Google Fonts)', /font-src 'self';/.test(html) && !/(style|font)-src[^;]*https?:/.test(html));
+check('playground.css: the three self-hosted fonts exist in site/assets/fonts', fontUrls.length === 3 && fontUrls.every((u) => fs.existsSync(path.join(siteDir, u))), fontUrls.join(', '));
 check('playground.html has every element policy-playground.js uses', [...pageJs.matchAll(/\$\('([a-zA-Z0-9-]+)'\)/g)].map((m) => m[1]).filter((id) => !id.includes('${')).every((id) => html.includes(`id="${id}"`)));
 check('playground.html states what it does not model (environment, ledger, approvals, simulation)', /does not model/.test(html) && /ledger/i.test(html) && /approval/i.test(html) && /simulat/i.test(html) && /not compliance or legal advice/.test(html));
 check('the page writes user text with textContent only (innerHTML only for the escaped highlight)', (pageJs.match(/innerHTML/g) ?? []).length === 1 && /hl\.innerHTML = html/.test(pageJs));
@@ -314,7 +323,7 @@ try { puppeteer = createRequire('D:/leeway-tmp/shot/package.json')('puppeteer-co
 const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'].find((p) => fs.existsSync(p));
 if (!puppeteer || !chrome) console.log('  (no puppeteer-core or Chrome: browser run skipped; the model and engine were checked in Node above)');
 else {
-  const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+  const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
   const srv = http.createServer((q, r) => {
     const p = decodeURIComponent(q.url.split('?')[0].split('#')[0]);
     const f = path.join(siteDir, p);
@@ -471,8 +480,8 @@ else {
       await new Promise((r) => setTimeout(r, 700));
       const phone = await page.evaluate(() => { const b = document.getElementById('result').getBoundingClientRect(); return { top: b.top, vh: innerHeight, sw: document.documentElement.scrollWidth, badge: document.getElementById('badge').textContent }; });
       check('browser: at 390 px "Try an example" scrolls the decision into view, still without horizontal scrolling', phone.top >= 0 && phone.top < phone.vh - 100 && phone.sw <= 390 && ['allow', 'needs_approval', 'deny'].includes(phone.badge), JSON.stringify(phone));
-      const outside = requests.filter((u) => !u.startsWith(`${origin}/`) && !u.startsWith('https://fonts.googleapis.com/') && !u.startsWith('https://fonts.gstatic.com/'));
-      check('browser: no request left 127.0.0.1 (fonts aside), no page errors', outside.length === 0 && errors.length === 0, `${errors.join('; ')} ${outside.join(' ')}`);
+      const outside = requests.filter((u) => !u.startsWith(`${origin}/`));
+      check('browser: no request left 127.0.0.1 (fonts included), no page errors', outside.length === 0 && errors.length === 0, `${errors.join('; ')} ${outside.join(' ')}`);
       await page.close();
     } finally { await browser.close(); }
   }

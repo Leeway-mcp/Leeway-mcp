@@ -1,5 +1,9 @@
 /* Policy playground (playground.html): a 3-step row, then two panels: the editor (sticky on wide screens, as tall as
    the window) beside the payment form and the decision. */
+/* Fonts are served from this site (assets/fonts, SIL Open Font License), as in try.css, so the page makes no outside request. */
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("assets/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("assets/fonts/inter-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
 .pp { padding-top: 108px; padding-bottom: 60px; }
 .pp h1 { margin: 0 0 6px; font-family: var(--f-head); font-weight: 500; font-size: clamp(28px, 4.4vw, 40px); letter-spacing: -0.02em; }
 .pp-tag { display: inline-block; margin-left: 8px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 999px; font: 500 11px/1.6 var(--f-mono); color: var(--muted); vertical-align: middle; text-transform: uppercase; letter-spacing: 0.08em; }
