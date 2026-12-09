@@ -352,7 +352,8 @@ const P = await import(srcUrl('policy.js'));
 const R = await import(srcUrl('radar.js'));
 const I = await import(srcUrl('idempotency.js'));
 
-// the stateAt() of before this change, verbatim, over parsed entries (the reference)
+// the stateAt() of before this change, over parsed entries (the reference); per-counterparty totals summed raw and
+// rounded once, as since 1.0.4
 const round = (n) => Number(n.toFixed(6));
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 const agentOf = (x) => (x?.agentId == null ? null : String(x.agentId));
@@ -365,7 +366,8 @@ function stateRef(entries, claims, now, agent) {
   const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }) }));
   const today = [...(byDay.get(day) ?? []).filter(mine), ...pending.filter((e) => e.day === day)];
   const byCounterparty = {};
-  for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
+  for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = (byCounterparty[e.counterparty] ?? 0) + e.valueUsd;
+  for (const k of Object.keys(byCounterparty)) byCounterparty[k] = round(byCounterparty[k]); // since 1.0.4: summed raw, rounded once
   const hour = [...[...new Set([dayOf(t - HOUR), day])].flatMap((d) => (byDay.get(d) ?? []).filter(mine)), ...pending]
     .filter((e) => { const at = Date.parse(e.at); return at > t - HOUR && at <= t; });
   return { day, today, byCounterparty, spentUsd: round(today.reduce((a, e) => a + e.valueUsd, 0)), lastHour: { transactions: hour.length, microPayments: hour.filter((e) => e.valueUsd > 0 && e.valueUsd <= P.policy.microAllowanceUsd).length } };

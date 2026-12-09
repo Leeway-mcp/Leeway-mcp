@@ -48,7 +48,8 @@ export function evaluate({ valueUsd, merchant = '', flagged = false }, p) {
   const ask = (r) => { if (decision !== 'deny') decision = 'needs_approval'; reasons.push(r); };
   if (flagged) deny('counterparty is flagged as malicious');
   if (valueUsd > p.hardCap) deny(`exceeds hard cap of $${p.hardCap}`);
-  if (p.allowlist.length && merchant && !p.allowlist.includes(merchant) && valueUsd > p.micro) deny(`${merchant} is not on the allowlist`);
+  // only a priced payment within the micro allowance is exempt from the allowlist (with a micro allowance of 0, nothing is)
+  if (p.allowlist.length && merchant && !p.allowlist.includes(merchant) && !(valueUsd > 0 && valueUsd <= p.micro)) deny(`${merchant} is not on the allowlist`);
   if (decision !== 'deny') {
     if (valueUsd <= p.micro && p.spent + valueUsd <= p.daily) reasons.push(`within micro-payment allowance ($${p.micro})`);
     else {

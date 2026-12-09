@@ -238,10 +238,11 @@ const grantsRevokedSeen = new Set();
 // intent mandate ids this process has seen ended (mandate_ended in the ledger): never active again in this process
 const mandateEndedSeen = new Set();
 // Running totals per UTC day, for all entries and per agent (stateAt): the sum of valueUsd added in ledger order (the
-// same floating-point steps as a reduce over the day's entries), the per-counterparty totals with the same rounding
-// steps, the entries, and a running maximum of entry time so the 60-minute window is found by binary search. While a
-// slot's times are in order (`mono`, the normal case) the window is two binary searches and a prefix count of
-// micro-payments (for the allowance in force); otherwise the window's entries are scanned from the first candidate.
+// same floating-point steps as a reduce over the day's entries), the per-counterparty totals (summed raw, rounded
+// once where read), the entries, and a running maximum of entry time so the 60-minute window is found by binary
+// search. While a slot's times are in order (`mono`, the normal case) the window is two binary searches and a prefix
+// count of micro-payments (for the allowance in force); otherwise the window's entries are scanned from the first
+// candidate.
 const ALL_AGENTS = Symbol('all agents');
 const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), mono: true, micro: null, mp: null });
 const isMicro = (e, micro) => e.valueUsd > 0 && e.valueUsd <= micro;
@@ -252,7 +253,7 @@ function addToSlot(s, e) {
   s.pmax.push(Math.max(top, Number.isNaN(t) ? -Infinity : t));
   if (s.mp) s.mp.push(s.mp[s.mp.length - 1] + (isMicro(e, s.micro) ? 1 : 0));
   s.sum += e.valueUsd;
-  if (e.counterparty) s.byCp.set(e.counterparty, round((s.byCp.get(e.counterparty) ?? 0) + e.valueUsd));
+  if (e.counterparty) s.byCp.set(e.counterparty, (s.byCp.get(e.counterparty) ?? 0) + e.valueUsd); // raw; stateAt rounds once
 }
 function addDayAgg(c, e) {
   let d = c.dayAgg.get(e.day);
@@ -441,9 +442,10 @@ function ingest(c, line) {
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
   c.byDay.get(e.day).push(e);
   addDayAgg(c, e);
-  if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
-  if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
-  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
+  // raw running sums, rounded where they are read: rounding at each step would drop amounts below the rounding unit
+  if (e.grant) c.byGrant.set(e.grant, (c.byGrant.get(e.grant) ?? 0) + e.valueUsd);
+  if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: u.usd + e.valueUsd, n: u.n + 1 }); }
+  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: u.usd + e.valueUsd, n: u.n + 1 }); }
   if (c.chainOk) rememberCounterparty(c, e);
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, pos)); }
@@ -959,6 +961,11 @@ function cleanMeta(m) {
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
+  // since 1.0.4: the raw amount that left, in the token's base units (wei, USDC's 6-decimal units), and which token
+  // ("native" or its contract): exact where `amount` is a display value and valueUsd a price estimate. Older entries
+  // have neither; the hash chain covers whatever fields an entry has, so they verify as before
+  if (typeof m.amountRaw === 'string' && /^\d{1,78}$/.test(m.amountRaw)) out.amountRaw = m.amountRaw;
+  if (typeof m.token === 'string' && (m.token === 'native' || /^0x[0-9a-f]{40}$/.test(m.token))) out.token = m.token;
   // a module signer path (safe-allowance, safe-roles): which signer, the module or Roles modifier, and the role key
   if (typeof m.signer === 'string' && /^[a-z][a-z0-9-]{1,23}$/.test(m.signer)) out.signer = m.signer;
   if (typeof m.modifier === 'string' && /^0x[0-9a-f]{40}$/.test(m.modifier)) out.modifier = m.modifier;
@@ -1368,7 +1375,8 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   for (const e of pendingToday) spent += e.valueUsd;
   const byCounterparty = {};
   if (s) for (const [k, v] of s.byCp) byCounterparty[k] = v;
-  for (const e of pendingToday) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
+  for (const e of pendingToday) if (e.counterparty) byCounterparty[e.counterparty] = (byCounterparty[e.counterparty] ?? 0) + e.valueUsd;
+  for (const k of Object.keys(byCounterparty)) byCounterparty[k] = round(byCounterparty[k]); // summed raw, rounded once
   // the rolling 60-minute window: entries of this day and the day an hour ago whose time is in (t - 1 h, t]
   const lo = t - HOUR_MS;
   let transactions = 0, microPayments = 0;
@@ -1501,7 +1509,11 @@ function stateSeen(c, now, claims = readClaims(), agent = undefined) {
   return { ...st, spentUsd: round(st.spentUsd + (seen - ledgerOnly)) };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
+/** Why unpriced value needs a human (onchain.js simulateTx and firewall.js give the same reason). */
+export const UNPRICED_REASON = 'outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)';
+// `valueUsd` is the unrounded USD value (callers never round it; round only for display). `unpriced`: part of the value
+// could not be priced (valueUsd holds the priced part only).
+function evaluateEnv({ valueUsd, unpriced = false, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -1538,14 +1550,18 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   for (const r of screened.reasons) deny(r);
   if (valueUsd > policy.hardCapUsd) deny(`exceeds hard cap of $${policy.hardCapUsd}`);
   else if (A && valueUsd > A.hardCapUsd) deny(`exceeds the hard cap of agent ${agentId} ($${A.hardCapUsd})`);
-  if (policy.allowlist.length && who && !policy.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
+  // The allowlist applies to every amount except a priced payment within the micro-allowance. With a micro-allowance of
+  // 0 nothing is exempt: every counterparty off the allowlist is refused whatever the amount. A $0 or unpriced transfer
+  // is never a micro-payment. The same rule for the agent's own allowlist (multi-agent mode).
+  const microExempt = !unpriced && valueUsd > 0 && valueUsd <= policy.microAllowanceUsd;
+  if (policy.allowlist.length && who && !policy.allowlist.includes(who) && !microExempt) {
     deny(`${who} is not on the allowlist`);
-  } else if (A?.allowlist && who && !A.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
+  } else if (A?.allowlist && who && !A.allowlist.includes(who) && !microExempt) {
     deny(`${who} is not on the allowlist of agent ${agentId}`);
   }
   // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
   // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)
-  if (decision !== 'deny' && !who && valueUsd > 0 && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {
+  if (decision !== 'deny' && !who && (valueUsd > 0 || unpriced) && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {
     ask(`the spend names no counterparty, so the ${policy.allowlist.length || A?.allowlist ? 'allowlist' : 'denylist'} cannot be checked: a human decides`, 'counterparty_unknown');
   }
   // address poisoning: a new address that imitates one paid before (or configured) needs a human whatever the amount;
@@ -1564,7 +1580,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   if (scanIncomplete) ask('the calldata holds more address-shaped words than the look-alike check reads, so not every recipient could be compared with the addresses known to the owner: a human decides (no micro-allowance, grant, session or mandate covers it)', 'lookalike');
   const lookalikeBlock = lookalikes.length > 0 || scanIncomplete;
   if (decision !== 'deny') {
-    const micro = valueUsd <= policy.microAllowanceUsd;
+    const micro = !unpriced && valueUsd <= policy.microAllowanceUsd; // unpriced value is never a micro-payment
     const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd && (!A || la.spentUsd + valueUsd <= A.dailyLimitUsd);
     // velocity: a loop of small spends surfaces to a human instead of quietly draining the budget
     // $0 actions count toward the transaction limit only (they are recorded too, see execute.js gate)
@@ -1586,11 +1602,13 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
       if (decision === 'allow' && policy.requireApproval && valueUsd > policy.microAllowanceUsd) ask('owner requires approval for non-micro spends', 'owner_rule');
     }
   }
+  // value that could not be priced: a human decides; no micro-allowance, grant or session covers it
+  if (unpriced) ask(UNPRICED_REASON, 'unpriced');
   // reputation that could not be read is unknown, not clean: a human decides, and no grant waives it
   if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute', 'reputation');
   // red team AB-2: fail closed on a ledger that cannot be trusted for budgets (see ledgerDistrust): no allowance, grant,
   // session or mandate covers a spend while it holds
-  const distrust = valueUsd > 0 && decision !== 'deny' ? ledgerDistrust(c, ledgerLocked) : null;
+  const distrust = (valueUsd > 0 || unpriced) && decision !== 'deny' ? ledgerDistrust(c, ledgerLocked) : null;
   if (distrust) {
     if (decision === 'allow') reasons.length = 0; // the allowance reasons no longer hold
     deny(distrust); // blocked: no approval can be used until the owner checks the ledger, so none is requested
@@ -1606,7 +1624,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
-  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !distrust && !lookalikeBlock && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !unpriced && !distrust && !lookalikeBlock && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
@@ -1616,7 +1634,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
   // a grant covers only the agent it was made for (agentId), never another one
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !distrust && !lookalikeBlock && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !unpriced && !distrust && !lookalikeBlock && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
@@ -2094,7 +2112,7 @@ const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', 
 
 function grantView(g, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
-  const spentUsd = c.byGrant.get(g.id) ?? 0;
+  const spentUsd = round(c.byGrant.get(g.id) ?? 0);
   const remainingUsd = Math.max(0, round(g.maxUsdTotal - spentUsd - claims.filter((x) => x.grant === g.id).reduce((a, x) => a + x.usd, 0)));
   const scope = scopeOf(g.counterparty);
   // !(t < expiry): an unparseable or missing expiry counts as expired, never as forever
@@ -2333,7 +2351,7 @@ function sessionView(s, c, now, claims = readClaims()) {
     : (teamEnabled() ? !teamQuorum(c, 'session', s.id, sessionPayload(s), s.expiresAt, s.quorum, sessionCtx(s)).met : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof)) ? 'unsigned'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = s;
-  return { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: used.usd, payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
+  return { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: round(used.usd), payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
 }
 function matchSession(c, key, valueUsd, now, agentId = null) {
   const claims = readClaims();
@@ -2621,7 +2639,7 @@ export function recordMandateEnded(mandate, by = 'owner', now = Date.now(), agen
 function mandateUsageIn(c, claims, id) {
   const u = c.byMandate.get(id) ?? { usd: 0, n: 0 };
   const open = claims.filter((x) => x.mandate === id);
-  return { spentUsd: u.usd, transactions: u.n, inFlightUsd: round(open.reduce((a, x) => a + x.usd, 0)), inFlight: open.length, created: c.mandateCreated.get(id) ?? null, ended: c.mandateEnded.has(id) || mandateEndedSeen.has(id) };
+  return { spentUsd: round(u.usd), transactions: u.n, inFlightUsd: round(open.reduce((a, x) => a + x.usd, 0)), inFlight: open.length, created: c.mandateCreated.get(id) ?? null, ended: c.mandateEnded.has(id) || mandateEndedSeen.has(id) };
 }
 /** What the ledger says about intent mandate `id`: spent USD and transactions, open claims, its mandate_created entry, whether it ended. */
 export function mandateUsage(id) { return mandateUsageIn(readLog(), readClaims(), String(id)); }
