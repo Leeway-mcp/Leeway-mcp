@@ -55,7 +55,9 @@ ev('x402_session_host_micro', { valueUsd: 0.05, merchant: 'api.sess.example', pa
 ev('x402_new_host', { valueUsd: 0.05, merchant: 'api.new.example', parties: [PAYTO], recipients: [], x402: true, x402Host: 'api.new.example' });
 
 // intent mandates: an approved mandate's counterparty is known; a first payment to an unknown recipient is never covered
+const unatt = process.env.LEEWAY_UNATTENDED; delete process.env.LEEWAY_UNATTENDED; // the owner set the mandate up before the unattended run
 I.decideIntent(I.proposeIntent({ action: 'transfer', chain: 'base-sepolia', assets: ['native'], counterparties: [MNEW], max_total_usd: 40, max_per_tx_usd: 20, hours: 2, max_transactions: 3, purpose: 'pay the contractor' }).id, 'approve', 'test');
+if (unatt != null) process.env.LEEWAY_UNATTENDED = unatt;
 ev('mandate_named_micro', { valueUsd: 0.5, recipient: MNEW, recipients: [] });
 {
   const prior = P.evaluate({ valueUsd: 3, recipient: NEW, recipients: [] });

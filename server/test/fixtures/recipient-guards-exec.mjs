@@ -77,7 +77,9 @@ await step('router_to_self', ROUTER, { data: routerSwap(FROM), valueWei: ETH_030
 await step('pool_supply', POOL, { data: supply(3_000_000n) });
 P.createGrant({ counterparty: NEW3, maxUsdTotal: 20, hours: 1 });
 await step('grant_named', NEW3, { valueWei: ETH_3 });
+const unatt = process.env.LEEWAY_UNATTENDED; delete process.env.LEEWAY_UNATTENDED; // the owner set the mandate up before the unattended run
 I.decideIntent(I.proposeIntent({ action: 'transfer', chain: 'base-sepolia', assets: ['native'], counterparties: [NEW4], max_total_usd: 40, max_per_tx_usd: 20, hours: 2, max_transactions: 3, purpose: 'pay the contractor' }).id, 'approve', 'test');
+if (unatt != null) process.env.LEEWAY_UNATTENDED = unatt;
 await step('mandate_named', NEW4, { valueWei: ETH_030 });
 // allowance pins
 await step('approve_pinned_within', USDC, { data: approve(SPENDER, 50_000_000n) });
@@ -96,5 +98,11 @@ if (first.status === 'pending_approval') {
 // unattended from here on when RG_UNATTENDED_AT=late (the approve mode then refuses)
 await step('late', NEW5, { valueWei: ETH_030 });
 await step('late_pinned', USDC, { data: approve(SPENDER, 10_000_000n) });
+// what simulate_tx shows for a pinned approve (the executor's ctx adds the same pin hook)
+const { simulateTx } = await import('../../src/onchain.js');
+const { pinAllows } = await import('../../src/approvalpins.js');
+const sim = await simulateTx({ ...ctx, approvalPinned: pinAllows }, { chain: 'base-sepolia', from: FROM, to: USDC, data: approve(SPENDER, 20_000_000n) });
+out._sim_pinned = sim.pinned_allowances ?? null;
+out._sim_pinned_verdict = sim.verdict;
 out._approvals = Ap.listApprovals().length;
 console.log(JSON.stringify(out));
