@@ -41,10 +41,15 @@ for (const [c, url] of Object.entries(rpcEnv.overrides)) Object.assign(CHAINS[c]
 export const RPC_OVERRIDDEN = Object.freeze(Object.keys(rpcEnv.overrides));
 // an override may carry an API key in its path or query: error text that quotes the full URL (viem's HTTP errors do)
 // keeps only scheme and host before it reaches the agent (tools.js) or the owner's terminal (doctor)
-const overrideForms = Object.values(rpcEnv.overrides).flatMap((u) => [u, u.replace(/\/$/, '')]).filter((u, i, a) => a.indexOf(u) === i).sort((a, b) => b.length - a.length);
+// The other endpoints that may carry a key (spend-permission RPC, ERC-4337 bundler and paymaster) are read from the
+// environment at each call and scrubbed the same way (red team AL I-E).
+const SECRET_URL_KEYS = ['LEEWAY_SP_RPC', 'LEEWAY_BUNDLER_URL', 'LEEWAY_PAYMASTER_URL'];
+const hostOnly = (u) => { try { const x = new URL(u); return `${x.protocol}//${x.host}/…`; } catch { return '[URL]'; } };
 export function scrubRpcUrls(text) {
   let s = String(text);
-  for (const u of overrideForms) if (s.includes(u)) s = s.split(u).join(`${new URL(u).protocol}//${new URL(u).host}/…`);
+  const extra = SECRET_URL_KEYS.map((k) => String(process.env[k] ?? '').trim()).filter((u) => u.length >= 8);
+  const forms = [...Object.values(rpcEnv.overrides), ...extra].flatMap((u) => [u, u.replace(/\/$/, '')]).filter((u, i, a) => u && a.indexOf(u) === i).sort((a, b) => b.length - a.length);
+  for (const u of forms) if (s.includes(u)) s = s.split(u).join(hostOnly(u));
   return s;
 }
 

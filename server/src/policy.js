@@ -441,6 +441,7 @@ function recipientChecker(c, { chain = null, host = '', agentId = null, now = Da
   };
   return (x) => {
     if (!x) return true;
+    if (x.startsWith(UNVERIFIED_RECIPIENT)) return false; // a bridge recipient no address stands for: never known
     if (configCpSet().has(x) || c.ownerSeen.has(x) || (calledSet.has(x) && knownContracts(chain).has(x))) return true;
     const r = load();
     if (r.grants.has(x) || r.mandates.has(x)) return true;
@@ -451,7 +452,21 @@ function recipientChecker(c, { chain = null, host = '', agentId = null, now = Da
 /** Whether policy file `doc` tests the recipient condition (then the status is computed even with LEEWAY_NEW_RECIPIENT off). */
 const docUsesRecipient = (doc) => Boolean(doc?.rules?.some((r) => r?.when?.recipient));
 const NEW_RECIPIENT_TAG = 'new recipient: ';
-const newRecipientReason = (list, mode, unattended, tooMany = false) => tooMany ? `${NEW_RECIPIENT_TAG}too many recipients to check (more than ${RECIPIENTS_MAX} addresses, or not every address could be read) and LEEWAY_NEW_RECIPIENT=${policy.newRecipient}${unattended && policy.newRecipient === 'approve' ? ' in unattended mode' : ''}: ${mode === 'deny' ? 'refused' : 'the owner decides'} (no micro-allowance, grant, session or mandate covers it)` : `${NEW_RECIPIENT_TAG}${list.join(', ')} ${list.length > 1 ? 'are' : 'is'} not known to the owner (never paid with an owner approval or under an owner grant, session or mandate, not on the allowlist, in the counterparty budgets or the contract allowlist) and LEEWAY_NEW_RECIPIENT=${policy.newRecipient}${unattended && policy.newRecipient === 'approve' ? ' in unattended mode' : ''}: ${mode === 'deny' ? 'a first payment to it is refused' : 'the owner decides a first payment to it'} whatever the amount (no micro-allowance, grant, session or mandate covers it)`;
+// A bridge recipient that no address can stand for (onchain.js bridgeRecipients: a 32-byte recipient with non-zero upper
+// bytes, a non-EVM destination): its candidate starts with this prefix (onchain.js uses the same), is never known, and
+// its reason says the destination recipient cannot be verified (red team AL N-1)
+const UNVERIFIED_RECIPIENT = 'unverifiable destination recipient: ';
+const isUnverified = (x) => String(x).startsWith(UNVERIFIED_RECIPIENT);
+const newRecipientReason = (list, mode, unattended, tooMany = false) => {
+  const how = `LEEWAY_NEW_RECIPIENT=${policy.newRecipient}${unattended && policy.newRecipient === 'approve' ? ' in unattended mode' : ''}`;
+  if (tooMany) return `${NEW_RECIPIENT_TAG}too many recipients to check (more than ${RECIPIENTS_MAX} addresses, or not every address could be read) and ${how}: ${mode === 'deny' ? 'refused' : 'the owner decides'} (no micro-allowance, grant, session or mandate covers it)`;
+  const addrs = list.filter((x) => !isUnverified(x)), unv = list.filter(isUnverified).map((x) => x.slice(UNVERIFIED_RECIPIENT.length));
+  const parts = [
+    ...(addrs.length ? [`${addrs.join(', ')} ${addrs.length > 1 ? 'are' : 'is'} not known to the owner (never paid with an owner approval or under an owner grant, session or mandate, not on the allowlist, in the counterparty budgets or the contract allowlist)`] : []),
+    ...(unv.length ? [`the destination recipient cannot be verified (${unv.join('; ')}: a 32-byte or non-EVM recipient that no address known to the owner can match)`] : []),
+  ];
+  return `${NEW_RECIPIENT_TAG}${parts.join('; ')} and ${how}: ${mode === 'deny' ? 'a first payment to it is refused' : 'the owner decides a first payment to it'} whatever the amount (no micro-allowance, grant, session or mandate covers it)`;
+};
 /** True for a new-recipient reason. */
 export const isNewRecipientReason = (r) => String(r).startsWith(NEW_RECIPIENT_TAG);
 /** Whether the new-recipient rule or the policy file's recipient condition needs the recipients (simulateTx reads code for them). */
@@ -1663,7 +1678,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // rule itself applies to spends that move value; a deny is sticky, so nothing below (micro-allowance, grant, session,
   // mandate) covers it, and an approve is never covered by a grant, session or mandate either (newRecipientBlock).
   const allChecked = Array.isArray(recipients) && (policy.newRecipient !== 'off' || recipientStatus) && decision !== 'deny'
-    ? [...new Set([who, ...recipients.filter((x) => typeof x === 'string').map((x) => normCounterparty(x))].filter(Boolean))] : null;
+    ? [...new Set([who, ...recipients.filter((x) => typeof x === 'string').map((x) => (isUnverified(x) ? x : normCounterparty(x)))].filter(Boolean))] : null;
   // red team AL-3: above the cap, or when the caller could not list every recipient, the check fails closed
   const tooMany = Boolean(allChecked) && (allChecked.length > RECIPIENTS_MAX || recipientsIncomplete === true);
   const checked = allChecked && allChecked.length > RECIPIENTS_MAX ? allChecked.slice(0, RECIPIENTS_MAX) : allChecked;

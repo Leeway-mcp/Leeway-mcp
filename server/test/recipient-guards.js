@@ -86,7 +86,7 @@ check('unset: no decision carries the new fields (recipients, recipientStatus, n
 check('policy file v2 "recipient": "new" denies a first payment with the environment setting off; a known counterparty passes; a swap (no recipients) is not tested', D('off', 'file_new') === 'deny' && D('off', 'file_known') === 'allow' && D('off', 'file_swap') === 'allow', JSON.stringify([pol.off.file_new.reasons, pol.off.file_known.reasons]));
 
 /* ================= send_transaction end to end ================= */
-const EXEC = { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${A('ab')},base-sepolia:${A('ac')},base-sepolia:${A('b4')},base-sepolia:${A('7c')}` };
+const EXEC = { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_CONTRACT_ALLOWLIST: ['ab', 'ac', 'b4', '7c', 'a2', 'a3', 'ca'].map((x) => `base-sepolia:${A(x)}`).join(',') };
 const PINS = { LEEWAY_APPROVE_ALLOW: `base-sepolia:${A('5a')}:${USDC}:100,base-sepolia:${A('5c')}:${USDC}:100` };
 const ex = {
   unset: runFixture('recipient-guards-exec.mjs', EXEC),
@@ -168,6 +168,61 @@ check('AL-1: a router swap whose recipient word has dirty upper bytes is held in
 check('AL-8: a bridge deposit for a new destination-chain recipient (no code, no transfer here) is refused under deny, parked under approve; for a known recipient it is sent', S('deny', 'al8_bridge_new') === 'blocked' && /new recipient: 0x7777/.test(ex.deny.al8_bridge_new.reason) && S('approve', 'al8_bridge_new') === 'pending_approval' && sentOk('deny', 'al8_bridge_known') && sentOk('unset', 'al8_bridge_new'), JSON.stringify([S('deny', 'al8_bridge_new'), ex.deny.al8_bridge_new.reason.slice(0, 160), S('deny', 'al8_bridge_known'), ex.deny.al8_bridge_known.reason.slice(0, 200)]));
 check('AL I-1: a pinned approve inside the token\'s multicall with another method is held by the strict contract rule', ['approve', 'deny'].every((m) => S(m, 'i1_pinned_approve_in_multicall') === 'pending_approval' && ex[m].i1_pinned_approve_in_multicall.sent === 0), JSON.stringify(ex.approve.i1_pinned_approve_in_multicall));
 
+/* ================= red team AL re-check regressions ================= */
+// N-1: known bridges' destination recipients
+const N1_NEW = ['n1_cctp_new', 'n1_cctp_7702', 'n1_cctp_dirty', 'n1_cctp_solana', 'n1_cctp_vanity'];
+const why = (m, k) => `${ex[m][k]?.reason ?? ''} ${(ex[m][k]?.reasons ?? []).join(' ')}`;
+check('N-1 (deny): a CCTP-style deposit for a new recipient is refused whether the recipient has an EIP-7702 delegation, dirty upper bytes, a non-EVM domain or 10 leading zero bytes', N1_NEW.every((k) => S('deny', k) === 'blocked' && ex.deny[k].sent === 0 && /new recipient: /.test(why('deny', k))), N1_NEW.map((k) => `${k}:${S('deny', k)}:${why('deny', k).slice(0, 140)}`).join(' | '));
+check('N-1 (approve): the same deposits are parked for the owner, nothing sent', N1_NEW.every((k) => S('approve', k) === 'pending_approval' && ex.approve[k].sent === 0), N1_NEW.map((k) => `${k}:${S('approve', k)}`).join());
+check('N-1: a 32-byte recipient with dirty upper bytes, or a non-EVM destination, is named "destination recipient cannot be verified"', ['n1_cctp_dirty', 'n1_cctp_solana'].every((k) => /destination recipient cannot be verified/.test(why('approve', k)) && /destination recipient cannot be verified/.test(why('deny', k))) && /CCTP domain 5/.test(why('deny', 'n1_cctp_solana')), why('deny', 'n1_cctp_solana').slice(0, 300));
+check('N-1: the EIP-7702-delegated recipient and the vanity recipient are named as new recipients (checked despite code here / leading zeros)', /new recipient: 0x7979/.test(why('deny', 'n1_cctp_7702')) && /new recipient: 0x000000000000000000007a7a/.test(why('deny', 'n1_cctp_vanity')), why('deny', 'n1_cctp_7702').slice(0, 200));
+check('N-1: an unknown method naming a recipient with an EIP-7702 delegation (code 0xef0100…) treats it as an EOA: refused under deny; unset sends', S('deny', 'n1_generic_7702') === 'blocked' && /new recipient: 0x7979/.test(why('deny', 'n1_generic_7702')) && sentOk('unset', 'n1_generic_7702'), `${S('deny', 'n1_generic_7702')}:${why('deny', 'n1_generic_7702').slice(0, 160)}`);
+check('N-1: a bridge deposit to a known recipient or to the sender itself is sent in every mode', ['unset', 'approve', 'deny'].every((m) => sentOk(m, 'n1_cctp_known') && sentOk(m, 'n1_cctp_self')), ['unset', 'approve', 'deny'].map((m) => `${m}:${S(m, 'n1_cctp_known')}/${S(m, 'n1_cctp_self')}:${why(m, 'n1_cctp_known').slice(0, 120)}`).join(' | '));
+check('N-1 (unset): every bridge deposit is sent as before (the rule is off; a non-EVM or 32-byte recipient is not parked)', [...N1_NEW, 'n1_cctp_known'].every((k) => sentOk('unset', k)), [...N1_NEW].map((k) => `${k}:${S('unset', k)}`).join());
+check('N-1 (firewall batch): a zero-value, no-data call to the recipient before the deposit does not hide it: refused under deny, parked under approve; unset and a known recipient are allowed', ex.deny.n1_batch_dummy_call.status === 'blocked' && /new recipient: 0x7b7b/.test(ex.deny.n1_batch_dummy_call.reason) && ex.approve.n1_batch_dummy_call.ok === false && ex.unset.n1_batch_dummy_call.ok === true && ['unset', 'approve', 'deny'].every((m) => ex[m].n1_batch_known.ok === true), JSON.stringify([ex.deny.n1_batch_dummy_call, ex.approve.n1_batch_dummy_call?.status, ex.deny.n1_batch_known]).slice(0, 400));
+// N-2: calls nested in a Multicall3-style aggregator
+check('N-2: a bridge deposit for a new recipient inside an allowlisted aggregate3Value is refused under deny, parked under approve; a known recipient is sent; unset sends', S('deny', 'n2_nested_new') === 'blocked' && /new recipient: 0x7b7b/.test(why('deny', 'n2_nested_new')) && S('approve', 'n2_nested_new') === 'pending_approval' && ['approve', 'deny', 'unset'].every((m) => sentOk(m, 'n2_nested_known')) && sentOk('unset', 'n2_nested_new'), ['approve', 'deny', 'unset'].map((m) => `${m}:${S(m, 'n2_nested_new')}/${S(m, 'n2_nested_known')}:${why(m, 'n2_nested_known').slice(0, 140)}`).join(' | '));
+check('N-2: a nested address argument with dirty upper bytes is held in every mode (parked, refused under deny), never sent', ['unset', 'approve', 'deny'].every((m) => ex[m].n2_nested_dirty.sent === 0) && ex.unset.n2_nested_dirty.reasons.some((r) => /non-zero upper bytes/.test(r)) && S('deny', 'n2_nested_dirty') === 'blocked', JSON.stringify(['unset', 'approve', 'deny'].map((m) => [S(m, 'n2_nested_dirty'), why(m, 'n2_nested_dirty').slice(0, 120)])));
+// N-3: a swap whose only return has no price pays the pool
+check('N-3: a router swap into a token without a price pays its pool: refused under deny, parked under approve (the pool named); unset sends', S('deny', 'n3_swap_unpriced') === 'blocked' && /new recipient: 0xe1e1/.test(why('deny', 'n3_swap_unpriced')) && S('approve', 'n3_swap_unpriced') === 'pending_approval' && sentOk('unset', 'n3_swap_unpriced'), ['unset', 'approve', 'deny'].map((m) => `${m}:${S(m, 'n3_swap_unpriced')}:${why(m, 'n3_swap_unpriced').slice(0, 160)}`).join(' | '));
+// I-B: typed decoding, no false refusals
+check('I-B: a V2 swap with amountOutMin >= 2^80 and a V3 swap with sqrtPriceLimitX96 = MAX_SQRT_RATIO - 1 are sent in every mode (no number read as a recipient)', ['unset', 'approve', 'deny'].every((m) => sentOk(m, 'ib_swap_big_min') && sentOk(m, 'ib_v3_price_limit')), ['unset', 'approve', 'deny'].map((m) => `${m}:${S(m, 'ib_swap_big_min')}/${S(m, 'ib_v3_price_limit')}:${why(m, 'ib_v3_price_limit').slice(0, 160)}`).join(' | '));
+// I-A: only the zero address, precompiles and 0x…dEaD are never recipients
+check('I-A: a router swap paying a vanity address (10 leading zero bytes) is refused under deny; unset sends', S('deny', 'ia_router_to_vanity') === 'blocked' && /new recipient: 0x000000000000000000007a7a/.test(why('deny', 'ia_router_to_vanity')) && sentOk('unset', 'ia_router_to_vanity'), `${S('deny', 'ia_router_to_vanity')}:${why('deny', 'ia_router_to_vanity').slice(0, 160)}`);
+{
+  const O = await import('../src/onchain.js');
+  const w = (n) => BigInt(n).toString(16).padStart(64, '0');
+  const p = (a) => a.toLowerCase().slice(2).padStart(64, '0');
+  const R = A('7d'), T = A('e9');
+  const hasR = (x) => x.addresses.includes(R) && !x.unverified.length;
+  const dyn = (hex) => { const b = hex.replace(/^0x/, ''); return w(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0'); };
+  const decoded = {
+    across: O.bridgeRecipients('0x7b939232' + p(A('99')) + p(R) + p(USDC) + p(USDC) + w(1) + w(1) + w(10) + p(A('5e')) + w(0) + w(0) + w(0) + w(0x180) + w(0)),
+    opBridge: O.bridgeRecipients('0x540abf73' + p(USDC) + p(T) + p(R) + w(1) + w(200000) + w(0xc0) + w(0)),
+    arbRetryable: O.bridgeRecipients('0x679b6ded' + p(R) + w(0) + w(0) + p(A('99')) + p(A('99')) + w(1) + w(1) + w(0x100) + w(0)),
+    hop: O.bridgeRecipients('0xdeace8f5' + w(10) + p(R) + w(1) + w(0) + w(0) + p(A('00')) + w(0)),
+    oft: O.bridgeRecipients('0xc7c7f5b3' + w(0x80) + w(1) + w(0) + p(A('99')) + w(30101) + p(R) + w(1) + w(1) + w(0xe0) + w(0x100) + w(0x120) + w(0) + w(0) + w(0)),
+    oftDirty: O.bridgeRecipients('0xc7c7f5b3' + w(0x80) + w(1) + w(0) + p(A('99')) + w(30168) + '11'.repeat(32) + w(1) + w(1) + w(0xe0) + w(0x100) + w(0x120) + w(0) + w(0) + w(0)),
+    stargateV1Bytes: O.bridgeRecipients('0x1114cd2a' + w(110) + p(A('99')) + w(0xa0) + w(1) + w(1) + dyn(R)),
+  };
+  // Across depositor (A('99')) and the Arbitrum refund addresses are recipients too: only R must be among them
+  const hasOnlyR = (x, extra = []) => hasR(x) && x.addresses.every((a) => a === R || extra.includes(a));
+  check('bridgeRecipients: Across depositV3, OP Stack bridgeERC20To, Arbitrum createRetryableTicket, Hop sendToL2, LayerZero OFT send and Stargate v1 swapETH name the destination recipient', hasOnlyR(decoded.across, [A('99')]) && hasOnlyR(decoded.opBridge) && hasOnlyR(decoded.arbRetryable, [A('99')]) && hasOnlyR(decoded.hop) && hasOnlyR(decoded.oft) && hasOnlyR(decoded.stargateV1Bytes), JSON.stringify(decoded));
+  check('bridgeRecipients: an OFT SendParam.to with non-zero upper bytes cannot be verified', decoded.oftDirty.addresses.length === 0 && decoded.oftDirty.unverified.length === 1, JSON.stringify(decoded.oftDirty));
+  // a bridge call inside a Safe execTransaction, an ERC-7579 batch and a Multicall3 aggregate3
+  const inner = '0x9a2ac6d5' + p(R) + w(200000) + w(0x60) + w(0); // depositETHTo(R, gas, "")
+  const innerWords = Math.ceil((inner.length - 2) / 64);
+  const safeExec = '0x6a761202' + p(A('b5')) + w(1) + w(0x140) + w(0) + w(0) + w(0) + w(0) + p(A('00')) + p(A('00')) + w(0x140 + 32 + innerWords * 32) + dyn(inner) + w(0);
+  const exec7579 = '0xe9ae5c53' + '01'.padEnd(64, '0') + w(0x40) + dyn(w(0x20) + w(1) + w(0x20) + p(A('b5')) + w(1) + w(0x60) + dyn(inner));
+  const agg3 = '0x82ad56cb' + w(0x20) + w(1) + w(0x20) + p(A('b5')) + w(0) + w(0x60) + dyn(inner);
+  check('bridgeRecipients decodes containers: Safe execTransaction, ERC-7579 batch execute, Multicall3 aggregate3', [safeExec, exec7579, agg3].every((d) => hasOnlyR(O.bridgeRecipients(d))), JSON.stringify([safeExec, exec7579, agg3].map((d) => O.bridgeRecipients(d))));
+  const v3 = '0x04e45aaf' + p(USDC) + p(T) + w(500) + p(R) + w(1) + w(1) + w(1461446703485210103287273052203988822378723970341n);
+  const batched = O.argAddresses('0x34fcd5be' + w(0x20) + w(1) + w(0x20) + p(A('a3')) + w(0) + w(0x60) + dyn(v3));
+  check('argAddresses (I-B, N-2): exactInputSingle yields its address members only, never sqrtPriceLimitX96; inside a 4337 executeBatch, the target and the same members', JSON.stringify(O.argAddresses(v3).sort()) === JSON.stringify([USDC, T, R].sort()) && JSON.stringify(batched.sort()) === JSON.stringify([A('a3'), USDC, T, R].sort()), JSON.stringify([O.argAddresses(v3), batched]));
+  check('argAddresses (I-A): the zero address, precompiles and 0x…dEaD are skipped; a vanity address with 10 zero bytes in a typed slot is kept', ((x) => x.length === 1 && x[0] === '0x00000000000000000000' + '7a'.repeat(10))(O.argAddresses('0x23b872dd' + p('0x000000000000000000000000000000000000dEaD') + p('0x00000000000000000000' + '7a'.repeat(10)) + w(1))) && O.argAddresses('0xa9059cbb' + p('0x0000000000000000000000000000000000000100') + w(1)).length === 0);
+  check('dirtyAddressArgs: a dirty recipient of a known bridge (address argument) or inside a Multicall3 aggregate3 is reported', Boolean(O.dirtyAddressArgs('0x9a2ac6d5' + 'ff'.repeat(12) + R.slice(2) + w(1) + w(0x60) + w(0))) && Boolean(O.dirtyAddressArgs('0x82ad56cb' + w(0x20) + w(1) + w(0x20) + p(A('b5')) + w(0) + w(0x60) + dyn('0xf340fa01' + 'ff'.repeat(12) + R.slice(2)))));
+}
+
 // AL-5: an override URL's key never reaches a tool result (LEEWAY_SIGNER=smart, the RPC answers HTTP 429)
 {
   const http = await import('node:http');
@@ -190,6 +245,15 @@ check('AL I-1: a pinned approve inside the token\'s multicall with another metho
   const r6 = spawnSync(process.execPath, ['--input-type=module', '-e', `const d = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'data.js')).href)}); const c = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'config.js')).href)}); console.log(JSON.stringify({ o: d.RPC_OVERRIDDEN, e: c.configErrors }));`], { env: env6, encoding: 'utf8' });
   const j6 = JSON.parse(r6.stdout.trim() || '{}');
   check('AL-6: leeway_rpc_base_sepolia (lower case) is a configuration error naming the upper-case spelling', (j6.e ?? []).some((x) => /leeway_rpc_base_sepolia is not read: RPC overrides are spelled in upper case \(LEEWAY_RPC_BASE_SEPOLIA\)/i.test(x)), r6.stdout + r6.stderr);
+}
+
+// AL I-E: the spend-permission RPC, bundler and paymaster URLs are scrubbed like RPC overrides
+{
+  const KEY = 'K3YSECRET0123456789';
+  const envE = { ...baseEnv(fs.mkdtempSync(path.join(dir, 'ie-'))), LEEWAY_SP_RPC: `https://sp.example/v2/${KEY}a`, LEEWAY_BUNDLER_URL: `https://bundler.example/rpc?apikey=${KEY}b`, LEEWAY_PAYMASTER_URL: `https://pm.example/${KEY}c/` };
+  const rE = spawnSync(process.execPath, ['--input-type=module', '-e', `const d = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'data.js')).href)}); console.log(JSON.stringify(d.scrubRpcUrls('a ' + process.env.LEEWAY_SP_RPC + ' b ' + process.env.LEEWAY_BUNDLER_URL + ' c ' + process.env.LEEWAY_PAYMASTER_URL.slice(0, -1) + ' d')));`], { env: envE, encoding: 'utf8' });
+  const outE = String(JSON.parse(rE.stdout.trim() || '""'));
+  check('AL I-E: scrubRpcUrls hides LEEWAY_SP_RPC, LEEWAY_BUNDLER_URL and LEEWAY_PAYMASTER_URL (scheme and host kept)', outE.length > 0 && !outE.includes(KEY) && outE.includes('https://sp.example/') && outE.includes('https://bundler.example/') && outE.includes('https://pm.example/'), rE.stdout + rE.stderr);
 }
 
 /* ================= settings and the config file ================= */
