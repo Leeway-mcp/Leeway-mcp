@@ -674,6 +674,8 @@ const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'n
 const csp = (nonce) => `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 
 let smartAddr = null;
+const scrubText = (s) => redactUrls(scrubRpcUrls(String(s)));
+const scrubOnchain = (o) => (o && typeof o === 'object' ? { ...o, ...(Array.isArray(o.warnings) && { warnings: o.warnings.map(scrubText) }), ...(Array.isArray(o.lines) && { lines: o.lines.map(scrubText) }), ...(typeof o.reason === 'string' && { reason: scrubText(o.reason) }), ...(typeof o.error === 'string' && { error: scrubText(o.error) }) } : o);
 async function dashboardData(version) {
   const r = report({ days: 30 });
   const v = verifyLedger();
@@ -704,7 +706,8 @@ async function dashboardData(version) {
     // intent mandates: active ones and those that ended in the last 24 h (what an owner pre-approved, and what is left)
     mandates: (() => { try { const t = Date.now(); return listIntents({ now: t }).filter((i) => i.status === 'active' || t - Date.parse(i.ended_at ?? i.valid_until ?? i.expires_at ?? 0) < 864e5).slice(0, 20).map((i) => ({ id: i.id, status: i.status, spent_usd: i.spent_usd ?? 0, remaining_usd: i.remaining_usd ?? null, max_usd: i.scope?.maxTotalUsd ?? i.scope?.max_total_usd ?? null, valid_until: i.valid_until ?? i.expires_at ?? null, agent: i.scope?.agent ?? null })); } catch { return null; } })(),
     sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia })) : null,
-    ...(olOn(process.env) && { onchain: await within(olSummary(process.env), 15000).catch((e) => ({ state: 'error', ok: false, lines: [], warnings: [e.message] })) }),
+    // its warnings and lines may quote an RPC error (an endpoint URL with a key): scrubbed like doctor output (red team AL I-E)
+    ...(olOn(process.env) && { onchain: scrubOnchain(await within(olSummary(process.env), 15000).catch((e) => ({ state: 'error', ok: false, lines: [], warnings: [String(e?.message ?? e)] }))) }),
   };
 }
 

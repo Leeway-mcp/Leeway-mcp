@@ -21,6 +21,9 @@ const KNOWN = A('a1'), REP = A('b2'), NEW1 = A('71'), NEW2 = A('72'), NEW3 = A('
 const ROUTER = A('ab'), POOL = A('ac'), POOL_SHARE = A('ad'); // allowlisted router and Aave-like pool; the pool's aToken
 const SPENDER = A('5a'), SPENDER2 = A('5b'), EOA_SPENDER = A('5c');
 const BRIDGE = A('b4'), TKN = A('7c'), NEW6 = A('76'), NEW7 = A('77'), NEW8 = A('78'); // an allowlisted bridge; a token without a price
+// red team AL re-check: a V2-style and a V3-style router (allowlisted), their pools, a priced output token, a Multicall3-style
+// aggregator (allowlisted), an EOA with an EIP-7702 delegation, a vanity address with 10 leading zero bytes
+const V2R = A('a2'), V3R = A('a3'), PAIR = A('e1'), POOL3 = A('e3'), GOODT = A('e4'), MC3 = A('ca'), NEW7702 = A('79'), VANITY = '0x00000000000000000000' + '7a'.repeat(10), NEW9 = A('7b');
 const T_XFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 const xfer = (token, a, b, v) => ({ address: token, topics: [T_XFER, '0x' + pad(a), '0x' + pad(b)], data: '0x' + word(v) });
@@ -28,7 +31,8 @@ const approval = (token, owner, spender, v) => ({ address: token, topics: [T_APP
 
 const base = chainMock({ usdc: USDC });
 const rpc = async (c, method, params) => {
-  if (method === 'eth_getCode' && [ROUTER, POOL, POOL_SHARE, SPENDER, SPENDER2, BRIDGE, TKN].includes(lc(params[0]))) return '0x6080';
+  if (method === 'eth_getCode' && [ROUTER, POOL, POOL_SHARE, SPENDER, SPENDER2, BRIDGE, TKN, V2R, V3R, PAIR, POOL3, GOODT, MC3].includes(lc(params[0]))) return '0x6080';
+  if (method === 'eth_getCode' && lc(params[0]) === NEW7702) return '0xef0100' + 'ab'.repeat(20);
   if (method === 'eth_call' && lc(params[0]?.to) === TKN) { const sel = lc(params[0].data).slice(0, 10); if (sel === '0x313ce567') return '0x' + word(18); if (sel === '0x95d89b41') return '0x' + word(0x20) + word(3) + '544b4e'.padEnd(64, '0'); }
   if (method === 'eth_simulateV1') {
     return simulateV1Answer(params, (x) => {
@@ -42,6 +46,13 @@ const rpc = async (c, method, params) => {
       // withdraw(asset, amount, to): the share token is burned (to the zero address), the asset paid back to `to`
       if (to === POOL && d.startsWith('0x69328dec')) return [xfer(POOL_SHARE, x.from, '0x' + '0'.repeat(40), BigInt('0x' + d.slice(74, 138))), xfer(USDC, POOL_SHARE, '0x' + d.slice(162, 202), BigInt('0x' + d.slice(74, 138)))];
       if (to === POOL) return [xfer(USDC, x.from, POOL_SHARE, BigInt('0x' + d.slice(74, 138))), xfer(POOL_SHARE, '0x' + '0'.repeat(40), '0x' + d.slice(162, 202), BigInt('0x' + d.slice(74, 138)))];
+      // depositForBurn(amount, domain, mintRecipient, token) (CCTP-style): the bridge takes the tokens and burns them
+      if (to === BRIDGE && d.startsWith('0x6fd3504e')) { const amt = BigInt('0x' + d.slice(10, 74)); return [xfer(USDC, x.from, BRIDGE, amt), xfer(USDC, BRIDGE, '0x' + '0'.repeat(40), amt)]; }
+      // swapExactTokensForTokens(amountIn, amountOutMin, path, to, deadline): USDC to the pair, the last path token back
+      if (to === V2R) { const outT = '0x' + d.slice(-40); return [xfer(USDC, x.from, PAIR, BigInt('0x' + d.slice(10, 74))), xfer(outT, PAIR, x.from, 10n ** 18n)]; }
+      if (to === V3R) return [xfer(USDC, x.from, POOL3, 900_000n), xfer(GOODT, POOL3, x.from, 10n ** 18n)];
+      // aggregate3Value: the value goes to the aggregator, which forwards it to the bridge
+      if (to === MC3) return [xfer(NATIVE, x.from, MC3, v), xfer(NATIVE, MC3, BRIDGE, v)];
       // deposit(depositor, recipient, token, amount, destChainId): the bridge takes the tokens here, pays `recipient` elsewhere
       if (to === BRIDGE) return v > 0n ? [xfer(NATIVE, x.from, BRIDGE, v)] : [xfer(USDC, x.from, BRIDGE, BigInt('0x' + d.slice(10 + 64 * 3, 10 + 64 * 4)))];
       if (to === TKN && d.startsWith('0xa9059cbb')) return [xfer(TKN, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
@@ -119,6 +130,42 @@ const al4 = await step('al4_unpriced_new', TKN, { data: transfer(NEW8, 10n ** 18
 out.al4_owner_reasons = al4.approval_id ? Ap.listApprovals().find((a) => a.id === al4.approval_id)?.reasons ?? null : null;
 const mc = (calls) => { const enc = calls.map((c) => { const b = c.slice(2); return word(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0'); }); let off = 32 * calls.length; const heads = []; for (const e of enc) { heads.push(word(off)); off += e.length / 2; } return '0xac9650d8' + word(0x20) + word(calls.length) + heads.join('') + enc.join(''); };
 await step('i1_pinned_approve_in_multicall', USDC, { data: mc([approve(SPENDER, 1_000_000n), '0x12345678' + word(1) + word(2)]) });
+// red team AL re-check regressions (N-1, N-2, N-3, I-A, I-B)
+const word32 = (a) => lc(a).slice(2).padStart(64, '0');
+const dfb = (amount, domain, r32) => '0x6fd3504e' + word(amount) + word(domain) + r32 + pad(USDC);
+await step('n1_cctp_new', BRIDGE, { data: dfb(900_000n, 6, word32(NEW9)) });
+await step('n1_cctp_7702', BRIDGE, { data: dfb(900_000n, 6, word32(NEW7702)) });
+await step('n1_cctp_dirty', BRIDGE, { data: dfb(900_000n, 6, 'ff'.repeat(12) + lc(NEW9).slice(2)) });
+await step('n1_cctp_solana', BRIDGE, { data: dfb(900_000n, 5, '9c'.repeat(32)) });
+await step('n1_cctp_vanity', BRIDGE, { data: dfb(900_000n, 6, word32(VANITY)) });
+await step('n1_cctp_known', BRIDGE, { data: dfb(900_000n, 6, word32(KNOWN)) });
+// an unknown bridge-like method (generic address arguments): a recipient with an EIP-7702 delegation counts as having no code
+await step('n1_generic_7702', BRIDGE, { data: '0x12345678' + pad(FROM) + pad(NEW7702) + pad(USDC) + word(900_000n) + word(10) });
+await step('n1_cctp_self', BRIDGE, { data: dfb(900_000n, 6, word32(FROM)) });
+// a batch that first "calls" the recipient with no data and no value, then deposits for it (firewall batch path)
+const guard = async (name, calls) => {
+  const params = { kind: 'proxy_tx', chain: 'base-sepolia', from: FROM, calls: calls.map((c) => ({ to: c.to, data: c.data, value: String(c.valueWei ?? 0n) })) };
+  const r = await X.guardCalls(ctx, { chain: 'base-sepolia', from: FROM, calls, kind: 'proxy_tx', params, grantable: false, summaryOf: () => name });
+  out[name] = { ok: Boolean(r.ok), status: r.ok ? 'allowed' : r.out?.status, reason: String(r.out?.reason ?? ''), reasons: r.out?.reasons ?? r.out?.simulation?.policy?.reasons ?? [] };
+  if (r.ok && r.g?.claim) P.releaseClaim?.(r.g.claim);
+};
+await guard('n1_batch_dummy_call', [{ to: NEW9, data: '0x', valueWei: 0n }, { to: BRIDGE, data: bridge(NEW9, 900_000n), valueWei: 0n }]);
+await guard('n1_batch_known', [{ to: BRIDGE, data: bridge(KNOWN, 900_000n), valueWei: 0n }]);
+// N-2: a bridge deposit inside an allowlisted aggregator's aggregate3Value; the bridge is a payee the owner approved once
+P.record({ valueUsd: 1, counterparty: BRIDGE, memo: 'owner approved', approval: 'ABCDEF13' });
+const agg = (target, value, inner) => { const ib = inner.slice(2); const len = ib.length / 2; return '0x174dea71' + word(0x20) + word(1) + word(0x20) + pad(target) + word(0) + word(value) + word(0x80) + word(len) + ib.padEnd(Math.ceil(len / 32) * 64, '0'); };
+await step('n2_nested_new', MC3, { data: agg(BRIDGE, ETH_030, '0xf340fa01' + pad(NEW9)), valueWei: ETH_030 });
+await step('n2_nested_dirty', MC3, { data: agg(BRIDGE, ETH_030, '0xf340fa01' + 'ff'.repeat(12) + lc(NEW9).slice(2)), valueWei: ETH_030 });
+await step('n2_nested_known', MC3, { data: agg(BRIDGE, ETH_030, '0xf340fa01' + pad(KNOWN)), valueWei: ETH_030 });
+// N-3 / I-B: V2 swaps (into a token without a price, into a priced token with amountOutMin >= 2^80), a V3 swap with
+// sqrtPriceLimitX96 = MAX_SQRT_RATIO - 1
+const arr = (xs) => word(xs.length) + xs.map(pad).join('');
+const v2swap = (min, path) => '0x38ed1739' + word(900_000n) + word(min) + word(0xa0) + pad(FROM) + word(4102444800) + arr(path);
+await step('n3_swap_unpriced', V2R, { data: v2swap(1n, [USDC, TKN]) });
+await step('ib_swap_big_min', V2R, { data: v2swap(2n * 10n ** 24n, [USDC, GOODT]) });
+await step('ib_v3_price_limit', V3R, { data: '0x04e45aaf' + pad(USDC) + pad(GOODT) + word(500) + pad(FROM) + word(900_000n) + word(1) + word(1461446703485210103287273052203988822378723970341n) });
+// I-A: a router swap paying a vanity address (10 leading zero bytes) is checked like any recipient
+await step('ia_router_to_vanity', ROUTER, { data: routerSwap(VANITY), valueWei: ETH_030 });
 // unattended from here on when RG_UNATTENDED_AT=late (the approve mode then refuses)
 await step('late', NEW5, { valueWei: ETH_030 });
 await step('late_pinned', USDC, { data: approve(SPENDER, 10_000_000n) });

@@ -55,7 +55,7 @@ The agent, `policy_check`, every tool result and Firewall clients see only that 
 
 ## New recipients (first payments)
 
-_New in 1.3.0, **preview**, off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a
+_Unreleased (1.3.0), preview, off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a
 value transfer or x402 / MPP payment to a counterparty **you never dealt with**, whatever its size: the micro-allowance,
 the per-transaction limit and the daily budget are about amounts, and an agent that is talked into paying an attacker
 small sums stays inside all of them. The look-alike check above does not help on a fresh ledger: it needs a known
@@ -80,20 +80,45 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
   - every address that receives value in the simulated transaction **and** that the agent named: the address called, or
     its 20 bytes anywhere in the calldata at a byte boundary, whatever precedes them (a router's recipient argument, an
     address inside a packed or nested call);
-  - every address-shaped argument word of the calldata (32-byte aligned, also inside a token's or router's own
-    multicall) that has **no contract code**, other than the sender, its measured accounts, known tokens and the called
-    contracts, even when nothing moves to it on this chain: bridge recipients are checked only when the recipient is a plain address with no code on this chain. Up to 256 code
-    reads; past that the recipients are incomplete.
+  - **bridge recipients, for the bridge methods Leeway decodes**: Across `deposit`, `depositV3`, `depositV3Now` and
+    the bytes32 `deposit` / `depositNow` (recipient and depositor); Circle CCTP `depositForBurn`,
+    `depositForBurnWithCaller` and the v2 `depositForBurn` / `depositForBurnWithHook` (`mintRecipient`); LayerZero OFT
+    and Stargate `send` / `sendToken` (`SendParam.to`), OFT v1 `sendFrom` and Stargate v1 `swap` / `swapETH`; the OP
+    Stack standard bridge, portal and message passer (`depositETHTo`, `depositERC20To`, `bridgeETHTo`,
+    `bridgeERC20To`, `withdrawTo`, `depositTransaction`, `initiateWithdrawal`); Arbitrum gateway routers, inbox and
+    ArbSys (`outboundTransfer`, `outboundTransferCustomRefund`, `createRetryableTicket`,
+    `unsafeCreateRetryableTicket`, `withdrawEth`); Hop `sendToL2`, `swapAndSend`, `send`. Matched by method
+    signature on any contract, also inside a decoded container (below). The destination recipient is checked whatever
+    this chain says about that address (contract code or an EIP-7702 delegation). A recipient no
+    address can stand for (a 32-byte recipient with non-zero upper 12 bytes, a non-EVM destination such as CCTP domains
+    4, 5, 8 and 9, a bytes recipient that is neither 20 bytes nor a padded address) **cannot be verified** and counts as
+    a new recipient: parked with `approve`, refused with `deny`, never known (an approval does not make it known);
+  - the target of every call without calldata;
+  - every other address argument of the calldata, and every call target, that has **no contract code** on this chain
+    (an EIP-7702 delegation, code `0xef0100…`, counts as no code), other than the sender, its measured accounts and known
+    tokens, even when nothing moves to it on this chain. For a method signature Leeway knows (transfers, approvals, Uniswap V2 and V3
+    router swaps, ERC-4626 and Aave deposits and withdrawals, deposit-for calls) exactly its address arguments are read;
+    for any other method, every 32-byte-aligned word shaped like an address. Calls inside decoded containers are read
+    the same way, with their targets: a contract's own multicall, Multicall3-style `aggregate` / `aggregate3` /
+    `aggregate3Value`, Safe `execTransaction` (and its refund receiver) and `multiSend`, smart-account `execute` /
+    `executeBatch` (ERC-4337 accounts, ERC-7579 `execute`, EntryPoint `handleOps`), up to four levels deep. Up to 256
+    code reads, at most 8 at a time; past that the recipients are incomplete;
+  - when what comes back to the sender has **no price** and is worth less than half of what leaves (a swap into a token
+    without a market), every address that received the sender's outflow (the pool), except the contract whose own token
+    comes back (a vault's or lending pool's share token).
   - Fails closed ("too many recipients to check"): more than 4096 candidates, or a list that could not be completed (the
     calldata scan reached its cap, too many code reads).
+  - Never a recipient: the zero address, the precompiles (0x01 to 0x11, 0x100) and 0x…dEaD (burns). An address with
+    many leading zero bytes is checked like any other.
   - Not a recipient: value an allowlisted protocol routes on by its own code to an address the agent did not name (an Aave
     aToken, a vault's strategy); the protocol is the counterparty, and it must be known.
   - Value without a price and NFTs count as value: the rule applies to them, its reason is shown and `deny` stays a deny.
   - Not checked: swaps (KyberSwap routes), $0 actions (nothing moves; an approval is the allowance rules' business), and
     callers that name no recipients.
   - On every path (setting or not): a call whose address argument has non-zero upper bytes, for a function signature
-    Leeway knows (transfers, approvals, Uniswap V2-style swaps, ERC-4626 and Aave deposits and withdrawals, deposit-for
-    calls), is held for a human: a contract compiled with ABI coder v1 pays the low 20 bytes, which no clean word shows.
+    Leeway knows (transfers, approvals, Uniswap V2 and V3 router swaps, ERC-4626 and Aave deposits and withdrawals,
+    deposit-for calls, the address arguments of the bridge methods above), also inside a decoded container, is held for a
+    human: a contract compiled with ABI coder v1 pays the low 20 bytes, which no clean word shows.
 - **x402:** the merchant host is the counterparty. An allowlisted merchant host is known, so it is exempt; a budget
   session for the host makes it known too.
 - **approve vs deny.** `approve` asks you; your approval sends the payment once and records the address (the
@@ -113,15 +138,19 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
 - **Settings:** `LEEWAY_NEW_RECIPIENT` = `off` (default) | `approve` | `deny`; anything else stops the server. A config
   file may only tighten it (off → approve → deny). The policy file has the same test as a condition (`"recipient": "new"`,
   version 2, [POLICY.md](POLICY.md#conditions)), so a file can refuse or park first payments for some actions only.
-- **Limits:** the known set is per server ledger (a second server, or a fresh ledger, knows nothing); a recipient the
-  calldata encodes in a way that is neither its 20 bytes nor an aligned argument word (hashed, compressed, behind a
-  contract's own storage) and that receives nothing traced on this chain is not seen; an argument word that is a large
-  number (2^80 or more) and has no code reads as a new recipient (a false refusal, not a pass); a known counterparty that
+- **Limits (why it is a preview):** the known set is per server ledger (a second server, or a fresh ledger, knows
+  nothing); the destination recipient of a bridge or contract **not in the list above** is seen only as an address
+  argument without code on this chain: one that has code here (a contract deployed at the same address, as CREATE2
+  deployers allow), a non-EVM or 32-byte recipient, or one encoded otherwise (hashed, compressed, packed into bytes,
+  behind a contract's own storage, in a container Leeway does not decode) that receives nothing traced on this chain is
+  not seen; liquidity added to a pool whose other token has no price is not read as a payment (the pool's own LP token
+  comes back); for a method Leeway does not know, an argument word that is a large number (2^80 or more) and has no code
+  reads as a new recipient (a false refusal, not a pass); a known counterparty that
   turns hostile is not checked again; hosts are compared exactly (a subdomain is another merchant).
 
 ## Allowance pins (`LEEWAY_APPROVE_ALLOW`)
 
-_New in 1.3.0, unset by default._ Every token approval needs a human (it moves nothing now, but the spender can
+_Unreleased (1.3.0), unset by default._ Every token approval needs a human (it moves nothing now, but the spender can
 take up to the amount later). In unattended mode that refuses legitimate approve-then-deposit flows. Pins let a bounded
 ERC-20 approve to a protocol you name pass without you:
 

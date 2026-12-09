@@ -178,7 +178,8 @@ const nonce = (cspH.match(/'nonce-([^']+)'/) || [])[1];
 check('dashboard page: 200 with ?token=', page.status === 200 && /text\/html/.test(page.headers.get('content-type')));
 check('dashboard page: strict CSP with a per-response nonce', /default-src 'self'/.test(cspH) && /frame-ancestors 'none'/.test(cspH) && !/unsafe-inline/.test(cspH) && Boolean(nonce) && html.includes(`<script nonce="${nonce}">`) && html.includes(`<style nonce="${nonce}">`), cspH.slice(0, 60));
 check('dashboard page: no-store, nosniff, no-referrer', page.headers.get('cache-control') === 'no-store' && page.headers.get('x-content-type-options') === 'nosniff' && page.headers.get('referrer-policy') === 'no-referrer');
-check('dashboard page: self-contained, no external URLs', !/(https?:)?\/\/[a-z0-9]/i.test(html.replace(/<!--[\s\S]*?-->/g, '')) && !/\bsrc=/.test(html) && !/<link\b/i.test(html));
+// the per-response CSP nonce is base64 and may contain "//x": take it out before looking for URLs
+check('dashboard page: self-contained, no external URLs', !/(https?:)?\/\/[a-z0-9]/i.test(html.replace(/<!--[\s\S]*?-->/g, '').split(nonce || '\u0000').join('')) && !/\bsrc=/.test(html) && !/<link\b/i.test(html));
 check('dashboard page: strips the token from the URL, keeps it in sessionStorage', html.includes('history.replaceState') && html.includes('sessionStorage') && !html.includes(ownerToken));
 check('dashboard page: read-only, nothing that posts', !/method=["']?post/i.test(html) && !/method\s*:\s*['"]POST/i.test(html));
 check('dashboard page: auto-refresh every 10 s', /setInterval\(load,10000\)/.test(html));

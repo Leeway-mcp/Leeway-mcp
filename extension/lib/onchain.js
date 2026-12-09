@@ -472,6 +472,20 @@ export function approvalCalls(data, depth = 0) {
  */
 const ZERO12 = '0'.repeat(24);
 const RECIPIENT_CODE_READS = 256; // simulateTx: calldata addresses without a traced transfer whose code is read (AL-8)
+const RECIPIENT_CODE_CONCURRENCY = 8; // ... at most this many at once (red team AL I-C)
+// A bridge recipient no address can stand for, as a recipient candidate (policy.js reads the same prefix): never known
+const UNVERIFIED_RECIPIENT = 'unverifiable destination recipient: ';
+// No contract code: an empty answer, a failed read, or an EIP-7702 delegation designator (0xef0100 || address): an EOA
+// whose key signs for it, whatever code it delegates to
+const isNoCode = (c) => !c || c === '0x' || /^0xef0100/i.test(String(c));
+// fn over items, at most `limit` calls in flight; results in order
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
 const LOOKALIKE_NUMBER_ZEROS = '0'.repeat(20);
 export const CALLDATA_ADDRESSES_MAX = 4096;
 export function calldataAddresses(data, max = CALLDATA_ADDRESSES_MAX) {
@@ -508,39 +522,188 @@ function headAddressSlots(label) {
   return types.map((t, i) => (t.trim() === 'address' ? i : -1)).filter((i) => i >= 0);
 }
 const ADDRESS_SLOTS = Object.fromEntries([...Object.entries(SELECTORS), ...Object.entries(ADDRESS_ARG_SIGS)].map(([sel, label]) => [sel, { label, slots: headAddressSlots(label) }]).filter(([, v]) => v.slots?.length));
+// Uniswap V3 SwapRouter / SwapRouter02 single-struct swaps: the address members of the struct (red team AL I-B: typed, so
+// sqrtPriceLimitX96 or a large amountOutMinimum is never read as an address). Value: [label, word index of the struct's
+// offset (-1: a static struct, inline in the head), address member indexes].
+const STRUCT_ADDRESS_SLOTS = {
+  '0x04e45aaf': ['exactInputSingle(...) · Uniswap SwapRouter02', -1, [0, 1, 3]], '0x414bf389': ['exactInputSingle(...) · Uniswap SwapRouter', -1, [0, 1, 3]],
+  '0x5023b4df': ['exactOutputSingle(...) · Uniswap SwapRouter02', -1, [0, 1, 3]], '0xdb3e2198': ['exactOutputSingle(...) · Uniswap SwapRouter', -1, [0, 1, 3]],
+  '0xb858183f': ['exactInput(...) · Uniswap SwapRouter02', 0, [1]], '0xc04b8d59': ['exactInput(...) · Uniswap SwapRouter', 0, [1]],
+  '0x09b81346': ['exactOutput(...) · Uniswap SwapRouter02', 0, [1]], '0xf28c0498': ['exactOutput(...) · Uniswap SwapRouter', 0, [1]],
+};
+// Word indexes of the address arguments of a call with a known signature, or null (unknown selector, malformed struct).
+function typedAddressSlots(sel, a) {
+  const st = STRUCT_ADDRESS_SLOTS[sel];
+  if (st) {
+    if (st[1] < 0) return { label: st[0], slots: st[2] };
+    const off = smallAt(a, st[1] * 32);
+    return off < 0 || off % 32 ? null : { label: st[0], slots: st[2].map((i) => off / 32 + i) };
+  }
+  return ADDRESS_SLOTS[sel] ?? null;
+}
+
+// Addresses that are no one's account: the zero address, the precompiles (0x01-0x11, 0x100) and 0x…dEaD. A transfer to
+// them is a burn, never a payment (red team AL I-A: only these, so an address with many leading zero bytes is checked).
+const NOT_A_PAYEE = (a) => {
+  const h = lc(a).slice(2);
+  if (h === '000000000000000000000000000000000000dead') return true;
+  if (h.length !== 40 || !h.startsWith('0'.repeat(36))) return false;
+  const n = parseInt(h.slice(36), 16);
+  return n <= 0x11 || n === 0x100;
+};
+
+// Known bridges (red team AL N-1): the recipient on the destination chain is named in the calldata and receives nothing
+// on this chain, so it is a new-recipient candidate whatever this chain says about it (contract code, an EIP-7702
+// delegation, a call in the same batch). Value: [label, decoder(args) -> [{ kind, word | bytes }] | null]. kind:
+// 'address' (an address argument: dirty upper bytes are reported by dirtyAddressArgs), 'bytes32' (a 32-byte recipient the
+// destination reads as an address: non-zero upper 12 bytes, or a non-EVM destination, cannot be verified), 'bytes' (a
+// recipient as bytes: 20 bytes, or 32 with zero upper bytes, is an address; anything else cannot be verified).
+const bAddr = (i) => (a) => (a.length >= (i + 1) * 64 ? { kind: 'address', word: word(a, i) } : null);
+const bB32 = (i) => (a) => (a.length >= (i + 1) * 64 ? { kind: 'bytes32', word: word(a, i) } : null);
+const bBytes = (i) => (a) => { const b = decodeBytes(a, i); return b == null ? null : { kind: 'bytes', bytes: b.slice(2) }; };
+const many = (...fs) => (a) => fs.map((f) => f(a)).filter(Boolean);
+// Circle CCTP domains that are not EVM chains (Noble, Solana, Sui, Aptos): their mintRecipient is not an address here
+const CCTP_NON_EVM = new Set([4, 5, 8, 9]);
+const cctp = (a) => {
+  if (a.length < 3 * 64) return [];
+  const domain = smallAt(a, 32);
+  return [{ kind: 'bytes32', word: word(a, 2), ...(CCTP_NON_EVM.has(domain) && { nonEvm: `CCTP domain ${domain}` }) }];
+};
+// LayerZero OFT v2 / Stargate v2 send(SendParam, MessagingFee, refundAddress): SendParam is a dynamic struct whose second
+// member is `to` (bytes32)
+const oftTo = (a) => { const off = smallAt(a, 0); return off < 0 || off % 32 || a.length < off * 2 + 128 ? [] : [{ kind: 'bytes32', word: a.slice(off * 2 + 64, off * 2 + 128) }]; };
+const BRIDGE_CALLS = {
+  // Across SpokePool
+  '0x1186ec33': ['deposit(...) · Across v2', many(bAddr(0))],
+  '0x7b939232': ['depositV3(...) · Across', many(bAddr(0), bAddr(1))],
+  '0x7aef642c': ['depositV3Now(...) · Across', many(bAddr(0), bAddr(1))],
+  '0xad5425c6': ['deposit(bytes32,...) · Across', many(bB32(0), bB32(1))],
+  '0xea86bd46': ['depositNow(bytes32,...) · Across', many(bB32(0), bB32(1))],
+  // Circle CCTP TokenMessenger v1 and v2
+  '0x6fd3504e': ['depositForBurn(...) · CCTP', cctp], '0xf856ddb6': ['depositForBurnWithCaller(...) · CCTP', cctp],
+  '0x8e0250ee': ['depositForBurn(...) · CCTP v2', cctp], '0x779b432d': ['depositForBurnWithHook(...) · CCTP v2', cctp],
+  // LayerZero OFT and Stargate
+  '0xc7c7f5b3': ['send(SendParam,...) · LayerZero OFT / Stargate', oftTo], '0xcbef2aa9': ['sendToken(SendParam,...) · Stargate', oftTo],
+  '0x51905636': ['sendFrom(...) · LayerZero OFT v1', many(bBytes(2))],
+  '0x9fbf10fc': ['swap(...) · Stargate v1 router', many(bBytes(7))], '0x1114cd2a': ['swapETH(...) · Stargate v1 router', many(bBytes(2))],
+  // OP Stack standard bridge, portal and message passer (Optimism, Base and other OP chains)
+  '0x9a2ac6d5': ['depositETHTo(...) · OP Stack bridge', many(bAddr(0))], '0x838b2520': ['depositERC20To(...) · OP Stack bridge', many(bAddr(2))],
+  '0xe11013dd': ['bridgeETHTo(...) · OP Stack bridge', many(bAddr(0))], '0x540abf73': ['bridgeERC20To(...) · OP Stack bridge', many(bAddr(2))],
+  '0xa3a79548': ['withdrawTo(...) · OP Stack bridge', many(bAddr(1))], '0xe9e05c42': ['depositTransaction(...) · OP Stack portal', many(bAddr(0))],
+  '0xc2b3e5ac': ['initiateWithdrawal(...) · OP Stack message passer', many(bAddr(0))],
+  // Arbitrum gateway routers, inbox and ArbSys
+  '0xd2ce7d65': ['outboundTransfer(...) · Arbitrum gateway', many(bAddr(1))], '0x4fb1a07b': ['outboundTransferCustomRefund(...) · Arbitrum gateway', many(bAddr(1), bAddr(2))],
+  '0x7b3a3c8b': ['outboundTransfer(...) · Arbitrum L2 gateway', many(bAddr(1))],
+  '0x679b6ded': ['createRetryableTicket(...) · Arbitrum inbox', many(bAddr(0), bAddr(3), bAddr(4))], '0x6e6e8a6a': ['unsafeCreateRetryableTicket(...) · Arbitrum inbox', many(bAddr(0), bAddr(3), bAddr(4))],
+  '0x25e16063': ['withdrawEth(address) · ArbSys', many(bAddr(0))],
+  // Hop
+  '0xdeace8f5': ['sendToL2(...) · Hop', many(bAddr(1))], '0xeea0d7b2': ['swapAndSend(...) · Hop', many(bAddr(1))], '0xa6bd1b33': ['send(...) · Hop', many(bAddr(1))],
+};
+/** True for a selector BRIDGE_CALLS decodes. */
+export const isBridgeSelector = (sel) => lc(sel) in BRIDGE_CALLS;
+
+// The calls a container runs: a contract's own multicall (to: SELF), a Multicall3-style aggregate / aggregate3 /
+// aggregate3Value (by selector, whatever the address: it only adds candidates) and the execution containers
+// (containerCalls: smart accounts, Safe execTransaction and multiSend, ERC-4337 / ERC-7579 execute and executeBatch).
+// undefined: not a container; null: a container that cannot be decoded (or nested too deep).
+function innerCallsOf(sel, a, depth) {
+  const known = sel in SELF_MULTICALLS || sel in MULTICALL3_BATCHES || isContainerSel(sel);
+  if (!known) return undefined;
+  if (depth >= MAX_MULTICALL_DEPTH) return null;
+  if (sel in SELF_MULTICALLS) return decodeBytesArray(a, SELF_MULTICALLS[sel])?.map((data) => ({ to: SELF, data })) ?? null;
+  if (sel in MULTICALL3_BATCHES) return decodeTupleCalls(a, 0, ...MULTICALL3_BATCHES[sel]);
+  const u = containerCalls(sel, a, false);
+  return u?.calls ?? null;
+}
+// Static address arguments of a container itself that can receive value: Safe execTransaction's refundReceiver
+const CONTAINER_PAYEE_SLOTS = { '0x6a761202': [8] };
+const cleanAddr = (w) => (typeof w === 'string' && w.length === 64 && w.startsWith(ZERO12) ? '0x' + w.slice(24) : null);
+
 /**
- * Address-shaped argument words of a call (12 zero bytes, then 20 bytes not starting with LOOKALIKE_NUMBER_ZEROS), at
- * whole-word offsets after the selector, and inside a self-multicall's calls. The candidates for recipients that receive
- * nothing traced on this chain (simulateTx, red team AL-8); at most CALLDATA_ADDRESSES_MAX.
+ * Address arguments of a call: the candidates for recipients that receive nothing traced on this chain (simulateTx, red
+ * team AL-8). A known signature gives exactly its address arguments (red team AL I-B); a container's calls are decoded
+ * and each inner call's target and arguments are read the same way (red team AL N-2); a known bridge's recipients are
+ * read by bridgeRecipients, not here. Any other call: the address-shaped words (12 zero bytes, then 20 bytes not starting
+ * with LOOKALIKE_NUMBER_ZEROS) at whole-word offsets after the selector. At most CALLDATA_ADDRESSES_MAX.
  */
 export function argAddresses(data, depth = 0) {
-  const d = lc(data || '0x');
-  if (!hexBytes(d) || d.length < 10) return [];
-  const sel = d.slice(0, 10), a = d.slice(10);
   const out = new Set();
-  if (sel in SELF_MULTICALLS && depth < MAX_MULTICALL_DEPTH) for (const c of decodeBytesArray(a, SELF_MULTICALLS[sel]) ?? []) for (const x of argAddresses(c, depth + 1)) out.add(x);
-  for (let i = 0; i + 64 <= a.length && out.size < CALLDATA_ADDRESSES_MAX; i += 64) {
-    const w = a.slice(i, i + 64);
-    if (w.startsWith(ZERO12) && !w.slice(24).startsWith(LOOKALIKE_NUMBER_ZEROS)) out.add('0x' + w.slice(24));
-  }
+  const add = (x) => { if (x && !NOT_A_PAYEE(x) && out.size < CALLDATA_ADDRESSES_MAX) out.add(x); };
+  const walk = (dt, dp) => {
+    const d = lc(dt || '0x');
+    if (!hexBytes(d) || d.length < 10) return;
+    const sel = d.slice(0, 10), a = d.slice(10);
+    if (sel in BRIDGE_CALLS) return;
+    const inner = innerCallsOf(sel, a, dp);
+    if (Array.isArray(inner)) {
+      for (const i of CONTAINER_PAYEE_SLOTS[sel] ?? []) add(cleanAddr(word(a, i)));
+      for (const c of inner) { if (c.to !== SELF) add(lc(c.to)); walk(c.data, dp + 1); }
+      return;
+    }
+    const typed = typedAddressSlots(sel, a);
+    // an address argument with dirty upper bytes: the low 20 bytes are what an ABI coder v1 contract pays (red team AL-1;
+    // dirtyAddressArgs parks the call as well)
+    if (typed) { for (const i of typed.slots) { const w = word(a, i); if (w.length === 64) add('0x' + w.slice(24)); } return; }
+    for (let i = 0; i + 64 <= a.length && out.size < CALLDATA_ADDRESSES_MAX; i += 64) {
+      const w = a.slice(i, i + 64);
+      if (w.startsWith(ZERO12) && !w.slice(24).startsWith(LOOKALIKE_NUMBER_ZEROS)) add('0x' + w.slice(24));
+    }
+  };
+  walk(data, depth);
   return [...out];
 }
-/** Why this calldata has an address argument with dirty upper bytes (a known signature), or null. */
+/** Why this calldata has an address argument with dirty upper bytes (a known signature, a known bridge's address recipient, inside containers too), or null. */
 export function dirtyAddressArgs(data, depth = 0) {
   const d = lc(data || '0x');
   if (!hexBytes(d) || d.length < 10) return null;
   const sel = d.slice(0, 10), a = d.slice(10);
-  if (sel in SELF_MULTICALLS && depth < MAX_MULTICALL_DEPTH) {
-    for (const c of decodeBytesArray(a, SELF_MULTICALLS[sel]) ?? []) { const why = dirtyAddressArgs(c, depth + 1); if (why) return why; }
+  const inner = innerCallsOf(sel, a, depth);
+  if (Array.isArray(inner)) {
+    for (const c of inner) { const why = dirtyAddressArgs(c.data, depth + 1); if (why) return why; }
     return null;
   }
-  const spec = ADDRESS_SLOTS[sel];
+  if (sel in BRIDGE_CALLS) {
+    const [label, decode] = BRIDGE_CALLS[sel];
+    const bad = (decode(a) ?? []).find((r) => r.kind === 'address' && !r.word.startsWith(ZERO12));
+    return bad ? `${label}: a recipient address argument has non-zero upper bytes (the contract may pay its low 20 bytes, 0x${bad.word.slice(24)})` : null;
+  }
+  const spec = typedAddressSlots(sel, a);
   if (!spec) return null;
   for (const i of spec.slots) {
-    const w = a.slice(i * 64, i * 64 + 64);
+    const w = word(a, i);
     if (w.length === 64 && !w.startsWith(ZERO12)) return `${spec.label}: address argument ${i + 1} has non-zero upper bytes (the contract may pay its low 20 bytes, 0x${w.slice(24)})`;
   }
   return null;
+}
+/**
+ * The destination-chain recipients of the known bridge calls in this calldata (inside containers too): { addresses, unverified }.
+ * `addresses`: 20-byte recipients (lower case); `unverified`: descriptions of recipients no address can stand for (a
+ * 32-byte recipient with non-zero upper 12 bytes, a non-EVM destination, a bytes recipient of another length, an address
+ * argument with dirty upper bytes). Unknown selectors yield nothing.
+ */
+export function bridgeRecipients(data, depth = 0) {
+  const addresses = new Set(), unverified = new Set();
+  const walk = (dt, dp) => {
+    const d = lc(dt || '0x');
+    if (!hexBytes(d) || d.length < 10) return;
+    const sel = d.slice(0, 10), a = d.slice(10);
+    const inner = innerCallsOf(sel, a, dp);
+    if (Array.isArray(inner)) { for (const c of inner) walk(c.data, dp + 1); return; }
+    if (!(sel in BRIDGE_CALLS)) return;
+    const [label, decode] = BRIDGE_CALLS[sel];
+    for (const r of decode(a) ?? []) {
+      if (r.kind === 'bytes') {
+        const b = r.bytes;
+        if (b.length === 40) addresses.add('0x' + b);
+        else if (b.length === 64 && b.startsWith(ZERO12)) addresses.add('0x' + b.slice(24));
+        else unverified.add(`${label} 0x${b.slice(0, 80)}${b.length > 80 ? '…' : ''}`);
+      } else if (r.nonEvm) unverified.add(`${label} to ${r.nonEvm} 0x${r.word}`);
+      else if (r.word.startsWith(ZERO12)) addresses.add('0x' + r.word.slice(24));
+      else unverified.add(`${label} 0x${r.word}`);
+    }
+  };
+  walk(data, depth);
+  return { addresses: [...addresses], unverified: [...unverified] };
 }
 
 // findings for one call a container runs: a CALL is decoded like a top-level call; a delegatecall is an authority
@@ -1531,23 +1694,41 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const calledTo = new Set(agentCalls.map((x) => lc(x.to)));
   const callHex = agentCalls.map((x) => lc(x.data || '0x').slice(2));
   const namedAt = (a) => { const h = lc(a).slice(2); for (const d of callHex) for (let i = d.indexOf(h); i !== -1; i = d.indexOf(h, i + 1)) if (i % 2 === 0) return true; return false; };
-  // red team AL-8: a recipient that receives nothing on this chain (a bridge's destination-chain recipient) is a
-  // candidate too: every address-shaped calldata word without contract code (eth_getCode), other than the sender, its
-  // measured accounts, known tokens and the addresses called. Read only when the host's new-recipient rule is on; past
-  // RECIPIENT_CODE_READS the recipients are incomplete and the policy fails closed. A failed read counts as no code.
+  // red team AL-8: a recipient that receives nothing on this chain is a candidate too. Read only when the host's
+  // new-recipient rule is on:
+  //   - the recipients of known bridge calls (bridgeRecipients, red team AL N-1): always, whatever this chain says about
+  //     the address (contract code, an EIP-7702 delegation, a call in the same batch); a recipient no address can stand
+  //     for (32 bytes with non-zero upper bytes, a non-EVM destination) "cannot be verified" and fails closed (policy.js);
+  //   - the target of a call without calldata (a value transfer, or a zero-value call that only names the address);
+  //   - every other address argument (argAddresses: typed for known signatures, decoded inside containers) and every call
+  //     target without contract code (eth_getCode; an EIP-7702 delegation designator 0xef0100… counts as no code): a
+  //     contract the agent calls with calldata, or names, is a protocol, not a payee.
+  // Never the sender, its measured accounts, known tokens or a burn address. Past RECIPIENT_CODE_READS addresses to read
+  // the recipients are incomplete and the policy fails closed; a failed read counts as no code. At most
+  // RECIPIENT_CODE_CONCURRENCY reads run at once (red team AL I-C: public RPCs rate-limit bursts).
   const recipientRule = !swapRoute && typeof ctx.recipientRule === 'function' && Boolean(ctx.recipientRule());
   const tokenSet = new Set([...Object.values(TOKENS[chain] || {}).map(([a]) => lc(a)), ...hostTokens.map(lc), ...tokens.map(lc), NATIVE]);
-  // never: the zero address and others that start with 10 zero bytes (burns, precompiles: no one's account, and their
-  // bytes match any zero padding in calldata)
-  const payable_ = (a) => !lc(a).slice(2).startsWith(LOOKALIKE_NUMBER_ZEROS);
-  const traced = [...new Set([...tracedTo, ...recipients])].filter((a) => payable_(a) && !measured.has(a) && a !== from && (calledTo.has(a) || namedAt(a)));
-  // only whole argument words (32-byte aligned after the selector, and inside a self-multicall's calls): a window at any
-  // byte offset turns numbers into "addresses"
-  const untraced = recipientRule ? [...new Set(agentCalls.filter((x) => !revokeOnly(x)).flatMap((x) => argAddresses(x.data)))].filter((a) => !measured.has(a) && a !== from && !tokenSet.has(a) && !calledTo.has(a) && !traced.includes(a)) : [];
-  const tooManyToRead = untraced.length > RECIPIENT_CODE_READS;
-  const codes = recipientRule && !tooManyToRead ? await Promise.all(untraced.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).catch(() => null))) : [];
-  const noCode = untraced.filter((a, i) => !tooManyToRead && (!codes[i] || codes[i] === '0x'));
-  const recipientCandidates = swapRoute ? null : [...new Set([...traced, ...noCode])];
+  const payable_ = (a) => !NOT_A_PAYEE(a) && !measured.has(a) && a !== from;
+  const traced = [...new Set([...tracedTo, ...recipients])].filter((a) => payable_(a) && (calledTo.has(a) || namedAt(a)));
+  const scanned = recipientRule ? agentCalls.filter((x) => !revokeOnly(x)) : [];
+  const bridged = scanned.map((x) => bridgeRecipients(x.data));
+  const bridgeTo = [...new Set(bridged.flatMap((b) => b.addresses))].filter(payable_);
+  const unverified = [...new Set(bridged.flatMap((b) => b.unverified))].map((u) => `${UNVERIFIED_RECIPIENT}${u}`);
+  const plainTo = [...new Set(scanned.filter((x) => x.data === '0x').map((x) => lc(x.to)))].filter((a) => payable_(a) && !tokenSet.has(a));
+  // red team AL N-3: when what comes back to the sender has no price (and is worth less than half of what leaves), the
+  // call cannot be read as an exchange: whoever took the sender's outflow is a payee. Not the contract whose own token
+  // comes back (a vault's or lending pool's share token: the deposit and its receipt).
+  const unpricedIn = new Set(ins.filter(([, t]) => px[t] == null).map(([, t]) => t));
+  const noWorthBack = recipientRule && unpricedIn.size > 0 && outs.length > 0 && inUsd * 2 <= outUsd;
+  const outflowPayees = noWorthBack ? [...recipients].filter((a) => payable_(a) && !unpricedIn.has(a)) : [];
+  const listed = new Set([...traced, ...bridgeTo, ...plainTo, ...outflowPayees]);
+  const untraced = [...new Set([...scanned.flatMap((x) => argAddresses(x.data)), ...scanned.map((x) => lc(x.to))])].filter((a) => payable_(a) && !tokenSet.has(a) && !listed.has(a));
+  const toRead = untraced.filter((a) => a !== to);
+  const tooManyToRead = toRead.length > RECIPIENT_CODE_READS;
+  const readCodes = recipientRule && !tooManyToRead ? await mapLimit(toRead, RECIPIENT_CODE_CONCURRENCY, (a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).catch(() => null)) : [];
+  const codeOf = new Map(toRead.map((a, i) => [a, readCodes[i]]));
+  const noCode = tooManyToRead ? [] : untraced.filter((a) => isNoCode(a === to ? code : codeOf.get(a)));
+  const recipientCandidates = swapRoute ? null : [...new Set([...traced, ...bridgeTo, ...plainTo, ...outflowPayees, ...noCode, ...unverified])];
   const recipientsIncomplete = lookalikeIncomplete || tooManyToRead;
   // contracts the agent calls with calldata other than a plain token transfer: an allowlisted or pinned contract counts as
   // known only there, never as the payee of a plain transfer (red team AL-2)
