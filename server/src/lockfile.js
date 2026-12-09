@@ -1,9 +1,16 @@
 // Cross-process file lock for the ledger (and the grant and session files): two writers never chain onto the same
 // head, and a spend's reservation (reserveSpend) is evaluated and claimed by one process at a time.
 //
-// The lock file holds its owner: { pid, host, token, started }. The owner refreshes the file's mtime (heartbeat) while
-// it works (lockHeartbeat, called from long loops such as policy-file budget counting). A waiter breaks a lock only
-// when it is certainly abandoned: its owner process is gone (same host), or its heartbeat is older than LOCK.staleMs.
+// The lock file holds its owner: { pid, host, token, started }. It is created atomically with its owner already in it:
+// the owner is written to a private `<lock>.<pid>.<token>.new` file, which is hard-linked into place (EEXIST while the
+// lock is held), so a live holder's lock is never seen empty, and a holder killed at any instant leaves a readable owner
+// or no lock at all (red team AK-1). Where hard links are not available (FAT, some network shares) the lock is created
+// with an exclusive open and then written; a write that fails removes the file again. The owner refreshes the file's
+// mtime (heartbeat) while it works (lockHeartbeat, called from long loops such as policy-file budget counting). A waiter
+// breaks a lock only when it is certainly abandoned: its owner process is gone (same host); it names this process's
+// pid, is not held here and was taken before this process started (a previous process with the same pid); it has no
+// readable owner and is older than LOCK.emptyGraceMs (a holder killed between creating and writing it, in an older
+// version or on a file system without hard links); or its heartbeat is older than LOCK.staleMs.
 // A lock whose owner is alive with a fresh heartbeat is never deleted, however long it is held (red team AA-1: a waiter
 // that deleted a live lock after 5 s let a second process reserve the same budget). A waiter that cannot take the lock
 // within LOCK.waitMs gets LockBusyError, and the caller refuses the spend (fail closed); a spend that already happened is
@@ -14,10 +21,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-export const LOCK = { waitMs: 15000, staleMs: 30000, heartbeatMs: 1000, pollMs: 10 };
+export const LOCK = { waitMs: 15000, staleMs: 30000, heartbeatMs: 1000, pollMs: 10, emptyGraceMs: 3000 };
 const BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']); // Windows reports a lock file being deleted as EPERM/EBUSY
+// no hard links on this file system (Windows reports FAT's ERROR_INVALID_FUNCTION as EISDIR)
+const NOLINK = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EINVAL', 'EISDIR']);
 const HOST = os.hostname();
+const STARTED_AT = Date.now() - Math.round(process.uptime() * 1000); // when this process started
 const held = new Map(); // lock file -> { token, beat }
+const noLinkDirs = new Set(); // directories where a hard link failed: exclusive open and write there
 
 export class LockBusyError extends Error {
   constructor(file) { super(`ledger is locked: ${file} is held by a running process (its heartbeat is fresh)`); this.code = 'ELOCKBUSY'; }
@@ -33,14 +44,20 @@ function inspect(file) {
     const st = fs.statSync(file);
     let owner = null;
     try { const o = JSON.parse(fs.readFileSync(file, 'utf8')); if (o && typeof o === 'object') owner = o; } catch { /* being written, or a lock of an older version (empty) */ }
-    return { mtimeMs: st.mtimeMs, owner };
+    return { mtimeMs: st.mtimeMs, owner, file };
   } catch (e) { return e.code === 'ENOENT' ? { gone: true } : null; }
 }
 /** Whether a lock held by someone else is certainly abandoned. */
 export function abandoned(info, now = Date.now()) {
   if (!info || info.gone) return false;
   const o = info.owner;
-  if (o && o.host === HOST && Number.isInteger(o.pid) && o.pid > 0 && o.pid !== process.pid && !alive(o.pid)) return true; // its process is gone
+  if (o && o.host === HOST && Number.isInteger(o.pid) && o.pid > 0) {
+    if (o.pid !== process.pid && !alive(o.pid)) return true; // its process is gone
+    // our own pid on a lock this process does not hold, taken before this process started: a previous process that had
+    // this pid (pid reuse after a crash or a restart). A lock another thread of this process took is newer than that.
+    if (o.pid === process.pid && !(info.file && held.has(info.file)) && Date.parse(o.started) < STARTED_AT) return true;
+  }
+  if (!o && now - info.mtimeMs > LOCK.emptyGraceMs) return true; // empty or unreadable long after any write
   return now - info.mtimeMs > LOCK.staleMs; // no heartbeat for staleMs: hung or another host's crash
 }
 // Moves the abandoned lock aside, and puts it back when it turns out to be a newer lock someone took in between.
@@ -64,7 +81,54 @@ export function breakLock(file, info) {
     try { o = JSON.parse(fs.readFileSync(aside, 'utf8')); } catch { /* empty */ }
     if ((o?.token ?? null) !== (now.owner?.token ?? null)) { try { fs.linkSync(aside, file); } catch { /* a lock exists again: that one stands */ } }
     try { fs.rmSync(aside, { force: true }); } catch { /* left for later */ }
-  } finally { try { fs.rmdirSync(guard); } catch { /* cleared as stale by another waiter */ } }
+  } finally {
+    sweepNew(file);
+    try { fs.rmdirSync(guard); } catch { /* cleared as stale by another waiter */ }
+  }
+}
+// Removes the private `<lock>.<pid>.<token>.new` files left by processes on this host that are gone (killed while
+// waiting for the lock). Run by breakers under the guard.
+function sweepNew(file) {
+  const dir = path.dirname(file), base = path.basename(file);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    const m = n.startsWith(`${base}.`) ? /^\.(\d+)\.[0-9a-f]+\.new$/.exec(n.slice(base.length)) : null;
+    if (!m || Number(m[1]) === process.pid) continue;
+    const p = path.join(dir, n);
+    try {
+      let o = null;
+      try { o = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { /* unreadable */ }
+      const gone = o ? o.host === HOST && o.pid === Number(m[1]) && !alive(o.pid) : Date.now() - fs.statSync(p).mtimeMs > LOCK.staleMs;
+      if (gone) fs.rmSync(p, { force: true });
+    } catch { /* gone, or in use */ }
+  }
+}
+// One attempt to create the lock with its owner in it: true when taken, false when someone holds it (or removes it).
+function create(file, tmp, body) {
+  const dir = path.dirname(file);
+  if (tmp && !noLinkDirs.has(dir)) {
+    try {
+      const t = Date.now() / 1000;
+      fs.utimesSync(tmp, t, t); // the lock's age counts from now, not from when the private file was written
+      fs.linkSync(tmp, file);
+      try { const t2 = Date.now() / 1000; fs.utimesSync(file, t2, t2); } catch { /* the release copes */ }
+      return true;
+    } catch (e) {
+      const noLink = NOLINK.has(e.code) || ((e.code === 'EPERM' || e.code === 'EACCES') && inspect(file)?.gone === true);
+      if (!noLink) { if (BUSY.has(e.code)) return false; throw e; }
+      noLinkDirs.add(dir);
+    }
+  }
+  let fd;
+  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (BUSY.has(e.code)) return false; throw e; }
+  try { fs.writeSync(fd, body); } catch (e) {
+    try { fs.closeSync(fd); } catch { /* */ }
+    try { fs.rmSync(file, { force: true }); } catch { /* an empty lock is broken after LOCK.emptyGraceMs */ }
+    throw e;
+  }
+  fs.closeSync(fd);
+  return true;
 }
 
 /** Runs fn while holding `file` (see above). Throws LockBusyError when the lock cannot be taken in LOCK.waitMs. */
@@ -72,20 +136,19 @@ export function withFileLock(fn, file) {
   if (held.has(file)) return fn(); // re-entrant: this process already holds it
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const token = randomBytes(12).toString('hex');
+  const body = JSON.stringify({ pid: process.pid, host: HOST, token, started: new Date().toISOString() });
+  let tmp = noLinkDirs.has(path.dirname(file)) ? null : `${file}.${process.pid}.${token}.new`;
+  if (tmp) { try { fs.writeFileSync(tmp, body, { flag: 'wx' }); } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* */ } tmp = null; } }
   const deadline = Date.now() + LOCK.waitMs;
-  for (;;) {
-    let fd = null;
-    try { fd = fs.openSync(file, 'wx'); } catch (e) {
-      if (!BUSY.has(e.code)) throw e;
+  try {
+    for (;;) {
+      if (create(file, tmp, body)) break;
       const info = inspect(file);
       if (Date.now() > deadline) throw new LockBusyError(file);
       if (abandoned(info)) { breakLock(file, info); continue; }
       sleep(LOCK.pollMs);
-      continue;
     }
-    try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, host: HOST, token, started: new Date().toISOString() })); } finally { fs.closeSync(fd); }
-    break;
-  }
+  } finally { if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { /* swept later by a breaker */ } } }
   held.set(file, { token, beat: Date.now() });
   try { return fn(); } finally {
     held.delete(file);
