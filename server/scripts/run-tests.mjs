@@ -52,6 +52,7 @@ export const STEPS = [
   "node test/redteam-075f.js",
   "node test/redteam-ab.js",
   "node test/redteam-ae.js",
+  "node test/lockfile.js",
   "node test/review-075.js",
   "node ../extension/test/simulation-errors.test.mjs",
   "node test/simulation-errors.js",

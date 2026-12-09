@@ -40,6 +40,16 @@ const P = await import('../src/policy.js');
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
+// waits for children asked to stop (a STOP file) to exit on their own; true when all did within `ms`. Only a child
+// still running after that is killed, and the caller's check fails.
+const stopAll = async (kids, ms = 60_000) => {
+  const exited = (k) => new Promise((r) => (k.exitCode != null || k.signalCode != null ? r() : k.on('exit', r)));
+  let timer;
+  const ok = await Promise.race([Promise.all(kids.map(exited)).then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), ms); })]);
+  clearTimeout(timer);
+  if (!ok) { kids.forEach((k) => k.kill()); await Promise.all(kids.map(exited)); }
+  return ok;
+};
 const ledger = () => (fs.existsSync(ENV.LEEWAY_LEDGER_LOG) ? fs.readFileSync(ENV.LEEWAY_LEDGER_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const A1 = 'ABCDEF0123456789';
 
@@ -429,7 +439,10 @@ const A1 = 'ABCDEF0123456789';
   const t0 = Date.now();
   const r0 = await I.withIdempotency({ key: 'evil-0', scope: evil, tool: 't', params }, async () => ({ status: 'sent' }));
   const oneRefusal = Date.now() - t0;
-  const loops = Array.from({ length: 6 }, (_, j) => spawn(process.execPath, ['--input-type=module', '-e', `const I = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'idempotency.js')).href)}); const s = I.firewallScope('evil', 'evil'); for (let i = 0; ; i++) await I.withIdempotency({ key: 'y${j}x' + i, scope: s, tool: 't', params: {} }, async () => ({ status: 'sent' }));`], { env: process.env, stdio: 'ignore' }));
+  // the loops stop on their own when STOP2 appears, between two calls: a process killed in the middle of a ledger write
+  // would leave its lock behind for the next test (red team AK-1)
+  const STOP2 = path.join(ROOT, 'new2-stop');
+  const loops = Array.from({ length: 6 }, (_, j) => spawn(process.execPath, ['--input-type=module', '-e', `const fs = await import('node:fs'); const I = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'idempotency.js')).href)}); const s = I.firewallScope('evil', 'evil'); for (let i = 0; !fs.existsSync(${JSON.stringify(STOP2)}); i++) await I.withIdempotency({ key: 'y${j}x' + i, scope: s, tool: 't', params: {} }, async () => ({ status: 'sent' }));`], { env: process.env, stdio: 'ignore' }));
   await new Promise((r) => setTimeout(r, 1500));
   const times = [];
   let threw = 0;
@@ -438,11 +451,11 @@ const A1 = 'ABCDEF0123456789';
     const t = Date.now();
     try { await I.withIdempotency({ key: `victim-${i}`, scope: I.toolScope('victim'), tool: 't', params }, async () => ({ status: 'sent', tx_hash: '0x1' })); times.push(Date.now() - t); } catch { threw++; }
   }
-  for (const k of loops) k.kill();
-  await Promise.all(loops.map((k) => new Promise((r) => (k.exitCode != null || k.signalCode != null ? r() : k.on('exit', r)))));
+  fs.writeFileSync(STOP2, '');
+  const loopsStopped = await stopAll(loops);
   times.sort((a, b) => a - b);
   const p95 = times[Math.floor(times.length * 0.95) - 1] ?? Infinity;
-  check(`NEW-2: a scope at its quota is refused without a scan (${oneRefusal} ms), and with 6 refusal loops the other agents' p95 stays under 500 ms`, r0.idempotency?.state === 'store_full' && oneRefusal < 100 && threw === 0 && p95 < 500, `p95 ${p95} ms, max ${times[times.length - 1]} ms, threw ${threw}`);
+  check(`NEW-2: a scope at its quota is refused without a scan (${oneRefusal} ms), and with 6 refusal loops the other agents' p95 stays under 500 ms`, r0.idempotency?.state === 'store_full' && oneRefusal < 100 && threw === 0 && p95 < 500 && loopsStopped, `p95 ${p95} ms, max ${times[times.length - 1]} ms, threw ${threw}${loopsStopped ? '' : ', a loop did not stop when asked'}`);
   for (const ff of evilFiles) fs.rmSync(ff, { force: true });
   I.maintainForTest(evil);
 
@@ -453,8 +466,8 @@ const A1 = 'ABCDEF0123456789';
   const racer = `import fs from 'node:fs'; import path from 'node:path';
 const I = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'idempotency.js')).href)}); const S = ${JSON.stringify(S)};
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-for (let i = 0; i < ${N}; i++) {
-  while (!fs.existsSync(path.join(S, 'go-' + i))) nap(1);
+rounds: for (let i = 0; i < ${N}; i++) {
+  while (!fs.existsSync(path.join(S, 'go-' + i))) { if (fs.existsSync(path.join(S, 'stop'))) break rounds; nap(1); }
   try { await I.withIdempotency({ key: 'race' + i, scope: I.toolScope('race'), tool: 't', params: {} }, async () => { fs.appendFileSync(path.join(S, 'runs-' + i), process.pid + '\\n'); return { status: 'sent' }; }); } catch (e) { fs.appendFileSync(path.join(S, 'err'), e.message.slice(0, 120) + '\\n'); }
   fs.writeFileSync(path.join(S, 'done-' + i + '-' + process.pid), '');
 }`;
@@ -473,8 +486,9 @@ for (let i = 0; i < ${N}; i++) {
     if (n > 1) doubles++;
     if (n === 0) none++;
   }
-  kids.forEach((k) => k.kill());
-  check(`NEW-4: ${K} processes released ${N} times on a stale lock of a dead holder: every key ran exactly once`, doubles === 0 && none === 0 && !fs.existsSync(lockF), `double runs ${doubles}, keys never run ${none}`);
+  fs.writeFileSync(path.join(S, 'stop'), '');
+  const kidsStopped = await stopAll(kids);
+  check(`NEW-4: ${K} processes released ${N} times on a stale lock of a dead holder: every key ran exactly once`, doubles === 0 && none === 0 && !fs.existsSync(lockF) && kidsStopped, `double runs ${doubles}, keys never run ${none}${kidsStopped ? '' : ', a racer did not stop when asked'}`);
   fs.rmSync(lockF, { force: true });
 }
 
