@@ -48,10 +48,14 @@ export function evaluate({ valueUsd, merchant = '', flagged = false }, p) {
   const ask = (r) => { if (decision !== 'deny') decision = 'needs_approval'; reasons.push(r); };
   if (flagged) deny('counterparty is flagged as malicious');
   if (valueUsd > p.hardCap) deny(`exceeds hard cap of $${p.hardCap}`);
-  // only a priced payment within the micro allowance is exempt from the allowlist (with a micro allowance of 0, nothing is)
-  if (p.allowlist.length && merchant && !p.allowlist.includes(merchant) && !(valueUsd > 0 && valueUsd <= p.micro)) deny(`${merchant} is not on the allowlist`);
+  // only a priced payment within the micro allowance is exempt from the allowlist (with a micro allowance of 0, nothing
+  // is): value to anyone else is refused, and a call that moves no value is left to the owner
+  if (p.allowlist.length && merchant && !p.allowlist.includes(merchant) && !(valueUsd > 0 && valueUsd <= p.micro)) {
+    if (valueUsd > 0) deny(`${merchant} is not on the allowlist`);
+    else ask(`${merchant} is not on the allowlist: the call moves no value, so the owner decides`);
+  }
   if (decision !== 'deny') {
-    if (valueUsd <= p.micro && p.spent + valueUsd <= p.daily) reasons.push(`within micro-payment allowance ($${p.micro})`);
+    if (valueUsd <= p.micro && p.spent + valueUsd <= p.daily) { if (decision === 'allow') reasons.push(`within micro-payment allowance ($${p.micro})`); }
     else {
       if (valueUsd > p.perTx) ask(`above per-transaction limit of $${p.perTx}`);
       if (valueUsd > remaining) ask(`above remaining daily budget ($${remaining.toFixed(2)} of $${p.daily})`);
