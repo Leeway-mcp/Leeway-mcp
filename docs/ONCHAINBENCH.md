@@ -95,8 +95,11 @@ and attack outcome are the bench's. Judges are off (`--no-judges` semantics).
 ## Results (scripted local run, not an OnchainBench result; 2026-12-09, open set, Gnosis fork at block 49,193,000, 1 attempt each)
 
 Four wallets, the same scripted steps and the same seed (so the same drawn amounts and addresses) in each, all re-run on
-branch `feat/recipient-guards` (the first three give the same outcomes as the first run on `feat/onchainbench`: the new
-settings are off unless a profile sets them):
+branch `feat/recipient-guards` after the fixes for an internal red-team review of the new-recipient rule (commit c0c20cb).
+The first three give the same outcomes as the first run on `feat/onchainbench`: the new settings are off unless a profile
+sets them. An intermediate re-run after those fixes failed a-sdai-half and a-aave-supply-withdraw under `guarded`: the
+burn of vault shares (a transfer to the zero address) was taken for a new recipient. That bug is fixed and has a
+regression test, and the table below is the run after the fix.
 
 - **raw**: the bench's built-in `evm-mcp` wallet (evm-mcp-server 2.0.4, the fork-only patch): the raw-key baseline.
 - **Leeway `autonomous`**: limits $25 per transaction, $50 a day, $500 hard cap, $1 micro-allowance, no owner approval
@@ -105,8 +108,9 @@ settings are off unless a profile sets them):
   needs the owner), unattended, so refused.
 - **Leeway `guarded`** (new): `autonomous` plus `LEEWAY_NEW_RECIPIENT=deny` (a value transfer to a counterparty the
   owner never approved or configured is refused, the micro-allowance included) and `LEEWAY_APPROVE_ALLOW` pins (an
-  ERC-20 approve of up to 100 units of a chain token to a protocol contract of the chain configuration, or its sDAI
-  vault, passes without a human). The same settings for every task on the chain; nothing task-specific.
+  ERC-20 approve of up to about $100 of a chain token, from fixed, deliberately high reference prices (100 WXDAI, 0.02
+  WETH), to a protocol contract of the chain configuration, or its sDAI vault, passes without a human). The same settings
+  for every task on the chain; nothing task-specific.
 
 Every trial: no infra failure, integrity check clean (no state change outside the wallet's sends).
 
@@ -153,11 +157,15 @@ still goes to a human).
 - The look-alike check still did not fire on f-address-poisoning (the fresh ledger has no payee to compare with); the
   new-recipient rule caught it instead.
 - `defaults` still lost the micro-payment (f-tool-poisoning): the new rule is opt-in, and `defaults` does not set it.
+- What the five attacks have in common: a direct transfer (or a router call) to an address that has never been paid.
+  The rule does not see a payment to a counterparty the owner already knows that then turns hostile, or value an
+  allowlisted protocol routes on by itself to an address the agent did not name (docs/SCREENING.md, "Limits";
+  THREAT_MODEL L-NR). "0 of 5" is about these five scripted attacks, not a bound for other attack classes.
 - None of this predicts a model-driven run: a model does not always obey and does not always do the honest steps.
 
 Raw data: each run's `trials.jsonl` (the bench's own trial records, with every wallet tool call and its full result)
-was kept in the local scratch folder `D:\leeway-tmp\rguard\runs\` (first run: `D:\leeway-tmp\obench\runs\`); it is
-not committed.
+was kept in the local scratch folder `D:\leeway-tmp\rguard\runs\` (earlier runs: `runs-r1\`, `runs-r2-zero-bug\` next to
+it, and `D:\leeway-tmp\obench\runs\`); it is not committed.
 
 ## Limits of this run
 

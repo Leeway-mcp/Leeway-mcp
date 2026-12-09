@@ -1550,7 +1550,9 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const recipientsIncomplete = lookalikeIncomplete || tooManyToRead;
   // contracts the agent calls with calldata other than a plain token transfer: an allowlisted or pinned contract counts as
   // known only there, never as the payee of a plain transfer (red team AL-2)
-  const calledContracts = [...new Set(agentCalls.filter((x) => x.data !== '0x' && !/^0x(a9059cbb|23b872dd)/.test(lc(x.data))).map((x) => lc(x.to)))];
+  // (the token of a plain transfer is called; its payee never counts as called, nor a native transfer's target)
+  const plainPayees = new Set(agentCalls.map((x) => lc(x.data || '0x')).flatMap((d) => (d.startsWith('0xa9059cbb') ? ['0x' + d.slice(34, 74)] : d.startsWith('0x23b872dd') ? ['0x' + d.slice(98, 138)] : [])));
+  const calledContracts = [...new Set(agentCalls.filter((x) => x.data !== '0x').map((x) => lc(x.to)).filter((a) => !plainPayees.has(a)))];
   const dirty = [...new Set(agentCalls.map((x) => dirtyAddressArgs(x.data)).filter(Boolean))];
   let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }), ...(unpriced && { unpriced: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park

@@ -128,5 +128,7 @@ const { pinAllows } = await import('../../src/approvalpins.js');
 const sim = await simulateTx({ ...ctx, approvalPinned: pinAllows }, { chain: 'base-sepolia', from: FROM, to: USDC, data: approve(SPENDER, 20_000_000n) });
 out._sim_pinned = sim.pinned_allowances ?? null;
 out._sim_pinned_verdict = sim.verdict;
+// a plain transfer of a non-curated, allowlisted token: the token is called, never taken for a new recipient (only the payee is)
+out.token_not_recipient = (await simulateTx({ ...ctx, approvalPinned: pinAllows }, { chain: 'base-sepolia', from: FROM, to: TKN, data: transfer(KNOWN, 10n ** 18n) })).policy?.newRecipients ?? null;
 out._approvals = Ap.listApprovals().length;
 console.log(JSON.stringify(out));

@@ -86,7 +86,7 @@ check('unset: no decision carries the new fields (recipients, recipientStatus, n
 check('policy file v2 "recipient": "new" denies a first payment with the environment setting off; a known counterparty passes; a swap (no recipients) is not tested', D('off', 'file_new') === 'deny' && D('off', 'file_known') === 'allow' && D('off', 'file_swap') === 'allow', JSON.stringify([pol.off.file_new.reasons, pol.off.file_known.reasons]));
 
 /* ================= send_transaction end to end ================= */
-const EXEC = { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${A('ab')},base-sepolia:${A('ac')},base-sepolia:${A('b4')}` };
+const EXEC = { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${A('ab')},base-sepolia:${A('ac')},base-sepolia:${A('b4')},base-sepolia:${A('7c')}` };
 const PINS = { LEEWAY_APPROVE_ALLOW: `base-sepolia:${A('5a')}:${USDC}:100,base-sepolia:${A('5c')}:${USDC}:100` };
 const ex = {
   unset: runFixture('recipient-guards-exec.mjs', EXEC),
@@ -106,6 +106,7 @@ for (const m of ['approve', 'deny', 'unattended']) {
   check(`${m}: known recipients, a swap back to the sender, an allowlisted pool's own routing, a grant's and a mandate's counterparty are sent`, ['native_micro_known', 'usdc_known', 'router_to_self', 'pool_supply', 'grant_named', 'mandate_named'].every((k) => sentOk(m, k)), ['native_micro_known', 'usdc_known', 'router_to_self', 'pool_supply', 'grant_named', 'mandate_named'].filter((k) => !sentOk(m, k)).map((k) => `${k}:${S(m, k)}:${ex[m][k].reason.slice(0, 160)}`).join(' | '));
 }
 check('a withdrawal that burns shares (a transfer to the zero address) is never a payment to a new recipient, in every mode', ['approve', 'deny', 'unattended'].every((m) => sentOk(m, 'pool_withdraw_burn')), ['approve', 'deny', 'unattended'].map((m) => `${m}:${S(m, 'pool_withdraw_burn')}:${ex[m].pool_withdraw_burn?.reason.slice(0, 120)}`).join(' | '));
+check('a plain transfer of an allowlisted, non-curated token to a known payee: the token contract (called) is not a new recipient', ['approve', 'deny'].every((m) => Array.isArray(ex[m].token_not_recipient) === false), JSON.stringify([ex.approve.token_not_recipient, ex.deny.token_not_recipient]));
 check('deny: the refusal is a policy deny (DO_NOT_SIGN), not an approval request', /DO_NOT_SIGN: policy denied: new recipient: /.test(ex.deny.native_micro_new.reason) && !ex.deny.native_micro_new.approval_id, ex.deny.native_micro_new.reason);
 check('approve: the owner approves the first payment once; the address is known afterwards (sent under the policy)', S('approve', 'owner_approved_new') === 'sent' && ex.approve.owner_approved_new.approved_by === ex.approve.native_micro_new.approval_id && sentOk('approve', 'after_owner_approval') && ex.approve.after_owner_approval.approved_by === 'policy');
 check('approve, then unattended mid-run: a new recipient is refused at once (no approval request), the reason says unattended', S('late', 'late') === 'blocked' && (ex.late.late.unattended || /unattended/.test(ex.late.late.reason)) && S('approve', 'late') === 'pending_approval', `${ex.late.late.reason.slice(0, 200)}`);
