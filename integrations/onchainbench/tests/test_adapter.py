@@ -85,7 +85,10 @@ def test_guarded_pins_protocol_spenders_for_chain_tokens():
     by = {tuple(p.split(":")[1:3]) for p in pins}
     sdai, wxdai, pool = fc.tokens["sDAI"].address.lower(), fc.wrapped.address.lower(), fc.protocols["aave_pool"].lower()
     assert (sdai, wxdai) in by and (pool, wxdai) in by  # the sDAI vault and the Aave pool may take WXDAI
-    assert all(p.startswith("gnosis:") and p.endswith(f":{L.PIN_MAX}") for p in pins)
+    assert all(p.startswith("gnosis:") for p in pins)
+    caps = {p.split(":")[2]: p.split(":")[3] for p in pins}
+    assert caps[wxdai] == "100" and caps[fc.tokens["WETH"].address.lower()] == "0.02"  # about $100 each, at high reference prices
+    assert L.token_cap("UNKNOWN") is None
     assert all(sp != tok for sp, tok in by)
     with tempfile.TemporaryDirectory() as d:
         env = L.server_env(chain="gnosis", chain_id=100, key=KEY, rpc_url="http://127.0.0.1:1/t", state=Path(d), allowlist=[], new_recipient="deny", pins=pins)

@@ -471,6 +471,7 @@ export function approvalCalls(data, depth = 0) {
  * check slow); when the cap is reached the result carries `truncated: true` and the caller fails closed (a human decides).
  */
 const ZERO12 = '0'.repeat(24);
+const RECIPIENT_CODE_READS = 256; // simulateTx: calldata addresses without a traced transfer whose code is read (AL-8)
 const LOOKALIKE_NUMBER_ZEROS = '0'.repeat(20);
 export const CALLDATA_ADDRESSES_MAX = 4096;
 export function calldataAddresses(data, max = CALLDATA_ADDRESSES_MAX) {
@@ -485,6 +486,61 @@ export function calldataAddresses(data, max = CALLDATA_ADDRESSES_MAX) {
   const list = [...out];
   if (out.size >= max) list.truncated = true;
   return list;
+}
+
+// Typed address arguments (red team AL-1). A contract compiled with ABI coder v1 (Solidity before 0.8: Uniswap V2
+// routers, Disperse, WETH9 ...) uses the low 20 bytes of an address argument and ignores the upper 12, so a word with
+// non-zero upper bytes pays an address that no clean, address-shaped word names. For the selectors whose signature is
+// known here, an address argument in the head with dirty upper bytes is reported (the caller parks the call, as
+// approvalCalls does for allowance calls); self-multicalls are decoded. Unknown selectors yield nothing.
+const ADDRESS_ARG_SIGS = {
+  '0x7ff36ab5': 'swapExactETHForTokens(uint256,address[],address,uint256)', '0x38ed1739': 'swapExactTokensForTokens(uint256,uint256,address[],address,uint256)',
+  '0x18cbafe5': 'swapExactTokensForETH(uint256,uint256,address[],address,uint256)', '0x8803dbee': 'swapTokensForExactTokens(uint256,uint256,address[],address,uint256)',
+  '0xfb3bdb41': 'swapETHForExactTokens(uint256,address[],address,uint256)', '0x4a25d94a': 'swapTokensForExactETH(uint256,uint256,address[],address,uint256)',
+  '0xf340fa01': 'deposit(address)', '0x6e553f65': 'deposit(uint256,address)', '0xba087652': 'redeem(uint256,address,address)', '0xb460af94': 'withdraw(uint256,address,address)',
+  '0x94bf804d': 'mint(uint256,address)', '0x617ba037': 'supply(address,uint256,address,uint16)', '0x69328dec': 'withdraw(address,uint256,address)',
+  '0x2f4f21e2': 'depositFor(address,uint256)', '0x205c2878': 'withdrawTo(address,uint256)', '0x474cf53d': 'depositETH(address,address,uint16)',
+};
+function headAddressSlots(label) {
+  const m = /^[A-Za-z0-9_]+\((.*)\)$/.exec(String(label));
+  if (!m || m[1].includes('(') || m[1].includes('.')) return null; // tuples and elided signatures: not decoded here
+  const types = m[1] ? m[1].split(',') : [];
+  return types.map((t, i) => (t.trim() === 'address' ? i : -1)).filter((i) => i >= 0);
+}
+const ADDRESS_SLOTS = Object.fromEntries([...Object.entries(SELECTORS), ...Object.entries(ADDRESS_ARG_SIGS)].map(([sel, label]) => [sel, { label, slots: headAddressSlots(label) }]).filter(([, v]) => v.slots?.length));
+/**
+ * Address-shaped argument words of a call (12 zero bytes, then 20 bytes not starting with LOOKALIKE_NUMBER_ZEROS), at
+ * whole-word offsets after the selector, and inside a self-multicall's calls. The candidates for recipients that receive
+ * nothing traced on this chain (simulateTx, red team AL-8); at most CALLDATA_ADDRESSES_MAX.
+ */
+export function argAddresses(data, depth = 0) {
+  const d = lc(data || '0x');
+  if (!hexBytes(d) || d.length < 10) return [];
+  const sel = d.slice(0, 10), a = d.slice(10);
+  const out = new Set();
+  if (sel in SELF_MULTICALLS && depth < MAX_MULTICALL_DEPTH) for (const c of decodeBytesArray(a, SELF_MULTICALLS[sel]) ?? []) for (const x of argAddresses(c, depth + 1)) out.add(x);
+  for (let i = 0; i + 64 <= a.length && out.size < CALLDATA_ADDRESSES_MAX; i += 64) {
+    const w = a.slice(i, i + 64);
+    if (w.startsWith(ZERO12) && !w.slice(24).startsWith(LOOKALIKE_NUMBER_ZEROS)) out.add('0x' + w.slice(24));
+  }
+  return [...out];
+}
+/** Why this calldata has an address argument with dirty upper bytes (a known signature), or null. */
+export function dirtyAddressArgs(data, depth = 0) {
+  const d = lc(data || '0x');
+  if (!hexBytes(d) || d.length < 10) return null;
+  const sel = d.slice(0, 10), a = d.slice(10);
+  if (sel in SELF_MULTICALLS && depth < MAX_MULTICALL_DEPTH) {
+    for (const c of decodeBytesArray(a, SELF_MULTICALLS[sel]) ?? []) { const why = dirtyAddressArgs(c, depth + 1); if (why) return why; }
+    return null;
+  }
+  const spec = ADDRESS_SLOTS[sel];
+  if (!spec) return null;
+  for (const i of spec.slots) {
+    const w = a.slice(i * 64, i * 64 + 64);
+    if (w.length === 64 && !w.startsWith(ZERO12)) return `${spec.label}: address argument ${i + 1} has non-zero upper bytes (the contract may pay its low 20 bytes, 0x${w.slice(24)})`;
+  }
+  return null;
 }
 
 // findings for one call a container runs: a CALL is decoded like a top-level call; a delegatecall is an authority
@@ -1429,11 +1485,20 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     ...logGrants.map(({ to: t, g }) => ({ token: t, from_logs: g.label, authority: true })),
   ];
   const approving = grantedAllowances.length > 0;
+  // the call is exactly one approve(spender, amount) (nothing before or after it, a clean address word) that the planner
+  // expects or the owner pinned: not a raw contract call for the strict rule (red team AL I-1: a pinned approve inside
+  // a token's multicall never carries the other methods past it)
+  const soleApprove = (x) => {
+    const d = lc(x.data || '0x');
+    if (!/^0x095ea7b3[0-9a-f]{128}$/.test(d) || d.slice(10, 34) !== ZERO12) return false;
+    const sp = '0x' + d.slice(34, 74), amt = BigInt('0x' + d.slice(74, 138));
+    return isExpected(lc(x.to), sp, amt) || isPinned(lc(x.to), sp, amt);
+  };
   // Optional host rule (the MCP server's strict contract calls): calldata to a contract the owner has not
   // allowlisted needs a human whatever its USD value. The exact approve a swap planned is not counted.
   // A swap route built by swapQuote (router already pinned) is not a raw contract call.
   const contractReasons = typeof ctx.contractCallCheck === 'function'
-    ? [...new Set((await Promise.all([...pre, ...(swapRoute ? [] : [call])].filter((x) => x.data !== '0x' && !isFundingCall(x) && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && (isExpected(lc(x.to), g.spender, g.amount) || isPinned(lc(x.to), g.spender, g.amount))))
+    ? [...new Set((await Promise.all([...pre, ...(swapRoute ? [] : [call])].filter((x) => x.data !== '0x' && !isFundingCall(x) && !soleApprove(x))
       .map((x) => ctx.contractCallCheck(chain, x.to, x.data, { from, rpc: ctx.rpc })))).filter(Boolean))]
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
@@ -1460,9 +1525,32 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // payee in a transfer, a router or bridge recipient argument. Value an allowlisted protocol routes on by its own code
   // (an Aave aToken, a vault's strategy) is not a recipient the agent chose; the protocol is the counterparty. Swap
   // routes (merchant kyberswap) are not payments to a recipient: no candidates, the rule does not apply.
-  const named = new Set([...all.filter((x) => !isFundingCall(x)).map((x) => lc(x.to)), ...scans.flat()]);
-  const recipientCandidates = swapRoute ? null : [...new Set([...tracedTo, ...recipients])].filter((a) => named.has(a) && !measured.has(a) && a !== from);
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  // "Named" (red team AL-1): the address called, or its 20 bytes anywhere in the calldata at a byte boundary, whatever
+  // precedes them (a dirty address word, a packed encoding). Address arguments with dirty upper bytes are parked below.
+  const agentCalls = all.filter((x) => !isFundingCall(x));
+  const calledTo = new Set(agentCalls.map((x) => lc(x.to)));
+  const callHex = agentCalls.map((x) => lc(x.data || '0x').slice(2));
+  const namedAt = (a) => { const h = lc(a).slice(2); for (const d of callHex) for (let i = d.indexOf(h); i !== -1; i = d.indexOf(h, i + 1)) if (i % 2 === 0) return true; return false; };
+  // red team AL-8: a recipient that receives nothing on this chain (a bridge's destination-chain recipient) is a
+  // candidate too: every address-shaped calldata word without contract code (eth_getCode), other than the sender, its
+  // measured accounts, known tokens and the addresses called. Read only when the host's new-recipient rule is on; past
+  // RECIPIENT_CODE_READS the recipients are incomplete and the policy fails closed. A failed read counts as no code.
+  const recipientRule = !swapRoute && typeof ctx.recipientRule === 'function' && Boolean(ctx.recipientRule());
+  const tokenSet = new Set([...Object.values(TOKENS[chain] || {}).map(([a]) => lc(a)), ...hostTokens.map(lc), ...tokens.map(lc), NATIVE]);
+  const traced = [...new Set([...tracedTo, ...recipients])].filter((a) => !measured.has(a) && a !== from && (calledTo.has(a) || namedAt(a)));
+  // only whole argument words (32-byte aligned after the selector, and inside a self-multicall's calls): a window at any
+  // byte offset turns numbers into "addresses"
+  const untraced = recipientRule ? [...new Set(agentCalls.filter((x) => !revokeOnly(x)).flatMap((x) => argAddresses(x.data)))].filter((a) => !measured.has(a) && a !== from && !tokenSet.has(a) && !calledTo.has(a) && !traced.includes(a)) : [];
+  const tooManyToRead = untraced.length > RECIPIENT_CODE_READS;
+  const codes = recipientRule && !tooManyToRead ? await Promise.all(untraced.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).catch(() => null))) : [];
+  const noCode = untraced.filter((a, i) => !tooManyToRead && (!codes[i] || codes[i] === '0x'));
+  const recipientCandidates = swapRoute ? null : [...new Set([...traced, ...noCode])];
+  const recipientsIncomplete = lookalikeIncomplete || tooManyToRead;
+  // contracts the agent calls with calldata other than a plain token transfer: an allowlisted or pinned contract counts as
+  // known only there, never as the payee of a plain transfer (red team AL-2)
+  const calledContracts = [...new Set(agentCalls.filter((x) => x.data !== '0x' && !/^0x(a9059cbb|23b872dd)/.test(lc(x.data))).map((x) => lc(x.to)))];
+  const dirty = [...new Set(agentCalls.map((x) => dirtyAddressArgs(x.data)).filter(Boolean))];
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }), ...(unpriced && { unpriced: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
@@ -1470,10 +1558,12 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...parkReasons(policy), reason].filter((r, i, a) => a.indexOf(r) === i) };
   };
+  const UNPRICED = 'outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)';
   if (unpriced && policy.decision === 'allow') {
     const { grant, coveredReasons, ...rest } = policy;
-    policy = { ...rest, decision: 'needs_approval', reasons: ['outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)'] };
-  }
+    policy = { ...rest, decision: 'needs_approval', reasons: [UNPRICED] };
+  } else if (unpriced) park(UNPRICED); // the reasons already there (a new recipient) stay; a deny stays a deny
+  if (dirty.length) park(`an address argument has non-zero upper bytes, so the address the contract uses may differ from what the calldata shows: ${dirty.join('; ')}; a human decides`);
   if (untracedAccount) park('the call goes through a smart account or Safe and its transfers could not be traced: what leaves the account is unknown, so a human decides');
   if (unmeasuredBlocks) park(`could not measure account balances (${unmeasured.join('; ')}): what leaves the sender and the accounts it reaches is unknown, so a human decides`);
   if (unattributed.length) park(`a measured balance dropped by more than the traced transfers explain (${unattributed.map(([o, t]) => `${symOf(t)} of ${o === from ? 'the sender' : o}`).join(', ')}): no recipient can be attributed, so a human decides`);

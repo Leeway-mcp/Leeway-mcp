@@ -61,6 +61,11 @@ export function parseRpcOverride(name, value) {
 export function rpcOverrides(chains, env = process.env) {
   const overrides = {}, errors = [];
   const byName = new Map(Object.entries(RPC_ENV).filter(([c]) => chains.includes(c)).map(([c, n]) => [n, c]));
+  // red team AL-6: Windows environment names are case-insensitive, but only the upper-case spelling is read here: an
+  // override spelled in another case would silently leave the chain on its public RPC, so it is an error instead
+  for (const name of Object.keys(env).filter((k) => !k.startsWith(PREFIX) && k.toUpperCase().startsWith(PREFIX)).sort()) {
+    if (String(env[name] ?? '').trim()) errors.push(`${name} is not read: RPC overrides are spelled in upper case (${name.toUpperCase()})`);
+  }
   for (const name of Object.keys(env).filter((k) => k.startsWith(PREFIX)).sort()) {
     const chain = byName.get(name);
     if (!chain && String(env[name] ?? '').trim()) {

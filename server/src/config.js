@@ -171,7 +171,7 @@ export function parseContractAllowlist(v) {
 }
 /**
  * LEEWAY_APPROVE_ALLOW (allowance pins, approvalpins.js): comma or space separated entries
- *   [<chain>:]<spender 0x address>:<token 0x address>:<max whole token units>
+ *   <chain>:<spender 0x address>:<token 0x address>:<max whole token units>   (the chain is required)
  * The same chain, spender and token given twice keep the LOWER max. Pure (no environment); chain names are checked by
  * approvalpins.js, like contracts.js checks the contract allowlist's.
  * @returns {{pins: {chain: string, spender: string, token: string, max: string}[], errors: string[]}}
@@ -181,9 +181,12 @@ export function parseApprovePins(v, name = 'LEEWAY_APPROVE_ALLOW') {
   const ADDR = /^0x[0-9a-f]{40}$/, ZERO = '0x' + '0'.repeat(40);
   for (const raw of String(v ?? '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)) {
     const parts = raw.toLowerCase().split(':');
-    const [chain, spender, token, max] = parts.length === 4 ? parts : parts.length === 3 ? ['*', ...parts] : [];
-    const why = !spender ? 'expected [<chain>:]<spender 0x address>:<token 0x address>:<max token units>'
-      : chain !== '*' && !/^[a-z0-9][a-z0-9-]*$/.test(chain) ? `"${chain}" is not a chain name`
+    const [chain, spender, token, max] = parts.length === 4 ? parts : [];
+    // the chain is required (red team AL I-2): the same address on another chain may be another contract (CREATE2 /
+    // CREATE3 deployers let anyone claim an address there)
+    const why = parts.length === 3 ? 'name the chain: <chain>:<spender 0x address>:<token 0x address>:<max token units> (the same address can be a different contract on another chain)'
+      : !spender ? 'expected <chain>:<spender 0x address>:<token 0x address>:<max token units>'
+      : !/^[a-z0-9][a-z0-9-]*$/.test(chain) ? `"${chain}" is not a chain name`
       : !ADDR.test(spender) ? 'the spender is not a 0x address'
       : !ADDR.test(token) ? 'the token is not a 0x address'
       : spender === ZERO || token === ZERO ? 'the zero address cannot be pinned'

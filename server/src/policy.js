@@ -133,7 +133,7 @@ export const policy = {
   // look-alike recipients (address poisoning): first and last hex characters compared; lower is stricter
   lookalikePrefix: lookalikeChars('LEEWAY_LOOKALIKE_PREFIX', LOOKALIKE_PREFIX),
   lookalikeSuffix: lookalikeChars('LEEWAY_LOOKALIKE_SUFFIX', LOOKALIKE_SUFFIX),
-  // first payments to new recipients (LEEWAY_NEW_RECIPIENT): off (default), approve or deny; see recipientKnown
+  // first payments to new recipients (LEEWAY_NEW_RECIPIENT): off (default), approve or deny; see recipientChecker
   newRecipient: (() => { const r = newRecipientSetting(env); if (r.error) configErrors.push(r.error); return r.mode; })(),
 };
 
@@ -382,17 +382,20 @@ export function agentReason(r) {
 /* ---------------- new recipients (LEEWAY_NEW_RECIPIENT) ---------------- */
 // A value transfer or x402 / MPP payment to a counterparty the owner never dealt with is parked (approve) or refused (deny),
 // whatever its size: the micro-allowance and the limits are about amounts, and a drain that stays inside them pays a
-// fresh address. "Known" (recipientKnown) is what the owner meant, never what the policy let through on its own:
+// fresh address. "Known" (recipientChecker) is what the owner meant, never what the policy let through on its own:
 //   - the owner's configuration: the allowlist and the counterparty budgets (from the environment as it was before an
-//     untrusted config file, like the look-alike check), the contracts on LEEWAY_CONTRACT_ALLOWLIST for this chain and
-//     the spenders pinned in LEEWAY_APPROVE_ALLOW (an untrusted file can only narrow both);
+//     untrusted config file, like the look-alike check); the contracts on LEEWAY_CONTRACT_ALLOWLIST for this chain and
+//     the spenders pinned in LEEWAY_APPROVE_ALLOW (an untrusted file can only narrow both) only as a contract the agent
+//     CALLS with calldata (`called`), never as the payee of a plain token or native transfer (red team AL-2: value
+//     parked in a sweepable router is anyone's);
 //   - the verified ledger: a spend an owner approval covered (counterparty, pay-to, confirmed addresses), or one charged
 //     to a grant, session or intent mandate (its counterparty) (rememberOwnerSeen);
 //   - an owner grant or budget session on record that names it (any but an unsigned one: the owner named it), or an
 //     approved, recorded intent mandate (the resolver intents.js registers).
 // An x402 merchant host on the allowlist is known, so it is exempt. Checked: the counterparty and the recipients the
-// caller passes (onchain.js: addresses that receive value and that the agent named). Callers that pass no `recipients`
-// (swaps, older callers) are not checked.
+// caller passes (onchain.js: addresses that receive value and that the agent named, and calldata addresses without
+// code). Callers that pass no `recipients` (swaps, older callers) are not checked. More than RECIPIENTS_MAX candidates, or
+// a caller that could not list them all (`recipientsIncomplete`), fails closed like a new recipient (red team AL-3).
 let mandateNames = null;
 /** Called by intents.js once at load: fn(usage, now, agentId) -> Set of counterparties (addresses, hosts) its mandates name. */
 export function setMandateNamesResolver(fn) { mandateNames = typeof fn === 'function' ? fn : null; }
@@ -418,21 +421,41 @@ function knownContracts(chain) {
 }
 const OWNER_GRANT_STATUSES = new Set(['active', 'used_up', 'expired', 'revoked']); // not: unsigned, unscoped
 const OWNER_SESSION_STATUSES = new Set(['active', 'used_up', 'expired', 'ended']); // not: invalid, unsigned
-/** Whether the owner knows counterparty `x` (normalised), see above. `host`: the x402 session key of the paid URL. */
-function recipientKnown(c, x, { chain = null, host = '', agentId = null, now = Date.now(), claims = readClaims() } = {}) {
-  if (!x) return true;
-  if (configCpSet().has(x) || c.ownerSeen.has(x) || knownContracts(chain).has(x)) return true;
-  if (readGrants().some((g) => typeof g?.counterparty === 'string' && normCounterparty(g.counterparty) === x && sameAgent(g, agentId) && OWNER_GRANT_STATUSES.has(grantView(g, c, now, claims).status))) return true;
-  if (!/^0x[0-9a-f]{40}$/.test(x) && readSessions().some((s) => sameAgent(s, agentId) && Array.isArray(s.merchants) && s.merchants.some((m) => { try { return sessionMerchantMatches(m, host || x) || sessionMerchantMatches(m, x); } catch { return false; } }) && OWNER_SESSION_STATUSES.has(sessionView(s, c, now, claims).status))) return true;
-  if (mandateNames) { try { if (mandateNames((id) => mandateUsageIn(c, claims, String(id)), now, agentId).has(x)) return true; } catch { /* unknown: not known */ } }
-  return false;
+export const RECIPIENTS_MAX = 4096;
+/**
+ * A checker for one decision: known(x) says whether the owner knows counterparty `x` (normalised), see above. The owner
+ * records (grants, sessions, mandates) are read once, on the first address the configuration and the ledger do not know,
+ * so thousands of candidates cost set lookups. `called`: the contracts the agent calls with calldata; `host`: the x402
+ * session key of the paid URL.
+ */
+function recipientChecker(c, { chain = null, host = '', agentId = null, now = Date.now(), claims = readClaims(), called = [] } = {}) {
+  const calledSet = new Set((Array.isArray(called) ? called : []).map((a) => String(a).toLowerCase()));
+  let records = null;
+  const load = () => {
+    if (records) return records;
+    const grants = new Set(readGrants().filter((g) => typeof g?.counterparty === 'string' && sameAgent(g, agentId) && OWNER_GRANT_STATUSES.has(grantView(g, c, now, claims).status)).map((g) => normCounterparty(g.counterparty)));
+    const sessions = readSessions().filter((s) => sameAgent(s, agentId) && Array.isArray(s.merchants) && OWNER_SESSION_STATUSES.has(sessionView(s, c, now, claims).status)).flatMap((s) => s.merchants);
+    let mandates = new Set();
+    if (mandateNames) { try { mandates = mandateNames((id) => mandateUsageIn(c, claims, String(id)), now, agentId); } catch { /* unknown: not known */ } }
+    return (records = { grants, sessions, mandates });
+  };
+  return (x) => {
+    if (!x) return true;
+    if (configCpSet().has(x) || c.ownerSeen.has(x) || (calledSet.has(x) && knownContracts(chain).has(x))) return true;
+    const r = load();
+    if (r.grants.has(x) || r.mandates.has(x)) return true;
+    if (!/^0x[0-9a-f]{40}$/.test(x) && r.sessions.some((m) => { try { return sessionMerchantMatches(m, host || x) || sessionMerchantMatches(m, x); } catch { return false; } })) return true;
+    return false;
+  };
 }
 /** Whether policy file `doc` tests the recipient condition (then the status is computed even with LEEWAY_NEW_RECIPIENT off). */
 const docUsesRecipient = (doc) => Boolean(doc?.rules?.some((r) => r?.when?.recipient));
 const NEW_RECIPIENT_TAG = 'new recipient: ';
-const newRecipientReason = (list, mode, unattended) => `${NEW_RECIPIENT_TAG}${list.join(', ')} ${list.length > 1 ? 'are' : 'is'} not known to the owner (never paid with an owner approval or under an owner grant, session or mandate, not on the allowlist, in the counterparty budgets or the contract allowlist) and LEEWAY_NEW_RECIPIENT=${policy.newRecipient}${unattended && policy.newRecipient === 'approve' ? ' in unattended mode' : ''}: ${mode === 'deny' ? 'a first payment to it is refused' : 'the owner decides a first payment to it'} whatever the amount (no micro-allowance, grant, session or mandate covers it)`;
+const newRecipientReason = (list, mode, unattended, tooMany = false) => tooMany ? `${NEW_RECIPIENT_TAG}too many recipients to check (more than ${RECIPIENTS_MAX} addresses, or not every address could be read) and LEEWAY_NEW_RECIPIENT=${policy.newRecipient}${unattended && policy.newRecipient === 'approve' ? ' in unattended mode' : ''}: ${mode === 'deny' ? 'refused' : 'the owner decides'} (no micro-allowance, grant, session or mandate covers it)` : `${NEW_RECIPIENT_TAG}${list.join(', ')} ${list.length > 1 ? 'are' : 'is'} not known to the owner (never paid with an owner approval or under an owner grant, session or mandate, not on the allowlist, in the counterparty budgets or the contract allowlist) and LEEWAY_NEW_RECIPIENT=${policy.newRecipient}${unattended && policy.newRecipient === 'approve' ? ' in unattended mode' : ''}: ${mode === 'deny' ? 'a first payment to it is refused' : 'the owner decides a first payment to it'} whatever the amount (no micro-allowance, grant, session or mandate covers it)`;
 /** True for a new-recipient reason. */
 export const isNewRecipientReason = (r) => String(r).startsWith(NEW_RECIPIENT_TAG);
+/** Whether the new-recipient rule or the policy file's recipient condition needs the recipients (simulateTx reads code for them). */
+export const recipientRuleActive = () => policy.newRecipient !== 'off' || docUsesRecipient(policyFile.doc);
 
 // The head the next append chains onto (c.tip): the seq and hash of the last line that carries both. A line that does not
 // (too long, not JSON, no seq or hash) takes the next seq and keeps the hash before it, so an append after a bad line
@@ -1573,7 +1596,7 @@ function stateSeen(c, now, claims = readClaims(), agent = undefined) {
   return { ...st, spentUsd: round(st.spentUsd + (seen - ledgerOnly)) };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -1635,19 +1658,24 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const scanIncomplete = Boolean(lookalikeIncomplete) && decision !== 'deny';
   if (scanIncomplete) ask('the calldata holds more address-shaped words than the look-alike check reads, so not every recipient could be compared with the addresses known to the owner: a human decides (no micro-allowance, grant, session or mandate covers it)', 'lookalike');
   const lookalikeBlock = lookalikes.length > 0 || scanIncomplete;
-  // first payments to new recipients (LEEWAY_NEW_RECIPIENT, see recipientKnown): checked when the caller names the
+  // first payments to new recipients (LEEWAY_NEW_RECIPIENT, see recipientChecker): checked when the caller names the
   // recipients (value transfers, x402 / MPP payments) and the rule is on, or the policy file tests the condition. The
   // rule itself applies to spends that move value; a deny is sticky, so nothing below (micro-allowance, grant, session,
   // mandate) covers it, and an approve is never covered by a grant, session or mandate either (newRecipientBlock).
-  const checked = Array.isArray(recipients) && (policy.newRecipient !== 'off' || recipientStatus) && decision !== 'deny'
-    ? [...new Set([who, ...recipients.filter((x) => typeof x === 'string').map((x) => normCounterparty(x))].filter(Boolean))].slice(0, 64) : null;
+  const allChecked = Array.isArray(recipients) && (policy.newRecipient !== 'off' || recipientStatus) && decision !== 'deny'
+    ? [...new Set([who, ...recipients.filter((x) => typeof x === 'string').map((x) => normCounterparty(x))].filter(Boolean))] : null;
+  // red team AL-3: above the cap, or when the caller could not list every recipient, the check fails closed
+  const tooMany = Boolean(allChecked) && (allChecked.length > RECIPIENTS_MAX || recipientsIncomplete === true);
+  const checked = allChecked && allChecked.length > RECIPIENTS_MAX ? allChecked.slice(0, RECIPIENTS_MAX) : allChecked;
   const rChain = typeof action?.chain === 'string' ? action.chain.toLowerCase() : null;
-  const newRecipients = checked ? checked.filter((x) => !recipientKnown(c, x, { chain: rChain, host: typeof x402Host === 'string' ? x402Host : '', agentId: agent == null || agent === '' ? null : String(agent), now, claims })) : [];
-  const newRecipientBlock = policy.newRecipient !== 'off' && newRecipients.length > 0 && valueUsd > 0;
+  const known = checked ? recipientChecker(c, { chain: rChain, host: typeof x402Host === 'string' ? x402Host : '', agentId: agent == null || agent === '' ? null : String(agent), now, claims, called }) : null;
+  const newRecipients = checked ? checked.filter((x) => !known(x)) : [];
+  // value without a price and NFTs count as value (red team AL-4): the rule applies and its reason stays
+  const newRecipientBlock = policy.newRecipient !== 'off' && (newRecipients.length > 0 || tooMany) && (valueUsd > 0 || unpriced === true);
   if (newRecipientBlock) {
     const unattended = unattendedSetting().deny; // nobody will decide: approve reads as deny
     const mode = policy.newRecipient === 'deny' || unattended ? 'deny' : 'approve';
-    const why = newRecipientReason(newRecipients, mode, unattended);
+    const why = newRecipientReason(newRecipients, mode, unattended, tooMany && !newRecipients.length);
     if (mode === 'deny') deny(why); else ask(why, 'new_recipient');
   }
   if (decision !== 'deny') {
@@ -1689,7 +1717,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
   const isX402 = x402 === true || Boolean(host);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scanIncomplete && { lookalikeIncomplete: true }), ...(checked && { recipients: checked.filter((x) => x !== who), recipientStatus: newRecipients.length ? 'new' : 'known' }), ...(newRecipients.length && { newRecipients }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scanIncomplete && { lookalikeIncomplete: true }), ...(checked && { recipients: checked.filter((x) => x !== who), ...(Array.isArray(called) && called.length && { called: [...called] }), ...(tooMany && { recipientsIncomplete: true }), recipientStatus: newRecipients.length || tooMany ? 'new' : 'known' }), ...(newRecipients.length && { newRecipients }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
@@ -1767,7 +1795,11 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
   // look-alike addresses an owner approval confirmed (the decision's `lookalike` targets): written with the spend, so
   // they are known from then on wherever the spend found them (rememberCounterparty)
   // and the new recipients it confirmed (LEEWAY_NEW_RECIPIENT: an address the agent named behind the counterparty)
-  const confirmedList = approvalId ? [...new Set([...(Array.isArray(decision?.lookalike) ? decision.lookalike.map((l) => normAddress(l?.address)) : []), ...(Array.isArray(decision?.newRecipients) ? decision.newRecipients.map((a) => normAddress(a)) : [])].filter(Boolean))].slice(0, LOOKALIKE_CONFIRMED_MAX) : [];
+  // only those the owner was shown: a new recipient counts as confirmed when the approval request's reasons named it in a
+  // new-recipient reason (red team AL-4: approving an "unpriced value" request never confirms an address)
+  const shown = approvalId && Array.isArray(decision?.newRecipients) && decision.newRecipients.length ? (approvalItems().find((a) => String(a?.id ?? '').toUpperCase() === approvalId)?.reasons ?? []).filter(isNewRecipientReason).join(' ').toLowerCase() : '';
+  const confirmedNew = shown ? decision.newRecipients.map((a) => normAddress(a)).filter((a) => a && shown.includes(a)) : [];
+  const confirmedList = approvalId ? [...new Set([...(Array.isArray(decision?.lookalike) ? decision.lookalike.map((l) => normAddress(l?.address)) : []), ...confirmedNew].filter(Boolean))].slice(0, LOOKALIKE_CONFIRMED_MAX) : [];
   const confirmed = approvalId && (Array.isArray(decision?.lookalike) || confirmedList.length) ? confirmedList : null;
   const simTag = sim && typeof sim === 'object' && /^[0-9a-f]{64}$/.test(String(sim.sha256)) ? { sha256: String(sim.sha256), verdict: String(sim.verdict ?? 'unknown').replace(CTRL_RE, ' ').slice(0, 32) } : null;
   const at = new Date(now).toISOString();
@@ -2244,7 +2276,7 @@ function reserveLocked(prior, valueUsd, now) {
     // multi-agent mode: re-evaluated for the same agent (its own budget, velocity and grants), never without one
     // the parties of the original decision (x402 pay-to, token recipients), for the policy file's party budgets; screening
     // stays as it was here (screen: the counterparty only: the original decision screened the parties it had to)
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], screen: [], ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true }), now };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], screen: [], ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
     // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
@@ -2741,7 +2773,7 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     // a recipient no mandate names (LEEWAY_NEW_RECIPIENT; a counterparty an approved mandate names is known already)
     if (policy.newRecipient !== 'off' && Array.isArray(prior?.newRecipients) && prior.newRecipients.length) return { refused: [{ why: `a mandate never covers a first payment to a recipient the owner does not know (${prior.newRecipients.join(', ')})` }], policy: prior };
     const kinds = [];
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true }), now };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
     const p = evaluateEnv({ ...args, kindsOut: kinds, ledgerLocked: true });
     if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
     const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));

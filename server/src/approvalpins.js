@@ -3,11 +3,11 @@
 // to any other spender, Permit2, permits, NFT and operator rights still need a human, and an approval to a plain
 // wallet (no contract code) is refused whatever the pins say (the simulation's drainer-pattern warning).
 //
-//   LEEWAY_APPROVE_ALLOW="gnosis:0xspender:0xtoken:100, 0xspender2:0xtoken2:25.5"
+//   LEEWAY_APPROVE_ALLOW="gnosis:0xspender:0xtoken:100, base:0xspender2:0xtoken2:25.5"
 //
-// Each entry: [<chain>:]<spender>:<token>:<max>, comma or space separated. <max> is in whole token units (decimals read
+// Each entry: <chain>:<spender>:<token>:<max>, comma or space separated (the chain is required: red team AL I-2). <max> is in whole token units (decimals read
 // from the token on chain, like the simulation shows the amount); a fraction finer than the token's decimals is cut
-// (stricter). Without a chain the pin holds on every chain. The same spender and token pinned twice keep the LOWER max.
+// (stricter). The same spender and token pinned twice keep the LOWER max.
 // A malformed entry is a configuration error (the server refuses to start), never silently dropped.
 //
 // Loosening, so env-only in spirit: an untrusted config file can only narrow pins the environment already sets
