@@ -39,6 +39,8 @@ const rpc = async (c, method, params) => {
       if (to === ROUTER) return [xfer(NATIVE, x.from, POOL, v), xfer(USDC, POOL, '0x' + d.slice(10 + 64 * 2 + 24, 10 + 64 * 3), 300_000n)];
       // supply(asset, amount, onBehalfOf, referral): the asset goes to the pool's share token (named nowhere in the
       // calldata), the share token is minted to onBehalfOf
+      // withdraw(asset, amount, to): the share token is burned (to the zero address), the asset paid back to `to`
+      if (to === POOL && d.startsWith('0x69328dec')) return [xfer(POOL_SHARE, x.from, '0x' + '0'.repeat(40), BigInt('0x' + d.slice(74, 138))), xfer(USDC, POOL_SHARE, '0x' + d.slice(162, 202), BigInt('0x' + d.slice(74, 138)))];
       if (to === POOL) return [xfer(USDC, x.from, POOL_SHARE, BigInt('0x' + d.slice(74, 138))), xfer(POOL_SHARE, '0x' + '0'.repeat(40), '0x' + d.slice(162, 202), BigInt('0x' + d.slice(74, 138)))];
       // deposit(depositor, recipient, token, amount, destChainId): the bridge takes the tokens here, pays `recipient` elsewhere
       if (to === BRIDGE) return v > 0n ? [xfer(NATIVE, x.from, BRIDGE, v)] : [xfer(USDC, x.from, BRIDGE, BigInt('0x' + d.slice(10 + 64 * 3, 10 + 64 * 4)))];
@@ -84,6 +86,7 @@ await step('usdc_known', USDC, { data: transfer(KNOWN, 3_000_000n) });
 await step('router_to_new', ROUTER, { data: routerSwap(NEW2), valueWei: ETH_030 });
 await step('router_to_self', ROUTER, { data: routerSwap(FROM), valueWei: ETH_030 });
 await step('pool_supply', POOL, { data: supply(3_000_000n) });
+await step('pool_withdraw_burn', POOL, { data: '0x69328dec' + pad(USDC) + word(1_000_000n) + pad(FROM) });
 P.createGrant({ counterparty: NEW3, maxUsdTotal: 20, hours: 1 });
 await step('grant_named', NEW3, { valueWei: ETH_3 });
 const unatt = process.env.LEEWAY_UNATTENDED; delete process.env.LEEWAY_UNATTENDED; // the owner set the mandate up before the unattended run

@@ -1537,7 +1537,10 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // RECIPIENT_CODE_READS the recipients are incomplete and the policy fails closed. A failed read counts as no code.
   const recipientRule = !swapRoute && typeof ctx.recipientRule === 'function' && Boolean(ctx.recipientRule());
   const tokenSet = new Set([...Object.values(TOKENS[chain] || {}).map(([a]) => lc(a)), ...hostTokens.map(lc), ...tokens.map(lc), NATIVE]);
-  const traced = [...new Set([...tracedTo, ...recipients])].filter((a) => !measured.has(a) && a !== from && (calledTo.has(a) || namedAt(a)));
+  // never: the zero address and others that start with 10 zero bytes (burns, precompiles: no one's account, and their
+  // bytes match any zero padding in calldata)
+  const payable_ = (a) => !lc(a).slice(2).startsWith(LOOKALIKE_NUMBER_ZEROS);
+  const traced = [...new Set([...tracedTo, ...recipients])].filter((a) => payable_(a) && !measured.has(a) && a !== from && (calledTo.has(a) || namedAt(a)));
   // only whole argument words (32-byte aligned after the selector, and inside a self-multicall's calls): a window at any
   // byte offset turns numbers into "addresses"
   const untraced = recipientRule ? [...new Set(agentCalls.filter((x) => !revokeOnly(x)).flatMap((x) => argAddresses(x.data)))].filter((a) => !measured.has(a) && a !== from && !tokenSet.has(a) && !calledTo.has(a) && !traced.includes(a)) : [];
