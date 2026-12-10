@@ -8,6 +8,8 @@
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 //   6. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
+//   6b. the Radar bot item on token.html says "takes no payment" exactly while community/radar-bot/plans.json has no
+//      price, and shows every price once one is set (offline, radar-claims.mjs).
 //   7. every tool count the site states (index.html, docs.html, developers.html, js/main.js) is the count of src/profiles.js,
 //      and the homepage catalog lists exactly the tools of the default `full` profile (offline check).
 //   8. no site page, README, isolation guide, roadmap, release notes, changelog section or compose comment claims a
@@ -37,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
+import { checkRadarClaims, readRadarFiles } from './radar-claims.mjs';
 import { checkImageClaims } from './image-claims.mjs';
 import { checkSiteOps, readSiteOpsFiles } from './site-claims-ops.mjs';
 import { checkCrew, readCrewFiles } from './crew-claims.mjs';
@@ -113,6 +116,9 @@ const devPages = pages.slice(2);
   });
   check(`compare.html: every comparison row has a source and a checked date (${rows.length} rows)`, rows.length > 0 && bad.length === 0, bad.map((r) => r[1].replace(/<[^>]+>/g, '').slice(0, 40)).join('; '));
 }
+
+// Radar bot: "takes no payment" only while no price is set; every price on the page once one is.
+for (const [name, ok, extra] of checkRadarClaims(readRadarFiles(root))) check(name, ok, ok ? '' : extra);
 
 // Bug bounty page: amounts only from community/bounties/program.json, never invented.
 for (const c of checkBreakLeewayFiles(root)) check(c.name, c.ok, c.ok ? '' : c.extra);

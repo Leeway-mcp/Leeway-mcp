@@ -42,14 +42,20 @@ export function parsePlans(raw) {
   });
   const pay = j.payment || {};
   const num = (v, def, min, max, k) => { const n = v ?? def; if (typeof n !== 'number' || !(n >= min && n <= max)) throw new Error(`plans.json: payment.${k} must be ${min}..${max}`); return n; };
+  const payment = {
+    codeTtlHours: num(pay.codeTtlHours, 24, 1, 168, 'codeTtlHours'),
+    claimGraceDays: num(pay.claimGraceDays, 7, 0, 30, 'claimGraceDays'),
+    minConfirmations: num(pay.minConfirmations, 20, 1, 10000, 'minConfirmations'),
+    maxTxAgeDays: num(pay.maxTxAgeDays, 8, 1, 60, 'maxTxAgeDays'),
+  };
+  // A burn may be mined at the moment its code is issued and verified until the claim window ends (codeTtlHours +
+  // claimGraceDays later). A shorter maxTxAgeDays would refuse that valid, already burned payment as "too old".
+  if (payment.maxTxAgeDays * 24 < payment.codeTtlHours + payment.claimGraceDays * 24) {
+    throw new Error(`plans.json: payment.maxTxAgeDays (${payment.maxTxAgeDays}) must cover codeTtlHours + claimGraceDays (${payment.codeTtlHours} h + ${payment.claimGraceDays} days), or a burn verified late in its claim window is refused as too old`);
+  }
   return {
     plans,
-    payment: {
-      codeTtlHours: num(pay.codeTtlHours, 24, 1, 168, 'codeTtlHours'),
-      claimGraceDays: num(pay.claimGraceDays, 7, 0, 30, 'claimGraceDays'),
-      minConfirmations: num(pay.minConfirmations, 20, 1, 10000, 'minConfirmations'),
-      maxTxAgeDays: num(pay.maxTxAgeDays, 7, 1, 60, 'maxTxAgeDays'),
-    },
+    payment,
     usdEstimate: false, // deliberately not configurable in v1: no reliable on-chain price source (docs/RADAR_BOT.md)
   };
 }

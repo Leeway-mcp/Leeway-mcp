@@ -127,6 +127,20 @@ export function createRadarBot(o) {
   const reply = (chatId, html) => api('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
   const planById = (id) => cfg.plans.find((p) => p.id === id) || null;
   const openCodes = (uid) => codes.filter((c) => c.userId === String(uid) && !c.usedTx && now() <= c.claimUntil);
+  /**
+   * The price a payment code was issued at. A code carries its own quote (price, period, max periods), so a price
+   * change or a plan taken off sale never turns a burn made for a code into an underpayment or a refusal. Codes issued
+   * before quotes existed fall back to the plan as it is now (and nothing when it is no longer on sale).
+   */
+  const quoteOf = (c) => {
+    if (typeof c.priceWei === 'string' && /^[1-9]\d{0,40}$/.test(c.priceWei)) {
+      const okInt = (n) => Number.isInteger(n) && n >= 1;
+      return okInt(c.periodDays) && okInt(c.maxPeriods) ? { priceWei: BigInt(c.priceWei), periodDays: c.periodDays, maxPeriods: c.maxPeriods } : null;
+    }
+    const p = planById(c.plan);
+    return p?.priceWei != null ? { priceWei: p.priceWei, periodDays: p.periodDays, maxPeriods: p.maxPeriodsPerPayment } : null;
+  };
+  const randomCode = o.randomCode || (() => randomInt(1, 10 ** CODE_DIGITS));
   const feedOf = (uid) => Object.entries(feeds).find(([, f]) => f.userId === String(uid)) || null;
 
   /* ---------- commands ---------- */
@@ -159,14 +173,18 @@ export function createRadarBot(o) {
     if (!plan) return `Unknown plan. Plans: ${cfg.plans.map((p) => `<code>${esc(p.id)}</code>`).join(', ')}`;
     if (plan.priceWei === null) return `<b>${esc(plan.name)}</b> is launching soon: not on sale yet.`;
     const t = now();
-    let c = openCodes(uid).find((x) => x.plan === plan.id && t < x.expiresAt);
+    // re-show an open code only while it was issued at today's price (after a price change the old code stays claimable
+    // at its own price for a burn already made, and a new code shows the new price)
+    let c = openCodes(uid).find((x) => x.plan === plan.id && t < x.expiresAt && quoteOf(x)?.priceWei === plan.priceWei);
     if (!c) {
       if (openCodes(uid).length >= LIMITS.maxOpenCodes) return 'You already have several open payment codes. Use /verify &lt;tx&gt; for a burn you made, or wait for a code to expire (/status).';
-      const reserved = new Set(codes.filter((x) => !x.usedTx && t <= x.claimUntil).map((x) => x.code));
+      // a code stays reserved until its claim window ends, used or not: a second burn made with a used code (a repeat
+      // or a wallet retry) can then never be claimed by someone who is given the same digits later
+      const reserved = new Set(codes.filter((x) => t <= x.claimUntil).map((x) => x.code));
       let code = null;
-      for (let i = 0; i < 100 && code === null; i++) { const k = randomInt(1, 10 ** CODE_DIGITS); if (!reserved.has(k)) code = k; }
+      for (let i = 0; i < 100 && code === null; i++) { const k = randomCode(); if (!reserved.has(k)) code = k; }
       if (code === null) return 'No payment code is free right now. Please try again later.';
-      c = { code, userId: uid, chatId: msg.chat.id, plan: plan.id, issuedAt: t, expiresAt: t + cfg.payment.codeTtlHours * 3600_000, claimUntil: t + cfg.payment.codeTtlHours * 3600_000 + cfg.payment.claimGraceDays * DAY, usedTx: null };
+      c = { code, userId: uid, chatId: msg.chat.id, plan: plan.id, priceWei: plan.priceWei.toString(), periodDays: plan.periodDays, maxPeriods: plan.maxPeriodsPerPayment, issuedAt: t, expiresAt: t + cfg.payment.codeTtlHours * 3600_000, claimUntil: t + cfg.payment.codeTtlHours * 3600_000 + cfg.payment.claimGraceDays * DAY, usedTx: null };
       codes = codes.filter((x) => t <= x.claimUntil); // drop codes past their claim window (used txs live in used-txs.jsonl)
       codes.push(c); saveCodes();
     }
@@ -193,19 +211,21 @@ export function createRadarBot(o) {
   async function cmdVerify(msg, arg) {
     const uid = String(msg.from.id);
     if (!TX_RE.test(arg)) return 'Send /verify followed by the transaction hash (0x + 64 hex characters).';
-    if (!onSale(cfg).length) return 'The hosted Radar bot is launching soon: no payment is accepted yet.';
+    // only codes with a price can be paid: while no price was ever set, /pay issues no code, so nothing is accepted
+    const mine = openCodes(uid).filter((c) => quoteOf(c));
+    if (!mine.length) {
+      if (!onSale(cfg).length) return 'The hosted Radar bot is launching soon: no payment is accepted yet.';
+      return openCodes(uid).length ? 'Your payment code is for a plan that is no longer on sale. Send /pay again.' : 'You have no open payment code. Send /pay first, then burn the amount it shows.';
+    }
     if (verifyLimit.hit(uid)) return 'Too many checks. Please wait a few minutes.';
-    const mine = openCodes(uid);
-    if (!mine.length) return 'You have no open payment code. Send /pay first, then burn the amount it shows.';
-    const minAmount = mine.reduce((m, c) => { const p = planById(c.plan); return p?.priceWei != null && (m === null || p.priceWei < m) ? p.priceWei : m; }, null);
-    if (minAmount === null) return 'Your payment code is for a plan that is no longer on sale. Send /pay again.';
+    const minAmount = mine.reduce((m, c) => { const q = quoteOf(c).priceWei; return m === null || q < m ? q : m; }, null);
     let r;
     try {
       r = await verifyBurn({
         tx: arg, minAmount, used, now, rpcUrl: o.rpcUrl, ...(o.rpcFetch && { fetchImpl: o.rpcFetch }),
         minConfirmations: cfg.payment.minConfirmations, maxAgeSec: cfg.payment.maxTxAgeDays * 86400,
-        codes: mine.filter((c) => planById(c.plan)?.priceWei != null).map((c) => ({ code: c.code, notBefore: c.issuedAt - 60_000, notAfter: c.expiresAt, minAmount: planById(c.plan).priceWei, rec: c })),
-        meta: (res) => { const p = planById(res.matched.rec.plan); const periods = Math.min(p.maxPeriodsPerPayment, Number(res.amount / p.priceWei)); return { userId: uid, chatId: msg.chat.id, plan: p.id, periods, days: periods * p.periodDays }; },
+        codes: mine.map((c) => ({ code: c.code, notBefore: c.issuedAt - 60_000, notAfter: c.expiresAt, minAmount: quoteOf(c).priceWei, rec: c })),
+        meta: (res) => { const q = quoteOf(res.matched.rec); const periods = Math.min(q.maxPeriods, Number(res.amount / q.priceWei)); return { userId: uid, chatId: msg.chat.id, plan: res.matched.rec.plan, priceWei: q.priceWei.toString(), periods, days: periods * q.periodDays }; },
       });
     } catch (e) { log(`verify failed: ${String(e.message).slice(0, 160)}`); return 'I could not read Robinhood Chain right now. Please try again in a few minutes.'; }
     if (!r.ok) return `Not accepted: ${esc(r.message)}`;
@@ -215,7 +235,7 @@ export function createRadarBot(o) {
     const e = extend(uid, u.days, { type: 'extend', chatId: msg.chat.id, plan: u.plan, periods: u.periods, tx: r.tx, amount: r.amount.toString(), payer: r.from });
     return [
       '<b>Payment accepted</b>',
-      `Burned ${esc(formatTokens(r.amount))} $LEEWAY (block ${esc(r.blockNumber)}): ${esc(`${EXPLORER}/tx/${r.tx}`)}`,
+      `Burned ${esc(formatTokens(r.amount))} $LEEWAY from <code>${esc(r.payers.join(', '))}</code> (block ${esc(r.blockNumber)}): ${esc(`${EXPLORER}/tx/${r.tx}`)}`,
       `Radar is active until <b>${esc(iso(Date.parse(e.until)))}</b> (+${esc(u.days)} days).`,
       feedOf(uid) ? 'Your alert feed is connected.' : 'Next: /connect to get the webhook for your server.',
     ].join('\n');
@@ -227,7 +247,7 @@ export function createRadarBot(o) {
     L.push(f ? `Alert feed: connected (id <code>${esc(f[0].slice(0, 8))}…</code>, since ${esc(iso(f[1].createdAt))}).` : 'Alert feed: not connected (/connect).');
     const q = outbox.items.filter((x) => f && x.feedId === f[0]).length;
     if (q) L.push(`${esc(q)} alert(s) waiting to be delivered.`);
-    for (const c of openCodes(uid)) L.push(`Open payment code <code>${esc(formatCode(c.code))}</code> (${esc(c.plan)}): burn by ${esc(iso(c.expiresAt))}, verify by ${esc(iso(c.claimUntil))}.`);
+    for (const c of openCodes(uid)) L.push(`Open payment code <code>${esc(formatCode(c.code))}</code> (${esc(c.plan)}${quoteOf(c) ? `, ${esc(formatTokens(quoteOf(c).priceWei))} $LEEWAY per period` : ''}): burn by ${esc(iso(c.expiresAt))}, verify by ${esc(iso(c.claimUntil))}.`);
     return L.join('\n');
   }
 

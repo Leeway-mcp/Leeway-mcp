@@ -137,6 +137,22 @@ check('payment code: per-code minimum (plan price) enforced', !r.ok && r.reason 
 r = await verifyBurn({ ...base, tx: H('6'), codes: [code(1234), code(4217)], used, meta: (x) => ({ code: x.code }) });
 check('payment code: matching code accepted; meta computed from the result', r.ok && r.code === 4217 && used.get(H('6')).code === 4217, r.reason);
 
+/* ---------- log shape, sender record, meta cannot forge the record ---------- */
+const TXN = (n) => '0x' + n.toString(16).padStart(64, '7');
+addTx(TXN(1), { logs: [{ ...log({ amount: 5000n * E18 }), topics: [...log({ amount: 1n }).topics, word('1')] }] });
+r = await verifyBurn({ ...base, tx: TXN(1), used });
+check('a Transfer-signature log with 4 topics (not an ERC-20 transfer) is not counted as a burn', !r.ok && r.reason === 'no_burn' && !used.has(TXN(1)), r.reason);
+addTx(TXN(2), { logs: [{ ...log({ amount: 1n }), data: word((1000n * E18).toString(16)) + '00'.repeat(32) }] });
+r = await verifyBurn({ ...base, tx: TXN(2), used });
+check('a burn log whose data is not exactly 32 bytes is refused as unreadable', !r.ok && r.reason === 'no_burn' && /Unreadable/.test(r.message), r.reason);
+addTx(TXN(3), { logs: [log({ amount: 600n * E18 }), log({ from: SOMEONE, amount: 400n * E18 })] });
+r = await verifyBurn({ ...base, tx: TXN(3), used, meta: { tx: TXN(9), amount: '1', from: SOMEONE, userId: '42' } });
+const rec3 = used.get(TXN(3));
+check('two payers in one tx: both are returned and recorded; the sum is the amount', r.ok && r.payers.join() === [PAYER, SOMEONE].join() && rec3.payers.join() === [PAYER, SOMEONE].join(), JSON.stringify(rec3));
+check('meta cannot overwrite the recorded tx, amount or payer (the record is the chain\'s)', rec3.tx === TXN(3) && rec3.amount === (1000n * E18).toString() && rec3.from === PAYER && rec3.userId === '42' && !used.has(TXN(9)));
+r = await verifyBurn({ ...base, tx: TXN(3), from: PAYER, consume: false });
+check('expected payer with two payers in the tx: refused (one burn came from someone else)', !r.ok && r.reason === 'payer_mismatch', r.reason);
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall verify-burn checks passed');
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

@@ -97,7 +97,7 @@ export function openUsedTxStore(file) {
     add(tx, meta = {}) {
       const k = lc(tx);
       if (seen.has(k)) return false;
-      const rec = { tx: k, at: new Date().toISOString(), ...meta };
+      const rec = { ...meta, tx: k, at: new Date().toISOString() }; // meta can never overwrite the tx or the time
       if (file) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, `${needsNewline ? '\n' : ''}${JSON.stringify(rec)}\n`); needsNewline = false; }
       seen.set(k, rec);
       return true;
@@ -147,7 +147,9 @@ export async function verifyBurn(o) {
   if (lc(rc.transactionHash) && lc(rc.transactionHash) !== tx) return fail('not_found', 'The RPC returned a different transaction.');
   if (toBig(rc.status) !== 1n) return fail('reverted', 'This transaction failed (reverted) on chain: nothing was burned.');
 
-  const transfers = (Array.isArray(rc.logs) ? rc.logs : []).filter((l) => !l.removed && Array.isArray(l.topics) && lc(l.topics[0]) === TRANSFER && l.topics.length >= 3);
+  // An ERC-20 Transfer has exactly 3 topics (signature, from, to) and 32 bytes of data (the amount). Anything else with
+  // the same signature (an ERC-721-style event, a malformed log) is not a token transfer and is ignored.
+  const transfers = (Array.isArray(rc.logs) ? rc.logs : []).filter((l) => !l.removed && Array.isArray(l.topics) && l.topics.length === 3 && lc(l.topics[0]) === TRANSFER);
   const ofToken = transfers.filter((l) => lc(l.address) === TOKEN);
   const burns = ofToken.filter((l) => lc(l.topics[2]) === DEAD_TOPIC);
   if (!burns.length) {
@@ -156,7 +158,7 @@ export async function verifyBurn(o) {
     return fail('no_burn', 'That transaction has no $LEEWAY transfer.');
   }
   let amount = 0n;
-  for (const l of burns) { const v = toBig(l.data); if (v === null) return fail('no_burn', 'Unreadable transfer amount.'); amount += v; }
+  for (const l of burns) { const v = /^0x[0-9a-f]{64}$/.test(lc(l.data)) ? toBig(l.data) : null; if (v === null) return fail('no_burn', 'Unreadable transfer amount.'); amount += v; }
   const payers = [...new Set(burns.map((l) => '0x' + lc(l.topics[1]).slice(-40)))];
   if (amount < min) return fail('too_small', `Burned ${formatTokens(amount)} $LEEWAY, below the required ${formatTokens(min)}.`, { amount });
 
@@ -183,7 +185,7 @@ export async function verifyBurn(o) {
   // Check-and-add with no await in between: two concurrent verifications of the same tx cannot both succeed.
   if (used?.has(tx)) return fail('used', 'This transaction was already used for a payment.');
   const result = { ok: true, tx, amount, payers, from: payers[0], blockNumber: Number(blockNumber), blockTime, confirmations, code: matched ? matched.code : null, matched };
-  if (used && consume) used.add(tx, { amount: amount.toString(), from: payers[0], block: Number(blockNumber), ...(typeof meta === 'function' ? meta(result) : meta) });
+  if (used && consume) used.add(tx, { ...(typeof meta === 'function' ? meta(result) : meta), amount: amount.toString(), from: payers[0], payers, block: Number(blockNumber) });
   return result;
 }
 
@@ -196,6 +198,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     minConfirmations: opt('--confirmations') ? Number(opt('--confirmations')) : undefined, from: opt('--from'),
     codes: code ? [{ code: Number(code), notBefore: 0, notAfter: Infinity }] : undefined,
   });
-  console.log(r.ok ? `OK: ${formatTokens(r.amount)} $LEEWAY burned by ${r.from} in block ${r.blockNumber} (${r.confirmations} confirmations)` : `REFUSED (${r.reason}): ${r.message}`);
+  console.log(r.ok ? `OK: ${formatTokens(r.amount)} $LEEWAY burned by ${r.payers.join(', ')} in block ${r.blockNumber} (${r.confirmations} confirmations)` : `REFUSED (${r.reason}): ${r.message}`);
   process.exit(r.ok ? 0 : 1);
 }

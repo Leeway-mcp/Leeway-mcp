@@ -55,6 +55,7 @@ export const STEPS = [
   "node test/break-leeway-claims.js",
   "node test/break-leeway-history.js",
   "node test/site-claims-treasury.js",
+  "node test/radar-claims.js",
   "node test/onchainLimits.js",
   "node test/onchainExec.js",
   "node test/policy-file.js",

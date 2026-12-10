@@ -50,11 +50,19 @@ A payment is accepted only if all of these hold:
 - The amount burned is at least the plan price.
 - The transaction has at least 20 confirmations (`payment.minConfirmations`). If it has fewer, try again a minute
   later. Nothing is used up by an early try.
-- The block is at most 7 days old (`payment.maxTxAgeDays`).
+- The block is at most 8 days old (`payment.maxTxAgeDays`). It must cover the code's whole window (24 hours to burn plus
+  7 days to verify); the bot refuses to start with a shorter value, so a burn verified late in its window is never refused
+  as too old.
 - The transaction has never been accepted before. Accepted transactions go into an append-only file
   (`used-txs.jsonl`) and are refused forever after, for everyone.
 - The amount carries your payment code (see below), and the burn was mined after the code was issued and before it
   expired.
+- The amount is at least the price **your code was issued at**. A code keeps its price, period and maximum periods, so
+  if the owner changes a price, or takes a plan off sale, after you got your code, a burn made for that code is still
+  accepted at that price until its window ends. `/pay` after a price change gives a new code with the new price.
+- The log is a real ERC-20 `Transfer` (3 topics, a 32-byte amount). The payer addresses of the burn are shown in the
+  reply and kept in the payment record. In v1 the payer is not required to match anything: the code is what binds the
+  burn to you (below).
 
 The same checks run from the command line, read-only:
 `node community/payments/verify-burn.mjs <tx> --min 1000 --code 004217`.
@@ -64,7 +72,8 @@ The same checks run from the command line, read-only:
 `/pay` gives you a random 6-digit code. You burn **exactly** the price plus the code in the 6 decimals after the
 point. For example, with code `004217` you burn the plan price followed by `.004217` $LEEWAY (price `N` → `N.004217`).
 
-- **Unique.** No two codes that can still be claimed are the same.
+- **Unique.** No two codes that can still be claimed are the same, and a used code is not handed out again until its
+  claim window has ended, so a second burn with a used code (a repeat or a wallet retry) can't be claimed by someone else.
 - **Bound to time.** You must burn within 24 hours of getting the code (`payment.codeTtlHours`). You can verify for 7
   more days after that (`payment.claimGraceDays`). A burn mined before the code was issued never matches it, so an old
   burn on chain cannot be claimed by someone who gets the same code later.
@@ -86,6 +95,9 @@ What to watch for: some wallets round amounts. Check that the amount your wallet
 bot's amount exactly. If the code digits don't match, `/verify` refuses the burn, and a burn can't be undone.
 
 ### Prices
+
+The options the owner can choose from (token amounts only, with the burn mechanics and the trade-offs) are in
+[RADAR_BOT-PRICING.md](RADAR_BOT-PRICING.md).
 
 - Prices are in $LEEWAY, a whole number per period, set in `community/radar-bot/plans.json`. While `priceTokens` is
   `null`, the plan says "launching soon" and no payment is accepted.
@@ -214,7 +226,9 @@ node radar-bot/bot.mjs
 
 ## Owner decisions before launch
 
-- [ ] Prices in `plans.json` (`priceTokens` per plan), and which plans to offer.
+- [ ] Prices in `plans.json` (`priceTokens` per plan), and which plans to offer: options in
+      [RADAR_BOT-PRICING.md](RADAR_BOT-PRICING.md). Update the Radar item on `site/token.html` in the same commit (CI
+      checks that it matches `plans.json`).
 - [ ] The bot's username, the host (for example `radar.leeway.icu`), its Caddy site and a systemd unit.
 - [ ] `RADAR_BOT_FEED_KEY` (generate once, keep secret, back it up).
 - [ ] A free tier or trial (by `/grant`, or a free plan) to check demand before charging, as the token research suggests.

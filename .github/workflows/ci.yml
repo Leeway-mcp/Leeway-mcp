@@ -61,6 +61,8 @@ jobs:
           node extension/test/eip7702.test.mjs
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
+      - name: "Radar bot price claims test (offline)"
+        run: node server/test/radar-claims.js
       - name: "Deploy gate tests (offline: local git repos, fake GitHub API)"
         run: python3 -I -m unittest discover -s deploy/leeway-web/test -v
       - name: "No symlinks under site/ (the web server must only serve regular files)"
@@ -111,3 +113,8 @@ jobs:
           npm run test:crew-watch
           npm run test:crew-m45
           npm run test:ops
+      - name: "Burn payment and Radar bot tests (offline: fake Robinhood Chain RPC and Bot API)"
+        working-directory: community
+        run: |
+          npm run test:payments
+          npm run test:radar-bot
