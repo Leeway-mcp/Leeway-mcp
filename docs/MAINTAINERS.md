@@ -2,6 +2,8 @@
 
 Owner-facing notes: how a release works, which secrets and settings the repository needs, and the one-time clicks in GitHub and npm. Nothing here is needed to contribute; see [CONTRIBUTING.md](../CONTRIBUTING.md) for that.
 
+**`Leeway-mcp` is a GitHub user account, not an organization** (`https://api.github.com/users/Leeway-mcp` answers `"type": "User"`, checked 2026-12-10). There is no organization settings page, no `github.com/orgs/Leeway-mcp/...` URL and no organization-wide policy; every setting below is on the personal account or on the repository. If the project ever moves to an organization, revisit sections 2, 2b and 4.
+
 ## 1. How a change reaches users
 
 ```
@@ -58,18 +60,18 @@ No other secret is needed by CI. Bot tokens, the treasury key and agent keys mus
 
 (Alternatively **Settings → Secrets and variables → Actions → New repository secret** → `NPM_TOKEN`. The workflow reads either.)
 
-**Later: tokenless publishing.** npm supports trusted publishing from GitHub Actions over OIDC (npmjs.com → package `leeway-mcp` → **Settings → Trusted Publisher → GitHub Actions**: organization `Leeway-mcp`, repository `Leeway-mcp`, workflow `npm-publish.yml`, environment `npm`). It needs npm CLI 11.5.1 or newer in the workflow. Once set up and tested, the `NPM_TOKEN` secret can be deleted and the token revoked on npm.
+**Later: tokenless publishing.** npm supports trusted publishing from GitHub Actions over OIDC (npmjs.com → package `leeway-mcp` → **Settings → Trusted Publisher → GitHub Actions**: **Organization or user** `Leeway-mcp` (the GitHub user account that owns the repository), repository `Leeway-mcp`, workflow filename `npm-publish.yml`, environment `npm`). It needs npm CLI 11.5.1 or newer in the workflow. Once set up and tested, the `NPM_TOKEN` secret can be deleted and the token revoked on npm.
 
 ## 2b. Docker image on GHCR
 
 The image is pushed with the workflow's own `GITHUB_TOKEN` (`packages: write`, only in the publish job); no extra secret is needed.
 
 1. **Optional environment.** The publish job uses the GitHub environment `ghcr`; GitHub creates it on the first run. To gate pushes like npm: **Settings → Environments → `ghcr`** → **Required reviewers** (yourself) and **Deployment branches and tags** → Tag rule `v*`.
-2. **After the first release**, the package appears under the organization: **github.com/orgs/Leeway-mcp/packages → leeway-mcp**. New GHCR packages are **private**. Open it → **Package settings**:
+2. **After the first release**, the package appears under the user account: **github.com/Leeway-mcp?tab=packages → leeway-mcp** (direct URL `https://github.com/users/Leeway-mcp/packages/container/package/leeway-mcp`). New GHCR packages are **private**. Open it → **Package settings**:
    - **Danger Zone → Change visibility → Public**, so `docker pull ghcr.io/leeway-mcp/leeway-mcp:X.Y.Z` works without a login.
    - **Manage Actions access**: make sure the repository `Leeway-mcp` is listed with **Write** (it is linked automatically through the `org.opencontainers.image.source` label; add it if not).
    - Check that the package page shows the repository link and the README.
-3. If the org restricts package creation (**Organization settings → Packages**), allow public packages for members/Actions, or create the first push from an owner account.
+3. A user account has no package-creation policy to change (that setting exists only for organizations): the workflow's `GITHUB_TOKEN` creates the package on the first push. If the first push is refused, check that the repository's **Settings → Actions → General → Workflow permissions** still let jobs request `packages: write`.
 4. **Verify** a release: `docker buildx imagetools inspect ghcr.io/leeway-mcp/leeway-mcp:X.Y.Z --format '{{json .Provenance}}'` (provenance) and `--format '{{json .SBOM}}'` (SBOM); `gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:X.Y.Z --owner Leeway-mcp` (GitHub build attestation).
 5. **First tag.** No image has been pushed yet: the first `v*` tag after this workflow merged creates the package. Until then the docs tell users to build the image themselves; after it, drop the "until the first tagged release" notes in README.md, docs/ISOLATION.md and deploy/docker/docker-compose.yml.
 
@@ -109,7 +111,7 @@ Also, under **Settings → Actions → General**:
 - Leave **Allow GitHub Actions to create and approve pull requests** unticked.
 - Optional: under **Actions permissions**, tick **Require actions to be pinned to a full-length commit SHA** (all workflows already comply).
 
-And for the accounts: require two-factor authentication for the organization (**Organization → Settings → Authentication security → Require two-factor authentication**).
+And for the accounts: `Leeway-mcp` is a user account, so there is no organization-wide "require 2FA" switch. Turn on two-factor authentication on the `Leeway-mcp` account itself (**avatar → Settings → Password and authentication → Two-factor authentication**, preferably a passkey or security key), and on the account of every collaborator with write access (**repository → Settings → Collaborators** lists them; GitHub cannot enforce it for them on a personal repository, so ask).
 
 ## 5. OpenSSF Scorecard and badges
 
