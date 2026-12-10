@@ -6,6 +6,8 @@
 //         recover; no approval is requested, since none could be used, and no
 //         allowance, grant or session covers it), and a re-read never lowers a day's total below what this process saw
 //         (decisions and my_budget; the report shows the file as it is).
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import { spawn } from 'node:child_process';
 // also: a writer in another process appending while this one decides is never taken for a rewind (1.0.3 recheck)
 import { createHash } from 'node:crypto';
@@ -27,7 +29,7 @@ const text = (ls) => ls.join('\n') + '\n';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // `n` spends of `usd` today, 20 s apart, ending a minute ago
 const spends = (n, usd, now = Date.now()) => Array.from({ length: n }, (_, i) => { const at = new Date(now - 60_000 - (n - 1 - i) * 20_000).toISOString(); return { at, day: at.slice(0, 10), valueUsd: usd, counterparty: `m${i % 7}.example`, memo: `tx ${i}`, tool: 'tx' }; });
-const scrubbed = () => { const e = { ...process.env }; for (const k of Object.keys(e)) if (k.startsWith('LEEWAY_')) delete e[k]; return e; };
+const scrubbed = () => { const e = { ...process.env }; for (const k of Object.keys(e)) if (k.startsWith('LEEWAY_') && k !== 'LEEWAY_UNKEYED_OWNER') delete e[k]; return e; };
 
 async function scenario(name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `leeway-rtab-${name}-`));

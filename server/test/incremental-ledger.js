@@ -9,6 +9,8 @@
 //     recompute (the pre-change stateAt; detect over ledgerSnapshot) over random ledgers, fresh and appended to;
 //   - the idempotency expiry pass stays within its budget and still expires everything, a chunk per pass.
 // Offline, every file under a temp folder.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -40,7 +42,7 @@ function envFor(dir) {
     LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: '', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_AGENTS: '', LEEWAY_AGENT_ID: '',
   };
 }
-const scrubbed = () => { const e = { ...process.env }; for (const k of Object.keys(e)) if (k.startsWith('LEEWAY_')) delete e[k]; return e; };
+const scrubbed = () => { const e = { ...process.env }; for (const k of Object.keys(e)) if (k.startsWith('LEEWAY_') && k !== 'LEEWAY_UNKEYED_OWNER') delete e[k]; return e; };
 
 /* ================= tamper scenarios (one child process each) ================= */
 

@@ -4,6 +4,8 @@
 // EIP-7702 core (eip7702-core.js, copied into Leeway Guard). Offline: the proxy runs as a child process with
 // test/fixtures/chain-stub.mjs preloaded, the "upstream" is a fake node in this process that records every request.
 // Keys are generated per run; nothing is broadcast and nothing leaves this machine.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -145,7 +147,7 @@ const since = (n, m) => seen.slice(n).filter((x) => x.method === m);
 const freePort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const envFor = (name, extra = {}) => {
   const dir = path.join(ROOT, name); fs.mkdirSync(dir, { recursive: true });
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_')));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER') && !k.startsWith('STUB_')));
   return {
     ...env, LEEWAY_CONFIG: 'none',
     LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),

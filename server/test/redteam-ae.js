@@ -13,6 +13,8 @@
 //   known-owner-intended: one payment the policy let through never makes an address known (upgrade from 1.0.x included);
 //                       an owner approval, a grant the owner named, or payments on two days do.
 //   break-lock-turns:   one breaker at a time, and a waiter acting on an earlier read never moves a newer lock.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -31,7 +33,7 @@ const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
 const hashOf = ({ hash, ...rest }) => createHash('sha256').update(canonical(rest)).digest('hex');
 const chain = (bodies, prev = GENESIS, seq0 = 0) => bodies.map((b, i) => { const e = { seq: seq0 + i + 1, ...b, prev }; e.hash = hashOf(e); prev = e.hash; return JSON.stringify(e); });
 const spendAt = (usd, i, now = Date.now()) => { const at = new Date(now - 120_000 + i * 1000).toISOString(); return { at, day: at.slice(0, 10), valueUsd: usd, counterparty: `m${i}.example`, memo: `tx ${i}`, tool: 'tx' }; };
-const scrubbed = () => { const e = { ...process.env }; for (const k of Object.keys(e)) if (k.startsWith('LEEWAY_')) delete e[k]; return e; };
+const scrubbed = () => { const e = { ...process.env }; for (const k of Object.keys(e)) if (k.startsWith('LEEWAY_') && k !== 'LEEWAY_UNKEYED_OWNER') delete e[k]; return e; };
 const fileLines = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
 const C = (n) => String.fromCharCode(n);
 

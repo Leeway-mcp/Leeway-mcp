@@ -11,6 +11,8 @@
 // send it while the owner has not approved, and that it is sent once, with the approval id, after the owner approved.
 // ElizaOS also runs against a real Leeway server (chain stub, a key Leeway made for itself) to check that the key
 // never reaches anything on the agent's side.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -373,7 +375,7 @@ try {
     LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_AGENTS: '', LEEWAY_APPROVERS: '', LEEWAY_QUORUM: '', STUB_LOG,
   };
   const stub = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'chain-stub.mjs')).href;
-  const cli = (...a) => spawnSync(process.execPath, ['--import', stub, SERVER_ENTRY, ...a], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...ENV }, encoding: 'utf8', timeout: 60_000 });
+  const cli = (...a) => spawnSync(process.execPath, ['--import', stub, SERVER_ENTRY, ...a], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))), ...ENV }, encoding: 'utf8', timeout: 60_000 });
   const init = cli('init-wallet');
   const keyFile = path.join(ROOT, '.leeway-mcp', 'agent-key.json');
   const pk = JSON.parse(fs.readFileSync(keyFile, 'utf8')).privateKey;

@@ -6,6 +6,8 @@
 // sends add up, and ledger entries record the raw token amount.
 // Offline: the chain and the prices are mocked (fixtures/signer-mocks.mjs), the signer is a stub. Each mode runs in its
 // own process (the policy reads its limits once, at load) with its own temp directory.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,7 +45,7 @@ const LIMITS = {
   one: { LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_ALLOWLIST: SINK, LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_REQUIRE_APPROVAL: 'true' },
   daily: { LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_ALLOWLIST: '', LEEWAY_DAILY_LIMIT_USD: '0.02', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_REQUIRE_APPROVAL: 'false' },
 }[MODE];
-Object.keys(process.env).filter((k) => k.startsWith('LEEWAY_')).forEach((k) => delete process.env[k]);
+Object.keys(process.env).filter((k) => k.startsWith('LEEWAY_') && k !== 'LEEWAY_UNKEYED_OWNER').forEach((k) => delete process.env[k]);
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_AGENT_KEY_FILE: path.join(dir, 'no-key.json'), LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_EXECUTION: 'on',
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'),

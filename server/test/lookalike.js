@@ -5,6 +5,8 @@
 // send_transaction and x402_pay over stdio and the Leeway Firewall, both with the chain stub. Red team AD: an untrusted
 // config file never makes an address known (AD-2), forwarded transfers and calldata-only recipients are compared (AD-1),
 // a confirmed look-alike is known afterwards (AD-3), agents see only a shortened diff (AD-4). Offline.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -95,7 +97,7 @@ const G = await import('../../extension/lib/poison.js');
 check('Guard and the server flag the same pair: Guard checkRecipient says lookalike for POISON after REAL', G.checkRecipient(G.recordRecipient([], REAL, 1), POISON)?.level === 'lookalike' && G.showDiff(POISON, REAL) === L.showDiff(POISON, REAL));
 
 /* ================= the policy (in process) ================= */
-Object.keys(process.env).filter((k) => k.startsWith('LEEWAY_')).forEach((k) => delete process.env[k]);
+Object.keys(process.env).filter((k) => k.startsWith('LEEWAY_') && k !== 'LEEWAY_UNKEYED_OWNER').forEach((k) => delete process.env[k]);
 const baseEnv = (d) => ({
   HOME: d, USERPROFILE: d, LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(d, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(d, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(d, 'approvals.json'), LEEWAY_GRANTS: path.join(d, 'grants.json'),
   LEEWAY_SESSIONS: path.join(d, 'sessions.json'), LEEWAY_INTENTS: path.join(d, 'intents.json'), LEEWAY_OWNER_KEY_FILE: path.join(d, 'no-owner-key.json'), LEEWAY_AGENT_KEY_FILE: path.join(d, 'no-key.json'),
@@ -323,7 +325,7 @@ check('AD-3: only an owner approval writes `confirmed` (a grant-covered spend do
 /* ================= settings, configuration file, broken chain (child processes) ================= */
 const child = (code, extra = {}) => {
   const d = fs.mkdtempSync(path.join(dir, 'c-'));
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...baseEnv(d), ...extra };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))), ...baseEnv(d), ...extra };
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(POLICY_URL)}); const { configErrors } = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'config.js')).href)}); ${code}`], { env, encoding: 'utf8', timeout: 60000 });
   return { out: r.stdout.trim(), err: r.stderr.trim(), d };
 };
@@ -333,7 +335,7 @@ check('LEEWAY_LOOKALIKE_PREFIX=3 / SUFFIX=3: a 3 + 4 match is held', j3.p === 3 
 const cbad = child(`console.log(JSON.stringify({ p: P.policy.lookalikePrefix, s: P.policy.lookalikeSuffix, e: configErrors.filter((x) => /LOOKALIKE/.test(x)) }));`, { LEEWAY_LOOKALIKE_PREFIX: '2', LEEWAY_LOOKALIKE_SUFFIX: '4.5' });
 const jb = JSON.parse(cbad.out || '{}');
 check('out of bounds or not whole (2, 4.5): configuration errors (the server refuses to start), falling back to 3, the most sensitive', jb.p === 3 && jb.s === 3 && jb.e?.length === 2 && jb.e.every((x) => /expected a whole number from 3 up to 6/.test(x)), cbad.out + cbad.err);
-const boot = spawnSync(process.execPath, [SERVER, 'doctor'], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...baseEnv(fs.mkdtempSync(path.join(dir, 'b-'))), LEEWAY_LOOKALIKE_PREFIX: '7' }, encoding: 'utf8', timeout: 60000 });
+const boot = spawnSync(process.execPath, [SERVER, 'doctor'], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))), ...baseEnv(fs.mkdtempSync(path.join(dir, 'b-'))), LEEWAY_LOOKALIKE_PREFIX: '7' }, encoding: 'utf8', timeout: 60000 });
 check('the server reports LEEWAY_LOOKALIKE_PREFIX=7 as invalid', /LEEWAY_LOOKALIKE_PREFIX="7" is invalid/.test(boot.stdout + boot.stderr), (boot.stdout + boot.stderr).slice(0, 300));
 const merge = (env, values, trusted = false) => { const e = { ...env }; const st = C.mergeConfig(e, values, { trusted }); return { e, st }; };
 const mlow = merge({}, { LEEWAY_LOOKALIKE_PREFIX: '3' }), mhigh = merge({}, { LEEWAY_LOOKALIKE_SUFFIX: '6' });
@@ -345,7 +347,7 @@ const cfgChild = (fileText, extra = {}) => {
   const d = fs.mkdtempSync(path.join(dir, 'cfg-'));
   const cfg = path.join(d, 'config.env');
   if (fileText != null) fs.writeFileSync(cfg, fileText);
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...baseEnv(d), LEEWAY_CONFIG: fileText == null ? 'none' : cfg, LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', ...extra };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))), ...baseEnv(d), LEEWAY_CONFIG: fileText == null ? 'none' : cfg, LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', ...extra };
   const code = `await import(${JSON.stringify(LOADCFG_URL)}); const { loaded } = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'configfile.js')).href)}); const P = await import(${JSON.stringify(POLICY_URL)});
     P.record({ valueUsd: 5, counterparty: '${REAL}', memo: 'paid REAL', now: Date.now() - 86_400_000 }); P.record({ valueUsd: 5, counterparty: '${REAL}', memo: 'paid REAL' });
     const g = P.createGrant({ counterparty: '${POISON}', maxUsdTotal: 50, hours: 1 });
@@ -367,7 +369,7 @@ const lf = path.join(cb.d, 'ledger.jsonl');
 const lines = fs.readFileSync(lf, 'utf8').trim().split('\n');
 const tampered = JSON.parse(lines[0]); tampered.memo = 'edited';
 fs.writeFileSync(lf, [JSON.stringify(tampered), ...lines.slice(1)].join('\n') + '\n');
-const cb2 = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(POLICY_URL)}); console.log(JSON.stringify({ ok: P.verifyLedger().ok, l: P.lookalikesOf(['${POISON}']).length }));`], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...baseEnv(cb.d) }, encoding: 'utf8', timeout: 60000 });
+const cb2 = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(POLICY_URL)}); console.log(JSON.stringify({ ok: P.verifyLedger().ok, l: P.lookalikesOf(['${POISON}']).length }));`], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))), ...baseEnv(cb.d) }, encoding: 'utf8', timeout: 60000 });
 const jc = JSON.parse(cb2.stdout.trim() || '{}');
 check('a ledger whose chain breaks: entries from the break on never make an address known', cb.out === 'ok' && jc.ok === false && jc.l === 0, cb2.stdout + cb2.stderr);
 
@@ -438,7 +440,7 @@ const up = http.createServer((req, res) => {
 await new Promise((ok) => up.listen(0, '127.0.0.1', ok));
 const port = await new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const fdir = fs.mkdtempSync(path.join(dir, 'fw-'));
-const fenv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_'))), ...baseEnv(fdir), LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${PROTO}` };
+const fenv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER') && !k.startsWith('STUB_'))), ...baseEnv(fdir), LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${PROTO}` };
 const fs0 = seed(fenv, [{ valueUsd: 5, counterparty: REAL, memo: 'paid before', now: Date.now() - 86_400_000 }, { valueUsd: 5, counterparty: REAL, memo: 'paid before' }]);
 check('firewall: ledger seeded with one payment to the known address', fs0.status === 0, fs0.stderr);
 const proxy = await new Promise((ok, no) => {

@@ -41,7 +41,7 @@ def leeway_env(root: Path) -> dict[str, str]:
     st = root / "state"
     st.mkdir(parents=True, exist_ok=True)
     return {
-        "HOME": str(root), "USERPROFILE": str(root), "LEEWAY_CONFIG": "none",
+        "HOME": str(root), "USERPROFILE": str(root), "LEEWAY_CONFIG": "none", "LEEWAY_UNKEYED_OWNER": "agent-can-approve",
         "LEEWAY_AGENT_KEY": "0x" + secrets.token_hex(32), "LEEWAY_EXECUTION": "on", "LEEWAY_EXECUTION_CHAINS": "base-sepolia", "LEEWAY_ACCOUNT": "eoa",
         "LEEWAY_LEDGER": str(st / "ledger.json"), "LEEWAY_LEDGER_LOG": str(st / "ledger.jsonl"), "LEEWAY_APPROVALS": str(st / "approvals.json"),
         "LEEWAY_IDEMPOTENCY": str(st / "idempotency"), "LEEWAY_GRANTS": str(st / "grants.json"), "LEEWAY_SESSIONS": str(st / "sessions.json"),

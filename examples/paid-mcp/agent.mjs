@@ -31,6 +31,8 @@ const show = (label, v) => console.log(`${label}\n${typeof v === 'string' ? v : 
 // the demo Leeway's environment: every state file in a temp folder (HOME too), a throwaway key, no channels, no config file
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-paid-mcp-'));
 const env = {
+  // throwaway demo state with no owner key: --approve needs this opt-out (1.3.0); a real setup sets an owner key
+  LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
   HOME: state, USERPROFILE: state, LEEWAY_CONFIG: 'none',
   LEEWAY_LEDGER: path.join(state, 'ledger.json'), LEEWAY_LEDGER_LOG: '', LEEWAY_APPROVALS: path.join(state, 'approvals.json'), LEEWAY_GRANTS: path.join(state, 'grants.json'), LEEWAY_SESSIONS: path.join(state, 'sessions.json'), LEEWAY_INTENTS: '', LEEWAY_POLICY_FILE: '',
   LEEWAY_PAID_MCP: 'preview', LEEWAY_PAID_MCP_LOCAL: 'on' /* the demo server is on loopback */, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa', LEEWAY_SIGNER: '',
