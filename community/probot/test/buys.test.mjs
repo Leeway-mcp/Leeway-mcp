@@ -190,7 +190,13 @@ const htmlOk = (t) => {
   check('a buy posted late (after a restart) says how long ago', /· 42 min ago/.test(late));
   const many = Array.from({ length: 30 }, (_, i) => ({ ...t, key: `k${i}`, block: 100 + i, team: i === 3, ethWei: eth('0.01').toString() }));
   const bm = formatBatch(many, ctx); feedTexts.push(bm);
-  check('batch: one message, 12 lines then "and 18 more", totals, team line marked, fits 4096', bm.startsWith('🟢 <b>30 $LEEWAY buys</b>') && /… and 18 more/.test(bm) && bm.includes('💸 Bought: <b>0.3 ETH</b> (~$600)') && /🔥 buy &amp; burn \(team\)/.test(bm) && bm.length <= 4096 && htmlOk(bm), bm.length);
+  check('batch: one message, 12 lines then "and 18 more", totals, team line marked, fits 4096', bm.startsWith('🟢 <b>29 $LEEWAY buys</b> · 🔥 1 team buy &amp; burn') && /… and 18 more/.test(bm) && bm.includes('💸 Bought: <b>0.29 ETH</b> (~$580) (without the team buy &amp; burn)') && /🔥 buy &amp; burn \(team\)/.test(bm) && bm.length <= 4096 && htmlOk(bm), bm.length);
+  const mixed = formatBatch([{ ...t, key: 'm1', ethWei: eth('0.1').toString() }, { ...t, key: 'm2', team: true, trader: DEPLOYER, ethWei: eth('0.0138').toString() }, { ...t, key: 'm3', ethWei: eth('0.05').toString() }], ctx); feedTexts.push(mixed);
+  check('batch with a team buy: counted apart in the title and the totals, never added to "Bought"', mixed.startsWith('🟢 <b>2 $LEEWAY buys</b> · 🔥 1 team buy &amp; burn') && mixed.includes('💸 Bought: <b>0.15 ETH</b> (~$300) (without the team buy &amp; burn)') && mixed.includes('🔥 Team buy &amp; burn: 0.0138 ETH, from the deployer wallet. Not organic demand.') && htmlOk(mixed), mixed);
+  const onlyTeam = formatBatch([{ ...t, key: 'o1', team: true, trader: DEPLOYER }, { ...t, key: 'o2', team: true, trader: DEPLOYER }], ctx);
+  check('batch of team buys only: no organic "Bought" line at all', onlyTeam.startsWith('🔥 <b>2 team buy &amp; burn</b>') && !/Bought:/.test(onlyTeam));
+  const withSells = formatBatch([{ ...t, key: 's1' }, { ...t, key: 's2', side: 'sell' }, { ...t, key: 's3', side: 'sell' }], ctx);
+  check('batch with sells: "1 $LEEWAY buy · 🔴 2 sells", sold total apart', withSells.startsWith('🟢 <b>1 $LEEWAY buy</b> · 🔴 2 sells') && /Sold for: <b>0\.5 ETH<\/b>/.test(withSells), withSells);
   check('every message is valid Telegram HTML (b, i, code, a to Blockscout / GeckoTerminal only)', [m, noUsd, teamMsg, sellMsg, late, bm].every(htmlOk));
   check('the chart link is the GeckoTerminal page of the pool', m.includes(`<a href="${CHART_URL}">Chart</a>`) && CHART_URL.endsWith(POOL_ID));
 }

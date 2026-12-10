@@ -266,13 +266,20 @@ export function formatTrade(t, ctx = {}) {
 }
 
 const MAX_BATCH_LINES = 12;
-/** Several trades -> one message: a line each (at most 12, then "+N more"), totals, the latest market cap. */
+/**
+ * Several trades -> one message: a line each (at most 12, then "+N more"), totals, the latest market cap. The team's
+ * buy-and-burn buys are counted apart from the other buys, in the title and in the totals, never mixed into them.
+ */
 export function formatBatch(trades, ctx = {}) {
-  const buys = trades.filter((t) => t.side === 'buy');
+  const organic = trades.filter((t) => t.side === 'buy' && !t.team);
+  const teamBuys = trades.filter((t) => t.side === 'buy' && t.team);
   const sells = trades.filter((t) => t.side === 'sell');
-  const title = buys.length && sells.length
-    ? `🟢 <b>${buys.length} $LEEWAY buy${buys.length === 1 ? '' : 's'}</b> · 🔴 ${sells.length} sell${sells.length === 1 ? '' : 's'}`
-    : buys.length ? `🟢 <b>${buys.length} $LEEWAY buys</b>` : `🔴 <b>${sells.length} $LEEWAY sells</b>`;
+  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const parts = [];
+  if (organic.length) parts.push(['🟢', `${pl(organic.length, '$LEEWAY buy')}`]);
+  if (teamBuys.length) parts.push(['🔥', `${teamBuys.length} team buy &amp; burn`]);
+  if (sells.length) parts.push(['🔴', pl(sells.length, organic.length || teamBuys.length ? 'sell' : '$LEEWAY sell')]);
+  const title = parts.map(([e, t], i) => (i === 0 ? `${e} <b>${t}</b>` : `${e} ${t}`)).join(' · ');
   const lines = [title, ''];
   for (const t of trades.slice(0, MAX_BATCH_LINES)) {
     const who = addrLink(t.trader);
@@ -285,8 +292,8 @@ export function formatBatch(trades, ctx = {}) {
   if (trades.length > MAX_BATCH_LINES) lines.push(`… and ${trades.length - MAX_BATCH_LINES} more`);
   const sum = (xs) => xs.reduce((s, t) => s + BigInt(t.ethWei), 0n);
   lines.push('');
-  if (buys.length) { const s = sum(buys); const u = usdOf(ctx, s); lines.push(`💸 Bought: <b>${fmtEth(s)} ETH</b>${u ? ` (${u})` : ''}`); }
-  if (buys.some((t) => t.team)) lines.push('🔥 marks the team wallet\'s buy &amp; burn: not organic demand.');
+  if (organic.length) { const s = sum(organic); const u = usdOf(ctx, s); lines.push(`💸 Bought: <b>${fmtEth(s)} ETH</b>${u ? ` (${u})` : ''}${teamBuys.length ? ' (without the team buy &amp; burn)' : ''}`); }
+  if (teamBuys.length) lines.push(`🔥 Team buy &amp; burn: ${fmtEth(sum(teamBuys))} ETH, from the deployer wallet. Not organic demand.`);
   if (sells.length) { const s = sum(sells); const u = usdOf(ctx, s); lines.push(`💸 Sold for: <b>${fmtEth(s)} ETH</b>${u ? ` (${u})` : ''}`); }
   const latest = trades.reduce((a, b) => (b.block > a.block || (b.block === a.block && b.key > a.key) ? b : a));
   const mc = mcapLine(ctx, latest.sqrtPriceX96);
