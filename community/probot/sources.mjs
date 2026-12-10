@@ -4,7 +4,7 @@
 //   release() npm's latest leeway-mcp version + a short "what's new" from its GitHub release, else from CHANGELOG.md
 //   guard()   Leeway Guard: the versions in the stores (site/metrics/latest.json, written by the metrics bot) and in the repo
 //   round()   the current Break Leeway round from its owner-signed program (verified against the pinned key, else nothing)
-//   crewLaunched()  community/crew/config.json "launched" (the soft-launch switch)
+//   crewLaunched()  community/crew/config.json "launched" (the soft-launch switch; inside the Crew service, its own reader)
 // Files are read from the repository checkout the bot runs from (on the server: /opt/leeway/repo, auto-pulled from main),
 // re-read when they change. Nothing here ever reads a private file: no findings, no reports, no member data.
 import fs from 'node:fs';
@@ -64,6 +64,8 @@ export function releaseBullets(md, max = 3) {
  * @param {Function} [o.now], [o.log]
  * @param {object}   [o.files]      overrides: { changelog, burnsSnapshot, metrics, guardManifest, crewConfig, bountyConfig }
  * @param {Function} [o.readBurnsImpl]
+ * @param {Function} [o.crewLaunched] the launch switch reader to use instead of reading files.crewConfig (crew/server.mjs
+ *                                   passes the one its bot gate and API use, so the front door never disagrees with them)
  */
 export function createSources(o = {}) {
   const now = o.now || Date.now;
@@ -195,7 +197,7 @@ export function createSources(o = {}) {
 
   /* ---- Crew Pass soft-launch switch ---- */
   const crewCfg = watchedFile(f.crewConfig, (s) => JSON.parse(s), log, 'community/crew/config.json', { always: true });
-  const crewLaunched = () => crewCfg()?.launched === true;
+  const crewLaunched = typeof o.crewLaunched === 'function' ? () => o.crewLaunched() === true : () => crewCfg()?.launched === true;
 
   return {
     burns: () => info.burns(),

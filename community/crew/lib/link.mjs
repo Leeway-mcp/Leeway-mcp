@@ -160,11 +160,15 @@ export function createLinker({ store, cfg, verifier, exclusions, now = Date.now,
   /**
    * POST /api/crew/nonce {code, address?} -> the SIWE parameters (and the full message when the address is known).
    * The code must still be unused and within its 10 minutes; the nonce is valid for nonceTtlMinutes, never longer
-   * than the code, and works once. account: the Telegram account the wallet would be linked to.
+   * than the code, and works once. account: the Telegram account the wallet would be linked to. A frozen code, or a
+   * non-member's code while the launch switch is off, is refused here as link() refuses it, so the page never asks the
+   * wallet to sign a message that cannot link (launch review K-1).
    */
   function nonce({ code, address } = {}) {
     open();
     const c = codeOf(code);
+    launchGate(c);
+    if (c.frozen) fail(503, 'not_launched', 'Crew Pass is not launched yet. Follow https://t.me/leewaymcp for the launch.');
     if (c.expiresAt <= now()) fail(410, 'code_expired', 'This join link expired (links work for 10 minutes). Send /crew to the bot for a new one.');
     if (address !== undefined && address !== null && address !== '') checkAddress(address);
     else address = null;

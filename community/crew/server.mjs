@@ -225,13 +225,15 @@ export function createCrewApi(o) {
 
 /** CREW_OWNER_ID: a numeric Telegram user id (trimmed), or '' when unset or not one (the start-up log warns). */
 /**
- * The launch switch, read live from config.json "launched" (at most every 5 s; the last good value while the file does
- * not parse). The API (join codes) and the bot share it. Every other config.json value is read at start only.
+ * The launch switch, read live from config.json "launched" on every call (the last good value while the file does not
+ * parse). The API (join codes), the bot's gate and the public front door (/start, /help, the ⛵ button) all use this one
+ * reader, so /help and /crew always agree (launch review: two switch readers). Every other config.json value is read at
+ * start only. everyMs > 0 caches a value for that long (not used by the service).
  */
-export function makeLaunchSwitch(file, fallback = false, { now = Date.now, everyMs = 5000 } = {}) {
+export function makeLaunchSwitch(file, fallback = false, { now = Date.now, everyMs = 0 } = {}) {
   let memo = { at: -Infinity, v: fallback === true };
   return () => {
-    if (now() - memo.at < everyMs) return memo.v;
+    if (everyMs > 0 && now() - memo.at < everyMs) return memo.v;
     let v = memo.v;
     try { v = JSON.parse(fs.readFileSync(file, 'utf8')).launched === true; } catch { /* keep the last value */ }
     memo = { at: now(), v };
@@ -373,7 +375,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     let front = null;
     try {
       const [{ createPublicCommands }, { createSources }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs')]);
-      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl }), buys });
+      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl, crewLaunched: launched }), buys });
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
     // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
     const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));

@@ -59,9 +59,10 @@ export const BOT_LIMITS = Object.freeze({ commands: { max: 8, windowMs: 60_000 }
  * Chain reads never hold up the bot (red team AO P1-1): /status and /unlink wait at most chainWaitMs for a fresh check
  * and otherwise answer from the last one (the result follows as a message when it changes something); the update loop
  * moves on to the next update after loopWaitMs while a slow one finishes in the background (one user's updates stay in
- * order). In-memory maps (delete confirmations, profile drafts, warnings) are pruned every pruneEveryMs.
+ * order). In-memory maps (delete confirmations, profile drafts, warnings) are pruned every pruneEveryMs. A reply lost on
+ * the network is sent once more after replyRetryMs.
  */
-export const BOT_TIMING = Object.freeze({ chainWaitMs: 8000, loopWaitMs: 1500, pruneEveryMs: 60_000, maxInflight: 200 });
+export const BOT_TIMING = Object.freeze({ chainWaitMs: 8000, loopWaitMs: 1500, pruneEveryMs: 60_000, maxInflight: 200, replyRetryMs: 1500 });
 const WATCH_EDITS = new Set(['/watch', '/unwatch', '/threshold']);
 export const COMMANDS = Object.freeze(['/crew', '/status', '/watch', '/watches', '/unwatch', '/threshold', '/alerts', '/profile', '/wallets', '/unlink', '/keep', '/privacy', '/delete', '/help']);
 export const OWNER_COMMANDS = Object.freeze(['/crewstats', '/queue', '/approve', '/reject', '/takedown']);
@@ -172,6 +173,18 @@ export function createCrewBot(o) {
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, now, log });
   const markupOf = (buttons) => (buttons?.length ? { reply_markup: { inline_keyboard: buttons } } : {});
   const reply = (chatId, html, buttons = null) => api('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...markupOf(buttons) });
+  /**
+   * The answer to a command or a button (launch review K-2): a sendMessage that failed on the network (the request
+   * never got an answer) is sent once more after timing.replyRetryMs. Never on an answer from Telegram (4xx, 5xx: the
+   * error carries Telegram's description) and never after a time-out, when the first one may have been delivered.
+   */
+  const isNetworkFailure = (e) => /^telegram sendMessage: network error \((?!TimeoutError\))/.test(String(e?.message));
+  const replyRetry = (chatId, html, buttons = null) => reply(chatId, html, buttons).catch(async (e) => {
+    if (!isNetworkFailure(e)) throw e;
+    log(`reply failed (${String(e.message).slice(0, 80)}): one retry in ${timing.replyRetryMs} ms`);
+    await new Promise((r) => { setTimeout(r, timing.replyRetryMs); });
+    return reply(chatId, html, buttons);
+  });
   /**
    * Telegram notice (server.mjs and the re-check use it). Never throws. A 403 (the member blocked the bot) pauses
    * their watches, as a 403 on a Wallet Watch alert does.
@@ -803,7 +816,7 @@ export function createCrewBot(o) {
     await ack(r.toast, !!r.alert);
     if (!r.out) return r.toast || null;
     const text = typeof r.out === 'string' ? r.out : r.out.text;
-    await reply(chat.id, text, typeof r.out === 'string' ? null : r.out.buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
+    await replyRetry(chat.id, text, typeof r.out === 'string' ? null : r.out.buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
     return text;
   }
 
@@ -875,7 +888,7 @@ export function createCrewBot(o) {
     let answer = typeof out === 'string' ? out : out.text;
     const buttons = typeof out === 'string' ? null : out.buttons;
     if (resumed && store.getMemberByTg(uid)) answer = `Wallet Watch is back on: your watches were paused because Telegram reported that this chat had blocked the bot.\n\n${answer}`;
-    await reply(msg.chat.id, answer, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
+    await replyRetry(msg.chat.id, answer, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
     return answer;
   }
 

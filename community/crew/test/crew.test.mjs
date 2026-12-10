@@ -1118,12 +1118,15 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   const code = /c=([A-Za-z0-9_-]{24})/.exec(reply)?.[1];
   const ownerReply = await g.say(Number(OWNER), '/crew');
   const ownerCode = /c=([A-Za-z0-9_-]{24})/.exec(ownerReply)?.[1];
+  const S = acct(92); g.chain.transfer(ZERO, S.address, 10);
+  const n1 = g.linker.nonce({ code, address: S.address }); // the join page was opened while launched
   sw = false;
   await g.say(9302, '/help');
-  const S = acct(92); g.chain.transfer(ZERO, S.address, 10);
-  const n1 = g.linker.nonce({ code, address: S.address });
   const e1 = await err(async () => g.linker.link({ code, address: S.address, message: n1.message, signature: await S.signMessage({ message: n1.message }) }));
   check('AO P3-1: switch back to false: a join code a stranger got while launched no longer links (frozen)', !!code && e1?.code === 'not_launched' && !g.store.getMemberByTg(9301));
+  const k1 = await err(() => g.linker.nonce({ code, address: S.address }));
+  const k1b = await err(() => g.linker.nonce({ code }));
+  check('K-1: a frozen join code gets no nonce (with or without the address), so the page never asks the wallet to sign', k1?.code === 'not_launched' && k1?.status === 503 && k1b?.code === 'not_launched');
   check('AO P3-1: ...the join page reports it as not valid any more', (await err(() => g.linker.memberForCode(code)))?.code === 'code_unknown');
   const O = acct(93); g.chain.transfer(ZERO, O.address, 10);
   const n2 = g.linker.nonce({ code: ownerCode, address: O.address });
@@ -1131,7 +1134,9 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   check('AO P3-1: ...the owner\'s code (soft launch) still links', !!okOwner.memberId);
   const gated = createLinker({ store: g.store, cfg: g.cfg, verifier: g.verifier, exclusions: g.exclusions, now: g.now, launched: () => false, ownerId: OWNER });
   const { code: c3 } = gated.issueCode(9303, 9303, '@stranger');
-  const n3 = gated.nonce({ code: c3, address: S.address });
+  const k1c = await err(() => gated.nonce({ code: c3, address: S.address }));
+  check('K-1: while not launched, a non-member\'s join code gets no nonce (refused before any signature is asked)', k1c?.code === 'not_launched' && k1c?.status === 503);
+  const n3 = g.linker.nonce({ code: c3, address: S.address }); // a nonce made before the switch went off (ungated linker)
   const e3 = await err(async () => gated.link({ code: c3, address: S.address, message: n3.message, signature: await S.signMessage({ message: n3.message }) }));
   check('AO P3-1: the API linker follows the switch: a non-member cannot link while not launched', e3?.code === 'not_launched');
   const { code: c4 } = gated.issueCode(Number(OWNER), Number(OWNER), '@owner');
@@ -1139,9 +1144,10 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   const n4 = gated.nonce({ code: c4, address: S4.address });
   const paidOnly = g.store.ensureMember('9304', '9304'); // a row made only for a burn-paid agent alerts period
   const { code: c6 } = gated.issueCode(9304, 9304, '@paid_only');
-  const n6 = gated.nonce({ code: c6, address: S.address });
+  const k1d = await err(() => gated.nonce({ code: c6, address: S.address }));
+  const n6 = g.linker.nonce({ code: c6, address: S.address });
   const e6 = await err(async () => gated.link({ code: c6, address: S.address, message: n6.message, signature: await S.signMessage({ message: n6.message }) }));
-  check('AO P3-1 (Radar): a member row made only for burn-paid agent alerts does not open linking before the launch', !!paidOnly && e6?.code === 'not_launched' && !g.store.isCrewMemberTg('9304') && g.store.isCrewMemberTg(String(OWNER)));
+  check('AO P3-1 (Radar): a member row made only for burn-paid agent alerts does not open linking before the launch', !!paidOnly && k1d?.code === 'not_launched' && e6?.code === 'not_launched' && !g.store.isCrewMemberTg('9304') && g.store.isCrewMemberTg(String(OWNER)));
   check('AO P3-1: ...an existing member (the owner here) still can', !!(await gated.link({ code: c4, address: S4.address, message: n4.message, signature: await S4.signMessage({ message: n4.message }) })).memberId);
   const cf = path.join(tmp, 'switch.json'); fs.writeFileSync(cf, JSON.stringify({ launched: true }));
   let tclock = 0; const ls = makeLaunchSwitch(cf, false, { now: () => tclock });
@@ -1166,6 +1172,69 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   const b4 = createCrewBot({ token: BOT_TOKEN, store: h.store, cfg: { ...h.cfg, botUsername: 'OtherCrewBot' }, linker: h.linker, holding: h.holding, exclusions: h.exclusions, now: h.now, log: () => {}, fetchImpl: tg4.fetch, launched: () => true });
   const e4 = await err(() => b4.run({ signal: AbortSignal.abort() }));
   check('AO P3-8: the Crew bot refuses to run with a token of another bot (getMe is not the expected username)', /belongs to @LeewayProBot, not @OtherCrewBot/.test(e4?.message || ''), e4?.message);
+}
+
+/* ================= launch review K-2: a reply lost on the network is sent once more (never after an answer) ================= */
+{
+  const h = world();
+  const tgk = makeTelegramFake(); const logsK = [];
+  let failNext = 0; let mode = 'network'; let attempts = 0;
+  const fetchK = async (url, init) => {
+    if (String(url).endsWith('/sendMessage')) {
+      attempts++;
+      if (failNext > 0) {
+        failNext--;
+        if (mode === 'network') throw new TypeError('fetch failed');
+        if (mode === 'timeout') throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        if (mode === '400') return { status: 400, json: async () => ({ ok: false, description: 'Bad Request: chat not found' }) };
+        if (mode === '429') return { status: 429, json: async () => ({ ok: false, description: 'Too Many Requests: retry after 3' }) };
+      }
+    }
+    return tgk.fetch(url, init);
+  };
+  const bk = createCrewBot({ token: BOT_TOKEN, store: h.store, cfg: h.cfg, linker: h.linker, holding: h.holding, exclusions: h.exclusions, now: h.now, log: (m) => logsK.push(String(m)), fetchImpl: fetchK, ownerId: OWNER, launched: () => true, timing: { replyRetryMs: 5 } });
+  let uk = 0;
+  const sayK = (from, text) => bk.handleUpdate({ update_id: ++uk, message: { message_id: uk, chat: { id: from, type: 'private' }, from: { id: from }, text } });
+  const run = async (m, n, from) => { mode = m; failNext = n; attempts = 0; await sayK(from, '/myid'); return { attempts, got: tgk.to(from).length }; };
+  const r1 = await run('network', 1, 9401);
+  check('K-2: a reply lost on the network is sent once more and arrives once', r1.attempts === 2 && r1.got === 1 && logsK.some((l) => /one retry in 5 ms/.test(l)), JSON.stringify(r1));
+  const r2 = await run('network', 2, 9402);
+  check('K-2: ...only one retry: a second network failure is logged, not retried again', r2.attempts === 2 && r2.got === 0 && logsK.some((l) => /^reply failed: telegram sendMessage: network error/.test(l)), JSON.stringify(r2));
+  const r3 = await run('400', 1, 9403); const r4 = await run('429', 1, 9404);
+  check('K-2: never retried on an answer from Telegram (400, 429)', r3.attempts === 1 && r3.got === 0 && r4.attempts === 1 && r4.got === 0, JSON.stringify([r3, r4]));
+  tgk.blockedChats.add('9405'); const r5 = await run('none', 0, 9405);
+  check('K-2: never retried on 403 (the member blocked the bot)', r5.attempts === 1 && r5.got === 0, JSON.stringify(r5));
+  const r6 = await run('timeout', 1, 9406);
+  check('K-2: never retried after a time-out (the first one may have been delivered)', r6.attempts === 1 && r6.got === 0, JSON.stringify(r6));
+  check('K-2: the retry log carries no token', logsK.every((l) => !l.includes(BOT_TOKEN) && !l.includes('CREW-SECRET')));
+}
+
+/* ================= launch review: one launch switch reader for the gate, the front door and the API ================= */
+{
+  const [{ createPublicCommands }, { createSources }] = await Promise.all([import('../../probot/commands.mjs'), import('../../probot/sources.mjs')]);
+  const cf = path.join(tmp, 'switch-live.json');
+  const put = (v) => fs.writeFileSync(cf, JSON.stringify({ launched: v }));
+  put(false);
+  const tclock = 0; const ls = makeLaunchSwitch(cf, false, { now: () => tclock }); // the clock never moves: no cache may hide a flip
+  const r0 = ls(); put(true); const r1 = ls(); put(false); const r2 = ls();
+  check('switch readers: makeLaunchSwitch reads config.json on every call (no 5 s cache)', r0 === false && r1 === true && r2 === false, `${r0} ${r1} ${r2}`);
+  const offline = async () => { throw new Error('offline'); };
+  const sources = createSources({ root: path.join(HERE, '..', '..'), files: { crewConfig: path.join(tmp, 'not-read.json') }, fetchImpl: offline, readBurnsImpl: offline, rpcFetch: offline, crewLaunched: ls });
+  const front = createPublicCommands({ sources });
+  const h = world();
+  const tgs = makeTelegramFake();
+  const bs = createCrewBot({ token: BOT_TOKEN, store: h.store, cfg: h.cfg, linker: h.linker, holding: h.holding, exclusions: h.exclusions, now: h.now, log: () => {}, fetchImpl: tgs.fetch, ownerId: OWNER, front, launched: ls });
+  let us = 0;
+  const sayS = (from, text) => bs.handleUpdate({ update_id: ++us, message: { message_id: us, chat: { id: from, type: 'private' }, from: { id: from }, text } });
+  const tap = (from) => bs.handleUpdate({ update_id: ++us, callback_query: { id: `q${us}`, from: { id: from }, data: 'pb:crew', message: { message_id: 1, chat: { id: from, type: 'private' } } } });
+  check('switch readers: the front door uses the reader it is given (crewLaunched), not its own file', sources.crewLaunched() === false && (put(true), sources.crewLaunched() === true) && (put(false), sources.crewLaunched() === false));
+  const agree = async (from, on) => {
+    const help = await sayS(from, '/help'); const crew = await sayS(from + 1, '/crew'); const t = await tap(from + 2);
+    const helpLive = /\/crew/.test(help); const crewLive = /join\.html\?c=/.test(crew); const tapLive = /join\.html\?c=/.test(String(t));
+    return { ok: helpLive === on && crewLive === on && tapLive === on, helpLive, crewLive, tapLive };
+  };
+  const a0 = await agree(9501, false); put(true); const a1 = await agree(9511, true); put(false); const a2 = await agree(9521, false);
+  check('switch readers: right after each flip (no clock tick), /help, /crew and the ⛵ button agree (off, on, off)', a0.ok && a1.ok && a2.ok, JSON.stringify([a0, a1, a2]));
 }
 
 console.log(failed ? `\n${failed} crew check(s) failed, ${passed} passed` : `\ncrew: all ${passed} checks passed`);

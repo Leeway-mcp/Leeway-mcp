@@ -850,8 +850,8 @@ node server/scripts/check-site-claims.mjs                        # must pass
 git commit -am "Crew Pass: launched" && git push origin main     # the gate publishes it after green CI
 ```
 
-The same commit opens the bot for everyone: the crew service reads `launched` from its checkout on every message, and
-the API reads it at most 5 seconds later. **Only `launched` is read live.** Every other `config.json` value (threshold,
+The same commit opens the bot for everyone: the crew service reads `launched` from its checkout on every message and
+every API call, through one reader for the bot, its front door and the API. **Only `launched` is read live.** Every other `config.json` value (threshold,
 window, grace, tiers, chains, the bot username) is read when the service starts: after changing one, restart the
 service (`cd /opt/leeway/crew && sudo docker compose restart crew`). `/crewstats` says the same.
 
