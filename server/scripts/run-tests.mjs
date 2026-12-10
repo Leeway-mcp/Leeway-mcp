@@ -121,6 +121,7 @@ export const STEPS = [
   "node test/team-grants.js",
   "node test/team-grants-cli.js",
   "node test/team-grants-notify.js",
+  "node test/redteam-aq.js",
   "node scripts/verified-vectors.mjs --check",
   "node test/verified-10.js",
   "node test/mpp.js",
@@ -139,7 +140,8 @@ if (args.includes('--list')) { STEPS.forEach((s, i) => console.log(`${String(i +
 const from = Math.max(1, Number(args[args.indexOf('--from') + 1] || 1) || 1);
 // LEEWAY_UNKEYED_OWNER: since 1.3.0, owner actions without an owner key are refused by default. Most suites predate that
 // and exercise the unkeyed behaviour on purpose (unsigned grants, CLI approvals in a throwaway folder), so they run with
-// the opt-out; the suites that test the default (owner-key.js, grants.js, sessions.js) remove it where they need to.
+// the opt-out; the suites that test the default (owner-key.js, grants.js, sessions.js, redteam-aq.js) remove it where they
+// need to.
 const env = { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none', LEEWAY_UNKEYED_OWNER: process.env.LEEWAY_UNKEYED_OWNER ?? 'agent-can-approve' };
 const started = Date.now();
 for (const [i, step] of STEPS.entries()) {

@@ -84,7 +84,7 @@ import { startTelegramPolling } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
-import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster } from './team.js';
+import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
 import { recordApproverEvent, ledgerSnapshot } from './policy.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.js';
@@ -95,7 +95,7 @@ import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
-import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE } from './agents.js';
+import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey } from './passkeys.js';
 import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
@@ -315,7 +315,7 @@ switch (cmd) {
     const items = listApprovals();
     if (!items.length) console.log('No approval requests.');
     for (const a of items) {
-      console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}`);
+      console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}${a.not_usable ? `\n    not usable: ${a.not_usable}` : ''}`);
       // pending requests: the same detail lines as the notifications (Out / In, allowances, risk, why)
       if (a.status === 'pending') for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) console.log(`    ${l}`);
     }
@@ -525,6 +525,7 @@ switch (cmd) {
         const src = registrySource();
         if (!src.kind) console.log(`Multi-agent mode is off (single agent). Add one with "leeway-mcp agents add <id>", then set LEEWAY_AGENTS_FILE=${DEFAULT_AGENTS_FILE} in the server env.`);
         for (const e of registryErrors()) console.error(`registry error: ${e}`);
+        if (src.kind && registryNeedsOwnerKey()) console.error(`refused: ${REGISTRY_NO_KEY_HINT}`);
         const items = src.kind ? listAgents() : [];
         if (src.kind && !items.length) console.log('No agents registered.');
         for (const a of items) console.log(show(a) + (a.refusedBecause ? `  (refused: ${a.refusedBecause})` : ''));
@@ -757,12 +758,14 @@ switch (cmd) {
         const src = approverSource();
         if (!src.kind) console.log(`Team approvals are off (single owner). Register approvers with "leeway-mcp approvers add <id> --public-key <key>", then set LEEWAY_APPROVERS_FILE=${DEFAULT_APPROVERS_FILE} in the server env.`);
         for (const e of teamErrors()) console.error(`registry error: ${e}`);
+        if (src.kind && teamNeedsOwnerKey()) console.error(`refused: ${TEAM_NO_KEY_HINT}`);
         for (const a of src.kind ? listApprovers() : []) console.log(`${a.id.padEnd(16)} ${a.status.padEnd(9)} ${a.name !== a.id ? `"${a.name}" ` : ''}key ${a.fingerprint}${a.telegram ? `  telegram ${a.telegram}` : ''}${a.roles.length ? `  roles ${a.roles.join(',')}` : ''}`);
         if (src.kind) console.log(`quorum: ${formatQuorum(quorumRules())}  · deny veto ${denyVeto() ? 'on' : 'off'}`);
       } else if (sub === 'add') {
         const id = argv[2] && !argv[2].startsWith('--') ? argv[2] : null;
         if (!id || !opt('public-key')) throw new Error('usage: leeway-mcp approvers add <id> --public-key <base64 SPKI> [--name "Alice"] [--telegram <user id>] [--roles treasurer,ops]');
         if (rosterState().anchored) throw new Error(`the roster is anchored in the ledger (v${rosterState().version}): adding an approver needs the team's quorum. Run \`leeway-mcp team add ${id} --public-key <key> --as <approver>\` and have the other approvers vote on it`);
+        ownerGate('approvers add');
         const r = addApprover(id, { name: opt('name'), publicKey: opt('public-key'), telegram: opt('telegram'), roles: opt('roles') }, { signer: await ownerSigner() });
         console.log(`Approver ${r.approver.id} added to ${r.file}.`);
         if (!approverSource().kind) console.log(`Turn team approvals on: set LEEWAY_APPROVERS_FILE=${r.file} in the server env (env only, never config.env), and LEEWAY_QUORUM (for example default=2).`);
@@ -807,10 +810,12 @@ switch (cmd) {
       if (sub === 'show') {
         if (remoteServer() && !teamEnabled()) { const [me] = await remoteSigner(); printRoster(await remoteRoster(remoteServer(), me)); break; }
         if (!teamEnabled()) { console.log(`Team approvals are off (single owner). Create the roster with \`leeway-mcp team init --quorum "default=2" --approver <id>=<public key>\`, then set LEEWAY_APPROVERS_FILE=${DEFAULT_APPROVERS_FILE} in the server env.`); break; }
+        if (teamNeedsOwnerKey()) console.error(`refused: ${TEAM_NO_KEY_HINT}`);
         printRoster(rosterState());
         // the team key approvers pin at `team join --server` (it signs the team grant receipts; created on first use)
         if (teamGrantsEnabled()) { try { console.log(`team key: ${teamServerKey().fingerprint}  (approvers compare it with what \`team join --server\` prints)`); } catch (e) { console.error(`team key: ${e.message}`); } }
       } else if (sub === 'init') {
+        ownerGate('team init');
         const r = initRoster({ approvers: approverArgs(), quorum: opt('quorum'), signer: await ownerSigner(), by: 'cli' });
         console.log(`Roster v1 created: ${r.file}\n  hash ${r.hash}\n  quorum ${r.quorum}\n  approvers ${r.approvers.map((a) => a.id).join(', ')}\n  ledger entry ${r.seq}${r.signed ? ' (owner-signed)' : ' (no owner key: not signed)'}`);
         if (!approverSource().kind) console.log(`Turn team approvals on: set LEEWAY_APPROVERS_FILE=${r.file} in the server env (env only, never config.env). Changes from now on: leeway-mcp team add | remove | quorum ... --as <approver>.`);
@@ -1031,6 +1036,11 @@ async function startStdioDecisions() {
 
 // The start-up warning without an owner key (1.3.0): the plain sentence, then what Leeway does about it in this setup.
 function noOwnerKeyLines() {
+  // multi-agent and team registries without an owner key and without the opt-out: nothing in them counts (1.3.0)
+  const registries = [...(agentsEnabled() && registryNeedsOwnerKey() ? [`warning: ${REGISTRY_NO_KEY_HINT}.`] : []), ...(teamEnabled() && teamNeedsOwnerKey() ? [`warning: ${TEAM_NO_KEY_HINT}.`] : [])];
+  return [...noOwnerKeyLines0(), ...registries];
+}
+function noOwnerKeyLines0() {
   if (ownerKeyConfigured()) return unkeyedOptOutSet() ? [`note: ${UNKEYED_ENV} is set but an owner key is configured: it changes nothing (remove it)`] : [];
   if (unkeyedOwnerActions()) return [`WARNING: ${NO_OWNER_KEY_WARNING}. ${UNKEYED_ENV}=${UNKEYED_VALUE} is set, so the CLI, the admin endpoint, decision links and the approvals file are trusted without any signature. Run \`leeway-mcp owner-key init\` in your own terminal and remove ${UNKEYED_ENV}, or run the agent in the Docker-isolated mode (docs/ISOLATION.md).`];
   return [`warning: ${NO_OWNER_KEY_WARNING} by editing Leeway's settings and files. Leeway refuses approve, grant and session start from the CLI and ignores unsigned approvals and grants, but only an owner key or OS isolation is a boundary: ${OWNER_KEY_HINT}. Telegram approvals still work.`];

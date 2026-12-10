@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { configErrors, normCounterparty } from './config.js';
 import { normSessionMerchant, newTeamGrantRecord, teamGrantRef, teamGrantCtx, recordTeamGrantProposal, ledgerTeamGrantProposal, storeTeamGrant, teamGrantStored, teamGrantView, revokeTeamGrantStored, teamGrantProposalsFile, recordVote, ledgerVotes, recordEvent, onLedgerAppend, ledgerSnapshot } from './policy.js';
-import { teamEnabled, getApprover, requirementFor, mergeNeeds, tally, castVote, verifyVote, progressText, needCount, rosterState, payloadHash, signVote, sigHash as sigHashOf } from './team.js';
+import { teamEnabled, getApprover, requirementFor, mergeNeeds, tally, castVote, verifyVote, progressText, needCount, rosterState, payloadHash, signVote, sigHash as sigHashOf, notApproverMessage, teamNeedsOwnerKey } from './team.js';
 import { teamGrantPayload } from './grantpayload.js';
 
 const env = process.env;
@@ -142,7 +142,7 @@ export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin =
   const roster = requireTeamGrants();
   if (subject !== 'grant' && subject !== 'session') throw new Error('a team grant is a grant or a session');
   const ap = getApprover(proposer);
-  if (!ap) throw new Error(`${proposer} is not an active registered approver: only an approver proposes a team ${subject}`);
+  if (!ap) throw new Error(teamNeedsOwnerKey() ? notApproverMessage(proposer) : `${proposer} is not an active registered approver: only an approver proposes a team ${subject}`);
   const ttl = ttlMin == null || ttlMin === '' ? DEFAULT_TTL_MIN : Number(ttlMin);
   if (!(Number.isFinite(ttl) && ttl > 0 && ttl <= MAX_TTL_MIN)) throw new Error(`the proposal lifetime is 1 to ${MAX_TTL_MIN} minutes`);
   let stored = null;
@@ -198,7 +198,7 @@ export function voteTeamGrant(id, decision, { approver, vote = null, signer = nu
     try { hash = payloadHash(teamGrantPayload(p.subject, p.record)); } catch { /* below */ }
     if (!rec || rec.subject !== p.subject || !hash || hash !== p.hash || hash !== rec.bound || rec.useBy !== p.record.expiresAt || p.record.id !== p.id) deny('proposal changed', `proposal ${p.id} was changed after it was proposed (it no longer matches the ledger): it is denied, propose it again`);
     const ap = getApprover(approver);
-    if (!ap) refuse('not an active approver', `${approver} is not an active registered approver`);
+    if (!ap) refuse('not an active approver', notApproverMessage(approver));
     // pinned to the roster it was made under: votes never carry over to another roster
     if (rosterState().hash !== rec.rosterHash) deny('roster changed', `the roster changed since proposal ${p.id} was made: it is denied as stale, propose it again`);
     if (decision !== 'approve' && decision !== 'deny') throw new Error('decision must be approve or deny');
@@ -271,7 +271,7 @@ export function revokeTeamGrant(id, { approver, vote = null, signer = null, by =
   const who = by ?? `cli:${approver}`;
   const refuse = (reason, message) => { recordEvent('vote_refused', { target: key, subject, by: who, ...(approver && { approver: String(approver) }), reason, agentId: stored.agentId ?? null }, now); throw new Error(message); };
   const ap = getApprover(approver);
-  if (!ap) refuse('not an active approver', `${approver} is not an active registered approver`);
+  if (!ap) refuse('not an active approver', notApproverMessage(approver));
   const st = teamGrantView(subject, key, now)?.status;
   if (st === 'revoked' || st === 'ended') refuse(`already ${st}`, `${subject} ${key} is already ${st}`);
   const { quorum, proof, revokedAt, revokedBy, endedAt, endedBy, ...record } = stored;

@@ -23,8 +23,8 @@ import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
-import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
-import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove, rosterState } from './team.js';
+import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
+import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
@@ -298,8 +298,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       const all = listAgents();
       const act = all.filter((a) => a.status === 'active');
       const off = all.filter((a) => a.status !== 'active');
-      (act.length ? ok : warn)('agents', `multi-agent · ${src.kind === 'file' ? src.file : 'inline LEEWAY_AGENTS'} · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id} (${a.profile}, $${a.limits.dailyLimitUsd}/day)`).join(', ')}` : ''}${off.length ? ` · not active: ${off.map((a) => `${a.id} (${a.status}${a.refusedBecause ? `: ${a.refusedBecause}` : ''})`).join(', ')}` : ''}`, act.length ? undefined : 'add one with `leeway-mcp agents add <id>`');
-      if (!ownerKeyConfigured()) warn('agents', 'registry entries are not signed (no owner key): any process running as this OS user can add or widen an agent', 'run `leeway-mcp owner-key init`, then re-add the agents');
+      (act.length ? ok : warn)('agents', `multi-agent · ${src.kind === 'file' ? src.file : 'inline LEEWAY_AGENTS'} · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id} (${a.profile}, $${a.limits.dailyLimitUsd}/day)`).join(', ')}` : ''}${off.length ? ` · not active: ${off.map((a) => `${a.id} (${a.status}${a.refusedBecause ? `: ${a.refusedBecause}` : ''})`).join(', ')}` : ''}`, act.length ? undefined : registryNeedsOwnerKey() ? 'needs an owner key (next row)' : 'add one with `leeway-mcp agents add <id>`');
+      // 1.3.0: without an owner key and without the opt-out no entry counts (agents.js signedOk)
+      if (registryNeedsOwnerKey()) bad('agents', `no owner key: every agent is refused. ${REGISTRY_NO_KEY_HINT}`);
+      else if (!ownerKeyConfigured()) warn('agents', `registry entries are not signed (no owner key) and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add or widen an agent`, 'run `leeway-mcp owner-key init`, restart, then `leeway-mcp agents rotate <id>` for each agent (signs its entry) and remove the opt-out');
     }
   }
   // team approvals (team.js)
@@ -308,12 +310,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (errs.length) bad('approvers', errs[0], 'fix the approver registry: no vote counts until then');
     else {
       const all = listApprovers(), act = all.filter((a) => a.status === 'active');
-      (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : 'register approvers with `leeway-mcp approvers add`');
+      (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : teamNeedsOwnerKey() ? 'needs an owner key (next rows)' : 'register approvers with `leeway-mcp approvers add`');
       // the roster (1.0): anchored in the ledger, changes need the team's quorum; a 0.9 registry is still owner-managed
       const rs = rosterState();
       if (rs.anchored) ok('roster', `v${rs.version} ${String(rs.hash).slice(0, 16)}… anchored in the ledger (entry ${rs.ledger?.seq}) · changes need the quorum (\`leeway-mcp team add | remove | quorum --as\`) · \`leeway-mcp team log\` shows every vote`);
       else warn('roster', 'the approver registry is a 0.9 registry: not anchored in the ledger, changed by the owner alone', 'run `leeway-mcp team init` (owner) so that every roster change needs the team quorum and is recorded in the ledger');
-      if (!ownerKeyConfigured() && !rs.anchored) warn('approvers', 'approver entries are not signed (no owner key): any process running as this OS user that can write the registry file can add an approver', 'run `leeway-mcp owner-key init`, re-add the approvers, or keep the registry inline in LEEWAY_APPROVERS');
+      // 1.3.0: without an owner key and without the opt-out no approver counts, anchored or not (team.js signedOk)
+      if (teamNeedsOwnerKey()) bad('approvers', `no owner key: no approver's vote counts. ${TEAM_NO_KEY_HINT}`);
+      else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (an anchored roster then counts as it is)');
     }
   }
 
