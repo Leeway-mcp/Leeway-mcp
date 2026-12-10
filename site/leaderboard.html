@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>$LEEWAY Activity Season Leaderboard | Leeway</title>
-  <meta name="description" content="The Leeway activity season: earn points for holding $LEEWAY over time, joining the Telegram channel, answering the community survey and contributing on GitHub. Top ranks win $LEEWAY. Open-source, verifiable results." />
+  <meta name="description" content="The Leeway activity season: points for contributing on GitHub, joining the Telegram channel and answering the community survey. Holding $LEEWAY does not count. Top ranks win $LEEWAY. Open-source, verifiable results." />
   <meta name="theme-color" content="#06060a" />
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="leaderboard.css" />
   <link rel="canonical" href="https://leeway.icu/leaderboard.html" />
   <meta property="og:title" content="$LEEWAY Activity Season Leaderboard | Leeway" />
-  <meta property="og:description" content="Earn points for holding $LEEWAY, community membership, the survey and GitHub contributions. Top ranks win $LEEWAY. Verifiable, open-source results." />
+  <meta property="og:description" content="Points for GitHub contributions, community membership and the survey. Holding does not count. Top ranks win $LEEWAY. Verifiable, open-source results." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Leeway" />
   <meta property="og:url" content="https://leeway.icu/leaderboard.html" />
@@ -24,7 +24,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="$LEEWAY Activity Season Leaderboard | Leeway" />
-  <meta name="twitter:description" content="Earn points for holding $LEEWAY, community membership, the survey and GitHub contributions. Top ranks win $LEEWAY." />
+  <meta name="twitter:description" content="Points for GitHub contributions, community membership and the survey. Holding does not count. Top ranks win $LEEWAY." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
 </head>
 <body class="lb-body">
@@ -50,7 +50,6 @@
         <a href="index.html#guard">Extension</a>
         <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
         <a href="token.html">Token</a>
-        <a href="rewards.html">Rewards</a>
         <a href="leaderboard.html" class="is-active" aria-current="page">Leaderboard</a>
         <a href="index.html#roadmap">Roadmap</a>
         <a href="developers.html" class="nav-dev">Developers</a>
@@ -66,7 +65,7 @@
       </div>
     </div>
     <div class="mobile-menu" id="mobileMenu">
-      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html" aria-current="page">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="developers.html">Developers</a><a href="docs.html">Docs</a>
+      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="leaderboard.html" aria-current="page">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="developers.html">Developers</a><a href="docs.html">Docs</a>
       <a href="index.html#install" class="btn btn--gold">Get started ✦</a>
     </div>
   </header>
@@ -83,7 +82,7 @@
           <div class="lb-hero__copy">
             <p class="label reveal">[ Activity season ]</p>
             <h1 class="lb-hero__title reveal"><span id="seasonName">Season 1</span><br /><span class="lb-gold">Earn points. Climb the board.</span></h1>
-            <p class="lb-hero__lead reveal">Points come only from things anyone can check: holding $LEEWAY over time, joining the Telegram channel, answering the community survey and contributing on GitHub. The top ranks win $LEEWAY.</p>
+            <p class="lb-hero__lead reveal">Points come only from things you do that anyone can check: contributing on GitHub, joining the Telegram channel and answering the community survey. Holding $LEEWAY does not count. The top ranks win $LEEWAY.</p>
             <div class="lb-meta reveal" id="seasonMeta" aria-live="polite">
               <span class="lb-badge" id="seasonBadge"><i aria-hidden="true"></i><b>Loading</b></span>
             </div>
@@ -122,31 +121,25 @@
       <div class="container">
         <header class="sec-head reveal">
           <p class="label">[ How to earn points ]</p>
-          <h2 class="title">Four sources, <span class="fade">all verifiable</span></h2>
+          <h2 class="title">Three sources, <span class="fade">all verifiable</span></h2>
           <p class="sec-sub">Every point can be traced to public data or to a step you take in the community bot. Nothing is scored by hand.</p>
         </header>
 
         <ul class="lb-earn" id="earnList">
           <li class="lb-src reveal">
             <span class="lb-src__n">01</span>
-            <h3>Hold $LEEWAY</h3>
-            <p class="lb-src__pts" data-src="hold">Announced at launch</p>
-            <p>Measured over time from public Robinhood Chain data, in a wallet you linked. Holding longer counts more than a last-minute buy.</p>
-          </li>
-          <li class="lb-src reveal">
-            <span class="lb-src__n">02</span>
             <h3>Join the Telegram channel</h3>
             <p class="lb-src__pts" data-src="telegram">Announced at launch</p>
             <p>Be a member of <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a>. Membership is re-checked before results are final.</p>
           </li>
           <li class="lb-src reveal">
-            <span class="lb-src__n">03</span>
+            <span class="lb-src__n">02</span>
             <h3>Answer the survey</h3>
             <p class="lb-src__pts" data-src="survey">Announced at launch</p>
             <p>A short community survey in the bot about how you use Leeway and what to build next. Once per season.</p>
           </li>
           <li class="lb-src reveal">
-            <span class="lb-src__n">04</span>
+            <span class="lb-src__n">03</span>
             <h3>Contribute on GitHub</h3>
             <ul class="lb-src__gh" data-src="github">
               <li><span>Star the repo</span><b data-gh="star">TBA</b></li>
@@ -158,7 +151,7 @@
         </ul>
 
         <div class="lb-only card reveal">
-          <p><b>Nothing else counts.</b> No points for likes, reposts, referrals or volume. Installing Leeway Guard is not tracked either: the extension sends nothing to any server, so there is nothing to count, and that is on purpose.</p>
+          <p><b>Nothing else counts.</b> Your $LEEWAY balance is never read for points, so buying or holding the token changes nothing here. No points for likes, reposts, referrals or volume. Installing Leeway Guard is not tracked either: the extension sends nothing to any server, so there is nothing to count, and that is on purpose.</p>
         </div>
       </div>
     </section>
@@ -175,7 +168,7 @@
         <div class="lb-join card corners reveal">
           <ol class="lb-steps">
             <li><b>Open the community bot</b> in Telegram from the button below.</li>
-            <li><b>Send <code>/link</code> with your wallet address,</b> then sign the one-time text message the bot gives you ("Sign message" in your wallet) and send the signature back. It is a message signature, not a transaction: it is free and cannot move funds. Regular wallets only for now. The bot never asks for a seed phrase or private key.</li>
+            <li><b>Send <code>/link</code> with the wallet that should receive a prize,</b> then sign the one-time text message the bot gives you ("Sign message" in your wallet) and send the signature back. It is a message signature, not a transaction: it is free and cannot move funds. Regular wallets only for now. The bot never asks for a seed phrase or private key.</li>
             <li id="survey"><b>Send <code>/survey</code></b> and answer the short community survey (about 2 minutes).</li>
             <li><b>Send <code>/github</code></b> to link your GitHub account, so stars, confirmed issues and merged pull requests count for you.</li>
           </ol>
@@ -256,7 +249,7 @@
             <h3>Open code, published results</h3>
             <p>Each season's results are computed by open-source code and sealed with a SHA-256 manifest when the season closes. Re-run the computation and compare the manifest with the one below.</p>
             <p>From a clone of the repo, in <code>community/</code> after <code>npm install</code> (replace <code>s1</code> with the season id):</p>
-            <div class="lb-cmd"><code id="cmdVerify">node quests/season.mjs verify quests/out/season-s1/leaderboard.json --recompute-hold</code><button class="copy copy--sm" type="button" data-copy-target="cmdVerify" aria-label="Copy verify command">Copy</button></div>
+            <div class="lb-cmd"><code id="cmdVerify">node quests/season.mjs verify quests/out/season-s1/leaderboard.json --payout quests/out/season-s1/payout.json</code><button class="copy copy--sm" type="button" data-copy-target="cmdVerify" aria-label="Copy verify command">Copy</button></div>
             <a class="link-arrow" href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community/quests" target="_blank" rel="noopener">Read the code on GitHub <i>↗</i></a>
           </div>
           <dl class="lb-proof">
@@ -300,7 +293,7 @@
             </div>
           </div>
         </div>
-        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="giveaway.html">Giveaway</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="index.html#roadmap">Roadmap</a></div>
         <div class="fbox"><h4>Developers</h4><a href="docs.html">Documentation</a><a href="developers.html">Build with Leeway</a><a href="compare.html">Payments side by side</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Scripted demo</a></div>
         <div class="fbox"><h4>Support</h4><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
       </div>

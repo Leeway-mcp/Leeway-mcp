@@ -1,4 +1,4 @@
-// Shared, pure helpers for the Leeway holder rewards engine.
+// Shared, pure helpers for the reference epoch engine and the payout runner (no holder rewards are paid).
 // Everything that touches amounts or weights is BigInt. No floats, no clocks, no randomness:
 // the same inputs always produce the same bytes.
 import { createHash } from 'node:crypto';

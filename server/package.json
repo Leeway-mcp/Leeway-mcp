@@ -126,6 +126,7 @@
     "test:try": "node test/try.js",
     "test:try-page": "node test/try-page.js",
     "try-transcript": "node scripts/try-transcript.mjs",
+    "test:no-hold-points": "node test/no-hold-points-claims.js",
     "test:container-smoke": "node scripts/container-smoke.mjs",
     "test:scan": "node test/scan.js"
   },

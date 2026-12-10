@@ -218,10 +218,6 @@ function renderEarn(state) {
   const p = state === 'ok' && season.points && typeof season.points === 'object' ? season.points : null;
   const ptsText = (v) => { const n = fmtNum(v); return n == null ? null : `${n} ${n === '1' ? 'point' : 'points'}`; };
   const set = (el, text, cls) => { el.textContent = text; el.className = 'lb-src__pts ' + cls; };
-  const hold = $('[data-src="hold"]');
-  if (p && typeof p.hold === 'string' && p.hold.trim()) set(hold, p.hold.trim(), 'is-text');
-  else if (p && ptsText(p.hold)) set(hold, ptsText(p.hold), 'is-num');
-  else set(hold, 'Announced at launch', 'is-tba');
   for (const k of ['telegram', 'survey']) {
     const t = p ? ptsText(p[k]) : null;
     set($(`[data-src="${k}"]`), t || 'Announced at launch', t ? 'is-num' : 'is-tba');
@@ -242,7 +238,7 @@ let page = 0;
 let view = [];
 let hit = null;
 
-const CHIPS = [['hold', 'Hold'], ['telegram', 'TG'], ['survey', 'Survey'], ['github', 'GitHub']];
+const CHIPS = [['telegram', 'TG'], ['survey', 'Survey'], ['github', 'GitHub']];
 function rowHTML(r) {
   const top = r.rank <= 3;
   const chips = CHIPS.map(([k, label]) => {

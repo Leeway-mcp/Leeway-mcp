@@ -1,6 +1,6 @@
 # Release checklist: Leeway MCP 1.3.0 (owner steps, in order)
 
-Prepared on branch `next/1.3.0`, based on `next/1.2.0` (merged last at `82dcf8a`; the two rounding commits that came after it, `414842e` and `a60026f`, are cherry-picked, see below). **1.3.0 assumes 1.2.0 is published first**, and 1.2.0 assumes 1.1.0 (and 1.0.4, the fixes-only release on `fix/1.0.4`). Run those checklists to the end of their step 4 first (`docs/releases/RELEASE-CHECKLIST.md` on `next/1.2.0`, `next/1.1.0` and `fix/1.0.4`), then this one. A minor release with new features. The branch adds, merged one at a time:
+Prepared on branch `next/1.3.0`, based on `next/1.2.0` (merged last at `82dcf8a`; the two rounding commits that came after it, `414842e` and `a60026f`, are cherry-picked, see below). **1.3.0 assumes 1.2.0 is published first**, and 1.2.0 assumes 1.1.0 (and 1.0.4, the fixes-only release on `fix/1.0.4`). `next/1.2.0` is merged into this branch, with `next/1.1.0`, `fix/1.0.4` and `main` in it, so their CHANGELOG sections, posts and fixes are here. Run those checklists to the end of their step 4 first (`docs/releases/RELEASE-CHECKLIST.md` on `next/1.2.0`, `next/1.1.0` and `fix/1.0.4`), then this one. A minor release with new features. The branch adds, merged one at a time:
 
 1. `feat/passkey-approvals`: passkey (WebAuthn) approvals on decision links, preview (`LEEWAY_PASSKEY=preview`; red team AH fixed).
 2. `feat/elicitation-approvals`: approvals opened from the chat client (MCP URL elicitation), preview (`LEEWAY_ELICIT=preview`; red team AI fixed).

@@ -51,7 +51,6 @@
   }
  ],
  "points": {
-  "hold": "1 point per 10,000 $LEEWAY held per day (demo rule)",
   "telegram": 50,
   "survey": 100,
   "github": {
@@ -63,21 +62,9 @@
  "leaderboard": [
   {
    "rank": 1,
-   "wallet": "0xdeadbeef9911da7cad5271e5b81187f0fe990004",
-   "points": 4660,
-   "breakdown": {
-    "hold": 4050,
-    "telegram": 0,
-    "survey": 100,
-    "github": 510
-   }
-  },
-  {
-   "rank": 2,
    "wallet": "0xdeadbeef9e1627eece892efd8fdafc1c815e0026",
-   "points": 4463,
+   "points": 660,
    "breakdown": {
-    "hold": 3803,
     "telegram": 50,
     "survey": 100,
     "github": 510
@@ -85,110 +72,110 @@
    "github": "demo-dev"
   },
   {
-   "rank": 3,
-   "wallet": "0xdeadbeef190f4bcdd21a54c10b4858e68c870046",
-   "points": 4329,
+   "rank": 2,
+   "wallet": "0xdeadbeefc029017049c79494678438f949920030",
+   "points": 660,
    "breakdown": {
-    "hold": 4179,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 510
+   }
+  },
+  {
+   "rank": 3,
+   "wallet": "0xdeadbeef99e8e12acc8899c59b654b7437170018",
+   "points": 660,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 100,
+    "github": 510
    }
   },
   {
    "rank": 4,
-   "wallet": "0xdeadbeefaee3713a414401c50aaa13460aa30074",
-   "points": 4254,
+   "wallet": "0xdeadbeef9911da7cad5271e5b81187f0fe990004",
+   "points": 610,
    "breakdown": {
-    "hold": 4194,
-    "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "telegram": 0,
+    "survey": 100,
+    "github": 510
    }
   },
   {
    "rank": 5,
-   "wallet": "0xdeadbeef2ffbc715a611bd8c9de13dc6d24f0067",
-   "points": 4170,
+   "wallet": "0xdeadbeef944302aac27e4e6b80e3e41ccea00163",
+   "points": 610,
    "breakdown": {
-    "hold": 3610,
+    "telegram": 0,
+    "survey": 100,
+    "github": 510
+   }
+  },
+  {
+   "rank": 6,
+   "wallet": "0xdeadbeefe38eeced0b696e00f85e0f4a62eb0131",
+   "points": 610,
+   "breakdown": {
+    "telegram": 0,
+    "survey": 100,
+    "github": 510
+   }
+  },
+  {
+   "rank": 7,
+   "wallet": "0xdeadbeefcc8a97793d0b123e8bf2abca86a00101",
+   "points": 610,
+   "breakdown": {
+    "telegram": 0,
+    "survey": 100,
+    "github": 510
+   }
+  },
+  {
+   "rank": 8,
+   "wallet": "0xdeadbeef2ffbc715a611bd8c9de13dc6d24f0067",
+   "points": 560,
+   "breakdown": {
     "telegram": 50,
     "survey": 0,
     "github": 510
    }
   },
   {
-   "rank": 6,
-   "wallet": "0xdeadbeef2b1c452db1f85c8e3254141285750180",
-   "points": 4155,
-   "breakdown": {
-    "hold": 3995,
-    "telegram": 50,
-    "survey": 100,
-    "github": 10
-   }
-  },
-  {
-   "rank": 7,
-   "wallet": "0xdeadbeefb8332b55f64831b04cd11b2231850150",
-   "points": 4108,
-   "breakdown": {
-    "hold": 3948,
-    "telegram": 50,
-    "survey": 100,
-    "github": 10
-   }
-  },
-  {
-   "rank": 8,
-   "wallet": "0xdeadbeef37f802aeab59a26ac202ec073c0c0231",
-   "points": 4095,
-   "breakdown": {
-    "hold": 3885,
-    "telegram": 50,
-    "survey": 100,
-    "github": 60
-   }
-  },
-  {
    "rank": 9,
-   "wallet": "0xdeadbeeff04d2351f9c41388460ffb68148b0128",
-   "points": 4047,
+   "wallet": "0xdeadbeef8f35573c2935534df762cb81d6080166",
+   "points": 560,
    "breakdown": {
-    "hold": 4047,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 0,
-    "github": 0
+    "github": 510
    }
   },
   {
    "rank": 10,
-   "wallet": "0xdeadbeef7d15dd5fef58ad733bde46a0a49d0215",
-   "points": 3917,
+   "wallet": "0xdeadbeefc475c4d4cf422ecc341570197fc40214",
+   "points": 560,
    "breakdown": {
-    "hold": 3767,
     "telegram": 50,
-    "survey": 100,
-    "github": 0
+    "survey": 0,
+    "github": 510
    }
   },
   {
    "rank": 11,
-   "wallet": "0xdeadbeef1faedacc691f9f9ad45c6fd4535d0114",
-   "points": 3885,
+   "wallet": "0xdeadbeef9091091851eb3af1bd17a0e20b570056",
+   "points": 560,
    "breakdown": {
-    "hold": 3785,
-    "telegram": 0,
-    "survey": 100,
-    "github": 0
+    "telegram": 50,
+    "survey": 0,
+    "github": 510
    }
   },
   {
    "rank": 12,
-   "wallet": "0xdeadbeef8f35573c2935534df762cb81d6080166",
-   "points": 3871,
+   "wallet": "0xdeadbeef13a606f0b15ec8e707ccf9ff1c5f0025",
+   "points": 560,
    "breakdown": {
-    "hold": 3311,
     "telegram": 50,
     "survey": 0,
     "github": 510
@@ -196,241 +183,219 @@
   },
   {
    "rank": 13,
-   "wallet": "0xdeadbeefe5bd5ec6ed47c76b1e28ef9311310157",
-   "points": 3794,
+   "wallet": "0xdeadbeef4433d2d740bb5628121ec31d25750235",
+   "points": 510,
    "breakdown": {
-    "hold": 3644,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
+    "telegram": 0,
+    "survey": 0,
+    "github": 510
    }
   },
   {
    "rank": 14,
-   "wallet": "0xdeadbeefdde8228488657c825383e5130a000199",
-   "points": 3750,
+   "wallet": "0xdeadbeef8abdd3d6e2d40702e359b9c991410002",
+   "points": 410,
    "breakdown": {
-    "hold": 3650,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 260
    }
   },
   {
    "rank": 15,
-   "wallet": "0xdeadbeef1b1803696a506b131cd25fd269700093",
-   "points": 3731,
+   "wallet": "0xdeadbeefdf80efdb5000e297cf385f722adf0210",
+   "points": 410,
    "breakdown": {
-    "hold": 3671,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 260
    }
   },
   {
    "rank": 16,
-   "wallet": "0xdeadbeefc7d06561bbdaa046305a7f0399990133",
-   "points": 3678,
+   "wallet": "0xdeadbeefac794ffedfd57d531ec63725c7b80160",
+   "points": 410,
    "breakdown": {
-    "hold": 3618,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 260
    }
   },
   {
    "rank": 17,
-   "wallet": "0xdeadbeefbb1492738f76535f900fb96637510220",
-   "points": 3630,
+   "wallet": "0xdeadbeefd9daa2afbd96e1324e6cbc03b7100082",
+   "points": 410,
    "breakdown": {
-    "hold": 3570,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 260
    }
   },
   {
    "rank": 18,
-   "wallet": "0xdeadbeef8b61a4df73e01591d126f2e445b30168",
-   "points": 3608,
+   "wallet": "0xdeadbeef15d31f6c8705d5f0c55ab2a7e7ee0152",
+   "points": 410,
    "breakdown": {
-    "hold": 3448,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 260
    }
   },
   {
    "rank": 19,
-   "wallet": "0xdeadbeefdfef936fa572a72d9ee854884a350099",
-   "points": 3606,
-   "breakdown": {
-    "hold": 3446,
-    "telegram": 50,
-    "survey": 100,
-    "github": 10
-   }
-  },
-  {
-   "rank": 20,
-   "wallet": "0xdeadbeefa7078cd0887c4a5ed38178aeb2820196",
-   "points": 3598,
-   "breakdown": {
-    "hold": 3448,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
-   }
-  },
-  {
-   "rank": 21,
-   "wallet": "0xdeadbeef7aa730effd1d014956badce2fdab0186",
-   "points": 3536,
-   "breakdown": {
-    "hold": 3476,
-    "telegram": 50,
-    "survey": 0,
-    "github": 10
-   }
-  },
-  {
-   "rank": 22,
-   "wallet": "0xdeadbeef45c3855f2de54bb442e1f42bf90a0161",
-   "points": 3416,
-   "breakdown": {
-    "hold": 3256,
-    "telegram": 50,
-    "survey": 100,
-    "github": 10
-   }
-  },
-  {
-   "rank": 23,
-   "wallet": "0xdeadbeef4d7c9d48031ac7d57f31463381610198",
-   "points": 3375,
-   "breakdown": {
-    "hold": 3225,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
-   }
-  },
-  {
-   "rank": 24,
-   "wallet": "0xdeadbeef27ac7346b841e416bbc39b7076170055",
-   "points": 3367,
-   "breakdown": {
-    "hold": 3317,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 25,
-   "wallet": "0xdeadbeef41f2f843b27b5a30e70aff3812ea0172",
-   "points": 3317,
-   "breakdown": {
-    "hold": 3167,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
-   }
-  },
-  {
-   "rank": 26,
-   "wallet": "0xdeadbeefb9b04299b9f1360de4388c78df700154",
-   "points": 3295,
-   "breakdown": {
-    "hold": 3145,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
-   }
-  },
-  {
-   "rank": 27,
    "wallet": "0xdeadbeefc4bada54fd4327d301c1dafbaef80176",
-   "points": 3293,
+   "points": 310,
    "breakdown": {
-    "hold": 2983,
     "telegram": 50,
     "survey": 0,
     "github": 260
    }
   },
   {
-   "rank": 28,
-   "wallet": "0xdeadbeef05d32ef14c9937a0867edfef91190222",
-   "points": 3292,
+   "rank": 20,
+   "wallet": "0xdeadbeef78805d83d7839f1aade34f70fd730071",
+   "points": 310,
    "breakdown": {
-    "hold": 3142,
+    "telegram": 50,
+    "survey": 0,
+    "github": 260
+   }
+  },
+  {
+   "rank": 21,
+   "wallet": "0xdeadbeef4945d7e4ba56c160834407fa4a630137",
+   "points": 310,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 260
+   }
+  },
+  {
+   "rank": 22,
+   "wallet": "0xdeadbeefa07b5ee1980d538cafb7cb35b2070187",
+   "points": 310,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 260
+   }
+  },
+  {
+   "rank": 23,
+   "wallet": "0xdeadbeef013429068b57e4b2ddb87c92765f0179",
+   "points": 260,
+   "breakdown": {
+    "telegram": 0,
+    "survey": 0,
+    "github": 260
+   }
+  },
+  {
+   "rank": 24,
+   "wallet": "0xdeadbeef3f7c36a9a517edfa5cad865cca320142",
+   "points": 260,
+   "breakdown": {
+    "telegram": 0,
+    "survey": 0,
+    "github": 260
+   }
+  },
+  {
+   "rank": 25,
+   "wallet": "0xdeadbeef37f802aeab59a26ac202ec073c0c0231",
+   "points": 210,
+   "breakdown": {
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 60
+   }
+  },
+  {
+   "rank": 26,
+   "wallet": "0xdeadbeefa7355ed5df93bcaeacd9a20f38e60041",
+   "points": 210,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 100,
+    "github": 60
+   }
+  },
+  {
+   "rank": 27,
+   "wallet": "0xdeadbeef549e48f049442f1f68d2a4d75b6a0144",
+   "points": 210,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 100,
+    "github": 60
+   }
+  },
+  {
+   "rank": 28,
+   "wallet": "0xdeadbeef2f19143450aa35e8260a1df4b1cd0028",
+   "points": 210,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 100,
+    "github": 60
    }
   },
   {
    "rank": 29,
-   "wallet": "0xdeadbeefeb21666db75b557df004b26e75ed0092",
-   "points": 3235,
+   "wallet": "0xdeadbeef6418ce8ca077780455a08d8d5c460042",
+   "points": 210,
    "breakdown": {
-    "hold": 3075,
+    "telegram": 50,
+    "survey": 100,
+    "github": 60
+   }
+  },
+  {
+   "rank": 30,
+   "wallet": "0xdeadbeef2b1c452db1f85c8e3254141285750180",
+   "points": 160,
+   "breakdown": {
     "telegram": 50,
     "survey": 100,
     "github": 10
    }
   },
   {
-   "rank": 30,
-   "wallet": "0xdeadbeef944302aac27e4e6b80e3e41ccea00163",
-   "points": 3220,
-   "breakdown": {
-    "hold": 2610,
-    "telegram": 0,
-    "survey": 100,
-    "github": 510
-   }
-  },
-  {
    "rank": 31,
-   "wallet": "0xdeadbeef610258f665a60c6d2a8ca76305840003",
-   "points": 3172,
+   "wallet": "0xdeadbeefb8332b55f64831b04cd11b2231850150",
+   "points": 160,
    "breakdown": {
-    "hold": 3062,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 32,
-   "wallet": "0xdeadbeeff1a0feb6e1d40d1213cc5c37cbc60136",
-   "points": 3153,
+   "wallet": "0xdeadbeef8b61a4df73e01591d126f2e445b30168",
+   "points": 160,
    "breakdown": {
-    "hold": 3093,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 33,
-   "wallet": "0xdeadbeefa4340a9caa53216a788066de31680122",
-   "points": 3147,
+   "wallet": "0xdeadbeefdfef936fa572a72d9ee854884a350099",
+   "points": 160,
    "breakdown": {
-    "hold": 3097,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 34,
-   "wallet": "0xdeadbeefd9eda25bb246df9594804c48179f0095",
-   "points": 3145,
+   "wallet": "0xdeadbeef45c3855f2de54bb442e1f42bf90a0161",
+   "points": 160,
    "breakdown": {
-    "hold": 2985,
     "telegram": 50,
     "survey": 100,
     "github": 10
@@ -438,109 +403,99 @@
   },
   {
    "rank": 35,
-   "wallet": "0xdeadbeef1bdb39b9aa88c1864f53db7619340105",
-   "points": 3095,
+   "wallet": "0xdeadbeefeb21666db75b557df004b26e75ed0092",
+   "points": 160,
    "breakdown": {
-    "hold": 3045,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 36,
-   "wallet": "0xdeadbeef018c2f179b80ed7e7040747300970162",
-   "points": 3040,
+   "wallet": "0xdeadbeefd9eda25bb246df9594804c48179f0095",
+   "points": 160,
    "breakdown": {
-    "hold": 2990,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 37,
-   "wallet": "0xdeadbeef936203b2d4bf5fcd746f82d22bb80145",
-   "points": 3024,
+   "wallet": "0xdeadbeef8384306ab248038e668ce79f0f1d0188",
+   "points": 160,
    "breakdown": {
-    "hold": 2914,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 38,
-   "wallet": "0xdeadbeeffd8b0f329909e601004b4d01bf240234",
-   "points": 3023,
+   "wallet": "0xdeadbeef30c04c871ecf346d4093d30cb9d70221",
+   "points": 160,
    "breakdown": {
-    "hold": 2873,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 39,
-   "wallet": "0xdeadbeef95572ec0953b5acdaef7e205561c0012",
-   "points": 2886,
+   "wallet": "0xdeadbeefe9284aa9dd15a8120d716141908e0048",
+   "points": 160,
    "breakdown": {
-    "hold": 2836,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 40,
-   "wallet": "0xdeadbeef0fef746f08ebfee432fe6486abd00124",
-   "points": 2787,
+   "wallet": "0xdeadbeefba1cdf26cfada317602950a44f320035",
+   "points": 160,
    "breakdown": {
-    "hold": 2677,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 41,
-   "wallet": "0xdeadbeefeb58c552f13c22b47f485571afa20229",
-   "points": 2773,
+   "wallet": "0xdeadbeef4047062dada076d05eafba9924300184",
+   "points": 160,
    "breakdown": {
-    "hold": 2723,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 42,
-   "wallet": "0xdeadbeeff5da2b43c1761654ab3c5393f5990045",
-   "points": 2715,
+   "wallet": "0xdeadbeefea2c3043462048d021184634f7520027",
+   "points": 160,
    "breakdown": {
-    "hold": 2665,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 43,
-   "wallet": "0xdeadbeef2ee28073adcb021ec6ed95e0dccd0016",
-   "points": 2657,
+   "wallet": "0xdeadbeefb0319b29bb7a70c757342ae4dbfa0087",
+   "points": 160,
    "breakdown": {
-    "hold": 2547,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 44,
-   "wallet": "0xdeadbeef8384306ab248038e668ce79f0f1d0188",
-   "points": 2647,
+   "wallet": "0xdeadbeef02e1c8255aab28d51a2ed40346290119",
+   "points": 160,
    "breakdown": {
-    "hold": 2487,
     "telegram": 50,
     "survey": 100,
     "github": 10
@@ -548,164 +503,149 @@
   },
   {
    "rank": 45,
-   "wallet": "0xdeadbeef22d768eb085c88fe9879f0c8bd490130",
-   "points": 2629,
+   "wallet": "0xdeadbeefda75eee327161425449258aa53f50113",
+   "points": 160,
    "breakdown": {
-    "hold": 2479,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 46,
-   "wallet": "0xdeadbeef1becdf4388ef1f1198c013a592e70083",
-   "points": 2603,
+   "wallet": "0xdeadbeef615b1551460127e567261a93791e0182",
+   "points": 160,
    "breakdown": {
-    "hold": 2453,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 47,
-   "wallet": "0xdeadbeefe78267757e69cdf1832148b24f600058",
-   "points": 2585,
+   "wallet": "0xdeadbeef50ef8115f106a462c897e6388a280062",
+   "points": 160,
    "breakdown": {
-    "hold": 2535,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 48,
-   "wallet": "0xdeadbeef12bf193f53aa469a90d33a7b7cfd0097",
-   "points": 2537,
+   "wallet": "0xdeadbeefd707a39b4dbc24b8213063b0e3090050",
+   "points": 160,
    "breakdown": {
-    "hold": 2387,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 49,
-   "wallet": "0xdeadbeef29fcf920311313fb2de3113bf18d0164",
-   "points": 2455,
+   "wallet": "0xdeadbeef15fa3b4be418ca3cf203273c40350005",
+   "points": 160,
    "breakdown": {
-    "hold": 2345,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 50,
-   "wallet": "0xdeadbeeffbae845804bb86a38fce6a6104e30158",
-   "points": 2417,
+   "wallet": "0xdeadbeef7b3f675d29042d409fd4ad0f95c60096",
+   "points": 160,
    "breakdown": {
-    "hold": 2267,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 51,
-   "wallet": "0xdeadbeeffcd4fb5ac49369c5c09fc46715530075",
-   "points": 2413,
+   "wallet": "0xdeadbeef190ef91a06a08bccae9c19bd7e620223",
+   "points": 160,
    "breakdown": {
-    "hold": 2353,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 52,
-   "wallet": "0xdeadbeef4433d2d740bb5628121ec31d25750235",
-   "points": 2345,
+   "wallet": "0xdeadbeef0457e87eee2b2cac080d11ca56560123",
+   "points": 160,
    "breakdown": {
-    "hold": 1835,
-    "telegram": 0,
-    "survey": 0,
-    "github": 510
+    "telegram": 50,
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 53,
-   "wallet": "0xdeadbeefb159b63b8646f939175983bcd08f0134",
-   "points": 2336,
+   "wallet": "0xdeadbeefdf6ae9b5d9c9db808ae6c0cff2ac0193",
+   "points": 160,
    "breakdown": {
-    "hold": 2276,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 54,
-   "wallet": "0xdeadbeef8abdd3d6e2d40702e359b9c991410002",
-   "points": 2315,
+   "wallet": "0xdeadbeef871e97450ea5e659ac6926f8a9090059",
+   "points": 160,
    "breakdown": {
-    "hold": 1905,
     "telegram": 50,
     "survey": 100,
-    "github": 260
+    "github": 10
    }
   },
   {
    "rank": 55,
-   "wallet": "0xdeadbeef1f221973d58eef2b470b7ec496e70021",
-   "points": 2305,
+   "wallet": "0xdeadbeef5037e571f7b18a4900b96acf445f0129",
+   "points": 160,
    "breakdown": {
-    "hold": 2155,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 56,
-   "wallet": "0xdeadbeef55c650cb9a37196c72c0cd6bed030205",
-   "points": 2182,
+   "wallet": "0xdeadbeef74590a607c1823b40c54ef60970c0195",
+   "points": 160,
    "breakdown": {
-    "hold": 2032,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 57,
-   "wallet": "0xdeadbeefe8e0ed9643dcf5fc6043860aeacb0217",
-   "points": 2109,
+   "wallet": "0xdeadbeefbce3443d24f46da59f3a2c90d12d0011",
+   "points": 160,
    "breakdown": {
-    "hold": 2059,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 58,
-   "wallet": "0xdeadbeef15e7f58a686c6082431ae25c3ffe0106",
-   "points": 2108,
+   "wallet": "0xdeadbeef5f7f1a2ec03921ff3cf711c7ba750148",
+   "points": 160,
    "breakdown": {
-    "hold": 2058,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 59,
-   "wallet": "0xdeadbeef30c04c871ecf346d4093d30cb9d70221",
-   "points": 2010,
+   "wallet": "0xdeadbeefa72e7206647a314aa2669d7e31040079",
+   "points": 160,
    "breakdown": {
-    "hold": 1850,
     "telegram": 50,
     "survey": 100,
     "github": 10
@@ -713,43 +653,39 @@
   },
   {
    "rank": 60,
-   "wallet": "0xdeadbeef1f973e2ad279a035b1cc8c7b604e0033",
-   "points": 1971,
+   "wallet": "0xdeadbeef48ea43062507513c65c192d0393e0155",
+   "points": 160,
    "breakdown": {
-    "hold": 1821,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 61,
-   "wallet": "0xdeadbeef0b0f5316209bdda3016ea65609090038",
-   "points": 1856,
+   "wallet": "0xdeadbeefcb5fa21b7a5c962f5d9e7fc825780171",
+   "points": 160,
    "breakdown": {
-    "hold": 1796,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 62,
-   "wallet": "0xdeadbeef8b7638578d4aede627239dc19d130177",
-   "points": 1820,
+   "wallet": "0xdeadbeefdf9b83ccc355f725e777979c49f60153",
+   "points": 160,
    "breakdown": {
-    "hold": 1760,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 63,
-   "wallet": "0xdeadbeefe9284aa9dd15a8120d716141908e0048",
-   "points": 1734,
+   "wallet": "0xdeadbeef26d339acc500a643544b5e1446930192",
+   "points": 160,
    "breakdown": {
-    "hold": 1574,
     "telegram": 50,
     "survey": 100,
     "github": 10
@@ -757,87 +693,79 @@
   },
   {
    "rank": 64,
-   "wallet": "0xdeadbeefed1558ace7771284437c92018eae0068",
-   "points": 1730,
+   "wallet": "0xdeadbeef9722357a23b722636f0a1554914d0189",
+   "points": 160,
    "breakdown": {
-    "hold": 1580,
     "telegram": 50,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 65,
-   "wallet": "0xdeadbeef41300181144c215620796d86212d0077",
-   "points": 1724,
+   "wallet": "0xdeadbeef5354c8bf4c9919474b2cadf40df90216",
+   "points": 160,
    "breakdown": {
-    "hold": 1574,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
-   }
-  },
-  {
-   "rank": 66,
-   "wallet": "0xdeadbeefa7355ed5df93bcaeacd9a20f38e60041",
-   "points": 1633,
-   "breakdown": {
-    "hold": 1423,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
     "github": 60
    }
   },
   {
-   "rank": 67,
-   "wallet": "0xdeadbeef78805d83d7839f1aade34f70fd730071",
-   "points": 1611,
+   "rank": 66,
+   "wallet": "0xdeadbeefa8a833a99bbef2e2f2d64048e5540010",
+   "points": 160,
    "breakdown": {
-    "hold": 1301,
     "telegram": 50,
-    "survey": 0,
-    "github": 260
+    "survey": 100,
+    "github": 10
+   }
+  },
+  {
+   "rank": 67,
+   "wallet": "0xdeadbeef11bab929346c52f26f182e98f2060063",
+   "points": 160,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 68,
-   "wallet": "0xdeadbeef34b6b59c1a0515658808ee4d98870112",
-   "points": 1443,
+   "wallet": "0xdeadbeefed21983954cef37f36b4494f271f0117",
+   "points": 160,
    "breakdown": {
-    "hold": 1393,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 69,
-   "wallet": "0xdeadbeefa472ed9c8e8572fe162dfed697450156",
-   "points": 1443,
+   "wallet": "0xdeadbeef2b3b58b5b4147fce17ff16431f450098",
+   "points": 160,
    "breakdown": {
-    "hold": 1393,
     "telegram": 50,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 70,
-   "wallet": "0xdeadbeef70d8e883aec5936c4269680d064c0202",
-   "points": 1441,
+   "wallet": "0xdeadbeefc338894198e536a56e129b7a8a9d0125",
+   "points": 160,
    "breakdown": {
-    "hold": 1431,
-    "telegram": 0,
-    "survey": 0,
+    "telegram": 50,
+    "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 71,
-   "wallet": "0xdeadbeefba1cdf26cfada317602950a44f320035",
-   "points": 1433,
+   "wallet": "0xdeadbeef7046c5d8b51c365017f111ecb6bd0023",
+   "points": 160,
    "breakdown": {
-    "hold": 1273,
     "telegram": 50,
     "survey": 100,
     "github": 10
@@ -845,21 +773,19 @@
   },
   {
    "rank": 72,
-   "wallet": "0xdeadbeefc475c4d4cf422ecc341570197fc40214",
-   "points": 1425,
+   "wallet": "0xdeadbeefb7c20ccd4a411475247fe7c9282a0037",
+   "points": 160,
    "breakdown": {
-    "hold": 865,
     "telegram": 50,
-    "survey": 0,
-    "github": 510
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 73,
-   "wallet": "0xdeadbeef4047062dada076d05eafba9924300184",
-   "points": 1405,
+   "wallet": "0xdeadbeef7a54037502557c30ee3e6bc28ade0066",
+   "points": 160,
    "breakdown": {
-    "hold": 1245,
     "telegram": 50,
     "survey": 100,
     "github": 10
@@ -867,10 +793,9 @@
   },
   {
    "rank": 74,
-   "wallet": "0xdeadbeefea2c3043462048d021184634f7520027",
-   "points": 1403,
+   "wallet": "0xdeadbeef5ff0f752e941dfc678d3e640f7bf0197",
+   "points": 160,
    "breakdown": {
-    "hold": 1243,
     "telegram": 50,
     "survey": 100,
     "github": 10
@@ -878,21 +803,19 @@
   },
   {
    "rank": 75,
-   "wallet": "0xdeadbeef590093f517544b87e5cd13a875a80174",
-   "points": 1398,
+   "wallet": "0xdeadbeef190f4bcdd21a54c10b4858e68c870046",
+   "points": 150,
    "breakdown": {
-    "hold": 1348,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 76,
-   "wallet": "0xdeadbeeffbba29cfe90dfecd8434c43f4da10061",
-   "points": 1392,
+   "wallet": "0xdeadbeef7d15dd5fef58ad733bde46a0a49d0215",
+   "points": 150,
    "breakdown": {
-    "hold": 1242,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -900,65 +823,59 @@
   },
   {
    "rank": 77,
-   "wallet": "0xdeadbeefdf80efdb5000e297cf385f722adf0210",
-   "points": 1375,
+   "wallet": "0xdeadbeefe5bd5ec6ed47c76b1e28ef9311310157",
+   "points": 150,
    "breakdown": {
-    "hold": 965,
     "telegram": 50,
     "survey": 100,
-    "github": 260
+    "github": 0
    }
   },
   {
    "rank": 78,
-   "wallet": "0xdeadbeef313e3fc42ebfeee1bc4417ab77ee0060",
-   "points": 1374,
+   "wallet": "0xdeadbeefa7078cd0887c4a5ed38178aeb2820196",
+   "points": 150,
    "breakdown": {
-    "hold": 1374,
-    "telegram": 0,
-    "survey": 0,
+    "telegram": 50,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 79,
-   "wallet": "0xdeadbeefccb238cf8b05a00627d996507fe60084",
-   "points": 1362,
+   "wallet": "0xdeadbeef4d7c9d48031ac7d57f31463381610198",
+   "points": 150,
    "breakdown": {
-    "hold": 1362,
-    "telegram": 0,
-    "survey": 0,
+    "telegram": 50,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 80,
-   "wallet": "0xdeadbeef9b32777efb59025b3bf1ff79e4a80233",
-   "points": 1343,
+   "wallet": "0xdeadbeef41f2f843b27b5a30e70aff3812ea0172",
+   "points": 150,
    "breakdown": {
-    "hold": 1343,
-    "telegram": 0,
-    "survey": 0,
+    "telegram": 50,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 81,
-   "wallet": "0xdeadbeefb0319b29bb7a70c757342ae4dbfa0087",
-   "points": 1328,
+   "wallet": "0xdeadbeefb9b04299b9f1360de4388c78df700154",
+   "points": 150,
    "breakdown": {
-    "hold": 1168,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 82,
-   "wallet": "0xdeadbeef909243456a222543209495c4f13b0100",
-   "points": 1323,
+   "wallet": "0xdeadbeef05d32ef14c9937a0867edfef91190222",
+   "points": 150,
    "breakdown": {
-    "hold": 1173,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -966,21 +883,19 @@
   },
   {
    "rank": 83,
-   "wallet": "0xdeadbeef4f9edf21857c2fcdd31eda616bdf0169",
-   "points": 1300,
+   "wallet": "0xdeadbeeffd8b0f329909e601004b4d01bf240234",
+   "points": 150,
    "breakdown": {
-    "hold": 1250,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 84,
-   "wallet": "0xdeadbeefa5df6480167265bda22a45b44cd20191",
-   "points": 1264,
+   "wallet": "0xdeadbeef22d768eb085c88fe9879f0c8bd490130",
+   "points": 150,
    "breakdown": {
-    "hold": 1114,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -988,21 +903,19 @@
   },
   {
    "rank": 85,
-   "wallet": "0xdeadbeef593b1d9b4ffa669cd9c9f824bbf20209",
-   "points": 1238,
+   "wallet": "0xdeadbeef1becdf4388ef1f1198c013a592e70083",
+   "points": 150,
    "breakdown": {
-    "hold": 1178,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 86,
-   "wallet": "0xdeadbeefe6879c8e5885344f0f4b76768eb20227",
-   "points": 1235,
+   "wallet": "0xdeadbeef12bf193f53aa469a90d33a7b7cfd0097",
+   "points": 150,
    "breakdown": {
-    "hold": 1085,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1010,54 +923,49 @@
   },
   {
    "rank": 87,
-   "wallet": "0xdeadbeefdc3184aa5d7cd41b45103de535160039",
-   "points": 1202,
+   "wallet": "0xdeadbeeffbae845804bb86a38fce6a6104e30158",
+   "points": 150,
    "breakdown": {
-    "hold": 1152,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 88,
-   "wallet": "0xdeadbeef02e1c8255aab28d51a2ed40346290119",
-   "points": 1202,
+   "wallet": "0xdeadbeef1f221973d58eef2b470b7ec496e70021",
+   "points": 150,
    "breakdown": {
-    "hold": 1042,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 89,
-   "wallet": "0xdeadbeef3e00bde10ed56dc828d1d4fc76620232",
-   "points": 1177,
+   "wallet": "0xdeadbeef55c650cb9a37196c72c0cd6bed030205",
+   "points": 150,
    "breakdown": {
-    "hold": 1127,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 90,
-   "wallet": "0xdeadbeefda75eee327161425449258aa53f50113",
-   "points": 1165,
+   "wallet": "0xdeadbeef1f973e2ad279a035b1cc8c7b604e0033",
+   "points": 150,
    "breakdown": {
-    "hold": 1005,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 91,
-   "wallet": "0xdeadbeef57e71ca91768e8b128d4e3ab47490103",
-   "points": 1157,
+   "wallet": "0xdeadbeefed1558ace7771284437c92018eae0068",
+   "points": 150,
    "breakdown": {
-    "hold": 1007,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1065,54 +973,49 @@
   },
   {
    "rank": 92,
-   "wallet": "0xdeadbeef615b1551460127e567261a93791e0182",
-   "points": 1127,
+   "wallet": "0xdeadbeef41300181144c215620796d86212d0077",
+   "points": 150,
    "breakdown": {
-    "hold": 967,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 93,
-   "wallet": "0xdeadbeef75d96b763d43f84666519233602e0051",
-   "points": 1095,
+   "wallet": "0xdeadbeeffbba29cfe90dfecd8434c43f4da10061",
+   "points": 150,
    "breakdown": {
-    "hold": 1035,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 94,
-   "wallet": "0xdeadbeef50ef8115f106a462c897e6388a280062",
-   "points": 1070,
+   "wallet": "0xdeadbeef909243456a222543209495c4f13b0100",
+   "points": 150,
    "breakdown": {
-    "hold": 910,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 95,
-   "wallet": "0xdeadbeefd4d77623f43b1c456eb7d6848d4e0047",
-   "points": 1040,
+   "wallet": "0xdeadbeefa5df6480167265bda22a45b44cd20191",
+   "points": 150,
    "breakdown": {
-    "hold": 980,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 96,
-   "wallet": "0xdeadbeef88c8b0cb8ae85ee00a97183bf96e0109",
-   "points": 991,
+   "wallet": "0xdeadbeefe6879c8e5885344f0f4b76768eb20227",
+   "points": 150,
    "breakdown": {
-    "hold": 841,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1120,76 +1023,69 @@
   },
   {
    "rank": 97,
-   "wallet": "0xdeadbeef0aedfc04bef93a2e0b011bc531870143",
-   "points": 971,
+   "wallet": "0xdeadbeef57e71ca91768e8b128d4e3ab47490103",
+   "points": 150,
    "breakdown": {
-    "hold": 971,
-    "telegram": 0,
-    "survey": 0,
+    "telegram": 50,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 98,
-   "wallet": "0xdeadbeefd707a39b4dbc24b8213063b0e3090050",
-   "points": 965,
+   "wallet": "0xdeadbeef88c8b0cb8ae85ee00a97183bf96e0109",
+   "points": 150,
    "breakdown": {
-    "hold": 805,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 99,
-   "wallet": "0xdeadbeef2f7d8155881e607708890d4f580f0149",
-   "points": 948,
+   "wallet": "0xdeadbeefaa0693e3492b38e931aa344b07fc0211",
+   "points": 150,
    "breakdown": {
-    "hold": 888,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 100,
-   "wallet": "0xdeadbeefe38eeced0b696e00f85e0f4a62eb0131",
-   "points": 938,
+   "wallet": "0xdeadbeef27a0946f11b7e3f2d5ee904db6220053",
+   "points": 150,
    "breakdown": {
-    "hold": 328,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
-    "github": 510
+    "github": 0
    }
   },
   {
    "rank": 101,
-   "wallet": "0xdeadbeef48d5c510386c265d00cacd813f740190",
-   "points": 890,
+   "wallet": "0xdeadbeefcfcced3a5f8f15f5a03d6f93747c0017",
+   "points": 150,
    "breakdown": {
-    "hold": 880,
-    "telegram": 0,
-    "survey": 0,
-    "github": 10
+    "telegram": 50,
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 102,
-   "wallet": "0xdeadbeefb82034fba541edd74d0cfc15a0480001",
-   "points": 879,
+   "wallet": "0xdeadbeefbfaf7ac7ccbfaabf6bf62e2ed3fa0108",
+   "points": 150,
    "breakdown": {
-    "hold": 829,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 103,
-   "wallet": "0xdeadbeefaa0693e3492b38e931aa344b07fc0211",
-   "points": 875,
+   "wallet": "0xdeadbeef0f1fc3f7d5266e9cd326e002b9c00118",
+   "points": 150,
    "breakdown": {
-    "hold": 725,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1197,32 +1093,29 @@
   },
   {
    "rank": 104,
-   "wallet": "0xdeadbeef8a3e8a5cc2ccd21776506f8ac2ed0230",
-   "points": 863,
+   "wallet": "0xdeadbeef69dfc6635f4e467cf6e0e30e84c00175",
+   "points": 150,
    "breakdown": {
-    "hold": 763,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 105,
-   "wallet": "0xdeadbeefc029017049c79494678438f949920030",
-   "points": 858,
+   "wallet": "0xdeadbeef00125ac1eeafd63ead220ad70ef30116",
+   "points": 150,
    "breakdown": {
-    "hold": 198,
     "telegram": 50,
     "survey": 100,
-    "github": 510
+    "github": 0
    }
   },
   {
    "rank": 106,
-   "wallet": "0xdeadbeef27a0946f11b7e3f2d5ee904db6220053",
-   "points": 799,
+   "wallet": "0xdeadbeefdfd2b03dea27393f9dfad1d53af00036",
+   "points": 150,
    "breakdown": {
-    "hold": 649,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1230,21 +1123,19 @@
   },
   {
    "rank": 107,
-   "wallet": "0xdeadbeef5eac53e77b37605449ab09165f740181",
-   "points": 771,
+   "wallet": "0xdeadbeef79230e3aa0d6a66a0690ca89d4df0069",
+   "points": 150,
    "breakdown": {
-    "hold": 721,
     "telegram": 50,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 108,
-   "wallet": "0xdeadbeefcfcced3a5f8f15f5a03d6f93747c0017",
-   "points": 769,
+   "wallet": "0xdeadbeefaa88c34a92dccfe6964a5c3656e50091",
+   "points": 150,
    "breakdown": {
-    "hold": 619,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1252,65 +1143,59 @@
   },
   {
    "rank": 109,
-   "wallet": "0xdeadbeef15fa3b4be418ca3cf203273c40350005",
-   "points": 763,
+   "wallet": "0xdeadbeef48a77715e2f64328e129146b20e10085",
+   "points": 150,
    "breakdown": {
-    "hold": 603,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 110,
-   "wallet": "0xdeadbeef7b3f675d29042d409fd4ad0f95c60096",
-   "points": 756,
+   "wallet": "0xdeadbeefb394b234a32221db7cd023fc29750040",
+   "points": 150,
    "breakdown": {
-    "hold": 596,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 111,
-   "wallet": "0xdeadbeef190ef91a06a08bccae9c19bd7e620223",
-   "points": 756,
+   "wallet": "0xdeadbeef47d1ee290f91691d83ff3cdcba670194",
+   "points": 150,
    "breakdown": {
-    "hold": 596,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 112,
-   "wallet": "0xdeadbeef0457e87eee2b2cac080d11ca56560123",
-   "points": 741,
+   "wallet": "0xdeadbeef0a25b8ed81bd14eb60336d62ef470072",
+   "points": 150,
    "breakdown": {
-    "hold": 581,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 113,
-   "wallet": "0xdeadbeef0ac3d3de44af10a00a008517fb7d0020",
-   "points": 729,
+   "wallet": "0xdeadbeef75d4de7309e4fc6302ee9968755a0236",
+   "points": 150,
    "breakdown": {
-    "hold": 629,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 114,
-   "wallet": "0xdeadbeefbfaf7ac7ccbfaabf6bf62e2ed3fa0108",
-   "points": 704,
+   "wallet": "0xdeadbeef6a73d66dd021e767f4f1c7ca52db0110",
+   "points": 150,
    "breakdown": {
-    "hold": 554,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1318,21 +1203,19 @@
   },
   {
    "rank": 115,
-   "wallet": "0xdeadbeef1762254313d03e6d7cc4edc8a8ec0015",
-   "points": 703,
+   "wallet": "0xdeadbeefea32f257a2d5c052cdb448ebeb5e0049",
+   "points": 150,
    "breakdown": {
-    "hold": 603,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 116,
-   "wallet": "0xdeadbeef0f1fc3f7d5266e9cd326e002b9c00118",
-   "points": 700,
+   "wallet": "0xdeadbeef08e0f811a347dd0e03a577bae9e50140",
+   "points": 150,
    "breakdown": {
-    "hold": 550,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1340,10 +1223,9 @@
   },
   {
    "rank": 117,
-   "wallet": "0xdeadbeef69dfc6635f4e467cf6e0e30e84c00175",
-   "points": 688,
+   "wallet": "0xdeadbeeff7a45bc4891d10fd399d4f10c3260043",
+   "points": 150,
    "breakdown": {
-    "hold": 538,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1351,21 +1233,19 @@
   },
   {
    "rank": 118,
-   "wallet": "0xdeadbeef99e8e12acc8899c59b654b7437170018",
-   "points": 671,
+   "wallet": "0xdeadbeef3b563bd24cedfcd2e60c690ee1bf0090",
+   "points": 150,
    "breakdown": {
-    "hold": 11,
     "telegram": 50,
     "survey": 100,
-    "github": 510
+    "github": 0
    }
   },
   {
    "rank": 119,
-   "wallet": "0xdeadbeef00125ac1eeafd63ead220ad70ef30116",
-   "points": 649,
+   "wallet": "0xdeadbeefb42de0d7034e93050f3b2fa3bffc0165",
+   "points": 150,
    "breakdown": {
-    "hold": 499,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1373,21 +1253,19 @@
   },
   {
    "rank": 120,
-   "wallet": "0xdeadbeefdf6ae9b5d9c9db808ae6c0cff2ac0193",
-   "points": 648,
+   "wallet": "0xdeadbeef63771abd0ddba61e9f4a6fd90af00009",
+   "points": 150,
    "breakdown": {
-    "hold": 488,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 121,
-   "wallet": "0xdeadbeefdfd2b03dea27393f9dfad1d53af00036",
-   "points": 629,
+   "wallet": "0xdeadbeef2caadc43ee2be928683678fbb6840073",
+   "points": 150,
    "breakdown": {
-    "hold": 479,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1395,32 +1273,29 @@
   },
   {
    "rank": 122,
-   "wallet": "0xdeadbeef9091091851eb3af1bd17a0e20b570056",
-   "points": 616,
+   "wallet": "0xdeadbeef27b4870c1f1d4a0a434bce0b579d0115",
+   "points": 150,
    "breakdown": {
-    "hold": 56,
     "telegram": 50,
-    "survey": 0,
-    "github": 510
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 123,
-   "wallet": "0xdeadbeefcc8a97793d0b123e8bf2abca86a00101",
-   "points": 612,
+   "wallet": "0xdeadbeef393c67c4d91e29de3427b2f15e190088",
+   "points": 150,
    "breakdown": {
-    "hold": 2,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
-    "github": 510
+    "github": 0
    }
   },
   {
    "rank": 124,
-   "wallet": "0xdeadbeef79230e3aa0d6a66a0690ca89d4df0069",
-   "points": 580,
+   "wallet": "0xdeadbeef5f7d25f251c79b2ce211689c5e030022",
+   "points": 150,
    "breakdown": {
-    "hold": 430,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1428,43 +1303,39 @@
   },
   {
    "rank": 125,
-   "wallet": "0xdeadbeef0c5bda229f05dee6aabf5d87c0510139",
-   "points": 567,
+   "wallet": "0xdeadbeef30cee423331c73b5f2f9e45d3dc40029",
+   "points": 150,
    "breakdown": {
-    "hold": 507,
     "telegram": 50,
-    "survey": 0,
-    "github": 10
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 126,
-   "wallet": "0xdeadbeef871e97450ea5e659ac6926f8a9090059",
-   "points": 562,
+   "wallet": "0xdeadbeef2bb6146b2ad7e1b1f8b49bf118450008",
+   "points": 150,
    "breakdown": {
-    "hold": 402,
     "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 127,
-   "wallet": "0xdeadbeef13a606f0b15ec8e707ccf9ff1c5f0025",
-   "points": 560,
+   "wallet": "0xdeadbeef1f359fbbd021a152f1ba9bba57180031",
+   "points": 150,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 0,
-    "github": 510
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 128,
-   "wallet": "0xdeadbeefaa88c34a92dccfe6964a5c3656e50091",
-   "points": 545,
+   "wallet": "0xdeadbeef1de7f77cf9d3561c2aa85c2c73460032",
+   "points": 150,
    "breakdown": {
-    "hold": 395,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1472,32 +1343,29 @@
   },
   {
    "rank": 129,
-   "wallet": "0xdeadbeef9a0c55ff296babca6b590a07f6b70078",
-   "points": 542,
+   "wallet": "0xdeadbeefea54bc93cf49889a27e5166412440070",
+   "points": 150,
    "breakdown": {
-    "hold": 442,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 130,
-   "wallet": "0xdeadbeefb7123b08defe93d97def95ea2efb0120",
-   "points": 519,
+   "wallet": "0xdeadbeef14f8e7d97b78d2c4e1b8d605af4d0111",
+   "points": 150,
    "breakdown": {
-    "hold": 409,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 131,
-   "wallet": "0xdeadbeef48a77715e2f64328e129146b20e10085",
-   "points": 513,
+   "wallet": "0xdeadbeef9bd9c9b27a2e7aec604021f8f2300138",
+   "points": 150,
    "breakdown": {
-    "hold": 363,
     "telegram": 50,
     "survey": 100,
     "github": 0
@@ -1505,87 +1373,79 @@
   },
   {
    "rank": 132,
-   "wallet": "0xdeadbeef1d85ad4e7fe261d55c7157f39f990226",
-   "points": 513,
+   "wallet": "0xdeadbeef610258f665a60c6d2a8ca76305840003",
+   "points": 110,
    "breakdown": {
-    "hold": 453,
-    "telegram": 50,
-    "survey": 0,
+    "telegram": 0,
+    "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 133,
-   "wallet": "0xdeadbeefb394b234a32221db7cd023fc29750040",
-   "points": 512,
+   "wallet": "0xdeadbeef936203b2d4bf5fcd746f82d22bb80145",
+   "points": 110,
    "breakdown": {
-    "hold": 362,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 134,
-   "wallet": "0xdeadbeef47d1ee290f91691d83ff3cdcba670194",
-   "points": 511,
+   "wallet": "0xdeadbeef0fef746f08ebfee432fe6486abd00124",
+   "points": 110,
    "breakdown": {
-    "hold": 361,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 135,
-   "wallet": "0xdeadbeef5037e571f7b18a4900b96acf445f0129",
-   "points": 508,
+   "wallet": "0xdeadbeef2ee28073adcb021ec6ed95e0dccd0016",
+   "points": 110,
    "breakdown": {
-    "hold": 348,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 136,
-   "wallet": "0xdeadbeef096a7c8227c34ba73d678486dac00207",
-   "points": 496,
+   "wallet": "0xdeadbeef29fcf920311313fb2de3113bf18d0164",
+   "points": 110,
    "breakdown": {
-    "hold": 396,
     "telegram": 0,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 137,
-   "wallet": "0xdeadbeef013429068b57e4b2ddb87c92765f0179",
-   "points": 493,
+   "wallet": "0xdeadbeefb7123b08defe93d97def95ea2efb0120",
+   "points": 110,
    "breakdown": {
-    "hold": 233,
     "telegram": 0,
-    "survey": 0,
-    "github": 260
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 138,
-   "wallet": "0xdeadbeef5414b035dea466244dd39af4ce470065",
-   "points": 480,
+   "wallet": "0xdeadbeef6822f0e89c520074f3b7a652235c0224",
+   "points": 110,
    "breakdown": {
-    "hold": 480,
     "telegram": 0,
-    "survey": 0,
-    "github": 0
+    "survey": 100,
+    "github": 10
    }
   },
   {
    "rank": 139,
-   "wallet": "0xdeadbeef6822f0e89c520074f3b7a652235c0224",
-   "points": 478,
+   "wallet": "0xdeadbeef10518ec28357bc0e9300fd1ea5e70054",
+   "points": 110,
    "breakdown": {
-    "hold": 368,
     "telegram": 0,
     "survey": 100,
     "github": 10
@@ -1593,307 +1453,279 @@
   },
   {
    "rank": 140,
-   "wallet": "0xdeadbeef74590a607c1823b40c54ef60970c0195",
-   "points": 473,
+   "wallet": "0xdeadbeef7de189ba1fe2304b623b0b36166b0094",
+   "points": 110,
    "breakdown": {
-    "hold": 313,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 141,
-   "wallet": "0xdeadbeef0a25b8ed81bd14eb60336d62ef470072",
-   "points": 461,
+   "wallet": "0xdeadbeef62939ea333df3c6d3652ee2d1aa70204",
+   "points": 110,
    "breakdown": {
-    "hold": 311,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 142,
-   "wallet": "0xdeadbeefbce3443d24f46da59f3a2c90d12d0011",
-   "points": 458,
+   "wallet": "0xdeadbeefb3c5686bba649ce601e89eddd0660006",
+   "points": 110,
    "breakdown": {
-    "hold": 298,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
     "github": 10
    }
   },
   {
    "rank": 143,
-   "wallet": "0xdeadbeef582b5accb3e3338e947731410fdc0218",
-   "points": 455,
+   "wallet": "0xdeadbeef1faedacc691f9f9ad45c6fd4535d0114",
+   "points": 100,
    "breakdown": {
-    "hold": 455,
     "telegram": 0,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 144,
-   "wallet": "0xdeadbeef10518ec28357bc0e9300fd1ea5e70054",
-   "points": 452,
+   "wallet": "0xdeadbeefdde8228488657c825383e5130a000199",
+   "points": 100,
    "breakdown": {
-    "hold": 342,
     "telegram": 0,
     "survey": 100,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 145,
-   "wallet": "0xdeadbeefac794ffedfd57d531ec63725c7b80160",
-   "points": 443,
+   "wallet": "0xdeadbeef8a3e8a5cc2ccd21776506f8ac2ed0230",
+   "points": 100,
    "breakdown": {
-    "hold": 33,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
-    "github": 260
+    "github": 0
    }
   },
   {
    "rank": 146,
-   "wallet": "0xdeadbeef75d4de7309e4fc6302ee9968755a0236",
-   "points": 442,
+   "wallet": "0xdeadbeef0ac3d3de44af10a00a008517fb7d0020",
+   "points": 100,
    "breakdown": {
-    "hold": 292,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 147,
-   "wallet": "0xdeadbeefd9daa2afbd96e1324e6cbc03b7100082",
-   "points": 441,
+   "wallet": "0xdeadbeef1762254313d03e6d7cc4edc8a8ec0015",
+   "points": 100,
    "breakdown": {
-    "hold": 31,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
-    "github": 260
+    "github": 0
    }
   },
   {
    "rank": 148,
-   "wallet": "0xdeadbeef05fc4e7760ab6acd169d41efda150013",
-   "points": 438,
+   "wallet": "0xdeadbeef9a0c55ff296babca6b590a07f6b70078",
+   "points": 100,
    "breakdown": {
-    "hold": 438,
     "telegram": 0,
-    "survey": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 149,
-   "wallet": "0xdeadbeef6a73d66dd021e767f4f1c7ca52db0110",
-   "points": 434,
+   "wallet": "0xdeadbeef096a7c8227c34ba73d678486dac00207",
+   "points": 100,
    "breakdown": {
-    "hold": 284,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 150,
-   "wallet": "0xdeadbeef041f2cd5342bb9ae1d50617fda970127",
-   "points": 432,
+   "wallet": "0xdeadbeef58a48bd7c925ac3076508fe8220b0135",
+   "points": 100,
    "breakdown": {
-    "hold": 382,
-    "telegram": 50,
-    "survey": 0,
+    "telegram": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 151,
-   "wallet": "0xdeadbeef4945d7e4ba56c160834407fa4a630137",
-   "points": 422,
+   "wallet": "0xdeadbeef528036e602e3e6366ed7ca8901e90185",
+   "points": 100,
    "breakdown": {
-    "hold": 112,
-    "telegram": 50,
-    "survey": 0,
-    "github": 260
+    "telegram": 0,
+    "survey": 100,
+    "github": 0
    }
   },
   {
    "rank": 152,
-   "wallet": "0xdeadbeef15d31f6c8705d5f0c55ab2a7e7ee0152",
-   "points": 410,
+   "wallet": "0xdeadbeefbcd793dfdbb10162683decbcb5ca0064",
+   "points": 100,
    "breakdown": {
-    "hold": 0,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 100,
-    "github": 260
+    "github": 0
    }
   },
   {
    "rank": 153,
-   "wallet": "0xdeadbeefea3c882af342eae698b36cb75afd0159",
-   "points": 405,
+   "wallet": "0xdeadbeefc48c07e7955bb2b7e52ac8f2f1510126",
+   "points": 100,
    "breakdown": {
-    "hold": 355,
-    "telegram": 50,
-    "survey": 0,
+    "telegram": 0,
+    "survey": 100,
     "github": 0
    }
   },
   {
    "rank": 154,
-   "wallet": "0xdeadbeef55f30fa8c6c6b6292e61589aeb7a0206",
-   "points": 405,
+   "wallet": "0xdeadbeefaee3713a414401c50aaa13460aa30074",
+   "points": 60,
    "breakdown": {
-    "hold": 355,
     "telegram": 50,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 155,
-   "wallet": "0xdeadbeefea32f257a2d5c052cdb448ebeb5e0049",
-   "points": 398,
+   "wallet": "0xdeadbeef1b1803696a506b131cd25fd269700093",
+   "points": 60,
    "breakdown": {
-    "hold": 248,
     "telegram": 50,
-    "survey": 100,
-    "github": 0
+    "survey": 0,
+    "github": 10
    }
   },
   {
    "rank": 156,
-   "wallet": "0xdeadbeef08e0f811a347dd0e03a577bae9e50140",
-   "points": 396,
+   "wallet": "0xdeadbeefc7d06561bbdaa046305a7f0399990133",
+   "points": 60,
    "breakdown": {
-    "hold": 246,
     "telegram": 50,
-    "survey": 100,
-    "github": 0
+    "survey": 0,
+    "github": 10
    }
   },
   {
    "rank": 157,
-   "wallet": "0xdeadbeef5f7f1a2ec03921ff3cf711c7ba750148",
-   "points": 382,
+   "wallet": "0xdeadbeefbb1492738f76535f900fb96637510220",
+   "points": 60,
    "breakdown": {
-    "hold": 222,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 158,
-   "wallet": "0xdeadbeef7868c9f5a6d0570338d71d67f8180107",
-   "points": 366,
+   "wallet": "0xdeadbeef7aa730effd1d014956badce2fdab0186",
+   "points": 60,
    "breakdown": {
-    "hold": 316,
     "telegram": 50,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 159,
-   "wallet": "0xdeadbeef335b0f83408704f2fba8182c18120151",
-   "points": 356,
+   "wallet": "0xdeadbeeff1a0feb6e1d40d1213cc5c37cbc60136",
+   "points": 60,
    "breakdown": {
-    "hold": 306,
     "telegram": 50,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 160,
-   "wallet": "0xdeadbeeff7a45bc4891d10fd399d4f10c3260043",
-   "points": 351,
+   "wallet": "0xdeadbeeffcd4fb5ac49369c5c09fc46715530075",
+   "points": 60,
    "breakdown": {
-    "hold": 201,
     "telegram": 50,
-    "survey": 100,
-    "github": 0
+    "survey": 0,
+    "github": 10
    }
   },
   {
    "rank": 161,
-   "wallet": "0xdeadbeefa72e7206647a314aa2669d7e31040079",
-   "points": 341,
+   "wallet": "0xdeadbeefb159b63b8646f939175983bcd08f0134",
+   "points": 60,
    "breakdown": {
-    "hold": 181,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 162,
-   "wallet": "0xdeadbeefa07b5ee1980d538cafb7cb35b2070187",
-   "points": 335,
+   "wallet": "0xdeadbeef0b0f5316209bdda3016ea65609090038",
+   "points": 60,
    "breakdown": {
-    "hold": 25,
     "telegram": 50,
     "survey": 0,
-    "github": 260
+    "github": 10
    }
   },
   {
    "rank": 163,
-   "wallet": "0xdeadbeefaeac0e0cb728fa094bd27970fd9c0170",
-   "points": 316,
+   "wallet": "0xdeadbeef8b7638578d4aede627239dc19d130177",
+   "points": 60,
    "breakdown": {
-    "hold": 266,
     "telegram": 50,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 164,
-   "wallet": "0xdeadbeef48ea43062507513c65c192d0393e0155",
-   "points": 300,
+   "wallet": "0xdeadbeef593b1d9b4ffa669cd9c9f824bbf20209",
+   "points": 60,
    "breakdown": {
-    "hold": 140,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 165,
-   "wallet": "0xdeadbeef8aedf06134c51dfa731804d610f30237",
-   "points": 294,
+   "wallet": "0xdeadbeef75d96b763d43f84666519233602e0051",
+   "points": 60,
    "breakdown": {
-    "hold": 294,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 166,
-   "wallet": "0xdeadbeef3f7c36a9a517edfa5cad865cca320142",
-   "points": 279,
+   "wallet": "0xdeadbeefd4d77623f43b1c456eb7d6848d4e0047",
+   "points": 60,
    "breakdown": {
-    "hold": 19,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 0,
-    "github": 260
+    "github": 10
    }
   },
   {
    "rank": 167,
-   "wallet": "0xdeadbeefcb26b94c8e5ae2c283d110912d360080",
-   "points": 249,
+   "wallet": "0xdeadbeef2f7d8155881e607708890d4f580f0149",
+   "points": 60,
    "breakdown": {
-    "hold": 189,
     "telegram": 50,
     "survey": 0,
     "github": 10
@@ -1901,164 +1733,149 @@
   },
   {
    "rank": 168,
-   "wallet": "0xdeadbeefcb5fa21b7a5c962f5d9e7fc825780171",
-   "points": 248,
+   "wallet": "0xdeadbeef0c5bda229f05dee6aabf5d87c0510139",
+   "points": 60,
    "breakdown": {
-    "hold": 88,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 169,
-   "wallet": "0xdeadbeef1e3daf0aa4486e0748f944dfc1510146",
-   "points": 236,
+   "wallet": "0xdeadbeef1d85ad4e7fe261d55c7157f39f990226",
+   "points": 60,
    "breakdown": {
-    "hold": 186,
     "telegram": 50,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 170,
-   "wallet": "0xdeadbeefdf9b83ccc355f725e777979c49f60153",
-   "points": 234,
+   "wallet": "0xdeadbeefcb26b94c8e5ae2c283d110912d360080",
+   "points": 60,
    "breakdown": {
-    "hold": 74,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 171,
-   "wallet": "0xdeadbeef26d339acc500a643544b5e1446930192",
-   "points": 234,
+   "wallet": "0xdeadbeef3490e89d10cb138cb50e4538b4a20167",
+   "points": 60,
    "breakdown": {
-    "hold": 74,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 172,
-   "wallet": "0xdeadbeefb0b704c8597e3e7b394b1192a20e0228",
-   "points": 233,
+   "wallet": "0xdeadbeef28c2858c5dd5f2363be1432115630173",
+   "points": 60,
    "breakdown": {
-    "hold": 223,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 173,
-   "wallet": "0xdeadbeefdb0da7157baf5e96cc3fbf3a82db0225",
-   "points": 227,
+   "wallet": "0xdeadbeefbd3293ee96a192a3832baef9021e0141",
+   "points": 60,
    "breakdown": {
-    "hold": 177,
     "telegram": 50,
     "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 174,
-   "wallet": "0xdeadbeef549e48f049442f1f68d2a4d75b6a0144",
-   "points": 226,
-   "breakdown": {
-    "hold": 16,
-    "telegram": 50,
-    "survey": 100,
-    "github": 60
-   }
-  },
-  {
-   "rank": 175,
-   "wallet": "0xdeadbeef3b563bd24cedfcd2e60c690ee1bf0090",
-   "points": 221,
-   "breakdown": {
-    "hold": 71,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
-   }
-  },
-  {
-   "rank": 176,
-   "wallet": "0xdeadbeefb42de0d7034e93050f3b2fa3bffc0165",
-   "points": 219,
-   "breakdown": {
-    "hold": 69,
-    "telegram": 50,
-    "survey": 100,
-    "github": 0
-   }
-  },
-  {
-   "rank": 177,
-   "wallet": "0xdeadbeefc1caa95b73dfb5c2b1b9a09d2fbf0178",
-   "points": 213,
-   "breakdown": {
-    "hold": 163,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 178,
-   "wallet": "0xdeadbeef2f19143450aa35e8260a1df4b1cd0028",
-   "points": 211,
-   "breakdown": {
-    "hold": 1,
-    "telegram": 50,
-    "survey": 100,
-    "github": 60
-   }
-  },
-  {
-   "rank": 179,
-   "wallet": "0xdeadbeef6418ce8ca077780455a08d8d5c460042",
-   "points": 210,
-   "breakdown": {
-    "hold": 0,
-    "telegram": 50,
-    "survey": 100,
-    "github": 60
-   }
-  },
-  {
-   "rank": 180,
-   "wallet": "0xdeadbeef9722357a23b722636f0a1554914d0189",
-   "points": 202,
-   "breakdown": {
-    "hold": 42,
-    "telegram": 50,
-    "survey": 100,
     "github": 10
    }
   },
   {
-   "rank": 181,
-   "wallet": "0xdeadbeef5354c8bf4c9919474b2cadf40df90216",
-   "points": 196,
+   "rank": 174,
+   "wallet": "0xdeadbeef6d7ba8f0db8060dc51b68ccab60b0212",
+   "points": 60,
    "breakdown": {
-    "hold": 36,
-    "telegram": 0,
-    "survey": 100,
-    "github": 60
+    "telegram": 50,
+    "survey": 0,
+    "github": 10
+   }
+  },
+  {
+   "rank": 175,
+   "wallet": "0xdeadbeef34d0b5d282edfc473b84f70c0d4c0057",
+   "points": 60,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 10
+   }
+  },
+  {
+   "rank": 176,
+   "wallet": "0xdeadbeefed14cc538ab72f468d047ddad4630044",
+   "points": 60,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 10
+   }
+  },
+  {
+   "rank": 177,
+   "wallet": "0xdeadbeef9b3512b08b5c9ac355a867fc02330089",
+   "points": 60,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 10
+   }
+  },
+  {
+   "rank": 178,
+   "wallet": "0xdeadbeef6dae4a744757e81e42a40bfda46e0121",
+   "points": 60,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 10
+   }
+  },
+  {
+   "rank": 179,
+   "wallet": "0xdeadbeef27ac7346b841e416bbc39b7076170055",
+   "points": 50,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
+   }
+  },
+  {
+   "rank": 180,
+   "wallet": "0xdeadbeefa4340a9caa53216a788066de31680122",
+   "points": 50,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
+   }
+  },
+  {
+   "rank": 181,
+   "wallet": "0xdeadbeef1bdb39b9aa88c1864f53db7619340105",
+   "points": 50,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 182,
-   "wallet": "0xdeadbeef664708d38fbfe04edeb0683112800219",
-   "points": 196,
+   "wallet": "0xdeadbeef018c2f179b80ed7e7040747300970162",
+   "points": 50,
    "breakdown": {
-    "hold": 146,
     "telegram": 50,
     "survey": 0,
     "github": 0
@@ -2066,362 +1883,329 @@
   },
   {
    "rank": 183,
-   "wallet": "0xdeadbeef3490e89d10cb138cb50e4538b4a20167",
-   "points": 187,
+   "wallet": "0xdeadbeef95572ec0953b5acdaef7e205561c0012",
+   "points": 50,
    "breakdown": {
-    "hold": 127,
     "telegram": 50,
     "survey": 0,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 184,
-   "wallet": "0xdeadbeef28c2858c5dd5f2363be1432115630173",
-   "points": 185,
+   "wallet": "0xdeadbeefeb58c552f13c22b47f485571afa20229",
+   "points": 50,
    "breakdown": {
-    "hold": 125,
     "telegram": 50,
     "survey": 0,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 185,
-   "wallet": "0xdeadbeef63771abd0ddba61e9f4a6fd90af00009",
-   "points": 181,
+   "wallet": "0xdeadbeeff5da2b43c1761654ab3c5393f5990045",
+   "points": 50,
    "breakdown": {
-    "hold": 31,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 186,
-   "wallet": "0xdeadbeefa8a833a99bbef2e2f2d64048e5540010",
-   "points": 175,
+   "wallet": "0xdeadbeefe78267757e69cdf1832148b24f600058",
+   "points": 50,
    "breakdown": {
-    "hold": 15,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 187,
-   "wallet": "0xdeadbeef11bab929346c52f26f182e98f2060063",
-   "points": 173,
+   "wallet": "0xdeadbeefe8e0ed9643dcf5fc6043860aeacb0217",
+   "points": 50,
    "breakdown": {
-    "hold": 13,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 188,
-   "wallet": "0xdeadbeefed21983954cef37f36b4494f271f0117",
-   "points": 166,
+   "wallet": "0xdeadbeef15e7f58a686c6082431ae25c3ffe0106",
+   "points": 50,
    "breakdown": {
-    "hold": 6,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 189,
-   "wallet": "0xdeadbeef2b3b58b5b4147fce17ff16431f450098",
-   "points": 164,
+   "wallet": "0xdeadbeef34b6b59c1a0515658808ee4d98870112",
+   "points": 50,
    "breakdown": {
-    "hold": 4,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 190,
-   "wallet": "0xdeadbeef2caadc43ee2be928683678fbb6840073",
-   "points": 163,
+   "wallet": "0xdeadbeefa472ed9c8e8572fe162dfed697450156",
+   "points": 50,
    "breakdown": {
-    "hold": 13,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 191,
-   "wallet": "0xdeadbeefc338894198e536a56e129b7a8a9d0125",
-   "points": 163,
+   "wallet": "0xdeadbeef590093f517544b87e5cd13a875a80174",
+   "points": 50,
    "breakdown": {
-    "hold": 3,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 192,
-   "wallet": "0xdeadbeef7046c5d8b51c365017f111ecb6bd0023",
-   "points": 161,
+   "wallet": "0xdeadbeef4f9edf21857c2fcdd31eda616bdf0169",
+   "points": 50,
    "breakdown": {
-    "hold": 1,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 193,
-   "wallet": "0xdeadbeefb7c20ccd4a411475247fe7c9282a0037",
-   "points": 160,
+   "wallet": "0xdeadbeefdc3184aa5d7cd41b45103de535160039",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 194,
-   "wallet": "0xdeadbeef7a54037502557c30ee3e6bc28ade0066",
-   "points": 160,
+   "wallet": "0xdeadbeef3e00bde10ed56dc828d1d4fc76620232",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 195,
-   "wallet": "0xdeadbeef5ff0f752e941dfc678d3e640f7bf0197",
-   "points": 160,
+   "wallet": "0xdeadbeefb82034fba541edd74d0cfc15a0480001",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
-    "github": 10
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 196,
-   "wallet": "0xdeadbeef6a23c0793b13880e6b4c458c5f330034",
-   "points": 158,
+   "wallet": "0xdeadbeef5eac53e77b37605449ab09165f740181",
+   "points": 50,
    "breakdown": {
-    "hold": 148,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 0,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 197,
-   "wallet": "0xdeadbeef27b4870c1f1d4a0a434bce0b579d0115",
-   "points": 158,
+   "wallet": "0xdeadbeef041f2cd5342bb9ae1d50617fda970127",
+   "points": 50,
    "breakdown": {
-    "hold": 8,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 198,
-   "wallet": "0xdeadbeef393c67c4d91e29de3427b2f15e190088",
-   "points": 156,
+   "wallet": "0xdeadbeefea3c882af342eae698b36cb75afd0159",
+   "points": 50,
    "breakdown": {
-    "hold": 6,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 199,
-   "wallet": "0xdeadbeef5f7d25f251c79b2ce211689c5e030022",
-   "points": 154,
+   "wallet": "0xdeadbeef55f30fa8c6c6b6292e61589aeb7a0206",
+   "points": 50,
    "breakdown": {
-    "hold": 4,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 200,
-   "wallet": "0xdeadbeef30cee423331c73b5f2f9e45d3dc40029",
-   "points": 153,
+   "wallet": "0xdeadbeef7868c9f5a6d0570338d71d67f8180107",
+   "points": 50,
    "breakdown": {
-    "hold": 3,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 201,
-   "wallet": "0xdeadbeef2bb6146b2ad7e1b1f8b49bf118450008",
-   "points": 150,
+   "wallet": "0xdeadbeef335b0f83408704f2fba8182c18120151",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 202,
-   "wallet": "0xdeadbeef1f359fbbd021a152f1ba9bba57180031",
-   "points": 150,
+   "wallet": "0xdeadbeefaeac0e0cb728fa094bd27970fd9c0170",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 203,
-   "wallet": "0xdeadbeef1de7f77cf9d3561c2aa85c2c73460032",
-   "points": 150,
+   "wallet": "0xdeadbeef1e3daf0aa4486e0748f944dfc1510146",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 204,
-   "wallet": "0xdeadbeefea54bc93cf49889a27e5166412440070",
-   "points": 150,
+   "wallet": "0xdeadbeefdb0da7157baf5e96cc3fbf3a82db0225",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 205,
-   "wallet": "0xdeadbeef14f8e7d97b78d2c4e1b8d605af4d0111",
-   "points": 150,
+   "wallet": "0xdeadbeefc1caa95b73dfb5c2b1b9a09d2fbf0178",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 206,
-   "wallet": "0xdeadbeef9bd9c9b27a2e7aec604021f8f2300138",
-   "points": 150,
+   "wallet": "0xdeadbeef664708d38fbfe04edeb0683112800219",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
     "telegram": 50,
-    "survey": 100,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 207,
-   "wallet": "0xdeadbeef58a48bd7c925ac3076508fe8220b0135",
-   "points": 143,
+   "wallet": "0xdeadbeef93f930eb874a5587687bdffe86fa0208",
+   "points": 50,
    "breakdown": {
-    "hold": 43,
-    "telegram": 0,
-    "survey": 100,
+    "telegram": 50,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 208,
-   "wallet": "0xdeadbeef528036e602e3e6366ed7ca8901e90185",
-   "points": 141,
+   "wallet": "0xdeadbeef403f1b53413735bafddc3a7164a10183",
+   "points": 50,
    "breakdown": {
-    "hold": 41,
-    "telegram": 0,
-    "survey": 100,
+    "telegram": 50,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 209,
-   "wallet": "0xdeadbeef7de189ba1fe2304b623b0b36166b0094",
-   "points": 137,
+   "wallet": "0xdeadbeef1090d663df67c89690e8fc56f6550076",
+   "points": 50,
    "breakdown": {
-    "hold": 27,
-    "telegram": 0,
-    "survey": 100,
-    "github": 10
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 210,
-   "wallet": "0xdeadbeef53519bf60ec5fd96822f464efb960014",
-   "points": 131,
+   "wallet": "0xdeadbeef92a22736e39936512104bec995bf0201",
+   "points": 50,
    "breakdown": {
-    "hold": 131,
-    "telegram": 0,
+    "telegram": 50,
     "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 211,
-   "wallet": "0xdeadbeefbd3293ee96a192a3832baef9021e0141",
-   "points": 124,
+   "wallet": "0xdeadbeef8104b58fe33e7918decb58c2fd0f0104",
+   "points": 50,
    "breakdown": {
-    "hold": 64,
     "telegram": 50,
     "survey": 0,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 212,
-   "wallet": "0xdeadbeef62939ea333df3c6d3652ee2d1aa70204",
-   "points": 113,
+   "wallet": "0xdeadbeef0bce4cc6fea796a9c41d4238db820024",
+   "points": 50,
    "breakdown": {
-    "hold": 3,
-    "telegram": 0,
-    "survey": 100,
-    "github": 10
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 213,
-   "wallet": "0xdeadbeefb3c5686bba649ce601e89eddd0660006",
-   "points": 110,
+   "wallet": "0xdeadbeefd3625ce3a9566e9a15e9d66ab8750102",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
-    "telegram": 0,
-    "survey": 100,
-    "github": 10
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
    }
   },
   {
    "rank": 214,
-   "wallet": "0xdeadbeef6d7ba8f0db8060dc51b68ccab60b0212",
-   "points": 108,
+   "wallet": "0xdeadbeeff0c846c58e68b9b822f2b7da15280019",
+   "points": 50,
    "breakdown": {
-    "hold": 48,
     "telegram": 50,
     "survey": 0,
-    "github": 10
+    "github": 0
    }
   },
   {
    "rank": 215,
-   "wallet": "0xdeadbeef93f930eb874a5587687bdffe86fa0208",
-   "points": 106,
+   "wallet": "0xdeadbeef972fdf5f772ab6df3fb8b5743d8a0213",
+   "points": 50,
    "breakdown": {
-    "hold": 56,
     "telegram": 50,
     "survey": 0,
     "github": 0
@@ -2429,10 +2213,9 @@
   },
   {
    "rank": 216,
-   "wallet": "0xdeadbeef403f1b53413735bafddc3a7164a10183",
-   "points": 104,
+   "wallet": "0xdeadbeef5e652c9f64b81b53f294c91a25790200",
+   "points": 50,
    "breakdown": {
-    "hold": 54,
     "telegram": 50,
     "survey": 0,
     "github": 0
@@ -2440,32 +2223,29 @@
   },
   {
    "rank": 217,
-   "wallet": "0xdeadbeefbcd793dfdbb10162683decbcb5ca0064",
-   "points": 102,
+   "wallet": "0xdeadbeef27c0ea1e4c2da2f2bc158ce05d140086",
+   "points": 50,
    "breakdown": {
-    "hold": 2,
-    "telegram": 0,
-    "survey": 100,
+    "telegram": 50,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 218,
-   "wallet": "0xdeadbeefc48c07e7955bb2b7e52ac8f2f1510126",
-   "points": 100,
+   "wallet": "0xdeadbeefb94fe98c36905cf444d9edf34dac0203",
+   "points": 50,
    "breakdown": {
-    "hold": 0,
-    "telegram": 0,
-    "survey": 100,
+    "telegram": 50,
+    "survey": 0,
     "github": 0
    }
   },
   {
    "rank": 219,
-   "wallet": "0xdeadbeef1090d663df67c89690e8fc56f6550076",
-   "points": 93,
+   "wallet": "0xdeadbeefaa0d942202b12a2202db56a6ada60007",
+   "points": 50,
    "breakdown": {
-    "hold": 43,
     "telegram": 50,
     "survey": 0,
     "github": 0
@@ -2473,202 +2253,84 @@
   },
   {
    "rank": 220,
-   "wallet": "0xdeadbeefdba5ed92342a52f3c671c93659c20052",
-   "points": 83,
+   "wallet": "0xdeadbeef078515e8a9b04a13015156325e790081",
+   "points": 50,
    "breakdown": {
-    "hold": 73,
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
+   }
+  },
+  {
+   "rank": 221,
+   "wallet": "0xdeadbeef8db0881808b4c23815649fbc96190132",
+   "points": 50,
+   "breakdown": {
+    "telegram": 50,
+    "survey": 0,
+    "github": 0
+   }
+  },
+  {
+   "rank": 222,
+   "wallet": "0xdeadbeef70d8e883aec5936c4269680d064c0202",
+   "points": 10,
+   "breakdown": {
     "telegram": 0,
     "survey": 0,
     "github": 10
    }
   },
   {
-   "rank": 221,
-   "wallet": "0xdeadbeef34d0b5d282edfc473b84f70c0d4c0057",
-   "points": 70,
+   "rank": 223,
+   "wallet": "0xdeadbeef48d5c510386c265d00cacd813f740190",
+   "points": 10,
    "breakdown": {
-    "hold": 10,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 0,
     "github": 10
    }
   },
   {
-   "rank": 222,
-   "wallet": "0xdeadbeef92a22736e39936512104bec995bf0201",
-   "points": 68,
-   "breakdown": {
-    "hold": 18,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 223,
-   "wallet": "0xdeadbeef8104b58fe33e7918decb58c2fd0f0104",
-   "points": 66,
-   "breakdown": {
-    "hold": 16,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
    "rank": 224,
-   "wallet": "0xdeadbeef0bce4cc6fea796a9c41d4238db820024",
-   "points": 63,
+   "wallet": "0xdeadbeefb0b704c8597e3e7b394b1192a20e0228",
+   "points": 10,
    "breakdown": {
-    "hold": 13,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 225,
-   "wallet": "0xdeadbeefd3625ce3a9566e9a15e9d66ab8750102",
-   "points": 61,
+   "wallet": "0xdeadbeef6a23c0793b13880e6b4c458c5f330034",
+   "points": 10,
    "breakdown": {
-    "hold": 11,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 0,
-    "github": 0
+    "github": 10
    }
   },
   {
    "rank": 226,
-   "wallet": "0xdeadbeefed14cc538ab72f468d047ddad4630044",
-   "points": 60,
+   "wallet": "0xdeadbeefdba5ed92342a52f3c671c93659c20052",
+   "points": 10,
    "breakdown": {
-    "hold": 0,
-    "telegram": 50,
+    "telegram": 0,
     "survey": 0,
     "github": 10
    }
   },
   {
    "rank": 227,
-   "wallet": "0xdeadbeef9b3512b08b5c9ac355a867fc02330089",
-   "points": 60,
-   "breakdown": {
-    "hold": 0,
-    "telegram": 50,
-    "survey": 0,
-    "github": 10
-   }
-  },
-  {
-   "rank": 228,
-   "wallet": "0xdeadbeef6dae4a744757e81e42a40bfda46e0121",
-   "points": 60,
-   "breakdown": {
-    "hold": 0,
-    "telegram": 50,
-    "survey": 0,
-    "github": 10
-   }
-  },
-  {
-   "rank": 229,
-   "wallet": "0xdeadbeeff0c846c58e68b9b822f2b7da15280019",
-   "points": 54,
-   "breakdown": {
-    "hold": 4,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 230,
-   "wallet": "0xdeadbeef972fdf5f772ab6df3fb8b5743d8a0213",
-   "points": 54,
-   "breakdown": {
-    "hold": 4,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 231,
-   "wallet": "0xdeadbeef5e652c9f64b81b53f294c91a25790200",
-   "points": 53,
-   "breakdown": {
-    "hold": 3,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 232,
-   "wallet": "0xdeadbeef27c0ea1e4c2da2f2bc158ce05d140086",
-   "points": 51,
-   "breakdown": {
-    "hold": 1,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 233,
-   "wallet": "0xdeadbeefb94fe98c36905cf444d9edf34dac0203",
-   "points": 51,
-   "breakdown": {
-    "hold": 1,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 234,
-   "wallet": "0xdeadbeefaa0d942202b12a2202db56a6ada60007",
-   "points": 50,
-   "breakdown": {
-    "hold": 0,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 235,
-   "wallet": "0xdeadbeef078515e8a9b04a13015156325e790081",
-   "points": 50,
-   "breakdown": {
-    "hold": 0,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 236,
-   "wallet": "0xdeadbeef8db0881808b4c23815649fbc96190132",
-   "points": 50,
-   "breakdown": {
-    "hold": 0,
-    "telegram": 50,
-    "survey": 0,
-    "github": 0
-   }
-  },
-  {
-   "rank": 237,
    "wallet": "0xdeadbeefa15bf4cc56194525bec3c917e54b0147",
    "points": 10,
    "breakdown": {
-    "hold": 0,
     "telegram": 0,
     "survey": 0,
     "github": 10
    }
   }
  ],
- "participants": 237
+ "participants": 227
 }
