@@ -16,7 +16,7 @@ import { createGrant, createSession, normSessionMerchant, policy, recordEvent } 
 import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, quorumLine, formats, defang } from './content.js';
+import { agentLine, quorumLine, sessionsLine, formats, defang } from './content.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -112,6 +112,8 @@ export function approvalText(a) {
     d.onchain ? `On-chain: ${rcut(d.onchain, 300)}` : null,
     d.risk ? `Risk: ${rcut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
     a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
+    // x402: the budget sessions for this merchant and what each has left, the line every channel shows (content.js)
+    sessionsLine(a, formats.telegram),
     // team mode: the same quorum line as Slack, Discord, email and the webhook (content.js)
     quorumLine(a, formats.telegram),
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,

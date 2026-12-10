@@ -30,7 +30,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse } from './passkeys.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
@@ -83,7 +83,14 @@ const quorumOf = (a) => {
   const t = teamTally(a);
   return { required: needCount(t.need), rules: t.need, approved_by: t.approvers, denied_by: t.denials, met: t.met, progress: progressText(t) };
 };
-const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
+// A pending x402 request: the owner's budget sessions for its merchant host (and its agent), with what each has left, so
+// the owner sees why this payment was not covered and what a session already allows. Read live, display only: it is not
+// part of what a decision link or passkey binds (decisions.js contentDigest) and it never decides anything.
+function sessionsOf(a) {
+  if (a.kind !== 'x402' || a.status !== 'pending' || typeof a.sessionHost !== 'string' || !a.sessionHost) return {};
+  try { const s = sessionsForHost(a.sessionHost, a.agentId ?? null); return s.length ? { sessions: s } : {}; } catch { return {}; }
+}
 // what the owner signs when approving: this request, these exact parameters, until this time
 export const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 /** Minutes an approved request stays usable (LEEWAY_APPROVAL_USE_MIN): passkey challenges fix the use-by time up front. */

@@ -280,7 +280,7 @@ const DATA = '0xa9059cbb' + '0'.repeat(24) + '3'.repeat(40) + '0'.repeat(63) + '
 {
   const { runWizard, CONFIG_HEADER } = await import('../src/init.js');
   const files = {}, lines = [];
-  const script = ['payments', 'testnet', '40', '10', '200', 'n', 'y'];
+  const script = ['payments', 'testnet', '40', '10', '200', 'n', 'y', 'n'];
   let i = 0, tries = 0;
   const io = {
     ask: async () => script[i++], askSecret: async () => script[i++], out: (s) => lines.push(String(s)),

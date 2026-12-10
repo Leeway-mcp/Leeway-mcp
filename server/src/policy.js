@@ -16,6 +16,7 @@ import { screenReasons, screenReasonsDetail } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
+import { sessionLeftText } from './sessiontext.js';
 import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
 import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
@@ -227,7 +228,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -493,8 +494,9 @@ function ingest(c, line) {
   if (e?.kind === 'approval_used' && typeof e.approval === 'string') { c.consumed.add(e.approval); c.valid++; c.last = e; return; }
   // an ended budget session (see endSession): not a spend; the session stays ended whatever sessions.json says
   if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); endedSeen.add(e.session); c.valid++; c.last = e; return; }
-  // a started budget session (see createSession): not a spend
-  if (e?.kind === 'session_started' && typeof e.session === 'string') { c.sessionsStarted.add(e.session); c.valid++; c.last = e; return; }
+  // a started budget session (see createSession): not a spend. Since 1.4 the entry also carries the terms the owner
+  // approved and `bound`, the SHA-256 of their signed payload; the first entry of an id stands (sessionView compares it)
+  if (e?.kind === 'session_started' && typeof e.session === 'string') { if (!c.sessionsStarted.has(e.session)) c.sessionsStarted.set(e.session, { bound: typeof e.bound === 'string' && /^[0-9a-f]{64}$/.test(e.bound) ? e.bound : null, seq: e.seq }); c.valid++; c.last = e; return; }
   // a created spend grant (see createGrant): not a spend
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.grantsCreated.add(e.grant); c.valid++; c.last = e; return; }
   // distributed-team grants (teamgrants.js, preview): a proposal (the record's payload hash, its expiry, the quorum it
@@ -1821,7 +1823,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // agent it was started for (agentId), never another one.
   if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !unpriced && !allowlistPark && !distrust && !lookalikeBlock && !newRecipientBlock && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId);
-    if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
+    if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} (before this payment: ${s.left}; max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
   // deny is sticky above, so needs_approval here only ever carries approval-type reasons (per-tx limit, daily
   // budget, owner approval, counterparty budget): those a grant may waive. A velocity limit is never waived.
@@ -1833,14 +1835,14 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
-    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, lookalike: lookalikeBlock, newRecipient: newRecipientBlock, grants, sessions, now });
+    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, lookalike: lookalikeBlock, newRecipient: newRecipientBlock, unpriced, grants, sessions, now });
     if (why) reasons.push(why);
   }
   return { decision, reasons, ...base };
 }
 
 // Why the sessions and grants that name this counterparty do not cover a payment that needs approval, or null.
-function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, reputationUnavailable, lookalike = false, newRecipient = false, grants, sessions, now }) {
+function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, reputationUnavailable, lookalike = false, newRecipient = false, unpriced = false, grants, sessions, now }) {
   const bare = (h) => String(h).replace(/:\d+$/, '');
   const ss = isX402 && sessions ? readSessions().map((s) => sessionView(s, c, now)).filter((s) => s.merchants.some((m) => (host ? sessionMerchantMatches(m, host) : false) || bare(m) === bare(who) || (m.startsWith('*.') && bare(who).endsWith(m.slice(1))))) : [];
   const gs = grants ? readGrants().map((g) => grantView(g, c, now)).filter((g) => g.counterparty === (isX402 ? who : scope) || (isX402 && bare(g.counterparty) === bare(who))) : [];
@@ -1849,6 +1851,7 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   const not = (what) => `${names} ${ss.length + gs.length > 1 ? 'do' : 'does'} not cover this payment: ${what}`;
   if (velocity) return not('a velocity limit was hit, and sessions and grants never waive one');
   if (reputationUnavailable) return not('the counterparty reputation is unknown, and sessions and grants never cover that');
+  if (unpriced) return not('the value could not be priced, and sessions and grants never cover that');
   if (lookalike) return not('a look-alike address is involved (or not every recipient could be checked for one), and sessions and grants never cover that');
   if (newRecipient) return not('a recipient the owner does not know is involved (LEEWAY_NEW_RECIPIENT), and a session or grant covers only the counterparty it names');
   if (!c.chainOk || rewoundHere || ledgerRewind().rewound) return not('the spend ledger fails verification or went backwards, so no session or grant covers anything');
@@ -2225,7 +2228,15 @@ export function agentBudget(agent = null, now = Date.now()) {
     treasury: { spentTodayUsd: g.spentUsd, dailyLimitUsd: policy.dailyLimitUsd, remainingTodayUsd: treasuryLeft },
     effectiveRemainingUsd: Math.min(ownLeft, treasuryLeft),
     requireApproval: policy.requireApproval,
+    // the owner's active budget sessions this agent may pay under (x402 only), with what each has left
+    sessions: activeSessionsFor(c, claims, agent, now),
   };
+}
+// Active sessions as my_budget shows them: the terms and what is left, nothing the agent could use to widen one.
+function activeSessionsFor(c, claims, agent, now) {
+  return readSessions().filter((s) => agent == null || sameAgent(s, agent)).map((s) => sessionView(s, c, now, claims)).filter((s) => s.status === 'active')
+    .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))
+    .map(({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }) => ({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }));
 }
 
 /**
@@ -2549,11 +2560,19 @@ function sessionView(s, c, now, claims = readClaims()) {
   const paymentsLeft = s.maxPayments == null ? null : Math.max(0, s.maxPayments - used.n - open.length);
   if (s.endedAt || c.ended.has(s.id)) endedSeen.add(s.id);
   const ended = endedSeen.has(s.id);
+  // the ledger is the record of what the owner approved: a session with no session_started entry was never started
+  // through createSession (written into sessions.json by hand), and one whose terms no longer hash to the entry's `bound`
+  // was changed after it started (a raised budget, another merchant, a later expiry). Neither covers anything, with or
+  // without an owner key. Entries written before 1.4 carry no `bound`: only the entry itself is required for them.
+  const rec = c.sessionsStarted.get(s.id);
   const status = !wellFormed(s) ? 'invalid' : ended ? 'ended' : !(t < Date.parse(s.expiresAt)) ? 'expired'
     : (teamEnabled() ? !teamQuorum(c, 'session', s.id, sessionPayload(s), s.expiresAt, s.quorum, sessionCtx(s)).met : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof)) ? 'unsigned'
+    : !rec ? 'unrecorded' : rec.bound && rec.bound !== payloadHash(sessionPayload(s)) ? 'altered'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = s;
-  return { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: round(used.usd), payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
+  const view = { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: round(used.usd), payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
+  view.left = sessionLeftText(view); // "$0.40 of $0.50 left (2 of 5 payments left)": the same words on every surface
+  return view;
 }
 function matchSession(c, key, valueUsd, now, agentId = null) {
   const claims = readClaims();
@@ -2617,7 +2636,9 @@ function storeSessionRecord(s, t) {
   withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(t).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'session_started', session: s.id, ...agentTag(s.agentId) });
+    // the terms the owner approved, and the hash of their signed payload (sessionView refuses a record that no longer
+    // matches it): the ledger, not sessions.json, is the record of what a session may cover
+    appendEntry({ at, day: dayOf(at), kind: 'session_started', session: s.id, bound: payloadHash(sessionPayload(s)), merchants: [...s.merchants], maxUsdTotal: s.maxUsdTotal, maxUsdPerPayment: s.maxUsdPerPayment, maxPayments: s.maxPayments ?? null, expiresAt: s.expiresAt, createdVia: String(s.createdVia ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(s.agentId) });
   });
   withLock(() => writeSessions([...readSessions().filter((x) => !(t - Date.parse(x.expiresAt) >= 7 * 24 * HOUR_MS)), s]), sessionsFile + '.lock');
 }
@@ -2765,6 +2786,21 @@ export function listSessions({ now = Date.now(), sinceHours = 24, agent } = {}) 
   return readSessions().filter((s) => agent === undefined || sameAgent(s, agent)).map((s) => sessionView(s, c, now, claims))
     .filter((s) => s.status === 'active' || !(t - Math.min(t, Date.parse(s.endedAt ?? s.expiresAt)) >= sinceHours * HOUR_MS))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+/**
+ * The sessions that name x402 merchant key `host` (exact host, host:port, or a wildcard suffix of it) for agent `agentId`,
+ * as an approval request shows them: active ones and those that ran out, expired or ended in the last 24 hours, at most
+ * three, active first. Display only: what covers a payment is decided by evaluate().
+ */
+export function sessionsForHost(host, agentId = null, now = Date.now()) {
+  const key = typeof host === 'string' ? host : '';
+  if (!key) return [];
+  const rank = (s) => (s.status === 'active' ? 0 : s.status === 'used_up' ? 1 : 2);
+  return listSessions({ now, agent: agentId == null || agentId === '' ? null : String(agentId) })
+    .filter((s) => Array.isArray(s.merchants) && s.merchants.some((m) => { try { return sessionMerchantMatches(m, key); } catch { return false; } }))
+    .sort((a, b) => rank(a) - rank(b) || Date.parse(a.expiresAt) - Date.parse(b.expiresAt)).slice(0, 3)
+    .map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }));
 }
 
 /**
@@ -3024,4 +3060,7 @@ export function settleSafeProposal(safeTxHash, { outcome, txHash = null, execute
 /** Paths of the state files, for `doctor`. */
 export const stateFiles = { ledgerLog: logFile, pendingJournal: pendingFile, grantsFile, sessionsFile, intentsFile, ledgerHead: headFile, radarPause: pauseFile };
 
-initHeadMarker();
+// `leeway-mcp session suggest` only reads: it never writes the first-start head marker either (a ledger without one is
+// refused by it, and the next command that may write creates the marker as before)
+const readOnlyRun = process.argv[2] === 'session' && process.argv[3] === 'suggest';
+if (!readOnlyRun) initHeadMarker();
