@@ -2,6 +2,8 @@
 
 Everything here is prepared. **Nothing has been submitted, published or pushed.** Each owner step needs the owner's own account. The texts to paste are in [LISTINGS.md](LISTINGS.md), the Leeway Guard store update is in [GUARD-STORES.md](GUARD-STORES.md), and the plugin design is in [docs/design/claude-plugin.md](../design/claude-plugin.md). Every row was re-checked on **2026-12-06**, row 1 again on **2026-12-09** (sources at the end).
 
+**What is live right now:** `node server/scripts/check-listings.mjs` reports the registry versions, the Glama page and score badge, the PyPI version of `leeway-guard`, whether the GHCR image can be pulled anonymously, and the release assets (`leeway-mcp.mcpb` and its `.sha256`). Read-only, no token; it always exits 0. The `check-listings` job at the end of release.yml writes the same table to the job summary on every plain `vX.Y.Z` tag, and never fails the release.
+
 Order matters: the official registry first (PulseMCP picks servers up from it once it reopens), then Glama, then the awesome-mcp-servers PR, which needs the Glama backlink.
 
 | # | Where | Automatic or owner step | State on 2026-12-06 | Owner action |
