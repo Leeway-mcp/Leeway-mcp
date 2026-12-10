@@ -3,7 +3,7 @@
 // Crew Pass service (crew/bot.mjs), so /start looks the same before and after the Crew Pass launch.
 // Rules the texts keep (and the tests check): no prices, no "buy", no promise of returns; the bot never asks for a seed
 // phrase, a key or a payment; reports are never shown, only the round's public status from its owner-signed program.
-import { burnSummary } from '../burns/snapshot.mjs';
+import { TOKEN, burnSummary } from '../burns/snapshot.mjs';
 import {
   CALLBACKS, EXPLORER, INSTALL, commas, LINKS, SAFETY, SECURITY_EMAIL, esc, fmtClock, fmtDate, fmtDateTime, fmtLeft, isTxHash, shortHash,
   startKeyboard, url, versionCmp, wholeTokens,
@@ -17,6 +17,7 @@ export const PUBLIC_MENU = Object.freeze([
   ['release', 'latest leeway-mcp version and what is new'],
   ['guard', 'Leeway Guard browser extension'],
   ['faq', 'short answers to common questions'],
+  ['ca', '$LEEWAY contract address'],
   ['help', 'all commands'],
 ]);
 export const PUBLIC_COMMANDS = Object.freeze(PUBLIC_MENU.map(([c]) => `/${c}`));
@@ -25,12 +26,19 @@ export const CREW_ONLY = Object.freeze(['/crew', '/status', '/watch', '/watches'
 
 const MEDALS = ['🥇', '🥈', '🥉'];
 
+/** A group message that is exactly "ca" (any case, nothing else around it) asks for the contract address, like /ca. */
+export const isCaTrigger = (text) => /^\s*ca\s*$/i.test(String(text ?? ''));
+/** /contract is an alias of /ca; both share one per-group repeat limit. */
+export const CA_ALIASES = Object.freeze(['/ca', '/contract']);
+
 /**
  * @param {object} o
  * @param {object} o.sources     createSources()
  * @param {Function} [o.now]
+ * @param {object}   [o.buys]      the buy feed (probot/buys.mjs createBuyFeed) or null (off). Carried on the returned object
+ *                                (front.buys) so every runner that shares this front door also serves /buys in the feed's chats
  */
-export function createPublicCommands({ sources, now = Date.now }) {
+export function createPublicCommands({ sources, now = Date.now, buys = null }) {
   const crewLine = () => (sources.crewLaunched()
     ? `⛵ Crew Pass is live: ${LINKS.crew}`
     : '⛵ Crew Pass: coming soon.');
@@ -62,6 +70,7 @@ export function createPublicCommands({ sources, now = Date.now }) {
       '/release · the latest leeway-mcp version and what is new',
       '/guard · Leeway Guard, the browser extension',
       '/faq · short answers to common questions',
+      '/ca · the $LEEWAY contract address (also /contract)',
       '/help · this list',
       '',
       crewLine(),
@@ -220,6 +229,21 @@ export function createPublicCommands({ sources, now = Date.now }) {
     return { text, buttons: [[url('📚 Docs', LINKS.docs), url('🪙 Token page', LINKS.token)]] };
   }
 
+  /** /ca and /contract (and a bare "ca" in a group): the token contract, in a code block so it copies with one tap. */
+  function contract() {
+    const text = [
+      '📜 <b>$LEEWAY contract</b>',
+      '',
+      `<code>${TOKEN}</code>`,
+      '',
+      'Robinhood Chain · Uniswap v4 (ETH)',
+      `<a href="${LINKS.tokenOnChain}">Blockscout</a> · <a href="${LINKS.chart}">Chart</a> · <a href="${LINKS.token}">leeway.icu/token.html</a>`,
+      '',
+      '🛡 Always check the address here or on leeway.icu. Admins never DM first.',
+    ].join('\n');
+    return { text, buttons: null };
+  }
+
   /** The Crew Pass button and the Crew Pass commands of the full service, while this bot runs alone. */
   function crewSoon() {
     return sources.crewLaunched()
@@ -243,9 +267,9 @@ export function createPublicCommands({ sources, now = Date.now }) {
     return null;
   }
 
-  const commands = { '/start': start, '/help': help, '/burns': burns, '/bounty': bounty, '/release': release, '/guard': guard, '/faq': faq };
+  const commands = { '/start': start, '/help': help, '/burns': burns, '/bounty': bounty, '/release': release, '/guard': guard, '/faq': faq, '/ca': contract, '/contract': contract };
   /** "/start burns" (a deep link t.me/LeewayProBot?start=burns) opens that command. */
-  const startPayload = (arg) => (/^(burns|bounty|release|guard|faq|help)$/.test(String(arg || '').trim()) ? commands[`/${arg.trim()}`] : null);
+  const startPayload = (arg) => (/^(burns|bounty|release|guard|faq|help|ca)$/.test(String(arg || '').trim()) ? commands[`/${arg.trim()}`] : null);
 
-  return { commands, start, help, burns, bounty, release, guard, faq, crewSoon, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched() };
+  return { commands, start, help, burns, bounty, release, guard, faq, contract, crewSoon, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched(), buys };
 }

@@ -393,6 +393,30 @@ const tick = (ms = 11_000) => { clock += ms; };
   check('group: a button answers in the group; the same button again within 30 s → popup "Just posted above"', /Round 1/.test(gb) && tg.sent().filter((m) => m.chat_id === G).length === 1 && gb2 === null && tg.acks().some((a) => /Just posted above/.test(a.text || '')));
   tg.clear();
   check('channel posts are ignored', (await bot.handleUpdate({ update_id: ++uid, message: { message_id: ++mid, chat: { id: -100321, type: 'channel' }, from: { id: 1 }, text: '/burns' } })) === null && tg.sent().length === 0);
+  // /ca, /contract and a bare "ca": the contract address
+  const CA = '0x5be29ba60b02e87e50c50b7a75b28cba204ab986';
+  clock += LIMITS.group.windowMs + LIMITS.user.windowMs; tg.clear();
+  const ca = keep(front.contract()).text;
+  check('/ca reply: bold title, the address in <code>, chain line, Blockscout / chart / token page links, safety line', ca.startsWith('📜 <b>$LEEWAY contract</b>') && ca.includes(`<code>${CA}</code>`) && ca.includes('Robinhood Chain · Uniswap v4 (ETH)')
+    && ca.includes(`<a href="https://robinhoodchain.blockscout.com/token/${CA}">Blockscout</a>`) && ca.includes('<a href="https://www.geckoterminal.com/robinhood/pools/0xd81560543a5221a49e12267ba4032fd05d58ba0bcd348156cecbbe0410084552">Chart</a>')
+    && ca.includes('<a href="https://leeway.icu/token.html">leeway.icu/token.html</a>') && ca.includes('Always check the address here or on leeway.icu. Admins never DM first.'), ca);
+  const pca = keep(await dm(4101, '/ca')); clock += 2000;
+  const pcon = keep(await dm(4102, '/contract'));
+  check('/ca and /contract in a private chat → the address', pca?.includes(`<code>${CA}</code>`) && pcon?.includes(`<code>${CA}</code>`));
+  const GC = -100424242; tg.clear(); clock += 2000;
+  const gca = await inGroup(GC, 4103, '/ca@LeewayProBot');
+  check('/ca in a group → the address, as a reply', gca?.includes(CA) && tg.sent()[0].chat_id === GC && tg.sent()[0].reply_parameters?.message_id === mid);
+  clock += 2000;
+  check('group: "ca", /contract or /ca again within 30 s → silence (one per 30 s per group)', (await inGroup(GC, 4104, 'ca')) === null && (await inGroup(GC, 4105, '/contract')) === null && tg.sent().length === 1);
+  clock += LIMITS.groupRepeatMs + 1000;
+  const bare = await inGroup(GC, 4106, 'CA');
+  check('group: a message that is exactly "CA" (any case) → the address', bare?.includes(`<code>${CA}</code>`) && tg.sent().length === 2);
+  clock += LIMITS.groupRepeatMs + 1000; tg.clear();
+  const nots = [];
+  for (const t of ['can you send the ca?', 'ca?', 'cat', 'the ca', 'CA pls', 'arcade']) { clock += 1000; nots.push(await inGroup(-100434343, 4107, t)); }
+  check('group: only the whole message "ca" triggers it ("can you…", "ca?", "the ca" do not)', nots.every((x) => x === null) && tg.sent().length === 0);
+  clock += LIMITS.user.windowMs;
+  check('the /help list and the menu carry /ca', /\/ca · the \$LEEWAY contract address \(also \/contract\)/.test(front.help().text) && PUBLIC_MENU.some(([c]) => c === 'ca'));
   check('messages from bots are ignored', (await bot.handleUpdate({ update_id: ++uid, message: { message_id: ++mid, chat: { id: 900, type: 'private' }, from: { id: 900, is_bot: true }, text: '/start' } })) === null);
 }
 
@@ -456,10 +480,10 @@ const tick = (ms = 11_000) => { clock += ms; };
   check('no prices, no "buy" pushes, no promises of returns', !/\bbuy\b|\bprice[sd]?\b|\$\s?\d|\bUSD\b|\bprofit|\bto the moon\b|\bpump\b|\bguarantee[sd]? (returns|gains)|\bAPY\b|\bAPR\b|\byield\b|\bstake now\b|\bairdrop\b/i.test(plain), (plain.match(/.{0,40}(\bbuy\b|\bprice[sd]?\b|\$\s?\d|\bUSD\b|profit|yield).{0,40}/i) || [])[0]);
   check('never asks for a seed phrase or key: every mention is a "never" warning', plain.split('\n').filter((l) => /seed phrase|private key/i.test(l)).every((l) => /\b(never|not)\b/i.test(l)), plain.split('\n').filter((l) => /seed phrase|private key/i.test(l) && !/\b(never|not)\b/i.test(l)).join(' | '));
   const hrefs = [...all.matchAll(/https?:\/\/[^\s"<)]+/g)].map((m) => new URL(m[0]).host);
-  const allowed = new Set(['leeway.icu', 'github.com', 'www.npmjs.com', 'chromewebstore.google.com', 'addons.mozilla.org', 'robinhoodchain.blockscout.com', 't.me', 'x.com']);
-  check('every link points to leeway.icu, GitHub, npm, the stores, the explorer, or the official Telegram / X', hrefs.length > 10 && hrefs.every((h) => allowed.has(h)), [...new Set(hrefs)].filter((h) => !allowed.has(h)).join(' '));
+  const allowed = new Set(['leeway.icu', 'github.com', 'www.npmjs.com', 'chromewebstore.google.com', 'addons.mozilla.org', 'robinhoodchain.blockscout.com', 't.me', 'x.com', 'www.geckoterminal.com']);
+  check('every link points to leeway.icu, GitHub, npm, the stores, the explorer, the pool chart, or the official Telegram / X', hrefs.length > 10 && hrefs.every((h) => allowed.has(h)), [...new Set(hrefs)].filter((h) => !allowed.has(h)).join(' '));
   check('every reply fits one Telegram message (4096)', allText.every((t) => t.length <= 4096), Math.max(...allText.map((t) => t.length)));
-  check('menu: the same commands as /help, descriptions under 256 characters', PUBLIC_MENU.length === 7 && PUBLIC_MENU.every(([c, d]) => /^[a-z]+$/.test(c) && d.length > 3 && d.length <= 256));
+  check('menu: the same commands as /help, descriptions under 256 characters', PUBLIC_MENU.length === 8 && PUBLIC_MENU.every(([c, d]) => /^[a-z]+$/.test(c) && d.length > 3 && d.length <= 256));
 }
 
 /* ---------- the same front door inside the Crew Pass bot ---------- */

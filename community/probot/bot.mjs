@@ -8,14 +8,18 @@
 //
 // Env: PROBOT_TOKEN (required), PROBOT_USERNAME (default LeewayProBot: refuses to run a token of another bot),
 // PROBOT_DATA_DIR (keeps the polling offset; default: memory only), PROBOT_HEARTBEAT (file touched after each poll),
-// PROBOT_SET_MENU=0 (do not replace the command menu at start), PROBOT_RPC_URL (Robinhood Chain RPC).
+// PROBOT_SET_MENU=0 (do not replace the command menu at start), PROBOT_RPC_URL (Robinhood Chain RPC), and the buy feed's
+// PROBOT_BUY_* settings (probot/buys.mjs; off unless PROBOT_BUY_CHATS lists group chat ids).
 //
 // Behaviour:
 //   private chats: every command; other text gets a short pointer to /help (and a warning when it looks like a seed
 //                  phrase or a private key; the text itself is never logged or stored).
 //   groups:        commands only (/cmd or /cmd@LeewayProBot; /cmd@OtherBot is ignored), and a short hello when the bot is
 //                  mentioned. Nothing else, no greetings on join, no replies to old messages after a restart.
-//   never first:   every message goes to the chat the update came from, as an answer to it. No broadcast, no DM.
+//                  /chatid answers group admins only (the id to put in PROBOT_BUY_CHATS); /buys exists only in the chats
+//                  of PROBOT_BUY_CHATS.
+//   never first:   every reply goes to the chat the update came from, as an answer to it. No broadcast, no DM. The one
+//                  exception is the buy feed, which posts only to the group chats listed in PROBOT_BUY_CHATS.
 //   rate limits:   per user, per group, per group and command (a repeat within 30 s is dropped), and overall.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,9 +27,11 @@ import { isMain } from '../rewards/lib.mjs';
 import { makeTelegram, readJson, writeJsonAtomic } from '../contest/lib.mjs';
 import { limiter } from '../ops/lib/net.mjs';
 import { createSources } from './sources.mjs';
-import { CREW_ONLY, PUBLIC_MENU, createPublicCommands } from './commands.mjs';
+import { CA_ALIASES, CREW_ONLY, PUBLIC_MENU, createPublicCommands, isCaTrigger } from './commands.mjs';
 import { BOT_USERNAME, redact } from './lib.mjs';
 import { BIP39_ENGLISH } from './bip39-english.mjs';
+import { createBuyFeedFromEnv } from './buys.mjs';
+import { createAnimationSender, makeTelegramUpload } from './animations.mjs';
 
 export const LIMITS = Object.freeze({
   user: { max: 6, windowMs: 60_000 }, // commands + button presses per Telegram user
@@ -65,14 +71,21 @@ export const looksSecret = (s) => {
  * @param {string|null} [o.stateFile]   polling offset file (null = memory)
  * @param {string|null} [o.heartbeatFile]
  * @param {boolean} [o.setMenu]     setMyCommands at start (default true)
+ * @param {object} [o.buys]         the buy feed (probot/buys.mjs), default front.buys; null = off (/buys does not exist)
+ * @param {object|false} [o.animations] the buy posts' animation sender (probot/animations.mjs); default one built on this
+ *                                  token and fetch, caching Telegram file_ids in o.animationCacheFile; false = text only
+ * @param {string|null} [o.animationCacheFile]
  */
 export function createProBot(o) {
   const now = o.now || Date.now;
   const token = String(o.token || '');
   const rawLog = o.log || ((m) => console.log(`[probot] ${m}`));
   const log = (m) => rawLog(redact(m, token));
-  const front = o.front || createPublicCommands({ sources: createSources({ now, log, ...(o.sources || {}) }), now });
+  const front = o.front || createPublicCommands({ sources: createSources({ now, log, ...(o.sources || {}) }), now, buys: o.buys || null });
+  const buys = o.buys || front.buys || null;
   const api = makeTelegram(token, o.fetchImpl || globalThis.fetch);
+  const animations = o.animations === false ? null : o.animations || createAnimationSender({ api, upload: makeTelegramUpload(token, o.fetchImpl || globalThis.fetch), cacheFile: o.animationCacheFile || null, log });
+  let lastPollOkAt = null; let lastPollConflictAt = -Infinity;
   const expected = String(o.username || BOT_USERNAME).replace(/^@/, '');
   let username = o.username ? expected : null; // learned from getMe at start
   const userLimit = limiter(LIMITS.user.max, LIMITS.user.windowMs, now);
@@ -88,7 +101,44 @@ export function createProBot(o) {
   const isGroup = (chat) => chat?.type === 'group' || chat?.type === 'supergroup';
   const markup = (buttons) => (buttons?.length ? { reply_markup: { inline_keyboard: buttons } } : {});
 
-  /** The only way this bot sends a message: to the chat of the update it answers. */
+  /** The single sendMessage call of this module: used by answer() and by post() (the buy feed's configured chats). */
+  const sendMessage = (body) => api('sendMessage', body);
+
+  /**
+   * The buy feed's only way out: a group chat listed in PROBOT_BUY_CHATS (checked here again), never a user, never another
+   * chat. Throws on refusal or a Telegram error, so the feed keeps the post queued. With opts.animation ('buy' | 'burn')
+   * the post goes out as that animation with the text as its caption; when that is not possible (caption over 1024
+   * characters, any Telegram error but a 429) it falls back to the plain text message, so a buy is never lost.
+   */
+  async function post(chatId, text, opts = {}) {
+    if (!buys || !buys.isBuyChat(chatId) || !/^-\d+$/.test(String(chatId))) throw new Error('refused: not a configured buy chat');
+    if (opts?.animation && animations && (await animations.send(String(chatId), text, opts.animation))) { stats.posts = (stats.posts || 0) + 1; return; }
+    await sendMessage({ chat_id: String(chatId), text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    stats.posts = (stats.posts || 0) + 1;
+  }
+  /** False while another process polls this token (409 in the last 2 minutes) or polling has not worked yet. */
+  const pollHealthy = () => lastPollOkAt !== null && now() - lastPollConflictAt > 2 * 60_000 && now() - lastPollOkAt < HEALTH_MAX_AGE_MS;
+
+  /** A group admin (creator or administrator), or an anonymous admin posting as the group itself. Errors count as no. */
+  async function isGroupAdmin(msg) {
+    if (msg.sender_chat && msg.sender_chat.id === msg.chat.id) return true;
+    try {
+      const m = await api('getChatMember', { chat_id: msg.chat.id, user_id: msg.from.id });
+      return m?.status === 'creator' || m?.status === 'administrator';
+    } catch (e) { log(`getChatMember failed: ${String(e.message).slice(0, 120)}`); return false; }
+  }
+  function chatIdReply(chat) {
+    const on = buys?.isBuyChat(chat.id);
+    return [
+      '🆔 <b>This chat\'s id</b>',
+      '',
+      `<code>${String(chat.id).replace(/[^0-9-]/g, '')}</code>`,
+      '',
+      on ? 'Live $LEEWAY buy posts are on in this chat.' : 'Live $LEEWAY buy posts are off in this chat. The server admin turns them on by adding this id to PROBOT_BUY_CHATS (docs/OPS-DEPLOY.md, 2a.8).',
+    ].join('\n');
+  }
+
+  /** The only way this bot answers: to the chat of the update it answers. */
   async function answer(chat, replyTo, out) {
     if (!out) return null;
     if (globalLimit.hit('all')) {
@@ -102,7 +152,7 @@ export function createProBot(o) {
       ...(isGroup(chat) && replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
       ...markup(typeof out === 'string' ? null : out.buttons),
     };
-    try { await api('sendMessage', body); stats.replies++; } catch (e) { log(`reply failed: ${String(e.message).slice(0, 160)}`); }
+    try { await sendMessage(body); stats.replies++; } catch (e) { log(`reply failed: ${String(e.message).slice(0, 160)}`); }
     return text;
   }
 
@@ -146,7 +196,9 @@ export function createProBot(o) {
 
   async function onMessage(msg) {
     const chat = msg.chat; const from = msg.from;
-    if (!chat || !from || from.is_bot || typeof msg.text !== 'string') { stats.ignored++; return null; }
+    // an anonymous group admin writes as the group itself (from = @GroupAnonymousBot, sender_chat = the group)
+    const anonAdmin = !!(chat && msg.sender_chat && msg.sender_chat.id === chat.id);
+    if (!chat || !from || (from.is_bot && !anonAdmin) || typeof msg.text !== 'string') { stats.ignored++; return null; }
     const group = isGroup(chat);
     if (!group && chat.type !== 'private') { stats.ignored++; return null; } // channels
     if (group && Number.isInteger(msg.date) && now() / 1000 - msg.date > LIMITS.staleGroupSec) { stats.ignored++; return null; }
@@ -156,17 +208,27 @@ export function createProBot(o) {
     if (m) {
       if (m[2] && m[2].toLowerCase() !== me) { stats.ignored++; return null; } // a command for another bot
       const cmd = m[1].toLowerCase();
-      const known = cmd === '/start' || front.commands[cmd] || CREW_ONLY.includes(cmd);
+      // group-only extras: /chatid (admins only, the id for PROBOT_BUY_CHATS) and /buys (only in the buy feed's chats)
+      const extra = group && (cmd === '/chatid' || (cmd === '/buys' && !!buys?.isBuyChat(chat.id)));
+      const known = cmd === '/start' || front.commands[cmd] || CREW_ONLY.includes(cmd) || extra;
       if (group && !known) { stats.ignored++; return null; } // unknown commands in groups: silence
       if (await limitedUser(from, chat)) return null;
-      if (limitedGroup(chat, cmd)) return null;
+      if (extra && cmd === '/chatid' && !(await isGroupAdmin(msg))) { stats.ignored++; return null; } // not an admin: silence
+      if (limitedGroup(chat, CA_ALIASES.includes(cmd) ? '/ca' : cmd)) return null;
       let out;
-      try { out = known ? await run(cmd, (m[3] || '').slice(0, 64)) : null; } catch (e) {
+      try {
+        out = cmd === '/chatid' && extra ? chatIdReply(chat) : cmd === '/buys' && extra ? await buys.buysReply(chat.id) : known ? await run(cmd, (m[3] || '').slice(0, 64)) : null;
+      } catch (e) {
         log(`command ${cmd} failed: ${String(e.message).slice(0, 160)}`);
         out = 'Something went wrong on my side. Please try again in a minute.';
       }
       if (!out) out = `I don't know that command. Here is what I can do: /help`;
       return answer(chat, msg.message_id, out);
+    }
+    if (isCaTrigger(text)) { // a message that is exactly "ca": the contract address, like /ca (same group limit)
+      if (await limitedUser(from, chat)) return null;
+      if (limitedGroup(chat, '/ca')) return null;
+      return answer(chat, msg.message_id, front.contract());
     }
     if (group) {
       const mentioned = text.toLowerCase().includes(`@${me}`)
@@ -216,7 +278,12 @@ export function createProBot(o) {
 
   /** One long-poll round; the offset is saved after each update, so a restart never replays or skips one. */
   async function pollOnce({ timeout = 30 } = {}) {
-    const updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: ['message', 'callback_query'] });
+    let updates;
+    try { updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: ['message', 'callback_query'] }); } catch (e) {
+      if (/Conflict/i.test(String(e.message))) lastPollConflictAt = now();
+      throw e;
+    }
+    lastPollOkAt = now();
     beat();
     for (const u of updates) {
       try { await handleUpdate(u); } catch (e) { log(`update failed: ${String(e.message).slice(0, 160)}`); }
@@ -250,7 +317,7 @@ export function createProBot(o) {
     }
   }
 
-  return { handleUpdate, pollOnce, start, run: runLoop, api, stats, front };
+  return { handleUpdate, pollOnce, start, run: runLoop, api, stats, front, buys, post, pollHealthy };
 }
 
 /** --health: the heartbeat file is younger than HEALTH_MAX_AGE_MS. */
@@ -273,12 +340,20 @@ if (isMain(import.meta.url)) {
   }
   const dataDir = env.PROBOT_DATA_DIR || null;
   if (dataDir) fs.mkdirSync(dataDir, { recursive: true });
-  const bot = createProBot({
+  // the buy feed (off unless PROBOT_BUY_CHATS is set): posts through bot.post(), only while this process holds the token
+  let bot = null;
+  const buys = createBuyFeedFromEnv({
+    env, dataDir, send: (chatId, text, opts) => bot.post(chatId, text, opts), canPost: () => !!bot && bot.pollHealthy(),
+    log: (m) => console.log(`[probot] buys: ${redact(m, token)}`),
+  });
+  bot = createProBot({
     token, username: env.PROBOT_USERNAME || BOT_USERNAME, stateFile: dataDir ? path.join(dataDir, 'state.json') : null, heartbeatFile,
-    setMenu: env.PROBOT_SET_MENU !== '0', sources: { ...(env.PROBOT_RPC_URL && { rpcUrl: env.PROBOT_RPC_URL }) },
+    animationCacheFile: dataDir ? path.join(dataDir, 'buys-media.json') : null,
+    setMenu: env.PROBOT_SET_MENU !== '0', sources: { ...(env.PROBOT_RPC_URL && { rpcUrl: env.PROBOT_RPC_URL }) }, buys,
   });
   const ac = new AbortController();
   const stop = () => { ac.abort(); process.exit(0); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   bot.run({ signal: ac.signal }).catch((e) => { console.error(`[probot] ${redact(e.message, token)}`); process.exit(1); });
+  if (buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[probot] buys stopped: ${redact(String(e.message), token)}`));
 }

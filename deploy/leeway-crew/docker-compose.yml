@@ -6,7 +6,8 @@
 # "Crew Pass launch checklist" (the crew service first, then the site).
 #
 #   live copy: /opt/leeway/crew/docker-compose.yml   secrets: /opt/leeway/crew/crew.env (chmod 600, never in git)
-#   data:      /var/lib/leeway-crew (crew.db incl. Wallet Watch state, the per-wallet Transfer-log cache, the agent alerts payment record)
+#   data:      /var/lib/leeway-crew (crew.db incl. Wallet Watch state, the per-wallet Transfer-log cache, the agent alerts payment record;
+#              buys.json and buys-media.json of the buy feed, copied from /var/lib/leeway-probot at the hand-over, OPS-DEPLOY 2a.7)
 #   public:    /var/lib/leeway-crew-public/agent (approved agent profiles, served as leeway.icu/agent/)
 #   code:      /opt/leeway/repo (read-only, auto-pulled from main; community/node_modules installed once, see README)
 name: leeway-crew
@@ -19,7 +20,7 @@ services:
     user: "1000:1000"
     working_dir: /repo/community
     command: ["node", "crew/server.mjs"]
-    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, CREW_OWNER_ID, CREW_ALERTS_FEED_KEY, CREW_LEDGER_KEY, optional CREW_WATCH_RPC_BASE, CREW_MEM_ALARM_MB
+    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, CREW_OWNER_ID, CREW_ALERTS_FEED_KEY, CREW_LEDGER_KEY, optional CREW_WATCH_RPC_BASE, CREW_MEM_ALARM_MB, PROBOT_BUY_*
     environment:
       CREW_HOST: 0.0.0.0 # inside the container only; the port is not published on the host
       CREW_PORT: "8791"
