@@ -9,13 +9,20 @@
 // a minute are batched into one message. Sells are ignored unless PROBOT_BUY_SELLS=1. Buys by the deployer wallet are the
 // team's buy-and-burn and are labelled "🔥 buy & burn (team)" (or hidden with PROBOT_BUY_TEAM=hide).
 //
+// Each post asks the runner for an animation (send's third argument: { animation: 'buy' | 'burn' | null }): the gold "BUY"
+// loop for buys, the ember "BUY & BURN" loop when the post holds only the team's buy-and-burn, none for sells. The runner
+// (probot/animations.mjs) sends it with the text as the caption, or falls back to the plain text; PROBOT_BUY_GIF=0 turns
+// the animations off. PROBOT_BUY_BACKFILL_MINUTES=N (default 0, off) posts the buys of the last N minutes once, on the
+// next start, paced (one post every 3 s, at most 30 posts, the oldest batched); the state file records that it ran, so a
+// restart never repeats it.
+//
 // Honesty rules (tests check them): only real swaps read from the chain, never a simulated or sample buy; no price talk
 // beyond the numbers (no predictions, no hype words); the team's buys are always marked; USD is shown only when a public
 // ETH/USD price was read (cached), otherwise left out.
 import path from 'node:path';
 import { readJson, writeJsonAtomic } from '../contest/lib.mjs';
 import { DEAD, RPC, TOKEN, TRANSFER } from '../burns/snapshot.mjs';
-import { EXPLORER, UA, cached, commas, esc } from './lib.mjs';
+import { EXPLORER, LINKS, UA, cached, commas, esc } from './lib.mjs';
 
 /* ---------- on-chain facts (from the trust research, D:\leeway-tmp\trust\work\lp.mjs, verified on chain) ---------- */
 export const CHAIN_ID = 4663;
@@ -26,7 +33,7 @@ export const DEPLOYER = '0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3'; // token d
 /** keccak256("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)"): the v4 PoolManager Swap event. */
 export const SWAP_TOPIC = '0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f';
 export const TOTAL_SUPPLY_WEI = 1_000_000_000n * 10n ** 18n; // fixed supply, no mint
-export const CHART_URL = `https://www.geckoterminal.com/robinhood/pools/${POOL_ID}`;
+export const CHART_URL = LINKS.chart; // https://www.geckoterminal.com/robinhood/pools/<POOL_ID> (a test checks it)
 export const PRICE_SOURCES = Object.freeze([
   { url: 'https://api.coinbase.com/v2/prices/ETH-USD/spot', pick: (j) => j?.data?.amount },
   { url: 'https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd', pick: (j) => j?.ethereum?.usd },
@@ -44,7 +51,12 @@ export const BUY_DEFAULTS = Object.freeze({
   maxAgeMin: 60, // a buy found more than this long after it happened (catching up after a long pause) is not posted, only listed in /buys
   recentKeep: 20,
   seenKeep: 500,
+  backfillIntervalMs: 3000, // the one-shot backfill posts at most one message every 3 s…
+  backfillMaxPosts: 30, // …and at most 30 messages: above that, the oldest buys go out together as one batched message
+  backfillMaxMin: 24 * 60,
 });
+/** Telegram allows a bot about 20 messages a minute in one group: the backfill leaves room under that. */
+const GROUP_PER_MIN = 18;
 const BACKOFF_MAX_MS = 5 * 60_000;
 const RPC_TIMEOUT_MS = 10_000;
 const REORG_REWIND = 50; // blocks re-read after the cursor block's hash changed (dedup by tx and log index)
@@ -97,6 +109,10 @@ export function parseBuyConfig(env = {}) {
     barStepWei: parseEth(BUY_DEFAULTS.barStepEth),
     barMax: BUY_DEFAULTS.barMax,
     maxPendingAgeMs: BUY_DEFAULTS.maxPendingAgeMs,
+    gif: !/^(0|false|no|off)$/i.test(String(env.PROBOT_BUY_GIF ?? '').trim()),
+    backfillMin: int('PROBOT_BUY_BACKFILL_MINUTES', 0, 0, BUY_DEFAULTS.backfillMaxMin),
+    backfillIntervalMs: BUY_DEFAULTS.backfillIntervalMs,
+    backfillMaxPosts: BUY_DEFAULTS.backfillMaxPosts,
     errors,
   };
 }
@@ -302,6 +318,16 @@ export function formatBatch(trades, ctx = {}) {
   return lines.join('\n');
 }
 
+/**
+ * The animation for one post: 'buy' when it holds a buy that is not the team's, 'burn' when its buys are all the team's
+ * buy-and-burn (the ember loop, so a team buy never looks like organic demand), null when it holds sells only.
+ */
+export function animationFor(trades) {
+  const buys = trades.filter((t) => t.side === 'buy');
+  if (!buys.length) return null;
+  return buys.some((t) => !t.team) ? 'buy' : 'burn';
+}
+
 /** /buys: the last five buys the feed saw. */
 export function formatRecent(list, ctx = {}, { minWei, since } = {}) {
   const buys = list.filter((t) => t.side === 'buy').slice(-5).reverse();
@@ -363,14 +389,17 @@ export function createBuyFeed(o) {
   const chats = new Set(cfg.chats.map(String));
   const stats = { ticks: 0, rpcCalls: 0, rpcErrors: 0, posted: 0, postFailures: 0, trades: 0, ignored: 0, dropped: 0 };
 
-  const blank = () => ({ v: 1, cursor: null, cursorHash: null, startedAt: null, recent: [], pending: [], seen: [] });
+  // backfill: null until the one-shot backfill ran, then what it did (it never runs again); backfillQueue: its posts
+  const blank = () => ({ v: 1, cursor: null, cursorHash: null, startedAt: null, recent: [], pending: [], seen: [], backfill: null, backfillQueue: [] });
   let st = blank();
   if (o.stateFile) {
     try { st = { ...blank(), ...readJson(o.stateFile, blank()) }; } catch (e) { log(`state unreadable (${String(e.message).slice(0, 80)}): starting fresh at the chain head`); st = blank(); }
   }
+  if (!Array.isArray(st.backfillQueue)) st.backfillQueue = [];
   const seen = new Set(st.seen);
   const sentAt = new Map(); // chat -> [ms] of messages in the last minute
   let backoffMs = 0; let failingSince = null; let lastErrLogAt = -Infinity;
+  let backfillNextAt = 0; let backfillDoneLogged = false; let backfillErrLogAt = -Infinity;
 
   function save() {
     st.seen = [...seen].slice(-BUY_DEFAULTS.seenKeep);
@@ -423,6 +452,35 @@ export function createBuyFeed(o) {
     const from = st.cursor + 1;
     if (from > safe) return { queued: 0, behind: false };
     const to = Math.min(safe, from + cfg.maxRange - 1);
+    const found = await readTrades(from, to, new Map());
+    let toHash = null;
+    try { toHash = (await rpc('eth_getBlockByNumber', [hex(to), false]))?.hash?.toLowerCase() || null; } catch { toHash = null; }
+    // commit: cursor, queue and recent together (one atomic write), then post
+    let old = 0;
+    for (const t of found) {
+      seen.add(t.key); stats.trades++;
+      if (now() - t.time > cfg.maxAgeMs) old++; // found long after it happened: listed in /buys, not posted
+      else st.pending.push({ ...t, left: [...chats], queuedAt: now() });
+      if (t.side === 'buy') addRecent(t);
+    }
+    if (old) log(`${old} trade(s) older than ${Math.round(cfg.maxAgeMs / 60_000)} min found while catching up: listed in /buys, not posted`);
+    st.cursor = to; st.cursorHash = toHash;
+    save();
+    return { queued: found.length, behind: to < safe, from, to };
+  }
+
+  function addRecent(t) {
+    st.recent.push(t);
+    st.recent.sort((a, b) => a.block - b.block || (a.key < b.key ? -1 : 1)); // the backfill adds older buys
+    if (st.recent.length > BUY_DEFAULTS.recentKeep) st.recent.splice(0, st.recent.length - BUY_DEFAULTS.recentKeep);
+  }
+
+  /**
+   * The new trades of one block range (Swap logs -> receipts -> classified), oldest first, each with its block time.
+   * Trades already seen are skipped; trades under the minimum, sells (unless on) and hidden team buys are marked seen and
+   * dropped. Throws on an RPC failure (the caller keeps its cursor).
+   */
+  async function readTrades(from, to, times) {
     let logs;
     try {
       logs = await rpc('eth_getLogs', [{ address: POOL_MANAGER, topics: [SWAP_TOPIC, POOL_ID], fromBlock: hex(from), toBlock: hex(to) }]);
@@ -439,7 +497,6 @@ export function createBuyFeed(o) {
       byTx.get(s.tx).push(s);
     }
     const found = [];
-    const times = new Map();
     for (const [tx, swaps] of byTx) {
       const receipt = await rpc('eth_getTransactionReceipt', [tx]);
       if (!receipt) throw new Error(`receipt of ${tx.slice(0, 10)} not available yet`);
@@ -456,20 +513,53 @@ export function createBuyFeed(o) {
       found.push(t);
     }
     found.sort((a, b) => a.block - b.block || (a.key < b.key ? -1 : 1));
-    let toHash = null;
-    try { toHash = (await rpc('eth_getBlockByNumber', [hex(to), false]))?.hash?.toLowerCase() || null; } catch { toHash = null; }
-    // commit: cursor, queue and recent together (one atomic write), then post
-    let old = 0;
-    for (const t of found) {
-      seen.add(t.key); stats.trades++;
-      if (now() - t.time > cfg.maxAgeMs) old++; // found long after it happened: listed in /buys, not posted
-      else st.pending.push({ ...t, left: [...chats], queuedAt: now() });
-      if (t.side === 'buy') { st.recent.push(t); if (st.recent.length > BUY_DEFAULTS.recentKeep) st.recent.splice(0, st.recent.length - BUY_DEFAULTS.recentKeep); }
+    return found;
+  }
+
+  async function blockTime(n, times) {
+    if (!times.has(n)) { const b = await rpc('eth_getBlockByNumber', [hex(n), false]); const ts = parseInt(b?.timestamp, 16); if (!(ts > 0)) throw new Error(`block ${n}: no timestamp`); times.set(n, ts * 1000); }
+    return times.get(n);
+  }
+  /** The first block at or after time ms, at or below hi (step back exponentially, then binary search). */
+  async function firstBlockAtOrAfter(ms, hi, times) {
+    if ((await blockTime(hi, times)) < ms) return hi + 1;
+    let step = 1000; let lo = Math.max(0, hi - step);
+    while (lo > 0 && (await blockTime(lo, times)) >= ms) { step *= 2; lo = Math.max(0, hi - step); }
+    if ((await blockTime(lo, times)) >= ms) return lo; // the chain is younger than the window
+    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if ((await blockTime(mid, times)) >= ms) hi = mid; else lo = mid; }
+    return hi;
+  }
+
+  /**
+   * The one-shot backfill (PROBOT_BUY_BACKFILL_MINUTES): the buys of the last N minutes up to the live cursor (the live
+   * scan covers everything after it), minus every trade key the state already knows (posted live, waiting, or skipped
+   * on purpose), oldest first. Queued as at most backfillMaxPosts posts: above that, the oldest go out as one batch.
+   * Records st.backfill in the same write as the queue, so a restart neither repeats nor loses it. Throws on an RPC
+   * failure before anything is recorded (the next round tries again).
+   */
+  async function backfill() {
+    const head = parseInt(await rpc('eth_blockNumber', []), 16);
+    if (!Number.isInteger(head) || head <= 0) throw new Error('eth_blockNumber: bad answer');
+    const end = Math.min(st.cursor, head - cfg.confirmations);
+    const since = now() - cfg.backfillMin * 60_000;
+    const times = new Map();
+    const start = await firstBlockAtOrAfter(since, end, times);
+    const known = new Set([...st.pending.map((p) => p.key), ...st.backfillQueue.flatMap((q) => q.trades.map((t) => t.key))]);
+    const found = [];
+    for (let from = start; from <= end;) {
+      const to = Math.min(end, from + cfg.maxRange - 1);
+      for (const t of await readTrades(from, to, times)) if (!known.has(t.key) && t.time >= since) found.push(t);
+      from = to + 1;
     }
-    if (old) log(`${old} trade(s) older than ${Math.round(cfg.maxAgeMs / 60_000)} min found while catching up: listed in /buys, not posted`);
-    st.cursor = to; st.cursorHash = toHash;
+    found.sort((a, b) => a.block - b.block || (a.key < b.key ? -1 : 1));
+    const max = cfg.backfillMaxPosts;
+    const groups = found.length > max ? [found.slice(0, found.length - (max - 1)), ...found.slice(found.length - (max - 1)).map((t) => [t])] : found.map((t) => [t]);
+    for (const t of found) { seen.add(t.key); stats.trades++; if (t.side === 'buy') addRecent(t); }
+    st.backfillQueue.push(...groups.map((g) => ({ trades: g, left: [...chats], queuedAt: now() })));
+    st.backfill = { at: new Date(now()).toISOString(), minutes: cfg.backfillMin, fromBlock: start, toBlock: end, found: found.length, posts: groups.length };
     save();
-    return { queued: found.length, behind: to < safe, from, to };
+    log(`backfill: ${found.length} trade(s) of the last ${cfg.backfillMin} min not posted before (blocks ${start}-${end}) → ${groups.length} post(s), one every ${cfg.backfillIntervalMs / 1000} s. It runs once: remove PROBOT_BUY_BACKFILL_MINUTES from the env.`);
+    return found.length;
   }
 
   const windowCount = (chat) => {
@@ -487,7 +577,14 @@ export function createBuyFeed(o) {
     if (st.pending.length < before) log(`dropped ${before - st.pending.length} buy post(s) that could not be sent for an hour`);
     for (const p of st.pending) p.left = p.left.filter((c) => chats.has(String(c))); // a chat removed from the config gets nothing
     st.pending = st.pending.filter((p) => p.left.length);
-    if (!st.pending.length) { save(); return 0; }
+    const bq = st.backfillQueue.length;
+    st.backfillQueue = st.backfillQueue.filter((q) => {
+      q.left = q.left.filter((ch) => chats.has(String(ch)));
+      if (t - q.queuedAt > cfg.maxPendingAgeMs) { stats.dropped++; return false; }
+      return q.left.length > 0;
+    });
+    if (st.backfillQueue.length < bq) log(`backfill: dropped ${bq - st.backfillQueue.length} post(s) (could not be sent for an hour, or the chat left the config)`);
+    if (!st.pending.length && !st.backfillQueue.length) { save(); return 0; }
     if (!canPost()) return 0;
     const c = await ctx();
     let sent = 0;
@@ -501,7 +598,7 @@ export function createBuyFeed(o) {
         const text = g.length === 1 ? formatTrade(g[0], c) : formatBatch(g, c);
         try {
           if (!chats.has(chat)) throw new Error('not a configured chat'); // never anywhere else
-          await o.send(chat, text);
+          await o.send(chat, text, { animation: cfg.gif ? animationFor(g) : null });
           stats.posted++; sent++;
           sentAt.get(chat).push(now());
           for (const p of g) p.left = p.left.filter((x) => x !== chat);
@@ -513,7 +610,35 @@ export function createBuyFeed(o) {
       }
     }
     st.pending = st.pending.filter((p) => p.left.length);
+    sent += await flushBackfill(c);
     save();
+    return sent;
+  }
+
+  /** At most one backfill post per call, at most one every backfillIntervalMs, under Telegram's per-group limit. */
+  async function flushBackfill(c) {
+    const q = st.backfillQueue[0];
+    if (!q || now() < backfillNextAt) return 0;
+    let sent = 0;
+    for (const chat of [...q.left]) {
+      if (windowCount(chat) >= GROUP_PER_MIN) { backfillNextAt = now() + cfg.backfillIntervalMs; return sent; }
+      const text = q.trades.length === 1 ? formatTrade(q.trades[0], c) : formatBatch(q.trades, c);
+      try {
+        if (!chats.has(chat)) throw new Error('not a configured chat'); // never anywhere else
+        await o.send(chat, text, { animation: cfg.gif ? animationFor(q.trades) : null });
+        stats.posted++; sent++;
+        sentAt.get(chat).push(now());
+        q.left = q.left.filter((x) => x !== chat);
+      } catch (e) {
+        stats.postFailures++;
+        log(`backfill post to a buy chat failed: ${String(e.message).slice(0, 160)}`);
+        backfillNextAt = now() + Math.max(cfg.backfillIntervalMs, 15_000);
+        return sent;
+      }
+    }
+    if (!q.left.length) st.backfillQueue.shift();
+    backfillNextAt = now() + cfg.backfillIntervalMs;
+    if (!st.backfillQueue.length) log(`backfill: done (${st.backfill?.posts ?? 0} post(s))`);
     return sent;
   }
 
@@ -531,16 +656,34 @@ export function createBuyFeed(o) {
       backoffMs = Math.min(BACKOFF_MAX_MS, backoffMs ? backoffMs * 2 : cfg.pollMs);
       if (now() - lastErrLogAt > 5 * 60_000) { lastErrLogAt = now(); log(`chain read failed: ${String(e.message).slice(0, 160)} (retrying with back-off; logged at most every 5 minutes)`); }
     }
+    if (cfg.backfillMin > 0 && st.cursor !== null && !backoffMs) {
+      if (!st.backfill) {
+        try { await backfill(); } catch (e) {
+          if (now() - backfillErrLogAt > 5 * 60_000) { backfillErrLogAt = now(); log(`backfill: chain read failed (${String(e.message).slice(0, 140)}); trying again next round`); }
+        }
+      } else if (!backfillDoneLogged) {
+        backfillDoneLogged = true;
+        log(`backfill already ran at ${st.backfill.at} (${st.backfill.posts} post(s)); it never runs twice. Remove PROBOT_BUY_BACKFILL_MINUTES from the env.`);
+      }
+    }
     let sent = 0;
     try { sent = await flush(); } catch (e) { log(`posting failed: ${String(e.message).slice(0, 160)}`); }
     return { ...r, sent, backoffMs };
   }
 
-  /** Delay before the next tick: the back-off after a failure, 1 s while catching up, else the poll interval. */
-  const nextDelay = (r) => (backoffMs ? backoffMs : r?.behind ? 1000 : cfg.pollMs);
+  /**
+   * Delay before the next tick: the back-off after a failure, 1 s while catching up, the backfill's pace while its posts
+   * wait, else the poll interval.
+   */
+  const nextDelay = (r) => {
+    if (backoffMs) return backoffMs;
+    if (r?.behind) return 1000;
+    if (st.backfillQueue.length) return Math.max(1000, Math.min(cfg.pollMs, backfillNextAt - now()));
+    return cfg.pollMs;
+  };
 
   async function run({ signal } = {}) {
-    log(`buy feed on: ${chats.size} chat(s), min ${fmtEth(cfg.minWei)} ETH, ${cfg.confirmations} confirmation(s), sells ${cfg.sells ? 'on' : 'off'}, team buys ${cfg.team === 'hide' ? 'hidden' : 'labelled'}`);
+    log(`buy feed on: ${chats.size} chat(s), min ${fmtEth(cfg.minWei)} ETH, ${cfg.confirmations} confirmation(s), sells ${cfg.sells ? 'on' : 'off'}, team buys ${cfg.team === 'hide' ? 'hidden' : 'labelled'}, animations ${cfg.gif ? 'on' : 'off'}${cfg.backfillMin ? `, backfill ${cfg.backfillMin} min${st.backfill ? ' (already ran)' : ''}` : ''}`);
     while (!signal?.aborted) {
       let r = null;
       try { r = await tick(); } catch (e) { log(`tick failed: ${String(e.message).slice(0, 160)}`); }

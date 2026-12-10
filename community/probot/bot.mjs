@@ -27,9 +27,10 @@ import { isMain } from '../rewards/lib.mjs';
 import { makeTelegram, readJson, writeJsonAtomic } from '../contest/lib.mjs';
 import { limiter } from '../ops/lib/net.mjs';
 import { createSources } from './sources.mjs';
-import { CREW_ONLY, PUBLIC_MENU, createPublicCommands } from './commands.mjs';
+import { CA_ALIASES, CREW_ONLY, PUBLIC_MENU, createPublicCommands, isCaTrigger } from './commands.mjs';
 import { BOT_USERNAME, redact } from './lib.mjs';
 import { createBuyFeedFromEnv } from './buys.mjs';
+import { createAnimationSender, makeTelegramUpload } from './animations.mjs';
 
 export const LIMITS = Object.freeze({
   user: { max: 6, windowMs: 60_000 }, // commands + button presses per Telegram user
@@ -60,6 +61,9 @@ export const looksSecret = (s) => {
  * @param {string|null} [o.heartbeatFile]
  * @param {boolean} [o.setMenu]     setMyCommands at start (default true)
  * @param {object} [o.buys]         the buy feed (probot/buys.mjs), default front.buys; null = off (/buys does not exist)
+ * @param {object|false} [o.animations] the buy posts' animation sender (probot/animations.mjs); default one built on this
+ *                                  token and fetch, caching Telegram file_ids in o.animationCacheFile; false = text only
+ * @param {string|null} [o.animationCacheFile]
  */
 export function createProBot(o) {
   const now = o.now || Date.now;
@@ -69,6 +73,7 @@ export function createProBot(o) {
   const front = o.front || createPublicCommands({ sources: createSources({ now, log, ...(o.sources || {}) }), now, buys: o.buys || null });
   const buys = o.buys || front.buys || null;
   const api = makeTelegram(token, o.fetchImpl || globalThis.fetch);
+  const animations = o.animations === false ? null : o.animations || createAnimationSender({ api, upload: makeTelegramUpload(token, o.fetchImpl || globalThis.fetch), cacheFile: o.animationCacheFile || null, log });
   let lastPollOkAt = null; let lastPollConflictAt = -Infinity;
   const expected = String(o.username || BOT_USERNAME).replace(/^@/, '');
   let username = o.username ? expected : null; // learned from getMe at start
@@ -90,10 +95,13 @@ export function createProBot(o) {
 
   /**
    * The buy feed's only way out: a group chat listed in PROBOT_BUY_CHATS (checked here again), never a user, never another
-   * chat. Throws on refusal or a Telegram error, so the feed keeps the post queued.
+   * chat. Throws on refusal or a Telegram error, so the feed keeps the post queued. With opts.animation ('buy' | 'burn')
+   * the post goes out as that animation with the text as its caption; when that is not possible (caption over 1024
+   * characters, any Telegram error but a 429) it falls back to the plain text message, so a buy is never lost.
    */
-  async function post(chatId, text) {
+  async function post(chatId, text, opts = {}) {
     if (!buys || !buys.isBuyChat(chatId) || !/^-\d+$/.test(String(chatId))) throw new Error('refused: not a configured buy chat');
+    if (opts?.animation && animations && (await animations.send(String(chatId), text, opts.animation))) { stats.posts = (stats.posts || 0) + 1; return; }
     await sendMessage({ chat_id: String(chatId), text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
     stats.posts = (stats.posts || 0) + 1;
   }
@@ -186,7 +194,7 @@ export function createProBot(o) {
       if (group && !known) { stats.ignored++; return null; } // unknown commands in groups: silence
       if (await limitedUser(from, chat)) return null;
       if (extra && cmd === '/chatid' && !(await isGroupAdmin(msg))) { stats.ignored++; return null; } // not an admin: silence
-      if (limitedGroup(chat, cmd)) return null;
+      if (limitedGroup(chat, CA_ALIASES.includes(cmd) ? '/ca' : cmd)) return null;
       let out;
       try {
         out = cmd === '/chatid' && extra ? chatIdReply(chat) : cmd === '/buys' && extra ? await buys.buysReply(chat.id) : known ? await run(cmd, (m[3] || '').slice(0, 64)) : null;
@@ -196,6 +204,11 @@ export function createProBot(o) {
       }
       if (!out) out = `I don't know that command. Here is what I can do: /help`;
       return answer(chat, msg.message_id, out);
+    }
+    if (isCaTrigger(text)) { // a message that is exactly "ca": the contract address, like /ca (same group limit)
+      if (await limitedUser(from, chat)) return null;
+      if (limitedGroup(chat, '/ca')) return null;
+      return answer(chat, msg.message_id, front.contract());
     }
     if (group) {
       const mentioned = text.toLowerCase().includes(`@${me}`)
@@ -309,11 +322,12 @@ if (isMain(import.meta.url)) {
   // the buy feed (off unless PROBOT_BUY_CHATS is set): posts through bot.post(), only while this process holds the token
   let bot = null;
   const buys = createBuyFeedFromEnv({
-    env, dataDir, send: (chatId, text) => bot.post(chatId, text), canPost: () => !!bot && bot.pollHealthy(),
+    env, dataDir, send: (chatId, text, opts) => bot.post(chatId, text, opts), canPost: () => !!bot && bot.pollHealthy(),
     log: (m) => console.log(`[probot] buys: ${redact(m, token)}`),
   });
   bot = createProBot({
     token, username: env.PROBOT_USERNAME || BOT_USERNAME, stateFile: dataDir ? path.join(dataDir, 'state.json') : null, heartbeatFile,
+    animationCacheFile: dataDir ? path.join(dataDir, 'buys-media.json') : null,
     setMenu: env.PROBOT_SET_MENU !== '0', sources: { ...(env.PROBOT_RPC_URL && { rpcUrl: env.PROBOT_RPC_URL }) }, buys,
   });
   const ac = new AbortController();

@@ -11,8 +11,9 @@ import { keccak256, toHex } from 'viem';
 import { TOKEN } from '../../burns/snapshot.mjs';
 import {
   DEPLOYER, POOL_ID, POOL_MANAGER, SWAP_TOPIC, CHART_URL, bar, classifyTrade, createBuyFeed, createBuyFeedFromEnv, decodeSwap, fmtEth,
-  formatBatch, formatTrade, marketCapEth, parseBuyConfig, parseEth,
+  formatBatch, formatTrade, marketCapEth, parseBuyConfig, parseEth, animationFor,
 } from '../buys.mjs';
+import { CAPTION_MAX, captionLength } from '../animations.mjs';
 import { createProBot } from '../bot.mjs';
 import { createPublicCommands } from '../commands.mjs';
 
@@ -464,6 +465,165 @@ const htmlOk = (t) => {
     const co = await crew.handleUpdate({ update_id: 3, message: { message_id: 3, chat: { id: OTHER, type: 'supergroup' }, from: { id: 11 }, text: '/buys', date: Math.floor(clock / 1000) } });
     check('Crew Pass bot: /buys in another group → silence', co === null);
   }
+}
+
+/* ---------- 12. animations: sendAnimation, file_id cache, fallbacks, burn variant, caption length ---------- */
+function makeTgA() {
+  const tg = { calls: [], fail: null, n: 0 };
+  tg.fetch = async (url, init = {}) => {
+    const method = url.split('/').pop();
+    const multipart = init.body instanceof FormData;
+    let body; let file = null;
+    if (multipart) {
+      body = Object.fromEntries([...init.body.entries()].filter(([, v]) => typeof v === 'string'));
+      const f = init.body.get('animation'); if (f && typeof f !== 'string') file = { name: f.name, size: f.size, type: f.type };
+    } else body = JSON.parse(init.body || '{}');
+    tg.calls.push({ method, body, file, multipart });
+    const err = (status, description) => ({ status, json: async () => ({ ok: false, description }) });
+    if (tg.fail === '429' && /^send/.test(method)) return err(429, 'Too Many Requests: retry after 7');
+    if (method === 'sendAnimation') {
+      if (tg.fail === 'anim') return err(400, 'Bad Request: not enough rights to send animations to the chat');
+      if (tg.fail === 'badid' && !file) return err(400, 'Bad Request: wrong file identifier/HTTP URL specified');
+      const id = file ? `FILE_${file.name}_${++tg.n}` : body.animation;
+      return { status: 200, json: async () => ({ ok: true, result: { message_id: 5, animation: { file_id: id, file_unique_id: 'u' } } }) };
+    }
+    const result = method === 'getMe' ? { id: 7123456789, is_bot: true, username: 'LeewayProBot' } : method === 'getUpdates' ? [] : { message_id: 1 };
+    return { status: 200, json: async () => ({ ok: true, result }) };
+  };
+  tg.of = (m) => tg.calls.filter((c) => c.method === m);
+  tg.clear = () => { tg.calls.length = 0; };
+  return tg;
+}
+const sourcesA = { crewLaunched: () => false, burns: async () => null, round: () => null, release: async () => null, guard: () => ({}) };
+function mkBotFeed(chain, env = {}, { tg = makeTgA(), cacheFile = null, stateFile = null } = {}) {
+  let bot = null; const lg = [];
+  const feed = createBuyFeed({ cfg: parseBuyConfig({ PROBOT_BUY_CHATS: CHAT, ...env }), now, log: (m) => lg.push(m), rpcFetch: chain.fetch, rpcUrl: 'https://rpc.test', fetchImpl: priceFetch, send: (c, t, o) => bot.post(c, t, o), canPost: () => true, stateFile });
+  bot = createProBot({ token: BOT_TOKEN, front: createPublicCommands({ sources: sourcesA, now, buys: feed }), fetchImpl: tg.fetch, now, log: (m) => lg.push(m), username: 'LeewayProBot', animationCacheFile: cacheFile });
+  return { feed, bot, tg, lg };
+}
+{
+  price.mode = 'ok';
+  const cacheFile = path.join(tmp, 'anim', 'buys-media.json');
+  const chain = makeChain(); const { feed, tg, lg } = mkBotFeed(chain, {}, { cacheFile });
+  await feed.tick(); const h = chain.head;
+  chain.swap({ block: h + 1, eth: -eth('0.05'), lw: tok(5_000_000), from: addr(0x9a1) });
+  chain.head = h + 5; clock += 1000; await feed.tick();
+  const up = tg.of('sendAnimation');
+  check('first buy: sendAnimation as a multipart upload of buy.mp4, the HTML text as the caption, to the configured chat', up.length === 1 && up[0].multipart && up[0].file?.name === 'buy.mp4' && up[0].file.type === 'video/mp4' && up[0].file.size > 50_000 && up[0].body.chat_id === CHAT && up[0].body.parse_mode === 'HTML' && up[0].body.caption.startsWith('🟢 <b>$LEEWAY buy</b>') && tg.of('sendMessage').length === 0, JSON.stringify(up.map((c) => ({ ...c, body: { ...c.body, caption: undefined } }))));
+  feedTexts.push(up[0].body.caption);
+  const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  check('the file_id from the first upload is cached in the data dir (buys-media.json), with the file hash', saved.buy?.fileId === 'FILE_buy.mp4_1' && /^[0-9a-f]{64}$/.test(saved.buy.sha256));
+  chain.swap({ block: h + 6, eth: -eth('0.02'), lw: tok(2_000_000), from: addr(0x9a2) });
+  chain.head = h + 10; clock += 1000; await feed.tick();
+  const re = tg.of('sendAnimation');
+  check('the next buy reuses the cached file_id (JSON call, no second upload)', re.length === 2 && !re[1].multipart && re[1].body.animation === 'FILE_buy.mp4_1' && /0\.02 ETH/.test(re[1].body.caption) && tg.n === 1);
+  // a restart: the cache file is read back, still no upload
+  const c2 = makeChain(); const r2 = mkBotFeed(c2, {}, { cacheFile });
+  await r2.feed.tick(); c2.swap({ block: c2.head + 1, eth: -eth('0.03'), lw: tok(3_000_000), from: addr(0x9a3) }); c2.head += 5; clock += 1000; await r2.feed.tick();
+  check('after a restart the cached file_id is used (no upload)', r2.tg.of('sendAnimation').length === 1 && !r2.tg.of('sendAnimation')[0].multipart && r2.tg.of('sendAnimation')[0].body.animation === 'FILE_buy.mp4_1');
+  // team buy-and-burn → the burn animation
+  chain.swap({ block: h + 11, eth: -eth('0.0145'), lw: tok(1_450_000), from: DEPLOYER });
+  chain.head = h + 15; clock += 1000; await feed.tick();
+  const burn = tg.of('sendAnimation').at(-1);
+  check('a team buy-and-burn goes out with burn.mp4 (the ember loop), its caption keeps the team label', burn.multipart && burn.file?.name === 'burn.mp4' && /buy &amp; burn \(team\)/.test(burn.body.caption) && JSON.parse(fs.readFileSync(cacheFile, 'utf8')).burn?.fileId === 'FILE_burn.mp4_2');
+  check('animationFor: organic → buy, only team → burn, mixed → buy, sells only → none', animationFor([{ side: 'buy', team: false }]) === 'buy' && animationFor([{ side: 'buy', team: true }]) === 'burn' && animationFor([{ side: 'buy', team: true }, { side: 'buy', team: false }]) === 'buy' && animationFor([{ side: 'sell', team: false }]) === null);
+  // sendAnimation refused (no media rights) → the text message, the buy is not lost
+  tg.fail = 'anim'; tg.clear();
+  chain.swap({ block: h + 16, eth: -eth('0.04'), lw: tok(4_000_000), from: addr(0x9a4) });
+  chain.head = h + 20; clock += 1000; await feed.tick();
+  check('sendAnimation fails → falls back to the text message (HTML, no preview), nothing queued', tg.of('sendAnimation').length === 1 && tg.of('sendMessage').length === 1 && /0\.04 ETH/.test(tg.of('sendMessage')[0].body.text) && tg.of('sendMessage')[0].body.parse_mode === 'HTML' && feed.state().pending.length === 0 && lg.some((l) => /posting text/.test(l)));
+  // 429 → thrown (text would hit the same limit): stays queued, goes out later as an animation
+  tg.fail = '429'; tg.clear();
+  chain.swap({ block: h + 21, eth: -eth('0.06'), lw: tok(6_000_000), from: addr(0x9a5) });
+  chain.head = h + 25; clock += 61_000; await feed.tick();
+  check('a 429 is not "fixed" with text: the post stays queued', tg.of('sendMessage').length === 0 && feed.state().pending.length === 1);
+  tg.fail = null; clock += 20_000; await feed.tick();
+  check('…and goes out as the animation on the next round', tg.of('sendAnimation').filter((c) => /0\.06 ETH/.test(c.body.caption)).length === 2 && tg.of('sendMessage').length === 0 && feed.state().pending.length === 0);
+  // a cached id Telegram refuses → uploaded again, cache replaced
+  tg.fail = 'badid'; tg.clear();
+  chain.swap({ block: h + 26, eth: -eth('0.07'), lw: tok(7_000_000), from: addr(0x9a6) });
+  chain.head = h + 30; clock += 61_000; await feed.tick();
+  const bad = tg.of('sendAnimation');
+  check('a cached file_id Telegram refuses → one fresh upload, the new id cached', bad.length === 2 && !bad[0].multipart && bad[1].multipart && JSON.parse(fs.readFileSync(cacheFile, 'utf8')).buy.fileId === `FILE_buy.mp4_${tg.n}` && tg.of('sendMessage').length === 0);
+  tg.fail = null;
+  // caption length: a batch longer than 1024 visible characters goes out as text; a short batch as the animation
+  const t0 = { side: 'buy', team: false, tx: `0x${'ab'.repeat(32)}`, block: 5, key: 'k', ethWei: eth('0.01').toString(), leewayWei: tok(1_000_000).toString(), trader: addr(0xbeef), sqrtPriceX96: SQRT_1E8.toString(), time: clock };
+  const batch12 = formatBatch(Array.from({ length: 12 }, (_, i) => ({ ...t0, key: `b${i}` })), { now: clock });
+  const big = `${batch12}\n${'<i>A long line of text.</i> '.repeat(30)}`;
+  const small = formatTrade(t0, { now: clock });
+  check('captionLength counts what Telegram counts (tags out, entities decoded): a 12-line batch fits as a caption although its HTML is longer than 1024', captionLength('<b>a &amp; b</b> <a href="https://x">link</a>') === 10 && captionLength(small) < CAPTION_MAX && captionLength(batch12) < CAPTION_MAX && batch12.length > CAPTION_MAX && captionLength(big) > CAPTION_MAX, `${captionLength(small)} ${captionLength(batch12)} ${batch12.length} ${captionLength(big)}`);
+  tg.clear(); let r = null;
+  r = await feed.isBuyChat(CHAT) && (await (async () => { const b = mkBotFeed(makeChain(), {}, { tg, cacheFile }); return b; })());
+  await r.bot.post(CHAT, big, { animation: 'buy' });
+  check('a caption over 1024 characters → the text message only (no sendAnimation call)', tg.of('sendAnimation').length === 0 && tg.of('sendMessage').length === 1 && tg.of('sendMessage')[0].body.text === big);
+  tg.clear(); await r.bot.post(CHAT, small, { animation: 'buy' });
+  check('a caption that fits → the animation', tg.of('sendAnimation').length === 1 && tg.of('sendMessage').length === 0);
+  let refusedA = 0; for (const target of [OTHER, 606, CHAT2]) { try { await r.bot.post(target, small, { animation: 'buy' }); } catch { refusedA++; } }
+  check('with an animation too, bot.post refuses every chat that is not configured (never a DM)', refusedA === 3 && tg.of('sendAnimation').length === 1);
+  // PROBOT_BUY_GIF=0 → text only
+  const off = makeChain(); const o2 = mkBotFeed(off, { PROBOT_BUY_GIF: '0' });
+  await o2.feed.tick(); off.swap({ block: off.head + 1, eth: -eth('0.02'), lw: tok(2_000_000), from: addr(0x9b1) }); off.head += 5; clock += 1000; await o2.feed.tick();
+  check('PROBOT_BUY_GIF=0 → plain text posts, no sendAnimation', o2.tg.of('sendAnimation').length === 0 && o2.tg.of('sendMessage').length === 1);
+  check('animations.mjs holds the only sendAnimation call; bot.mjs still one sendMessage', (fs.readFileSync(path.join(HERE, '..', 'animations.mjs'), 'utf8').match(/'sendAnimation'/g) || []).length === 2 && !/'sendAnimation'/.test(fs.readFileSync(path.join(HERE, '..', 'bot.mjs'), 'utf8')));
+  check('logs never contain the bot token', lg.every((l) => !l.includes(BOT_TOKEN.split(':')[1])));
+}
+
+/* ---------- 13. one-shot backfill (PROBOT_BUY_BACKFILL_MINUTES) ---------- */
+{
+  price.mode = 'ok';
+  check('backfill off by default (0); bad values refused', parseBuyConfig({ PROBOT_BUY_CHATS: CHAT }).backfillMin === 0 && parseBuyConfig({ PROBOT_BUY_CHATS: CHAT, PROBOT_BUY_BACKFILL_MINUTES: 'lots' }).backfillMin === 0 && parseBuyConfig({ PROBOT_BUY_CHATS: CHAT, PROBOT_BUY_BACKFILL_MINUTES: '120' }).backfillMin === 120);
+  // the chain makes 10 blocks a second: 120 minutes = 72,000 blocks
+  const stateFile = path.join(tmp, 'backfill', 'buys.json');
+  const chain = makeChain(); chain.head = 2_000_000;
+  const a = mkFeed(chain, {}, { stateFile });
+  // feature off: the live feed starts, nothing older is touched
+  chain.swap({ block: chain.head - 30_000, eth: -eth('0.033'), lw: tok(3_300_000), from: addr(0xbf0) });
+  await a.feed.tick();
+  check('feature off: no backfill, nothing older posted, state.backfill stays null', a.sent.length === 0 && a.feed.state().backfill === null && a.feed.state().backfillQueue.length === 0);
+  const h = chain.head; // the live feed's cursor is h − 2
+  // buys before the live start: 3 h ago (outside 120 min), 100 min, 90 min, 30 min, 5 min ago; one under the minimum; one sell
+  chain.swap({ block: h - 108_000, eth: -eth('0.09'), lw: tok(9_000_000), from: addr(0xbf1) });
+  chain.swap({ block: h - 60_000, eth: -eth('0.011'), lw: tok(1_100_000), from: addr(0xbf2) });
+  chain.swap({ block: h - 54_000, eth: -eth('0.0145'), lw: tok(1_450_000), from: DEPLOYER });
+  chain.swap({ block: h - 18_000, eth: -eth('0.0005'), lw: tok(50_000), from: addr(0xbf4) });
+  chain.swap({ block: h - 17_000, eth: eth('0.2'), lw: -tok(20_000_000), from: addr(0xbf5) });
+  chain.swap({ block: h - 3000, eth: -eth('0.012'), lw: tok(1_200_000), from: addr(0xbf6) });
+  // a live buy after the start, posted by the live feed before the backfill is switched on
+  chain.swap({ block: h + 1, eth: -eth('0.013'), lw: tok(1_300_000), from: addr(0xbf7) });
+  chain.head = h + 5; clock += 1000; await a.feed.tick();
+  check('the live feed posted the new buy', a.sent.length === 1 && /0\.013 ETH/.test(a.sent[0].text));
+  // the owner sets PROBOT_BUY_BACKFILL_MINUTES=120 and restarts
+  const b = mkFeed(chain, { PROBOT_BUY_BACKFILL_MINUTES: '120' }, { stateFile });
+  await b.feed.tick();
+  const st = b.feed.state();
+  check('backfill: the buys of the last 120 min not posted before, oldest first (4: 100, 90, 50 and 5 min ago), the first posted at once',
+    st.backfill && st.backfill.minutes === 120 && st.backfill.found === 4 && b.sent.length === 1 && /0\.011 ETH/.test(b.sent[0].text), JSON.stringify(st.backfill));
+  check('backfill: the 3 h old buy (outside the window), the dust buy and the sell are not posted; the live 0.013 not repeated', !/0\.09 ETH|0\.0005|0\.013 ETH/.test(b.sent.map((s) => s.text).join('\n')));
+  check('backfill posts say how long ago', /100 min ago|1 h ago/.test(b.sent[0].text), b.sent[0].text.split('\n').slice(-3).join(' | '));
+  // rate: one post every 3 s
+  await b.feed.tick();
+  check('rate limit: no second backfill post within 3 s', b.sent.length === 1 && b.feed.nextDelay({}) >= 1000 && b.feed.nextDelay({}) <= 3000);
+  clock += 3000; await b.feed.tick(); clock += 3000; await b.feed.tick(); clock += 3000; await b.feed.tick(); clock += 3000; await b.feed.tick();
+  const bt = b.sent.map((s) => s.text);
+  check('backfill: all 4 posted, one per 3 s, in chain order (0.011, team 0.0145, 0.033, 0.012)', b.sent.length === 4 && /0\.011 ETH/.test(bt[0]) && /buy &amp; burn \(team\)[\s\S]*0\.0145 ETH/.test(bt[1]) && /0\.033 ETH/.test(bt[2]) && /0\.012 ETH/.test(bt[3]) && b.feed.state().backfillQueue.length === 0, bt.map((x) => x.split('\n')[2]).join(' | '));
+  feedTexts.push(...bt);
+  // restart with the env still set: never again
+  const c = mkFeed(chain, { PROBOT_BUY_BACKFILL_MINUTES: '120' }, { stateFile });
+  for (let i = 0; i < 3; i++) { clock += 3000; await c.feed.tick(); }
+  check('restart with PROBOT_BUY_BACKFILL_MINUTES still set → it does not run again (logged: remove the line)', c.sent.length === 0 && c.feed.state().backfill.found === 4 && logs.some((l) => /already ran at .* never runs twice/.test(l)));
+  // a restart in the middle of the backfill continues the saved queue, without a new scan
+  const chain2 = makeChain(); chain2.head = 3_000_000; const sf2 = path.join(tmp, 'backfill2', 'buys.json');
+  const d0 = mkFeed(chain2, {}, { stateFile: sf2 }); await d0.feed.tick(); const h2 = chain2.head;
+  for (let i = 0; i < 40; i++) chain2.swap({ block: h2 - 60_000 + i * 1000, eth: -eth('0.002'), lw: tok(200_000 + i), from: addr(0xc00 + i) });
+  const d = mkFeed(chain2, { PROBOT_BUY_BACKFILL_MINUTES: '120' }, { stateFile: sf2 });
+  await d.feed.tick();
+  const q = d.feed.state().backfillQueue;
+  check('more than 30 buys → at most 30 posts: the oldest 11 in one batched post first, then 29 single posts', d.feed.state().backfill.found === 40 && d.feed.state().backfill.posts === 30 && d.sent.length === 1 && /11 \$LEEWAY buys/.test(d.sent[0].text) && q.length === 29, `${d.feed.state().backfill.posts} ${d.sent[0]?.text.split('\n')[0]}`);
+  clock += 3000; await d.feed.tick();
+  const e = mkFeed(chain2, { PROBOT_BUY_BACKFILL_MINUTES: '120' }, { stateFile: sf2 });
+  const callsBefore = chain2.ranges.length;
+  for (let i = 0; i < 40; i++) { clock += 3000; await e.feed.tick(); }
+  check('a restart mid-backfill posts the rest of the saved queue, once, without scanning again', d.sent.length + e.sent.length === 30 && chain2.ranges.length - callsBefore <= 40 && e.feed.state().backfillQueue.length === 0 && new Set([...d.sent, ...e.sent].map((s) => s.text)).size === 30);
 }
 
 /* ---------- 11. wording: facts only ---------- */

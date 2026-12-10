@@ -670,7 +670,7 @@ export function createCrewBot(o) {
   const commands = { '/crew': cmdCrew, '/status': cmdStatus, '/watch': cmdWatch, '/watches': cmdWatches, '/unwatch': cmdUnwatch, '/threshold': cmdThreshold, '/alerts': cmdAlerts, '/wallets': cmdWallets, '/unlink': cmdUnlink, '/keep': cmdKeep, '/privacy': cmdPrivacy, '/delete': cmdDelete, '/help': cmdHelp, '/start': cmdHelp, '/myid': cmdMyId };
   const ownerCommands = { '/crewstats': cmdStats, '/queue': cmdQueue, '/approve': cmdApprove, '/reject': cmdReject, '/takedown': cmdTakedown };
   // The public front door, when given: /start (with "/start burns" deep links) and the read-only public commands.
-  const FRONT_COMMANDS = ['/burns', '/bounty', '/release', '/guard', '/faq'];
+  const FRONT_COMMANDS = ['/burns', '/bounty', '/release', '/guard', '/faq', '/ca', '/contract'];
   if (front) {
     commands['/start'] = (msg, arg) => { const p = front.startPayload(arg); return p ? p() : front.start(); };
     for (const c of FRONT_COMMANDS) commands[c] = () => front.commands[c]();

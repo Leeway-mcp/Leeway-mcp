@@ -302,10 +302,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // posts only to those group chats, keeps its block cursor in CREW_DATA_DIR/buys.json; /buys rides on the front door.
     let front = null;
     try {
-      const [{ createPublicCommands }, { createSources }, { createBuyFeedFromEnv }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs'), import('../probot/buys.mjs')]);
+      const [{ createPublicCommands }, { createSources }, { createBuyFeedFromEnv }, { createAnimationSender, makeTelegramUpload }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs'), import('../probot/buys.mjs'), import('../probot/animations.mjs')]);
+      // buy posts as animations (file_ids cached in CREW_DATA_DIR/buys-media.json), falling back to the text message
+      const anim = createAnimationSender({ api: tg, upload: makeTelegramUpload(env.botToken), cacheFile: path.join(env.dataDir, 'buys-media.json'), log: (m) => log(`buys: ${m}`) });
+      const buyPost = async (chatId, html, opts) => { if (opts?.animation && (await anim.send(chatId, html, opts.animation))) return; await send(chatId, html); };
       buys = createBuyFeedFromEnv({
         env: process.env, dataDir: env.dataDir, rpcUrl, log: (m) => log(`buys: ${m}`),
-        send: (chatId, html) => (buys && buys.isBuyChat(chatId) && /^-\d+$/.test(String(chatId)) ? send(String(chatId), html) : Promise.reject(new Error('refused: not a configured buy chat'))),
+        send: (chatId, html, opts) => (buys && buys.isBuyChat(chatId) && /^-\d+$/.test(String(chatId)) ? buyPost(String(chatId), html, opts) : Promise.reject(new Error('refused: not a configured buy chat'))),
       });
       front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl }), buys });
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }

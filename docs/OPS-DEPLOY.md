@@ -330,7 +330,18 @@ sudo stat -c '%U %a' /opt/leeway/probot/probot.env               # root 600
 
 Optional lines in the same file (defaults in brackets): `PROBOT_BUY_MIN_ETH` [0.001], `PROBOT_BUY_CONFIRMATIONS` [2],
 `PROBOT_BUY_SELLS=1` [off], `PROBOT_BUY_TEAM=hide` [label], `PROBOT_BUY_BATCH_PER_MIN` [4], `PROBOT_BUY_POLL_SEC` [15],
-`PROBOT_BUY_MAX_RANGE` [10000 blocks], `PROBOT_BUY_MAX_AGE_MIN` [60]. Several groups: ids separated by commas.
+`PROBOT_BUY_MAX_RANGE` [10000 blocks], `PROBOT_BUY_MAX_AGE_MIN` [60], `PROBOT_BUY_GIF=0` [animations on]. Several groups: ids separated by commas.
+
+**Animations and the one-shot backfill.** Each post goes out as an animation (`community/probot/assets/buy.mp4`, or
+`burn.mp4` for the team's buy-and-burn) with the text as its caption; the first upload's Telegram `file_id` is cached in
+`/var/lib/leeway-probot/buys-media.json`. A caption over 1024 characters, or any `sendAnimation` error except a 429, falls
+back to the plain text message. `PROBOT_BUY_BACKFILL_MINUTES=120` (one line, appended with the `tee -a` pattern above, then
+recreate) posts the buys of the last 120 minutes that were not posted before, once: one post every 3 s, at most 30 posts.
+`buys.json` records the run (`"backfill": {…}`), so a restart never repeats it; still delete the line afterwards
+(`sudo sed -i '/^PROBOT_BUY_BACKFILL_MINUTES=/d' /opt/leeway/probot/probot.env`) and recreate. Log lines: `buys: backfill:
+N trade(s) of the last 120 min not posted before … → N post(s)`, then `buys: backfill: done`. `/ca` (alias `/contract`,
+or a group message that is exactly "ca") answers with the contract address; the command menu picks it up on restart
+(`PROBOT_SET_MENU` is on by default).
 
 **3. Restart so the container reads the new environment.** `docker compose restart` keeps the old environment, so recreate:
 

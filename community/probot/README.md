@@ -47,6 +47,21 @@ The Robinhood Chain community's buy bot does not show $LEEWAY buys, so @LeewayPr
 community group. Factual market data only. **Off by default**: it runs only when `PROBOT_BUY_CHATS` lists group chat ids.
 Enabling it on the live container: [docs/OPS-DEPLOY.md, 2a.8](../../docs/OPS-DEPLOY.md).
 
+- **Animations** (`animations.mjs`, `assets/buy.mp4` and `assets/burn.mp4`, 640×640 silent H.264 loops of 2.5 s): each
+  post goes out with `sendAnimation` and its HTML text as the caption. Buys get the gold "BUY" loop; a post whose buys are
+  all the team's buy-and-burn gets the ember "BUY & BURN" loop (so it never looks like organic demand); sells get none.
+  The first post of each file uploads it; Telegram's `file_id` is cached in `buys-media.json` next to `buys.json` (keyed
+  by the file's sha256) and reused. **Long captions:** a caption over Telegram's 1024 characters (counted after the HTML
+  is parsed; a 12-line batch is about 600) is posted as the plain text message, without the animation, so no detail is cut.
+  **Failures:** any `sendAnimation` error falls back to the text message, so a buy is never lost; only a 429 is retried
+  later instead (text would hit the same limit). `PROBOT_BUY_GIF=0` turns the animations off.
+- **/ca** (and `/contract`, and a group message that is exactly "ca"): the token contract address in a code block, with
+  Blockscout, chart and token page links. Once per 30 s per group, like every command.
+- **One-shot backfill:** `PROBOT_BUY_BACKFILL_MINUTES=N` (default 0, off) posts, on the next start, the buys of the last N
+  minutes that the feed did not already handle (deduplicated by trade key against `buys.json`), oldest first, one post
+  every 3 s, at most 30 posts (above that the oldest go out as one batched message). `buys.json` records that it ran, so it
+  never runs twice, even if the line stays. Remove the line from the env afterwards anyway.
+
 - **Source:** Uniswap v4 `Swap` events of the Pons LEEWAY/ETH pool (pool id
   `0xd81560543a5221a49e12267ba4032fd05d58ba0bcd348156cecbbe0410084552`, currency0 native ETH, currency1 LEEWAY, hook
   `0xb496…65cc`) on the v4 PoolManager `0x8366a39cc670b4001a1121b8f6a443a643e40951`, read with `eth_getLogs` every 15 s.
