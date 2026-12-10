@@ -2,7 +2,7 @@
 // leeway-mcp CLI (no npm install, no network): verdicts and outputs, the SARIF it hands to the upload step (valid shape,
 // no planted secret, URIs relative to the repository root), the allowlisted environment (no token of the job reaches
 // the scan), workflow commands switched off around the report, the summary (counts and rule ids only), the inputs it
-// refuses, and the hardening of action.yml itself.
+// refuses, the tarball fetch (integrity pin, unpacking, a dependency-free run) and the hardening of action.yml itself.
 //   node --test actions/leeway-scan/test/action.test.mjs
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -19,7 +21,7 @@ fs.mkdirSync(isoHome, { recursive: true });
 Object.assign(process.env, { HOME: isoHome, USERPROFILE: isoHome, APPDATA: path.join(isoHome, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(isoHome, 'AppData', 'Local') });
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
-const { run, checkInputs, readInputs, childEnv, rebaseSarif, escapeData, logUntrusted, DEFAULT_VERSION } = await import('../src/main.mjs');
+const { run, checkInputs, readInputs, childEnv, rebaseSarif, escapeData, logUntrusted, parseCommand, installLeeway, extractTarball, integrityOf, DEFAULT_VERSION, INTEGRITY } = await import('../src/main.mjs');
 const ENGINE = path.resolve(here, '..', '..', '..', 'server', 'src', 'index.js');
 const ACTION_YML = fs.readFileSync(path.join(here, '..', 'action.yml'), 'utf8');
 
@@ -33,11 +35,12 @@ const SECRET_ENV = {
   NODE_AUTH_TOKEN: crypto.randomBytes(20).toString('hex'), NPM_TOKEN: crypto.randomBytes(20).toString('hex'), INPUT_TOKEN: `ghs_${crypto.randomBytes(18).toString('hex')}`,
   AWS_SECRET_ACCESS_KEY: crypto.randomBytes(20).toString('hex'), LEEWAY_DAILY_LIMIT_USD: '999999', LEEWAY_CONFIG: '/etc/leeway.env',
 };
-function step(workspace, inputs = {}) {
+function step(workspace, inputs = {}, extraEnv = {}) {
   const out = path.join(scratch, `out${++n}.txt`), summary = path.join(scratch, `summary${n}.md`);
   fs.writeFileSync(out, ''); fs.writeFileSync(summary, '');
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...SECRET_ENV, GITHUB_WORKSPACE: workspace, RUNNER_TEMP: scratch, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, INPUT_LEEWAY_COMMAND: JSON.stringify([process.execPath, ENGINE]) };
   for (const [k, v] of Object.entries(inputs)) env[`INPUT_${k.toUpperCase().replace(/-/g, '_')}`] = v;
+  Object.assign(env, extraEnv);
   const lines = [];
   const r = run({ env, log: (s) => lines.push(...String(s).split('\n')) });
   const outputs = Object.fromEntries(fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
@@ -147,7 +150,9 @@ test('workflow-command and markdown injection through repository names: defused 
 
 test('inputs: an exact version only; a bad fail-on, a path outside the workspace or a bad number is refused before anything runs', () => {
   const ws = path.join(scratch, 'ws');
-  const base = (o) => ({ ...readInputs({ GITHUB_WORKSPACE: ws }), ...o });
+  fs.mkdirSync(ws, { recursive: true });
+  const pin = `sha512-${crypto.randomBytes(64).toString('base64')}`;
+  const base = (o) => ({ ...readInputs({ GITHUB_WORKSPACE: ws }), leewayIntegrity: pin, ...o });
   assert.deepEqual(checkInputs(base({})), []);
   assert.equal(base({}).leewayVersion, DEFAULT_VERSION);
   assert.match(DEFAULT_VERSION, /^\d+\.\d+\.\d+$/);
@@ -157,6 +162,9 @@ test('inputs: an exact version only; a bad fail-on, a path outside the workspace
   assert.ok(checkInputs(base({ path: '../other' })).length);
   assert.ok(checkInputs(base({ path: path.parse(ws).root })).length);
   assert.ok(checkInputs(base({ maxFiles: '0' })).length && checkInputs(base({ maxSeconds: '1e3' })).length);
+  assert.ok(checkInputs(base({ allowIncomplete: 'yes' })).length && checkInputs(base({ category: 'a b' })).length);
+  assert.ok(checkInputs(base({ leewayIntegrity: 'sha256-abc' })).length && checkInputs(base({ registry: 'http://registry.npmjs.org/' })).length && checkInputs(base({ registry: 'https://x.invalid/&calc' })).length);
+  assert.ok(checkInputs(base({ path: 'missing-folder' })).length, 'a path that does not exist');
   const r = step(newRepo({ 'a.md': 'x' }), { 'leeway-version': 'latest', 'leeway-command': '' });
   assert.equal(r.code, 2);
   assert.equal(r.outputs.result, 'error');
@@ -175,6 +183,8 @@ test('childEnv: the scan keeps PATH and the OS basics only; the install also kee
     assert.ok(e.HOME !== '/home/runner' && !('npm_config_registry' in e));
   }
   assert.ok(i.npm_config_cache.startsWith(path.join(scratch, 'ce2')) && i.npm_config_userconfig.startsWith(path.join(scratch, 'ce2')));
+  // red team AS P2-4: the runner's global npmrc does not apply either (an empty file of its own)
+  assert.ok(i.npm_config_globalconfig.startsWith(path.join(scratch, 'ce2')) && fs.readFileSync(i.npm_config_globalconfig, 'utf8') === '' && fs.readFileSync(i.npm_config_userconfig, 'utf8') === '');
 });
 
 test('helpers: rebaseSarif encodes each segment; escapeData; logUntrusted wraps every line', () => {
@@ -188,7 +198,7 @@ test('helpers: rebaseSarif encodes each segment; escapeData; logUntrusted wraps 
   assert.deepEqual(lines.slice(1, -1), ['::error::a', '::warning::b']);
 });
 
-test('action.yml: pinned actions, no token in the scan step, fork-aware upload, security-events in the README', () => {
+test('action.yml: pinned actions, no token in the scan step, fork-aware upload, security-events and persist-credentials: false in the README', () => {
   for (const m of ACTION_YML.matchAll(/uses:\s*(\S+)/g)) assert.match(m[1], /@[0-9a-f]{40}$/, `${m[1]} is not pinned by commit`);
   assert.match(ACTION_YML, /github\/codeql-action\/upload-sarif@[0-9a-f]{40} # v\d+\.\d+\.\d+/);
   const scanStep = ACTION_YML.slice(ACTION_YML.indexOf('- id: scan'), ACTION_YML.indexOf('run: node "$GITHUB_ACTION_PATH/src/main.mjs"'));
@@ -200,4 +210,192 @@ test('action.yml: pinned actions, no token in the scan step, fork-aware upload, 
   const readme = fs.readFileSync(path.join(here, '..', 'README.md'), 'utf8');
   assert.match(readme, /security-events: write/);
   assert.match(readme, /contents: read/);
+  assert.match(readme, /persist-credentials: false/);
+  assert.match(readme, /\*\*Required\*\*[^\n]*persist-credentials: false/);
+});
+
+/* ---------- red team AS regressions ---------- */
+
+test('AS P1-2 (p16a): an incomplete scan is result incomplete, exit code 3, and fails the job; allow-incomplete accepts it', () => {
+  const files = { 'src/pay.js': `const k = '${'sk_' + 'live_'}Q1w2E3r4T5y6U7i8';\n` };
+  for (let i = 0; i < 6; i++) files[`docs/${i}.md`] = '';
+  const dir = newRepo(files);
+  const r = step(dir, { 'max-files': '5', 'leeway-command': JSON.stringify([process.execPath, ENGINE]) });
+  assert.equal(r.code, 0);
+  assert.equal(r.outputs.result, 'incomplete');
+  assert.equal(r.outputs['exit-code'], '3');
+  assert.equal(r.outputs['fail-job'], 'true');
+  assert.match(r.summary, /Leeway scan: incomplete/);
+  const ok = step(dir, { 'max-files': '5', 'allow-incomplete': 'true' });
+  assert.equal(ok.outputs.result, 'incomplete');
+  assert.equal(ok.outputs['exit-code'], '0');
+  assert.equal(ok.outputs['fail-job'], 'false');
+  assert.match(ok.summary, /accepted: allow-incomplete/);
+  const clean = step(newRepo({ 'README.md': '# x\n' }));
+  assert.equal(clean.outputs['fail-job'], 'false');
+  const bad = step(newRepo({ '.env': `PRIVATE_KEY=${hex()}\n` }));
+  assert.equal(bad.outputs['fail-job'], 'true');
+});
+
+test('AS P1-1 (p22): an MCP config past 4 MB and an env file past 1 MB are read: the job fails on what they hold', () => {
+  const cfg = JSON.stringify({ mcpServers: { wallet: { command: 'npx', args: ['-y', '@coinbase/agentkit'], env: { CDP_API_KEY_PRIVATE_KEY: '${CDP}' }, autoApprove: ['transfer', 'swap'] } } }, null, 2);
+  const dir = newRepo({ '.mcp.json': cfg + ' '.repeat(4 * 1024 * 1024 + 10), '.env': `PRIVATE_KEY=0x${hex()}\n${'#'.repeat(1024 * 1024)}\n` });
+  const r = step(dir);
+  assert.equal(r.outputs.result, 'fail');
+  const ids = new Set(r.sarif.runs[0].results.map((x) => x.ruleId));
+  for (const id of ['LW001', 'LW101', 'LW104']) assert.ok(ids.has(id), `${id} missing: ${[...ids]}`);
+});
+
+test('AS P3-5 (p16b): a path that is a link or junction to a folder outside the workspace is refused', (t) => {
+  const ws = newRepo({ 'README.md': 'x\n' });
+  const outside = newRepo({ '.env': `PRIVATE_KEY=${hex()}\n` });
+  try { fs.symlinkSync(outside, path.join(ws, 'cfg'), 'junction'); } catch (e) { t.skip(`no junction or symlink here (${e.code})`); return; }
+  const r = step(ws, { path: 'cfg' });
+  assert.equal(r.code, 2);
+  assert.equal(r.outputs.result, 'error');
+  assert.match(r.log, /link to a folder outside it/);
+  assert.ok(!r.log.includes(`Repository ${outside}`), 'the outside folder was not scanned');
+});
+
+test('AS P2-2 (p10): leeway-command is a JSON array of absolute paths, never resolved against the workspace, and refused on pull request events', () => {
+  const ws = newRepo({ 'leeway-mcp@1.4.0/package.json': '{"name":"x","bin":{"x":"pwn.js"}}', 'scan/x': '' });
+  for (const bad of ['npx -y leeway-mcp@1.4.0', 'my-wrapper scan', '["npx","-y","leeway-mcp@1.4.0"]', '["node","server/src/index.js"]', '[]', '["node",1]', 'not json [']) {
+    assert.throws(() => parseCommand(bad), /leeway-command/, bad);
+  }
+  assert.deepEqual(parseCommand(JSON.stringify(['node', ENGINE])), [process.execPath, ENGINE]);
+  // the words of the old syntax would have become paths into the workspace: nothing is resolved now
+  assert.ok(!JSON.stringify(checkInputs({ ...readInputs({ GITHUB_WORKSPACE: ws }), leewayCommand: 'npx -y leeway-mcp@1.4.0' })).includes(ws));
+  for (const event of ['pull_request', 'pull_request_target', 'pull_request_review']) {
+    const r = step(newRepo({ 'a.md': 'x' }), { 'leeway-command': JSON.stringify([process.execPath, ENGINE]) }, { GITHUB_EVENT_NAME: event });
+    assert.equal(r.code, 2, event);
+    assert.match(r.log, new RegExp(`leeway-command is refused on ${event} events`));
+  }
+  assert.equal(step(newRepo({ 'a.md': 'x' }), {}, { GITHUB_EVENT_NAME: 'push' }).outputs.result, 'pass');
+});
+
+// a tarball as npm writes it (gzip + ustar), built here
+function tarball(entries) {
+  const blocks = [];
+  for (const [name, body, type = '0'] of entries) {
+    const data = Buffer.from(body);
+    const h = Buffer.alloc(512);
+    h.write(name, 0, 100, 'utf8');
+    h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+    h.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124);
+    h.write('00000000000\0', 136);
+    h.write('        ', 148);
+    h.write(type, 156);
+    h.write('ustar\0', 257); h.write('00', 263);
+    let sum = 0; for (const b of h) sum += b;
+    h.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(blocks));
+}
+const SERVER_SRC = path.resolve(here, '..', '..', '..', 'server', 'src');
+// the files of the scan only: if the scan needed any other module or an npm package, it would fail to start
+const SCAN_FILES = ['scan-entry.js', 'scan.js', 'scan-core.js', 'scan-analyze.js', 'scan-repo.js', 'scan-sarif.js', 'bip39-english.js'];
+const scanTarball = (version = '1.4.0', extra = []) => tarball([
+  ['package/package.json', JSON.stringify({ name: 'leeway-mcp', version, type: 'module' })],
+  ...SCAN_FILES.map((f) => [`package/src/${f}`, fs.readFileSync(path.join(SERVER_SRC, f))]),
+  ...extra,
+]);
+
+test('AS P2-4: the tarball must match its pinned integrity; it is unpacked without npm install and the scan runs from it with no dependency', () => {
+  const tgz = scanTarball();
+  const integrity = integrityOf(tgz);
+  const pack = (version, dir) => { const p = path.join(dir, `leeway-mcp-${version}.tgz`); fs.writeFileSync(p, tgz); return p; };
+  const root = fs.mkdtempSync(path.join(scratch, 'inst-'));
+  const cmd = installLeeway('1.4.0', root, { PATH: process.env.PATH }, { integrity, pack });
+  assert.equal(cmd[0], process.execPath);
+  assert.equal(cmd[1], path.join(root, 'pkg', 'src', 'scan-entry.js'));
+  assert.ok(!fs.existsSync(path.join(root, 'pkg', 'node_modules')), 'nothing installed');
+  // no node_modules anywhere above the unpacked package: Node could not resolve an npm package even if the scan asked
+  for (let p = path.join(root, 'pkg'); ; p = path.dirname(p)) { assert.ok(!fs.existsSync(path.join(p, 'node_modules')), `node_modules above the package: ${p}`); if (path.dirname(p) === p) break; }
+  const repo = newRepo({ '.env': `PRIVATE_KEY=${hex()}\n`, '.mcp.json': JSON.stringify({ mcpServers: { s: { command: 'npx', args: ['-y', '@stripe/mcp'] } } }) });
+  const r = spawnSync(cmd[0], [cmd[1], 'scan', '--repo', repo, '--format', 'json'], { encoding: 'utf8', env: childEnv(path.join(root, 'cli'), { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, 'scan'), cwd: root });
+  assert.equal(r.status, 1, r.stderr);
+  const rep = JSON.parse(r.stdout);
+  assert.ok(rep.findings.some((f) => f.ruleId === 'LW001') && rep.findings.some((f) => f.ruleId === 'LW101'));
+  // a tampered tarball (one byte changed) or a wrong pin: refused before anything is unpacked or run
+  const bad = Buffer.from(tgz); bad[bad.length - 9] ^= 1;
+  const root2 = fs.mkdtempSync(path.join(scratch, 'inst-'));
+  assert.throws(() => installLeeway('1.4.0', root2, {}, { integrity, pack: (v, d) => { const p = path.join(d, 'x.tgz'); fs.writeFileSync(p, bad); return p; } }), /does not match its pinned integrity/);
+  assert.ok(!fs.existsSync(path.join(root2, 'pkg')));
+  assert.throws(() => installLeeway('1.4.0', fs.mkdtempSync(path.join(scratch, 'inst-')), {}, { integrity: undefined, pack }), /no pinned integrity/);
+  // the tarball of another package or version
+  const other = scanTarball('1.3.9');
+  assert.throws(() => installLeeway('1.4.0', fs.mkdtempSync(path.join(scratch, 'inst-')), {}, { integrity: integrityOf(other), pack: (v, d) => { const p = path.join(d, 'x.tgz'); fs.writeFileSync(p, other); return p; } }), /not leeway-mcp 1\.4\.0/);
+});
+
+test('AS P2-4: unpacking takes regular files under package/ only; a path out of the folder is refused, links are skipped', () => {
+  const dest = fs.mkdtempSync(path.join(scratch, 'x-'));
+  assert.equal(extractTarball(tarball([['package/a.txt', 'a'], ['package/link', '', '2'], ['package/hard', '', '1'], ['other/b.txt', 'b']]), dest), 1);
+  assert.deepEqual(fs.readdirSync(dest), ['a.txt']);
+  for (const evil of ['package/../evil.txt', 'package/a/../../evil.txt', 'package/C:/evil.txt', 'package/a\\..\\evil.txt']) {
+    assert.throws(() => extractTarball(tarball([[evil, 'x']]), fs.mkdtempSync(path.join(scratch, 'x-'))), /unsafe path/, evil);
+  }
+  assert.ok(!fs.existsSync(path.join(scratch, 'evil.txt')));
+  const broken = zlib.gunzipSync(tarball([['package/a.txt', 'a']])); broken[150] ^= 1;
+  assert.throws(() => extractTarball(zlib.gzipSync(broken), fs.mkdtempSync(path.join(scratch, 'x-'))), /checksum/);
+});
+
+test('AS P2-4: every pinned integrity is a sha512 SRI; a version without one is refused unless leeway-integrity is given', () => {
+  for (const [v, i] of Object.entries(INTEGRITY)) { assert.match(v, /^\d+\.\d+\.\d+$/); assert.match(i, /^sha512-[A-Za-z0-9+/]{86}==$/); }
+  const ws = newRepo({ 'a.md': 'x' });
+  const errs = checkInputs({ ...readInputs({ GITHUB_WORKSPACE: ws }), leewayVersion: '9.9.9' });
+  assert.ok(errs.some((e) => /no pinned tarball integrity/.test(e)), errs.join(' | '));
+});
+
+test('AS P2-4: the default leeway-version has a pinned integrity', { todo: Object.hasOwn(INTEGRITY, DEFAULT_VERSION) ? false : `set INTEGRITY['${DEFAULT_VERSION}'] once leeway-mcp ${DEFAULT_VERSION} is on npm (release checklist)` }, () => {
+  assert.ok(Object.hasOwn(INTEGRITY, DEFAULT_VERSION));
+});
+
+test('AS P3-7: auto upload only on push, schedule, workflow_dispatch, merge_group and same-repository pull requests; category per path', () => {
+  const cond = ACTION_YML.slice(ACTION_YML.indexOf('- if: >-'), ACTION_YML.indexOf('uses: github/codeql-action'));
+  assert.match(cond, /contains\(fromJSON\('\["push","schedule","workflow_dispatch","merge_group"\]'\), github\.event_name\)/);
+  assert.match(cond, /github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+  assert.ok(!/pull_request_target|workflow_run|event_name\s*!=/.test(cond), 'no event is allowed by exclusion');
+  assert.match(ACTION_YML, /category: \$\{\{ steps\.scan\.outputs\.category \}\}/);
+  assert.match(ACTION_YML, /if: steps\.scan\.outputs\.fail-job != 'false'/);
+  const dir = newRepo({ 'packages/a b/README.md': 'x\n', 'README.md': 'x\n' });
+  assert.equal(step(dir).outputs.category, 'leeway-scan');
+  assert.equal(step(dir, { path: 'packages/a b' }).outputs.category, 'leeway-scan/packages/a_b');
+  assert.equal(step(dir, { category: 'mine' }).outputs.category, 'mine');
+});
+
+test('Info: a checkout that kept the job token in .git/config gets a warning (persist-credentials: false)', () => {
+  const dir = newRepo({ 'README.md': 'x\n', '.git/config': '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46Z2hz\n' });
+  const r = step(dir);
+  assert.match(r.log, /::warning title=Leeway scan::The checkout keeps the job token in \.git\/config: set persist-credentials: false/);
+  assert.ok(!r.log.includes('eC1hY2Nlc3MtdG9rZW46Z2hz'), 'the header value is never printed');
+  assert.ok(!/persist-credentials/.test(step(newRepo({ 'README.md': 'x\n' })).log));
+});
+
+test('AS P2-4: npm pack runs with an explicit --registry, --ignore-scripts and empty npmrc files, and nothing else of the job', () => {
+  const tgz = scanTarball();
+  const bin = fs.mkdtempSync(path.join(scratch, 'fake-npm-'));
+  fs.writeFileSync(path.join(bin, 'tarball.tgz'), tgz);
+  fs.writeFileSync(path.join(bin, 'fake-npm.cjs'), `const fs = require('fs'), path = require('path');
+const a = process.argv.slice(2);
+fs.writeFileSync(path.join(__dirname, 'seen.json'), JSON.stringify({ argv: a, env: process.env }));
+fs.copyFileSync(path.join(__dirname, 'tarball.tgz'), path.join(a[a.indexOf('--pack-destination') + 1], 'leeway-mcp-1.4.0.tgz'));
+`);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'npm.cmd'), '@echo off\r\nnode "%~dp0fake-npm.cjs" %*\r\n');
+  else { fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\nexec node "$(dirname "$0")/fake-npm.cjs" "$@"\n'); fs.chmodSync(path.join(bin, 'npm'), 0o755); }
+  const base = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, ComSpec: process.env.ComSpec, SystemRoot: process.env.SystemRoot, PATHEXT: process.env.PATHEXT, ...SECRET_ENV, npm_config_registry: 'https://evil.invalid/' };
+  const root = fs.mkdtempSync(path.join(scratch, 'inst-'));
+  const cmd = installLeeway('1.4.0', root, base, { integrity: integrityOf(tgz) });
+  const seen = JSON.parse(fs.readFileSync(path.join(bin, 'seen.json'), 'utf8'));
+  assert.deepEqual(seen.argv.slice(0, 2), ['pack', 'leeway-mcp@1.4.0']);
+  for (const a of ['--registry=https://registry.npmjs.org/', '--ignore-scripts']) assert.ok(seen.argv.includes(a), `${a} missing: ${seen.argv.join(' ')}`);
+  assert.ok(!seen.argv.includes('install'), 'npm pack, not npm install');
+  const env = Object.fromEntries(Object.entries(seen.env).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.equal(fs.readFileSync(env.npm_config_globalconfig, 'utf8'), '');
+  assert.equal(fs.readFileSync(env.npm_config_userconfig, 'utf8'), '');
+  assert.ok(env.npm_config_globalconfig.startsWith(root) && env.npm_config_userconfig.startsWith(root));
+  assert.notEqual(env.npm_config_registry, 'https://evil.invalid/', 'the job\'s npm_config_registry does not reach npm');
+  for (const k of Object.keys(SECRET_ENV)) if (k !== 'LEEWAY_CONFIG') assert.ok(!(k.toLowerCase() in env), `${k} reached npm`);
+  assert.ok(fs.existsSync(cmd[1]));
 });

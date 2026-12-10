@@ -13,17 +13,27 @@ inputs:
     description: Fail the job when a finding is at this severity or above (critical, high, medium, low), or never (none).
     default: high
   leeway-version:
-    description: The exact leeway-mcp version that scans (for example 1.4.0). A moving tag such as latest is refused, so every run is reproducible.
+    description: The exact leeway-mcp version that scans (for example 1.4.0). A moving tag such as latest is refused, so every run is reproducible. Its tarball is checked against the sha512 integrity this action pins for it (or leeway-integrity).
     default: "1.4.0"
+  leeway-integrity:
+    description: For a leeway-version this action does not pin, its tarball's sha512 integrity (npm view leeway-mcp@<version> dist.integrity). The tarball must match it or the scan does not run.
+    default: ""
+  npm-registry:
+    description: The registry npm pack fetches the tarball from (an https URL). The integrity check makes a mirror safe to use.
+    default: "https://registry.npmjs.org/"
+  allow-incomplete:
+    description: true accepts an incomplete scan (stopped at a limit, or an MCP config, skill or env file it could not read). Default false, which fails the job with result incomplete.
+    default: "false"
   upload-sarif:
     description: >-
-      Upload the SARIF to GitHub code scanning. auto (default) uploads except on pull requests from forks, whose token
-      cannot write security events, and lets the job go on when the upload fails; true always uploads and fails the
-      job when the upload fails; false never uploads.
+      Upload the SARIF to GitHub code scanning. auto (default) uploads on push, schedule, workflow_dispatch and
+      merge_group events and on pull requests from the same repository, and lets the job go on when the upload fails;
+      it never uploads on pull_request_target, workflow_run or pull requests from forks. true always uploads and fails
+      the job when the upload fails; false never uploads.
     default: auto
   category:
-    description: The code scanning category of the upload (tells this analysis apart from others on the same commit).
-    default: leeway-scan
+    description: The code scanning category of the upload (tells this analysis apart from others on the same commit). Default leeway-scan, or leeway-scan/<path> when path is a subfolder.
+    default: ""
   max-files:
     description: Read at most this many files (leeway-mcp default 20000).
     default: ""
@@ -34,7 +44,7 @@ inputs:
     description: Set up this Node.js version first (actions/setup-node). Empty uses the runner's node (18.17 or later is needed).
     default: ""
   leeway-command:
-    description: Advanced. Run this leeway-mcp CLI instead of installing one (for example `node server/src/index.js` in a clone of leeway-mcp, or a JSON array for paths with spaces).
+    description: Advanced. Run this leeway-mcp CLI instead of fetching one, as a JSON array of absolute paths (for example ["node", "/home/runner/leeway/server/src/index.js"]). Refused on pull_request and pull_request_target events, where the checkout is the code under review.
     default: ""
   token:
     description: Used only by the SARIF upload step (github/codeql-action/upload-sarif). The scan never sees it. The job needs `security-events: write`.
@@ -42,7 +52,7 @@ inputs:
 
 outputs:
   result:
-    description: "pass (nothing at or above fail-on), fail (findings at or above fail-on) or error"
+    description: "pass (nothing at or above fail-on, complete scan), fail (findings at or above fail-on), incomplete (the scan did not cover the repository) or error"
     value: ${{ steps.scan.outputs.result }}
   findings:
     description: The number of findings of severity low or above
@@ -51,7 +61,7 @@ outputs:
     description: The SARIF file (paths relative to the repository root)
     value: ${{ steps.scan.outputs.sarif-file }}
   exit-code:
-    description: The exit code of leeway-mcp scan (0, 1 or 2)
+    description: The exit code of leeway-mcp scan (0, 1, 2 or 3)
     value: ${{ steps.scan.outputs.exit-code }}
 
 runs:
@@ -68,24 +78,34 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_LEEWAY_VERSION: ${{ inputs.leeway-version }}
+        INPUT_LEEWAY_INTEGRITY: ${{ inputs.leeway-integrity }}
+        INPUT_NPM_REGISTRY: ${{ inputs.npm-registry }}
         INPUT_LEEWAY_COMMAND: ${{ inputs.leeway-command }}
         INPUT_MAX_FILES: ${{ inputs.max-files }}
         INPUT_MAX_SECONDS: ${{ inputs.max-seconds }}
+        INPUT_ALLOW_INCOMPLETE: ${{ inputs.allow-incomplete }}
+        INPUT_CATEGORY: ${{ inputs.category }}
       run: node "$GITHUB_ACTION_PATH/src/main.mjs"
     - if: >-
         steps.scan.outputs.sarif-file != '' && (inputs.upload-sarif == 'true' || (inputs.upload-sarif == 'auto' &&
-        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)))
+        (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) ||
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))))
       uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
       continue-on-error: ${{ inputs.upload-sarif != 'true' }}
       with:
         sarif_file: ${{ steps.scan.outputs.sarif-file }}
-        category: ${{ inputs.category }}
+        category: ${{ steps.scan.outputs.category }}
         token: ${{ inputs.token }}
-    - if: steps.scan.outputs.result != 'pass'
+    # fails closed: anything but an explicit fail-job=false (pass, or incomplete with allow-incomplete) fails the job
+    - if: steps.scan.outputs.fail-job != 'false'
       shell: bash
       env:
         RESULT: ${{ steps.scan.outputs.result }}
         FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        if [ "$RESULT" = "fail" ]; then echo "Leeway scan: findings at $FAIL_ON or above (see the report above)."; else echo "Leeway scan: the scan did not complete (see the report above)."; fi
+        case "$RESULT" in
+          fail) echo "Leeway scan: findings at $FAIL_ON or above (see the report above)." ;;
+          incomplete) echo "Leeway scan: the scan is incomplete, so it does not pass (see the report above; allow-incomplete: true accepts it)." ;;
+          *) echo "Leeway scan: the scan did not complete (see the report above)." ;;
+        esac
         exit 1
