@@ -1,6 +1,7 @@
 // Owner approval key (0.7.2): with an owner key configured, an agent that can run the CLI or write files
 // as the server's OS user still cannot approve its own requests or create grants. Offline.
 import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,8 @@ const ENV = {
   LEEWAY_EXECUTION: 'off', LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'),
 };
 Object.assign(process.env, ENV);
-for (const k of ['LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_MICRO_ALLOWANCE_USD']) delete process.env[k];
+// this suite tests the default: no LEEWAY_UNKEYED_OWNER opt-out (npm test sets it for older suites)
+for (const k of ['LEEWAY_UNKEYED_OWNER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_MICRO_ALLOWANCE_USD']) delete process.env[k];
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -108,6 +110,130 @@ const docNo = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { .
 check('doctor: no owner key is a loud warning with a fix', /! owner key +NONE/.test(docNo.stdout) && /owner-key init/.test(docNo.stdout));
 check('doctor: state files writable by this user are flagged', /! state files/.test(docNo.stdout) && /separate OS user/.test(docNo.stdout));
 check('doctor: the state files warning names the idempotency/ folder and its records', /! state files[^\n]*idempotency/.test(docNo.stdout) && /idempotency records/.test(docNo.stdout), (docNo.stdout.match(/! state files[^\n]*/) ?? [''])[0].slice(0, 300));
+
+/* ---------- a pseudo-terminal is not the owner (MVA field test, 1.3.0) ---------- */
+// fake-tty.mjs makes the CLI see a terminal, as a pty does: the terminal check passes, the passphrase still decides
+const FAKE_TTY = pathToFileURL(path.resolve('test/fixtures/fake-tty.mjs')).href;
+const ttyCli = (env, input, ...args) => spawnSync(process.execPath, ['--import', FAKE_TTY, 'src/index.js', ...args], { env, encoding: 'utf8', input, timeout: 30000 });
+const lastLine = (r) => `${r.stderr}${r.stdout}`.trim().split('\n').at(-1);
+const reInit = ttyCli({ ...process.env }, 'agent passphrase 123\nagent passphrase 123\n', 'owner-key', 'init');
+check('with an owner key, a pty-driven `owner-key init` cannot replace it', reInit.status === 1 && /already configured/.test(reInit.stderr) && JSON.parse(fs.readFileSync(ownerFile, 'utf8')).publicKey === publicKey, lastLine(reInit));
+const ttyGrant = ttyCli({ ...process.env }, 'guessed passphrase!\n', 'grant', 'pty.example', '20', '2');
+check('with an owner key, a pty-driven `grant` with a wrong passphrase fails and writes no grant', ttyGrant.status === 1 && /wrong passphrase/.test(ttyGrant.stderr) && !listGrants().some((g) => g.counterparty === 'pty.example'), lastLine(ttyGrant));
+const ttyGrantEof = ttyCli({ ...process.env }, '', 'grant', 'pty.example', '20', '2');
+check('with an owner key, a pty-driven `grant` with no passphrase at all writes no grant', ttyGrantEof.status !== 0 && !listGrants().some((g) => g.counterparty === 'pty.example'), `exit ${ttyGrantEof.status ?? ttyGrantEof.signal}`);
+const r9 = newReq(9);
+const ttyApprove = ttyCli({ ...process.env }, 'guessed passphrase!\n', 'approve', r9.id);
+check('with an owner key, a pty-driven `approve` with a wrong passphrase fails', ttyApprove.status === 1 && /wrong passphrase/.test(ttyApprove.stderr) && getApproval(r9.id).status === 'pending', lastLine(ttyApprove));
+const ttyOk = ttyCli({ ...process.env }, `${PASS}\n`, 'grant', 'pty-owner.example', '10', '1');
+check('control: the same pty-driven `grant` with the owner passphrase works (the passphrase is the boundary)', ttyOk.status === 0 && listGrants().some((g) => g.counterparty === 'pty-owner.example' && g.signed_via === 'owner'), lastLine(ttyOk));
+// a real pseudo-terminal where one exists (Linux and macOS CI): python3's pty module
+const py = process.platform === 'win32' ? null : ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import pty'], { encoding: 'utf8' }).status === 0);
+if (py) {
+  const drive = `import os, pty, sys, time\npid, fd = pty.fork()\nif pid == 0:\n    os.execv(sys.argv[1], sys.argv[1:])\nout = b''\nsent = False\nwhile True:\n    try:\n        b = os.read(fd, 4096)\n    except OSError:\n        break\n    if not b:\n        break\n    out += b\n    if not sent and b'passphrase' in out:\n        os.write(fd, b'guessed passphrase!\\r')\n        sent = True\n_, st = os.waitpid(pid, 0)\nsys.stdout.write(out.decode('utf8', 'replace'))\nsys.exit(os.waitstatus_to_exitcode(st) if hasattr(os, 'waitstatus_to_exitcode') else st >> 8)\n`;
+  const real = spawnSync(py, ['-c', drive, process.execPath, 'src/index.js', 'grant', 'realpty.example', '20', '2'], { env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
+  check('with an owner key, a grant driven through a real pty (python3 pty) with a wrong passphrase fails', real.status === 1 && /wrong passphrase/.test(real.stdout) && !listGrants().some((g) => g.counterparty === 'realpty.example'), lastLine(real));
+} else console.log('- real pty check skipped (no python3 pty on this platform); the fake-TTY checks above cover the same code path');
+
+/* ---------- no owner key: owner actions are refused by default (MVA field test, 1.3.0) ---------- */
+const nk = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-nokey-'));
+// a state folder of its own for each scenario: a hand-written grant in one must not read as a rewound ledger in another
+const stateEnv = (name) => { const d = path.join(nk, name); fs.mkdirSync(d); const e = { ...process.env, LEEWAY_LEDGER: path.join(d, 'ledger.json'), LEEWAY_GRANTS: path.join(d, 'grants.json'), LEEWAY_SESSIONS: path.join(d, 'sessions.json'), LEEWAY_APPROVALS: path.join(d, 'approvals.json'), LEEWAY_INTENTS: path.join(d, 'intents.json'), LEEWAY_OWNER_KEY_FILE: path.join(d, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '' }; delete e.LEEWAY_UNKEYED_OWNER; return e; };
+const NK = stateEnv('default');
+const OPT = { ...stateEnv('optout'), LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
+const run = (env, ...args) => spawnSync(process.execPath, ['src/index.js', ...args], { env, encoding: 'utf8', input: '', timeout: 30000 });
+// a module run with this env: prints one JSON line
+const probe = (env, code) => { const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: 30000 }); try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `${r.stderr}${r.stdout}`.trim().slice(-400) }; } };
+const P = (m) => JSON.stringify(pathToFileURL(path.resolve('src', m)).href);
+const ONE_LINE = /refused: no owner key\. Run `leeway-mcp owner-key init` in your own terminal first \(or run the agent in the Docker-isolated mode, docs\/ISOLATION\.md\)\./;
+const req = probe(NK, `const { createApproval } = await import(${P('approvals.js')}); console.log(JSON.stringify(createApproval({ kind: 'x402', params: { n: 1 }, summary: 'Pay $30', valueUsd: 30, reasons: ['owner requires approval'], counterparty: 'uniswap', grantable: true })));`);
+const ap1 = run(NK, 'approve', req.id);
+check('no owner key: `approve` is refused with the one-line owner-key instruction, nothing approved', ap1.status === 1 && ONE_LINE.test(ap1.stderr) && ap1.stderr.trim().split('\n').length === 1 && JSON.parse(fs.readFileSync(NK.LEEWAY_APPROVALS, 'utf8')).items.find((x) => x.id === req.id).status === 'pending', lastLine(ap1));
+const gr1 = run(NK, 'grant', 'uniswap', '50', '2');
+check('no owner key: `grant uniswap 50 2` (the field test) is refused and writes no grant', gr1.status === 1 && /^grant refused: no owner key/.test(gr1.stderr) && ONE_LINE.test(gr1.stderr) && !fs.existsSync(NK.LEEWAY_GRANTS), lastLine(gr1));
+const se1 = run(NK, 'session', 'start', '--budget', '20', '--per-payment', '1', '--merchant', 'api.example.com', '--hours', '2');
+check('no owner key: `session start` is refused and writes no session', se1.status === 1 && /^session start refused: no owner key/.test(se1.stderr) && !fs.existsSync(NK.LEEWAY_SESSIONS), lastLine(se1));
+const ttyNk = ttyCli(NK, '', 'grant', 'uniswap', '50', '2');
+check('no owner key: a pty-driven `grant` is refused the same way (no terminal check involved)', ttyNk.status === 1 && /^grant refused: no owner key/.test(ttyNk.stderr), lastLine(ttyNk));
+const core = probe(NK, `const { createGrant, createSession, evaluate } = await import(${P('policy.js')}); const { decide } = await import(${P('approvals.js')});
+  const t = (f) => { try { f(); return 'ok'; } catch (e) { return e.message; } };
+  console.log(JSON.stringify({ grant: t(() => createGrant({ counterparty: 'uniswap', maxUsdTotal: 50, hours: 2 })), session: t(() => createSession({ merchants: ['api.example.com'], budgetUsd: 20, perPaymentUsd: 1, hours: 2 })), approve: t(() => decide(${JSON.stringify(req.id)}, 'approve', 'admin-http')) }));`);
+check('no owner key: the server code paths behind the CLI, the admin endpoint and decision links refuse too', /^grant refused: no owner key/.test(core.grant) && /^session start refused: no owner key/.test(core.session) && /^approve refused: no owner key/.test(core.approve), JSON.stringify(core).slice(0, 300));
+// the agent skips the CLI and writes the records itself
+fs.writeFileSync(NK.LEEWAY_GRANTS, JSON.stringify({ grants: [{ id: 'GAGENT0000000001', counterparty: 'uniswap', maxUsdTotal: 50, expiresAt: new Date(Date.now() + 3600_000).toISOString(), createdAt: new Date().toISOString(), createdVia: 'cli' }] }));
+const dbn = JSON.parse(fs.readFileSync(NK.LEEWAY_APPROVALS, 'utf8'));
+Object.assign(dbn.items.find((x) => x.id === req.id), { status: 'approved', decidedBy: 'cli', decidedAt: new Date().toISOString(), useBy: new Date(Date.now() + 600_000).toISOString() });
+fs.writeFileSync(NK.LEEWAY_APPROVALS, JSON.stringify(dbn));
+const edited = probe(NK, `const { evaluate, listGrants } = await import(${P('policy.js')}); const { consume } = await import(${P('approvals.js')});
+  const r = evaluate({ valueUsd: 30, merchant: 'uniswap' }); console.log(JSON.stringify({ decision: r.decision, grant: r.grant ?? null, status: listGrants().find((g) => g.id === 'GAGENT0000000001')?.status, consume: consume(${JSON.stringify(req.id)}, { n: 1 }) }));`);
+check('no owner key: a grant written into grants.json by hand covers nothing (the $30 spend is not allowed)', edited.decision !== 'allow' && !edited.grant && edited.status === 'unsigned', JSON.stringify(edited).slice(0, 300));
+check('no owner key: an approval marked approved in approvals.json by hand cannot be used', /not approved in the Telegram owner chat and there is no owner key/.test(edited.consume || ''), String(edited.consume).slice(0, 200));
+// Telegram, an out-of-band human channel, still works without an owner key (its attestation is checked when used)
+const TG = { ...stateEnv('telegram'), LEEWAY_TELEGRAM_BOT_TOKEN: '123456:test-bot-token', LEEWAY_TELEGRAM_CHAT_ID: '4242' };
+const tgOk = probe(TG, `const { createApproval, consume } = await import(${P('approvals.js')}); const { handleCallback, approvalButtons } = await import(${P('telegram.js')});
+  const a = createApproval({ kind: 'x402', params: { n: 2 }, summary: 'Pay $5', valueUsd: 5, reasons: ['owner requires approval'], counterparty: 'shop.example', grantable: true });
+  const data = approvalButtons(a).flat().find((b) => b.callback_data.startsWith('ap:')).callback_data;
+  console.log(JSON.stringify({ pressed: handleCallback({ data, message: { chat: { id: 4242 } }, from: { id: 1 } }), consume: consume(a.id, { n: 2 }) }));`);
+check('no owner key: a Telegram Approve from the owner chat still works (attested, checked when used)', tgOk.pressed === '✅ Approved' && tgOk.consume === null, JSON.stringify(tgOk).slice(0, 200));
+// the payee checks hold without an owner key: a flagged counterparty or a denylisted one is refused even under the micro-allowance
+const payee = probe({ ...NK, LEEWAY_DENYLIST: '0x1111111111111111111111111111111111111111' }, `const { evaluate } = await import(${P('policy.js')});
+  const a = evaluate({ valueUsd: 1, recipient: '0x47666fab8bd0ac7003bce3f5c3585383f09486e2', flagged: true }); const b = evaluate({ valueUsd: 1, recipient: '0x1111111111111111111111111111111111111111' });
+  console.log(JSON.stringify({ a: [a.decision, a.reasons.join('; ')], b: [b.decision, b.reasons.join('; ')] }));`);
+check('payee check: $1 to a counterparty flagged as malicious is denied (under the "small stuff" allowance)', payee.a?.[0] === 'deny' && /flagged as malicious/.test(payee.a[1]), JSON.stringify(payee.a));
+check('payee check: $1 to an address on the owner\'s denylist is denied', payee.b?.[0] === 'deny' && /on the denylist/.test(payee.b[1]), JSON.stringify(payee.b));
+// what the owner is told
+const showNk = run(NK, 'owner-key', 'show');
+check('no owner key: `owner-key show` says plainly that anything running as the OS user, including the agent, can approve and grant', /no owner key: anything running as your OS user, including the agent, can approve and grant/.test(showNk.stdout), showNk.stdout.trim().slice(0, 200));
+const docNk = run(NK, 'doctor');
+check('no owner key: doctor says it plainly (warning, refused by default)', /! owner key +NONE: no owner key: anything running as your OS user, including the agent, can approve and grant/.test(docNk.stdout) && /refused without one/.test(docNk.stdout), (docNk.stdout.match(/owner key[^\n]*/) ?? [''])[0].slice(0, 300));
+// the AI-facing hint does not tell the owner to run a command that is refused
+const hint = probe(NK, `const { howToApprove } = await import(${P('execute.js')}); console.log(JSON.stringify({ h: howToApprove('ABCDEF0123456789') }));`);
+check('no owner key: the "how to approve" hint the agent relays names owner-key init first, and no admin endpoint', /owner-key init` in a terminal, then `npx leeway-mcp approve ABCDEF0123456789`/.test(hint.h || '') && !/admin endpoint/.test(hint.h || ''), String(hint.h ?? hint.error).slice(0, 200));
+
+/* ---------- the opt-out: explicit, environment only, and loud ---------- */
+const grOpt = run(OPT, 'grant', 'uniswap', '50', '2');
+check('opt-out (LEEWAY_UNKEYED_OWNER=agent-can-approve): `grant` works and warns that nothing tells it apart from the agent', grOpt.status === 0 && /granted: up to \$50 to uniswap/.test(grOpt.stdout) && /WARNING: grant without an owner key \(LEEWAY_UNKEYED_OWNER=agent-can-approve\): no owner key: anything running as your OS user, including the agent, can approve and grant/.test(grOpt.stderr), lastLine(grOpt));
+const covered = probe(OPT, `const { evaluate } = await import(${P('policy.js')}); const r = evaluate({ valueUsd: 30, merchant: 'uniswap' }); console.log(JSON.stringify({ decision: r.decision, grant: r.grant ?? null }));`);
+check('opt-out: the unsigned grant counts again (the pre-1.3.0 behaviour, by choice)', covered.decision === 'allow' && /^G/.test(covered.grant || ''), JSON.stringify(covered));
+const stillDefault = probe({ ...OPT, LEEWAY_UNKEYED_OWNER: '' }, `const { evaluate } = await import(${P('policy.js')}); const r = evaluate({ valueUsd: 30, merchant: 'uniswap' }); console.log(JSON.stringify({ decision: r.decision, grant: r.grant ?? null }));`);
+check('opt-out only counts in the server\'s own environment: a server started without it ignores the grant the opted-out CLI wrote', stillDefault.decision !== 'allow' && !stillDefault.grant, JSON.stringify(stillDefault));
+const docOpt = run(OPT, 'doctor');
+check('opt-out: doctor flags it and says what it means', /! owner key +NONE, and LEEWAY_UNKEYED_OWNER=agent-can-approve is set: no owner key: anything running as your OS user, including the agent, can approve and grant/.test(docOpt.stdout), (docOpt.stdout.match(/owner key[^\n]*/) ?? [''])[0].slice(0, 300));
+const bogus = run({ ...NK, LEEWAY_UNKEYED_OWNER: 'true' }, 'grant', 'uniswap', '50', '2');
+check('opt-out: any other value is a configuration error (nothing runs), never a silent yes', bogus.status === 1 && /LEEWAY_UNKEYED_OWNER="true" is invalid/.test(bogus.stderr), lastLine(bogus));
+const cfgFile = path.join(nk, 'config.env');
+fs.writeFileSync(cfgFile, 'LEEWAY_UNKEYED_OWNER=agent-can-approve\n');
+const viaFile = run({ ...NK, LEEWAY_CONFIG: cfgFile }, 'grant', 'uniswap2.example', '10', '1');
+check('opt-out: config.env cannot set it (environment only)', viaFile.status === 1 && /^grant refused: no owner key/m.test(viaFile.stderr), lastLine(viaFile));
+const optSrv = spawn(process.execPath, ['src/index.js', 'http', '--port', String(port + 1)], { env: { ...OPT, LEEWAY_HTTP_TOKEN: 'agent-token-0123456789abcdef', LEEWAY_ADMIN_TOKEN: 'owner-token-fedcba9876543210' }, stdio: ['ignore', 'ignore', 'pipe'] });
+let optLog = '';
+optSrv.stderr.on('data', (c) => { optLog += c; });
+for (let i = 0; i < 100 && !/ready over/.test(optLog); i++) await new Promise((r) => setTimeout(r, 100));
+for (let i = 0; i < 30 && !/owner key/.test(optLog); i++) await new Promise((r) => setTimeout(r, 100)); // the warning follows the ready line
+optSrv.kill();
+check('opt-out: every start prints a WARNING with the plain sentence', /WARNING: no owner key: anything running as your OS user, including the agent, can approve and grant\. LEEWAY_UNKEYED_OWNER=agent-can-approve is set/.test(optLog), optLog.split('\n').find((l) => /owner key/.test(l))?.slice(0, 200));
+const nkSrv = spawn(process.execPath, ['src/index.js', 'http', '--port', String(port + 2)], { env: { ...NK, LEEWAY_HTTP_TOKEN: 'agent-token-0123456789abcdef', LEEWAY_ADMIN_TOKEN: 'owner-token-fedcba9876543210' }, stdio: ['ignore', 'ignore', 'pipe'] });
+let nkLog = '';
+nkSrv.stderr.on('data', (c) => { nkLog += c; });
+for (let i = 0; i < 100 && !/ready over/.test(nkLog); i++) await new Promise((r) => setTimeout(r, 100));
+const reqHttp = probe(NK, `const { createApproval } = await import(${P('approvals.js')}); console.log(JSON.stringify(createApproval({ kind: 'x402', params: { n: 3 }, summary: 'Pay $9', valueUsd: 9, reasons: ['owner requires approval'], counterparty: 'shop.example', grantable: true })));`);
+const apHttp = await fetch(`http://127.0.0.1:${port + 2}/approvals/${reqHttp.id}/approve`, { method: 'POST', headers: { Authorization: 'Bearer owner-token-fedcba9876543210' } });
+nkSrv.kill();
+check('no owner key: the startup warning says it plainly and names owner-key init', /warning: no owner key: anything running as your OS user, including the agent, can approve and grant/.test(nkLog) && /owner-key init/.test(nkLog), nkLog.split('\n').find((l) => /owner key/.test(l))?.slice(0, 200));
+check('no owner key: the admin endpoint cannot approve (403)', apHttp.status === 403, String(apHttp.status));
+// whoever creates the owner key first is the owner: a pty passes the terminal check, so the owner must create it before the
+// agent has a shell (documented in docs/ISOLATION.md; this check keeps the docs honest about it)
+const firstDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-first-'));
+const first = spawn(process.execPath, ['--import', FAKE_TTY, 'src/index.js', 'owner-key', 'init'], { env: { ...NK, LEEWAY_OWNER_KEY_FILE: path.join(firstDir, 'owner-key.json') }, stdio: ['pipe', 'pipe', 'pipe'] });
+let firstErr = '';
+first.stderr.on('data', (c) => { firstErr += c; if (/Repeat it/.test(firstErr) && !first.sentTwo) { first.sentTwo = true; first.stdin.end('agent passphrase 123\n'); } });
+const firstKill = setTimeout(() => first.kill(), 30000);
+first.stdin.write('agent passphrase 123\n');
+const firstCode = await new Promise((r) => first.on('exit', r));
+clearTimeout(firstKill);
+check('documented limit: with no owner key yet, a pty-driven `owner-key init` succeeds (whoever creates it first is the owner)', firstCode === 0 && fs.existsSync(path.join(firstDir, 'owner-key.json')), `exit ${firstCode}`);
+fs.rmSync(firstDir, { recursive: true, force: true });
+fs.rmSync(nk, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');
 process.exit(failed ? 1 : 0);

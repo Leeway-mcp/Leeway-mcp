@@ -34,8 +34,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent, setMandateNamesResolver, normCounterparty } from './policy.js';
-import { teamEnabled, requirementFor, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal } from './team.js';
-import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+import { teamEnabled, requirementFor, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, notApproverMessage } from './team.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
 import { readNumEnv, unattendedSetting, UNATTENDED_REASON } from './config.js';
 import { CHAINS, X402_USDC as X402_PINS } from './data.js';
 import { TOKENS } from './onchain.js';
@@ -215,7 +215,7 @@ function statusOf(i, now, u = null) {
   // the approval is recorded in the hash-chained ledger with the same scope hash and end: a file edit cannot widen it
   if (!u?.created || u.created.scopeHash !== i.scopeHash || u.created.validUntil !== i.validUntil) return 'unrecorded';
   if (i.endedAt || u.ended || endedSeenHere.has(i.id)) { endedSeenHere.add(i.id); return 'ended'; }
-  if (teamEnabled() ? !mandateTally(i).met : ownerKeyConfigured() && !verifyProof(mandatePayload(i), i.proof)) return 'unsigned';
+  if (teamEnabled() ? !mandateTally(i).met : ownerProofRequired() && !verifyProof(mandatePayload(i), i.proof)) return 'unsigned';
   if (!(Date.parse(i.validUntil) - Date.parse(i.validFrom) <= i.scope.hours * HOUR_MS + 1000)) return 'invalid';
   if (now < Date.parse(i.validFrom)) return 'not_yet_valid';
   if (past(i.validUntil, now) || now === Date.parse(i.validUntil)) return 'expired';
@@ -338,7 +338,7 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
       if (!approver && decision === 'approve') throw new Error('team approvals are on: approve the mandate as a registered approver (`leeway-mcp intent approve <id> --as <approver>`, or your own button in the Telegram group)');
       if (approver) {
         const ap = getApprover(approver);
-        if (!ap) refuse('not an active approver', `${approver} is not an active registered approver`);
+        if (!ap) refuse('not an active approver', notApproverMessage(approver));
         // a vote signed on the approver's own machine (teamhttp.js): checked against the roster like a stored one
         if (vote) {
           if (vote.via !== 'key' || vote.approver !== ap.id || vote.decision !== decision || !verifyVote(mandateRef(i), vote)) refuse('bad signature', `the signed vote does not verify for approver ${ap.id} on intent ${i.id}`);
@@ -365,6 +365,7 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
       const validFrom = new Date(now).toISOString(), validUntil = new Date(now + i.scope.hours * HOUR_MS).toISOString();
       const proof = teamVotes ? null : proofFor(signer, mandatePayload({ id: i.id, scopeHash: hash, validFrom, validUntil }));
       if (!teamVotes && ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: intent mandates must be signed with it (run `leeway-mcp intent approve <id>` in a terminal and enter the owner passphrase) or approved in the Telegram owner chat');
+      if (!teamVotes && ownerProofRequired() && !proof) throw new Error(`intent approve refused: no owner key. ${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}. Telegram approvals still work.`);
       recordMandateCreated({ mandate: i.id, scopeHash: hash, validUntil, agentId: i.scope.agent ?? null, now });
       Object.assign(i, { status: 'approved', validFrom, validUntil, ...(proof && { proof }) });
     } else if (decision === 'deny') i.status = 'denied';

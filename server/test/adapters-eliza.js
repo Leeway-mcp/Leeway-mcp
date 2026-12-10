@@ -5,6 +5,8 @@
 // user, action and pending key; the request message itself never answers it; a later plain yes confirms, a no cancels,
 // anything else asks again). Leeway is keyedLeeway() (outcomes recorded by idempotency key), then the real Leeway MCP
 // server with the chain stub and a key it made itself. The real @elizaos/core runs in test/adapters-frameworks.js.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -200,7 +202,7 @@ try {
     LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_AGENTS: '', LEEWAY_APPROVERS: '', LEEWAY_QUORUM: '', STUB_LOG,
   };
   const stub = pathToFileURL(path.join(HERE, 'fixtures', 'chain-stub.mjs')).href;
-  const cli = (...a) => spawnSync(process.execPath, ['--import', stub, SERVER_ENTRY, ...a], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...ENV }, encoding: 'utf8', timeout: 60_000 });
+  const cli = (...a) => spawnSync(process.execPath, ['--import', stub, SERVER_ENTRY, ...a], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))), ...ENV }, encoding: 'utf8', timeout: 60_000 });
   check('Leeway makes its own key (init-wallet in its HOME)', cli('init-wallet').status === 0);
   const pk = JSON.parse(fs.readFileSync(path.join(ROOT, '.leeway-mcp', 'agent-key.json'), 'utf8')).privateKey;
   client = await connectLeeway({ env: ENV, args: ['--import', stub, SERVER_ENTRY], stderr: 'ignore' });

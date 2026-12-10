@@ -23,6 +23,8 @@ const BASE = {
 };
 // an empty limit would read as 0, so inherited limits are removed rather than blanked
 for (const k of Object.keys(BASE)) if (/^LEEWAY_(.*_USD|MAX_.*|REQUIRE_APPROVAL|LEDGER_LOG|ACCOUNT|EXECUTION_CHAINS)$/.test(k)) delete BASE[k];
+// a healthy config has no LEEWAY_UNKEYED_OWNER opt-out (npm test sets it for older suites; doctor reports it)
+delete BASE.LEEWAY_UNKEYED_OWNER;
 const doctor = (env) => {
   const r = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...BASE, ...env }, encoding: 'utf8', timeout: 60000 });
   return { code: r.status, out: r.stdout + r.stderr };

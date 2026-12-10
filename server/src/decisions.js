@@ -64,7 +64,7 @@ import crypto from 'node:crypto';
 import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL, decisionPayload, approvalUseMin, agentApprovalView } from './approvals.js';
 import { passkeyPreview, mintApprovalChallenge, verifyApprovalAssertion, discardChallenge, enrollmentFor, completeRegistration } from './passkeys.js';
 import { teamRequested, linkCanApprove, LINK_DECIDER } from './team.js';
-import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey, ownerProofRequired } from './owner.js';
 import { approvalDecidedInLedger, recordEvent, isLookalikeReason, ledgerLinkFails } from './policy.js';
 import { approvalLines, formats } from './content.js';
 import { numEnv } from './config.js';
@@ -337,6 +337,11 @@ function confirmPage(req, res, token, record, decision, payload) {
     // a chat-client link only ever approves with the owner passphrase: without an owner key there is nothing to type
     canSubmit = false;
     fields = `<p><b>This link was opened from your chat client and approves only with your owner passphrase, but no owner key is configured now.</b> Approve with <code>leeway-mcp approve ${esc(record.id)}</code> in a terminal or in Telegram.</p>`;
+  } else if (approving && !ownerKeyConfigured() && ownerProofRequired()) {
+    // 1.3.0: without an owner key (and without the LEEWAY_UNKEYED_OWNER opt-out) a link can only deny: the typed code is
+    // on a page any process that reads the decision-link secret could mint
+    canSubmit = false;
+    fields = `<p><b>No owner key is configured, so a link can only deny.</b> Approve in Telegram, or run <code>leeway-mcp owner-key init</code> in a terminal and then <code>leeway-mcp approve ${esc(record.id)}</code>. You can still deny with the Deny link.</p>`;
   } else if (needPass && !fs.existsSync(ownerKeyFile)) {
     // only the public key is on this server (the recommended Docker layout): nothing here can sign an approval
     canSubmit = false;

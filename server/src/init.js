@@ -171,10 +171,11 @@ export async function runWizard(io) {
       try { await sendTelegram(token, chat, 'Leeway MCP: Telegram approvals are set up. Approval requests will arrive here.'); out('  ✓ test message sent: check Telegram.'); }
       catch (e) { out(`  ✕ test message failed: ${e.message}. The settings are kept; check the chat id and that you messaged the bot.`); }
     }
-  } else out('  Approvals stay on the CLI: `leeway-mcp approve <id>`.');
+  } else out('  Approvals stay on the CLI: `leeway-mcp approve <id>` (it needs the owner key from step 5).');
 
   // 5. owner key
   out('\n5/7 Owner key: approvals and grants count only when signed by you, not by any process on this machine.');
+  if (canSpend) out('  Without one, anything running as your OS user, including the agent, could approve and grant, so Leeway refuses approve, grant and session start (Telegram buttons still work). Create it yourself, before the agent gets a shell here.');
   if (!canSpend) out('  readonly: skipped.');
   else if (ownerKey?.configured()) {
     const pk = ownerKey.publicKey();
@@ -252,7 +253,8 @@ export async function runWizard(io) {
   }
   out('\nAdd Leeway to your MCP client:');
   for (const [client, sn] of Object.entries(snippets)) out(`\n${client} · ${sn.where}\n${sn.text}`);
-  out('\nKeep the client config private (it can hold your bot token). If your agent has a shell, run the server as a separate OS user.');
+  out('\nKeep the client config private (it can hold your bot token). If your agent has a shell, run the server as a separate OS user or in the Docker-isolated mode (docs/ISOLATION.md).');
+  if (canSpend && !pin && !ownerKey?.configured()) out('No owner key yet: anything running as your OS user, including the agent, can approve and grant. Leeway refuses approve, grant and session start until you run `npx -y leeway-mcp owner-key init` in your own terminal.');
   out('Then check everything with `npx -y leeway-mcp doctor`.');
   if (canSpend) out('Create the agent wallet with `npx -y leeway-mcp init-wallet` and fund it with a small amount (testnet first).');
   const started = session ? await startSessionStep({ session, out, yes, io, signed: Boolean(pin) || Boolean(ownerKey?.configured?.()) }) : null;

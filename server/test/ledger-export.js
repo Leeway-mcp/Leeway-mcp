@@ -5,6 +5,8 @@
 // (header, objects, xref offsets, trailer), a truncated ledger refused everywhere unless --allow-rewound (and `ledger
 // verify` / verify_ledger failing on it), canonical lines (duplicate keys fail, CRLF tolerated), UTC range bounds, the
 // snapshot cache and rate limit of the MCP tool, and --out never landing in the state directory. Offline.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +26,7 @@ const ENV = {
   LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
   LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
 };
-for (const k of Object.keys(process.env)) if (k.startsWith('LEEWAY_')) delete process.env[k];
+for (const k of Object.keys(process.env)) if (k.startsWith('LEEWAY_') && k !== 'LEEWAY_UNKEYED_OWNER') delete process.env[k];
 Object.assign(process.env, ENV);
 
 let failed = 0, passed = 0;

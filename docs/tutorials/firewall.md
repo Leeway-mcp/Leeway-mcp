@@ -12,22 +12,23 @@ The firewall (`leeway-mcp proxy`) is a local JSON-RPC proxy. Reads pass through 
 
 ## Steps
 
-**1. Start the firewall** (terminal 1) with tight demo limits: $0.50 per transaction, $50 hard cap.
+**1. Start the firewall** (terminal 1) with tight demo limits: $0.50 per transaction, $50 hard cap. This tutorial has no owner key, so to approve from the CLI in step 5 it sets `LEEWAY_UNKEYED_OWNER=agent-can-approve`: acceptable here only because the wallet is a testnet address nobody holds the key for. **For real use, never set it:** run `npx -y leeway-mcp owner-key init` yourself first (or run the agent in the [Docker-isolated mode](../ISOLATION.md)).
 
 ```bash tutorial-run background
 export LEEWAY_PER_TX_LIMIT_USD=0.5
 export LEEWAY_HARD_CAP_USD=50
+export LEEWAY_UNKEYED_OWNER=agent-can-approve
 npx -y leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com
 ```
 
-PowerShell: `$env:LEEWAY_PER_TX_LIMIT_USD = "0.5"`, `$env:LEEWAY_HARD_CAP_USD = "50"`, then `npx.cmd -y leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com`.
+PowerShell: `$env:LEEWAY_PER_TX_LIMIT_USD = "0.5"`, `$env:LEEWAY_HARD_CAP_USD = "50"`, `$env:LEEWAY_UNKEYED_OWNER = "agent-can-approve"`, then `npx.cmd -y leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com`.
 
 ```text tutorial-expect
 [leeway-firewall] listening on http://127.0.0.1:8545 · upstream https://base-sepolia-rpc.publicnode.com · chain base-sepolia (84532) · auth none (loopback only) · …
-[leeway-firewall] warning: no owner key. Any process running as this OS user can approve through the CLI or the approvals file. Run `leeway-mcp owner-key init`.
+[leeway-firewall] WARNING: no owner key: anything running as your OS user, including the agent, can approve and grant. LEEWAY_UNKEYED_OWNER=agent-can-approve is set, so the CLI, the admin endpoint, decision links and the approvals file are trusted without any signature. …
 ```
 
-Leave it running. (For real use, set an owner key so only you can approve: `npx -y leeway-mcp owner-key init`.)
+Leave it running. The warning is the point: without an owner key, nothing tells your `approve` apart from one an agent with a shell runs.
 
 **2. Point a wallet at it.** Any wallet or framework that takes an RPC URL works the same way (viem, ethers, AgentKit, MetaMask: see [FIREWALL.md, Integration](../FIREWALL.md#integration)). Here, plain JSON-RPC. Save this as `send.mjs` (terminal 2):
 
@@ -81,9 +82,12 @@ npx -y leeway-mcp approvals
 **5. Approve, then send the same request again.** Use the id from step 3. An approved request is matched on its exact parameters (chain, `from`, `to`, `value`, `data`) and works once:
 
 ```bash tutorial-run
+export LEEWAY_UNKEYED_OWNER=agent-can-approve
 npx -y leeway-mcp approve <approval_id>
 node send.mjs
 ```
+
+(The `export` is the same testnet-only opt-out as in step 1, for this terminal; `approve` prints the same warning. With an owner key, `approve` asks for your passphrase instead.)
 
 ```text tutorial-expect
 9B259AE631BC1D89 approved: Firewall: native transfer → 0x1111111111111111111111111111111111111111 from 0x000000000000000000000000000000000000dEaD on base-sepolia, sends $… (use by … UTC)

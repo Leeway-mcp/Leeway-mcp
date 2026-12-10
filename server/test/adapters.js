@@ -3,6 +3,8 @@
 // libraries are tested by test/adapters-frameworks.js, which needs an optional install), and the Leeway processes run
 // with test/fixtures/chain-stub.mjs (simulation, prices, reputation local) against a fake upstream node in this process.
 // Every Leeway process gets its own HOME and state paths under the temp directory.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -548,7 +550,7 @@ const ENV = {
   LEEWAY_PROXY_TOKEN: '', LEEWAY_PROXY_CLIENT_TOKENS: '', LEEWAY_AGENTS: '', LEEWAY_AGENTS_FILE: '', LEEWAY_APPROVERS: '', LEEWAY_APPROVERS_FILE: '', LEEWAY_QUORUM: '', LEEWAY_POLICY_FILE: '', LEEWAY_SIGNER: '',
 };
 // the CLI approve, as the owner would run it (no owner key in this test: the CLI is the owner channel)
-const cliEnv = () => { const e = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))); return { ...e, ...ENV }; };
+const cliEnv = () => { const e = Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))); return { ...e, ...ENV }; };
 const approve = (id) => spawnSync(process.execPath, [SERVER, 'approve', id], { env: cliEnv(), encoding: 'utf8', timeout: 30000 });
 
 let fw = null, client = null;

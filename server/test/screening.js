@@ -4,6 +4,8 @@
 // AllowanceModule, Safe proposals) refusing before it signs, the Leeway Firewall refusing calls, batches and signatures,
 // the spend radar alert, the config file rules, doctor's stale-list warning, malformed lists failing closed, and the SDN.XML
 // extractor and download guard. Offline: the chain is mocked, the firewall runs as a child process with the chain stub.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -47,7 +49,7 @@ const write = (name, doc) => { const f = path.join(dir, name); fs.writeFileSync(
 const CUSTOM = write('custom.json', listDoc([LISTED_A, LISTED_B]));
 const STALE = write('stale.json', listDoc([LISTED_A], { list_date: dateAgo(45) }));
 
-Object.keys(process.env).filter((k) => k.startsWith('LEEWAY_')).forEach((k) => delete process.env[k]);
+Object.keys(process.env).filter((k) => k.startsWith('LEEWAY_') && k !== 'LEEWAY_UNKEYED_OWNER').forEach((k) => delete process.env[k]);
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_AGENT_KEY_FILE: path.join(dir, 'no-key.json'), LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_EXECUTION: 'on',
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'),
@@ -391,7 +393,7 @@ const up = http.createServer((req, res) => {
 await new Promise((ok) => up.listen(0, '127.0.0.1', ok));
 const port = await new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const fdir = fs.mkdtempSync(path.join(dir, 'fw-'));
-const fenv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_'))), LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(fdir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(fdir, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(fdir, 'approvals.json'), LEEWAY_GRANTS: path.join(fdir, 'grants.json'), LEEWAY_SESSIONS: path.join(fdir, 'sessions.json'), LEEWAY_OWNER_KEY_FILE: path.join(fdir, 'owner.json'), LEEWAY_AGENT_KEY_FILE: path.join(fdir, 'none.json'), LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_SANCTIONS_FILE: CUSTOM };
+const fenv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER') && !k.startsWith('STUB_'))), LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(fdir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(fdir, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(fdir, 'approvals.json'), LEEWAY_GRANTS: path.join(fdir, 'grants.json'), LEEWAY_SESSIONS: path.join(fdir, 'sessions.json'), LEEWAY_OWNER_KEY_FILE: path.join(fdir, 'owner.json'), LEEWAY_AGENT_KEY_FILE: path.join(fdir, 'none.json'), LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_SANCTIONS_FILE: CUSTOM };
 const proxy = await new Promise((ok, no) => {
   const child = spawn(process.execPath, ['--import', PRELOAD, SERVER, 'proxy', '--upstream', `http://127.0.0.1:${up.address().port}`, '--port', String(port)], { env: fenv, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';

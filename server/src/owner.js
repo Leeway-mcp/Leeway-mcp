@@ -1,9 +1,12 @@
 // Owner approval key: proves that an approval or a spend grant really came from the owner, not from
 // any process that can run the CLI or write files as the server's OS user (a coding agent with a shell).
+// The proof is the passphrase, which only the owner knows. Whoever creates the key first is the owner: run
+// `owner-key init` yourself before an agent gets a shell on the machine, and pin the key (LEEWAY_OWNER_PUBKEY).
 //
 //   leeway-mcp owner-key init     creates an Ed25519 key pair. The private key is encrypted with the
-//                                 owner's passphrase (scrypt + AES-256-GCM); the passphrase is only ever
-//                                 read from a terminal, never from arguments or the environment.
+//                                 owner's passphrase (scrypt + AES-256-GCM); the passphrase is read from a
+//                                 terminal prompt, never from arguments or the environment (a usability guard
+//                                 against scripts and logs; a pseudo-terminal passes it, see promptPassphrase).
 //
 // With an owner key configured, the server accepts an approval or a grant only if it carries a valid
 // signature: the owner's Ed25519 signature (CLI on a terminal), or the Telegram attestation written by
@@ -57,6 +60,44 @@ function loadPublic() {
   return k;
 }
 let pub = loadPublic(); // pinned at start: a key created or swapped later takes effect only after a restart
+
+// Owner actions without an owner key (1.3.0, after the "agent is also the owner" field test). Without an owner key there
+// is no secret that tells the owner apart from any other process running as the same OS user, so an agent with a shell
+// could approve its own requests and grant itself spending room with the CLI. By default that is now refused: approve,
+// grant, session start, intent approve and the other actions that widen what the agent may spend need an owner key, and
+// at use time an approval, grant, session or intent mandate counts only with a valid owner signature or Telegram
+// attestation. The old behaviour is an explicit opt-out, LEEWAY_UNKEYED_OWNER=agent-can-approve, read from the
+// environment only (a config file cannot set it) and pinned at start. It is NOT a boundary against the agent either:
+// an agent that can edit the MCP client config and restart the server can set it. It exists for throwaway demos and for
+// setups that accept the risk; every start, every unkeyed owner action and `doctor` say so. The real boundaries are the
+// owner passphrase (which the agent does not know) and OS-user or container isolation (docs/ISOLATION.md).
+export const UNKEYED_ENV = 'LEEWAY_UNKEYED_OWNER';
+export const UNKEYED_VALUE = 'agent-can-approve';
+const unkeyedRaw = String(env[UNKEYED_ENV] ?? '').trim();
+if (unkeyedRaw && unkeyedRaw !== UNKEYED_VALUE) configErrors.push(`${UNKEYED_ENV}="${unkeyedRaw.slice(0, 40)}" is invalid: the only accepted value is ${UNKEYED_VALUE} (it lets anything running as this OS user, including the agent, approve and grant without an owner key); unset it and run \`leeway-mcp owner-key init\` instead`);
+const unkeyedOptOut = unkeyedRaw === UNKEYED_VALUE;
+/** The one-line instruction every refused owner action prints. */
+export const OWNER_KEY_HINT = 'run `leeway-mcp owner-key init` in your own terminal first (or run the agent in the Docker-isolated mode, docs/ISOLATION.md)';
+/** What doctor and the startup log say when there is no owner key. */
+export const NO_OWNER_KEY_WARNING = 'no owner key: anything running as your OS user, including the agent, can approve and grant';
+/** True when there is no owner key and the owner opted out (LEEWAY_UNKEYED_OWNER=agent-can-approve): the pre-1.3.0 behaviour. */
+export const unkeyedOwnerActions = () => !pub && unkeyedOptOut;
+/** True when the opt-out variable is set, with or without an owner key (with one it changes nothing). */
+export const unkeyedOptOutSet = () => unkeyedOptOut;
+/**
+ * True when an owner action needs proof: an owner signature (owner key), or a Telegram attestation. That is the case
+ * with an owner key, and without one unless the owner opted out.
+ */
+export const ownerProofRequired = () => Boolean(pub) || !unkeyedOptOut;
+/**
+ * Refuses an owner action that would need an owner key nobody configured. `what` names it ("grant", "approve").
+ * With an owner key, or with the opt-out, it returns (the caller then asks for the passphrase, or warns).
+ */
+export function requireOwnerKey(what) {
+  if (!pub && !unkeyedOptOut) throw new Error(`${what} refused: no owner key. ${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`);
+}
+/** The line an owner action prints when it runs unkeyed because of the opt-out. */
+export const unkeyedActionWarning = (what) => `WARNING: ${what} without an owner key (${UNKEYED_ENV}=${UNKEYED_VALUE}): ${NO_OWNER_KEY_WARNING}. Leeway cannot tell this command from one the agent ran.`;
 
 /** SHA-256 of the SPKI DER of a base64 public key, as colon-separated hex: compare it out of band. */
 export const ownerKeyFingerprint = (b64) => crypto.createHash('sha256').update(Buffer.from(String(b64).trim(), 'base64')).digest('hex').toUpperCase().match(/../g).join(':');
@@ -160,8 +201,10 @@ export function verifyProof(payload, proof) {
 }
 
 /**
- * Reads a passphrase from the controlling terminal without echo. Refuses when stdin is not a TTY, so a
- * script, a pipe or an agent's shell tool cannot feed it.
+ * Reads a passphrase from the controlling terminal without echo. Refuses when stdin is not a TTY. That check is a
+ * usability guard, not a security boundary: it keeps passphrases out of pipes, scripts and shell history, but anything
+ * that can allocate a pseudo-terminal (a few lines of Python `pty`, `script`, `expect`, an agent's terminal tool)
+ * passes it. What protects the owner is that only the owner knows the passphrase.
  */
 export function promptPassphrase(question = 'Owner passphrase: ') {
   if (!process.stdin.isTTY || !process.stderr.isTTY) return Promise.reject(new Error('the owner passphrase (and an approver passphrase) is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal'));

@@ -20,6 +20,8 @@ const sessionsFile = path.join(dir, 'sessions.json');
 Object.assign(process.env, {
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: log, LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: sessionsFile, LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
+  // sessions without an owner key: since 1.3.0 that needs the opt-out (the default is checked in the CLI section below)
+  LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
   // micro allowance 0: without a session every payment needs a human, so "normal approval flow" is observable
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '0',
   LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_REQUIRE_APPROVAL: 'true',
@@ -256,6 +258,14 @@ check('`session list` shows it', cli('session', 'list').stdout.includes(cliId));
 const en = cli('session', 'end', cliId);
 check('`session end <id>`', en.status === 0 && /ended/.test(en.stdout) && listSessions().find((x) => x.id === cliId)?.status === 'ended', en.stdout.trim());
 check('`session start` without the required options prints usage', cli('session', 'start', '--merchant', 'x.example').status === 1);
+check('with the opt-out, an unkeyed `session start` says loudly that it cannot be told apart from the agent', /WARNING: session start without an owner key \(LEEWAY_UNKEYED_OWNER=agent-can-approve\): no owner key: anything running as your OS user, including the agent, can approve and grant/.test(st.stderr), st.stderr.trim().slice(0, 200));
+// the default (no opt-out): refused before anything is written, with one line naming owner-key init
+const noOptEnv = { ...process.env }; delete noOptEnv.LEEWAY_UNKEYED_OWNER;
+const sessionsBefore = fs.readFileSync(sessionsFile, 'utf8');
+const stNo = spawnSync(process.execPath, ['src/index.js', 'session', 'start', '--budget', '2', '--per-payment', '0.05', '--merchant', 'agent-self.example', '--hours', '4'], { env: noOptEnv, encoding: 'utf8', input: '', timeout: 30000 });
+check('default: without an owner key `session start` is refused with the owner-key instruction, nothing written', stNo.status === 1 && stNo.stderr.trim() === 'session start refused: no owner key. Run `leeway-mcp owner-key init` in your own terminal first (or run the agent in the Docker-isolated mode, docs/ISOLATION.md).' && fs.readFileSync(sessionsFile, 'utf8') === sessionsBefore, stNo.stderr.trim());
+const listNo = spawnSync(process.execPath, ['src/index.js', 'session', 'list'], { env: noOptEnv, encoding: 'utf8', input: '', timeout: 30000 });
+check('default: sessions started under the opt-out read as unsigned to a process without it', listNo.stdout.split('\n').filter((l) => / active /.test(l)).every((l) => !l.includes('cli')) && /unsigned/.test(listNo.stdout), listNo.stdout.trim().split('\n').slice(0, 2).join(' | '));
 check('`session start` with a bad merchant is refused', /invalid session merchant/.test(cli('session', 'start', '--budget', '1', '--per-payment', '0.1', '--hours', '1', '--merchant', '*.vercel.app').stderr));
 
 /* ================= review fixes (A-H1, A-M1, A-L1, A-L4, A-L5, A-L6) ================= */

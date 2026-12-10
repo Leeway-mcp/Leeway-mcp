@@ -31,7 +31,8 @@ const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k
 function home(name) {
   const h = path.join(root, name);
   fs.mkdirSync(path.join(h, '.leeway-mcp'), { recursive: true });
-  return { h, d: path.join(h, '.leeway-mcp'), env: { ...cleanEnv(), HOME: h, USERPROFILE: h, LEEWAY_CONFIG: 'none', LEEWAY_EXECUTION: 'off' } };
+  // unsigned grants and acknowledgements without an owner key: since 1.3.0 that needs the opt-out
+  return { h, d: path.join(h, '.leeway-mcp'), env: { ...cleanEnv(), HOME: h, USERPROFILE: h, LEEWAY_CONFIG: 'none', LEEWAY_EXECUTION: 'off', LEEWAY_UNKEYED_OWNER: 'agent-can-approve' } };
 }
 const run = (file, args, env, input = '') => spawnSync(process.execPath, [file, ...args], { env, input, encoding: 'utf8', timeout: 60000 });
 const probe = (H, ...args) => {
@@ -56,7 +57,7 @@ const iso = (ms) => new Date(Date.now() + ms).toISOString();
   check('H1: the first start writes a seq-0 marker that counts the pre-0.7.5 state', r.head?.seq === 0 && r.head.legacyGrants === 2 && r.head.legacyApprovals === 1 && /first start/.test(r.head.init), JSON.stringify(r.head));
   r = probe(H, 'use', '40DFCE', 'h40');
   check('H1: the approval 0.7.4 decided can be used after the upgrade', r.use === null && r.entries === 1 && r.rewind.rewound === false, JSON.stringify(r));
-  const d = run(INDEX, ['doctor'], H.env);
+  const d = run(INDEX, ['doctor'], { ...H.env, LEEWAY_UNKEYED_OWNER: '' }); // the ledger rows; the opt-out row is owner-key.js's
   check('H1: doctor after the upgrade: no problem, no "restore from a backup"', d.status === 0 && !/✗/.test(d.stdout) && !/restore/.test(d.stdout), d.stdout.split('\n').filter((l) => /✗|ledger/.test(l)).join(' | '));
 }
 {

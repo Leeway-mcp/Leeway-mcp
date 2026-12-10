@@ -4,6 +4,8 @@
 // not pinned, a plain-wallet spender; nothing changes when the settings are unset; env-only vs config-file rules.
 // Offline: the policy and executor runs are child processes (fixtures/recipient-guards-*.mjs) with a mocked chain;
 // x402 runs over MCP stdio with the chain stub.
+// (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
+// survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +24,7 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'}
 
 const A = (n) => '0x' + n.repeat(40).slice(0, 40);
 const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
-const clean = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('RG_') && !k.startsWith('STUB_')));
+const clean = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER') && !k.startsWith('RG_') && !k.startsWith('STUB_')));
 const baseEnv = (d) => ({
   ...clean(), HOME: d, USERPROFILE: d, LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(d, 'ledger.json'), LEEWAY_APPROVALS: path.join(d, 'approvals.json'), LEEWAY_GRANTS: path.join(d, 'grants.json'),
   LEEWAY_SESSIONS: path.join(d, 'sessions.json'), LEEWAY_INTENTS: path.join(d, 'intents.json'), LEEWAY_OWNER_KEY_FILE: path.join(d, 'no-owner-key.json'), LEEWAY_AGENT_KEY_FILE: path.join(d, 'no-key.json'),

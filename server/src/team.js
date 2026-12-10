@@ -55,7 +55,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { configErrors } from './config.js';
 import { readConfigFile, writeConfigFile, MAX_CONFIG_BYTES, QUORUM_RULE_RE } from './configfile.js';
-import { ownerKeyConfigured, proofFor, verifyProof, attestTelegram } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, requireOwnerKey, proofFor, verifyProof, attestTelegram, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { canonical, votePayload, sigHash, rosterHash, rosterPayload, rosterEntryView, fingerprint } from './teamlog.js';
 export { votePayload, sigHash, fingerprint, rosterHash };
 
@@ -110,8 +110,21 @@ export const LINK_DECIDER = 'decision-link';
 
 const approverPayload = (e) => { const { proof, ...rest } = e; return { t: 'leeway-approver', v: 1, ...rest }; };
 // a 0.9 registry (no roster anchored in the ledger): with an owner key, every entry needs the owner's signature. An
-// anchored roster is signed as a whole (its hash is in the ledger, approved by the team), so entries need no proof.
-const signedOk = (e, anchored) => anchored || !ownerKeyConfigured() || (e.proof?.via === 'owner' && verifyProof(approverPayload(e), e.proof));
+// anchored roster is signed as a whole (its hash is in the ledger, its first version owner-signed when it was created
+// with an owner key, every later change approved by the team), so entries need no proof.
+// Without an owner key (1.3.0, owner.js ownerProofRequired) nothing ties the registry to the owner: whoever runs as the
+// server's OS user (an agent with a shell) can make an approver key, add it to an unanchored registry, or run `team init`
+// with the opt-out set on that one command and anchor a roster of its own, then approve its own requests. So without an
+// owner key no approver counts, anchored or not, unless the server itself runs with LEEWAY_UNKEYED_OWNER=agent-can-approve
+// (read once at start, environment only). With an owner key nothing changes: an anchored roster counts, a 0.9 entry
+// needs the owner's signature.
+const signedOk = (e, anchored) => (!ownerKeyConfigured() ? !ownerProofRequired() : anchored || (e.proof?.via === 'owner' && verifyProof(approverPayload(e), e.proof)));
+/** True when no approver can count because there is no owner key and no opt-out (1.3.0). */
+export const teamNeedsOwnerKey = () => !ownerKeyConfigured() && ownerProofRequired();
+/** Why `id` cannot vote: the no-owner-key instruction when no approver can count, else "not an active approver". */
+export const notApproverMessage = (id) => (teamNeedsOwnerKey() ? `vote refused: ${TEAM_NO_KEY_HINT}` : `${id} is not an active registered approver`);
+/** The one-line instruction for a team install whose registry cannot count (no owner key, no opt-out). */
+export const TEAM_NO_KEY_HINT = `team approvals need an owner key: without one, anything running as this OS user (including an agent) could have added an approver or created the roster, so no approver's vote counts. Run \`leeway-mcp owner-key init\` in your own terminal and restart the server (an anchored roster then counts as it is; a 0.9 registry needs \`leeway-mcp team init\`); or set ${UNKEYED_ENV}=${UNKEYED_VALUE} in the server environment to accept the risk`;
 
 /**
  * Parses and validates registry JSON ({"approvers":[...]}, a roster {version, quorum, hash, approvers}, or a bare
@@ -352,7 +365,8 @@ export const SUBJECTS = ['approval', 'grant', 'session', 'mandate'];
 export function castVote({ subject, id, hash, useBy, decision, approver, signer, now = Date.now() }) {
   if (!SUBJECTS.includes(subject)) throw new Error(`unknown vote subject ${subject}`);
   const ap = getApprover(approver);
-  if (!ap) throw new Error(`${approver} is not an active registered approver (unknown, disabled, or unsigned with an owner key configured)`);
+  if (!ap && teamNeedsOwnerKey()) throw new Error(`vote refused: ${TEAM_NO_KEY_HINT}`);
+  if (!ap) throw new Error(`${approver} is not an active registered approver (unknown, disabled, or unsigned: no valid owner signature)`);
   const at = new Date(now).toISOString();
   if (signer && typeof signer === 'object' && 'telegram' in signer) {
     if (ap.telegram == null || String(signer.telegram) !== ap.telegram) throw new Error(`Telegram user ${signer.telegram} is not approver ${ap.id}`);
@@ -483,6 +497,7 @@ function unmeetable(rules, approvers) {
  * written. Refused once a roster is anchored: later changes go through proposeRosterChange.
  */
 export function initRoster({ approvers = [], quorum, signer = null, by = 'cli', now = Date.now() } = {}) {
+  requireOwnerKey('team init'); // no owner key and no opt-out: refused before anything is written (1.3.0)
   if (rosterLedger.latest()) throw new Error(`a roster is already recorded in the ledger (v${rosterLedger.latest().version}): change it with \`leeway-mcp team add | remove | quorum ... --as <approver>\``);
   const file = writableFile();
   const cur = readForWrite(file);
@@ -594,6 +609,7 @@ function sign(a, signer) {
 }
 /** Owner-only, 0.9 registries (no anchored roster): register an approver. */
 export function addApprover(id, opts = {}, { signer = null, now = Date.now(), disabledIds = new Set() } = {}) {
+  requireOwnerKey('approvers add');
   if (rosterLedger.latest()) throw new Error(anchoredRefusal('adding an approver'));
   const file = writableFile();
   const cur = readForWrite(file);
@@ -632,7 +648,8 @@ export function checkTeamStartup() {
   const veto = String(env.LEEWAY_QUORUM_DENY_VETO ?? '').trim().toLowerCase();
   if (veto && !['on', 'off', 'true', 'false', '1', '0', 'yes', 'no'].includes(veto)) configErrors.push(`LEEWAY_QUORUM_DENY_VETO="${env.LEEWAY_QUORUM_DENY_VETO}" is invalid: expected on or off`);
   // a rule no registered team can ever meet would park every matching request for good: say so at start-up
-  if (src.kind && !load().errors.length && !q.errors.length) {
+  // (without an owner key and without the opt-out no approver counts: the start-up warning says so, index.js)
+  if (src.kind && !load().errors.length && !q.errors.length && !teamNeedsOwnerKey()) {
     const act = activeApprovers();
     for (const r of quorumRules()) {
       const have = act.filter((a) => !r.role || a.roles.includes(r.role)).length;

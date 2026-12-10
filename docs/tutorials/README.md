@@ -2,7 +2,9 @@
 
 One short tutorial per way in. Each has exact commands and the output you should see, captured from a real run; `server/test/tutorials.js` (part of `npm test`) runs them offline against the repository's chain stub and fails when an output changes, so these pages cannot drift from what Leeway prints.
 
-Everything here runs on testnet (Base Sepolia) or signs nothing at all. None of it is a mainnet setup: before real funds, read the [threat model](../THREAT_MODEL.md), set an owner key and keep your limits small.
+> **Before an agent can spend, do one of two things.** Set an owner key yourself, in your own terminal, before the agent has a shell on this machine: `npx -y leeway-mcp owner-key init` (it asks for a passphrase only you know; pin the printed key as `LEEWAY_OWNER_PUBKEY` in the client config). Or run the agent in the [Docker-isolated mode](../ISOLATION.md), where it cannot reach Leeway's files. Without either, anything running as your OS user, including the agent, can approve and grant; since 1.3.0 Leeway refuses `approve`, `grant` and `session start` until there is an owner key.
+
+Everything here runs on testnet (Base Sepolia) or signs nothing at all. None of it is a mainnet setup: before real funds, read the [threat model](../THREAT_MODEL.md), set an owner key and keep your limits small. The demos approve from the CLI in a throwaway state folder with `LEEWAY_UNKEYED_OWNER=agent-can-approve` set by the demo itself, because they have no owner key; never set that for real use.
 
 | Tutorial | You'll have… |
 |---|---|

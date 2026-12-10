@@ -82,6 +82,9 @@ const SIGNER_ENV_ONLY = 'signer settings and credentials are env-only: set them 
 // only. Not even a trusted file sets them, so the file can neither add an agent nor point at another registry; it
 // can still tighten the global limits, which clamp every agent.
 export const ENV_ONLY = {
+  // owner actions without an owner key (owner.js, 1.3.0): the opt-out that lets unsigned approvals and grants count again
+  // loosens the default, so a writable file never sets it
+  LEEWAY_UNKEYED_OWNER: 'owner actions without an owner key are allowed in the MCP client config env only (and should not be)',
   LEEWAY_AGENTS: 'the agent registry is env-only: a config file cannot add agents',
   LEEWAY_AGENTS_FILE: 'the agent registry path is env-only: a config file cannot point at another registry',
   LEEWAY_AGENT_ID: 'the stdio agent identity is env-only: a config file cannot switch agents',
@@ -247,6 +250,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
   'LEEWAY_DECISION_BASE_URL', 'LEEWAY_DECISION_SECRET_FILE', 'LEEWAY_DECISION_PORT', 'LEEWAY_DECISION_HOST', 'LEEWAY_DECISION_LINK_TTL_MIN',
   'LEEWAY_WEBHOOK_ALLOW_LOOPBACK', 'LEEWAY_AGENT_UID',
+  // owner actions without an owner key (owner.js, 1.3.0): env-only (ENV_ONLY)
+  'LEEWAY_UNKEYED_OWNER',
   // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
   'LEEWAY_PASSKEY', 'LEEWAY_PASSKEYS',
   // pluggable signers (signers/config.js SIGNER_ENV_KEYS): env-only, except LEEWAY_SIGNER safe-allowance -> safe-propose

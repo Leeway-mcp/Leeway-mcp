@@ -51,6 +51,9 @@ export function demoEnv(state) {
   return {
     ...Object.fromEntries(STATE_PATHS.map((k) => [k, ''])), // empty = the default under HOME, i.e. the demo folder
     ...Object.fromEntries(CHANNELS.map((k) => [k, ''])),
+    // throwaway demo state with no owner key: the owner's `approve` needs this opt-out (1.3.0). Never in a real setup:
+    // there, run `leeway-mcp owner-key init` yourself first (docs/ISOLATION.md)
+    LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
     HOME: state, USERPROFILE: state, LEEWAY_CONFIG: 'none', LEEWAY_AGENT_KEY: '', LEEWAY_AGENTS: '', LEEWAY_APPROVERS: '', LEEWAY_QUORUM: '',
     LEEWAY_EXECUTION: process.env.LEEWAY_EXECUTION === 'on' ? 'on' : 'off',
     LEEWAY_PER_TX_LIMIT_USD: process.env.LEEWAY_PER_TX_LIMIT_USD ?? '0.5',

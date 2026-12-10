@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // `npm test`: runs every suite in order and stops at the first failure, like the old `a && b && c` chain, with one
 // difference: LEEWAY_CONFIG defaults to `none`, so a developer's own ~/.leeway-mcp/config.env never changes what a
-// test sees (a suite that tests the config file sets LEEWAY_CONFIG itself). Set LEEWAY_CONFIG to keep yours.
+// test sees (a suite that tests the config file sets LEEWAY_CONFIG itself). Set LEEWAY_CONFIG to keep yours. Likewise
+// LEEWAY_UNKEYED_OWNER defaults to the opt-out (see below).
 // Usage: node scripts/run-tests.mjs [--list] [--from <n>]   (the steps are numbered from 1 in the output)
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -124,6 +125,7 @@ export const STEPS = [
   "node test/team-grants.js",
   "node test/team-grants-cli.js",
   "node test/team-grants-notify.js",
+  "node test/redteam-aq.js",
   "node scripts/verified-vectors.mjs --check",
   "node test/verified-10.js",
   "node test/mpp.js",
@@ -140,7 +142,11 @@ export const STEPS = [
 const args = process.argv.slice(2);
 if (args.includes('--list')) { STEPS.forEach((s, i) => console.log(`${String(i + 1).padStart(2)}  ${s}`)); process.exit(0); }
 const from = Math.max(1, Number(args[args.indexOf('--from') + 1] || 1) || 1);
-const env = { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none' };
+// LEEWAY_UNKEYED_OWNER: since 1.3.0, owner actions without an owner key are refused by default. Most suites predate that
+// and exercise the unkeyed behaviour on purpose (unsigned grants, CLI approvals in a throwaway folder), so they run with
+// the opt-out; the suites that test the default (owner-key.js, grants.js, sessions.js, redteam-aq.js) remove it where they
+// need to.
+const env = { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none', LEEWAY_UNKEYED_OWNER: process.env.LEEWAY_UNKEYED_OWNER ?? 'agent-can-approve' };
 const started = Date.now();
 for (const [i, step] of STEPS.entries()) {
   if (i + 1 < from) continue;

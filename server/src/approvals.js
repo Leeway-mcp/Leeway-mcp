@@ -28,17 +28,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
 import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse } from './passkeys.js';
-import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement } from './team.js';
+import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 /** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
 export const LINK_TEAM_REFUSAL = 'team approvals are on: a decision link from Slack, Discord or email can only deny. Approve with your own key (`leeway-mcp approve <id> --as <approver>` in a terminal) or your own button in the Telegram group';
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
+const noKeyHint = `${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`;
 export const approvalsFile = file;
 // Validated (config.js). An invalid value refuses to start the server; any code that still imports this
 // module gets 0, so no approval could be created or used. The use window no longer inherits the TTL.
@@ -83,7 +84,17 @@ const quorumOf = (a) => {
   const t = teamTally(a);
   return { required: needCount(t.need), rules: t.need, approved_by: t.approvers, denied_by: t.denials, met: t.met, progress: progressText(t) };
 };
-const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
+// an approved, unused request the server would refuse to use (RT-AQ-6): the label and the reason approval_status shows
+const notUsable = (a, usedInLedger) => {
+  if (a.status !== 'approved' || a.used || usedInLedger || a.kind === 'roster') return null;
+  const why = proofProblem(a, a.paramsHash);
+  if (!why) return null;
+  const label = teamEnabled() ? (teamNeedsOwnerKey() ? 'approved (unsigned: not usable without an owner key)' : 'approved (quorum not met: not usable)')
+    : ownerKeyConfigured() ? 'approved (unsigned: no valid owner signature, not usable)'
+    : 'approved (unsigned: not usable without an owner key)';
+  return { label, why };
+};
+const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...((n) => n && { usable: false, not_usable: n.why, effective_status: n.label })(notUsable(a, usedInLedger)), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
 // A pending x402 request: the owner's budget sessions for its merchant host (and its agent), with what each has left, so
 // the owner sees why this payment was not covered and what a session already allows. Read live, display only: it is not
 // part of what a decision link or passkey binds (decisions.js contentDigest) and it never decides anything.
@@ -134,7 +145,13 @@ function boundedDetails(d) {
  * only a shortened diff of both addresses, never the known address in full or its source (those are for the owner's
  * channels and the CLI). Everything else as stored.
  */
-export const agentApprovalView = (a) => (a && Array.isArray(a.reasons) ? { ...a, reasons: a.reasons.map(agentReason) } : a);
+// An approval the server would refuse to use reads as its effective state ("approved (unsigned: not usable without an
+// owner key)"), never a bare "approved" the agent might relay (RT-AQ-6); `usable: false` and `not_usable` say why.
+export const agentApprovalView = (a) => {
+  if (!a || typeof a !== 'object') return a;
+  const v = a.effective_status ? { ...a, status: a.effective_status } : a;
+  return Array.isArray(v.reasons) ? { ...v, reasons: v.reasons.map(agentReason) } : v;
+};
 
 export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null }) {
   const now = Date.now();
@@ -237,6 +254,8 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // a passkey approval (passkeys.js, preview: LEEWAY_PASSKEY=preview): the assertion signed a challenge over this request's
     // id, parameters hash and the use-by time fixed when the page was opened; it is checked again here, under the lock
     const pk = decision === 'approve' && signer && typeof signer === 'object' && signer.via === 'passkey' ? signer : null;
+    // without an owner key (1.3.0, owner.js ownerProofRequired) a passkey proves nothing: its enrollment was not signed
+    if (pk && !ownerKeyConfigured() && ownerProofRequired()) throw new Error(`approve refused: passkey approvals need an owner key. ${noKeyHint}`);
     if (decision === 'approve') {
       let useBy, proof;
       if (pk) {
@@ -250,6 +269,9 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
         proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
       }
       if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat, or from a decision link confirmed with the owner passphrase');
+      // without an owner key and without the opt-out only the Telegram owner chat can approve (its attestation is checked
+      // again when the approval is used); the CLI, the admin endpoint and a decision link cannot
+      if (ownerProofRequired() && !proof) throw new Error(`approve refused: no owner key. ${noKeyHint} Telegram approvals still work.`);
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;
@@ -318,7 +340,7 @@ function teamDecide(db, a, decision, by, { signer, approver, vote = null }) {
     refuse('no quorum recorded', `approval ${a.id} has no quorum recorded in the ledger (it was requested before team approvals were set up, or edited): deny it and ask the agent to request it again`);
   }
   const ap = getApprover(approver);
-  if (!ap) refuse('not an active approver', `${approver} is not an active registered approver`);
+  if (!ap) refuse('not an active approver', notApproverMessage(approver));
   const want = decision === 'approve' ? 'approve' : 'deny';
   // a vote signed elsewhere (teamhttp.js): a key signature by this approver over exactly this request, decision and window
   if (vote) {
@@ -362,11 +384,18 @@ function unusable(a, hash, agentId = null) {
   if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
   if ((a.agentId ?? null) !== (agentId == null || agentId === '' ? null : String(agentId))) return `approval ${a.id} was requested by another agent: it can only be used by the agent that asked for it`;
   if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
+  return proofProblem(a, hash);
+}
+// Whether an approved request carries what this server needs to use it: the team's quorum, a valid owner signature, or
+// (no owner key, no opt-out) a valid Telegram attestation. Null when it does, else why not. unusable() and pub() share it,
+// so approval_status reports the state the server acts on, not just the stored "approved".
+function proofProblem(a, hash) {
   if (teamEnabled()) {
     // team mode: M distinct approvers' signatures over (id, these parameters, useBy), each recorded in the ledger,
     // against the quorum recorded at creation (raised by today's rules); a deny in the ledger vetoes it. No owner override:
     // an approval decided outside team mode (or marked approved in the file) has no recorded quorum and is refused
     if (!a.team || !teamNeed(a)) return `approval ${a.id} has no quorum recorded in the ledger: it cannot be used in team mode`;
+    if (teamNeedsOwnerKey()) return `approval ${a.id} cannot be used: ${TEAM_NO_KEY_HINT}`;
     const t = teamTally(a);
     if (t.denied) return `approval ${a.id} was denied by ${t.denials.join(', ')}`;
     if (!t.met) return `approval ${a.id} does not have its quorum: ${progressText(t)}`;
@@ -375,6 +404,9 @@ function unusable(a, hash, agentId = null) {
   // the signature covers the id, the parameters actually being executed and the use-by time
   // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked
   if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
+  // no owner key and no opt-out (1.3.0): only a valid Telegram attestation counts, so an approval written by the CLI, the
+  // admin endpoint or into approvals.json by another process (the agent) cannot be used
+  if (!ownerKeyConfigured() && ownerProofRequired() && !(a.proof?.via === 'telegram' && verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} was not approved in the Telegram owner chat and there is no owner key: it cannot be used (${OWNER_KEY_HINT})`;
   return null;
 }
 

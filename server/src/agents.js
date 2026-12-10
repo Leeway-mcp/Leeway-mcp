@@ -16,8 +16,13 @@
 //
 // With an owner key (owner.js), each registry entry must carry the owner's signature over all its fields
 // (`agents add|rotate|disable` sign it after the passphrase prompt): an entry added or edited without the key is
-// refused. Disabling an agent and rotating its token are also written to the hash-chained ledger, so restoring an
-// older copy of the file does not bring a disabled agent or an old token back.
+// refused. Without an owner key (1.3.0, owner.js ownerProofRequired) no entry can carry that signature, so none counts:
+// anything running as the server's OS user, including an agent, could have written or widened it (raised its own cap,
+// added a `full` agent). Every agent is then refused (status `unsigned`; a stdio server in multi-agent mode does not
+// start), never given wider limits, unless the server itself runs with LEEWAY_UNKEYED_OWNER=agent-can-approve (read
+// once at start, environment only). An opt-out set on one CLI command changes nothing for the server.
+// Disabling an agent and rotating its token are also written to the hash-chained ledger, so restoring an older copy of
+// the file does not bring a disabled agent or an old token back.
 //
 // HTTP: each request authenticates as one agent (Authorization: Bearer <agent token>); the token's SHA-256 is
 // compared in constant time against every registered hash, disabled ones included, and the decision is made only
@@ -28,7 +33,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { configErrors, counterpartyEntryError, normCounterparty } from './config.js';
 import { readConfigFile, writeConfigFile, MAX_CONFIG_BYTES } from './configfile.js';
-import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, requireOwnerKey, proofFor, verifyProof, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { resolveTools, activeTools, PROFILES } from './profiles.js';
 import { policy, setAgentResolver, recordAgentEvent, agentRevocations, ledgerRewind } from './policy.js';
 import { execution } from './wallet.js';
@@ -61,7 +66,14 @@ export function registrySource(e = env) {
 
 // What the owner signs for an entry: every stored field except the signature itself.
 const agentPayload = (e) => { const { proof, ...rest } = e; return { t: 'leeway-agent', v: 1, ...rest }; };
-const signedOk = (e) => !ownerKeyConfigured() || (e.proof?.via === 'owner' && verifyProof(agentPayload(e), e.proof));
+// An entry counts with a valid owner signature; an unsigned one only when no proof is required (no owner key and the
+// server started with the opt-out). Without an owner key and without the opt-out nothing can be signed: every entry is
+// unsigned and refused (fail closed: the agent gets nothing, never the global limits instead of its own).
+const signedOk = (e) => !ownerProofRequired() || (e.proof?.via === 'owner' && verifyProof(agentPayload(e), e.proof));
+/** True when registry entries cannot count because there is no owner key and no opt-out (1.3.0). */
+export const registryNeedsOwnerKey = () => !ownerKeyConfigured() && ownerProofRequired();
+/** The one-line instruction for an install whose registry entries cannot count (no owner key, no opt-out). */
+export const REGISTRY_NO_KEY_HINT = `multi-agent mode needs an owner key: without one, agents.json entries are not signed and anything running as this OS user (including an agent) could have added or widened them, so every agent is refused. Run \`leeway-mcp owner-key init\` in your own terminal, restart the server, check \`leeway-mcp agents list\` and run \`leeway-mcp agents rotate <id>\` for each agent (signs its entry; the agent gets a new token); or set ${UNKEYED_ENV}=${UNKEYED_VALUE} in the server environment to accept the risk`;
 
 /**
  * Parses and validates registry JSON ({"agents":[...]} or a bare array). Strict: an unknown field, a bad id, a
@@ -163,7 +175,7 @@ function ledgerSuspect(reg, rv) {
   return null;
 }
 
-/** Status of a stored entry: active | disabled | revoked (token rotated away) | unsigned (owner key, no valid signature). */
+/** Status of a stored entry: active | disabled | revoked (token rotated away) | unsigned (no valid owner signature, while one is required). */
 function statusOf(a, reg, rv) {
   if (a.disabled || rv.disabled.has(a.id)) return 'disabled';
   if (rv.revoked.has(a.tokenHash)) return 'revoked';
@@ -242,7 +254,8 @@ export function stdioAgent() {
   const id = String(env.LEEWAY_AGENT_ID ?? '').trim();
   if (!id) throw new Error('multi-agent mode (LEEWAY_AGENTS / LEEWAY_AGENTS_FILE): set LEEWAY_AGENT_ID to the agent this stdio server runs as');
   const a = getAgent(id);
-  if (!a) throw new Error(`LEEWAY_AGENT_ID=${id} is not an active registered agent (unknown, disabled, token revoked, or unsigned with an owner key configured)`);
+  if (!a && registryNeedsOwnerKey() && load().agents.some((x) => x.id === id)) throw new Error(`LEEWAY_AGENT_ID=${id} refused: ${REGISTRY_NO_KEY_HINT}`);
+  if (!a) throw new Error(`LEEWAY_AGENT_ID=${id} is not an active registered agent (unknown, disabled, token revoked, or unsigned: no valid owner signature)`);
   return a;
 }
 
@@ -313,6 +326,7 @@ const csv = (v) => (v == null || v === '' ? undefined : String(v).split(',').map
  * opts: { name, profile, tools, daily, perTx, hardCap, maxTxPerHour, maxMicroPerHour, allowlist, chains }
  */
 export function addAgent(id, opts = {}, { signer = null, now = Date.now() } = {}) {
+  requireOwnerKey('agents add'); // no owner key and no opt-out: refused before anything is written (the CLI gate says it first)
   const file = writableFile();
   const agents = readForWrite(file);
   const key = String(id ?? '').trim();
@@ -339,6 +353,7 @@ export function addAgent(id, opts = {}, { signer = null, now = Date.now() } = {}
 
 /** Owner-only: new token for an agent; the old one is revoked in the ledger at once. Returns the new token ONCE. */
 export function rotateAgent(id, { signer = null, now = Date.now() } = {}) {
+  requireOwnerKey('agents rotate');
   const file = writableFile();
   const agents = readForWrite(file);
   const i = agents.findIndex((a) => a.id === String(id));

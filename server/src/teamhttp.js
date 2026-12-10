@@ -39,7 +39,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { getApprover, signVote, listApprovers, rosterState, proposeRosterChange, teamEnabled, teamClientFile, payloadHash, APPROVER_ID_RE } from './team.js';
+import { getApprover, signVote, listApprovers, rosterState, proposeRosterChange, teamEnabled, teamClientFile, payloadHash, APPROVER_ID_RE, notApproverMessage } from './team.js';
 import { teamGrantPayload } from './grantpayload.js';
 import { canonical, sigHash, fingerprint } from './teamlog.js';
 import { listApprovals, getApproval, voteRef, decide, createApproval, pendingRosterChanges, APPROVAL_ID_RE } from './approvals.js';
@@ -98,7 +98,7 @@ export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0),
   const id = (m2 ?? m1)[1], ts = (m2 ?? m1)[2];
   if (Math.abs(now - Number(ts)) > AUTH_SKEW_MS) return { ok: false, error: 'the request signature is too old or too far ahead: check the clocks' };
   const ap = getApprover(id);
-  if (!ap) return { ok: false, error: `${id} is not an active registered approver` };
+  if (!ap) return { ok: false, error: notApproverMessage(id) };
   const payload = m2 ? authPayloadV2({ approver: id, method: req.method, path, host: hostOf(req), body: sha256hex(body), nonce: m2[3], ts }) : authPayload({ approver: id, method: req.method, path, ts });
   let good = false;
   try { good = crypto.verify(null, Buffer.from(canonical(payload)), ap.key, Buffer.from(m2 ? m2[4] : m1[3], 'base64')); } catch { good = false; }

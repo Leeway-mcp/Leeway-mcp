@@ -56,6 +56,9 @@ const DEMO_CONFIG = {
 const { generatePrivateKey } = await import('viem/accounts');
 Object.assign(process.env, {
   HOME: dir, USERPROFILE: dir, LEEWAY_CONFIG: 'none',
+  // a throwaway demo with no owner key: step 3 approves through decide() like the CLI, which needs this opt-out since
+  // 1.3.0. A real install sets an owner key instead (docs/ISOLATION.md); the demo never touches your own settings
+  LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'),
   LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
   ...DEMO_CONFIG,

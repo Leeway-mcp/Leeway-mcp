@@ -86,6 +86,8 @@ def demo_env(state: str, execution: bool, agent_key: str | None = None) -> dict[
     env = {k: "" for k in STATE_PATHS + CHANNELS}
     env.update({k: os.environ[k] for k in ("PATH", "SystemRoot", "SYSTEMROOT", "ComSpec", "PATHEXT", "npm_config_cache") if k in os.environ})
     env.update({
+        # throwaway demo state with no owner key: the owner's `approve` needs this opt-out (1.3.0); never in a real setup
+        "LEEWAY_UNKEYED_OWNER": "agent-can-approve",
         "HOME": state, "USERPROFILE": state, "LEEWAY_CONFIG": "none", "LEEWAY_AGENTS": "", "LEEWAY_APPROVERS": "", "LEEWAY_QUORUM": "",
         "LEEWAY_EXECUTION": "on" if execution else "off", "LEEWAY_EXECUTION_CHAINS": "base-sepolia",
         "LEEWAY_AGENT_KEY": agent_key or "",

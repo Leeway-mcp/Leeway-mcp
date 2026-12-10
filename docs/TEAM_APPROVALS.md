@@ -15,7 +15,7 @@ One owner deciding everything does not fit a team that shares a treasury. Team a
 
    (`approver-key init alice` creates the key alone, without remembering a server.)
 
-2. On the server, the owner writes the first roster: the approvers and the quorum rules. With an owner key, it is signed with it (owner passphrase); its hash is recorded in the ledger.
+2. On the server, the owner writes the first roster: the approvers and the quorum rules. It is signed with the owner key (owner passphrase); its hash is recorded in the ledger. Since 1.3.0 team mode needs an owner key: without one, `team init` and `approvers add` are refused and no approver's vote counts, anchored roster or not, unless the server runs with `LEEWAY_UNKEYED_OWNER=agent-can-approve` (threat model S47).
 
    ```bash
    npx leeway-mcp team init --quorum "default=1;over:500=2;authority=2;agent:treasury=2" \

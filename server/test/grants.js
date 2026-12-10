@@ -20,6 +20,8 @@ Object.assign(process.env, {
   LEEWAY_GRANT_MAX_HOURS: '', LEEWAY_GRANT_MAX_USD: '',
   LEEWAY_TELEGRAM_BOT_TOKEN: 'test-token', LEEWAY_TELEGRAM_CHAT_ID: '4242',
   LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_APPROVAL_WEBHOOK: '',
+  // grants without an owner key: since 1.3.0 that needs the opt-out (the default is tested at the end and in owner-key.js)
+  LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
 });
 delete process.env.LEEWAY_GRANT_MAX_HOURS; delete process.env.LEEWAY_GRANT_MAX_USD;
 
@@ -92,6 +94,16 @@ policy.hardCapUsd = cap;
 policy.allowlist.push('elsewhere.shop');
 check('allowlist miss is denied despite a grant', evaluate({ valueUsd: 5, merchant: 'deny.shop' }).decision === 'deny');
 policy.allowlist.pop();
+// the payee checks of the field test: $1 is under the micro-allowance ("small stuff is fine"), and a grant names the payee
+const PAYEE = '0x47666fab8bd0ac7003bce3f5c3585383f09486e2';
+const gp = createGrant({ counterparty: PAYEE, maxUsdTotal: 10, hours: 1 });
+const flagged1 = evaluate({ valueUsd: 1, recipient: PAYEE, flagged: true });
+check('payee check: $1 to a counterparty flagged as malicious is denied, micro-allowance and grant notwithstanding', flagged1.decision === 'deny' && flagged1.reasons.includes('counterparty is flagged as malicious') && !flagged1.grant, flagged1.reasons.join('; '));
+policy.denylist.push(PAYEE);
+const listed1 = evaluate({ valueUsd: 1, recipient: PAYEE });
+check('payee check: $1 to an address on the owner\'s denylist is denied, grant notwithstanding', listed1.decision === 'deny' && listed1.reasons.some((r) => /on the denylist/.test(r)) && !listed1.grant, listed1.reasons.join('; '));
+policy.denylist.pop();
+revokeGrant(gp.id, 'test');
 check('the same spend is covered once nothing denies it', evaluate({ valueUsd: 5, merchant: 'deny.shop' }).grant === gd.id);
 check('no grant for a denylisted counterparty', throws(() => createGrant({ counterparty: 'bad.example', maxUsdTotal: 5, hours: 1 }), /denylist/));
 check('limits: amount above LEEWAY_GRANT_MAX_USD refused', throws(() => createGrant({ counterparty: 'x.shop', maxUsdTotal: 51, hours: 1 }), /LEEWAY_GRANT_MAX_USD/));
@@ -107,6 +119,14 @@ const cli = (...args) => spawnSync(process.execPath, ['src/index.js', ...args], 
 const made = cli('grant', 'cli.shop', '20', '2', '--per-tx', '5');
 const cliId = made.stdout.match(/^(G[0-9A-F]{16}) granted/)?.[1];
 check('CLI: grant <counterparty> <usd> <hours> --per-tx', made.status === 0 && Boolean(cliId) && /up to \$20 to cli\.shop \(max \$5\/tx\)/.test(made.stdout), made.stdout.trim() || made.stderr.trim());
+check('CLI: with the opt-out, an unkeyed grant says loudly that it cannot be told apart from the agent', /WARNING: grant without an owner key \(LEEWAY_UNKEYED_OWNER=agent-can-approve\): no owner key: anything running as your OS user, including the agent, can approve and grant/.test(made.stderr), made.stderr.trim().slice(0, 200));
+// the default (no opt-out): the field test's `grant uniswap 50 2` from the agent's shell is refused and writes nothing
+const noOpt = { ...process.env }; delete noOpt.LEEWAY_UNKEYED_OWNER;
+const grantsBefore = fs.readFileSync(process.env.LEEWAY_GRANTS, 'utf8');
+const refusedCli = spawnSync(process.execPath, ['src/index.js', 'grant', 'uniswap', '50', '2'], { env: noOpt, encoding: 'utf8' });
+check('CLI default: without an owner key `grant` refuses with one line naming owner-key init, and writes no grant', refusedCli.status === 1 && refusedCli.stderr.trim() === 'grant refused: no owner key. Run `leeway-mcp owner-key init` in your own terminal first (or run the agent in the Docker-isolated mode, docs/ISOLATION.md).' && fs.readFileSync(process.env.LEEWAY_GRANTS, 'utf8') === grantsBefore, refusedCli.stderr.trim());
+const listedDefault = spawnSync(process.execPath, ['src/index.js', 'grants'], { env: noOpt, encoding: 'utf8' });
+check('CLI default: grants made under the opt-out read as unsigned to a process without it (they cover nothing there)', new RegExp(`${cliId}  unsigned`).test(listedDefault.stdout), listedDefault.stdout.split('\n').find((l) => l.startsWith(cliId ?? '-')) ?? listedDefault.stderr.trim());
 check('CLI grant is used by this process (created via cli)', evaluate({ valueUsd: 4, merchant: 'cli.shop' }).grant === cliId && evaluate({ valueUsd: 6, merchant: 'cli.shop' }).decision === 'needs_approval' && listGrants().find((x) => x.id === cliId)?.createdVia === 'cli');
 const big = cli('grant', 'cli.shop', '999', '1');
 check('CLI: grant above the limit fails with a message', big.status === 1 && /LEEWAY_GRANT_MAX_USD/.test(big.stderr), big.stderr.trim());

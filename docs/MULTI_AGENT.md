@@ -15,7 +15,9 @@ Without a registry, Leeway runs in single-agent mode, exactly as before. Several
 ## Quick start
 
 ```bash
-# 1. Register agents (owner only; with an owner key you are asked for the passphrase)
+# 0. Create the owner key first, in your own terminal (since 1.3.0 multi-agent mode needs one, or the opt-out below)
+npx leeway-mcp owner-key init
+# 1. Register agents (owner only; you are asked for the owner passphrase)
 npx leeway-mcp agents add research --name "Research bot" --profile readonly
 npx leeway-mcp agents add buyer    --name "API buyer"    --profile payments --daily 5 --per-tx 0.5 --allowlist api.example.com
 npx leeway-mcp agents add trader   --name "Trader"       --profile full     --daily 20 --per-tx 10 --hard-cap 15 --chains base-sepolia
@@ -141,5 +143,5 @@ In single-agent mode it shows the global limits. `spending_report` is scoped to 
 
 - One signer per server: every agent signs through the server's `LEEWAY_SIGNER` (the local key, a smart account, a Privy or Turnkey wallet, a Safe: [SIGNERS.md](SIGNERS.md)). A registry entry cannot carry signer settings (it is refused); for separate wallets run separate servers.
 - The agents share one wallet. Per-agent budgets are enforced by the server, like every other Leeway limit (see THREAT_MODEL L1). On-chain per-agent limits are a 0.8 topic.
-- Without an owner key, any process running as the server's OS user can edit the registry and add or widen an agent (still within the global limits). Use an owner key and run the server as a separate OS user (THREAT_MODEL L2).
+- Without an owner key, any process running as the server's OS user could edit the registry and add or widen an agent, so since 1.3.0 the server refuses every agent then (status `unsigned`; a stdio server started as one does not start) and `agents add` / `rotate` refuse, with one line saying what to do. After `owner-key init` and a restart, run `agents rotate <id>` for each existing agent (it signs the entry; the agent gets a new token). The opt-out `LEEWAY_UNKEYED_OWNER=agent-can-approve` in the server environment brings back the unsigned registry for throwaway setups; then any such process can add or widen an agent (within the global limits). Use an owner key and run the server as a separate OS user (THREAT_MODEL S47, L2).
 - An inline registry (`LEEWAY_AGENTS`) is edited in the client or service env; the CLI cannot change it, and disabling an inline agent means removing it from the env.

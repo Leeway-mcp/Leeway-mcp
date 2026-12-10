@@ -45,8 +45,9 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 ```bash
 npx leeway-mcp try             # 1.2.0: 60-second offline demo, a scripted agent against the real policy engine (docs/TRY.md)
 npx leeway-mcp init            # setup wizard: tighten-only ~/.leeway-mcp/config.env + client config snippets
+npx leeway-mcp owner-key init  # FIRST, yourself, before the agent has a shell: without an owner key, approve/grant/session start are refused (1.3.0)
 npx leeway-mcp init-wallet     # agent hot wallet
-npx leeway-mcp approve <id>    # approve a parked spend
+npx leeway-mcp approve <id>    # approve a parked spend (owner passphrase)
 npx leeway-mcp radar --days 7  # spend radar: analytics and anomaly alerts from the verified ledger
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
 npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
