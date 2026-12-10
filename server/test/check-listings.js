@@ -183,6 +183,14 @@ const token = JSON.parse(fx('ghcr-token.json')).token;
   check('runChecks refuses a version that is not X.Y.Z (it goes into URLs)', /not a version/.test(threw ?? ''));
 }
 
+{
+  let pulled = 0, cancelled = false;
+  const endless = new ReadableStream({ pull(c) { pulled++; c.enqueue(new Uint8Array(64 * 1024).fill(65)); }, cancel() { cancelled = true; } });
+  const body = await m.readCapped(new Response(endless), 200 * 1024);
+  check('an endless body is cut at the cap and the download cancelled', body.length === 200 * 1024 && cancelled && pulled < 10, `${body.length} bytes, ${pulled} chunks, cancelled ${cancelled}`);
+  check('a short body is read whole', (await m.readCapped(new Response('{"a":1}'), 1024)) === '{"a":1}');
+}
+
 /* ---------------- the CLI with the network off ---------------- */
 {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'check-listings-'));

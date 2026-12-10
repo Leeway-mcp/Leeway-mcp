@@ -157,16 +157,30 @@ export function errorKind(e) {
   return 'unreachable';
 }
 
+// Reads at most `max` bytes of a body and stops the download there (a huge or endless answer cannot fill memory).
+export async function readCapped(res, max) {
+  const reader = res.body && typeof res.body.getReader === 'function' ? res.body.getReader() : null;
+  if (!reader) { const t = await res.text(); return t.length > max ? t.slice(0, max) : t; }
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const room = max - size;
+    chunks.push(value.byteLength > room ? value.subarray(0, room) : value);
+    size += Math.min(value.byteLength, room);
+    if (size >= max) { await reader.cancel().catch(() => {}); break; }
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
+}
+
 async function request(fetchImpl, url, { method = 'GET', headers = {}, timeoutMs, maxBody = MAX_BODY } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(Object.assign(new Error(`timed out after ${timeoutMs} ms`), { name: 'TimeoutError' })), timeoutMs);
   try {
     const res = await fetchImpl(url, { method, headers: { 'user-agent': USER_AGENT, ...headers }, redirect: 'follow', signal: ctl.signal });
     let body = '';
-    if (method !== 'HEAD') {
-      body = await res.text();
-      if (body.length > maxBody) body = body.slice(0, maxBody);
-    }
+    if (method !== 'HEAD') body = await readCapped(res, maxBody);
     return { ok: true, status: res.status, body, headers: res.headers, url: res.url || url };
   } catch (e) {
     const err = ctl.signal.aborted ? Object.assign(new Error(`timed out after ${timeoutMs} ms`), { name: 'TimeoutError' }) : e;
