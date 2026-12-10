@@ -17,6 +17,7 @@ Everything here runs on testnet (Base Sepolia) or signs nothing at all. None of 
 | [Python: OpenAI Agents SDK and LangChain](python.md) | a Python agent on Leeway's MCP server, with a refused and a parked x402 payment in the framework's own approval flow |
 | [Pydantic AI](pydantic-ai.md) | a Pydantic AI agent whose parked spends arrive as deferred tool calls (`DeferredToolRequests`) and whose refused spends are tool errors the model sees |
 | [CrewAI](crewai.md) | a CrewAI crew whose refused spends are `ToolFailure`s and whose parked spends wait for the owner, then run once on the next kickoff (CrewAI has no tool-call interrupt) |
+| [Approve once: budget sessions](approve-once.md) | one decision that covers many small x402 payments to named merchants, what is left shown everywhere, and `session suggest` proposing the next session from your approvals |
 | [Leeway Firewall](firewall.md) | Leeway's limits, approvals and ledger in front of a wallet it does not control, by changing one RPC URL |
 | [A policy file](policy-file.md) | a `leeway.policy.json` with fixture tests and a replay against your ledger, ready for review and CI |
 | [A policy template](policy-v2-templates.md) | a template copied with `policy init --template`, three rules changed (allow-list, weekly budget per vendor, local hours), tested and replayed |
