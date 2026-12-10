@@ -16,7 +16,7 @@ import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wa
 import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls } from './data.js';
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
-import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint, unkeyedOwnerActions, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded, readConfigFile } from './configfile.js';
@@ -564,7 +564,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (keyErrors.length) for (const e of keyErrors) bad('owner key', e, 'the server and every command refuse to start until the owner key is valid again (it is never ignored)');
   else if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
   else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
-  else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
+  // a warning, not a failure: in a container or as a separate OS user the opt-out can be a deliberate choice (isolation is
+  // then the boundary), and doctor --health must not fail a container over it; the text says plainly what it means
+  else if (unkeyedOwnerActions()) warn('owner key', `NONE, and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: ${NO_OWNER_KEY_WARNING}, with nothing more than the CLI, the admin endpoint, a decision link or an edit of approvals.json / grants.json`, `run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or run the agent in the Docker-isolated mode (docs/ISOLATION.md)`);
+  else warn('owner key', `NONE: ${NO_OWNER_KEY_WARNING} by changing Leeway's settings and files (threat model L2). Since 1.3.0 approve, grant and session start are refused without one and unsigned approvals and grants count for nothing; Telegram approvals still work`, 'run `leeway-mcp owner-key init` in your own terminal, then set LEEWAY_OWNER_PUBKEY to the printed key; or run the agent in the Docker-isolated mode (docs/ISOLATION.md)');
+  if (ownerKeyConfigured() && unkeyedOptOutSet()) warn('owner key', `${UNKEYED_ENV} is set but changes nothing while an owner key is configured`, `remove ${UNKEYED_ENV} from the environment`);
 
   // isolation: is the server separated from the agent's OS user? (docs/ISOLATION.md)
   const iso = isolationSignals({ env });

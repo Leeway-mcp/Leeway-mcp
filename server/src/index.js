@@ -82,7 +82,7 @@ import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
-import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster } from './team.js';
 import { recordApproverEvent, ledgerSnapshot } from './policy.js';
@@ -153,6 +153,10 @@ const showRequest = (id) => {
 };
 // With an owner key, approving and granting from the CLI needs the owner passphrase, typed in a terminal.
 const ownerSigner = async () => (ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this decision): ')) : null);
+// Without an owner key (1.3.0) an owner action that widens what the agent may spend is refused before anything is asked
+// or written, with the one-line instruction; with LEEWAY_UNKEYED_OWNER=agent-can-approve it runs and says, every time,
+// that nothing tells it apart from the agent. The server applies the same rule when the record is used (owner.js).
+const ownerGate = (what) => { requireOwnerKey(what); if (unkeyedOwnerActions()) console.error(`[leeway-mcp] ${unkeyedActionWarning(what)}`); };
 // Team approvals: every --as <approver> unlocks that approver's own key with that approver's passphrase (a terminal
 // prompt each); --key-file overrides the key path when one approver signs.
 const approverSigners = async () => {
@@ -343,6 +347,7 @@ switch (cmd) {
         console.log(`${a.id} ${a.status}: ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}${a.status === 'approved' && a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
         break;
       }
+      if (cmd === 'approve') ownerGate('approve');
       // with an owner key, show what is being signed before asking for the passphrase
       if (cmd === 'approve' && ownerKeyConfigured()) showRequest(argv[1]);
       const signer = cmd === 'approve' ? await ownerSigner() : null;
@@ -365,6 +370,7 @@ switch (cmd) {
     const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !['--per-tx', '--agent', '--as', '--key-file'].includes(all[i - 1]));
     if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
     try {
+      if (!teamEnabled()) ownerGate('grant');
       const team = teamEnabled() ? await approverSigners() : null;
       if (team && !team.length) needAs('a grant');
       const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), agent: opt('agent'), createdVia: 'cli', ...(team ? { approvers: team } : { signer: await ownerSigner() }) });
@@ -404,6 +410,7 @@ switch (cmd) {
         const merchants = opts('merchant');
         const tplMerchants = template ? sessionTemplates().find((t) => t.name === template.toLowerCase())?.merchants.length : 0;
         if (template ? !merchants.length && !tplMerchants : !merchants.length || !opt('budget') || !opt('per-payment') || !opt('hours')) throw new Error(usage());
+        if (!teamEnabled()) ownerGate('session start');
         const team = teamEnabled() ? await approverSigners() : null;
         if (team && !team.length) needAs('a session');
         const s = createSession({ merchants: merchants.length ? merchants : undefined, budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments'), template, agent: opt('agent'), createdVia: 'cli', ...(team ? { approvers: team } : { signer: await ownerSigner() }) });
@@ -475,6 +482,7 @@ switch (cmd) {
             for (const s of signers) v = decideIntent(argv[2], sub, `cli:${s.id}`, { signer: s.key, approver: s.id });
             console.log(`${v.id} ${v.status}${v.valid_until ? `: valid until ${when(v.valid_until)}` : ''}${v.quorum ? `  · quorum ${v.quorum.progress}` : ''}`);
           } else {
+            if (sub === 'approve') ownerGate('intent approve');
             const v = decideIntent(argv[2], sub, 'cli', { signer: sub === 'approve' ? await ownerSigner() : null });
             console.log(sub === 'approve' ? `${v.id} approved: valid until ${when(v.valid_until)}${v.signed_via ? ` (signed: ${v.signed_via})` : ''}` : `${v.id} denied`);
           }
@@ -495,11 +503,13 @@ switch (cmd) {
         console.log(`Owner key created: ${k.file}`);
         console.log(`  public key ${k.publicKey}`);
         console.log(`  fingerprint ${ownerKeyFingerprint(k.publicKey)}`);
-        console.log('From the next server start, approvals and grants count only when signed with it (CLI on a terminal) or pressed in the Telegram owner chat.');
+        console.log('From the next server start, approvals and grants count only when signed with it (CLI, with your passphrase) or pressed in the Telegram owner chat. Keep the passphrase to yourself: it, not the terminal, is what tells you apart from the agent.');
         console.log('Pin it in the MCP client config env (not in config.env) so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
       } else if (argv[1] === 'show') {
         console.log(ownerKeyConfigured() ? `owner key ${ownerPublicKeyB64()} (${process.env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})
-  fingerprint ${ownerKeyFingerprint(ownerPublicKeyB64())} (SHA-256 of the public key)` : 'no owner key: approvals from the CLI, the admin endpoint or the approvals file are not authenticated. Run `leeway-mcp owner-key init`.');
+  fingerprint ${ownerKeyFingerprint(ownerPublicKeyB64())} (SHA-256 of the public key)` : unkeyedOwnerActions()
+          ? `${NO_OWNER_KEY_WARNING} (${UNKEYED_ENV}=${UNKEYED_VALUE} is set). Run \`leeway-mcp owner-key init\` in your own terminal.`
+          : `${NO_OWNER_KEY_WARNING} by editing Leeway's settings and files. Approve, grant and session start are refused without one: ${OWNER_KEY_HINT}.`);
       } else throw new Error('usage: leeway-mcp owner-key init | show');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
@@ -521,6 +531,7 @@ switch (cmd) {
       } else if (sub === 'add') {
         const id = argv[2] && !argv[2].startsWith('--') ? argv[2] : null;
         if (!id) throw new Error('usage: leeway-mcp agents add <id> [--name "Research bot"] [--profile readonly|payments|full | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD] [--max-tx-per-hour N] [--max-micro-per-hour N] [--allowlist host1,host2] [--chains base-sepolia]');
+        ownerGate('agents add');
         const signer = await ownerSigner();
         const r = addAgent(id, { name: opt('name'), profile: opt('profile'), tools: opt('tools'), daily: opt('daily'), perTx: opt('per-tx'), hardCap: opt('hard-cap'), maxTxPerHour: opt('max-tx-per-hour'), maxMicroPerHour: opt('max-micro-per-hour'), allowlist: opt('allowlist'), chains: opt('chains') }, { signer });
         console.log(`Agent ${r.agent.id} added to ${r.file}. Its token (shown ONCE, only its SHA-256 is stored):\n\n  ${r.token}\n`);
@@ -529,6 +540,7 @@ switch (cmd) {
         if (!registrySource().kind) console.log(`Turn multi-agent mode on: set LEEWAY_AGENTS_FILE=${r.file} in the server env (env only, never config.env).`);
       } else if (sub === 'rotate') {
         if (!argv[2]) throw new Error('usage: leeway-mcp agents rotate <id>');
+        ownerGate('agents rotate');
         const r = rotateAgent(argv[2], { signer: await ownerSigner() });
         console.log(`Agent ${r.agent.id}: new token (shown ONCE; the old one is revoked now):\n\n  ${r.token}\n`);
       } else if (sub === 'disable') {
@@ -578,6 +590,7 @@ switch (cmd) {
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('acknowledge-rewind is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       const rw = ledgerRewind();
       if (!rw.rewound) { console.log('The ledger has not gone backwards: nothing to acknowledge.'); break; }
+      ownerGate('acknowledge-rewind');
       console.error(`The spend ledger went backwards: ${rw.detail}.`);
       console.error('Acknowledging accepts the ledger as it is now: spends, grant and session usage and used-approval records in the lost entries are gone for good.');
       console.error('If you have a backup of the newest ledger.jsonl and ledger.head.json, restore those instead (Ctrl+C to cancel).');
@@ -900,6 +913,8 @@ switch (cmd) {
       }
       if (sub === 'add') {
         tty();
+        // without an owner key a passkey proves nothing (its enrollment would be unsigned): it needs one, opt-out or not
+        if (!ownerKeyConfigured()) throw new Error(`passkey add refused: passkey approvals need an owner key. ${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`);
         const signer = ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the new passkey): ')) : null;
         const { url, token, exp } = beginEnrollment({ label: opt('label', 'passkey') });
         console.error(`Open this link on the device that will hold the passkey (works once, until ${new Date(exp).toISOString().slice(11, 16)} UTC):\n\n  ${url}\n\nThe decision endpoint must be running (leeway-mcp decisions, or http) with LEEWAY_PASSKEY=preview. Waiting...`);
@@ -961,7 +976,7 @@ switch (cmd) {
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
     try { await startProxy(s, { version: VERSION }); } catch (e) { console.error(`[leeway-firewall] refusing to start: ${e.message}`); process.exit(1); }
     startTelegramPolling();
-    if (!ownerKeyConfigured()) console.error('[leeway-firewall] warning: no owner key. Any process running as this OS user can approve through the CLI or the approvals file. Run `leeway-mcp owner-key init`.');
+    for (const l of noOwnerKeyLines()) console.error(`[leeway-firewall] ${l}`);
     break;
   }
   default: {
@@ -1014,14 +1029,21 @@ async function startStdioDecisions() {
   }
 }
 
+// The start-up warning without an owner key (1.3.0): the plain sentence, then what Leeway does about it in this setup.
+function noOwnerKeyLines() {
+  if (ownerKeyConfigured()) return unkeyedOptOutSet() ? [`note: ${UNKEYED_ENV} is set but an owner key is configured: it changes nothing (remove it)`] : [];
+  if (unkeyedOwnerActions()) return [`WARNING: ${NO_OWNER_KEY_WARNING}. ${UNKEYED_ENV}=${UNKEYED_VALUE} is set, so the CLI, the admin endpoint, decision links and the approvals file are trusted without any signature. Run \`leeway-mcp owner-key init\` in your own terminal and remove ${UNKEYED_ENV}, or run the agent in the Docker-isolated mode (docs/ISOLATION.md).`];
+  return [`warning: ${NO_OWNER_KEY_WARNING} by editing Leeway's settings and files. Leeway refuses approve, grant and session start from the CLI and ignores unsigned approvals and grants, but only an owner key or OS isolation is a boundary: ${OWNER_KEY_HINT}. Telegram approvals still work.`];
+}
+
 function banner(mode, agent = null) {
   const a = loadAccount();
   const remote = !['local', 'smart'].includes(signerSettings.name) ? ` · signer ${signerSettings.name}` : '';
   const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
   // a URL channel the sender refuses is not listed (enabledChannels), and the owner is told why at start-up
   for (const r of refusedChannels()) log(`warning: approval channel refused, nothing is sent to it: ${r} (use an https URL on a public host; LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine)`);
-  log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), 'cli'].join(' + ')}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
-  if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
+  log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), ...(ownerKeyConfigured() || unkeyedOwnerActions() || teamEnabled() ? ['cli'] : [])].join(' + ') || 'none (no owner key: run leeway-mcp owner-key init)'}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
+  for (const l of noOwnerKeyLines()) log(l);
 }
 
 async function serveHttp() {
@@ -1075,6 +1097,8 @@ async function serveHttp() {
         // with an owner key, approving needs the owner's signature: the admin endpoint can only deny
         if (req.method === 'POST' && m && m[2] === 'approve' && teamEnabled()) return send(res, 403, { error: 'team approvals are on: each approver approves with `leeway-mcp approve <id> --as <approver>` or their own button in the Telegram group. This endpoint can still deny.' });
         if (req.method === 'POST' && m && m[2] === 'approve' && ownerKeyConfigured()) return send(res, 403, { error: 'an owner key is configured: approve with `leeway-mcp approve <id>` in a terminal (owner passphrase) or in the Telegram owner chat. This endpoint can still deny.' });
+        // no owner key and no opt-out (1.3.0): the admin token is in the server's environment, which the agent may read
+        if (req.method === 'POST' && m && m[2] === 'approve' && ownerProofRequired()) return send(res, 403, { error: `approve refused: no owner key. ${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}. Telegram approvals still work; this endpoint can still deny.` });
         if (req.method === 'POST' && m) return send(res, 200, decide(m[1], m[2], 'admin-http'));
         return send(res, 404, { error: 'not found' });
       }

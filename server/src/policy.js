@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
-import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
@@ -105,6 +105,8 @@ export function resolveAgent(id) {
 const agentOf = (x) => (x?.agentId == null ? null : String(x.agentId));
 const sameAgent = (x, id) => agentOf(x) === (id == null || id === '' ? null : String(id));
 
+// the one-line instruction an owner action refused for lack of an owner key ends with (owner.js OWNER_KEY_HINT)
+const noKeyHint = `${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`;
 const dailyLimitUsd = usd('LEEWAY_DAILY_LIMIT_USD', 50);
 export const policy = {
   dailyLimitUsd,
@@ -963,6 +965,7 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     const payload = { t: 'leeway-rewind-ack', v: 1, detail: rw.detail, entries: v.entries, head: v.head, at };
     const proof = signer && signer !== 'telegram' ? proofFor(signer, payload) : null;
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: the acknowledgement must be signed with it (run `leeway-mcp ledger acknowledge-rewind` in a terminal and enter the owner passphrase)');
+    if (ownerProofRequired() && !proof) throw new Error(`acknowledge-rewind refused: no owner key (it lets spending resume). ${noKeyHint}`);
     const entry = appendEntry({ at, day: dayOf(at), kind: 'rewind_acknowledged', by: String(by), detail: rw.detail, previousHead: prev ? { seq: prev.seq, hash: prev.hash } : null, ...(proof && { proof }) });
     // the marker only ever moves forward on append; here it is reset to the new head on purpose
     writeMark({ seq: entry.seq, hash: entry.hash, at, acknowledged: true });
@@ -2310,7 +2313,9 @@ function dropClaim(pred) {
 // with an owner key, a grant without a valid owner signature or Telegram attestation covers nothing
 // team mode (team.js): the owner signature is replaced by the quorum of approver votes, recorded in the ledger
 const grantCtx = (g) => ({ kind: 'grant', valueUsd: g.maxUsdTotal, agentId: g.agentId ?? null });
-const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met : ownerKeyConfigured() && !verifyProof(grantPayload(g), g.proof));
+// without an owner key (1.3.0) the same holds unless the owner opted out (owner.js ownerProofRequired): only a Telegram
+// attestation can then sign a grant, so a grant written by the CLI or into grants.json by another process covers nothing
+const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met : ownerProofRequired() && !verifyProof(grantPayload(g), g.proof));
 
 function grantView(g, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
@@ -2406,6 +2411,7 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
   else {
     const proof = proofFor(signer, grantPayload(g));
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (ownerProofRequired() && !proof) throw new Error(`grant refused: no owner key. ${noKeyHint}`);
     if (proof) g.proof = proof;
   }
   if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: g.agentId ?? null }, t);
@@ -2550,7 +2556,7 @@ function sessionView(s, c, now, claims = readClaims()) {
   if (s.endedAt || c.ended.has(s.id)) endedSeen.add(s.id);
   const ended = endedSeen.has(s.id);
   const status = !wellFormed(s) ? 'invalid' : ended ? 'ended' : !(t < Date.parse(s.expiresAt)) ? 'expired'
-    : (teamEnabled() ? !teamQuorum(c, 'session', s.id, sessionPayload(s), s.expiresAt, s.quorum, sessionCtx(s)).met : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof)) ? 'unsigned'
+    : (teamEnabled() ? !teamQuorum(c, 'session', s.id, sessionPayload(s), s.expiresAt, s.quorum, sessionCtx(s)).met : ownerProofRequired() && !verifyProof(sessionPayload(s), s.proof)) ? 'unsigned'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = s;
   return { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: round(used.usd), payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
@@ -2580,6 +2586,7 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
   else {
     const proof = proofFor(signer, sessionPayload(s));
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (ownerProofRequired() && !proof) throw new Error(`session start refused: no owner key. ${noKeyHint}`);
     if (proof) s.proof = proof;
   }
   if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: s.agentId ?? null }, t);

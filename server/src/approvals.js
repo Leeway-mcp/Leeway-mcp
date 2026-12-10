@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
 import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse } from './passkeys.js';
@@ -39,6 +39,7 @@ export const LINK_TEAM_REFUSAL = 'team approvals are on: a decision link from Sl
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
+const noKeyHint = `${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`;
 export const approvalsFile = file;
 // Validated (config.js). An invalid value refuses to start the server; any code that still imports this
 // module gets 0, so no approval could be created or used. The use window no longer inherits the TTL.
@@ -230,6 +231,8 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // a passkey approval (passkeys.js, preview: LEEWAY_PASSKEY=preview): the assertion signed a challenge over this request's
     // id, parameters hash and the use-by time fixed when the page was opened; it is checked again here, under the lock
     const pk = decision === 'approve' && signer && typeof signer === 'object' && signer.via === 'passkey' ? signer : null;
+    // without an owner key (1.3.0, owner.js ownerProofRequired) a passkey proves nothing: its enrollment was not signed
+    if (pk && !ownerKeyConfigured() && ownerProofRequired()) throw new Error(`approve refused: passkey approvals need an owner key. ${noKeyHint}`);
     if (decision === 'approve') {
       let useBy, proof;
       if (pk) {
@@ -243,6 +246,9 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
         proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
       }
       if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat, or from a decision link confirmed with the owner passphrase');
+      // without an owner key and without the opt-out only the Telegram owner chat can approve (its attestation is checked
+      // again when the approval is used); the CLI, the admin endpoint and a decision link cannot
+      if (ownerProofRequired() && !proof) throw new Error(`approve refused: no owner key. ${noKeyHint} Telegram approvals still work.`);
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;
@@ -366,6 +372,9 @@ function unusable(a, hash, agentId = null) {
   // the signature covers the id, the parameters actually being executed and the use-by time
   // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked
   if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
+  // no owner key and no opt-out (1.3.0): only a valid Telegram attestation counts, so an approval written by the CLI, the
+  // admin endpoint or into approvals.json by another process (the agent) cannot be used
+  if (!ownerKeyConfigured() && ownerProofRequired() && !(a.proof?.via === 'telegram' && verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} was not approved in the Telegram owner chat and there is no owner key: it cannot be used (${OWNER_KEY_HINT})`;
   return null;
 }
 
