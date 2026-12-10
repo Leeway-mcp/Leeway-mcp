@@ -47,7 +47,7 @@ inputs:
     description: Advanced. Run this leeway-mcp CLI instead of fetching one, as a JSON array of absolute paths (for example ["node", "/home/runner/leeway/server/src/index.js"]). Refused on pull_request and pull_request_target events, where the checkout is the code under review.
     default: ""
   token:
-    description: Used only by the SARIF upload step (github/codeql-action/upload-sarif). The scan never sees it. The job needs `security-events: write`.
+    description: "Used only by the SARIF upload step (github/codeql-action/upload-sarif). The scan never sees it. The job needs `security-events: write`."
     default: ${{ github.token }}
 
 outputs:

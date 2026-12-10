@@ -399,3 +399,13 @@ fs.copyFileSync(path.join(__dirname, 'tarball.tgz'), path.join(a[a.indexOf('--pa
   for (const k of Object.keys(SECRET_ENV)) if (k !== 'LEEWAY_CONFIG') assert.ok(!(k.toLowerCase() in env), `${k} reached npm`);
   assert.ok(fs.existsSync(cmd[1]));
 });
+
+test('action.yml: no plain scalar holds ": " (YAML would read a nested mapping and the runner would refuse the action)', () => {
+  // checked with @actions/workflow-parser during review AS; this keeps the rule without a YAML dependency
+  const bad = ACTION_YML.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => {
+    const m = /^\s+(?:-\s+)?[A-Za-z_][\w-]*:\s+(.+)$/.exec(l);
+    if (!m || /^["'>|[{]/.test(m[1]) || /^\$\{\{.*\}\}$/.test(m[1].trim())) return false;
+    return /:\s/.test(m[1].split(/\s#/)[0]); // a ' #' starts a comment: only the text before it is the value
+  });
+  assert.deepEqual(bad, []);
+});
