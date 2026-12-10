@@ -20,7 +20,7 @@ services:
     user: "1000:1000"
     working_dir: /repo/community
     command: ["node", "crew/server.mjs"]
-    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, CREW_OWNER_ID, CREW_ALERTS_FEED_KEY, CREW_LEDGER_KEY, optional CREW_WATCH_RPC_BASE, CREW_MEM_ALARM_MB, PROBOT_BUY_*
+    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, CREW_OWNER_ID, CREW_ALERTS_FEED_KEY, CREW_LEDGER_KEY, optional CREW_WATCH_RPC_BASE, CREW_MEM_ALARM_MB, PROBOT_BUY_*, PROBOT_GUARD_*
     environment:
       CREW_HOST: 0.0.0.0 # inside the container only; the port is not published on the host
       CREW_PORT: "8791"
