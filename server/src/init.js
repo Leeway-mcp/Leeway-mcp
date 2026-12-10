@@ -66,6 +66,7 @@ export function clientSnippets({ file = DEFAULT_CONFIG_FILE, env: extra = {} } =
  * @param {(file: string, text: string) => void} [io.writeFile]
  * @param {boolean} [io.interactive]                                         true only on a terminal (wizardMain): a session may then be started
  * @param {(terms: object) => Promise<object>} [io.startSession]             starts the session (policy.js createSession), after the owner confirms
+ * @param {() => boolean} [io.ownerProofRequired]                            owner.js ownerProofRequired (default: true): without an owner key the start is then not offered
  * @param {{sessionMaxHours: number, maxUsd: number, grantMaxUsdSetting?: string|null}} [io.limits]  the running server's session limits and its LEEWAY_GRANT_MAX_USD setting, for the session questions
  * @param {(token: string, chatId: string, text: string) => Promise<void>} [io.sendTelegram]
  * @param {{configured: () => boolean, publicKey: () => string|null, source?: () => string, init: () => Promise<{publicKey: string, file: string}>}} [io.ownerKey]
@@ -361,7 +362,16 @@ async function startSessionStep({ session, out, yes, io, signed }) {
     out(`  ${cmd}`);
     return null;
   }
-  if (!signed) out('  No owner key: any program running as your OS user could also start a session. Create one with `leeway-mcp owner-key init` (step 5).');
+  // 1.3.0 owner-key rule (owner.js ownerProofRequired): without an owner key nothing can sign the session and createSession
+  // would refuse it, so the start is not offered at all; the wizard prints the two commands to run instead
+  const proofRequired = typeof io.ownerProofRequired === 'function' ? io.ownerProofRequired() : true;
+  if (!signed && proofRequired) {
+    out('  Not started: Leeway refuses `session start` without an owner key. Create one first, then start the session, both in your own terminal:');
+    out('  npx -y leeway-mcp owner-key init');
+    out(`  ${cmd}`);
+    return null;
+  }
+  if (!signed) out('  No owner key (LEEWAY_UNKEYED_OWNER=agent-can-approve): any program running as your OS user could also start a session. Create one with `leeway-mcp owner-key init` (step 5).');
   if (!await yes('Start this session now?', true)) { out(`  Not started. Later: ${cmd}`); return null; }
   try {
     const s = await io.startSession(session);
@@ -410,7 +420,7 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
     ].join('\n'));
     return 1;
   }
-  const { promptPassphrase, initOwnerKeyInteractive, ownerKeyConfigured, ownerPublicKeyB64, ownerKeySource, unlockOwnerKey } = await import('./owner.js');
+  const { promptPassphrase, initOwnerKeyInteractive, ownerKeyConfigured, ownerPublicKeyB64, ownerKeySource, unlockOwnerKey, ownerProofRequired } = await import('./owner.js');
   const P = await import('./policy.js');
   const startSession = sessionStarter({ ownerKeyConfigured, unlockOwnerKey, promptPassphrase, createSession: P.createSession });
   const ask = (q) => new Promise((resolve) => {
@@ -422,7 +432,7 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
       ask, askSecret: (q) => promptPassphrase(q), out: (s) => stdout.write(`${s}\n`),
       file: configFilePath() || DEFAULT_CONFIG_FILE,
       ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive() },
-      interactive: true, startSession, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd), grantMaxUsdSetting: process.env.LEEWAY_GRANT_MAX_USD ?? null },
+      interactive: true, startSession, ownerProofRequired, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd), grantMaxUsdSetting: process.env.LEEWAY_GRANT_MAX_USD ?? null },
     });
     return 0;
   } catch (e) { console.error(e.message); return 1; }

@@ -6,6 +6,10 @@
 //      budget, cap, count, expiry or merchants were raised there, covers nothing (the ledger records the terms the owner
 //      approved); with an owner key, even a forged ledger entry does not help; look-alike and suffix hosts never match.
 //   3. Sessions are recorded in the ledger: start (with terms and their hash), the spends charged to it, the end.
+// Sections 1-2 run without an owner key under the explicit LEEWAY_UNKEYED_OWNER=agent-can-approve opt-out (the only way
+// to have an unkeyed owner since 1.3.0); 2c checks that without the opt-out an unkeyed `session start` is refused and a
+// session written without a signature covers nothing; 2b adds an owner key. Known limit (docs): with the opt-out, any
+// program running as the owner's OS user can run `session start`.
 // Offline: a local mock x402 merchant, and test/fixtures/chain-stub.mjs answers the chain reads in-process.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,6 +33,9 @@ Object.assign(process.env, {
   LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_DENYLIST: '0x9999999999999999999999999999999999999999',
   LEEWAY_COUNTERPARTY_LIMITS: `${KNOWN}=100`, LEEWAY_SESSION_HTTP_LOOPBACK: 'on', LEEWAY_PROFILE: 'full',
   LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
+  // explicit: sections 1-2 attack a server WITHOUT an owner key, which since 1.3.0 needs this opt-out (section 2c checks
+  // the default without it); section 2b creates an owner key
+  LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
 });
 
 let failed = 0, passed = 0;
@@ -149,6 +156,17 @@ const entries = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) =>
   check('the recorded terms edited in the ledger: the chain breaks and no session covers anything', !P.verifyLedger().ok && !r.session, why(r));
   fs.writeFileSync(log, good);
   check('ledger restored: covers again', ev(0.1).session === s.id);
+}
+
+/* ================= 2c. the 1.3.0 default (no opt-out, no owner key): no unkeyed session at all ================= */
+{
+  const { spawnSync } = await import('node:child_process');
+  const base = { ...process.env, HOME: dir, USERPROFILE: dir };
+  delete base.LEEWAY_UNKEYED_OWNER;
+  const st = spawnSync(process.execPath, ['src/index.js', 'session', 'start', '--merchant', HOST, '--budget', '1', '--per-payment', '0.5', '--hours', '1'], { env: base, encoding: 'utf8', timeout: 60000 });
+  check('no owner key, no opt-out: `session start` is refused with the owner-key instruction', st.status === 1 && /session start refused: no owner key/.test(st.stderr) && /owner-key init/.test(st.stderr), st.stderr.trim().split('\n')[0]);
+  const ls = spawnSync(process.execPath, ['src/index.js', 'session', 'list'], { env: base, encoding: 'utf8', timeout: 60000 });
+  check('no owner key, no opt-out: the unsigned session started under the opt-out covers nothing (unsigned)', ls.status === 0 && new RegExp(`${s.id}\\s+unsigned`).test(ls.stdout), ls.stdout.trim().split('\n')[0]);
 }
 
 /* ================= 2b. with an owner key, a forged ledger entry does not help either ================= */

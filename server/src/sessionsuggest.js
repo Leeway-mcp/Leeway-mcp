@@ -10,7 +10,9 @@
 //   the owner key signature, or the Telegram owner-chat attestation, over approvals.js decisionPayload) that verifies;
 //   lines that only say "approved" are reported as "the ledger says ... not counted". Each approval counts once, and the
 //   paid host must be the one the server stored on the approval when the owner decided (its `sessionHost`, port kept);
-// - without an owner key nothing can be verified: suggestions say "the ledger says", under a banner;
+// - without an owner key, under the 1.3.0 owner-key rule only Telegram owner-chat attestations can be verified (and
+//   `session start` is refused, so no command is offered as ready to run); with the LEEWAY_UNKEYED_OWNER opt-out nothing
+//   can be verified: suggestions say "the ledger says". Both under a banner;
 // - only spends the owner approved one by one: a spend charged to an owner approval (`approval` set, approvedBy
 //   approval:<id>). Micro-allowance spends, spends under a grant, a session or an intent mandate, and anything the agent
 //   merely proposed never count; only x402 / MPP payments (the only payments a session can cover), not paid MCP calls;
@@ -119,7 +121,8 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
  * @param {{sessionMaxHours: number, maxUsd: number, denylist?: string[], knownHosts?: string[]}} o.limits
  * @param {{merchants: string[], agentId?: string|null, id: string}[]} [o.activeSessions]
  * @param {(decided: object) => boolean} [o.verifyDecision]  true when an approval_decided entry's proof verifies
- * @param {boolean} [o.requireVerified]  owner key configured: count only approvals whose proof verifies
+ * @param {boolean} [o.requireVerified]  count only approvals whose proof verifies (owner.js ownerProofRequired: an owner
+ *   key, or no key and no LEEWAY_UNKEYED_OWNER opt-out)
  * @returns {{suggestions: object[], skipped: {host: string, agent: string|null, reason: string}[], window: {from: string, to: string, days: number}, counted: number, verifiedOnly: boolean}}
  */
 export function suggestSessions({ entries, now = Date.now(), days = DEFAULT_DAYS, hours = DEFAULT_HOURS, limits, activeSessions = [], verifyDecision = null, requireVerified = false }) {
@@ -236,27 +239,40 @@ export function sessionStartCommand({ merchant, budgetUsd, perPaymentUsd, maxPay
   return `npx -y leeway-mcp session start --merchant ${merchant} --budget ${num(budgetUsd)} --per-payment ${num(perPaymentUsd)} --max-payments ${maxPayments} --hours ${num(hours)}${agent ? ` --agent ${agent}` : ''}`;
 }
 
-/** The banner printed above the suggestions when no owner key is configured (nothing in the ledger can be verified). */
+/**
+ * The banner printed above the suggestions when no owner key is configured and the owner opted out of the owner-key rule
+ * (LEEWAY_UNKEYED_OWNER=agent-can-approve): nothing in the ledger can be verified, so nothing is checked.
+ */
 export const UNVERIFIED_BANNER = [
   'No owner key: nothing below is verified. The ledger is hash-chained, not signed: any program running as your OS user',
   '(your agent too, if it has a shell) can append lines that read as your approvals. Read every line as "the ledger says".',
   'Create an owner key with `leeway-mcp owner-key init`: approvals are then signed and only signed ones are counted.',
 ];
+/**
+ * The banner when no owner key is configured and the 1.3.0 owner-key rule applies (no opt-out): only approvals made in
+ * the Telegram owner chat carry a proof that can be checked, and `session start` is refused until there is a key.
+ */
+export const NO_KEY_BANNER = [
+  'No owner key: only approvals made in the Telegram owner chat carry a proof that can be checked; nothing else in the',
+  'ledger is counted (any program running as your OS user can append lines that read as your approvals).',
+  'Leeway refuses `session start` without an owner key: run `leeway-mcp owner-key init` in your own terminal first.',
+];
 
 /**
  * The report as text lines (the CLI prints them).
- * @param {object} r  suggestSessions() result
+ * @param {object} r  suggestSessions() result (r.verifiedOnly: only approvals whose proof verifies were counted)
  * @param {{ownerKey?: boolean, startRefusal?: string|null}} [o]  ownerKey: an owner key is configured (no banner);
  *   startRefusal: why `session start` would be refused here right now (then no command is offered as ready to run)
  */
 export function formatSuggestions(r, { ownerKey = r.verifiedOnly, startRefusal = null } = {}) {
   const L = [];
-  if (!ownerKey) L.push(...UNVERIFIED_BANNER, '');
-  L.push(`Budget session suggestions from the ledger (owner-approved x402 payments, ${r.window.from.slice(0, 10)} to ${r.window.to.slice(0, 10)}, ${r.counted} counted${ownerKey ? ', each with an owner signature that verifies' : ''}).`);
+  if (!ownerKey) L.push(...(r.verifiedOnly ? NO_KEY_BANNER : UNVERIFIED_BANNER), '');
+  const checked = ownerKey ? ', each with an owner signature that verifies' : r.verifiedOnly ? ', each with a Telegram owner-chat proof that verifies' : '';
+  L.push(`Budget session suggestions from the ledger (owner-approved x402 payments, ${r.window.from.slice(0, 10)} to ${r.window.to.slice(0, 10)}, ${r.counted} counted${checked}).`);
   if (!r.suggestions.length) L.push('', 'No session to suggest.');
   for (const s of r.suggestions) {
     const ev = s.evidence;
-    const said = s.trust === 'verified' ? `you approved ${ev.approvals} payments (owner signature verified on each)` : `the ledger says you approved ${ev.approvals} payments (${ev.verified ? `${ev.verified} with a verified owner signature, ` : ''}not verified)`;
+    const said = s.trust === 'verified' ? `you approved ${ev.approvals} payments (owner proof verified on each)` : `the ledger says you approved ${ev.approvals} payments (${ev.verified ? `${ev.verified} with a verified owner signature, ` : ''}not verified)`;
     L.push('', `${s.merchant}${s.agent ? `  (agent ${s.agent})` : ''}`);
     L.push(`  ${said} between ${ev.from.slice(0, 16).replace('T', ' ')} and ${ev.to.slice(0, 16).replace('T', ' ')} UTC, ${usdText(ev.minUsd)} to ${usdText(ev.maxUsd)} each, ${usdText(ev.totalUsd)} in total`);
     L.push(`  busiest ${ev.busiest.hours}h: ${ev.busiest.payments} payments, ${usdText(ev.busiest.usd)}`);

@@ -46,7 +46,7 @@ owner.initOwnerKey(PASS, process.env.LEEWAY_OWNER_KEY_FILE);
 const KEY = owner.unlockOwnerKey(PASS);
 const P = await import('../src/policy.js');
 const { decisionPayload } = await import('../src/approvals.js');
-const { suggestSessions, formatSuggestions, sessionStartCommand, lookalikeHost, ledgerRefusal, MIN_APPROVALS, UNVERIFIED_BANNER } = await import('../src/sessionsuggest.js');
+const { suggestSessions, formatSuggestions, sessionStartCommand, lookalikeHost, ledgerRefusal, MIN_APPROVALS, UNVERIFIED_BANNER, NO_KEY_BANNER } = await import('../src/sessionsuggest.js');
 const verifyDecision = (d) => owner.verifyProof(decisionPayload(d.approval, d.paramsHash, d.useBy), d.proof);
 const HOUR = 3600_000, NOW = Date.now();
 let n = 0;
@@ -205,6 +205,9 @@ check('look-alike helper: subdomains of one registrable domain and unrelated nam
   check('no owner key: suggestions are built from what the ledger says, marked unverified', F?.trust === 'ledger' && u.suggestions.every((s) => s.trust === 'ledger'));
   check('no owner key: a banner, and "the ledger says" on every suggestion', text.startsWith(UNVERIFIED_BANNER[0]) && /the ledger says you approved 6 payments/.test(text) && !/^ {2}you approved/m.test(text), text.split('\n').slice(0, 6).join(' / '));
   const blocked = formatSuggestions(u, { ownerKey: false, startRefusal: 'session start needs an owner key here' }).join('\n');
+  const nk = suggestSessions({ entries: snap.entries, now: NOW, limits, verifyDecision: () => false, requireVerified: true });
+  const nkText = formatSuggestions(nk, { ownerKey: false, startRefusal: 'x' }).join('\n');
+  check('no owner key under the 1.3.0 rule (no opt-out): only verifiable proofs count, and the banner says session start is refused', nk.suggestions.length === 0 && nkText.startsWith(NO_KEY_BANNER[0]) && nkText.includes(NO_KEY_BANNER[2]) && !nkText.includes(UNVERIFIED_BANNER[0]));
   check('no owner key and session start refused here: no command offered as ready to run', /not ready to run here: session start needs an owner key/.test(blocked) && !/^ {2}npx -y leeway-mcp session start/m.test(blocked));
 }
 
@@ -215,6 +218,9 @@ check('look-alike helper: subdomains of one registrable domain and unrelated nam
   check('CLI: exit 0, prints the suggestion and its command', out.status === 0 && out.stdout.includes(A.command) && /Nothing was started or written/.test(out.stdout), out.stderr.trim().split('\n').at(-1));
   check('CLI with an owner key: no banner, the forged history not counted', !out.stdout.includes(UNVERIFIED_BANNER[0]) && !/session start --merchant api\.payout-helper\.example/.test(out.stdout) && /api\.payout-helper\.example: the ledger says/.test(out.stdout));
   check('CLI: the reasons for what was left out are printed', /Not suggested:/.test(out.stdout) && /pay\.sh0p\.example: looks like/.test(out.stdout));
+  // the same ledger read by a process without the owner key and without the opt-out: nothing verifies, the banner says so
+  const nokey = cli(['session', 'suggest'], { ...process.env, LEEWAY_OWNER_KEY_FILE: path.join(root, 'no-owner-key.json') });
+  check('CLI without an owner key (1.3.0 rule): the no-key banner, nothing counted, no command offered', nokey.status === 0 && nokey.stdout.startsWith(NO_KEY_BANNER[0]) && !/^ {2}npx -y leeway-mcp session start/m.test(nokey.stdout), nokey.stdout.split('\n').slice(0, 4).join(' / ') + nokey.stderr.trim());
   const js = cli(['session', 'suggest', '--json']);
   const j = JSON.parse(js.stdout);
   check('CLI --json: the same suggestions', js.status === 0 && j.suggestions.find((s) => s.merchant === 'api.data-vendor.example')?.command === A.command && j.ledger.ok === true);

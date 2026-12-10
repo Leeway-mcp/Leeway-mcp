@@ -1,7 +1,8 @@
 // Approve once (1.4): what a budget session has left, shown the same way wherever the agent or the owner looks:
 // "$0.40 of $0.50 left (2 of 5 payments left)". Checked on the real outputs: my_budget and list_sessions over MCP (an
 // in-memory client against createServer), `session list` (the CLI), the approval request (every channel's text, the
-// Telegram message and the MCP Apps card data) and the owner console's data. Offline; one scratch state folder.
+// Telegram message and the MCP Apps card data) and the owner console's data. The session is signed with an owner key
+// (1.3.0 owner-key rule; no opt-out). Offline; one scratch state folder.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +26,10 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'}
 const WANT = '$0.40 of $0.50 left (2 of 5 payments left)';
 
 const { sessionLeftText, usdText, sessionLine } = await import('../src/sessiontext.js');
+// 1.3.0: owner actions need an owner key (no LEEWAY_UNKEYED_OWNER opt-out here): the session below is signed with it
+const owner = await import('../src/owner.js');
+owner.initOwnerKey('owner-passphrase-for-session-visibility', process.env.LEEWAY_OWNER_KEY_FILE);
+const OWNER_SIGNER = owner.unlockOwnerKey('owner-passphrase-for-session-visibility');
 const P = await import('../src/policy.js');
 const { createApproval, getApproval } = await import('../src/approvals.js');
 const { approvalLines, formats, plainOf } = await import('../src/content.js');
@@ -42,7 +47,7 @@ check('format: a session without a payment count says so', sessionLeftText({ rem
 
 /* ---------- a session with three payments made ---------- */
 const HOST = 'api.weather.example';
-const s = P.createSession({ merchants: [HOST], budgetUsd: 0.5, perPaymentUsd: 0.1, hours: 2, maxPayments: 5, createdVia: 'test' });
+const s = P.createSession({ merchants: [HOST], budgetUsd: 0.5, perPaymentUsd: 0.1, hours: 2, maxPayments: 5, createdVia: 'test', signer: OWNER_SIGNER });
 for (const usd of [0.04, 0.03, 0.03]) P.record({ valueUsd: usd, counterparty: HOST, memo: `x402 ${HOST} paid`, session: s.id, meta: { tool: 'x402', chain: 'base-sepolia', asset: 'USDC' } });
 const view = P.listSessions().find((x) => x.id === s.id);
 check('the session view carries the line', view?.left === WANT, view?.left);

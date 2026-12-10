@@ -1,7 +1,10 @@
 // `leeway-mcp init` (1.4, approve once): the setup wizard offers a budget session as the default path when the agent can
 // pay. Checked with scripted answers: the narrow defaults; host spelling (case, punycode, wildcards, URLs); limits
 // re-asked; a session is started only on a terminal (io.interactive, set by wizardMain from isTTY) and only after the
-// owner confirms; with an owner key, only with the right passphrase; the started session is recorded in the ledger
+// owner confirms, and (1.3.0 owner-key rule, red team AR-6) only with an owner key: without one, and without the
+// LEEWAY_UNKEYED_OWNER opt-out, the start is not offered and the wizard prints `owner-key init` and the command. This
+// suite runs without the opt-out and creates an owner key for the start checks; with it, only with the right
+// passphrase; the started session is recorded in the ledger
 // (session_started with its terms and their hash); config.env stays tighten-only; the real command refuses without a
 // terminal and creates nothing. Offline; scratch state folder only.
 import fs from 'node:fs';
@@ -117,14 +120,32 @@ const BASE = ['payments', 'testnet', '', '', '', 'n', 'n'];
   check('readonly: no session question', !rr.session && !r.asked.some((q) => /budget session/.test(q)) && /6\/7 Budget session: readonly/.test(r.text()));
 }
 
-/* ---------- on a terminal: the owner confirms, the session is started and recorded ---------- */
+/* ---------- 1.3.0 owner-key rule (red team AR-6): no owner key, no opt-out: the start is not offered ---------- */
 {
-  const start = sessionStarter({ ownerKeyConfigured: owner.ownerKeyConfigured, unlockOwnerKey: owner.unlockOwnerKey, promptPassphrase: async () => { throw new Error('no passphrase without an owner key'); }, createSession: P.createSession });
-  const decline = harness([...BASE, 'y', 'api.weather.example', '', '', '', '', 'n'], { interactive: true, startSession: start });
+  let calls = 0;
+  const never = async () => { calls++; throw new Error('must not be called'); };
+  const h = harness([...BASE, 'y', 'api.weather.example', '', '', '', ''], { interactive: true, startSession: never, ownerProofRequired: owner.ownerProofRequired });
+  const res = await runWizard(h.io);
+  check('AR-6: this suite runs without an owner key and without the opt-out (ownerProofRequired is true)', !owner.ownerKeyConfigured() && owner.ownerProofRequired() === true);
+  check('AR-6: on a terminal without an owner key the wizard does not offer to start the session', calls === 0 && res.session.started === null && !h.asked.some((q) => /Start this session now/.test(q)), h.asked.at(-1));
+  check('AR-6: it says why and prints `owner-key init` and the session command instead', /Leeway refuses `session start` without an owner key/.test(h.text()) && h.text().includes('npx -y leeway-mcp owner-key init') && h.text().includes(res.session.command));
+  check('AR-6: nothing was written to the ledger or sessions.json', P.listSessions().length === 0);
+  // with the opt-out (LEEWAY_UNKEYED_OWNER=agent-can-approve) the old offer comes back, with the warning
+  const o = harness([...BASE, 'y', 'api.weather.example', '', '', '', '', 'n'], { interactive: true, startSession: never, ownerProofRequired: () => false });
+  const ro = await runWizard(o.io);
+  check('opt-out: the start is offered again, with the warning that any program as this user could start one', ro.session.started === null && calls === 0 && o.asked.some((q) => /Start this session now/.test(q)) && /No owner key \(LEEWAY_UNKEYED_OWNER=agent-can-approve\): any program running as your OS user/.test(o.text()));
+}
+
+/* ---------- on a terminal, with an owner key: the owner confirms, the session is started and recorded ---------- */
+const OWNER_PASS = 'correct horse battery staple';
+owner.initOwnerKey(OWNER_PASS);
+const ownerIo = { configured: () => true, publicKey: () => owner.ownerPublicKeyB64(), source: () => 'test', init: async () => { throw new Error('no'); } };
+{
+  const start = sessionStarter({ ownerKeyConfigured: owner.ownerKeyConfigured, unlockOwnerKey: owner.unlockOwnerKey, promptPassphrase: async () => OWNER_PASS, createSession: P.createSession });
+  const decline = harness([...BASE, 'y', 'api.weather.example', '', '', '', '', 'n'], { interactive: true, startSession: start, ownerKey: ownerIo, ownerProofRequired: owner.ownerProofRequired });
   const rd = await runWizard(decline.io);
   check('on a terminal: the owner sees the summary and may decline (nothing started)', rd.session.started === null && /Budget session: x402 payments to api\.weather\.example: \$1 in total/.test(decline.text()) && P.listSessions().length === 0);
-  check('without an owner key the wizard warns that any program as this user could start one', /No owner key: any program running as your OS user/.test(decline.text()));
-  const h = harness([...BASE, 'y', 'api.weather.example', '0.5', '0.1', '5', '2', ''], { interactive: true, startSession: start });
+  const h = harness([...BASE, 'y', 'api.weather.example', '0.5', '0.1', '5', '2', ''], { interactive: true, startSession: start, ownerKey: ownerIo, ownerProofRequired: owner.ownerProofRequired });
   const res = await runWizard(h.io);
   const s = P.listSessions().find((x) => x.id === res.session?.started?.id);
   check('confirmed on a terminal: the session is started with exactly the terms shown', s && s.status === 'active' && s.merchants.join() === 'api.weather.example' && s.maxUsdTotal === 0.5 && s.maxUsdPerPayment === 0.1 && s.maxPayments === 5 && s.createdVia === 'init', JSON.stringify(s));
@@ -141,10 +162,8 @@ const BASE = ['payments', 'testnet', '', '', '', 'n', 'n'];
 
 /* ---------- with an owner key: only with the passphrase ---------- */
 {
-  owner.initOwnerKey('correct horse battery staple');
   let prompts = 0;
   const wrong = sessionStarter({ ownerKeyConfigured: owner.ownerKeyConfigured, unlockOwnerKey: owner.unlockOwnerKey, promptPassphrase: async () => { prompts++; return 'not the passphrase'; }, createSession: P.createSession });
-  const ownerIo = { configured: () => true, publicKey: () => owner.ownerPublicKeyB64(), source: () => 'test', init: async () => { throw new Error('no'); } };
   const h = harness(['payments', 'testnet', '', '', '', 'n', 'n', 'y', 'api.weather.example', '', '', '', '', ''], { interactive: true, startSession: wrong, ownerKey: ownerIo });
   const before = P.listSessions().length;
   const res = await runWizard(h.io);

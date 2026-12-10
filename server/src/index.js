@@ -420,9 +420,13 @@ switch (cmd) {
         const { decisionPayload } = await import('./approvals.js');
         const { verifyProof } = await import('./owner.js');
         const verifyDecision = (d) => verifyProof(decisionPayload(d.approval, d.paramsHash, d.useBy), d.proof);
-        const r = suggestSessions({ entries: snap.entries, days, hours, limits: { sessionMaxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), denylist: policy.denylist, knownHosts }, activeSessions: active, verifyDecision, requireVerified: ownerKeyConfigured() });
-        if (argv.includes('--json')) console.log(JSON.stringify({ ledger: { ok: true, entries: snap.count, head: snap.head }, ownerKey: ownerKeyConfigured(), ...r }, null, 2));
-        else console.log(formatSuggestions(r, { ownerKey: ownerKeyConfigured() }).join('\n'));
+        // with an owner key, or without one under the 1.3.0 rule (no LEEWAY_UNKEYED_OWNER opt-out), only proofs that verify
+        // count; without a key and under that rule `session start` is refused, so no command is offered as ready to run
+        const { ownerProofRequired } = await import('./owner.js');
+        const r = suggestSessions({ entries: snap.entries, days, hours, limits: { sessionMaxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), denylist: policy.denylist, knownHosts }, activeSessions: active, verifyDecision, requireVerified: ownerProofRequired() });
+        const startRefusal = !ownerKeyConfigured() && ownerProofRequired() ? 'Leeway refuses `session start` without an owner key: run `npx -y leeway-mcp owner-key init` in your own terminal first' : null;
+        if (argv.includes('--json')) console.log(JSON.stringify({ ledger: { ok: true, entries: snap.count, head: snap.head }, ownerKey: ownerKeyConfigured(), startRefusal, ...r }, null, 2));
+        else console.log(formatSuggestions(r, { ownerKey: ownerKeyConfigured(), startRefusal }).join('\n'));
         break;
       }
       if (sub === 'list') {
