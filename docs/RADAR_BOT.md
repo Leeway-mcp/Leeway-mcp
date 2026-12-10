@@ -67,11 +67,13 @@ A payment is accepted only if all of these hold:
   `0x…dEaD`. Several such events in one transaction are added up. A burn of another token, or $LEEWAY sent anywhere
   else, is refused.
 - The amount burned is at least the plan price.
-- The transaction has at least 20 confirmations (`payment.minConfirmations`). If it has fewer, try again a minute
-  later. Nothing is used up by an early try.
-- The block is at most 8 days old (`payment.maxTxAgeDays`). It must cover the code's whole window (24 hours to burn plus
-  7 days to verify); the bot refuses to start with a shorter value, so a burn verified late in its window is never refused
-  as too old.
+- The transaction has at least 20 confirmations (`payment.minConfirmations`) and, where the RPC reports one, its block
+  is at or below the chain's `safe` block; the receipt's block must still be the block at that height (a receipt from a
+  reorganised-out block is refused). If not, try again a minute later. Nothing is used up by an early try.
+- No burn in the transaction comes from `0x0` (a mint straight to `0x…dEaD` moves nothing out of a wallet).
+- The block is at most 8 days old (`payment.maxTxAgeDays`), and never "too old" while the code it carries can still be
+  claimed: each code carries its own claim window, so a later change of the configured maximum cannot refuse a burn
+  made for a code that was issued with a longer window.
 - The transaction has never been accepted before. Accepted transactions go into an append-only file
   (`used-txs.jsonl`) and are refused forever after, for everyone.
 - The amount carries your payment code (see below), and the burn was mined after the code was issued and before it
@@ -94,8 +96,10 @@ point. For example, with code `004217` you burn the plan price followed by `.004
 - **Unique.** No two codes that can still be claimed are the same, and a used code is not handed out again until its
   claim window has ended, so a second burn with a used code (a repeat or a wallet retry) can't be claimed by someone else.
 - **Bound to time.** You must burn within 24 hours of getting the code (`payment.codeTtlHours`). You can verify for 7
-  more days after that (`payment.claimGraceDays`). A burn mined before the code was issued never matches it, so an old
-  burn on chain cannot be claimed by someone who gets the same code later.
+  more days after that (`payment.claimGraceDays`). A burn mined before the code was issued never matches it (5 seconds
+  of clock difference are allowed, no more), so an old burn on chain cannot be claimed by someone who gets the same code
+  later. A code never ends in 0, so an amount a wallet rounded to fewer decimals cannot match someone else's code. After
+  `/delete` the code's digits stay reserved, linked to nobody, until its claim window ends.
 - **Bound to you.** A burn counts only for the Telegram user who holds the code it carries. Anyone can see your
   transaction on chain, but if they `/verify` it, it is refused: it carries your code, not theirs.
 - **Used once.** The first accepted `/verify` of a transaction uses it up.
@@ -111,7 +115,25 @@ safe: a code is unique, single-use, limited in time, and only works for the pers
 `verifyBurn({ from })` still supports the wallet check if we ever need it.
 
 What to watch for: some wallets round amounts. Check that the amount your wallet shows before you confirm matches the
-bot's amount exactly. If the code digits don't match, `/verify` refuses the burn, and a burn can't be undone.
+bot's amount exactly, all 6 decimals (`/alerts pay` says so too). If the code digits don't match, `/verify` refuses the
+burn, and a burn can't be undone.
+
+Payment instructions only ever come from `/alerts pay` in your own chat with the bot. A relayed message (an approval
+request whose text comes from a merchant) never asks you to pay or burn anything: the bot shortens every full address in
+relayed text and says so under it.
+
+### A burn that was not accepted
+
+The reply says why (wrong code digits, too small, outside the code's window) and what to do: keep the transaction hash
+and write to the Leeway team in the community chat (https://t.me/leewaymcp). The team never DMs first and never asks for
+a key or a seed phrase. The owner checks the burn read-only:
+
+```sh
+node community/payments/verify-burn.mjs <tx> --min <price in tokens> --code <the user's code>   # read-only, marks nothing used
+```
+
+and, when the burn is real and was meant for the service, gives the days by hand: `/alerts grant <telegram id> <days>`
+(recorded in the payment ledger as a grant). This is a goodwill step, not a refund: the tokens stay burned.
 
 ### Prices
 
@@ -133,7 +155,8 @@ holds when:
 
 - the amount is wrong, or burned to the wrong address;
 - the code is missing, or expired before you burned;
-- you burned more periods than `maxPeriodsPerPayment` allows (the extra is burned but buys nothing);
+- you burned more periods than `maxPeriodsPerPayment` allows (the extra is burned but buys nothing; the reply says how
+  many periods were credited);
 - you stop using the bot before your period ends;
 - the service has an outage.
 

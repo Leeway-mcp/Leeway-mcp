@@ -727,6 +727,21 @@ a page whose labels do not match `launched`.
 | The static site container | **[server]** restore `/root/leeway-web.Caddyfile.bak-crew-<date>` and `/root/leeway-web.compose.bak-crew-<date>`, validate, `sudo docker compose up -d --remove-orphans --force-recreate web` | the `/agent` routes and the `c` log filter are gone |
 | Everything | "Remove" below | |
 
+Paid agent alerts (the Radar relay) when rolling back (red team AP-11):
+
+- **Paid periods are absolute end times.** An outage of `leeway-crew` (a stopped service, a rollback to the bot-only
+  service) does not pause them. After a long outage, give the affected users the lost days with
+  `/alerts grant <telegram id> <days>` (the payment ledger lists who had a running period).
+- **Removing `CREW_ALERTS_FEED_KEY` also turns off `/alerts verify` and `/alerts pay`** (the paid relay hangs on it).
+  Users with an open payment code cannot verify a burn until the key is back: put the same key back within the codes'
+  claim window (7 days after they expire), or check those burns by hand later ("A burn that was not accepted" in
+  docs/RADAR_BOT.md) and grant the days.
+- **Never roll the service back below `f289f89`** (quoted payment codes) while codes are open: older code reads the
+  price from today's `plans.json`, and while the switch is off it refuses the codes outright. If you must, note the open
+  codes first (the `alert_pay_codes` table) and settle them by hand afterwards.
+- **Backups hold deleted members' data.** A backup taken before a `/delete` still holds that member; keep backups in
+  `/var/backups/leeway-crew` only (never `/root` or a laptop) and delete them after 7 days ("Crew backup and restore").
+
 **Site rollback** **[laptop]**: one new commit on top of `main` whose tree is the tree `main` had before C8. It is a
 fast-forward (no force-push), the gate takes it after green CI, and nothing in your working copy is touched (no
 checkout, no `git clean`):
@@ -776,8 +791,62 @@ The service sends these to `CREW_OWNER_ID` (or `CREW_OPS_CHAT_ID`), counts only,
   stay until a VACUUM works. Usually the disk is too full (`SQLITE_TMPDIR` is `/data`). Free space, then run it by
   hand: `sudo docker exec leeway-crew node -e "const {DatabaseSync}=require('node:sqlite');const d=new
   DatabaseSync('/data/crew.db');d.exec('VACUUM');d.exec('PRAGMA wal_checkpoint(TRUNCATE)');console.log('ok')"`.
+- **Paid agent alerts, plans.json missing or broken** (at start or later): sales are closed until the file is fixed;
+  codes already issued keep their own quote and stay claimable. The service itself keeps running. Fix the file on the
+  checkout the service reads (git, as the deploy user), nothing else.
+- **Paid agent alerts, used-tx lines without a valid MAC**: lines in `alerts-billing/used-txs.jsonl` that were not
+  written with `CREW_LEDGER_KEY`. They still block their transaction, but never become a paid period. Unexpected lines
+  mean someone wrote to `/var/lib/leeway-crew`: check the host, then run the reconcile script (below).
+- **Paid agent alerts, a repaired period** (after a crash between "transaction used" and "ledger written"): the
+  service read the burn again on chain and it matched; one message per repair. A record that did not match is refused
+  and reported instead.
+- **Paid agent alerts are off** (the payment ledger failed verification at start): Crew Pass and the rest run on; the
+  paid relay waits for a restore ("Crew backup and restore" below).
 - Wallet Watch chain failures (15 minutes) and long outages: see `community/crew/WATCH.md`. After an outage longer
   than 6 hours the members are told, and the skipped blocks are read again in the background (alerts marked late).
+
+### Crew backup and restore (the agent alerts payment record)
+
+`/var/lib/leeway-crew` holds `crew.db` (SQLite in WAL mode: members, payment codes with their quotes) and
+`alerts-billing/` (`subscriptions.jsonl`, the hash-chained payment ledger, and `used-txs.jsonl`). They belong
+together: a copy of one without the other, or a `tar` of a live database, can lose or double paid periods
+(red team AP-3).
+
+**Backup** **[server]**, a few seconds of downtime (Telegram keeps the updates meanwhile):
+
+```sh
+sudo install -d -m 700 -o root -g root /var/backups/leeway-crew
+cd /opt/leeway/crew && sudo docker compose stop crew              # crew.db, its -wal and the ledger stand still
+sudo tar czf /var/backups/leeway-crew/crew-$(date +%F-%H%M).tgz -C /var/lib leeway-crew
+cd /opt/leeway/crew && sudo docker compose start crew
+sudo chmod 600 /var/backups/leeway-crew/*.tgz
+sudo find /var/backups/leeway-crew -name 'crew-*.tgz' -mtime +7 -delete   # deleted members are gone from backups within 7 days
+```
+
+Without the downtime: `sudo docker exec leeway-crew node -e "const {DatabaseSync}=require('node:sqlite');new
+DatabaseSync('/data/crew.db').exec(\"VACUUM INTO '/data/crew-backup.db'\")"`, then copy `/var/lib/leeway-crew/crew-backup.db`
+and `alerts-billing/` into the backup together and delete `crew-backup.db` from the data directory. Never `tar` the
+live directory.
+
+**Restore** **[server]**: never extract over the damaged directory (newer ledger lines would be overwritten, and a stale
+`-wal`/`-shm` would be replayed into the restored `crew.db`):
+
+```sh
+cd /opt/leeway/crew && sudo docker compose stop crew
+sudo mv /var/lib/leeway-crew /var/lib/leeway-crew.damaged-$(date +%F)          # keep it: it may hold newer payments
+sudo tar xzf /var/backups/leeway-crew/crew-<date>.tgz -C /var/lib
+sudo rm -f /var/lib/leeway-crew/crew.db-wal /var/lib/leeway-crew/crew.db-shm   # only for a VACUUM INTO copy (no -wal of its own)
+# what the restored record lacks: payments made after the backup, read-only; CREW_LEDGER_KEY comes from crew.env
+sudo docker run --rm --env-file /opt/leeway/crew/crew.env -v /opt/leeway/repo:/repo:ro -w /repo/community \
+  -v /var/lib/leeway-crew:/v/now:ro -v /var/lib/leeway-crew.damaged-<date>:/v/old:ro \
+  "$NODE_IMAGE" node crew/scripts/reconcile-payments.mjs /v/now --other /v/old --chain
+cd /opt/leeway/crew && sudo docker compose start crew
+```
+
+For every payment the script lists as made after the backup and matching on chain, give the days back with
+`/alerts grant <telegram id> <days>` (the line prints the command). Lines marked "NO VALID MAC" are never credited.
+The output holds Telegram ids: do not paste it anywhere. Delete `/var/lib/leeway-crew.damaged-<date>` once every
+payment is settled (it holds deleted members' data too).
 
 ### Remove
 
