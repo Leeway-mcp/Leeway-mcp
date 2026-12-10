@@ -7,9 +7,28 @@
 > and privacy rules). The webhook URL is `https://leeway.icu/api/crew/hook/<feed id>`. This standalone bot
 > (`community/radar-bot`) is not deployed as a hosted service; it stays MIT so anyone can run their own relay for free.
 
-**Status: coming soon.** The code is here and tested. Prices are not set, so the bot accepts no payment and says
-"launching soon". Do not burn anything for it until the prices in `community/radar-bot/plans.json` are set and announced
-on leeway.icu and @leewaymcp.
+**Status: coming soon.** The code is here and tested. Nothing is on sale: `community/radar-bot/plans.json` has no price
+and its launch switch is off (`"launched": false`), so both the `/alerts` relay and this bot accept no payment and say
+"launching soon". Do not burn anything for it until a price is set, the switch is on and the launch is announced on
+leeway.icu and @leewaymcp.
+
+**The launch switch.** `plans.json` has two top-level fields besides the prices:
+
+- `"launched"`: nothing is sold while it is `false`, even with prices set. Turning it off after a launch stops new
+  payment codes at once; codes already issued keep the price they were issued at and stay claimable until their window
+  ends, so nobody who already burned is refused.
+- `"hostedBy"`: the one service that sells from this file, `"crew"` (@LeewayProBot `/alerts`, the default) or
+  `"radar-bot"` (this standalone bot, for a self-hosted copy). Each service keeps its own used-transaction record, so
+  only one may sell: then one burn can never pay twice. A standalone bot started on the shipped file answers that the
+  relay is sold in @LeewayProBot and takes no payment.
+
+Both services re-read `plans.json` when it changes: flipping the switch or a price needs no restart. A file that stops
+parsing after an edit closes sales (and is logged) until it is fixed; a file that does not parse at start stops the
+service. In @LeewayProBot the Radar switch is separate from the Crew Pass launch switch: with Radar on and Crew Pass not
+launched yet, `/alerts` (and `/privacy`, `/delete`) answer everyone and the rest of Crew Pass still says "coming soon".
+
+**Not an investment.** A burn pays for a service. It earns nothing, gives no share of anything and says nothing about the
+token's price. The bot says so next to every price.
 
 The Radar bot is a Telegram bot that relays your leeway-mcp server's alerts to your chat. It is the first hosted
 service paid in $LEEWAY, and every payment is a burn: the price goes straight to `0x…dEaD`, where it shows on the
@@ -166,11 +185,11 @@ Bodies the bot accepts. It switches on `type`:
 | `type` | Sent by | Accepted when |
 |---|---|---|
 | `approval_requested` | leeway-mcp today, when an action is parked for you | `approval.expires_at` is in the future and less than 7 days away |
-| `radar_alert` | Spend radar (in development), body `{"type":"radar_alert","alert":{rule, severity, title, detail, seqs, at, paused_until}}` | `alert.at` is within the last 24 hours |
+| `radar_alert` | Spend radar (in leeway-mcp since 0.9.0, `LEEWAY_RADAR=1`), body `{"type":"radar_alert","alert":{rule, severity, title, detail, seqs, at, paused_until}}` | `alert.at` is within the last 24 hours |
 | `radar_digest` | Spend radar's optional daily digest | `day` is today or yesterday (UTC) |
 
-Until Spend radar ships, the bot relays approval requests: you get a message for each payment your agent parks for
-you, and you approve or deny it on your own server. When Spend radar ships, the same webhook also carries its alerts
+The bot relays approval requests (a message for each payment your agent parks for you; you approve or deny it on your
+own server) and, when Spend radar is on in your server (`LEEWAY_RADAR=1`), the same webhook also carries its alerts
 and digest. Nothing changes on the bot's side.
 
 Responses: `202` queued; `401` unknown feed or bad signature (the same answer for both); `402` subscription not
@@ -193,7 +212,8 @@ Things to know:
 | Telegram commands | 5 per minute per user, then one warning, then silence |
 | `/verify` (each one reads the chain) | 6 per 10 minutes per user |
 | Open payment codes | 3 per user |
-| Webhook, before the signature check | 120 per minute per IP, 1,200 per minute in total |
+| Webhook, before the signature check | 120 per minute per network (IPv4 /24, IPv6 /64), checked on the headers before the body is read; a network that sends 30 bad signatures a minute is refused (3 during a global flood of bad signatures). There is no global cap, so junk can never block other subscribers |
+| Webhook connections | at most 256 open at once; a declared body over 16 KB is refused before it is read |
 | Webhook, per feed | 10 per minute and 60 per hour, at most 50 undelivered messages queued |
 | Body size | 16 KB |
 
@@ -215,22 +235,27 @@ node radar-bot/bot.mjs
   Keep `RADAR_BOT_FEED_KEY` stable. Changing it revokes every feed: each subscriber has to run `/connect` again.
 - The webhook listens on `127.0.0.1:8787` (`RADAR_BOT_HOST`, `RADAR_BOT_PORT`). Put it behind the edge Caddy with
   HTTPS, for example a site `radar.leeway.icu { reverse_proxy 127.0.0.1:8787 }`. Set `RADAR_BOT_TRUST_PROXY=1` only
-  behind that proxy, so the per-IP limit uses the client address.
+  behind that proxy, so the per-network limit uses the client address.
+- The hosted relay that Leeway runs is the `/alerts` command of @LeewayProBot (the Crew Pass service, deploy notes in
+  [OPS-DEPLOY.md](OPS-DEPLOY.md)). This runbook is for a self-hosted copy: set `"hostedBy": "radar-bot"` in your copy of
+  `plans.json` if your copy sells anything.
 - Run a single process per data directory: the used-tx check is atomic within one process.
 - On start, the bot verifies the hash chain of `subscriptions.jsonl` and refuses to run if it was edited. If it crashed
   after a payment was recorded as used but before the subscription was written, the bot finishes that write.
 - `/grant <telegram user id> <days>` (owner only) adds days for beta testers. Grants are recorded in the ledger as
   `type: grant`.
 - Back up `community/radar-bot/data/`: it holds the payment record.
-- Tests (offline, with fake Telegram and a fake chain): `cd community && npm run test:payments && npm run test:radar-bot`.
+- Tests (offline, with fake Telegram and a fake chain): `cd community && npm run test:payments && npm run test:radar-bot`,
+  and for the `/alerts` relay `npm run test:crew-m45`.
 
 ## Owner decisions before launch
 
 - [ ] Prices in `plans.json` (`priceTokens` per plan), and which plans to offer: options in
-      [RADAR_BOT-PRICING.md](RADAR_BOT-PRICING.md). Update the Radar item on `site/token.html` in the same commit (CI
-      checks that it matches `plans.json`).
-- [ ] The bot's username, the host (for example `radar.leeway.icu`), its Caddy site and a systemd unit.
-- [ ] `RADAR_BOT_FEED_KEY` (generate once, keep secret, back it up).
+      [RADAR_BOT-PRICING.md](RADAR_BOT-PRICING.md). A price can be committed with `"launched": false`; the site shows it
+      only once the switch is on, in the same commit as the Radar item on `site/token.html` (CI checks both).
+- [ ] The go to flip `"launched": true` (the launch itself), after the Crew Pass service polls @LeewayProBot.
+- [ ] `CREW_ALERTS_FEED_KEY` and `CREW_LEDGER_KEY` in the Crew Pass service's environment (generated on the server, kept
+      in the owner's password manager). The standalone bot's `RADAR_BOT_FEED_KEY` is only for a self-hosted copy.
 - [ ] A free tier or trial (by `/grant`, or a free plan) to check demand before charging, as the token research suggests.
 - [ ] When to build USDC payments.
 - [ ] Whether to add a separate `LEEWAY_RADAR_WEBHOOK` setting to leeway-mcp, so the bot doesn't use up the approval

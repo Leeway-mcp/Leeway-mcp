@@ -1,13 +1,18 @@
 # Radar bot pricing options (owner decision)
 
-**Status: no price is set.** `community/radar-bot/plans.json` has `"priceTokens": null` for every plan, so the bot
-answers "launching soon", issues no payment code and accepts no payment. This page lays out three options so the owner
+**Status: no price is set and the launch switch is off.** `community/radar-bot/plans.json` has `"priceTokens": null`
+for every plan and `"launched": false`, so the relay (@LeewayProBot `/alerts`, `"hostedBy": "crew"`) answers
+"launching soon", issues no payment code and accepts no payment. This page lays out three options so the owner
 can pick one. **The owner chooses; nothing here is a commitment, and no option is live until the owner sets it and
 announces it.**
 
 Prices are expressed **only as $LEEWAY token amounts per 30 days of alerts**. This page quotes no USD figure and no
 token price, and the bot shows none (docs/RADAR_BOT.md, "Prices": the only market is one thin launchpad pool whose
 spot price can move within a block).
+
+**Not an investment.** Whatever the price, a burn pays for a service. It earns nothing, gives no share of anything and
+promises nothing about the token's price; the bot says so next to every price. Burned tokens leave circulation, and that
+is all a burn does.
 
 ## How every payment burns (all options)
 
@@ -51,8 +56,8 @@ arithmetic on the price, not a forecast of demand.
 
 - **For:** the lowest barrier for people who already hold some $LEEWAY or buy a little to try the bot; most likely to
   get real subscribers and a steady stream of small public burns, which is the visible point of pay-to-burn.
-- **Against:** each burn is small, so the burn ledger moves slowly; if the token's market value rises a lot, the bot
-  becomes very cheap and may attract use the owner has to support on the VPS.
+- **Against:** each burn is small, so the burn ledger moves slowly; since the price is in tokens, the cost in other
+  currencies follows the token's market value up or down, so the price may need a review later.
 
 ### Option B: 250,000 per 30 days
 
@@ -84,7 +89,7 @@ arithmetic on the price, not a forecast of demand.
 
 ## How the price is set
 
-1. Edit `community/radar-bot/plans.json` (whole tokens only: `priceTokens` must be a whole number from 1 to 15 digits;
+1. Edit `community/radar-bot/plans.json` (keep `"launched": false` and `"hostedBy": "crew"` for now; whole tokens only: `priceTokens` must be a whole number from 1 to 15 digits;
    the 6 decimals below the token carry the payment code). For Option A:
 
    ```json
@@ -98,11 +103,16 @@ arithmetic on the price, not a forecast of demand.
    `month` at first).
 2. Keep `payment.maxTxAgeDays` at 8 or more with the default 24-hour code and 7-day claim grace: the bot refuses to
    start if a burn verified late in its claim window could be refused as too old.
-3. Run the tests: `cd community && npm run test:payments && npm run test:radar-bot`.
-4. Update the wording that says "prices not set yet" on the site (`site/token.html`, Radar item) and in
-   `docs/RADAR_BOT.md`, in the same commit. CI (`server/scripts/check-site-claims.mjs`) fails while
-   `plans.json` and `token.html` disagree.
-5. Restart the bot, then announce the price on leeway.icu and @leewaymcp. Until the announcement, nobody should burn.
+3. Run the tests: `cd community && npm run test:payments && npm run test:radar-bot && npm run test:crew-m45`.
+   This commit can ship on its own: with the switch off nothing is shown or sold, and CI keeps the site saying "takes no
+   payment".
+4. **The launch** (the owner's go, together with the announcement): set `"launched": true`, and in the same commit
+   replace "not on sale yet, so it takes no payment" in the Radar item of `site/token.html` with the price(s) as
+   `50,000 $LEEWAY per 30 days` (the format CI looks for), and update the status lines of `docs/RADAR_BOT.md`. CI
+   (`server/scripts/check-site-claims.mjs`) fails while `plans.json` and `token.html` disagree.
+5. No restart: the Crew Pass service re-reads `plans.json` when the checkout it runs from changes (after
+   [OPS-DEPLOY.md](OPS-DEPLOY.md) C9 that is the auto-pulled main checkout; before it, pull the service's own checkout).
+   Then announce on leeway.icu and @leewaymcp. Until the announcement, nobody should burn.
 
-To pause sales later, set the plan back to `null`: no new code is issued, and codes already issued stay claimable
-until their window ends.
+To pause sales later, set `"launched": false` (or a plan back to `null`): no new code is issued, and codes already
+issued keep their price and stay claimable until their window ends.

@@ -216,7 +216,8 @@ The hosted Radar relay, moved from `community/radar-bot` into this service on `@
 leeway-mcp server sends approval requests (today) and Spend radar alerts and the daily digest (where it has them) to
 the bot; the bot relays the text to the member's chat. **Crew members get it included. Everyone else keeps the
 Radar bot's burn-to-pay path**, now as `/alerts plans`, `/alerts pay` and `/alerts verify <tx>` in the same bot
-(every price in `radar-bot/plans.json` is still `null`: "launching soon", nothing can be paid). The standalone
+(every price in `radar-bot/plans.json` is still `null` and its launch switch `"launched"` is `false`: "launching soon",
+nothing can be paid). The standalone
 `community/radar-bot` stays in the repository as the MIT relay anyone can run for free.
 
 1. `/alerts` (crew, or during a burn-paid period) creates a feed: a random 16-byte id and a random salt. The webhook
@@ -254,8 +255,18 @@ testers), recorded in the payment ledger as `type: grant`.
 
 **Burn-to-pay** (`lib/alerts-billing.mjs`): the Radar bot's rules unchanged: a 6-digit payment code in the last
 decimals of the burned amount, checked on Robinhood Chain by `payments/verify-burn.mjs` (receipt, $LEEWAY to
-`0x…dEaD`, amount, 20 confirmations, 7 days old at most, the code's time window, never used before). Codes live in
-`crew.db` (`alert_pay_codes`: deleted by `/delete` and after their claim window). The payment record is
+`0x…dEaD`, amount, 20 confirmations, 8 days old at most, the code's time window, never used before). Codes live in
+`crew.db` (`alert_pay_codes`: deleted by `/delete` and after their claim window). A code carries its quote (price,
+period, max periods), so a price change, a plan taken off sale or the switch turned off never refuses a burn already
+made for it; a used code's digits are not handed out again until its claim window ends.
+
+**The Radar switch** (`radar-bot/plans.json`): this service sells only while `"launched": true` and `"hostedBy":
+"crew"` (one seller per file, so one burn can never pay in two services); the file is re-read when it changes, no
+restart. It is separate from Crew Pass's own `launched`: with Radar on and Crew Pass not launched, `/alerts`,
+`/privacy` and `/delete` answer everyone (and keep answering anyone with a paid period, an open code or a member row
+after the switch goes off), while every other Crew Pass command still says "coming soon". A member row made only for
+a burn-paid period does not count as "already a member" for the Crew Pass preview: that takes a linked wallet or a
+pass state. The payment record is
 `data/alerts-billing/subscriptions.jsonl` (append-only, chained with HMAC keyed by `CREW_LEDGER_KEY`, plain SHA-256
 with a start-up warning without it; the service refuses to start if it was edited)
 and `used-txs.jsonl`, keyed by Telegram user id and kept for the life of the service: `/delete` does not remove it
