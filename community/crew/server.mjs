@@ -281,7 +281,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // The old full-history cache (data/cache/<chain>-<token>/logs.json, before this version) is no longer read.
   const holding = createHolding({ rpc: httpRpc(rpcUrl), cfg, db: store.db, log, alarm });
   const linker = createLinker({ store, cfg, verifier: makeSignatureVerifier({ rpcUrl }), exclusions, log });
-  let bot = null; let watch = null; let alerts = null; let profiles = null;
+  let bot = null; let watch = null; let alerts = null; let profiles = null; let buys = null;
   if (env.botToken) {
     const { createCrewBot } = await import('./bot.mjs');
     const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
@@ -298,10 +298,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!env.ownerId) log('CREW_OWNER_ID not set: agent profiles can be submitted but nobody can approve them');
     // The public front door of @LeewayProBot (community/probot): the same /start, /burns, /bounty, /release, /guard and /faq
     // as the bot-only service (docs/OPS-DEPLOY.md 2a), so nothing changes for users when this service takes the token over.
+    // The live $LEEWAY buy feed of the bot-only service (probot/buys.mjs) comes along: off unless PROBOT_BUY_CHATS is set,
+    // posts only to those group chats, keeps its block cursor in CREW_DATA_DIR/buys.json; /buys rides on the front door.
     let front = null;
     try {
-      const [{ createPublicCommands }, { createSources }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs')]);
-      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl }) });
+      const [{ createPublicCommands }, { createSources }, { createBuyFeedFromEnv }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs'), import('../probot/buys.mjs')]);
+      buys = createBuyFeedFromEnv({
+        env: process.env, dataDir: env.dataDir, rpcUrl, log: (m) => log(`buys: ${m}`),
+        send: (chatId, html) => (buys && buys.isBuyChat(chatId) && /^-\d+$/.test(String(chatId)) ? send(String(chatId), html) : Promise.reject(new Error('refused: not a configured buy chat'))),
+      });
+      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl }), buys });
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
     bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front });
     if (env.ownerId || env.opsChatId) ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); };
@@ -363,6 +369,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   refreshProfiles(); setInterval(refreshProfiles, RETENTION_EVERY_MS).unref();
   const ac = new AbortController();
   if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
+  if (bot && buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[crew] buy feed stopped: ${e.message}`));
   if (watch) {
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);

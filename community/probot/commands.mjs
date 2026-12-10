@@ -29,8 +29,10 @@ const MEDALS = ['🥇', '🥈', '🥉'];
  * @param {object} o
  * @param {object} o.sources     createSources()
  * @param {Function} [o.now]
+ * @param {object}   [o.buys]      the buy feed (probot/buys.mjs createBuyFeed) or null (off). Carried on the returned object
+ *                                (front.buys) so every runner that shares this front door also serves /buys in the feed's chats
  */
-export function createPublicCommands({ sources, now = Date.now }) {
+export function createPublicCommands({ sources, now = Date.now, buys = null }) {
   const crewLine = () => (sources.crewLaunched()
     ? `⛵ Crew Pass is live: ${LINKS.crew}`
     : '⛵ Crew Pass: coming soon.');
@@ -247,5 +249,5 @@ export function createPublicCommands({ sources, now = Date.now }) {
   /** "/start burns" (a deep link t.me/LeewayProBot?start=burns) opens that command. */
   const startPayload = (arg) => (/^(burns|bounty|release|guard|faq|help)$/.test(String(arg || '').trim()) ? commands[`/${arg.trim()}`] : null);
 
-  return { commands, start, help, burns, bounty, release, guard, faq, crewSoon, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched() };
+  return { commands, start, help, burns, bounty, release, guard, faq, crewSoon, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched(), buys };
 }
