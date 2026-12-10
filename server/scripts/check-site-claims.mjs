@@ -24,8 +24,11 @@
 //      yield/earn/returns wording, no chat or polls, and the anti-phishing line (offline, crew-claims.mjs).
 //  13. Agent profiles: site/agent/ is CSP-strict, verifies statements in the browser with verified-core, has no
 //      yield words, and any committed profile file is built from a verified statement (offline, agent-claims.mjs).
-//  14. no holder rewards: the site never says "holder rewards" or "rewards epoch", no page or the sitemap links the
-//      old rewards page, and rewards.html is a short noindex notice (offline check, see site-claims-rewards.mjs).
+//  14. no site page, site script, season text or leaderboard file says points come from holding $LEEWAY, and the season
+//      config has no hold source (owner rule: no hold-to-earn; offline, no-hold-points-claims.mjs).
+//  15. no site page, site script, llms.txt, README, roadmap or threat model claims holder rewards (holder rewards, epoch
+//      payouts, hold to earn, staking yield, ...); nothing links rewards.html, the sitemap does not list it, and
+//      rewards.html stays a noindex notice that holder rewards were dropped (offline, no-hold-points-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -38,7 +41,7 @@ import { checkImageClaims } from './image-claims.mjs';
 import { checkSiteOps, readSiteOpsFiles } from './site-claims-ops.mjs';
 import { checkCrew, readCrewFiles } from './crew-claims.mjs';
 import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
-import { checkNoHolderRewards, readNoHolderRewardsFiles } from './site-claims-rewards.mjs';
+import { checkNoHoldPoints, readNoHoldFiles, checkNoHolderRewards, readNoHolderRewardsFiles } from './no-hold-points-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -129,8 +132,12 @@ for (const [name, ok, extra] of checkCrew(readCrewFiles(root))) check(name, ok, 
 
 // Agent profiles (Crew Pass M5): strict page, verified in the browser, no yield words, profiles only from verified statements.
 for (const [name, ok, extra] of await checkAgentPages(readAgentFiles(root))) check(name, ok, ok ? '' : extra);
-// No holder rewards (owner decision, 2026-12-05): no page promises or links them; the old URL is a noindex notice.
-for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, extra);
+
+// No points for holding: season points come only from verifiable actions (owner rule: no hold-to-earn).
+for (const [name, ok, extra] of checkNoHoldPoints(readNoHoldFiles(root))) check(name, ok, ok ? '' : extra);
+
+// No holder rewards: no holder rewards, staking, payouts or points for holding (owner decision, 2026-12-09).
+for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, ok ? '' : extra);
 
 let registry;
 try {

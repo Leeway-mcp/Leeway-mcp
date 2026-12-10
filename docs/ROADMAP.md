@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-07. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.2.
+Last updated 2026-12-08. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.3.
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -14,11 +14,11 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 1.0.2 live on npm (`npx -y leeway-mcp`): grants and budget sessions for a distributed team in preview, signed `/team` requests v2, hex input bounds, MPP replay fixes; from 1.0.1: idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
+| Leeway MCP | 1.0.3 live on npm (`npx -y leeway-mcp`): x402 schemes Leeway does not pay and EIP-7702 delegation signatures refused before anything is signed, a ledger that fails verification or went backwards stops spending; from 1.0.2: grants and budget sessions for a distributed team in preview, signed `/team` requests v2, hex input bounds, MPP replay fixes; from 1.0.1: idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.4.1 in the code (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, on top of 0.4.0's sanctions screening and "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot, a public weekly metrics page (real numbers from public sources only). No external audit yet |
-| $LEEWAY community tools | Live burn ledger, hardened payout runner for contest and bug-hunt prizes, provably fair contest draw. No holder rewards: holding $LEEWAY pays nothing out. Leeway Crew Pass (access for holders, no staking, no lockups) is coming soon. Kept separate from the developer product: MCP and Guard never require the token |
+| $LEEWAY community tools | Live burn ledger, hardened payout runner for contest, season and bounty prizes, provably fair contest draw. No holder rewards, no staking, no points for holding. Leeway Crew Pass (access for holders, no lockups, nothing paid out) is coming soon. Kept separate from the developer product: MCP and Guard never require the token |
 
 ## Shipped ✅
 
@@ -136,7 +136,7 @@ $LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b0
 
 | Area | What | Status |
 |---|---|---|
-| Payout runner | `community/rewards/pay.mjs`, the tool that pays contest and bug-hunt prizes (giveaway winners, season prizes, bounties, Break Leeway). Owner-run, dry run by default, manifest and treasury checks, resume journal so a crash never pays anyone twice. Not used for holder rewards | ✅ |
+| Payout runner | For contest, season and bounty prizes (never holder rewards). Owner-run, dry run by default, manifest and treasury checks, resume journal so a crash never pays anyone twice | ✅ |
 | Provably fair contest | Entry list committed before the draw, winners derived from a future block hash, reproducible with one command | ✅ code |
 | Live burn ledger | Every $LEEWAY transfer to `0x…dEaD`, read from the chain, with the total and a link to each transaction at [leeway.icu/#burns](https://leeway.icu/#burns) | ✅ live |
 | Leeway Crew Pass | Hold $LEEWAY to unlock Wallet Watch, agent alerts and "Guarded by Leeway" agent profiles, through @LeewayProBot. No staking, no lockups. Details in the [token track](#leeway-token-track) | 🔜 coming soon |
@@ -161,6 +161,18 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | ✅ preview in 0.9 · out of preview in 1.0.0 ([TEAM.md](TEAM.md)) |
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
+
+### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes ✅ (on npm)
+
+Published on npm as `leeway-mcp@1.0.3` on 2026-12-08. Release notes: [v1.0.3](releases/v1.0.3.md). Fixes only, no new features; 36 tools, unchanged.
+
+| Area | What | Status |
+|---|---|---|
+| x402 schemes | Every scheme but `exact` and `upto` refused by name before signing and recorded in the ledger; `exact` with several payees (`extra.splits`), `upto` through EIP-3009 and payment flows other than `authorization` refused | ✅ 1.0.3 |
+| EIP-7702 / EIP-5792 | The Firewall forwards `wallet_sendCalls` with `atomicRequired: true` and refuses delegation signatures with the delegate named; the AgentKit adapter refuses `signAuthorization` ([FIREWALL.md](FIREWALL.md)) | ✅ 1.0.3 |
+| Framework adapters | A tool call id reused with other arguments is refused instead of answered from another call's record | ✅ 1.0.3 |
+| Robinhood Chain simulation | Reads only the stock tokens a transaction can touch, in requests of at most 20 calls, so the public RPC does not answer 429; registry unchanged (5 tokens) | ✅ 1.0.3 |
+| Leeway Guard | EIP-7702 delegations and ERC-7715 permission requests held for a verdict, in the repository; ships with the next store build (version unchanged) | 🔨 in code · next store build |
 
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 ✅ (on npm)
 
@@ -352,7 +364,7 @@ Nothing in this section is a promise of returns or of a price. Not financial adv
 
 - Holder rewards: no payouts for holding, no epochs, nothing "hold-to-earn".
 - Revenue share, or buybacks of the token from revenue.
-- Staking or staking yield.
+- No holder rewards of any kind: no staking, no yield, no payouts and no points for holding $LEEWAY (dropped by the owner on 2026-12-09; `leeway.icu/rewards.html` is a noindex notice).
 - Requiring the token for Leeway MCP or Leeway Guard.
 - A launchpad.
 

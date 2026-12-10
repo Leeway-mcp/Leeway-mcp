@@ -1,8 +1,8 @@
-# Leeway payouts: contest and bug-hunt prizes
+# Leeway payouts: contest, season and bounty prizes
 
-**There are no holder rewards.** Leeway does not pay anyone for holding $LEEWAY: no epochs paid out, no staking, nothing "hold-to-earn" (owner decision, 5 December 2026). The only thing holding will do is unlock Leeway Crew Pass, which is access, not payouts. See the [roadmap](../../docs/ROADMAP.md#leeway-token-track).
+**There are no holder rewards.** Leeway does not pay anyone for holding $LEEWAY: no epochs paid out, no staking, no payouts and no points for holding (owner decision, confirmed 9 December 2026). The token is used for access (Leeway Crew Pass, coming soon), burns and bounty prizes. See the [roadmap](../../docs/ROADMAP.md#leeway-token-track).
 
-This folder is used for **contest and bug-hunt prize payouts**: `pay.mjs` is the hardened payout runner for giveaway winners (`community/contest`), season prizes (`community/quests`), bounties and Break Leeway awards (`community/bounties`). The time-weighted balance code (`lib.mjs`, `indexer.mjs`) is also reused by the season hold points, the holders chat and the metrics page.
+This folder is used for **prize payouts**: `pay.mjs` is the hardened payout runner for giveaway winners (`community/contest`), season prizes (`community/quests`), bounties and Break Leeway prizes (`community/bounties`, `community/bounty`).
 
 The epoch engine described below (`compute.mjs`, `verify.mjs`) stays in the repository as open code and as the reference for the time-weighted math, but it is **not used to pay anyone**: no epoch is scheduled and no epoch result will be paid. It turns public chain data into a distribution file that anyone can re-run and get **byte-identical** output.
 
@@ -164,7 +164,7 @@ Safe procedure:
 Everything in `config.json` marked PLACEHOLDER is an example, not a commitment:
 
 - **Epochs**: the epoch entries in `config.json` are examples for the reference engine and its tests. No epoch is scheduled and none will be paid: there are no holder rewards.
-- **`treasury`**: the wallet that pays contest and bug-hunt prizes. It is always excluded, pay only signs as this address, and compute and pay refuse while it is a `TODO` placeholder.
+- **`treasury`**: the wallet that pays contest, season and bounty prizes. It is always excluded, pay only signs as this address, and compute and pay refuse while it is a `TODO` placeholder.
 - **`minTwabTokens`** (dust threshold) and **`maxShareBps`** (per-wallet cap).
 - **Exclusions**:
   - confirm the auto-detected Pons curve/pool `0x8366a39cc670b4001a1121b8f6a443a643e40951` (see below);

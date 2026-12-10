@@ -8,6 +8,8 @@ import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from
 import { innerCalls, labelOn, MAX_INNER } from './lib/wrappers.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
+import { analyzeDelegation, preimageOf, typedDelegation, analyzePermissions } from './lib/delegation.js';
+import { isSetCodeType } from './lib/eip7702-core.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
@@ -71,6 +73,8 @@ async function analyzeCalls(p, chain, list, batch) {
     if (w) c.label = `${labelOn(w.name, d.to)} · ${plural(w.count, 'inner call')}`;
     if (e.inner?.delegate && !e.inner.multisendCallOnly) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'delegatecall: runs another contract\'s code as the Safe'; }
     if (e.inner?.self) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'changes the Safe itself (owners, modules, threshold or guard)'; }
+    // calldata to your own account runs its code (an EIP-7702 delegate or a smart account): it can change the account itself
+    if (!e.inner && from && d.to === from && lc(e.tx.data || e.tx.input || '0x') !== '0x') { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'calls your own account: runs its delegated or smart-account code, which can change the account itself'; }
     return c;
   }));
   const steps = list.map(step);
@@ -160,6 +164,14 @@ async function analyzeCalls(p, chain, list, batch) {
   const row = (c) => ({ index: c.top + 1, ref: c.ref, label: c.label, verdict: c.verdict, note: c.note, ...(c.inner && { inner: true, depth: c.inner.depth }) });
   if (batch) {
     const atomic = p.atomic === true;
+    // EIP-5792: atomicRequired false lets the wallet run the calls one by one, without atomicity or contiguity; the
+    // simulation above ran them in order in one block
+    if (p.atomicRequired === false) r.warnings = [...r.warnings, { severity: 'medium', message: 'not atomic (atomicRequired: false): the wallet may run the calls one by one and stop half way, so only some of them may happen; the simulation ran them all in order' }];
+    // capabilities are the site's instructions to the wallet; none of them changes Guard's verdict or its numbers
+    const caps = Array.isArray(p.capabilities) ? p.capabilities.filter((x) => typeof x === 'string').slice(0, 10) : [];
+    if (caps.includes('paymasterService')) r.warnings = [...r.warnings, { severity: 'info', message: 'the site names a gas sponsor (paymasterService): Guard does not use it for its verdict, and who finally pays the network fee is up to your wallet' }];
+    const other = caps.filter((x) => x !== 'paymasterService');
+    if (other.length) r.warnings = [...r.warnings, { severity: 'info', message: `capabilities Guard does not check: ${other.join(', ')}` }];
     r = { ...r, method: `wallet_sendCalls · ${plural(list.length, 'call')}${atomic ? ' · atomic' : ''}`,
       calls: calls.map(row),
       summary: r.summary || `A batch of ${plural(list.length, 'call')}${atomic ? ' that run together or not at all' : ''}, simulated in order. The verdict is the worst of the calls.` };
@@ -203,8 +215,37 @@ async function badge(slug) {
   return result;
 }
 
+/** A delegation (EIP-7702) with screening and the look-alike check on its delegates, on any chain. */
+async function delegationResult(chain, args) {
+  let r = await analyzeDelegation(ctx, chain, args);
+  const mem = await recipients();
+  const delegates = (r.delegation?.delegates || []).filter((a) => /^0x[0-9a-f]{40}$/.test(a));
+  r = withRecipientCheck(r, worstCheck(delegates.map((a) => checkRecipient(mem, a))));
+  return withScreening(r, screenAddresses(delegates));
+}
+
 async function analyze(p) {
   const chain = chainName(p.chainId);
+  // EIP-7702: a transaction with an authorizationList or type 0x4 hands the account to the delegate. Checked on every
+  // chain (never "not supported"); the call it also carries is analysed when it can be, and the worst verdict wins
+  // (an empty or null authorizationList on a transaction that is not type 0x4 delegates nothing: some libraries send one)
+  if (p.kind === 'tx' && p.tx && ((p.tx.authorizationList != null && !(Array.isArray(p.tx.authorizationList) && !p.tx.authorizationList.length)) || isSetCodeType(p.tx.type))) {
+    const del = await delegationResult(chain, { list: p.tx.authorizationList, from: p.tx.from || p.from, chainId: p.chainId, method: 'EIP-7702 set-code transaction' });
+    let call = null;
+    if (chain && p.tx.to) { try { call = await analyzeCalls(p, chain, [{ ...p.tx, from: p.tx.from || p.from }], false); } catch { call = null; } }
+    if (!call) return del;
+    // nothing from this request is remembered as a counterparty you used
+    const { counterparties: _skip, ...rest } = call;
+    return { ...rest, ...del, verdict: worst(del.verdict, call.verdict), warnings: [...del.warnings, { severity: 'info', message: 'the call in this transaction was simulated without the delegation in place' }, ...(call.warnings || [])], asset_changes: call.asset_changes, approvals: call.approvals };
+  }
+  if (p.kind === 'authorization') {
+    const req = p.request && typeof p.request === 'object' ? p.request : {};
+    return delegationResult(chain, { list: [req], from: p.from, chainId: p.chainId, method: `${String(p.method || 'authorization').slice(0, 60)} · EIP-7702 authorization` });
+  }
+  if (p.kind === 'permissions') {
+    const r = analyzePermissions({ request: p.request, chain });
+    return withScreening(r, screenPayload(p.request)?.sanctioned ?? []);
+  }
   if (p.kind === 'tx' || p.kind === 'batch') {
     if (!chain) return { verdict: 'UNSUPPORTED', chainId: p.chainId };
     const list = p.kind === 'tx' ? [{ ...(p.tx || {}), from: p.tx?.from || p.from }] : (Array.isArray(p.calls) ? p.calls.map((c) => ({ ...c, from: p.from })) : []);
@@ -218,6 +259,13 @@ async function analyze(p) {
     if (typeof typed === 'string') typed = JSON.parse(typed);
     let r = await analyzeTypedData(ctx, { chainId: p.chainId, from: p.from, typed });
     if (!r.chain && !r.grants.length) r = { ...r, verdict: 'REVIEW' };
+    // an ERC-7710 delegation, or typed data shaped like an EIP-7702 authorization: named, at least Review carefully
+    const dlg = !r.grants.length ? typedDelegation(typed) : null;
+    if (dlg) {
+      const app = typed?.domain?.name ? ` · ${String(typed.domain.name).slice(0, 40)}` : '';
+      r = { ...r, verdict: worst(r.verdict, dlg.verdict), method: dlg.method + app, warnings: [...dlg.warnings, ...r.warnings.filter((w) => !/^unrecognised signature type/.test(w.message))] };
+      if (dlg.delegate) r = withRecipientCheck(r, checkRecipient(await recipients(), dlg.delegate));
+    }
     // look-alike check on permit spenders and clearly named recipients; spenders are remembered on Continue
     const mem = await recipients();
     const targets = signatureTargets(typed).filter((t) => t.address !== lc(p.from)).map((t) => ({ ...t, check: checkRecipient(mem, t.address) }));
@@ -229,6 +277,13 @@ async function analyze(p) {
     return keep.length ? { ...r, counterparties: keep } : r;
   }
   if (p.kind === 'message') {
+    // the EIP-7702 authorization pre-image (0x05 || rlp([chainId, address, nonce])) as a message: nobody needs it signed
+    // except to get a delegation (eth_sign of its hash is the delegation itself)
+    const pre = p.method === 'personal_sign' ? preimageOf(p.message) : null;
+    if (pre) {
+      const d = await delegationResult(chain, { list: [pre], from: p.from, chainId: p.chainId, method: 'personal_sign · EIP-7702 authorization' });
+      return { ...d, verdict: 'DO_NOT_SIGN', warnings: [...d.warnings, { severity: 'high', message: 'the message is an EIP-7702 authorization pre-image; no site needs it signed except to get a delegation' }] };
+    }
     const r = { ...analyzeMessage({ method: p.method, message: p.message, from: p.from, origin: p.origin }), chain };
     // a message naming a listed address, as text at any offset or as raw hex: screened like the Firewall screens personal_sign
     return withScreening(r, screenPayload([p.message, r.message])?.sanctioned ?? []);
@@ -236,7 +291,7 @@ async function analyze(p) {
   throw new Error('unknown request');
 }
 
-const METHOD = { tx: 'transaction', batch: 'wallet_sendCalls', typed: 'typed signature', message: 'message signature' };
+const METHOD = { tx: 'transaction', batch: 'wallet_sendCalls', typed: 'typed signature', message: 'message signature', authorization: 'EIP-7702 authorization', permissions: 'permission request' };
 
 api.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {

@@ -11,6 +11,16 @@ verified hash chain only. Restore the ledger from a backup (never edit it by han
 
 Every line must be exactly the JSON the ledger wrote (`JSON.stringify(entry) === line`): a line with a duplicate key or reformatted fails verification even when its hash still matches, so no parser can read a different amount from it than the one that was hashed. A file converted to CRLF line endings, or with blank lines, still verifies.
 
+## When the ledger fails verification or went backwards
+
+While the hash chain is broken (an edited, removed, reordered or inserted line, a negative or non-finite amount) or the ledger went backwards (shorter than the head marker, different at it, or an entry this server saw is gone), **spending stops**: every action that moves value is refused with the reason (no approval is requested, because none could be used until the ledger is checked), `$0` actions and read tools keep working, and the spend radar alerts. To recover:
+
+1. Run `leeway-mcp ledger verify` (or the MCP tool `verify_ledger`). It names the first bad entry and why, or the rewind.
+2. **A rewind:** restore `ledger.jsonl` and `ledger.head.json` from the newest backup, or, if the change was yours, accept the ledger as it is with `leeway-mcp ledger acknowledge-rewind` in a terminal (with the owner passphrase when an owner key is set).
+3. **A broken chain:** restore `ledger.jsonl` from a backup. Without one, keep a copy of the file, cut it back to the entries before the first bad one (the lines up to entry N-1 when verify names entry N), then run `leeway-mcp ledger acknowledge-rewind`: the ledger is now shorter than its head marker, and the command records that the owner accepted it. The spends, grant and session usage and single-use approval records in the removed lines are gone for good.
+4. Restart the server (a running server remembers a rewind it saw).
+
+
 **A truncated ledger is refused too.** The chain cannot see that entries were cut off its end, but the head marker (`~/.leeway-mcp/ledger.head.json`, written on every append and never moved back) can: when the ledger is shorter than, or different at, the entry the marker recorded, the ledger *went backwards* and the export is refused, because a shorter ledger exported with only a note would read like a complete one:
 
 ```
@@ -50,7 +60,7 @@ All times are UTC. An ISO timestamp without an offset (`2026-11-12T10:00`) is re
 |---|---|
 | `time_utc` | When the entry was written (ISO 8601, UTC) |
 | `seq` | The entry's position in the ledger (1, 2, …) |
-| `kind` | `spend`, `mandate_used` (a spend an intent mandate covered), or the event: `policy_denied`, `approval_requested`, `approval_decided`, `approval_used`, `approval_vote`, `grant_created`, `session_started`, `session_ended`, `mandate_created`, `safe_proposed`, … |
+| `kind` | `spend`, `mandate_used` (a spend an intent mandate covered), or the event: `policy_denied`, `x402_unsupported` (an x402 option Leeway does not pay, refused before signing; since 1.0.3), `approval_requested`, `approval_decided`, `approval_used`, `approval_vote`, `grant_created`, `session_started`, `session_ended`, `mandate_created`, `safe_proposed`, … |
 | `agent` | The agent that acted (multi-agent mode or `LEEWAY_AGENT_ID`); empty in single-agent mode |
 | `chain` | The chain, from the entry, its action context, or (older entries) its memo |
 | `action` | The action type (`transfer`, `swap`, `x402`, `contract_call`, `revoke`, `permit`, …) or the tool (`tx`, `swap`, `x402`) |

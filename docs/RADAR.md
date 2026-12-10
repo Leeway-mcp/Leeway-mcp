@@ -34,11 +34,12 @@ becomes `other`):
 | `method`, `to` | 4-byte selector and contract of a contract call |
 | `urlKey` | first 16 hex characters of SHA-256 over the paid URL (without fragment). The URL itself is never stored: it can carry an API key |
 
-Three new entry kinds carry no `valueUsd` (their amount is `usd`), so they never count against a limit:
+These entry kinds carry no `valueUsd` (their amount is `usd`), so they never count against a limit:
 
 | Kind | Written when |
 |---|---|
 | `policy_denied` | an execution tool was refused by the policy (denylist, hard cap, allowlist, flagged counterparty, equity guardrails) |
+| `x402_unsupported` | `x402_pay` refused an x402 option Leeway does not pay (a scheme other than `exact` / `upto`), before signing (since 1.0.3). Recorded for the ledger and its export; `denial_burst` does not count it, because the merchant chooses what its 402 offers |
 | `approval_requested` | an action was parked for the owner (with the approval id and its expiry) |
 | `approval_decided` | the owner approved or denied a request (with the use-by time of an approval) |
 

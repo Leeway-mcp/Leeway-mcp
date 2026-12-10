@@ -8,10 +8,14 @@
 // live state, strict contract calls, limits, velocity, authority rules, reputation, owner approval, the ledger.
 //   eth_sendTransaction / eth_signTransaction   the upstream (a node or wallet backend) holds the key
 //   eth_sendRawTransaction(_Sync)                decoded with viem, sender recovered; forwarded byte for byte or refused
-//   wallet_sendCalls (EIP-5792)                  every call decoded, the batch simulated in order as one
+//   wallet_sendCalls (EIP-5792)                  every call decoded, the batch simulated in order as one and forwarded
+//                                                with atomicRequired: true; capabilities (paymasterService, ...) refused
+//   EIP-7702 delegations                         refused, delegate named: a type 0x4 / authorizationList transaction,
+//                                                a signed type-4 transaction, a personal_sign of the authorization
+//                                                pre-image 0x05 || rlp([chainId, address, nonce])
 //   eth_signTypedData(_v3/_v4)                   Permit / Permit2 / Seaport / EIP-3009 decoded; allowances need a human
 //   personal_sign                                needs a human (LEEWAY_PROXY_PERSONAL_SIGN=refuse: refused)
-//   eth_sign                                     always refused (a raw hash can be a transaction)
+//   eth_sign                                     always refused (a raw hash can be a transaction or a 7702 delegation)
 // An allowed request is forwarded and recorded in the hash-chained ledger. A request that needs a human is parked:
 // JSON-RPC error -32040 with data { approval_id, reason, ... }; after the owner approves, the client sends the same
 // request again (unchanged, or with the header X-Leeway-Approval: <id>, or "leeway": {"approval_id": "<id>"} as a
@@ -34,7 +38,9 @@ import { TOKENS } from './onchain.js';
 import { configErrors } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { isHexBytes } from './hex.js';
-import { CanonError, parseRpcJson, isPlainObject, strictAddress, txObject, quantity, canonicalTypedData, canonicalTypedDataV1 } from './canonical.js';
+import { recoverAuthorizationAddress } from 'viem/utils';
+import { CanonError, parseRpcJson, isPlainObject, strictAddress, txObject, quantity, canonicalTypedData, canonicalTypedDataV1, delegationRefusal } from './canonical.js';
+import { decodeAuthorizationPreimage, delegationFacts, delegateOf } from './eip7702-core.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 export const PROXY_CODES = { NEEDS_APPROVAL: -32040, BLOCKED: -32041, METHOD_REFUSED: -32042, UPSTREAM: -32050, UNAUTHORIZED: -32001 };
@@ -196,6 +202,22 @@ export function classifyTypedData(typed, chainId) {
     out.order = { app: out.app, offer: offer.slice(0, 20).map((o) => ({ token: addrOf(o?.token), amount: String(o?.startAmount ?? o?.amount ?? '?'), id: o?.identifierOrCriteria != null ? String(o.identifierOrCriteria) : undefined })), offerer: addrOf(m.offerer), items: offer.length || null };
     return out;
   }
+  // ERC-7710 delegation (MetaMask Delegation Framework and others): lets `delegate` act as `delegator` within the caveats
+  if (pt === 'Delegation' && ('delegate' in m) && ('delegator' in m)) {
+    out.kind = 'delegation';
+    out.delegation = { delegate: addrOf(m.delegate), delegator: addrOf(m.delegator), authority: typeof m.authority === 'string' ? m.authority.slice(0, 66) : null, caveats: Array.isArray(m.caveats) ? m.caveats.length : null };
+    return out;
+  }
+  // shaped like an EIP-7702 authorization tuple ({ chainId, address | contractAddress, nonce }): an EIP-712 signature is
+  // not a 7702 authorization by itself (its digest starts 0x1901), but a delegate contract may honour it
+  const keys = Object.keys(m);
+  if (keys.length <= 4 && ('chainId' in m) && ('nonce' in m) && (addrOf(m.address) || addrOf(m.contractAddress))) {
+    out.kind = 'authorization';
+    // the delegate as viem signs it (contractAddress ?? address); both present and different: unreadable, refused
+    const d = delegateOf(m);
+    out.authorization = { address: d.address, chainId: big(m.chainId), nonce: big(m.nonce), ...(d.conflict && { conflict: true }) };
+    return out;
+  }
   if (/^(Transfer|Receive)WithAuthorization$/.test(pt)) {
     out.kind = 'transfer';
     out.transfer = { token: vc, to: addrOf(m.to), from: addrOf(m.from), value: big(m.value) };
@@ -208,6 +230,10 @@ export function classifyTypedData(typed, chainId) {
 const WALLET_READS = new Set(['wallet_getCallsStatus', 'wallet_getCapabilities', 'wallet_showCallsStatus', 'wallet_getPermissions']);
 /** Whether a method not intercepted by the firewall is passed through (reads), or why it is refused. */
 export function passThrough(method) {
+  // signing an EIP-7702 authorization (non-standard eth_signAuthorization / wallet_signAuthorization and similar names)
+  if (/^(eth|wallet)_\w*authori[sz]ation/i.test(method)) return { ok: false, why: 'it would sign an EIP-7702 authorization, which lets a delegate run code as the account (a sponsor can submit it in any transaction); the firewall never forwards a delegation' };
+  // ERC-7715 permission grants: a standing right for another key to spend from the account
+  if (/^wallet_(grantPermissions|requestExecutionPermissions)$/.test(method)) return { ok: false, why: 'it grants another key a standing permission over the account (ERC-7715 / wallet permissions), which the firewall cannot bound per request' };
   if (/^eth_(send|sign)/i.test(method)) return { ok: false, why: 'it sends or signs, and the firewall cannot evaluate it' };
   if (method === 'eth_sendUserOperation') return { ok: false, why: 'user operations are not evaluated by the firewall' };
   if (/^(eth|net|web3)_[A-Za-z0-9]+$/.test(method) || /^(debug_trace|trace_|txpool_|ots_|erigon_)[A-Za-z0-9_]*$/.test(method) || WALLET_READS.has(method)) return { ok: true };
@@ -398,7 +424,11 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     if (v == null) return;
     if (!isPlainObject(v)) throw bad(`${what} must be an object`);
     const k = Object.keys(v);
-    if (k.length) throw refuse(`${what} ${k.slice(0, 5).map((x) => `"${x.slice(0, 40)}"`).join(', ')} not supported: the firewall forwards only what it evaluated, and a capability can change how the batch runs`);
+    // paymasterService (ERC-7677): the app names the gas sponsor and the wallet calls the app's URL; auxiliaryFunds: funds
+    // beyond the visible balance. Neither is trusted for pricing or forwarded: what the batch costs and who pays is what
+    // the firewall simulated, nothing an app-supplied service says
+    const why = k.includes('paymasterService') ? ' (paymasterService lets the app choose the gas sponsor through its own URL; the firewall does not trust it for pricing or forward it)' : k.includes('auxiliaryFunds') ? ' (auxiliaryFunds lets the wallet use funds the firewall cannot see)' : '';
+    if (k.length) throw refuse(`${what} ${k.slice(0, 5).map((x) => `"${x.slice(0, 40)}"`).join(', ')} not supported${why}: the firewall forwards only what it evaluated, and a capability can change how the batch runs`);
   };
 
   // Each handler validates `req.params`, decides, and forwards req.build(<params rebuilt from validated fields>).
@@ -416,8 +446,18 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const raw = Array.isArray(req.params) && req.params.length === 1 ? req.params[0] : null;
       if (!isHexBytes(raw, { min: 1 })) throw bad('params must be [signed transaction as 0x hex]');
       let tx;
-      try { tx = parseTransaction(raw); } catch (e) { throw bad(`the signed transaction could not be decoded (${String(e?.shortMessage ?? e?.message).split('\n')[0]})`); }
-      if (tx.type === 'eip7702' || tx.authorizationList) throw refuse('EIP-7702 authorizations (delegating the account\'s code) hand the account to the delegate: never forwarded');
+      // an envelope of type 0x04 (EIP-7702) is refused even when it does not decode (an empty or malformed authorization list)
+      try { tx = parseTransaction(raw); } catch (e) { if (/^0x04/i.test(raw)) throw refuse(delegationRefusal(null, {})); throw bad(`the signed transaction could not be decoded (${String(e?.shortMessage ?? e?.message).split('\n')[0]})`); }
+      if (tx.type === 'eip7702' || tx.authorizationList) {
+        // the accounts the tuples delegate (recovered from their own signatures): a sponsor's transaction can carry
+        // another account's signed authorization, so the account handed over is not always the sender
+        const auths = Array.isArray(tx.authorizationList) ? tx.authorizationList.slice(0, 4) : [];
+        const owners = (await Promise.all(auths.map((a) => recoverAuthorizationAddress({ authorization: a }).catch(() => null)))).filter(Boolean);
+        const signer = await recoverTransactionAddress({ serializedTransaction: raw }).catch(() => null);
+        const account = owners.length === 1 ? owners[0] : owners.length ? null : signer;
+        const others = owners.filter((o) => !signer || lc(o) !== lc(signer));
+        throw refuse(`${delegationRefusal(tx.authorizationList, { chainId: tx.chainId, account })}${owners.length > 1 ? ` (authorizations signed by ${[...new Set(owners.map(lc))].join(', ')})` : ''}${others.length ? `; the transaction is sent by ${signer ?? 'an unknown sender'}, so it carries another account's signed delegation` : ''}`);
+      }
       if (tx.type === 'eip4844') throw refuse('blob transactions are not supported through the firewall');
       if (tx.chainId == null) throw refuse('a transaction without a chain id (pre-EIP-155) can be replayed on any chain');
       if (Number(tx.chainId) !== chainId) throw refuse(`the transaction is signed for chain id ${tx.chainId}, but this proxy guards chain id ${chainId}`);
@@ -438,9 +478,15 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       for (const k of Object.keys(p)) if (!BATCH_KEYS.includes(k)) throw bad(`unknown wallet_sendCalls field "${k.slice(0, 64)}" (the firewall forwards only ${BATCH_KEYS.join(', ')})`);
       if (p.calls.length > MAX_CALLS) throw refuse(`a batch of ${p.calls.length} calls is above the firewall's limit of ${MAX_CALLS}`);
       if (p.version != null && (typeof p.version !== 'string' || !/^[0-9][0-9A-Za-z.+-]{0,31}$/.test(p.version))) throw bad('"version" must be a version string such as "2.0.0"');
+      // EIP-5792 before 2.0.0 has no atomicRequired (a 1.x wallet ignores it and may run the calls one by one): only a
+      // 2.x batch is forwarded; a batch without a version is forwarded as "2.0.0"
+      if (p.version != null && !/^2(\.|$)/.test(p.version)) throw refuse(`wallet_sendCalls version "${p.version.slice(0, 32)}" is refused: the firewall forwards EIP-5792 2.x batches only (a wallet on an earlier version ignores atomicRequired and may run the calls one by one)`);
+      if (p.chainId == null) throw bad('"chainId" is required: the firewall forwards a batch only for the chain it simulated');
       if (p.id != null && (typeof p.id !== 'string' || p.id.length > 4096)) throw bad('"id" must be a string of at most 4096 characters');
       if (p.atomicRequired != null && typeof p.atomicRequired !== 'boolean') throw bad('"atomicRequired" must be a boolean');
       if (p.atomicRequired === false) throw refuse('atomicRequired:false lets the wallet run the calls one by one (and stop half way), but the firewall simulates and decides the batch as one: send it with atomicRequired:true');
+      // atomicRequired is required by EIP-5792 2.0.0; a batch without it is forwarded with atomicRequired: true, so the
+      // wallet runs it as the one bundle the firewall simulated or refuses it (5760), never call by call
       noCapabilities(p.capabilities, 'wallet_sendCalls capabilities');
       let batchChain = null;
       if (p.chainId != null) {
@@ -457,8 +503,8 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       });
       const from = calls[0].from;
       const batch = {
-        ...(p.version != null && { version: p.version }), ...(p.id != null && { id: p.id }), ...(batchChain != null && { chainId: '0x' + batchChain.toString(16) }),
-        from: lc(from), ...(p.atomicRequired != null && { atomicRequired: true }),
+        version: p.version ?? '2.0.0', ...(p.id != null && { id: p.id }), chainId: '0x' + batchChain.toString(16),
+        from: lc(from), atomicRequired: true,
         calls: calls.map(({ tx: { from: _f, ...c } }) => c), ...(p.capabilities != null && { capabilities: {} }),
       };
       const params = { kind: 'proxy_calls', chain, from: lc(from), calls: calls.map((c) => ({ to: lc(c.to), data: c.data, value: c.valueWei.toString() })), batch };
@@ -515,6 +561,17 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         summary = `sign ${label}: transfer authorization to ${t.to ? short(t.to) : '?'}${dec != null ? ` for $${valueUsd}` : ''}`;
         // EIP-3009 moves the token like a transfer: rules on transfers, the chain and the asset apply
         action = { type: 'transfer', chain: actChain, assets: t.token ? [t.token, SYMBOLS.get(`${actChain}:${t.token}`)].filter(Boolean) : [] };
+      } else if (c.kind === 'delegation' || c.kind === 'authorization') {
+        if (s.typedData === 'refuse') throw refuse(`typed-data ${c.kind === 'delegation' ? 'delegation (ERC-7710)' : 'authorization shaped like EIP-7702'} (${label}); LEEWAY_PROXY_TYPED_DATA=refuse`);
+        const d = c.delegation, a = c.authorization;
+        if (a?.conflict) throw refuse(`typed-data authorization shaped like EIP-7702 (${label}) names two different delegates (address and contractAddress): which one a contract would accept cannot be told`);
+        counterparty = (d ? d.delegate : a.address) ?? '';
+        if (counterparty) parties.push(counterparty);
+        forced.push(d
+          ? `signature creates an ERC-7710 delegation: it lets ${d.delegate ?? 'an unreadable delegate'} act as ${d.delegator ?? 'an unreadable account'}${d.caveats === 0 ? ' with no caveats (no limit at all)' : d.caveats != null ? ` within ${d.caveats} caveat(s) the firewall does not evaluate` : ''}; a human decides`
+          : `signature is shaped like an EIP-7702 authorization for ${a.address} (chain id ${a.chainId ?? '?'}): an EIP-712 signature is not a delegation by itself, but a delegate contract may accept it as one; a human decides`);
+        summary = `sign ${label}: ${d ? `delegation to ${d.delegate ? short(d.delegate) : '?'}` : `authorization for ${short(a.address)}`}`;
+        action = { type: 'signature', chain: actChain, ...(c.verifyingContract && { contract: c.verifyingContract }) };
       } else {
         if (s.typedData === 'refuse') throw refuse(`typed-data signature the firewall cannot decode (${label}); LEEWAY_PROXY_TYPED_DATA=refuse`);
         forced.push(`typed-data signature the firewall cannot decode (${label}): it may authorise anything the app accepts; a human decides`);
@@ -530,6 +587,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // MetaMask order is [message, address]; a few clients send [address, message]
       const [msg, from] = isAddr(b) ? [a, b] : isAddr(a) ? [b, a] : [null, null];
       if (!from || typeof msg !== 'string') throw bad('params must be [message, address]');
+      // the EIP-7702 authorization pre-image as a message: personal_sign adds its prefix, so the signature is not a
+      // delegation by itself, but no legitimate app asks for these bytes; whoever does is after a delegation
+      const preimage = isHexBytes(msg) ? decodeAuthorizationPreimage(msg) : null;
+      if (preimage) throw refuse(`the message is an EIP-7702 authorization pre-image (0x05 || rlp([chainId, address, nonce])) for chain id ${preimage.chainId}: ${delegationFacts([preimage], { chainId, account: from }).sentence}. A delegation is never signed through the firewall`);
       if (s.personalSign === 'refuse') throw refuse('personal_sign is refused by this proxy (LEEWAY_PROXY_PERSONAL_SIGN=refuse)');
       const text = isHexBytes(msg) ? Buffer.from(msg.slice(2), 'hex').toString('utf8') : msg;
       // recipient screening: the message as text and, for a hex message, its raw bytes (a binary or ABI-encoded message)
@@ -539,7 +600,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const siwe = /wants you to sign in with your Ethereum account/.test(text);
       return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}${text.length > 160 ? '…' : ''}"`, ...x });
     },
-    async eth_sign() { throw refuse('eth_sign signs a raw 32-byte hash, which can be a transaction or a permit: never forwarded'); },
+    async eth_sign() { throw refuse('eth_sign signs a raw 32-byte hash, which can be a transaction, a permit or an EIP-7702 delegation (the authorization digest keccak256(0x05 || rlp([chainId, address, nonce])) is such a hash, and a signed one lets the delegate run code as the account): never forwarded'); },
   };
   INTERCEPT.eth_signTransaction = INTERCEPT.eth_sendTransaction;
   INTERCEPT.eth_sendRawTransactionSync = INTERCEPT.eth_sendRawTransaction;

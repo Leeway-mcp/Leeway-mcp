@@ -32,7 +32,7 @@
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
   <meta name="twitter:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.0.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
+  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.0.3","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
   </script>
 </head>
 <body>
@@ -145,27 +145,39 @@
       </article>
     </section>
 
-    <!-- ============ WHAT'S NEW (1.0.2) ============ -->
+    <!-- ============ WHAT'S NEW (1.0.3) ============ -->
     <section class="section section--wn" id="whats-new" aria-labelledby="wn-title">
       <div class="container">
         <header class="sec-head reveal">
-          <p class="label">[ What's new · v1.0.2 ]</p>
-          <h2 class="title" id="wn-title">Team grants, <span class="fade">Guard 0.4.1</span></h2>
-          <p class="sec-sub">Leeway 1.0.2 lets a team vote on a grant or a budget session from each approver's own machine, in a preview that is off by default, and lets any one approver revoke it alone. It also signs <code>/team</code> requests with a version 2 header, bounds the hex checks, and includes Leeway Guard 0.4.1, built for the stores. Shipped items say shipped; previews are off by default and say so.</p>
+          <p class="label">[ What's new · v1.0.3 ]</p>
+          <h2 class="title" id="wn-title">Payment and EIP-7702 fixes, <span class="fade">no new features</span></h2>
+          <p class="sec-sub">Leeway 1.0.3 is a fixes-only release. x402 payment options Leeway does not pay are refused before anything is signed, the Firewall handles EIP-5792 batches and EIP-7702 delegation signatures more strictly, and the Robinhood Chain simulation fits the public RPC. Shipped items say shipped; previews are off by default and say so.</p>
         </header>
         <div class="wn">
-          <a class="wn__card wn__card--hero wn__card--soon corners reveal" href="docs.html#team-grants">
-            <span class="wn__top"><span class="chip">Team grants</span><em class="st st--soon">Preview · off by default</em></span>
+          <a class="wn__card wn__card--hero corners reveal" href="docs.html#x402">
+            <span class="wn__top"><span class="chip">x402</span><em class="st st--done">Shipped</em></span>
             <span class="wn__ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z"/></svg></span>
-            <b class="wn__title">Voted on every approver's machine. Revoked by any one.</b>
-            <p>With <code>LEEWAY_TEAM_GRANTS=preview</code> on the team server, an approver proposes a grant or a budget session, and the others vote from their own machines with their own keys. It is created when the team's quorum is met. Any one approver can revoke it alone, and the CLI says "revoked" only when the answer carries a receipt signed by the server's team key. Not tested with a live team yet.</p>
-            <span class="wn__btn">How team grants work →</span>
+            <b class="wn__title">Refused by name, before anything is signed.</b>
+            <p>Leeway pays x402 <code>exact</code> and <code>upto</code> only. Every other scheme is refused with its reason and written to the ledger. An <code>exact</code> option with several payees (it used to pay <code>payTo</code> the whole amount) and an <code>upto</code> option asking for EIP-3009 (it used to get a Permit2 authorization) are refused too.</p>
+            <span class="wn__btn">x402 payments →</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.2.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.0.2</em></span>
-            <b class="wn__title">1.0.2: release notes and upgrade notes</b>
-            <p>Still 36 tools, the same with the preview on or off. The notes cover version 2 request signatures, the <code>Host</code> header behind a reverse proxy, saved plain-http team servers and the known limits. Internal red-team rounds and a hands-on review hardened it before release.</p>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.3.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.0.3</em></span>
+            <b class="wn__title">1.0.3: release notes and upgrade notes</b>
+            <p>Still 36 tools. The notes cover what a merchant, a wallet or AgentKit code now sees as a refusal, and the known limits.</p>
             <span class="wn__go">Release notes ↗</span>
+          </a>
+          <a class="wn__card corners reveal" href="docs.html#firewall">
+            <span class="wn__top"><span class="chip">Firewall</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">EIP-7702 and EIP-5792, stricter</b>
+            <p>A <code>wallet_sendCalls</code> batch is forwarded with <code>atomicRequired: true</code>, so the wallet runs the bundle the firewall decided on or refuses it. Delegation signatures are refused with the delegate named, and the AgentKit adapter refuses <code>signAuthorization</code>.</p>
+            <span class="wn__go">Leeway Firewall →</span>
+          </a>
+          <a class="wn__card corners reveal" href="docs.html#robinhood-stocks">
+            <span class="wn__top"><span class="chip">Robinhood Chain</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">Simulation that fits the public RPC</b>
+            <p>The simulation reads a stock token only when the transaction can touch it; when the calldata is not understood, it reads them all in requests of at most 20 calls, each retried once after a 429. A failed read still refuses.</p>
+            <span class="wn__go">Robinhood stock tokens →</span>
           </a>
           <a class="wn__card corners reveal" href="docs.html#guard">
             <span class="wn__top"><span class="chip">Browser</span><em class="st st--soon">Built · not in the stores yet</em></span>
@@ -173,23 +185,11 @@
             <p>Inner calls of Multicall3 and Safe transactions are listed and checked one by one. A revoke reads "Revoke: sets allowance to 0" only when the simulation confirms it for your account. The packages are built; the stores serve an older version until the update is approved.</p>
             <span class="wn__go">Leeway Guard →</span>
           </a>
-          <a class="wn__card corners reveal" href="docs.html#team-approvals">
-            <span class="wn__top"><span class="chip">Team API</span><em class="st st--done">Shipped</em></span>
-            <b class="wn__title">Signed requests, version 2</b>
-            <p>Every <code>/team</code> request signs the method, the path, the host, a hash of the body, a one-time nonce and the time. The server refuses a nonce it has already seen. The team approval routes still accept version 1, so an approver on 1.0.1 keeps working.</p>
-            <span class="wn__go">Team version →</span>
-          </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Hardening</span><em class="st st--done">Shipped</em></span>
-            <b class="wn__title">Megabytes of hex, one plain error</b>
-            <p>Hex fields check their length first and then use a plain character class, so huge input gets the field's ordinary validation error instead of a stack overflow. Calldata is capped at 1 MiB of characters.</p>
-            <span class="wn__go">CHANGELOG ↗</span>
-          </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.1.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Leeway 1.0.1</span><em class="st st--done">v1.0.1</em></span>
-            <b class="wn__title">Still new from 1.0.1</b>
-            <p>Idempotency keys on every signing path, used by the framework adapters; Python examples; the Docker smoke-test fix (no image published yet). Preview: a Zodiac Roles signer, tested against a mocked modifier only.</p>
-            <span class="wn__go">1.0.1 release notes ↗</span>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.2.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Leeway 1.0.2</span><em class="st st--done">v1.0.2</em></span>
+            <b class="wn__title">Still new from 1.0.2</b>
+            <p>Signed <code>/team</code> requests (version 2) and bounded hex checks. Preview, off by default: grants and budget sessions voted on from each approver's machine, not tested with a live team yet.</p>
+            <span class="wn__go">1.0.2 release notes ↗</span>
           </a>
         </div>
         <!-- Community chat link: this data-community-chat href is the only place it lives (t.me/leewaymcp is the announcements channel) -->
@@ -647,7 +647,7 @@
           </div>
           <div class="glass glass--c" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" fill="currentColor"/></svg>
-            <b>36</b><span>MCP tools in v1.0.2</span>
+            <b>36</b><span>MCP tools in v1.0.3</span>
           </div>
           <div class="glass glass--r" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z" fill="currentColor"/></svg>
@@ -756,7 +756,7 @@
         <div class="ascent-stats reveal">
           <div><b>Phases 3, 4 + 6</b><span>in progress</span></div>
           <div><b id="msDone">0</b><span>of <span id="msTotal">0</span> listed milestones shipped</span></div>
-          <div><b>v1.0.2</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
+          <div><b>v1.0.3</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
           <div class="ascent-stats__bar"><span>Milestones checked off below</span><i><em id="msBar" style="--p:0%"></em></i><small id="msPct">0%</small></div>
         </div>
 
@@ -816,7 +816,7 @@
             <div class="stage__card">
               <header><em>Dec 2026</em><span class="st st--gold">Live</span></header>
               <h3>Token Launch</h3>
-              <p>$LEEWAY launched on Pons, the launchpad on Robinhood Chain. MCP and Guard stay free and never require it; no revenue share, no staking, no rewards for holding.</p>
+              <p>$LEEWAY launched on Pons, the launchpad on Robinhood Chain. MCP and Guard stay free and never require it; no revenue share, no staking, no holder rewards.</p>
               <ul><li class="ok">$LEEWAY live on Pons · Robinhood Chain</li><li class="ok">Live burn ledger, read from the chain</li><li class="ok"><a href="token.html">"What $LEEWAY does and doesn't" page</a></li><li>Next: <a href="break-leeway.html">Break Leeway</a>, a bug bounty paid in $LEEWAY</li><li>Next: <a href="treasury.html">treasury</a> run through Leeway, with a public ledger</li><li>Next: Radar alerts bot, priced in $LEEWAY (prices not set yet)</li><li id="crew-pass"><span data-crew="launch-roadmap">Beta, coming soon</span>: <b><a href="crew.html">Leeway Crew Pass</a></b>. Hold $LEEWAY to unlock Wallet Watch, agent alerts and "Guarded by Leeway" agent profiles. No staking, no lockups, nothing paid out</li><li>Planned: first external security audit, after 0.8 (none done yet)</li><li>Planned: CoinGecko &amp; CoinMarketCap listing applications</li></ul>
               <div class="stage__kpi"><span>GOAL</span>First Break Leeway payout · public treasury ledger</div>
             </div>
@@ -922,11 +922,16 @@
           <p class="sec-sub">What actually shipped, newest first. Every entry links to the source.</p>
         </header>
         <div class="news news--log corners-outer reveal">
-          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.2.md" target="_blank" rel="noopener">
+          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.3.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
             <div class="post__img" aria-hidden="true"><canvas class="post-art" data-art="net"></canvas></div>
+            <h3>Leeway 1.0.3: payment scheme, EIP-7702 and Robinhood Chain fixes</h3>
+            <p class="post__text">A fixes-only release. x402 payment options Leeway does not pay are refused by name before anything is signed and recorded in the ledger, including an <code>exact</code> option with several payees and an <code>upto</code> option asking for EIP-3009. The Firewall forwards <code>wallet_sendCalls</code> with <code>atomicRequired: true</code> and refuses EIP-7702 delegation signatures with the delegate named; the AgentKit adapter refuses <code>signAuthorization</code>. The framework adapters refuse a reused tool call id with different arguments. The Robinhood Chain simulation reads balances in requests the public RPC accepts. Still 36 tools.</p>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-08">[December 8, 2026]</time></div>
+          </a>
+          <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.2.md" target="_blank" rel="noopener">
+            <span class="chip">Release</span>
             <h3>Leeway 1.0.2: team grants (preview), Guard 0.4.1</h3>
-            <p class="post__text">Grants and budget sessions voted on from each approver's own machine, in a preview that is off by default (<code>LEEWAY_TEAM_GRANTS=preview</code> on the team server). A grant is created when the team's quorum is met, and any one approver can revoke it, with a receipt signed by the server's team key. Also in this release: <code>/team</code> requests signed with a version 2 header (method, path, host, body hash, one-time nonce), a validation error instead of a stack overflow for megabytes of hex input, and Leeway Guard 0.4.1, built for the stores. Still 36 tools. Internal red-team rounds and a hands-on review hardened it before release.</p>
             <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-07">[December 7, 2026]</time></div>
           </a>
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.1.md" target="_blank" rel="noopener">

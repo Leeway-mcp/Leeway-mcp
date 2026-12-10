@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkBreakLeeway, checkBreakLeewayFiles, checkRoundFiles, readRoundFiles, readRounds, redTeamCount, setRoundSlots, PRIZE_PLACEHOLDER, WINDOW_PLACEHOLDER, STATUS_SOON } from '../scripts/break-leeway-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -292,7 +292,11 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
     set('document', doc); set('window', {}); set('addEventListener', () => {}); set('scrollY', 0);
     set('fetch', (url) => { calls.push(url); return Promise.resolve({ ok: false, json: async () => null }); });
     try {
-      await import(`${new URL('../../site/js/break-leeway.js', import.meta.url).href}?run=${n}`);
+      // a .mjs copy: Node 18 does not detect ES module syntax in a .js file outside a "type": "module" package
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-blpage-'));
+      const copy = path.join(tmp, 'break-leeway.mjs');
+      fs.copyFileSync(fileURLToPath(new URL('../../site/js/break-leeway.js', import.meta.url)), copy);
+      try { await import(`${pathToFileURL(copy).href}?run=${n}`); } finally { setTimeout(() => fs.rmSync(tmp, { recursive: true, force: true }), 50); }
       await new Promise((r) => setTimeout(r, 20));
     } finally {
       for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }

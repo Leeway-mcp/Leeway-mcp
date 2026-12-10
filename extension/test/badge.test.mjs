@@ -4,6 +4,8 @@
 // server's verifier). Offline: statements are signed here with Node's Ed25519; the fetch is mocked. Section 5 runs the
 // shared vectors (docs/specs/vectors/agent-profile-v1.json), the same file the Crew service and the site are tested
 // against. Usage: node test/badge.test.mjs
+// Node 18 has no global WebCrypto (the browser has): give the test the same API from node:crypto
+if (!globalThis.crypto?.subtle) { const { webcrypto } = await import("node:crypto"); Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true }); }
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

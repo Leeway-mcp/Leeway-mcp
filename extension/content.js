@@ -90,7 +90,7 @@
     WILL_REVERT: ['bad', 'Will fail', 'The transaction would revert and only burn gas.'],
     ERROR: ['neutral', 'Could not check', 'Leeway could not finish the check. Decide carefully.'],
   };
-  const LOADING = { tx: 'Simulating on live chain state', batch: 'Simulating every call in the batch', typed: 'Reading the signature', message: 'Reading the message' };
+  const LOADING = { tx: 'Simulating on live chain state', batch: 'Simulating every call in the batch', typed: 'Reading the signature', message: 'Reading the message', authorization: 'Reading the delegation', permissions: 'Reading the permission request' };
 
   function host() {
     const el = document.createElement('leeway-guard');

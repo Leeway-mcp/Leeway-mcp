@@ -306,6 +306,42 @@ const g = createGrant({ counterparty: 'shop.example', maxUsdTotal: 40, hours: 24
   check('evaluate carries the action context (reserveSpend re-evaluates the same action)', traced.action?.type === 'x402' && traced.action.chain === 'base-sepolia');
 }
 
+/* ---------------- a counterparty budget counts the spends where that counterparty was a party (red team AA-2) ---------------- */
+{
+  const { replayEntries } = await import('../src/policycli.js');
+  const { reserveSpend, releaseClaim } = P;
+  const BOB = '0x' + 'b0'.repeat(20), ROUTER = '0x' + 'c0'.repeat(20);
+  const capped = validatePolicy(doc1([{ name: 'bob-cap', when: { counterparty: BOB }, effect: 'allow', budget: { daily_usd: 1.5, over: 'deny' } }])).doc;
+  const call = { type: 'contract_call', chain: 'base', contract: ROUTER, method: '0x12345678' };
+  const viaRouter = (now, usd = 0.9) => evaluate({ valueUsd: usd, recipient: ROUTER, parties: [BOB], action: call, policyDoc: capped, now });
+  const t = at('2026-11-15T10:00:00Z');
+  const first = viaRouter(t);
+  check('AA-2: a payout to bob through a router matches bob\'s budget, and the decision\'s action records bob as a party', first.decision === 'allow' && first.policy_file.matched.includes('bob-cap') && JSON.stringify(first.action?.parties) === JSON.stringify([BOB]), JSON.stringify(first.action));
+  record({ valueUsd: 0.9, counterparty: ROUTER, memo: 'tx 0xaa21 on base', policy: first, now: t + 1000 });
+  const e = readLedgerSpends().entries.at(-1);
+  check('AA-2: the ledger entry records the normalised parties in its action (inside the hash chain)', JSON.stringify(e.action?.parties) === JSON.stringify([BOB]) && verifyLedger().ok, JSON.stringify(e.action));
+  const second = viaRouter(t + 2000);
+  check('AA-2: a second $0.90 to bob through the router is over bob\'s $1.50 a day → deny (before: allow, history counted the router only)', second.decision === 'deny' && second.reasons.some((r) => /"bob-cap": above its daily budget \(\$0\.90 spent today \+ \$0\.90 of \$1\.50\)/.test(r)), second.reasons.join('; '));
+  const direct = evaluate({ valueUsd: 0.9, recipient: BOB, action: { type: 'transfer', chain: 'base' }, policyDoc: capped, now: t + 3000 });
+  check('AA-2: a direct transfer to bob afterwards counts the spend made through the router → deny', direct.decision === 'deny');
+  // ledger entries written before parties were recorded still count by their counterparty
+  record({ valueUsd: 0.9, counterparty: BOB, memo: 'tx 0xaa22 on base', now: at('2026-11-16T09:00:00Z') });
+  check('AA-2: an older entry without parties (counterparty bob) still counts against bob\'s budget', viaRouter(at('2026-11-16T10:00:00Z')).decision === 'deny');
+  // in-flight reservations carry the parties too, and reserveSpend re-evaluates with them
+  const t3 = at('2026-11-17T10:00:00Z');
+  const p3 = viaRouter(t3);
+  const claim = reserveSpend(p3, 0.9, t3);
+  check('AA-2: reserveSpend keeps the parties (claim made, its action names bob)', Boolean(claim.claim) && JSON.stringify(claim.policy?.action?.parties) === JSON.stringify([BOB]), JSON.stringify(claim.policy?.action));
+  check('AA-2: a parallel spend to bob sees the in-flight reservation → deny', viaRouter(t3 + 500).decision === 'deny');
+  releaseClaim(claim.claim);
+  check('AA-2: released, the room is back', viaRouter(t3 + 600).decision === 'allow');
+  const rows = replayEntries(capped, [
+    { seq: 1, at: '2026-11-18T10:00:00.000Z', valueUsd: 0.9, counterparty: ROUTER, memo: 'tx 0x1 on base', action: { ...call, parties: [BOB] } },
+    { seq: 2, at: '2026-11-18T11:00:00.000Z', valueUsd: 0.9, counterparty: ROUTER, memo: 'tx 0x2 on base', action: { ...call, parties: [BOB] } },
+  ]);
+  check('AA-2: policy replay counts the parties recorded in the ledger (second spend → deny)', rows[0].decision === 'allow' && rows[1].decision === 'deny', rows.map((r) => r.decision).join(','));
+}
+
 /* ---------------- end to end: x402 payments and send_transaction under the file in force ---------------- */
 const USDC_SEPOLIA = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const merchant = http.createServer((req, res) => {

@@ -393,6 +393,40 @@ function containerCalls(sel, a, deep) {
 // True for a selector containerCalls decodes (an execution call that runs calls on someone's behalf)
 const isContainerSel = (sel) => sel in SINGLE_CALLS || sel in BATCH_CALLS || sel === MULTISEND || sel in ERC7579 || sel === ALLOWANCE_TRANSFER;
 
+// Multicall3 (canonical address) batches: [tuple words, word of the target, word of the calldata offset]. Its calls run
+// with msg.sender = Multicall3, so only touchedTokens decodes them (to see which tokens they name).
+const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
+const MULTICALL3_BATCHES = { '0x82ad56cb': [3, 0, 2], '0x174dea71': [4, 0, 3], '0x252dba42': [2, 0, 1] }; // aggregate3, aggregate3Value, aggregate
+/**
+ * Which of `candidates` (tokens a host reads only when touched: Robinhood Chain stock tokens) these calls can move: the
+ * candidates named by a call's `to` or anywhere in its calldata (inner calls and router paths included), or null when
+ * a call is not understood, so the caller reads them all. Understood: a native transfer; a call on a token (`tokens`,
+ * the candidates); the pinned KyberSwap router (its route names the tokens); Multicall3, a contract's own multicall or
+ * an execution container whose inner calls are all understood (a delegatecall only into Safe MultiSendCallOnly).
+ */
+export function touchedTokens(chain, calls, candidates, tokens = []) {
+  const known = new Set([...tokens, ...candidates].map(lc)), router = KYBER_ROUTER[chain] ?? null;
+  const understood = (to, data, depth) => {
+    const d = lc(data || '0x');
+    if (d === '0x' || known.has(to) || (router && to === router)) return true;
+    if (depth >= MAX_MULTICALL_DEPTH || !/^0x([0-9a-f]{2})*$/.test(d)) return false;
+    const sel = d.slice(0, 10), a = d.slice(10);
+    let inner = null;
+    if (to === MULTICALL3 && sel in MULTICALL3_BATCHES) inner = decodeTupleCalls(a, 0, ...MULTICALL3_BATCHES[sel]);
+    else if (sel in SELF_MULTICALLS) inner = decodeBytesArray(a, SELF_MULTICALLS[sel])?.map((x) => ({ to: SELF, data: x, op: 0 })) ?? null;
+    else if (isContainerSel(sel)) inner = containerCalls(sel, a, false)?.calls ?? null;
+    return Array.isArray(inner) && inner.every((c) => {
+      const t = c.to === SELF ? to : lc(c.to);
+      if (c.op !== 1) return understood(t, c.data, depth + 1);
+      const m = MULTISEND_CALL_ONLY.has(t) ? multiSendEntries(c.data) : null;
+      return Boolean(m?.calls) && m.calls.every((x) => x.op !== 1 && understood(x.to === SELF ? to : lc(x.to), x.data, depth + 2));
+    });
+  };
+  if (!calls.every((c) => understood(lc(c.to), c.data, 0))) return null;
+  const named = calls.map((c) => `${lc(c.to)} ${lc(c.data || '0x')}`).join(' ');
+  return candidates.map(lc).filter((t) => named.includes(t.slice(2)));
+}
+
 /**
  * The allowance / operator grants and authority changes in this calldata, recursing into the contract's own
  * multicall and into execution containers (smart account, Safe, multisig, EntryPoint, EVC, multiSend).
@@ -887,6 +921,8 @@ export const BALANCE_READER_CODE = '0x6000353160005260206000f3';
 // MAX_MEASURED accounts, now that the reads have blocks of their own
 const READ_GAS = '0x13880';
 const MAX_MEASURED = 24;
+// touched-only hosts (Robinhood Chain): at most this many calls per eth_simulateV1 request (its public RPC answers 429 above ~30)
+const REQUEST_CALLS = 20;
 // topics checked with keccak-256 of the event signatures
 const T_WITHDRAWAL = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65'; // WETH9 Withdrawal(address indexed src, uint256)
 const T_DEPOSIT = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c'; // WETH9 Deposit(address indexed dst, uint256)
@@ -951,40 +987,94 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   }));
   if (measured.size > MAX_MEASURED) unmeasured.push(`${measured.size} accounts to measure, more than ${MAX_MEASURED}`);
   if (measured.has(BALANCE_READER) || measured.has(READ_CALLER)) unmeasured.push('an account of the transaction is the balance reader');
-  const hostTokens = typeof ctx.knownTokens === 'function' ? ctx.knownTokens(chain) || [] : [];
+  let hostTokens = typeof ctx.knownTokens === 'function' ? ctx.knownTokens(chain) || [] : [];
+  // Tokens the host reads only when the transaction can touch them (ctx.touchedOnlyTokens: Robinhood Chain stock tokens).
+  // Unless every call is understood (touchedTokens), all of them are read; the ones skipped are read in a second pass
+  // when the traced logs show one moving for a measured account. Their requests are chunked (see simulateChunks).
+  const touchedOnly = typeof ctx.touchedOnlyTokens === 'function' ? (ctx.touchedOnlyTokens(chain) || []).map(lc) : [];
+  let skipped = [];
+  if (touchedOnly.length) {
+    const named = touchedTokens(chain, all, touchedOnly, [...Object.values(TOKENS[chain] || {}).map(([a]) => a), ...hostTokens]);
+    if (named) {
+      skipped = touchedOnly.filter((t) => !named.includes(t) && !expectedApprovals.some((x) => lc(x.token) === t));
+      hostTokens = hostTokens.filter((t) => !skipped.includes(lc(t)));
+    }
+  }
   const readTokens = [...new Set([...Object.values(TOKENS[chain] || {}).map(([a]) => a), ...hostTokens, ...expectedApprovals.map((x) => x.token)].map(lc))].filter((t) => ADDRESS_RE.test(t) && t !== NATIVE);
-  const reads = unmeasured.length ? [] : [...measured].flatMap((a) => [
-    { account: a, asset: NATIVE, call: { from: READ_CALLER, to: BALANCE_READER, data: '0x' + word64(a), gas: READ_GAS } },
-    ...readTokens.map((t) => ({ account: a, asset: t, call: { from: READ_CALLER, to: t, data: '0x70a08231' + word64(a), gas: READ_GAS } })),
-  ]);
-  const R = reads.length, n = all.length, readCalls = reads.map((r) => r.call);
-  const simOverrides = { ...(R && { [BALANCE_READER]: { code: BALANCE_READER_CODE } }), ...fundOverride };
+  const readOf = (a, t) => (t === NATIVE
+    ? { account: a, asset: NATIVE, call: { from: READ_CALLER, to: BALANCE_READER, data: '0x' + word64(a), gas: READ_GAS } }
+    : { account: a, asset: t, call: { from: READ_CALLER, to: t, data: '0x70a08231' + word64(a), gas: READ_GAS } });
+  const reads = unmeasured.length ? [] : [...measured].flatMap((a) => [readOf(a, NATIVE), ...readTokens.map((t) => readOf(a, t))]);
+  let R = reads.length;
+  const n = all.length;
 
   // F-2: the balance reads run in blocks of their own, before and after the transaction: three consecutive simulated
   // blocks on one state. The overrides (reader code, funded sender) are set in the first block only and must carry
   // over: a node that drops them answers the after-reads without the reader's code, and those reads fail closed.
-  const ovr = Object.keys(simOverrides).length ? { stateOverrides: simOverrides } : {};
-  const blockStateCalls = R ? [{ ...ovr, calls: readCalls }, { calls: all }, { calls: readCalls }] : [{ ...ovr, calls: all }];
+  const answer = (r, R) => {
+    const norm = (calls) => calls.map(normalizeNativeLogs);
+    if (!Array.isArray(r) || !r.length || r.some((b) => !Array.isArray(b?.calls))) throw new Error('eth_simulateV1 answered no blocks');
+    if (R && r.length === 3) {
+      const [b0, b1, b2] = r;
+      if (b0.calls.length !== R || b1.calls.length !== n || b2.calls.length !== R) throw new Error(`eth_simulateV1 answered ${r.map((b) => b.calls.length).join('/')} results for ${R}/${n}/${R} calls`);
+      const num = (b) => { try { return BigInt(b.number); } catch { return null; } };
+      const [x0, x1, x2] = [num(b0), num(b1), num(b2)];
+      if (x0 == null || x1 !== x0 + 1n || x2 !== x1 + 1n) throw new Error(`eth_simulateV1 answered non-consecutive blocks (${r.map((b) => b.number).join(', ')})`);
+      return { ok: true, block: b1, all: norm(b1.calls), before: b0.calls, after: b2.calls };
+    }
+    if (r.length === 1 && r[0].calls.length === n) return { ok: true, block: r[0], all: norm(r[0].calls), before: null, after: null }; // the reads were not run
+    throw new Error(`eth_simulateV1 answered ${r.length} blocks (${r.map((b) => b.calls.length).join('/')} results) for ${R ? 3 : 1} blocks`);
+  };
+  const send = (blockStateCalls) => ctx.rpc(chain, 'eth_simulateV1', [{ blockStateCalls, traceTransfers: true, validation: false }, 'latest']);
+  // touched-only hosts: one retry after a 429, after ctx.retryDelayMs (default 4 s: Robinhood's public RPC also limits the request rate)
+  const sendOnce = !touchedOnly.length ? send : (b) => send(b).catch(async (e) => {
+    if (!(e?.code === 429 || e?.status === 429 || /\b429\b|too many requests/i.test(String(e?.message ?? e)))) throw e;
+    await new Promise((s) => setTimeout(s, ctx.retryDelayMs ?? 4000));
+    return send(b);
+  });
+  const simulateReads = async (readCalls) => {
+    const simOverrides = { ...(readCalls.length && { [BALANCE_READER]: { code: BALANCE_READER_CODE } }), ...fundOverride };
+    const ovr = Object.keys(simOverrides).length ? { stateOverrides: simOverrides } : {};
+    return answer(await sendOnce(readCalls.length ? [{ ...ovr, calls: readCalls }, { calls: all }, { calls: readCalls }] : [{ ...ovr, calls: all }]), readCalls.length);
+  };
+  // touched-only hosts: the reads go in sequential requests of at most REQUEST_CALLS calls (the transaction runs in
+  // each); the first request's transaction is the one analysed, and a transaction that runs differently in a later
+  // request leaves the balances unmeasured. Other hosts: one request, as before.
+  const simulateChunks = async (readCalls) => {
+    if (!touchedOnly.length || !readCalls.length) return simulateReads(readCalls);
+    const size = Math.max(1, Math.floor((REQUEST_CALLS - n) / 2));
+    let first = null, diverged = false;
+    const before = [], after = [];
+    for (let i = 0; i < readCalls.length; i += size) {
+      const part = await simulateReads(readCalls.slice(i, i + size));
+      first ??= part;
+      if (part.all.some((x, j) => x.status !== first.all[j]?.status)) diverged = true;
+      if (!part.before) return { ...first, before: null, after: null };
+      before.push(...part.before); after.push(...part.after);
+    }
+    return { ...first, before, after, diverged };
+  };
   const [sim, code, gasPriceHex] = await Promise.all([
-    ctx.rpc(chain, 'eth_simulateV1', [{ blockStateCalls, traceTransfers: true, validation: false }, 'latest'])
-      .then((r) => {
-        const norm = (calls) => calls.map(normalizeNativeLogs);
-        if (!Array.isArray(r) || !r.length || r.some((b) => !Array.isArray(b?.calls))) throw new Error('eth_simulateV1 answered no blocks');
-        if (R && r.length === 3) {
-          const [b0, b1, b2] = r;
-          if (b0.calls.length !== R || b1.calls.length !== n || b2.calls.length !== R) throw new Error(`eth_simulateV1 answered ${r.map((b) => b.calls.length).join('/')} results for ${R}/${n}/${R} calls`);
-          const num = (b) => { try { return BigInt(b.number); } catch { return null; } };
-          const [x0, x1, x2] = [num(b0), num(b1), num(b2)];
-          if (x0 == null || x1 !== x0 + 1n || x2 !== x1 + 1n) throw new Error(`eth_simulateV1 answered non-consecutive blocks (${r.map((b) => b.number).join(', ')})`);
-          return { ok: true, block: b1, all: norm(b1.calls), before: b0.calls, after: b2.calls };
-        }
-        if (r.length === 1 && r[0].calls.length === n) return { ok: true, block: r[0], all: norm(r[0].calls), before: null, after: null }; // the reads were not run
-        throw new Error(`eth_simulateV1 answered ${r.length} blocks (${r.map((b) => b.calls.length).join('/')} results) for ${blockStateCalls.length} blocks`);
-      })
-      .catch((e) => ({ ok: false, err: e })),
+    simulateChunks(reads.map((r) => r.call)).catch((e) => ({ ok: false, err: e })),
     ctx.rpc(chain, 'eth_getCode', [to, 'latest']).catch(() => null),
     ctx.rpc(chain, 'eth_gasPrice').catch(() => '0x0'),
   ]);
+  // second pass: skipped touched-only tokens the traced logs show moving (Transfer / Approval) for a measured account
+  if (sim.ok && sim.before && skipped.length) {
+    const topicOf = (x) => (typeof x === 'string' && x.length === 66 ? topicAddr(x) : null);
+    const moved = skipped.filter((t) => sim.all.some((r) => (r.logs || []).some((l) => lc(l.address) === t && (l.topics?.[0] === T_TRANSFER || l.topics?.[0] === T_APPROVAL) && (l.topics || []).slice(1, 3).some((x) => measured.has(topicOf(x))))));
+    if (moved.length) {
+      const extra = [...measured].flatMap((a) => moved.map((t) => readOf(a, t)));
+      let p = null;
+      try { p = await simulateChunks(extra.map((r) => r.call)); } catch (e) {
+        if (rpcFailure(e) === 'unavailable') return simulationUnavailable({ chain, from, to, data, pre, error: e });
+        unmeasured.push(`the balances of ${moved.length} more token(s) could not be read (${String(e?.message ?? e).replace(/^RPC error:\s*/, '')})`);
+      }
+      if (p && !p.before) sim.before = null;
+      else if (p) { reads.push(...extra); sim.before.push(...p.before); sim.after.push(...p.after); sim.diverged ||= p.diverged; R = reads.length; }
+    }
+  }
+  if (sim.diverged) unmeasured.push('the transaction ran differently between the balance-read requests');
 
   // The sender cannot pay value + gas: eth_simulateV1 then refuses the whole simulation (-38014 "insufficient funds for
   // gas * price + value"). That is an answer about the sender, not a node without eth_simulateV1: report it as such, and

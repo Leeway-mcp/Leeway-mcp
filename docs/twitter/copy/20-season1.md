@@ -6,6 +6,8 @@ Creatives:
 - `creatives/season1/leeway-season1-teaser-final.png` (3200x1800, from `season1-teaser.html`, 1600x900 CSS @2x)
 - `creatives/season1/leeway-time-held-1x1.png` (2160x2160, from `time-held.html`, 1080x1080 CSS @2x)
 
+> **Updated 2026-12-08 (owner rule: no holder payouts, no staking, no yield, no "hold to earn").** Holding $LEEWAY is no longer a Season 1 points source and no longer a condition to rank; section A below is rewritten to the three remaining sources. **Section B ("Rewards follow time held") must not be posted**: it promotes holder rewards, which the rule rules out. The `time-held` creative is retired with it.
+
 Status: draft. Season 1 dates, prizes and point values are not decided. Do not add any of them to this copy before the owner announces them. The leaderboard page is on branch `feat/leaderboard-ui` and is not on main yet, so no leaderboard link is used.
 
 ---
@@ -18,9 +20,7 @@ Season 1 is coming. Points will be earned for proof of activity, not for noise.
 
 Leeway is opening its first community activity season. Every point comes from an action that anyone can check, and the top ranks win $LEEWAY.
 
-There are four sources of points:
-
-Holding $LEEWAY. Measured over time from public Robinhood Chain data, so holding longer counts more than a last-minute buy.
+There are three sources of points:
 
 Membership in our Telegram channel, t.me/leewaymcp. Checked by the community bot.
 
@@ -28,7 +28,7 @@ The community survey. Completed in the bot.
 
 GitHub contributions to Leeway-mcp/Leeway-mcp. Stars, issues confirmed by a maintainer and merged pull requests, from an account linked with a one-time proof code.
 
-Nothing else counts. Likes, reposts, referrals and volume earn no points. Installs of Leeway Guard are not tracked either: the extension sends nothing to any server, so there is nothing to count.
+Nothing else counts. Holding or buying $LEEWAY does not count, and neither do likes, reposts, referrals or volume. Installs of Leeway Guard are not tracked either: the extension sends nothing to any server, so there is nothing to count.
 
 When the season closes, the results are published with a SHA-256 manifest. The code is open source, so anyone can re-run the computation and compare.
 
@@ -41,14 +41,14 @@ Follow @Leewayicu and t.me/leewaymcp for the announcement.
 ```
 Season 1 is coming: proof of activity.
 
-Points come only from actions anyone can check: holding $LEEWAY over time, Telegram channel membership, the community survey and GitHub contributions.
+Points come only from actions anyone can check: GitHub contributions, Telegram channel membership and the community survey. Holding does not count.
 
 Results are sealed with a SHA-256 manifest. Prizes are announced at launch.
 ```
 
 ### Reply 1 (to the teaser)
 ```
-Why no points for likes, reposts or referrals? None of them can be verified honestly. Every Season 1 point traces to public chain data, the Telegram channel, the survey in the bot or the GitHub repo.
+Why no points for likes, reposts or referrals? None of them can be verified honestly. Every Season 1 point traces to the GitHub repo, the Telegram channel or the survey in the bot.
 ```
 
 ### Reply 2
@@ -148,8 +148,7 @@ leeway.icu/rewards.html
 | Claim | Source |
 |---|---|
 | Season 1 is a community activity season; top ranks win $LEEWAY | `feat/leaderboard-ui:site/leaderboard.html` (hero: "Season 1 · Earn points. Climb the board… The top ranks win $LEEWAY.") |
-| Four point sources: hold, Telegram channel, survey, GitHub | same page, "Four sources, all verifiable"; `leeway-wt-q/community/quests/config.json` `points` |
-| Holding is time-weighted, from public Robinhood Chain data; longer counts more than a last-minute buy | leaderboard.html card 01; `quests/season.mjs` header ("Hold points come only from public chain data (the same TWAB code as community/rewards)") |
+| Three point sources: Telegram channel, survey, GitHub; holding does not count | site/leaderboard.html "Three sources, all verifiable"; `community/quests/config.json` `points`; `quests/lib.mjs` refuses `points.hold` and `minHoldTokens` |
 | Telegram membership in @leewaymcp checked by the community bot | leaderboard.html card 02; `quests/season.mjs` `checkTelegram` (getChatMember at close); `config.json` `channel` |
 | Survey completed in the community bot | leaderboard.html card 03 and "How to join" (/survey); `quests/bot-module.mjs` `/survey` |
 | GitHub: star, maintainer-confirmed issues, merged PRs on Leeway-mcp/Leeway-mcp | leaderboard.html card 04; `quests/season.mjs` (stargazers, `confirmedLabels`, merged PRs); `config.json` `github.repo` |
@@ -168,6 +167,6 @@ leeway.icu/rewards.html
 | Robinhood Chain, Pons | README header; rewards.html |
 
 ## Caveats
-- Deliberately not claimed: "no purchase required". The quests spec has a `minHoldTokens` minimum average hold to rank (value is a placeholder). If the owner sets it above 0, ranking requires holding, so this line stays out until that is decided.
+- "No purchase required" is now true for the season: `minHoldTokens` was removed (the loader refuses it) and the anti-sybil floor is `minGithubPoints`. Add the line only after the owner confirms the season rules.
 - Not claimed: how the wallet is linked. `quests/config.json` sets `wallet.proof: "signature"`, but leaderboard.html says the bot never asks for a signature. These two need to be reconciled before launch copy goes out. Both sources agree the bot never asks for a seed phrase or private key.
 - The 20,000 / 60,000 figures are the site's own illustration, not real balances or amounts. Keep the "Illustration" label.

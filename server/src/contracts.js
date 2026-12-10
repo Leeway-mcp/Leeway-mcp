@@ -192,6 +192,13 @@ export function knownTokenList(chain) {
   for (const list of Object.values(TOKENIZED)) for (const t of list) if (t.chains?.[chain]) out.add(lc(t.chains[chain]));
   return [...out];
 }
+/** Known tokens simulateTx reads only when the transaction can touch them: Robinhood Chain stock tokens (the registry
+ *  holds more than one eth_simulateV1 of Robinhood's public RPC takes when every measured account reads each of them). */
+export function touchedOnlyTokenList(chain) {
+  const out = new Set();
+  for (const list of Object.values(TOKENIZED)) for (const t of list) if (t.robinhood && t.chains?.[chain]) out.add(lc(t.chains[chain]));
+  return [...out];
+}
 export function knownToken(chain, address) {
   const a = lc(address);
   if (Object.values(TOKENS[chain] || {}).some(([t]) => lc(t) === a)) return true;

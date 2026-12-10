@@ -8,7 +8,7 @@
         "end": "2027-01-31T00:00:00Z"
       },
       "status": "live",
-      "participants": 237,
+      "participants": 227,
       "manifest": null,
       "file": "latest.json"
     },
@@ -19,7 +19,7 @@
         "end": "2026-11-30T00:00:00Z"
       },
       "status": "closed",
-      "participants": 12,
+      "participants": 11,
       "manifest": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
       "file": "s0.json"
     }

@@ -2,28 +2,30 @@
 // Season standings for the Leeway activity quests.
 //
 //   node quests/season.mjs live  --season s1     provisional standings -> site/leaderboard (status "live", manifest null)
-//   node quests/season.mjs close --season s1     after the end: re-check Telegram membership, fetch GitHub, compute hold
-//                                                 from chain -> quests/out/season-s1/leaderboard.json (+ manifest),
+//   node quests/season.mjs close --season s1     after the end: re-check Telegram membership, fetch GitHub, find the season
+//                                                 end block -> quests/out/season-s1/leaderboard.json (+ manifest),
 //                                                 payout.json (kind "quests", for rewards/pay.mjs) and the site export
-//   node quests/season.mjs verify quests/out/season-s1/leaderboard.json [--recompute-hold] [--payout file]
+//   node quests/season.mjs verify quests/out/season-s1/leaderboard.json [--payout file]
 //
 // Options: --config <quests config> --rewards-config <file> --rpc <url> --cache <dir> --offline-fixture <file>
 //          --data-dir <bot data> --out <dir> --site-dir <dir|none> --generated-at <ISO> --refresh (close: new snapshot)
 //          --no-telegram (live: skip the membership check) --survey <file>
 // Env: QUESTS_BOT_TOKEN or CONTEST_BOT_TOKEN (membership check; the bot must be a channel admin), GITHUB_TOKEN (optional).
 //
-// Hold points come only from public chain data (the same TWAB code as community/rewards), so anyone can recompute them.
+// Points come only from verifiable actions (Telegram channel membership, the season survey, GitHub contributions).
+// Holding $LEEWAY is not a points source and not a condition to rank (owner rule: no hold-to-earn). The chain is read
+// only at close, for one number: the last block before the season end (pay.mjs scans treasury transfers from it).
 // Telegram membership, survey completion and GitHub links come from the bot's private data and are frozen at close
 // in quests/data/close-snapshot-<season>.json (gitignored: it holds Telegram ids), so re-running close is byte-identical.
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAddress } from 'viem';
-import { balanceSeconds, isMain, isoToSec, parseArgs, toUnits, lc, writeFileAtomic, validatePayout } from '../rewards/lib.mjs';
+import { isMain, isoToSec, parseArgs, lc, writeFileAtomic, validatePayout } from '../rewards/lib.mjs';
 import { makeSource } from '../rewards/compute.mjs';
 import { isChannelMember, makeTelegram, readJson, writeJsonAtomic } from '../contest/lib.mjs';
 import {
   DEFAULT_DATA, DEFAULT_OUT, DEFAULT_QCONFIG, DEFAULT_SITE, ENGINE, GENESIS, buildQuestsPayout, canonical, compareEntries, findSeason,
-  holdRuleText, loadQuestsConfig, makeGithub, manifestOf, openStore, questsExcluded, rankEntries, scoreEntry, seasonDir, sha256, siteExport,
+  loadQuestsConfig, makeGithub, manifestOf, openStore, questsExcluded, rankEntries, scoreEntry, seasonDir, sha256, siteExport,
   stableJson, withManifest, writeSite,
 } from './lib.mjs';
 
@@ -31,35 +33,19 @@ const ms = (iso) => Date.parse(iso);
 const normIso = (iso) => new Date(iso).toISOString();
 const sleep = (n) => (n > 0 ? new Promise((r) => setTimeout(r, n)) : Promise.resolve());
 
-/* ---------- hold: TWAB over the season window, reusing the rewards indexer + balanceSeconds ---------- */
+/* ---------- chain: only the season end block (for pay.mjs's double-pay scan), no balances ---------- */
 
 /**
- * @returns {{twab: Map<string,bigint>, startBlock:number|null, endBlock:number, start:string, end:string, effectiveEnd:string, transfers:number, logsDigest:string}}
- * Closed: window [start, end), endBlock = last block before end (must be confirmed). Live: window [start, head time].
+ * The last block before the season end, at least `confirmations` deep. No balance, transfer or holder data is read.
+ * @returns {Promise<{endBlock:number}>}
  */
-export async function computeHold({ ix, rewardsCfg, season, live = false, expectedChainId = 4663 }) {
+export async function seasonEndBlock({ ix, rewardsCfg, season, expectedChainId = 4663 }) {
   const cid = await ix.chainId();
   if (cid !== expectedChainId) throw new Error(`RPC chainId ${cid} != ${expectedChainId}`);
-  const startSec = isoToSec(season.start); const endSec = isoToSec(season.end);
   const safe = await ix.safeHead();
-  const firstAtEnd = await ix.blockAtOrAfter(endSec, rewardsCfg.deployBlock, safe);
-  let endBlock; let effEnd;
-  if (firstAtEnd !== null) { endBlock = firstAtEnd - 1; effEnd = endSec; } else {
-    if (!live) throw new Error(`season ${season.id} has not ended at the confirmed head (block ${safe}); wait until ${season.end} + confirmations`);
-    endBlock = safe; effEnd = Math.min(endSec, (await ix.blockTime(safe)) + 1);
-  }
-  const empty = { twab: new Map(), startBlock: null, endBlock, start: season.start, end: season.end, effectiveEnd: new Date(effEnd * 1000).toISOString(), transfers: 0, logsDigest: sha256(canonical([])) };
-  if (effEnd <= startSec) return empty;
-  const startBlock = await ix.blockAtOrAfter(startSec, rewardsCfg.deployBlock, firstAtEnd ?? safe);
-  if (ix.indexedTo() < endBlock) await ix.syncLogs(endBlock);
-  if (ix.indexedTo() < endBlock) throw new Error(`indexer stopped at ${ix.indexedTo()} < end block ${endBlock}`);
-  const logs = ix.logs().filter((l) => l.block <= endBlock);
-  await ix.ensureTimestamps(logs.map((l) => l.block));
-  const { seconds } = balanceSeconds(logs, (n) => ix.blockTimeSync(n), startSec, effEnd);
-  const duration = BigInt(effEnd - startSec);
-  const twab = new Map([...seconds].map(([a, s]) => [a, s / duration]));
-  const logsDigest = sha256(canonical(logs.map((l) => [l.block, l.logIndex, l.tx, l.from, l.to, l.value.toString()])));
-  return { ...empty, twab, startBlock, transfers: logs.length, logsDigest };
+  const firstAtEnd = await ix.blockAtOrAfter(isoToSec(season.end), rewardsCfg.deployBlock, safe);
+  if (firstAtEnd === null) throw new Error(`season ${season.id} has not ended at the confirmed head (block ${safe}); wait until ${season.end} + confirmations`);
+  return { endBlock: firstAtEnd - 1 };
 }
 
 /* ---------- inputs from the bot's private data ---------- */
@@ -125,19 +111,17 @@ export async function fetchGithubEvidence({ gh, ghCfg, accounts, season }) {
 
 /* ---------- standings ---------- */
 
-export function buildStandings({ qcfg, season, participants, telegram, github, hold }) {
+export function buildStandings({ qcfg, season, participants, telegram, github }) {
   const excluded = questsExcluded(qcfg);
-  const minHold = toUnits(season.minHoldTokens ?? '0', qcfg.decimals);
+  const minGh = season.minGithubPoints ?? 0;
   const g = season.points.github;
-  const counts = { linked: participants.length, excluded: 0, duplicate: 0, belowMinHold: 0, zeroPoints: 0 };
+  const counts = { linked: participants.length, excluded: 0, duplicate: 0, belowMinGithub: 0, zeroPoints: 0 };
   const byWallet = new Map();
   for (const p of participants) byWallet.set(p.wallet, (byWallet.get(p.wallet) || 0) + 1);
   const entries = [];
   for (const p of participants) {
     if (excluded.has(p.wallet)) { counts.excluded++; continue; }
     if (byWallet.get(p.wallet) > 1) { counts.duplicate++; continue; } // defensive: the bot never allows it
-    const twab = hold.twab.get(p.wallet) || 0n;
-    if (twab < minHold || (minHold > 0n && twab === 0n)) { counts.belowMinHold++; continue; }
     const ev = p.github ? github[String(p.github.id)] : null;
     const counted = ev ? {
       starredAt: ev.starredAt,
@@ -145,9 +129,10 @@ export function buildStandings({ qcfg, season, participants, telegram, github, h
       prs: [...ev.prs].sort((a, b) => ms(a.mergedAt) - ms(b.mergedAt) || a.number - b.number).slice(0, g.maxMergedPrs),
     } : null;
     const ghIn = ev ? { starred: !!ev.starredAt, confirmedIssues: ev.issues.length, mergedPrs: ev.prs.length } : null;
-    const inputs = { twab, telegramMember: telegram[p.tgId] === true, surveyCompleted: !!p.surveyCompletedAt, github: ghIn };
-    const score = scoreEntry(inputs, season, qcfg.decimals);
+    const inputs = { telegramMember: telegram[p.tgId] === true, surveyCompleted: !!p.surveyCompletedAt, github: ghIn };
+    const score = scoreEntry(inputs, season);
     if (score.points === 0) { counts.zeroPoints++; continue; }
+    if (score.breakdown.github < minGh) { counts.belowMinGithub++; continue; }
     // Earliest qualifying action: wallet link, survey completion, and each counted GitHub action.
     const times = [p.firstLinkedAt];
     if (p.surveyCompletedAt) times.push(p.surveyCompletedAt);
@@ -161,7 +146,7 @@ export function buildStandings({ qcfg, season, participants, telegram, github, h
     entries.push({
       wallet: getAddress(p.wallet), points: score.points, breakdown: score.breakdown, qualifiedAt,
       inputs: {
-        twab: twab.toString(), telegramMember: inputs.telegramMember, surveyCompleted: inputs.surveyCompleted,
+        telegramMember: inputs.telegramMember, surveyCompleted: inputs.surveyCompleted,
         github: ghIn ? { ...ghIn, ...(p.github.public && { login: p.github.login, starredAt: ev.starredAt, issues: ev.issues.map((i) => i.number), prs: ev.prs.map((x) => x.number) }) } : null,
       },
     });
@@ -169,18 +154,17 @@ export function buildStandings({ qcfg, season, participants, telegram, github, h
   return { entries: rankEntries(entries), counts };
 }
 
-export function buildLeaderboardDoc({ qcfg, season, standings, hold, snapshotAt, prevManifest = GENESIS }) {
+export function buildLeaderboardDoc({ qcfg, season, standings, blocks, snapshotAt, prevManifest = GENESIS }) {
   return withManifest({
     kind: 'quests-leaderboard', engine: ENGINE, season: season.id, window: { start: season.start, end: season.end },
     token: getAddress(lc(qcfg.token)), chainId: qcfg.chainId, decimals: qcfg.decimals,
-    blocks: { startBlock: hold.startBlock, endBlock: hold.endBlock },
+    blocks: { endBlock: blocks.endBlock },
     params: {
-      points: season.points, prizes: season.prizes, minHoldTokens: String(season.minHoldTokens ?? '0'), holdRule: holdRuleText(season.points.hold),
+      points: season.points, prizes: season.prizes, minGithubPoints: season.minGithubPoints ?? 0,
       github: { repo: qcfg.github.repo, confirmedLabels: qcfg.github.confirmedLabels }, surveyId: season.surveyId ?? null, channel: qcfg.channel,
       tieBreak: 'points desc, then earliest qualifying action (qualifiedAt), then lowercase wallet address',
     },
     entries: standings.entries, counts: { ...standings.counts, ranked: standings.entries.length },
-    source: { transfers: hold.transfers, logsDigest: hold.logsDigest, toBlock: hold.endBlock },
     snapshotAt,
     prevManifest,
   });
@@ -216,11 +200,10 @@ export async function runSeason(o) {
     if (telegramApi) telegram = await checkTelegram({ api: telegramApi, channel: qcfg.channel, participants, delayMs });
     else log('  telegram: no bot token, membership not checked (telegram points 0 in this provisional snapshot)');
     const github = gh ? await fetchGithubEvidence({ gh, ghCfg: qcfg.github, accounts: participants.filter((p) => p.github).map((p) => p.github), season }) : {};
-    const hold = await computeHold({ ix, rewardsCfg, season, live: true, expectedChainId: qcfg.chainId });
-    const standings = buildStandings({ qcfg, season, participants, telegram, github, hold });
+    const standings = buildStandings({ qcfg, season, participants, telegram, github });
     const slim = siteExport({ season, status: 'live', generatedAt, manifest: null, entries: standings.entries });
     if (siteDir) writeSite(siteDir, slim, qcfg);
-    return { season, standings, slim, hold };
+    return { season, standings, slim };
   }
 
   if (cmd !== 'close') throw new Error(`unknown command ${cmd}`);
@@ -237,9 +220,9 @@ export async function runSeason(o) {
     store.event({ at: snap.takenAt, type: 'season-snapshot', season: season.id, participants: participants.length, refresh: !!o.refresh });
     log(`  snapshot: ${participants.length} participants, telegram re-checked, GitHub fetched -> ${snapFile}`);
   } else log(`  reusing snapshot ${snapFile} (taken ${snap.takenAt}); --refresh to take a new one`);
-  const hold = await computeHold({ ix, rewardsCfg, season, live: false, expectedChainId: qcfg.chainId });
-  const standings = buildStandings({ qcfg, season, participants: snap.participants, telegram: snap.telegram, github: snap.github, hold });
-  const doc = buildLeaderboardDoc({ qcfg, season, standings, hold, snapshotAt: snap.takenAt, prevManifest: prevManifestFor(qcfg, season, outDir) });
+  const blocks = await seasonEndBlock({ ix, rewardsCfg, season, expectedChainId: qcfg.chainId });
+  const standings = buildStandings({ qcfg, season, participants: snap.participants, telegram: snap.telegram, github: snap.github });
+  const doc = buildLeaderboardDoc({ qcfg, season, standings, blocks, snapshotAt: snap.takenAt, prevManifest: prevManifestFor(qcfg, season, outDir) });
   writeFileAtomic(lbFile, stableJson(doc));
   const payout = buildQuestsPayout(qcfg, season, doc);
   if (payout) {
@@ -249,24 +232,26 @@ export async function runSeason(o) {
   }
   const slim = siteExport({ season, status: 'closed', generatedAt, manifest: doc.manifest, entries: doc.entries });
   if (siteDir) writeSite(siteDir, slim, qcfg);
-  return { season, doc, payout, slim, hold };
+  return { season, doc, payout, slim };
 }
 
 /**
  * Anyone: re-check a published leaderboard.json against the config: manifest, every score from its inputs,
- * ranking order, exclusions, minimum hold, and optionally the TWAB of every wallet from the chain and the payout file.
+ * ranking order, exclusions, the GitHub floor, that no holding input or points exist, and optionally the payout file.
  */
-export async function verifyLeaderboard(doc, qcfg, { hold = null, payout = null } = {}) {
+export async function verifyLeaderboard(doc, qcfg, { payout = null } = {}) {
   const checks = [];
   const add = (name, ok, detail = '') => checks.push({ name, ok, detail });
   add('manifest matches content', manifestOf(doc) === doc.manifest);
   let season = null;
   try { season = findSeason(qcfg, doc.season); } catch (e) { add('season is in config', false, e.message); }
   if (season) {
-    add('points, prizes and minimum hold match the config', canonical(doc.params.points) === canonical(season.points) && canonical(doc.params.prizes) === canonical(season.prizes)
-      && doc.params.minHoldTokens === String(season.minHoldTokens ?? '0') && doc.window.start === season.start && doc.window.end === season.end);
+    add('points, prizes and GitHub floor match the config', canonical(doc.params.points) === canonical(season.points) && canonical(doc.params.prizes) === canonical(season.prizes)
+      && doc.params.minGithubPoints === (season.minGithubPoints ?? 0) && doc.window.start === season.start && doc.window.end === season.end);
+    add('no holding input or hold points anywhere (owner rule: no hold-to-earn)', !('hold' in (doc.params.points || {})) && !('minHoldTokens' in doc.params)
+      && doc.entries.every((e) => !('hold' in (e.breakdown || {})) && !('twab' in (e.inputs || {}))));
     const bad = doc.entries.filter((e) => {
-      const s = scoreEntry({ ...e.inputs, twab: BigInt(e.inputs.twab) }, season, qcfg.decimals);
+      const s = scoreEntry(e.inputs, season);
       return s.points !== e.points || canonical(s.breakdown) !== canonical(e.breakdown);
     });
     add('every score recomputes from its inputs', !bad.length, bad.map((e) => e.wallet).join(', '));
@@ -275,12 +260,7 @@ export async function verifyLeaderboard(doc, qcfg, { hold = null, payout = null 
       sorted.every((e, i) => e === doc.entries[i]) && doc.entries.every((e, i) => e.rank === i + 1));
     const ex = questsExcluded(qcfg);
     add('no excluded wallet ranks', doc.entries.every((e) => !ex.has(lc(e.wallet))));
-    const minHold = toUnits(season.minHoldTokens ?? '0', qcfg.decimals);
-    add('every ranked wallet meets the minimum hold', doc.entries.every((e) => BigInt(e.inputs.twab) >= minHold));
-    if (hold) {
-      const diff = doc.entries.filter((e) => (hold.twab.get(lc(e.wallet)) || 0n).toString() !== e.inputs.twab);
-      add('TWAB of every ranked wallet recomputed from chain', !diff.length && hold.endBlock === doc.blocks.endBlock && hold.logsDigest === doc.source.logsDigest, diff.map((e) => e.wallet).join(', '));
-    }
+    add('every ranked wallet meets the GitHub floor', doc.entries.every((e) => e.breakdown.github >= (season.minGithubPoints ?? 0)));
     if (payout) {
       const want = buildQuestsPayout(qcfg, season, doc);
       add('payout file = configured prize per rank for the top wallets', !!want && canonical(want) === canonical(payout));
@@ -300,18 +280,16 @@ if (isMain(import.meta.url)) {
     const source = () => makeSource({ configPath: rewardsCfgPath, fixturePath: args['offline-fixture'], rpcUrl: args.rpc, cacheDir: args.cache, log });
     if (cmd === 'verify') {
       const file = args._[1];
-      if (!file) throw new Error('usage: node quests/season.mjs verify <leaderboard.json> [--recompute-hold] [--payout payout.json]');
+      if (!file) throw new Error('usage: node quests/season.mjs verify <leaderboard.json> [--payout payout.json]');
       const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
-      let hold = null;
-      if (args['recompute-hold']) { const { config, ix } = source(); hold = await computeHold({ ix, rewardsCfg: config, season: findSeason(qcfg, doc.season), expectedChainId: qcfg.chainId }); }
       const payout = args.payout ? JSON.parse(fs.readFileSync(args.payout, 'utf8')) : null;
-      const v = await verifyLeaderboard(doc, qcfg, { hold, payout });
+      const v = await verifyLeaderboard(doc, qcfg, { payout });
       for (const c of v.checks) console.log(`${c.ok ? '✓' : '✕'} ${c.name}${c.detail ? `  · ${c.detail}` : ''}`);
       console.log(v.ok ? `OK: season ${doc.season} leaderboard verifies (manifest ${doc.manifest})` : 'MISMATCH');
       process.exit(v.ok ? 0 : 1);
     }
     if (!['live', 'close'].includes(cmd) || !args.season) throw new Error('usage: node quests/season.mjs live|close --season <id> | verify <leaderboard.json>');
-    const { config: rewardsCfg, ix } = source();
+    const { config: rewardsCfg, ix } = cmd === 'close' ? source() : {}; // live reads no chain data at all
     const tgToken = process.env.QUESTS_BOT_TOKEN || process.env.CONTEST_BOT_TOKEN;
     const telegramApi = tgToken && !args['no-telegram'] ? makeTelegram(tgToken) : null;
     const r = await runSeason({
@@ -322,7 +300,7 @@ if (isMain(import.meta.url)) {
     });
     const top = (r.doc?.entries || r.standings.entries).slice(0, 10);
     console.log(`season ${r.season.id} ${cmd}: ${top.length ? '' : 'nobody ranked yet'}`);
-    for (const e of top) console.log(`  #${e.rank} ${e.wallet} ${e.points} pts (hold ${e.breakdown.hold}, tg ${e.breakdown.telegram}, survey ${e.breakdown.survey}, gh ${e.breakdown.github})`);
+    for (const e of top) console.log(`  #${e.rank} ${e.wallet} ${e.points} pts (tg ${e.breakdown.telegram}, survey ${e.breakdown.survey}, gh ${e.breakdown.github})`);
     if (r.doc) console.log(`manifest ${r.doc.manifest}${r.payout ? `\npayout   ${path.join(seasonDir(args.out ? path.resolve(args.out) : DEFAULT_OUT, r.season.id), 'payout.json')} (manifest ${r.payout.manifest})` : '\nno payout (nobody ranked)'}`);
   } catch (e) { console.error(`✕ ${e.message}`); process.exit(1); }
 }

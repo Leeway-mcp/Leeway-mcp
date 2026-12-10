@@ -48,7 +48,9 @@ jobs:
           node server/test/break-leeway-claims.js
           node server/test/break-leeway-history.js
           node server/test/break-leeway-page.js
-      - name: Extension unit tests (offline)
+      - name: "No points for holding, no holder rewards: site and season claims test (offline)"
+        run: node server/test/no-hold-points-claims.js
+      - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
           node extension/test/coverage.test.mjs
@@ -56,6 +58,7 @@ jobs:
           node extension/test/parity.test.mjs
           node extension/test/badge.test.mjs
           node extension/test/wrapped.test.mjs
+          node extension/test/eip7702.test.mjs
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
       - name: "Deploy gate tests (offline: local git repos, fake GitHub API)"
@@ -85,11 +88,12 @@ jobs:
       - name: Install
         working-directory: community
         run: npm ci
-      - name: "Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds)"
+      - name: "Payout tooling tests (offline: rewards, contest, quests season, bounties, Break Leeway rounds)"
         working-directory: community
         run: |
           npm test
           npm run test:contest
+          npm run test:quests
           npm run test:bounties
       - name: "Telegram release announcer tests (offline: fake npm registry and Bot API)"
         working-directory: community

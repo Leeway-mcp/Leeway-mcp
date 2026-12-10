@@ -143,11 +143,16 @@ const hashOf = ({ hash, ...rest }) => createHash('sha256').update(canonical(rest
 // A ledger line must be exactly what JSON.stringify wrote (the entry's own key order, no whitespace): a line with
 // duplicate keys, or reformatted, is not the entry that was hashed, whatever a lenient parser makes of it. A trailing
 // CR (a file converted to CRLF) and blank lines are tolerated: readLines drops blank lines, and the CR is trimmed here.
-const canonicalLine = (e, line) => JSON.stringify(e) === line.trim();
+// An amount Leeway never writes: a spend's valueUsd below 0 or not finite (a negative "spend" in a well-chained line
+// would raise the remaining budget; the chain is unkeyed, so anyone who can write the file can append one), or any other
+// non-finite amount. Such a line fails verification like an edited one, and is never counted (ingest).
+const badAmount = (e) => (typeof e.valueUsd === 'number' && !(Number.isFinite(e.valueUsd) && e.valueUsd >= 0)) || (typeof e.usd === 'number' && !Number.isFinite(e.usd));
+const canonicalLine = (e, line) => JSON.stringify(e) === line.trim() && !badAmount(e);
 const lineProblem = (e, line, seq, prev) => (!e || typeof e !== 'object' ? 'line is not valid JSON'
   : e.seq !== seq ? `expected seq ${seq}, found ${e.seq}`
   : e.prev !== prev ? 'prev does not match the hash of the previous entry'
   : e.hash !== hashOf(e) ? 'hash does not match the entry'
+  : badAmount(e) ? 'an amount is negative or not a finite number (Leeway never writes one)'
   : !canonicalLine(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
   : null);
 
@@ -194,9 +199,9 @@ const mandateEndedSeen = new Set();
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
-  try { e = JSON.parse(line); } catch { c.chainOk = false; return; }
+  try { e = JSON.parse(line); } catch { if (c.chainOk) c.bad = { seq: c.lines, error: 'line is not valid JSON' }; c.chainOk = false; return; }
   if (c.chainOk) {
-    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) c.chainOk = false;
+    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
     else c.prevHash = e.hash;
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -231,7 +236,7 @@ function ingest(c, line) {
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
-  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed' || e?.kind === 'x402_unsupported') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
   if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
@@ -253,7 +258,7 @@ function ingest(c, line) {
   // Safe transaction used its nonce)
   if (e?.kind === 'safe_proposed' && typeof e.safeTxHash === 'string') { c.safeProposed.set(e.safeTxHash, e); c.valid++; c.last = e; return; }
   if (e?.kind === 'safe_settled' && typeof e.safeTxHash === 'string') { c.safeSettled.add(e.safeTxHash); c.valid++; c.last = e; return; }
-  if (!e || typeof e.valueUsd !== 'number') return;
+  if (!e || typeof e.valueUsd !== 'number' || badAmount(e)) return; // never counted, also after a break in the chain
   c.valid++; c.last = e;
   if (typeof e.safeTx?.hash === 'string') c.safeSettled.add(e.safeTx.hash);
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -303,18 +308,38 @@ function sync() {
 function appendEntry(body) {
   const c = sync();
   const last = c.lines ? JSON.parse(c.lastLine) : null;
+  // while the ledger has gone backwards the head marker stays where it is: entries written meanwhile (denials, for one)
+  // must not carry it past the lost head, or a restart would no longer see the rewind (1.0.3 recheck). The owner's
+  // acknowledgement is the one append that moves it on (acknowledgeRewind resets it). Fast path: marker at the head.
+  const m0 = readMark();
+  const wasRewound = body.kind !== 'rewind_acknowledged'
+    && !(!rewoundHere && m0 && m0.seq > 0 && m0.seq === c.lines && m0.hash === last?.hash)
+    && rewindOf(c, m0).rewound; // `c` was just synced under the lock; never ledgerRewind() here (see rewindOf)
   const entry = { seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
   // head marker for other processes (doctor): only ever moves forward, so a later rebuild cannot hide
   let m = null;
   try { m = JSON.parse(fs.readFileSync(headFile, 'utf8')); } catch { /* none yet */ }
-  if (!(m?.seq >= entry.seq)) { try { fs.writeFileSync(headFile, JSON.stringify({ seq: entry.seq, hash: entry.hash, at: entry.at })); } catch { /* best effort */ } }
-  sync();
+  if (!wasRewound && !(m?.seq >= entry.seq)) { try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch { /* best effort */ } }
+  const after = sync();
+  // a spend this process wrote counts in the day's high-water mark at once (red team AB-2, stateSeen)
+  if (typeof entry.valueUsd === 'number' && !badAmount(entry)) { const t = Date.parse(entry.at); if (Number.isFinite(t)) for (const a of new Set([undefined, entry.agentId ?? null])) stateSeen(after, t, [], a); }
   for (const fn of appendListeners) { try { fn(entry); } catch { /* a listener never breaks a write */ } }
   return entry;
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
+// ledger.head.json is replaced in one step (a temp file renamed over it): a reader never sees it missing or half written
+function writeMark(m) {
+  const tmp = `${headFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(m));
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, headFile); return; } catch (e) {
+      if (!LOCK_BUSY.has(e.code) || i >= 50) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // Windows: a reader holding it a moment
+    }
+  }
+}
 const readMark = () => { try { const m = JSON.parse(fs.readFileSync(headFile, 'utf8')); return Number.isInteger(m?.seq) && typeof m.hash === 'string' ? m : null; } catch { return null; } };
 
 // What to tell the owner about a ledger that went backwards, per case. The recovery is the same for every case:
@@ -355,7 +380,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|x402_unsupported|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -367,9 +392,15 @@ export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[
  * @returns {{rewound: boolean, kind?: string, detail?: string, fix?: string}}
  */
 export function ledgerRewind() {
-  const c = readLog();
-  if (rewoundHere) return rewound('process', rewoundHere);
+  // the marker before the ledger: a writer appends its line first and moves the marker after, so a marker read first
+  // never names an entry the ledger read next does not have yet (a concurrent append is not a rewind)
   const m = readMark();
+  return rewindOf(readLog(), m);
+}
+// ledgerRewind() for a cache and marker the caller already read (in that order: the marker first). appendEntry uses it:
+// readLog() may import pre-0.6 entries, which appends, and would recurse under the reentrant lock.
+function rewindOf(c, m) {
+  if (rewoundHere) return rewound('process', rewoundHere);
   // the first start of 0.7.5 writes the marker (see initHeadMarker): seq 0 on an empty ledger, the head of an older
   // ledger otherwise. A ledger with entries and no marker was rebuilt, or the marker was removed.
   if (!m && c.lines) return rewound('no-marker', `the ledger has ${c.lines} entries but no head marker (ledger.head.json is missing)`);
@@ -425,7 +456,7 @@ function initHeadMarker() {
       if (s.sessions || s.grants || s.approvals || s.mandates || s.statements || s.roster) return;
       withLock(() => {
         if (readMark() || fs.existsSync(headFile) || readLines().length) return;
-        fs.writeFileSync(headFile, JSON.stringify({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger', ...(s.legacyGrants && { legacyGrants: s.legacyGrants }), ...(s.legacyApprovals && { legacyApprovals: s.legacyApprovals }) }));
+        writeMark(({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger', ...(s.legacyGrants && { legacyGrants: s.legacyGrants }), ...(s.legacyApprovals && { legacyApprovals: s.legacyApprovals }) }));
       });
       return;
     }
@@ -436,7 +467,7 @@ function initHeadMarker() {
       const v = verifyLedger();
       if (!v.ok || !v.entries) return;
       const last = JSON.parse(readLines()[v.entries - 1]);
-      fs.writeFileSync(headFile, JSON.stringify({ seq: v.entries, hash: v.head, at: last.at, init: 'first start with head markers' }));
+      writeMark({ seq: v.entries, hash: v.head, at: last.at, init: 'first start with head markers' });
     });
   } catch { /* best effort: without a marker, sessions stay off and doctor says why */ }
 }
@@ -462,7 +493,7 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: the acknowledgement must be signed with it (run `leeway-mcp ledger acknowledge-rewind` in a terminal and enter the owner passphrase)');
     const entry = appendEntry({ at, day: dayOf(at), kind: 'rewind_acknowledged', by: String(by), detail: rw.detail, previousHead: prev ? { seq: prev.seq, hash: prev.hash } : null, ...(proof && { proof }) });
     // the marker only ever moves forward on append; here it is reset to the new head on purpose
-    fs.writeFileSync(headFile, JSON.stringify({ seq: entry.seq, hash: entry.hash, at, acknowledged: true }));
+    writeMark({ seq: entry.seq, hash: entry.hash, at, acknowledged: true });
     mark = { seq: entry.seq, hash: entry.hash };
     return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file };
   });
@@ -589,7 +620,7 @@ export function urlKeyOf(url) {
  * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
  * kind per hour reach the file.
  */
-const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
+const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
 const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
 const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
 const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };
@@ -967,12 +998,13 @@ function radarLayer(r, { now = Date.now() } = {}) {
  * `policyDoc` overrides the file in force (tests, policy_explain, replay); null disables it.
  */
 function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = false, now = Date.now() }) {
-  const act = normAction(action);
+  // the parties travel in the action (normalised), so the claim, the ledger entry and reserveSpend's re-evaluation keep them
+  const act = normAction({ ...(action && typeof action === 'object' ? action : {}), parties: [...(Array.isArray(action?.parties) ? action.parties : []), ...(Array.isArray(parties) ? parties : [])] });
   const doc = policyDoc === undefined ? policyFile.doc : policyDoc;
   const out = { ...r, ...(Object.keys(act).length && { action: act }) };
   if (!doc) return out;
   const t = new Date(now).getTime();
-  const input = { ...act, counterparty: r.counterparty, parties: [...new Set(parties.map(normCounterparty))].filter(Boolean), valueUsd: Number(valueUsd) || 0, at: t };
+  const input = { ...act, counterparty: r.counterparty, parties: act.parties ?? [], valueUsd: Number(valueUsd) || 0, at: t };
   const history = stateAt(readLog(), t).today.map(entryContext);
   const res = applyRules(doc, input, { base: r.decision, history });
   const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(input.parties.length && { parties: input.parties }), ...(trace && { trace: res.trace }) };
@@ -985,10 +1017,42 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
   return { ...rest, decision, reasons: [...kept, ...res.reasons], policy_file: info };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null }) {
+// Red team AB-2: a ledger that fails verification or went backwards is no basis for budgets (totals rebuilt from it can
+// be lower than what was really spent): every spend that moves value needs a human while it holds. Why the ledger
+// cannot be trusted now, or null.
+// While it holds an approval cannot be used either (markApprovalUsed refuses), so the spend is blocked, not parked, and the
+// reason says how to recover. `locked`: the caller holds the ledger lock (reserveSpend, claimMandate).
+const REWIND_STOP = 'spending stops until the owner checks the ledger: restore the newest copy of ledger.jsonl and ledger.head.json from a backup, or, if the change was the owner\'s, accept the ledger as it is with `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server';
+function ledgerDistrust(c, locked = false) {
+  if (!c.chainOk) {
+    const at = c.bad ? `at entry ${c.bad.seq} (${c.bad.error})` : '(an entry was edited, removed, reordered or inserted)';
+    return `the spend ledger fails verification ${at}: spending stops until the owner checks the ledger. Run verify_ledger (\`leeway-mcp ledger verify\`) to see the entry; restore ledger.jsonl from a backup, or cut it back to the entries before that one, run \`leeway-mcp ledger acknowledge-rewind\` in a terminal and restart the server`;
+  }
+  if (rewoundHere) return `the spend ledger went backwards while this server ran (${rewoundHere.replace(/^the ledger went backwards: /, '')}): ${REWIND_STOP}`;
+  const m = readMark();
+  if (m ? m.seq === 0 : !c.lines) return null; // nothing to compare with yet (first start on an empty ledger)
+  let rw = ledgerRewind();
+  // a rewind seen outside the lock is confirmed under it, where no other writer can be between its ledger line and its
+  // marker (the reads are ordered for that too; this is the backstop)
+  if (rw.rewound && rw.kind !== 'process' && !locked) rw = withLock(() => ledgerRewind());
+  return rw.rewound ? `the spend ledger went backwards (${rw.detail}): ${REWIND_STOP}` : null;
+}
+// Red team AB-2: the highest ledger total this process has seen for each UTC day, overall and per agent. A re-read of a
+// ledger that lost or lowered entries never lowers a day's total below it (like endedSeen for sessions).
+const daySpentSeen = new Map();
+function stateSeen(c, now, claims = readClaims(), agent = undefined) {
+  const st = stateAt(c, now, claims, agent);
+  const ledgerOnly = claims.length ? stateAt(c, now, [], agent).spentUsd : st.spentUsd;
+  const k = `${st.day}|${agent === undefined ? '*' : agentOf({ agentId: agent === '' ? null : agent }) ?? '-'}`;
+  const seen = daySpentSeen.get(k) ?? 0;
+  if (ledgerOnly >= seen) { daySpentSeen.set(k, ledgerOnly); return st; }
+  return { ...st, spentUsd: round(st.spentUsd + (seen - ledgerOnly)) };
+}
+
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
   const c = readLog();
   const claims = readClaims();
-  const l = stateAt(c, now, claims);
+  const l = stateSeen(c, now, claims);
   const who = normCounterparty(merchant || recipient);
   const reasons = [];
   let decision = 'allow';
@@ -1004,7 +1068,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const agentId = agent == null || agent === '' ? null : String(agent);
   const ag = agentId ? resolveAgent(agentId) : null;
   const A = ag?.limits ?? null;
-  const la = A ? stateAt(c, now, claims, agentId) : null;
+  const la = A ? stateSeen(c, now, claims, agentId) : null;
   const agentRemaining = A ? Math.max(0, A.dailyLimitUsd - la.spentUsd) : Infinity;
   const remaining = Math.min(Math.max(0, policy.dailyLimitUsd - l.spentUsd), agentRemaining);
   if (agentId && !ag) deny(`agent ${agentId} is not an active registered agent (unknown, disabled or its token was revoked)`);
@@ -1057,6 +1121,13 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   }
   // reputation that could not be read is unknown, not clean: a human decides, and no grant waives it
   if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute', 'reputation');
+  // red team AB-2: fail closed on a ledger that cannot be trusted for budgets (see ledgerDistrust): no allowance, grant,
+  // session or mandate covers a spend while it holds
+  const distrust = valueUsd > 0 && decision !== 'deny' ? ledgerDistrust(c, ledgerLocked) : null;
+  if (distrust) {
+    if (decision === 'allow') reasons.length = 0; // the allowance reasons no longer hold
+    deny(distrust); // blocked: no approval can be used until the owner checks the ledger, so none is requested
+  }
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
   // Budget sessions cover x402 payments only: the executor passes x402Host (sessionHostOf the paid URL) from
@@ -1068,7 +1139,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
-  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !distrust && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
@@ -1078,7 +1149,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
   // a grant covers only the agent it was made for (agentId), never another one
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !distrust && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
@@ -1183,7 +1254,7 @@ export function verifyLedgerFull() {
   let rewind = { rewound: false };
   if (v.ok) { try { rewind = ledgerRewind(); } catch (e) { rewind = { rewound: true, kind: 'error', detail: `the head marker could not be checked (${e.message})` }; } }
   const ok = v.ok && !rewind.rewound;
-  return { ...v, ok, chain_ok: v.ok, ...(v.ok && rewind.rewound && { error: `the ledger went backwards: ${rewind.detail}` }), rewind, head_marker: v.ok ? ledgerHead() : null };
+  return { ...v, ok, chain_ok: v.ok, ...(v.ok && rewind.rewound && { error: /^the ledger went backwards/.test(rewind.detail) ? rewind.detail : `the ledger went backwards: ${rewind.detail}` }), rewind, head_marker: v.ok ? ledgerHead() : null };
 }
 
 /**
@@ -1238,11 +1309,11 @@ export function report({ days = 1, now = Date.now(), agent } = {}) {
  */
 export function agentBudget(agent = null, now = Date.now()) {
   const c = readLog(), claims = readClaims();
-  const g = stateAt(c, now, claims);
+  const g = stateSeen(c, now, claims);
   const ag = agent == null ? null : resolveAgent(agent);
   if (agent != null && !ag) throw new Error(`agent ${agent} is not an active registered agent`);
   const A = ag?.limits ?? null;
-  const a = A ? stateAt(c, now, claims, agent) : g;
+  const a = A ? stateSeen(c, now, claims, agent) : g;
   const lim = A ?? policy;
   const treasuryLeft = round(Math.max(0, policy.dailyLimitUsd - g.spentUsd));
   const ownLeft = round(Math.max(0, lim.dailyLimitUsd - a.spentUsd));
@@ -1391,12 +1462,14 @@ export function reserveSpend(prior, valueUsd, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     // multi-agent mode: re-evaluated for the same agent (its own budget, velocity and grants), never without one
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, now };
+    // the parties of the original decision (x402 pay-to, token recipients), for the policy file's party budgets; screening
+    // stays as it was here (screen: the counterparty only: the original decision screened the parties it had to)
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], screen: [], now };
     // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
     // an x402 spend is re-evaluated as one (its canonical host decides whether a grant may cover it)
-    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session), action: prior?.action });
+    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session), action: prior?.action, ledgerLocked: true });
     if (p.decision !== 'allow') return { policy: p };
     const claims = readClaims();
     const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), ...(p.agent && { agent: p.agent }), usd: Number(valueUsd), who: p.counterparty, ...(p.action && { action: p.action }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
@@ -1881,7 +1954,7 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
     const kinds = [];
     const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), now };
-    const p = evaluateEnv({ ...args, kindsOut: kinds });
+    const p = evaluateEnv({ ...args, kindsOut: kinds, ledgerLocked: true });
     if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
     const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));
     if (hard.length) return { refused: [{ why: `a mandate never waives: ${hard.map((k) => k.reason).join('; ')}` }], policy: p };
