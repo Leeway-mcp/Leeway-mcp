@@ -36,7 +36,14 @@ also runs as **your** user, then the agent can, without using any Leeway tool:
   used, but `approvals.json` is a file this user can edit too;
 - read the Telegram bot token and forge the server's Telegram attestation, or read the decision-link secret and mint a
   decision link;
-- without an owner key: approve its own requests with `leeway-mcp approve <id>`.
+- without an owner key: approve its own requests and grant itself room. Before 1.3.0 that took one command
+  (`leeway-mcp grant uniswap 50 2`, reported in a public field test where the agent was also its own owner); since
+  1.3.0 those commands refuse without an owner key and unsigned records count for nothing, but the agent can still set
+  the `LEEWAY_UNKEYED_OWNER` opt-out in your MCP client config and restart the server, or create the owner key itself
+  if you have not (whoever creates it first is the owner; a pseudo-terminal passes the terminal-only prompt).
+
+So there are two real boundaries, and you need at least one: **the owner passphrase** (an owner key you created, whose
+passphrase the agent does not know) and **an OS boundary** (this guide). A terminal check is not one of them.
 
 The [owner key](#the-owner-key-where-the-private-key-lives) closes self-approval, but not the others. This is
 limitation **L2** in the [threat model](THREAT_MODEL.md#5-known-limitations). The fix is to run Leeway where the
@@ -197,6 +204,10 @@ Notes:
 
 - **Telegram** (recommended): set `LEEWAY_TELEGRAM_BOT_TOKEN` and `LEEWAY_TELEGRAM_CHAT_ID` in `leeway.env`. You
   approve from your phone; nobody needs a shell in the container.
+- **Without an owner key** the server refuses CLI approvals, grants and sessions (1.3.0): approve from Telegram, or
+  create an owner key (below). If the agent truly cannot reach this host's Docker daemon, the container is the
+  boundary and you may set `LEEWAY_UNKEYED_OWNER=agent-can-approve` in `leeway.env` instead; the server then warns at
+  every start, and `doctor` flags it.
 - **Slack, Discord or email with decision links**: create the link secret once with
   `docker compose --profile owner run --rm owner decision-secret init` (it lands in `/data/decision-link.key`, readable
   only by the server user), set the channel and `LEEWAY_DECISION_BASE_URL` in `leeway.env`, and open links on
@@ -273,6 +284,11 @@ Docker Desktop with setup 1 is the simplest option on a Mac. Without Docker:
 macOS has no equivalent of the systemd sandbox options; the user boundary is what protects Leeway here.
 
 ## The owner key: where the private key lives
+
+Create it yourself, before any agent has a shell on the machine: whoever creates the owner key first is the owner, and
+the passphrase prompt's terminal check does not stop an agent (a few lines of Python `pty` pass it). What stops the agent
+is that it does not know your passphrase. Pin the public key (`LEEWAY_OWNER_PUBKEY`) so a replaced key file is not
+trusted.
 
 `leeway-mcp owner-key init` creates an Ed25519 key pair; the private key is encrypted with your passphrase. With an
 owner key, approvals, grants, budget sessions, intent mandates and registry entries count only when signed with it

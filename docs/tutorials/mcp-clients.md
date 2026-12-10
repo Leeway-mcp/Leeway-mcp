@@ -4,6 +4,8 @@
 
 Reference: [README, Install](../../README.md#install) and [Tool profiles](../../README.md#tool-profiles).
 
+> **Before an agent can spend, do one of two things.** Set an owner key yourself, in your own terminal, before the agent has a shell on this machine: `npx -y leeway-mcp owner-key init` (it asks for a passphrase only you know; pin the printed key as `LEEWAY_OWNER_PUBKEY` in the client config). Or run the agent in the [Docker-isolated mode](../ISOLATION.md), where it cannot reach Leeway's files. Without either, anything running as your OS user, including the agent, can approve and grant; since 1.3.0 Leeway refuses `approve`, `grant` and `session start` until there is an owner key.
+
 ## Prerequisites
 
 - Node.js 18.17 or newer (`npx` on your `PATH`).
@@ -115,7 +117,7 @@ policy_check $30: needs_approval
   "notified_via": [
     "none"
   ],
-  "next": "Ask the owner to approve (run `npx leeway-mcp approve C62FB7006ACBD4F0`), then call this tool again with the same arguments and approval_id: \"C62FB7006ACBD4F0\". Do not retry without it."
+  "next": "Ask the owner to approve (run `npx leeway-mcp owner-key init` in a terminal, then `npx leeway-mcp approve C62FB7006ACBD4F0`), then call this tool again with the same arguments and approval_id: \"C62FB7006ACBD4F0\". Do not retry without it."
 }
 ```
 
@@ -130,7 +132,7 @@ C62FB7006ACBD4F0  pending   $0.8      Pay $0.8 USDC to 127.0.0.1 for http://127.
     Expires: … UTC
 ```
 
-Approve with the Telegram button or `npx -y leeway-mcp approve <approval_id>`. The approval is bound to that exact payment, expires after 15 minutes and works once; the agent then calls `x402_pay` again with the `approval_id`.
+Approve with the Telegram button or `npx -y leeway-mcp approve <approval_id>`, which needs your owner key: without one it is refused, and the agent's hint above says to create it first (`npx -y leeway-mcp owner-key init`, in your own terminal). The approval is bound to that exact payment, expires after 15 minutes and works once; the agent then calls `x402_pay` again with the `approval_id`.
 
 ## What just happened
 
