@@ -126,7 +126,8 @@
     "test:try-page": "node test/try-page.js",
     "try-transcript": "node scripts/try-transcript.mjs",
     "test:container-smoke": "node scripts/container-smoke.mjs",
-    "test:scan": "node test/scan.js"
+    "test:scan": "node test/scan.js",
+    "test:scan-repo": "node test/scan-repo.js"
   },
   "keywords": [
     "mcp",

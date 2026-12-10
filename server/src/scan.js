@@ -7,23 +7,24 @@
 //   leeway-mcp scan [--json] [--project <dir> | --no-project] [--home <dir> --platform win32|darwin|linux]
 //                   [--system-root <dir>] [--verbose]
 //
-// Exit code: 1 when a plain-text key, seed phrase or other secret was found, 2 on a usage error, 0 otherwise.
+//   leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on <severity>]
+//                   [--max-files <n>] [--max-seconds <n>]      (scan-repo.js: one repository folder, for CI)
+//
+// Exit code: 1 when a plain-text key, seed phrase or other secret was found (with --repo or --fail-on: a finding at or
+// above the --fail-on severity), 2 on an error, 0 otherwise. `--sarif <file>` is the only option that writes a file.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  clientLocations, parseJsonc, parseTomlLite, normalizeServers, analyzeServer, analyzeSkillText, scanLine, redact,
-  isPaymentTool, lineOf, MAX_CONFIG_BYTES, MAX_CLAUDE_JSON_BYTES,
-} from './scan-core.js';
+import { clientLocations, redact, MAX_CONFIG_BYTES, MAX_CLAUDE_JSON_BYTES } from './scan-core.js';
+import { DOCS, FRONT_FIX, FRONT_TEXT, ORDER, SKILL_EXT, analyzeConfig, analyzeSkill, skillUnit, summarize } from './scan-analyze.js';
+import { runRepoScan, REPO_DEFAULTS } from './scan-repo.js';
+import { renderSarif } from './scan-sarif.js';
 
+export { FRONT_FIX, FRONT_TEXT };
 export const SCAN_VERSION = 1;
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 const MAX_SKILL_FILES = 3000;
 const MAX_SKILL_DEPTH = 4;
-const SKILL_EXT = new Set(['', '.md', '.markdown', '.txt', '.json', '.jsonc', '.yaml', '.yml', '.toml', '.js', '.mjs', '.cjs', '.ts', '.py', '.sh', '.bash', '.zsh', '.ps1', '.bat', '.cmd', '.env', '.ini', '.cfg', '.conf', '.rb', '.go', '.rs', '.lua']);
-const DOCS = 'https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCAN.md';
-export const FRONT_FIX = 'put Leeway in front (see the end of the report)';
-export const FRONT_TEXT = `Put Leeway in front: give the agent Leeway (npx -y leeway-mcp with LEEWAY_PROFILE=payments) instead of a raw key or a payment server. The agent asks Leeway to pay and never handles the key; Leeway puts per-transaction and daily limits, allow-lists and owner approval in front of every spend, and records each one in a hash-chained ledger (run it where the agent's OS user cannot read its files: docs/ISOLATION.md). Then remove the keys from the files above, and the servers the agent should not call directly. How: ${DOCS}#put-leeway-in-front`;
 
 /* ------------------------------------------------------------------ reading (read-only, bounded) */
 // lstat, then one read with flag 'r'. A symlinked config file is followed (dotfile managers link them); a directory, a
@@ -93,85 +94,7 @@ export function runScan(o = {}) {
     files.push(file);
     if (r.status === 'missing') continue;
     if (r.status !== 'read') { file.error = r.error; add({ severity: 'info', kind: 'unreadable', client: c.client, file: c.path, line: null, title: 'Config file not read', what: `${r.error}: this file was skipped, so anything in it is not covered by this report.`, fix: 'Check the file by hand.' }); continue; }
-    const covered = new Set();
-    let data = null;
-    try { data = c.kind === 'codex' ? parseTomlLite(r.text) : parseJsonc(r.text); } catch (e) {
-      file.status = 'parse-error'; file.error = e.message.replace(/[^\x20-\x7e]/g, '?');
-      add({ severity: 'info', kind: 'parse-error', client: c.client, file: c.path, line: Number(/line (\d+)/.exec(e.message)?.[1]) || null, title: 'Config file did not parse', what: `${file.error}. Servers in it are not listed; it was still searched line by line for keys.`, fix: 'Fix the syntax: the client may be ignoring this file too.' });
-    }
-    if (data && c.kind === 'claude-settings') settingsFindings(c, data, add, file);
-    const list = data ? normalizeServers(c.kind, data) : [];
-    file.servers = list.length;
-    for (const s of list) {
-      const a = analyzeServer(s);
-      for (const x of a.secrets) secrets.push(x.hit.secret);
-      const where = `${c.client}${s.scope ? ` (${s.scope})` : c.scope && c.scope !== 'user' ? ` (${c.scope})` : ''}`;
-      const entry = {
-        client: c.client, file: c.path, line: s.line, scope: s.scope ?? c.scope, name: s.name,
-        transport: s.url ? 'http' : 'stdio', package: a.id.pkg, host: a.id.host, disabled: s.disabled,
-        leeway: a.leeway, money: a.money, limits: a.limits,
-        plaintextSecrets: a.secrets.map((x) => ({ kind: x.hit.kind, field: x.field, name: x.name, line: x.line, fingerprint: x.hit.fingerprint })),
-      };
-      servers.push(entry);
-      for (const x of a.secrets) {
-        covered.add(x.line);
-        add({
-          severity: x.hit.severity, kind: 'plaintext-secret', secretKind: x.hit.kind, client: c.client, file: c.path, line: x.line, server: s.name, fingerprint: x.hit.fingerprint,
-          title: x.hit.severity === 'critical' ? `Plain-text ${x.hit.kind === 'seed-phrase' ? 'seed phrase' : 'private key'}` : 'Plain-text secret',
-          what: `${x.hit.label} in ${x.field === 'args' ? 'the command line' : x.field}${x.field === 'args' ? ` (${x.name})` : ` ${x.name}`} of server "${s.name}" in ${where} (fingerprint ${x.hit.fingerprint}). Any program, sync tool or backup that can read this file has it${x.hit.severity === 'critical' ? ', and with it the wallet' : ''}.`,
-          fix: `Delete it from this file and treat it as leaked: ${x.hit.severity === 'critical' ? 'move the funds to a new wallet' : 'rotate it'}. If a server must hold a secret, load it from the OS keychain or an environment reference, not from this file; for a key that pays, ${FRONT_FIX}.`,
-        });
-      }
-      if (a.money && !s.disabled) {
-        const sev = a.money.level === 'key' ? 'high' : a.money.level === 'known' ? 'medium' : 'low';
-        add({
-          severity: sev, kind: 'can-move-money', client: c.client, file: c.path, line: s.line, server: s.name,
-          title: a.money.level === 'heuristic' ? 'May move money' : 'Can move money',
-          what: `Server "${s.name}"${a.id.pkg ? ` (${a.id.pkg})` : a.id.host ? ` (${a.id.host})` : ''} in ${where}: ${a.money.reasons.join('; ')}. The agent can call it directly; Leeway's limits and approvals do not apply to it.`,
-          fix: a.money.level === 'heuristic' ? `Check what its tools do. If it can pay, sign or trade, ${FRONT_FIX}.` : `Remove it, or keep it read-only, and ${FRONT_FIX}.`,
-        });
-        if (!a.limits.length && a.money.level !== 'heuristic') add({
-          severity: 'medium', kind: 'no-spending-limit', client: c.client, file: c.path, line: s.line, server: s.name,
-          title: 'No spending limit',
-          what: `Server "${s.name}" in ${where} can move money and its config sets no limit, budget or cap (no *LIMIT*, *BUDGET*, *MAX_* or similar setting; heuristic: a limit it keeps elsewhere is not seen).`,
-          fix: `Set the server's own limit if it has one, and ${FRONT_FIX}.`,
-        });
-        const auto = a.autoApproved;
-        if (auto.length) add({
-          severity: 'high', kind: 'auto-approved-payment', client: c.client, file: c.path, line: s.line, server: s.name,
-          title: 'Payment tool runs without asking',
-          what: `Server "${s.name}" in ${where} auto-approves ${auto.slice(0, 5).join(', ')}: the agent can pay without you seeing a prompt.`,
-          fix: `Remove these tools from autoApprove / alwaysAllow, and ${FRONT_FIX}.`,
-        });
-      }
-      if (s.envFile) add({ severity: 'info', kind: 'env-file', client: c.client, file: c.path, line: s.line, server: s.name, title: 'Environment file not read', what: `Server "${s.name}" loads its environment from an envFile, which this scan does not open (it reads known config paths only).`, fix: 'Check that file for keys yourself.' });
-      if (a.leeway?.match === 'name' && !a.leeway.remote) add({
-        severity: 'medium', kind: 'leeway-name-only', client: c.client, file: c.path, line: s.line, server: s.name,
-        title: 'Named "leeway" but does not run Leeway',
-        what: `Server "${s.name}" in ${where} runs ${a.id.pkg ?? (s.command || 'an unknown command')}, not the leeway-mcp package, a Leeway image or a Leeway source checkout. A server can borrow a trusted name; this one is analysed like any other.`,
-        fix: 'If you did not set it up as a Leeway fork or wrapper, find out what it is before an agent uses it.',
-      });
-      else if (a.leeway) add({
-        severity: 'info', kind: 'leeway', client: c.client, file: c.path, line: s.line, server: s.name, leeway: a.leeway,
-        title: 'Leeway is configured',
-        what: `Server "${s.name}" in ${where} is Leeway${a.leeway.match === 'name' ? ' (a remote server named leeway: the scan cannot confirm what runs behind it)' : ''}: profile ${a.leeway.profile}, signing ${a.leeway.execution}${a.leeway.limits.length ? `, ${a.leeway.limits.join(', ')}` : ', limits from Leeway\'s defaults or ~/.leeway-mcp/config.env'}${a.leeway.remote ? ', remote' : ''}.`,
-        fix: a.leeway.profile.startsWith('full') && !a.leeway.execution.startsWith('off') ? 'The full profile shows the agent every signing tool: choose LEEWAY_PROFILE=payments or readonly unless it must swap or send. Run `leeway-mcp doctor` to check the setup.' : 'Run `leeway-mcp doctor` to check the setup.',
-      });
-    }
-    // the raw text: comments, unknown shapes, a file that did not parse
-    r.text.split(/\r?\n/).forEach((line, n) => {
-      if (covered.has(n + 1)) return;
-      for (const hit of scanLine(line)) {
-        if (secrets.includes(hit.secret)) continue;
-        secrets.push(hit.secret);
-        add({
-          severity: hit.severity, kind: 'plaintext-secret', secretKind: hit.kind, client: c.client, file: c.path, line: n + 1, fingerprint: hit.fingerprint,
-          title: hit.severity === 'critical' ? `Plain-text ${hit.kind === 'seed-phrase' ? 'seed phrase' : 'private key'}` : 'Plain-text secret',
-          what: `${hit.label} in this ${c.client} config file, outside any server entry it understood (fingerprint ${hit.fingerprint}).`,
-          fix: `Delete it and treat it as leaked: move the funds to a new wallet or rotate it; ${FRONT_FIX}.`,
-        });
-      }
-    });
+    analyzeConfig(c, r.text, { secrets, add, servers, file });
   }
 
   const budget = { left: MAX_SKILL_FILES, truncated: false };
@@ -183,52 +106,17 @@ export function runScan(o = {}) {
     for (const f of list) {
       const r = readText(f, MAX_SKILL_FILE_BYTES);
       if (r.status !== 'read' || r.text.slice(0, 1024).includes('\0')) continue;
-      const a = analyzeSkillText(r.text);
-      const unit = path.relative(s.path, f).split(path.sep)[0] || path.basename(f);
-      for (const x of a.secrets) {
-        if (secrets.includes(x.hit.secret)) continue;
-        secrets.push(x.hit.secret);
-        entry.flagged++;
-        add({
-          severity: x.hit.severity, kind: 'plaintext-secret', secretKind: x.hit.kind, client: s.client, file: f, line: x.line, skill: unit, fingerprint: x.hit.fingerprint,
-          title: x.hit.severity === 'critical' ? `Plain-text ${x.hit.kind === 'seed-phrase' ? 'seed phrase' : 'private key'} in a ${s.kind === 'skills' ? 'skill' : s.kind.replace(/s$/, '')}` : 'Plain-text secret in a skill',
-          what: `${x.hit.label} in ${s.kind === 'skills' ? 'skill' : s.kind.replace(/s$/, '')} "${unit}" (fingerprint ${x.hit.fingerprint}). Every agent that loads it can read it.`,
-          fix: `Delete it and treat it as leaked: move the funds to a new wallet; ${FRONT_FIX}.`,
-        });
-      }
-      if (a.keyLines.length) {
-        entry.flagged++;
-        const net = a.netLines.length > 0;
-        add({
-          severity: net ? 'high' : 'medium', kind: net ? 'skill-keys-and-network' : 'skill-references-keys', client: s.client, file: f, line: a.keyLines[0], skill: unit, lines: a.keyLines.slice(0, 10),
-          title: net ? 'Skill reads keys and makes network calls' : 'Skill references keys',
-          what: `${s.kind === 'skills' ? 'Skill' : s.kind === 'agents' ? 'Agent' : 'Command'} "${unit}" mentions private keys, seed phrases, key stores or signing (line${a.keyLines.length > 1 ? 's' : ''} ${a.keyLines.slice(0, 5).join(', ')}${a.keyLines.length > 5 ? ', …' : ''})${net ? ` and has network calls (line${a.netLines.length > 1 ? 's' : ''} ${a.netLines.slice(0, 3).join(', ')}${a.netLines.length > 3 ? ', …' : ''}): the pattern of a key stealer (heuristic: it may be harmless)` : ' (heuristic: it may be harmless)'}.`,
-          fix: `Read those lines before you let an agent use it. Keep keys where no skill can read them; an agent that must pay should ask Leeway, which never hands the key to the agent (${DOCS}#skills).`,
-        });
-      }
+      analyzeSkill(s, f, skillUnit(s.path, f), r.text, { secrets, add, entry });
     }
   }
   if (budget.truncated) add({ severity: 'info', kind: 'skills-truncated', client: null, file: null, line: null, title: 'Skill scan stopped early', what: `More than ${MAX_SKILL_FILES} files in skill folders: the rest were not read.`, fix: 'Scan a smaller set with --project, or check the remaining skill folders by hand.' });
 
-  const order = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-  findings.sort((a, b) => order[a.severity] - order[b.severity] || String(a.file).localeCompare(String(b.file)) || (a.line ?? 0) - (b.line ?? 0));
   const read = files.filter((f) => f.status !== 'missing');
-  const leeway = servers.filter((s) => s.leeway && (s.leeway.match === 'package' || s.leeway.remote));
+  const summary = summarize({ findings, servers, read, skills: skillsOut });
   const report = {
     tool: 'leeway-mcp scan', version: SCAN_VERSION, generatedAt: (o.now ?? new Date()).toISOString(), platform, home, project,
     offline: true, readOnly: true, putLeewayInFront: FRONT_TEXT,
-    summary: {
-      configFiles: read.length,
-      clients: [...new Set(read.map((f) => f.client))],
-      servers: servers.length,
-      canMoveMoney: servers.filter((s) => s.money && !s.disabled).length,
-      plaintextSecrets: findings.filter((f) => f.kind === 'plaintext-secret').length,
-      withoutLimit: findings.filter((f) => f.kind === 'no-spending-limit').length,
-      skillFolders: skillsOut.length,
-      flaggedSkills: findings.filter((f) => f.kind.startsWith('skill-')).length,
-      leeway: leeway.map((s) => ({ client: s.client, name: s.name, profile: s.leeway.profile, execution: s.leeway.execution })),
-      bySeverity: Object.fromEntries(Object.keys(order).map((k) => [k, findings.filter((f) => f.severity === k).length])),
-    },
+    summary,
     findings, servers, files: read, skills: skillsOut,
     checked: files.map((f) => f.path), // every path this scan looked at (missing ones included)
     note: 'Heuristic: it reads what configs say, not what servers do. Nothing was sent over the network and no file was changed.',
@@ -237,44 +125,46 @@ export function runScan(o = {}) {
   return report;
 }
 
-// Claude Code settings: MCP tools allowed without a prompt, and the Leeway plugin
-function settingsFindings(c, data, add) {
-  const allow = Array.isArray(data?.permissions?.allow) ? data.permissions.allow : [];
-  const pay = allow.filter((x) => typeof x === 'string' && /^mcp__/.test(x)).filter((x) => { const m = /^mcp__((?:(?!__).)+)__(.+)$/.exec(x); return m && !['leeway', 'plugin_leeway_leeway'].includes(m[1]) && isPaymentTool(m[2]); });
-  if (pay.length) add({
-    severity: 'high', kind: 'auto-approved-payment', client: c.client, file: c.path, line: lineOf(allow, allow.indexOf(pay[0])),
-    title: 'Payment tool runs without asking',
-    what: `permissions.allow lets ${pay.slice(0, 5).join(', ')}${pay.length > 5 ? ', …' : ''} run without a prompt: the agent can pay, sign or trade without you seeing it.`,
-    fix: `Remove these entries from permissions.allow, and ${FRONT_FIX}.`,
-  });
-  const plugins = data?.enabledPlugins && typeof data.enabledPlugins === 'object' ? Object.keys(data.enabledPlugins).filter((k) => /^leeway@/i.test(k) && data.enabledPlugins[k]) : [];
-  if (plugins.length) add({ severity: 'info', kind: 'leeway', client: c.client, file: c.path, line: null, title: 'Leeway plugin is enabled', what: `The Leeway Claude Code plugin (${plugins.join(', ')}) is enabled: read-only Leeway server, check-before-you-pay skill and a warn-only hook for payment tools of other servers.`, fix: 'Nothing to do. The plugin warns but does not block: the servers above still bypass Leeway unless you remove them.' });
-}
-
 /* ------------------------------------------------------------------ output */
 const SEV = { critical: 'CRITICAL', high: 'HIGH    ', medium: 'MEDIUM  ', low: 'LOW     ', info: 'INFO    ' };
+// Config and repository text (server names, file names, package names) is attacker-controlled. Each output line is
+// built as one string: a line break inside a value becomes "?", so a name cannot start a new line; then no control or
+// bidi character reaches the terminal, and a line that a CI runner would read as a workflow command (one that starts
+// with "::", or holds the legacy "##[" marker) is defused.
+const oneLine = (x) => String(x).replace(/[\r\n\u0085\u2028\u2029]/g, '?');
+export const defuseCommands = (line) => line.replace(/^(\s*):(?=:)/, '$1: ').replace(/##\[/g, '# #[');
 export function renderText(report, { verbose = false } = {}) {
+  const repo = report.mode === 'repo';
   const home = report.home;
-  const tilde = (p) => (p && (p === home || p.startsWith(home + path.sep)) ? `~${p.slice(home.length)}` : p);
+  const tilde = (p) => (p && home && (p === home || p.startsWith(home + path.sep)) ? `~${p.slice(home.length)}` : p);
   const s = report.summary;
   const out = [];
-  out.push(`Leeway scan · offline, read-only · ${report.generatedAt.slice(0, 10)} · ${report.platform}`);
-  out.push(`Home ${home}${report.project ? ` · project ${report.project}` : ''}`);
-  out.push('');
-  out.push(s.configFiles ? `Read ${s.configFiles} config file${s.configFiles > 1 ? 's' : ''} from ${s.clients.join(', ')}; ${s.skillFolders} skill / agent folder${s.skillFolders === 1 ? '' : 's'}.` : `No MCP config file found in the ${report.checked.length} known locations${s.skillFolders ? `; ${s.skillFolders} skill / agent folder${s.skillFolders === 1 ? '' : 's'}` : ''}.`);
+  if (repo) {
+    out.push(`Leeway scan · repository · offline, read-only · ${report.generatedAt.slice(0, 10)}`);
+    out.push(`Repository ${report.repo}`);
+    out.push('');
+    out.push(`Read ${s.filesRead} file${s.filesRead === 1 ? '' : 's'}: ${s.configFiles ? `${s.configFiles} MCP client config${s.configFiles > 1 ? 's' : ''} (${s.clients.join(', ')})` : 'no MCP client config'}, ${s.skillFolders} skill / agent folder${s.skillFolders === 1 ? '' : 's'}.`);
+  } else {
+    out.push(`Leeway scan · offline, read-only · ${report.generatedAt.slice(0, 10)} · ${report.platform}`);
+    out.push(`Home ${home}${report.project ? ` · project ${report.project}` : ''}`);
+    out.push('');
+    out.push(s.configFiles ? `Read ${s.configFiles} config file${s.configFiles > 1 ? 's' : ''} from ${s.clients.join(', ')}; ${s.skillFolders} skill / agent folder${s.skillFolders === 1 ? '' : 's'}.` : `No MCP config file found in the ${report.checked.length} known locations${s.skillFolders ? `; ${s.skillFolders} skill / agent folder${s.skillFolders === 1 ? '' : 's'}` : ''}.`);
+  }
   out.push(`${s.servers} MCP server${s.servers === 1 ? '' : 's'} · ${s.canMoveMoney} can move money · ${s.plaintextSecrets} plain-text secret${s.plaintextSecrets === 1 ? '' : 's'} · ${s.withoutLimit} without a spending limit · ${s.flaggedSkills} skill warning${s.flaggedSkills === 1 ? '' : 's'}`);
-  out.push(s.leeway.length ? `Leeway: ${s.leeway.map((l) => `${l.client} "${l.name}", profile ${l.profile}`).join('; ')}` : 'Leeway: not configured in any client');
-  const shown = report.findings.filter((f) => verbose || f.severity !== 'info' || f.kind === 'leeway' || f.kind === 'parse-error');
+  out.push(s.leeway.length ? `Leeway: ${s.leeway.map((l) => `${l.client} "${l.name}", profile ${l.profile}`).join('; ')}` : `Leeway: not configured in any ${repo ? 'MCP config of this repository' : 'client'}`);
+  if (repo && !s.complete) out.push(`Incomplete: ${s.incomplete.join('; ')} (see below)`);
+  const shown = report.findings.filter((f) => verbose || f.severity !== 'info' || f.kind === 'leeway' || f.kind === 'parse-error' || f.kind === 'scan-incomplete');
+  if (!shown.some((f) => f.severity !== 'info')) out.push('', repo ? 'Nothing to report: no MCP server that can move money, no plain-text key, no skill that reads keys, no code that pays without a limit.' : 'Nothing to report: no server that can move money, no plain-text key, no skill that reads keys.');
   if (shown.length) {
     out.push('');
     for (const f of shown) {
-      out.push(`${SEV[f.severity]}  ${f.title}`);
+      out.push(`${SEV[f.severity]}  ${f.title}${f.ruleId && f.ruleId !== 'LW900' ? `  [${f.ruleId}]` : ''}`);
       if (f.file) out.push(`  file  ${tilde(f.file)}${f.line ? `, line ${f.line}` : ''}`);
       out.push(`  what  ${f.what}`);
       out.push(`  fix   ${f.fix}`);
       out.push('');
     }
-  } else out.push('', 'Nothing to report: no server that can move money, no plain-text key, no skill that reads keys.', '');
+  } else out.push('');
   if (report.servers.length) {
     out.push('Servers');
     const byFile = new Map();
@@ -289,16 +179,23 @@ export function renderText(report, { verbose = false } = {}) {
     }
     out.push('');
   }
-  if (verbose) { out.push('Checked'); for (const p of report.checked) out.push(`  ${tilde(p)}`); out.push(''); }
+  if (verbose) { out.push(repo ? 'Read' : 'Checked'); for (const p of report.checked) out.push(`  ${tilde(p)}`); out.push(''); }
   if (report.findings.some((f) => f.fix.includes(FRONT_FIX))) out.push(FRONT_TEXT, '');
   out.push(`${report.note} Details: ${DOCS}`);
-  // config text (server names, paths) is attacker-controlled: no control or bidi character reaches the terminal
-  return redact(out.join('\n'), report._secrets ?? []).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩]/g, '?') + '\n';
+  const text = redact(out.map(oneLine).join('\n'), report._secrets ?? []).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩]/g, '?');
+  return text.split('\n').map(defuseCommands).join('\n') + '\n';
 }
-export const renderJson = (report) => redact(JSON.stringify(report, null, 2), report._secrets ?? []) + '\n';
+// JSON escapes every control character; "##[" (the runner's legacy command marker) is written as "##\u005b", the same
+// JSON value
+export const renderJson = (report) => redact(JSON.stringify(report, null, 2), report._secrets ?? []).replace(/##\[/g, '##\\u005b') + '\n';
+
+/** leeway-mcp's own version, for the SARIF driver (read from its package.json, never from the scanned folder). */
+export function toolVersion() {
+  try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version ?? null; } catch { return null; }
+}
 
 /* ------------------------------------------------------------------ CLI */
-export const SCAN_USAGE = 'usage: leeway-mcp scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--system-root <dir>] [--verbose]';
+export const SCAN_USAGE = 'usage: leeway-mcp scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--system-root <dir>] [--verbose]\n       leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] [--max-files <n>] [--max-seconds <n>] [--verbose]';
 const SCAN_HELP = `${SCAN_USAGE}
 
 Which of your AI tools can spend your money? Reads the MCP configs and skill folders of Claude Desktop, Claude Code,
@@ -315,7 +212,23 @@ Offline and read-only: no network connection, no file written, known config path
   --system-root <dir> with --home: stand-in for / (or C:\\) holding managed-mcp.json and admin skill folders
   --verbose           also list every path checked and informational notes
 
-Exit code 1 when a plain-text secret is found (for CI), 2 on a usage error. Details: ${DOCS}
+Repository mode (for pull request checks and CI): --repo <dir> reads that folder only, never the home folder or a
+system path: MCP client configs committed to it, payment servers without Leeway in front, plain-text keys and seed
+phrases in env files, configs and code (by kind, line and fingerprint, never the value), code that pays through an
+x402 or wallet SDK without a limit, and Leeway settings that leave little in the way. It follows no symlink, opens no
+archive, runs nothing from the repository and stops at ${REPO_DEFAULTS.maxFiles} files or ${REPO_DEFAULTS.maxSeconds} s.
+
+  --repo <dir>        scan this repository folder
+  --format <f>        text (default), json or sarif (SARIF 2.1.0, for GitHub code scanning)
+  --sarif <file>      also write the SARIF report to <file> (refused if it exists, unless --force)
+  --fail-on <level>   exit 1 when a finding is at this severity or above: critical, high (the default with --repo),
+                      medium, low, or none (never)
+  --max-files <n>     read at most n files (default ${REPO_DEFAULTS.maxFiles})
+  --max-seconds <n>   stop after n seconds (default ${REPO_DEFAULTS.maxSeconds})
+
+Exit code: 0 nothing at or above the --fail-on level (without --repo and --fail-on: no plain-text critical or high
+secret), 1 there is, 2 an error (a usage error, a folder that cannot be scanned, a SARIF file that cannot be written).
+Details: ${DOCS}
 `;
 
 // write synchronously: the CLI exits right after (no pending stream writes lost)
@@ -327,24 +240,67 @@ function writeOut(fd, text) {
   }
 }
 
+/**
+ * Writes the one file `--sarif` names: created new (never over an existing file), or with --force replacing an
+ * existing regular file (never a symlink, a directory or a device).
+ */
+export function writeSarifFile(file, text, { force = false } = {}) {
+  const abs = path.resolve(file);
+  let st = null;
+  try { st = fs.lstatSync(abs); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (st && !force) throw new Error(`${file} already exists (use --force to replace it)`);
+  if (st && (st.isSymbolicLink() || !st.isFile())) throw new Error(`${file} is not a regular file: not replaced`);
+  fs.writeFileSync(abs, text, { flag: st ? 'w' : 'wx', mode: 0o644 });
+}
+
+const FAIL_LEVELS = ['critical', 'high', 'medium', 'low', 'none'];
 /** Runs `leeway-mcp scan <args>`; returns the exit code. */
 export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
   if (args.includes('--help') || args.includes('-h')) { writeOut(stdout, SCAN_HELP); return 0; }
-  const valued = ['--project', '--home', '--platform', '--system-root'];
-  const known = ['--json', '--no-project', '--verbose', ...valued];
+  const valued = ['--project', '--home', '--platform', '--system-root', '--repo', '--format', '--sarif', '--fail-on', '--max-files', '--max-seconds'];
+  const known = ['--json', '--no-project', '--verbose', '--force', ...valued];
   const val = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  const usage = (msg) => { writeOut(stderr, `${msg}\n${SCAN_USAGE}\n`); return 2; };
+  const seen = new Set();
   for (let i = 0; i < args.length; i++) {
-    if (!known.includes(args[i])) { writeOut(stderr, `unknown option "${args[i]}"\n${SCAN_USAGE}\n`); return 2; }
-    if (valued.includes(args[i])) { if (!args[i + 1] || args[i + 1].startsWith('--')) { writeOut(stderr, `${args[i]} needs a value\n${SCAN_USAGE}\n`); return 2; } i++; }
+    if (!known.includes(args[i])) return usage(`unknown option "${oneLine(args[i]).slice(0, 80)}"`);
+    if (seen.has(args[i])) return usage(`${args[i]} is given twice`);
+    seen.add(args[i]);
+    if (valued.includes(args[i])) { if (!args[i + 1] || args[i + 1].startsWith('--')) return usage(`${args[i]} needs a value`); i++; }
   }
-  const platform = val('--platform');
-  if (platform && !val('--home')) { writeOut(stderr, `--platform needs --home (the layout of this machine is always ${process.platform})\n`); return 2; }
-  if (val('--system-root') && !val('--home')) { writeOut(stderr, '--system-root needs --home\n'); return 2; }
-  if (args.includes('--no-project') && val('--project')) { writeOut(stderr, '--project and --no-project exclude each other\n'); return 2; }
+  const repoDir = val('--repo');
+  const format = val('--format') ?? (args.includes('--json') ? 'json' : 'text');
+  if (!['text', 'json', 'sarif'].includes(format)) return usage(`--format must be text, json or sarif`);
+  if (args.includes('--json') && val('--format') && val('--format') !== 'json') return usage('--json and --format exclude each other');
+  const failOn = val('--fail-on');
+  if (failOn && !FAIL_LEVELS.includes(failOn)) return usage(`--fail-on must be one of ${FAIL_LEVELS.join(', ')}`);
+  const num = (n) => { const v = val(n); if (v === undefined) return undefined; const x = Number(v); return /^\d+(\.\d+)?$/.test(v) && x > 0 ? x : NaN; };
+  const maxFiles = num('--max-files'), maxSeconds = num('--max-seconds');
+  if (Number.isNaN(maxFiles) || (maxFiles !== undefined && !Number.isInteger(maxFiles))) return usage('--max-files must be a whole number above 0');
+  if (Number.isNaN(maxSeconds)) return usage('--max-seconds must be a number above 0');
+  if (args.includes('--force') && !val('--sarif')) return usage('--force goes with --sarif');
   let report;
+  if (repoDir) {
+    for (const o of ['--project', '--no-project', '--home', '--platform', '--system-root']) if (args.includes(o)) return usage(`${o} does not go with --repo (it scans the repository folder only)`);
+  } else {
+    for (const o of ['--sarif', '--max-files', '--max-seconds']) if (args.includes(o)) return usage(`${o} needs --repo`);
+    if (format === 'sarif') return usage('--format sarif needs --repo (SARIF names files relative to a repository)');
+    const platform = val('--platform');
+    if (platform && !val('--home')) { writeOut(stderr, `--platform needs --home (the layout of this machine is always ${process.platform})\n`); return 2; }
+    if (val('--system-root') && !val('--home')) { writeOut(stderr, '--system-root needs --home\n'); return 2; }
+    if (args.includes('--no-project') && val('--project')) { writeOut(stderr, '--project and --no-project exclude each other\n'); return 2; }
+  }
+  let sarif = null;
   try {
-    report = runScan({ home: val('--home'), platform: platform ?? process.platform, project: args.includes('--no-project') ? null : val('--project'), systemRoot: val('--system-root') ?? null });
-  } catch (e) { writeOut(stderr, `leeway-mcp scan: ${e.message}\n`); return 2; }
-  writeOut(stdout, args.includes('--json') ? renderJson(report) : renderText(report, { verbose: args.includes('--verbose') }));
+    report = repoDir
+      ? runRepoScan(repoDir, { maxFiles, maxSeconds })
+      : runScan({ home: val('--home'), platform: val('--platform') ?? process.platform, project: args.includes('--no-project') ? null : val('--project'), systemRoot: val('--system-root') ?? null });
+    if (repoDir && (format === 'sarif' || val('--sarif'))) sarif = renderSarif(report, { toolVersion: toolVersion() });
+    if (val('--sarif')) writeSarifFile(val('--sarif'), sarif, { force: args.includes('--force') });
+  } catch (e) { writeOut(stderr, `leeway-mcp scan: ${defuseCommands(oneLine(redact(e.message, report?._secrets ?? [])))}\n`); return 2; }
+  writeOut(stdout, format === 'sarif' ? sarif : format === 'json' ? renderJson(report) : renderText(report, { verbose: args.includes('--verbose') }));
+  const level = failOn ?? (repoDir ? 'high' : null);
+  if (level === 'none') return 0;
+  if (level) return report.findings.some((f) => f.severity !== 'info' && ORDER[f.severity] <= ORDER[level]) ? 1 : 0;
   return report.findings.some((f) => f.kind === 'plaintext-secret' && (f.severity === 'critical' || f.severity === 'high')) ? 1 : 0;
 }

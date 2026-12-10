@@ -386,14 +386,38 @@ export const KEYLIKE_NAME = /(PRIV(?:ATE)?[_ -]?KEY|MNEMONIC|SEED|PASS[_ -]?PHRA
 const GENERIC_SECRET_NAME = /(SECRET|TOKEN|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY|CREDENTIAL)/i;
 // names of things that are not the secret itself: CDP_API_KEY_NAME, TOKEN_URL, SECRET_FILE, KEY_ID
 const NOT_SECRET_NAME = /(_|-)(NAME|ID|URL|URI|PATH|FILE|DIR|HOST|REGION|TYPE|ENDPOINT|ADDRESS)$/i;
-// ${VAR}, ${env:VAR}, ${input:id}, $VAR, env:VAR, {{VAR}}: the value is looked up elsewhere, not stored here
-export const isReference = (v) => /^\s*(\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|env:[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]+\}\})\s*$/.test(v);
-const isPlaceholder = (v) => /^\s*(<[^>]*>|\[[^\]]*\]|x{4,}|\*{3,}|\.{3}|your[_ -].*|changeme|change[_ -]me|todo|tbd|replace[_ -]?(me|with.*)?|example.*|placeholder|none|null|false|true|0x0*|0+)\s*$/i.test(v);
+// ${VAR}, ${env:VAR}, ${input:id}, $VAR, env:VAR, {{VAR}}, ${{ secrets.X }} (GitHub Actions): the value is looked up
+// elsewhere, not stored here
+export const isReference = (v) => /^\s*(\$\{\{[^}]+\}\}|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|env:[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]+\}\})\s*$/.test(v);
+// a value that ends in xxx or ... (sk_test_xxx, 0xabc...) is an example, not a key
+const isPlaceholder = (v) => /(x{3,}|X{3,}|\.{3}|…)\s*$/.test(v) || /^\s*(<[^>]*>|\[[^\]]*\]|x{4,}|\*{3,}|\.{3}|your[_ -].*|changeme|change[_ -]me|todo|tbd|replace[_ -]?(me|with.*)?|example.*|placeholder|none|null|false|true|0x0*|0+)\s*$/i.test(v);
 const HEX64 = /(?:^|[^0-9a-fA-F])(?:0x)?([0-9a-fA-F]{64})(?![0-9a-fA-F])/;
 const BASE58_KEY = /(?:^|[^1-9A-HJ-NP-Za-km-z])([1-9A-HJ-NP-Za-km-z]{86,90})(?![1-9A-HJ-NP-Za-km-z])/;
 const WIF_KEY = /(?:^|[^1-9A-HJ-NP-Za-km-z])([5KL][1-9A-HJ-NP-Za-km-z]{50,51})(?![1-9A-HJ-NP-Za-km-z])/;
 const STRIPE_LIVE = /\b((?:sk|rk)_live_[0-9A-Za-z]{10,})/;
 const allSame = (h) => /^(.)\1*$/.test(h);
+
+// Well-known public test values: the Hardhat / Anvil / Foundry default mnemonic and the private keys of its first ten
+// accounts (m/44'/60'/0'/0/0..9; test/scan-repo.js derives them again), and the BIP-39 test vector "abandon x11
+// about". Anyone can sign with them, so they are reported (never fund them), but low, not as a leaked key.
+const PUBLIC_TEST_SECRETS = new Map([
+  ['test test test test test test test test test test test junk', 'the Hardhat / Anvil default seed phrase'],
+  ['abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', 'the BIP-39 test vector seed phrase'],
+  ...['ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
+    '5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a', '7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6',
+    '47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a', '8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba',
+    '92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e', '4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356',
+    'dbda1821b80551c9d65939329250298aa3472ba22feea921c0cf5d620ea67b97', '2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6',
+  ].map((k, n) => [k, `the private key of Hardhat / Anvil default account ${n}`]),
+]);
+export const PUBLIC_TEST_KEYS = [...PUBLIC_TEST_SECRETS.keys()].filter((k) => !k.includes(' '));
+/** A hit whose value is a well-known public test key or phrase becomes a low 'public-test-key' finding. */
+export function publicTest(h) {
+  if (!h) return h;
+  const norm = String(h.secret).trim().toLowerCase().replace(/^0x/, '').replace(/[\s,;]+/g, ' ');
+  const what = PUBLIC_TEST_SECRETS.get(norm);
+  return what ? { ...h, kind: 'public-test-key', label: `${what} (public: anyone can sign with it)`, severity: 'low', testOf: h.kind } : h;
+}
 
 /**
  * What a plain-text value is, without ever returning it: { kind, label, severity, secret, fingerprint } or null.
@@ -406,7 +430,7 @@ export function detectSecretValue(value, { name = '', where = 'env' } = {}) {
   const v = value.trim();
   if (!v || isReference(v)) return null;
   const keyName = KEYLIKE_NAME.test(name);
-  const hit = (kind, label, severity, secret) => ({ kind, label, severity, secret, fingerprint: fingerprint(secret) });
+  const hit = (kind, label, severity, secret) => publicTest({ kind, label, severity, secret, fingerprint: fingerprint(secret) });
   // a 64-hex value is a private key under a key-like name; a whole value of 64 hex characters elsewhere in env, args or
   // settings may be one (or a hash); 64 hex characters inside longer text under another name (a transaction hash in a
   // note) are not flagged
@@ -456,7 +480,7 @@ export function scanLine(line) {
   }
   const stripe = STRIPE_LIVE.exec(line);
   if (stripe) hits.push({ kind: 'stripe-live-key', label: 'a Stripe live secret key', severity: 'high', secret: stripe[1], fingerprint: fingerprint(stripe[1]) });
-  return hits;
+  return hits.map(publicTest);
 }
 
 /* ------------------------------------------------------------------ servers */
@@ -651,15 +675,113 @@ export function analyzeSkillText(text) {
   return { keyLines, netLines, secrets };
 }
 
+/* ------------------------------------------------------------------ repository files (scan --repo) */
+/**
+ * KEY=value lines of a dotenv file (.env, .env.local, x.env, .envrc): optional `export `, single or double quotes, a
+ * ` #` comment after an unquoted value. Lines that are not assignments are returned as { name: null } (the caller
+ * still searches them for keys).
+ * @returns {{name: string|null, value: string, line: number}[]}
+ */
+export function parseEnvFile(text) {
+  const out = [];
+  String(text).replace(/^﻿/, '').split(/\r?\n/).forEach((raw, n) => {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(raw);
+    if (!m) { if (raw.trim() && !raw.trim().startsWith('#')) out.push({ name: null, value: raw, line: n + 1 }); return; }
+    let v = m[2].trim();
+    if (/^"/.test(v)) { const e = v.indexOf('"', 1); v = e > 0 ? v.slice(1, e) : v.slice(1); }
+    else if (/^'/.test(v)) { const e = v.indexOf("'", 1); v = e > 0 ? v.slice(1, e) : v.slice(1); }
+    else v = v.replace(/\s+#.*$/, '');
+    out.push({ name: m[1], value: v, line: n + 1 });
+  });
+  return out;
+}
+
+/**
+ * `NAME: value` / `NAME = value` / `- NAME=value` lines of YAML, TOML, INI and similar files whose NAME is key-like
+ * (PRIVATE_KEY, MNEMONIC, SECRET_KEY, ...): a compose file or a workflow with a literal key.
+ * @returns {{name: string, value: string, line: number}[]}
+ */
+export function keyAssignments(text) {
+  const out = [];
+  String(text).split(/\r?\n/).forEach((raw, n) => {
+    const m = /^\s*(?:-\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*(.+?)\s*$/.exec(raw);
+    if (!m || !KEYLIKE_NAME.test(m[1])) return;
+    let v = m[2].replace(/\s+#.*$/, '').trim();
+    if (/^(["']).*\1$/.test(v)) v = v.slice(1, -1);
+    if (v) out.push({ name: m[1], value: v, line: n + 1 });
+  });
+  return out;
+}
+
+// Code that pays: payer-side x402 SDKs (the seller middleware, x402-express / -hono / -next, receives money and is not
+// listed), agent wallet SDKs, and a signer built from a key next to a call that sends a transaction.
+const PAYER_SDKS = [
+  { re: /(?:from\s+|require\(\s*|import\s*\(?\s*)['"](x402-fetch|x402-axios|@x402\/fetch|@x402\/axios|x402-mcp)['"]/, what: 'an x402 payer SDK' },
+  { re: /^\s*(?:from\s+x402\.clients|import\s+x402\.clients)/, what: 'the x402 Python client' },
+  { re: /(?:from\s+|require\(\s*|import\s*\(?\s*)['"](@coinbase\/agentkit|@coinbase\/cdp-sdk|solana-agent-kit|@goat-sdk\/[\w.-]+|@privy-io\/server-auth|@turnkey\/[\w.-]+)['"]/, what: 'an agent wallet SDK' },
+  { re: /^\s*(?:from\s+(coinbase_agentkit|cdp|goat_wallets?\w*|solana_agent_kit)\b|import\s+(coinbase_agentkit|cdp)\b)/, what: 'an agent wallet SDK (Python)' },
+];
+const SIGNER_FROM_KEY = /(privateKeyToAccount|mnemonicToAccount|hdKeyToAccount|new\s+(?:ethers\.)?Wallet\s*\(|Wallet\.fromPhrase|Wallet\.fromMnemonic|Keypair\.fromSecretKey|Keypair\.fromSeed|Account\.from_key|Account\.from_mnemonic|Keypair\.from_bytes|Keypair\.from_base58_string)/;
+const SEND_CALL = /(sendTransaction|writeContract|sendRawTransaction|sendAndConfirmTransaction|send_transaction|send_raw_transaction|\.transfer\s*\(|wrapFetchWithPayment|withPaymentInterceptor|x402HttpxClient|x402_requests|x402_payment_hooks|createPaymentHeader)/;
+const LEEWAY_REF = /(leeway-mcp|leeway_guard|leeway-guard|["']@?leeway\b)/i;
+const LIMIT_WORDS = /(maxValue|max_value|maxAmount|max_amount|maxPayment|max_payment|spend(?:ing)?[_ -]?limit|SpendLimit|budget|LIMIT_USD|limit_usd|perTxLimit|dailyLimit|daily_limit|per_tx)/i;
+export const SOURCE_EXT = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx', '.py']);
+/**
+ * One source file: { sdk: {line, what}|null, signer: line|null, send: line|null, leeway: boolean, limit: boolean }.
+ * Heuristic: it matches words, it does not follow the code.
+ */
+export function analyzeSourceText(text) {
+  let sdk = null, signer = null, send = null, leeway = false, limit = false;
+  String(text).split(/\r?\n/).forEach((line, n) => {
+    if (line.length > 2000) return; // minified or generated code: not read for this check
+    if (!sdk) for (const p of PAYER_SDKS) if (p.re.test(line)) { sdk = { line: n + 1, what: p.what }; break; }
+    if (!signer && SIGNER_FROM_KEY.test(line)) signer = n + 1;
+    if (!send && SEND_CALL.test(line)) send = n + 1;
+    if (LEEWAY_REF.test(line)) leeway = true;
+    if (LIMIT_WORDS.test(line)) limit = true;
+  });
+  return { sdk, signer, send, leeway, limit };
+}
+
+// Leeway settings that leave little in the way: limits far above the defaults ($25 per transaction, $50 a day, $500
+// hard cap), signing without an owner key, and the full profile with signing on. Defaults and thresholds: docs/SCAN.md.
+export const LEEWAY_HIGH_LIMITS = { LEEWAY_PER_TX_LIMIT_USD: 500, LEEWAY_DAILY_LIMIT_USD: 1000, LEEWAY_HARD_CAP_USD: 10000 };
+const LEEWAY_SETTINGS = /^LEEWAY_(PROFILE|TOOLS|EXECUTION|PER_TX_LIMIT_USD|DAILY_LIMIT_USD|HARD_CAP_USD)$/;
+/**
+ * @param {object} env  the LEEWAY_* settings of one config entry or env file (values as written)
+ * @returns {{kind: string, severity: string, detail: string}[]}
+ */
+export function leewayConfigChecks(env) {
+  const get = (k) => (Object.prototype.hasOwnProperty.call(env, k) && typeof env[k] === 'string' ? env[k].trim() : '');
+  if (!Object.keys(env).some((k) => LEEWAY_SETTINGS.test(k))) return [];
+  const out = [];
+  const high = [];
+  for (const [k, max] of Object.entries(LEEWAY_HIGH_LIMITS)) {
+    const v = get(k);
+    if (!v || isReference(v)) continue;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n > max) high.push(`${k}=${Number.isFinite(n) ? n : v.slice(0, 20)} (above ${max})`);
+  }
+  if (high.length) out.push({ kind: 'leeway-high-limits', severity: 'medium', detail: high.join(', ') });
+  const exec = get('LEEWAY_EXECUTION').toLowerCase();
+  const signing = !['off', 'false', '0', 'no'].includes(exec);
+  const profile = get('LEEWAY_TOOLS') ? 'custom' : (get('LEEWAY_PROFILE').toLowerCase() || 'full');
+  if (signing && profile !== 'readonly' && !get('LEEWAY_OWNER_PUBKEY') && !get('LEEWAY_OWNER_KEY_FILE')) out.push({ kind: 'leeway-no-owner-key', severity: 'low', detail: `signing ${exec || 'on (default)'}, profile ${profile}, no LEEWAY_OWNER_PUBKEY` });
+  if (signing && profile === 'full') out.push({ kind: 'leeway-full-profile', severity: 'low', detail: `profile full${get('LEEWAY_PROFILE') ? '' : ' (LEEWAY_PROFILE not set)'}, signing ${exec || 'on (default)'}` });
+  return out;
+}
+
 /* ------------------------------------------------------------------ redaction */
 // The last line of defence before anything is printed: every detected secret, and any 64-hex run, becomes [redacted].
 export function redact(text, secrets) {
   let out = String(text);
   const list = [...new Set(secrets.filter((x) => typeof x === 'string' && x.length >= 6))].sort((a, b) => b.length - a.length);
   for (const sct of list) {
-    out = out.split(sct).join('[redacted]');
+    // the value as it is, without its 0x, and as JSON writes it (a quote or a backslash in it is escaped there)
     const bare = sct.replace(/^0x/, '');
-    if (bare !== sct && bare.length >= 6) out = out.split(bare).join('[redacted]');
+    for (const form of new Set([sct, bare, JSON.stringify(sct).slice(1, -1), JSON.stringify(bare).slice(1, -1)])) {
+      if (form.length >= 6) out = out.split(form).join('[redacted]');
+    }
   }
   return out.replace(/[0-9a-fA-F]{64}/g, '[redacted]');
 }

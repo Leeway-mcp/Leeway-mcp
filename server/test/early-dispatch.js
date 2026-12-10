@@ -33,7 +33,7 @@ for (const [file, cmd] of EARLY) {
 check('the three early commands are distinct', names.size === EARLY.length);
 
 /* ---- what they load: no Leeway module that reads settings or state ---- */
-const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js']);
+const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js', 'scan-analyze.js', 'scan-repo.js', 'scan-sarif.js']);
 function closure(file, seen = new Set()) {
   if (seen.has(file)) return seen;
   seen.add(file);

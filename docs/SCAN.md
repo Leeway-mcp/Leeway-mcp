@@ -14,12 +14,14 @@ npx -y leeway-mcp scan            # report for this machine (and the project in 
 npx -y leeway-mcp scan --json     # the same as JSON, for scripts and CI
 ```
 
-It takes a second or two. Exit code 1 means a plain-text key, seed phrase or other critical or high secret was found (use it in CI), 2 a usage error, 0 otherwise.
+It takes a second or two. Exit code 1 means a plain-text key, seed phrase or other critical or high secret was found, 2 a usage error, 0 otherwise.
+
+For a repository and CI (pull request checks, SARIF for GitHub code scanning, a GitHub Action), see [Repositories and CI: `scan --repo`](#repositories-and-ci-scan---repo).
 
 ## What it never does
 
 - **No network.** The scanner opens no socket, makes no DNS lookup and no HTTP request. `scan` runs before the rest of the server is loaded, so not even Leeway's own modules start. The test suite runs it under a guard that kills the process on any network call.
-- **No writes.** It only reads, and it never changes, creates or deletes a file (also checked by the tests, file by file).
+- **No writes.** It only reads, and it never changes, creates or deletes a file (also checked by the tests, file by file). The one exception is the SARIF file you name with `scan --repo --sarif <file>`.
 - **No disk crawl.** It reads the known config paths in the table below and the skill folders listed there (up to 4 levels deep, 3,000 files, 1 MB per file, no `node_modules`, no symlinked folders below the top level). Nothing else.
 - **No secret in the output.** Every value it detects is replaced before anything is printed, in the text and the JSON, and any run of 64 hex characters is masked too.
 
@@ -147,6 +149,131 @@ Servers
     fetch              mcp-server-fetch                             no money access seen
 ```
 
+## Repositories and CI: `scan --repo`
+
+Most teams do not pay with agents yet, but many commit `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, Claude Code settings and skills to their repositories, and sometimes `.env` files with keys. `scan --repo <dir>` checks one repository folder for agent payment risk, for a pull request check or a CI job:
+
+```
+npx -y leeway-mcp scan --repo .                          # text report, exit 1 on a high or critical finding
+npx -y leeway-mcp scan --repo . --format sarif > leeway.sarif   # SARIF 2.1.0 for GitHub code scanning
+npx -y leeway-mcp scan --repo . --sarif leeway.sarif     # text on stdout and the SARIF file
+npx -y leeway-mcp scan --repo . --format json --fail-on medium
+```
+
+For GitHub there is a ready-made action that runs it and uploads the SARIF to code scanning: [actions/leeway-scan](../actions/leeway-scan/README.md).
+
+### What it reports
+
+- **MCP client configs committed to the repository**, at any depth (a monorepo package counts): `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.vscode/settings.json` (`mcp.servers`), `.claude/settings.json` and `settings.local.json` (`permissions.allow`), `.codex/config.toml`, `.zed/settings.json`, `.devin/mcp_config.json` and `mcp_config.local.json`, `.claude.json`, and files named `claude_desktop_config.json`, `cline_mcp_settings.json`, `mcp_config.json` or `mcp-config.json`. Any other `.json` file with a top-level `mcpServers` object (an example config, a template) is read the same way. Each server is analysed as in the machine scan: payment and wallet servers configured without Leeway in front ([LW101](#lw101), [LW102](#lw102)), no spending limit ([LW103](#lw103)), payment tools that run without asking ([LW104](#lw104)), a server only named "leeway" ([LW105](#lw105)).
+- **Plain-text keys and seed phrases** in env files (`.env`, `.env.*`, `*.env`, `.envrc`, Cloudflare's `.dev.vars`), in `KEY: value` / `KEY=value` lines of YAML, TOML, INI and similar files (a compose file, a workflow), in MCP configs, and next to a key word in any text or source file it reads ([LW001](#lw001) to [LW004](#lw004)). As everywhere in `scan`: kind, file, line and fingerprint, never the value. `${{ secrets.X }}`, `${VAR}` and the other references are not secrets. The Hardhat / Anvil default keys and phrase are reported low, as public test keys ([LW004](#lw004)).
+- **Skills, agents and commands** in `.claude/skills`, `.claude/agents`, `.claude/commands`, `.agents/skills`, `.codex/skills`, `.cursor/skills`, `.devin/skills` and `.windsurf/skills`, at any depth ([LW201](#lw201), [LW202](#lw202)).
+- **Code that pays without Leeway or a limit** ([LW301](#lw301), low, heuristic): a JavaScript, TypeScript or Python file that imports an x402 payer SDK (`x402-fetch`, `x402-axios`, `@x402/fetch`, `@x402/axios`, `x402-mcp`, the Python `x402.clients`) or an agent wallet SDK (`@coinbase/agentkit`, `@coinbase/cdp-sdk`, `solana-agent-kit`, `@goat-sdk/*`, `@privy-io/server-auth`, `@turnkey/*`, `coinbase_agentkit`, `cdp`), or builds a signer from a key (`privateKeyToAccount`, `new Wallet(`, `Keypair.fromSecretKey`, `Account.from_key`, ...) and sends a transaction, and mentions neither Leeway (`leeway-mcp`, `leeway-guard`) nor a limit (`maxValue`, `max_value`, `budget`, `spending limit`, `LIMIT_USD`, ...). Seller middleware (`x402-express`, `x402-hono`, `x402-next`) receives money and is not flagged.
+- **Leeway settings that leave little in the way**, in a Leeway server entry of a committed MCP config or in an env file that sets `LEEWAY_*`: limits far above the defaults ([LW401](#lw401)), signing without an owner key in that config ([LW402](#lw402)), the full profile with signing on ([LW403](#lw403)).
+
+### How it reads the repository
+
+- **That folder only.** It never reads the home folder or a system path, and refuses a `--repo` that is the home folder, holds it, or is a filesystem root (use `leeway-mcp scan` without `--repo` for the machine). The test suite records every path the scan touches and plants keys in the test home folder that must never appear.
+- **Read-only, offline, nothing run.** No network connection, no file written (except the one `--sarif` names), no git, no npm, no interpreter: nothing from the repository is executed. The tests run it under network and write guards, in-process and in a child process.
+- **No links followed.** A symlink or a junction is skipped and listed, whatever it points to; a file with more than one hard link is not opened (it may be a link to a file outside the folder); devices and pipes are never opened. Where the OS allows (Linux, macOS) a file is opened without following links and without blocking, and the opened file must be the one the scan listed.
+- **Only files it understands.** A file is read only if its name says it is an MCP config, an env file, a skill, a text or a source file. Archives (`.zip`, `.gz`, `.tar`, `.7z`, ...), images, binaries and databases are never opened, whatever the rest of the name says (`.env.zip` included), and a file with a NUL byte in its first kilobyte is skipped. `.git`, `node_modules`, virtual environments and build caches (`.venv`, `__pycache__`, `.next`, `.turbo`, ...) are not entered.
+- **Bounded.** At most 1 MB per file (4 MB for MCP configs; bigger files are listed and never opened), 20,000 files (`--max-files`), 256 MB in all, 200,000 directory entries, 32 folder levels and 120 seconds (`--max-seconds`). It walks breadth first and reads MCP client configs first, then skills, env files, other text and source, so files near the root and configs are not pushed past a limit by padding. A scan that stops at a limit says so ("Scan incomplete"), in every format.
+- **It reads the folder as it is on disk**, including files git ignores: locally that can include your own `.env`; in CI it is the checkout.
+
+### Options
+
+| Option | |
+|---|---|
+| `--repo <dir>` | the repository folder to scan |
+| `--format text\|json\|sarif` | the report on stdout: text (default), JSON (`mode: "repo"`, repository-relative paths) or SARIF 2.1.0 |
+| `--sarif <file>` | also write the SARIF report to this file; refused when the file exists, unless `--force` (which still never writes through a symlink) |
+| `--fail-on critical\|high\|medium\|low\|none` | the severity that makes the exit code 1; default `high` with `--repo` |
+| `--max-files <n>`, `--max-seconds <n>` | the file and time limits |
+| `--verbose` | also list every file read and the informational notes |
+
+Exit code: **0** no finding at or above `--fail-on`, **1** at least one, **2** an error (a usage error, a folder that cannot be scanned, a SARIF file that cannot be written). Informational notes never count.
+
+### SARIF
+
+`--format sarif` and `--sarif <file>` write SARIF 2.1.0 (validated in the tests against the OASIS schema). One result per finding of severity low or above, with:
+
+- a stable rule id (below), the rule's help link to its section in this page and a `security-severity` for GitHub's severity labels; level `error` for critical and high, `warning` for medium, `note` for low;
+- the file as a repository-relative URI with forward slashes (`uriBaseId` `%SRCROOT%`), each path segment percent-encoded, and the line; no absolute path of the machine that ran the scan;
+- no snippet and no region text: a secret appears as its kind and fingerprint only, and the whole document goes through the same redaction as the text report (the tests search the SARIF bytes for every planted secret);
+- plain-text messages: file, server and package names come from the repository, so control and bidi characters are replaced, `[` and `]` are escaped (SARIF's link syntax) and `<` `>` become `‹` `›`; no message carries markdown;
+- a `partialFingerprints` value that hashes the rule, the file and the finding's subject, so an alert keeps its identity across commits.
+
+Informational notes (a link skipped, a file too large, a scan stopped at a limit) are tool execution notifications, not results. The same repository gives the same SARIF bytes.
+
+The text report defuses what a CI log would read as a workflow command: a line break inside a name becomes `?`, a line that would start with `::` gets a space (`: :`), and `##[` becomes `# #[`. The JSON and SARIF reports write `##[` as `##[` (the same JSON value).
+
+## Rules
+
+Each finding has a stable id. An id never changes meaning and is never reused. The SARIF help links point here.
+
+### LW001
+
+**Plain-text private key.** Critical. A private key is written in plain text: 64 hex characters under a key-like name (`PRIVATE_KEY`, `SIGNER_KEY`, `DEPLOYER_KEY`, ...) or next to a key word, a base58 or WIF key, or a 64-byte keypair array. Anyone who can read the file, its git history or a fork can sign with it. Move the funds to a new wallet, delete the key (and rewrite history if it was pushed), load keys from a secret store or an environment reference, and put Leeway in front.
+
+### LW002
+
+**Plain-text seed phrase.** Critical. 12 to 24 English BIP-39 words with a valid checksum. Whoever reads it controls every account derived from it. Same fix as LW001.
+
+### LW003
+
+**Plain-text secret.** High (medium for a secret under a generic name such as `TOKEN` or `API_KEY`). A Stripe live key, a literal value under a key-like name, a 64-hex value in env or args (it may be a hash: the scan does not guess), or 12 to 24 seed words whose checksum does not match. Rotate it and delete it.
+
+### LW004
+
+**Public test key.** Low. One of the Hardhat / Anvil / Foundry default private keys (accounts 0 to 9 of `test test ... junk`), that phrase, or the BIP-39 test vector `abandon ... about`. Anyone can sign with them: fine on a local test chain, never for real funds.
+
+### LW101
+
+**MCP server can move money.** High when the server holds a key, medium for a known payment or wallet server or enabled payment tools. The agent can call it directly, so Leeway's limits and approvals do not apply. Remove it, keep it read-only, or put Leeway in front.
+
+### LW102
+
+**MCP server may move money.** Low, heuristic: only the server's name suggests payments or crypto. Check what its tools do.
+
+### LW103
+
+**No spending limit.** Medium. A server that can move money has no limit, budget or cap in its config. A limit kept elsewhere (the server's own settings, the provider's dashboard) is not seen.
+
+### LW104
+
+**Payment tool runs without asking.** High. A payment, transfer, swap or signing tool is auto-approved (`autoApprove`, `alwaysAllow`, `enabled_tools`, Claude Code `permissions.allow`): the agent can pay without a prompt. In a committed config this applies to everyone who opens the repository.
+
+### LW105
+
+**Named "leeway" but does not run Leeway.** Medium. A server called `leeway` runs neither the `leeway-mcp` package, the Leeway image nor a Leeway source checkout. Find out what it is.
+
+### LW201
+
+**Skill reads keys and makes network calls.** High, heuristic. A skill, agent or command file mentions keys or signing and makes network calls: the pattern of a key stealer. Read the lines it names.
+
+### LW202
+
+**Skill references keys.** Medium, heuristic. A skill, agent or command file mentions private keys, seed phrases, key stores or signing. Many are harmless; read them.
+
+### LW301
+
+**Code pays without Leeway or a limit.** Low, heuristic (it matches words in one file, it does not follow the code). See "What it reports" above for the SDKs and words. Route the payments through Leeway (the `leeway-mcp` adapters, or the MCP server with `LEEWAY_PROFILE=payments`) or set a hard limit in the SDK and keep a small balance.
+
+### LW401
+
+**Leeway limits are very high.** Medium. A Leeway config in the repository sets `LEEWAY_PER_TX_LIMIT_USD` above 500, `LEEWAY_DAILY_LIMIT_USD` above 1,000 or `LEEWAY_HARD_CAP_USD` above 10,000, or a value that is not a number (`Infinity`). The defaults are 25, 50 and 500. Lower them and let larger spends wait for your approval.
+
+### LW402
+
+**Leeway signs without an owner key in this config.** Low, heuristic. A Leeway config in the repository has signing on (`LEEWAY_EXECUTION` not `off`), a profile other than `readonly`, and neither `LEEWAY_OWNER_PUBKEY` nor `LEEWAY_OWNER_KEY_FILE`. Without an owner key, a program running as the same OS user as Leeway can approve requests from the CLI or by editing `approvals.json`. An owner key file in `~/.leeway-mcp` is not visible from the repository, so this may be a false alarm. Fix: `leeway-mcp owner-key init` on the owner's machine, then pin the public key with `LEEWAY_OWNER_PUBKEY`.
+
+### LW403
+
+**Leeway runs the full profile with signing on.** Low. The full profile shows the agent every signing tool (swaps, sends, contract calls). Choose `LEEWAY_PROFILE=payments` or `readonly` unless the agent must swap or send.
+
+### LW900
+
+**Note.** Informational, never a SARIF result and never counted by `--fail-on`: Leeway is configured, a file did not parse or was not read, an env file named by a config was not opened, a symlink or hard-linked file was skipped, or the scan stopped at a limit.
+
 ## Limits
 
 It is a heuristic. It reads what the configs say, not what the servers do:
@@ -158,5 +285,12 @@ It is a heuristic. It reads what the configs say, not what the servers do:
 - Not covered: Claude Code plugins' bundled servers, Claude Desktop extensions (`.mcpb`) and connectors added in claude.ai, the Microsoft Store build of Claude Desktop (its config sits under `%LOCALAPPDATA%\Packages\`), Cursor's and other editors' Cline copies, Codex profile files, VS Code profiles other than the default one, JetBrains IDEs, Continue, Goose, and any client not in the table.
 - A secret split across lines, encoded (base64) or in a format it does not know is missed. A seed phrase is recognised by the English BIP-39 word list only.
 - The skill check matches words. It flags harmless skills that talk about keys and misses a stealer that hides its words.
+
+With `--repo`, also:
+
+- It reads files by name. A key in a file with an unknown extension, in an archive, in git history or in a file over the size limit is missed; a 64-hex value with no key word on its line in a source or text file is not flagged (it may be a hash).
+- The code check ([LW301](#lw301)) matches words in one file. It misses a payment made through a helper in another file, and a limit word in a comment silences it.
+- The Leeway checks see only what the committed config or env file says: limits and an owner key kept in `~/.leeway-mcp/config.env` on the machine that runs Leeway are not seen.
+- The same secret in two files is reported once, at the first file read.
 
 Use it as a quick check, not as an audit.
