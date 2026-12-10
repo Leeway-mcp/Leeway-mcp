@@ -552,6 +552,14 @@ const tick = (ms = 11_000) => { clock += ms; };
 
 /* ================= red team AO: seed-phrase warning, payout wording ================= */
 {
+  // the launch switch is read on every call: a rewrite with the same size and the same timestamp is not missed
+  const cf = path.join(tmp, 'switch-config.json');
+  const put = (v) => { fs.writeFileSync(cf, JSON.stringify({ launched: v, _pad: v ? 'x' : '' })); fs.utimesSync(cf, new Date(1e12), new Date(1e12)); };
+  put(false);
+  const sw = createSources({ root: ROOT, files: { crewConfig: cf }, fetchImpl: async () => { throw new Error('offline'); }, readBurnsImpl: async () => { throw new Error('offline'); }, rpcFetch: async () => { throw new Error('offline'); } });
+  const r0 = sw.crewLaunched(); put(true); const r1 = sw.crewLaunched(); put(false); const r2 = sw.crewLaunched();
+  check('AO: the launch switch follows a same-size, same-timestamp rewrite (never a stale "launched")', r0 === false && r1 === true && r2 === false, `${r0} ${r1} ${r2}`);
+
   const variants = [
     'abandon ability able about above absent absorb abstract absurd abuse access accident',
     '1. abandon 2. ability 3. able 4. about 5. above 6. absent 7. absorb 8. abstract 9. absurd 10. abuse 11. access 12. accident',

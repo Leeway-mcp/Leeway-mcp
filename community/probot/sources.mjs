@@ -25,12 +25,13 @@ const BLOB = `https://github.com/${REPO}/blob/main`;
 export const TTL = Object.freeze({ burnsMs: BURNS_CACHE_MS, releaseMs: 15 * 60_000, failMs: 60_000 });
 
 /** Re-reads a file only when its mtime changes. read(text) -> value; a missing or broken file -> null (logged once per change). */
-function watchedFile(file, parse, log, name) {
+function watchedFile(file, parse, log, name, { always = false } = {}) {
   let memo = null;
   return () => {
     let st;
     try { st = fs.statSync(file); } catch { memo = null; return null; }
-    if (memo && memo.mtime === st.mtimeMs && memo.size === st.size) return memo.value;
+    // always: read on every call (the launch switch: a rewrite with the same size inside one timestamp tick is never missed)
+    if (!always && memo && memo.mtime === st.mtimeMs && memo.size === st.size) return memo.value;
     let value = null;
     try { value = parse(fs.readFileSync(file, 'utf8')); } catch (e) { log(`${name}: ${String(e.message).slice(0, 160)}`); }
     memo = { mtime: st.mtimeMs, size: st.size, value };
@@ -193,7 +194,7 @@ export function createSources(o = {}) {
   const roundStatusAt = (r, t = now()) => roundStatus({ program: r.program, winners: r.winners || null, scoreboard: r.scoreboard ? { final: r.scoreboard.final, rows: { length: r.scoreboard.rows } } : null, now: t });
 
   /* ---- Crew Pass soft-launch switch ---- */
-  const crewCfg = watchedFile(f.crewConfig, (s) => JSON.parse(s), log, 'community/crew/config.json');
+  const crewCfg = watchedFile(f.crewConfig, (s) => JSON.parse(s), log, 'community/crew/config.json', { always: true });
   const crewLaunched = () => crewCfg()?.launched === true;
 
   return {
