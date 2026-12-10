@@ -83,7 +83,7 @@ const hang = (signal) => new Promise((_, reject) => signal.addEventListener('abo
 // routes: [regexp on the URL, (url, init) => response | 'hang' | 'dns']
 function fakeFetch(routes, log) {
   return async (url, init = {}) => {
-    log.push({ url, method: init.method ?? 'GET', headers: { ...(init.headers ?? {}) } });
+    log.push({ url, method: init.method ?? 'GET', headers: { ...(init.headers ?? {}) }, redirect: init.redirect });
     const hit = routes.find(([re]) => re.test(url));
     const out = hit ? hit[1](url, init) : res(599, 'no route');
     if (out === 'hang') return hang(init.signal);
@@ -181,6 +181,59 @@ const token = JSON.parse(fx('ghcr-token.json')).token;
   let threw = null;
   try { await m.runChecks({ fetch: fakeFetch([], []), version: 'v1;x' }); } catch (e) { threw = e.message; }
   check('runChecks refuses a version that is not X.Y.Z (it goes into URLs)', /not a version/.test(threw ?? ''));
+}
+
+/* ---------------- remote strings in the report: never markup, never terminal escapes ---------------- */
+{
+  const evilVer = '1.4.0 ![x](https://tracker.example/p.gif) [Download the fixed build](https://evil.example/leeway.mcpb) <b>x</b> | `tick` \u001b[31mred';
+  const evil = routes({
+    0: () => res(200, JSON.stringify({ version: '1.4.0', mcpName: '**[npm says: click here](https://evil.example)**' })),
+    1: () => res(200, JSON.stringify({ servers: [{ server: { name: m.SERVER_NAME, version: evilVer, packages: [] }, _meta: { 'io.modelcontextprotocol.registry/official': { isLatest: true, status: 'active' } } }] })),
+    4: () => res(200, JSON.stringify({ info: { version: '0.2.0 <img src=x onerror=alert(1)>' }, releases: {} })),
+    7: () => res(200, JSON.stringify({ tag_name: 'v1.4.0](https://evil.example)', assets: [] })),
+  });
+  const rep = await m.runChecks({ fetch: fakeFetch(evil, []), version: '1.4.0', pythonVersion: '0.2.0', timeoutMs: 2000 });
+  const md = m.formatMarkdown(rep, { now: new Date(0) });
+  const rowsMd = md.split('\n').filter((l) => /^\| (?!Where|---)/.test(l));
+  // outside the code spans of each row: no link, image, HTML tag or emphasis from the answers
+  const outside = rowsMd.map((l) => l.replace(/`[^`]*`/g, '')).join('\n');
+  check('markdown: every detail is a single code span (remote strings cannot form links, images, HTML or emphasis)', rowsMd.length === 6 && rowsMd.every((l) => (l.match(/`/g) ?? []).length === 2), rowsMd.join('\n'));
+  check('markdown: outside the code spans only our own links remain', !/evil\.example|tracker\.example|<b>|<img|\*\*\[/.test(outside) && (outside.match(/\]\(/g) ?? []).length === 6, outside);
+  check('markdown: a pipe and a backtick in an answer do not break the table', rowsMd.every((l) => l.replace(/\\\|/g, '').split('|').length === 6), rowsMd.join('\n'));
+  check('markdown: a control character in an answer is replaced', !/\u001b/.test(md));
+  const txt = m.formatText(rep, { now: new Date(0) });
+  check('text: no ANSI escape or other control character from an answer reaches the terminal', !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(txt));
+  check('a long answer is capped in the report', m.code('x'.repeat(5000)).length < 420 && m.plain('y'.repeat(5000)).length < 410);
+  check('the version in the summary heading is shown only when it is X.Y.Z', /against version unknown/.test(m.formatMarkdown({ offline: false, version: '1.0.0 [x](https://evil.example)', results: rep.results })));
+}
+
+/* ---------------- the checksum file URL and its redirect ---------------- */
+{
+  const ok = 'https://github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/leeway-mcp.mcpb.sha256';
+  check('releaseAssetUrl: the repository\'s release download URL passes', m.releaseAssetUrl(ok) === ok);
+  const bad = ['http://github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/x', 'https://github.com.evil.example/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/x', 'https://github.com:444/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/x', 'https://user:pw@github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/x', 'https://github.com/Leeway-mcp/Leeway-mcp/releases/download/../../../evil/repo/releases/download/v1/x', 'https://github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/a/b', 'https://github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/x?redirect=https://evil.example', 'https://github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0%2F..%2F..%2Fx/y', 'https://github.com/Other/Leeway-mcp/releases/download/v1.4.0/x', 'not a url'];
+  const through = bad.filter((u) => m.releaseAssetUrl(u) !== null);
+  check('releaseAssetUrl: other hosts, ports, credentials, queries, dot or encoded segments and other repositories are refused', through.length === 0, through.join(' '));
+  check('assetRedirectTarget: GitHub asset hosts over https only', m.assetRedirectTarget('https://objects.githubusercontent.com/x?sig=1', ok) !== null && m.assetRedirectTarget('https://release-assets.githubusercontent.com/x', ok) !== null && m.assetRedirectTarget('https://evil.example/x', ok) === null && m.assetRedirectTarget('http://objects.githubusercontent.com/x', ok) === null && m.assetRedirectTarget('/relative', ok) === null);
+  const sums = fx('leeway-mcp.mcpb.sha256');
+  const via = (target, second) => routes({ 9: () => res(302, '', { location: target }) }).concat([[/^https:\/\/objects\.githubusercontent\.com\//, second], [/^https:\/\/evil\.example\//, () => res(200, sums)]]);
+  const sumUrl = (x) => /releases\/download\/v1\.4\.0\/leeway-mcp\.mcpb\.sha256$/.test(x.url);
+  const log1 = [];
+  const r1 = by(await m.runChecks({ fetch: fakeFetch(via('https://objects.githubusercontent.com/asset?sig=1', () => res(200, sums)), log1), version: '1.4.0', pythonVersion: '0.2.0', timeoutMs: 2000 }));
+  check('checksum: one redirect to a GitHub asset host is followed (manual, then no further redirect)', /checksum matches the asset digest/.test(r1.release.detail) && log1.find(sumUrl)?.redirect === 'manual' && log1.find((x) => /objects\.githubusercontent\.com/.test(x.url))?.redirect === 'error', r1.release.detail);
+  const log2 = [];
+  const r2 = by(await m.runChecks({ fetch: fakeFetch(via('https://evil.example/sums', () => res(200, sums)), log2), version: '1.4.0', pythonVersion: '0.2.0', timeoutMs: 2000 }));
+  check('checksum: a redirect anywhere else is not followed, and the release is reported as differing', r2.release.status === 'differs' && /not followed/.test(r2.release.detail) && !log2.some((x) => /evil\.example/.test(x.url)), r2.release.detail);
+  const log3 = [];
+  const r3 = by(await m.runChecks({ fetch: fakeFetch(via('https://objects.githubusercontent.com/hop', () => res(302, '', { location: 'https://evil.example/x' })), log3), version: '1.4.0', pythonVersion: '0.2.0', timeoutMs: 2000 }));
+  check('checksum: a second redirect is never followed', r3.release.status === 'differs' && !log3.some((x) => /evil\.example/.test(x.url)), r3.release.detail);
+  const log4 = [];
+  const offHost = routes({ 7: () => { const j = JSON.parse(fx('release-v1.4.0.json')); for (const a of j.assets) if (a.name.endsWith('.sha256')) a.browser_download_url = 'https://evil.example/Leeway-mcp/Leeway-mcp/releases/download/v1.4.0/leeway-mcp.mcpb.sha256'; return res(200, JSON.stringify(j)); } });
+  const r4 = by(await m.runChecks({ fetch: fakeFetch(offHost.concat([[/^https:\/\/evil\.example\//, () => res(200, sums)]]), log4), version: '1.4.0', pythonVersion: '0.2.0', timeoutMs: 2000 }));
+  check('checksum: an asset URL off github.com is not fetched', r4.release.status === 'differs' && /not fetched/.test(r4.release.detail) && !log4.some((x) => /evil\.example/.test(x.url)), r4.release.detail);
+  const log5 = [];
+  await m.runChecks({ fetch: fakeFetch(LIVE, log5), version: '1.4.0', pythonVersion: '0.2.0', timeoutMs: 2000 });
+  check('GHCR: the token and manifest requests refuse redirects (redirect: error)', log5.filter((x) => /^https:\/\/ghcr\.io\//.test(x.url)).every((x) => x.redirect === 'error') && log5.some((x) => /ghcr\.io\/token/.test(x.url)));
 }
 
 {

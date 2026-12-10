@@ -174,11 +174,11 @@ export async function readCapped(res, max) {
   return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
 }
 
-async function request(fetchImpl, url, { method = 'GET', headers = {}, timeoutMs, maxBody = MAX_BODY } = {}) {
+async function request(fetchImpl, url, { method = 'GET', headers = {}, timeoutMs, maxBody = MAX_BODY, redirect = 'follow' } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(Object.assign(new Error(`timed out after ${timeoutMs} ms`), { name: 'TimeoutError' })), timeoutMs);
   try {
-    const res = await fetchImpl(url, { method, headers: { 'user-agent': USER_AGENT, ...headers }, redirect: 'follow', signal: ctl.signal });
+    const res = await fetchImpl(url, { method, headers: { 'user-agent': USER_AGENT, ...headers }, redirect, signal: ctl.signal });
     let body = '';
     if (method !== 'HEAD') body = await readCapped(res, maxBody);
     return { ok: true, status: res.status, body, headers: res.headers, url: res.url || url };
@@ -188,6 +188,40 @@ async function request(fetchImpl, url, { method = 'GET', headers = {}, timeoutMs
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Hosts a GitHub release asset download may redirect to (one hop, https only). */
+export const ASSET_REDIRECT_HOSTS = Object.freeze(['objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com']);
+
+/**
+ * A release asset URL from the GitHub API, parsed: https://github.com/<REPO>/releases/download/<tag>/<file> exactly (no
+ * port, credentials, query, fragment, dot or encoded-slash segment), as a normalised string; null for anything else.
+ */
+export function releaseAssetUrl(u) {
+  let x;
+  try { x = new URL(String(u)); } catch { return null; }
+  if (x.protocol !== 'https:' || x.hostname !== 'github.com' || x.port || x.username || x.password || x.search || x.hash) return null;
+  const prefix = `/${REPO}/releases/download/`;
+  if (!x.pathname.startsWith(prefix)) return null;
+  const rest = x.pathname.slice(prefix.length).split('/');
+  if (rest.length !== 2 || rest.some((p) => !p || p === '.' || p === '..' || /%2f|%5c|%2e%2e/i.test(p))) return null;
+  return x.href;
+}
+
+/** The target of one redirect from a release asset download, if it is an https URL on a GitHub asset host; else null. */
+export function assetRedirectTarget(location, from) {
+  let x;
+  try { x = new URL(String(location), from); } catch { return null; }
+  return x.protocol === 'https:' && ASSET_REDIRECT_HOSTS.includes(x.hostname) && !x.port && !x.username && !x.password ? x.href : null;
+}
+
+// GET a release asset: the github.com URL with redirects handled by hand, at most one hop, to a GitHub asset host only
+async function requestAsset(ctx, url, opts) {
+  const first = await request(ctx.fetch, url, { ...opts, redirect: 'manual' });
+  if (!first.ok || first.status < 300 || first.status > 399) return first;
+  const to = assetRedirectTarget(first.headers?.get?.('location'), url);
+  if (!to) return { ok: true, status: first.status, body: '', redirectRefused: true };
+  return request(ctx.fetch, to, { ...opts, redirect: 'error' });
 }
 
 const netFail = (r) => ({ status: r.kind === 'timeout' ? 'timeout' : 'unreachable', detail: r.kind === 'timeout' ? 'timed out' : `unreachable (${r.error})` });
@@ -252,7 +286,8 @@ async function checkPypi(ctx) {
 
 async function checkGhcr(ctx) {
   const base = { id: 'ghcr', label: `GHCR ghcr.io/${IMAGE}`, url: `https://github.com/users/${REPO.split('/')[0]}/packages/container/package/leeway-mcp` };
-  const t = await request(ctx.fetch, URLS.ghcrToken, { timeoutMs: ctx.timeoutMs, maxBody: 16384 });
+  // no redirect for the token or the manifests (the token travels in the manifest requests)
+  const t = await request(ctx.fetch, URLS.ghcrToken, { timeoutMs: ctx.timeoutMs, maxBody: 16384, redirect: 'error' });
   if (!t.ok) return { ...base, ...netFail(t) };
   const tok = parseGhcrToken(t.status, t.body);
   if (tok.denied) return { ...base, status: 'missing', detail: 'no anonymous pull: the package is private or does not exist' };
@@ -260,7 +295,7 @@ async function checkGhcr(ctx) {
   const want = ctx.version();
   const tags = [...(want ? [want] : []), 'latest'];
   const heads = await Promise.all(tags.map((tag) => request(ctx.fetch, URLS.ghcrManifest(tag), {
-    method: 'HEAD', timeoutMs: ctx.timeoutMs, headers: { authorization: `Bearer ${tok.token}`, accept: MANIFEST_ACCEPT },
+    method: 'HEAD', timeoutMs: ctx.timeoutMs, headers: { authorization: `Bearer ${tok.token}`, accept: MANIFEST_ACCEPT }, redirect: 'error',
   })));
   const rows = tags.map((tag, k) => {
     const h = heads[k];
@@ -299,16 +334,19 @@ async function checkRelease(ctx) {
   let sum = '';
   const sumAsset = r.assets[SHA256_ASSET], mcpb = r.assets[MCPB_ASSET];
   if (sumAsset?.url && mcpb) {
-    const s = sumAsset.url.startsWith(`https://github.com/${REPO}/releases/download/`) ? await request(ctx.fetch, sumAsset.url, { timeoutMs: ctx.timeoutMs, maxBody: 65536 }) : null;
+    const assetUrl = releaseAssetUrl(sumAsset.url);
+    const s = assetUrl ? await requestAsset(ctx, assetUrl, { timeoutMs: ctx.timeoutMs, maxBody: 65536 }) : null;
     const hashes = s?.ok && s.status === 200 ? parseSha256File(s.body) : null;
     const listedHash = hashes?.[MCPB_ASSET];
     const digest = mcpb.digest?.startsWith('sha256:') ? mcpb.digest.slice(7).toLowerCase() : null;
-    if (!hashes) sum = ' · checksum file not readable';
+    if (!assetUrl) sum = ' · checksum file URL is not a release download of this repository (not fetched)';
+    else if (s?.redirectRefused) sum = ' · checksum file redirected off the GitHub asset hosts (not followed)';
+    else if (!hashes) sum = ' · checksum file not readable';
     else if (!listedHash) sum = ` · checksum file has no line for ${MCPB_ASSET}`;
     else if (digest) sum = listedHash === digest ? ' · checksum matches the asset digest' : ' · checksum DIFFERS from the asset digest';
     else sum = ' · checksum file read (GitHub gave no asset digest to compare)';
   }
-  const status = a.missing.length ? (a.present.length ? 'differs' : 'missing') : /DIFFERS|no line|not readable/.test(sum) ? 'differs' : 'ok';
+  const status = a.missing.length ? (a.present.length ? 'differs' : 'missing') : /DIFFERS|no line|not readable|not fetched|not followed/.test(sum) ? 'differs' : 'ok';
   const what = a.missing.length ? `${r.tag}: missing ${a.missing.join(', ')}${a.present.length ? `; has ${a.present.join(', ')}` : ''}` : `${r.tag}: ${a.present.join(', ')}`;
   return { ...base, status, detail: `${what}${sum}${tail}` };
 }
@@ -328,21 +366,33 @@ export async function runChecks({ fetch: fetchImpl = globalThis.fetch, timeoutMs
 
 const MARK = { ok: 'live', missing: 'missing', differs: 'differs', unknown: 'unknown', timeout: 'timed out', unreachable: 'unreachable' };
 
+// Details carry strings from the answers (versions, names, tags, error texts): never trusted as markup or terminal input.
+const MAX_CELL = 400;
+/** For a terminal: control characters (ANSI escapes included) and bidi controls replaced, length capped. */
+export const plain = (v, max = MAX_CELL) => {
+  const t = String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '?');
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+};
+/** For GitHub Markdown: a code span (no link, image, HTML, emphasis or autolink can form inside), pipes escaped for the table. */
+export const code = (v, max = MAX_CELL) => `\`${plain(v, max).replace(/`/g, "'").replace(/\|/g, '\\|')}\``;
+/** For GitHub Markdown outside a code span: every punctuation character that Markdown or HTML could use, escaped. */
+export const mdText = (v, max = MAX_CELL) => plain(v, max).replace(/[\\`*_{}[\]()<>#+!|~&"'=:/-]/g, (c) => `\\${c}`);
+
 export function formatText(report, { now = new Date() } = {}) {
   if (report.offline) return `check-listings: no endpoint reachable (network off?): skipped, nothing checked.\n`;
   const w = Math.max(...report.results.map((r) => r.label.length));
-  const lines = report.results.map((r) => `${MARK[r.status].padEnd(11)} ${r.label.padEnd(w)}  ${r.detail}`);
+  const lines = report.results.map((r) => `${MARK[r.status].padEnd(11)} ${plain(r.label, 80).padEnd(w)}  ${plain(r.detail)}`);
   return `Listings and assets, ${now.toISOString()} (version ${report.version ?? 'unknown'}; a report, never a gate)\n${lines.join('\n')}\n`;
 }
 
 export function formatMarkdown(report, { now = new Date() } = {}) {
   if (report.offline) return `### Listings and assets\n\nNo endpoint was reachable (network off?): skipped, nothing checked.\n`;
-  const esc = (s) => String(s).replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
-  const rows = report.results.map((r) => `| ${esc(r.label)} | **${MARK[r.status]}** | ${esc(r.detail)} | ${r.url ? `[link](${r.url})` : ''} |`);
+  // the label and the link are ours; the detail holds remote strings and is shown as code
+  const rows = report.results.map((r) => `| ${mdText(r.label, 80)} | **${MARK[r.status] ?? 'unknown'}** | ${code(r.detail)} | ${r.url && /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~%/?=&:+-]*$/.test(r.url) ? `[link](${r.url})` : ''} |`);
   return [
     '### Listings and assets',
     '',
-    `Checked ${now.toISOString()} against version ${report.version ?? 'unknown'} by \`server/scripts/check-listings.mjs\` (read-only, a report, never a gate).`,
+    `Checked ${now.toISOString()} against version ${VERSION_RE.test(String(report.version ?? '')) ? report.version : 'unknown'} by \`server/scripts/check-listings.mjs\` (read-only, a report, never a gate).`,
     '',
     '| Where | State | Detail | |',
     '|---|---|---|---|',
