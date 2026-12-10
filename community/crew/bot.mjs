@@ -411,6 +411,8 @@ export function createCrewBot(o) {
     return [
       '<b>Delete all your Crew data?</b>',
       'This removes, immediately and for good: your member record, every linked wallet, every watched wallet and its alert history, your agent alert feed with any queued alert text, your agent profiles (their pages and badges go offline within minutes), and your join links. Your pass ends. Your tokens and wallets are not touched.',
+      // an open payment code goes with the data: a burn already made for it could then never be verified
+      ...(billing?.engaged?.(key) && billing.statusLines(key).some((l) => l.startsWith('Open payment code')) ? ['⚠️ You have an open agent alerts payment code. It is deleted too: if you already burned for it, send <code>/alerts verify &lt;tx&gt;</code> first, or that burn can never be matched to you (burns cannot be refunded).'] : []),
       'To go ahead, send <code>/delete confirm</code> within 5 minutes.',
     ].join('\n');
   }

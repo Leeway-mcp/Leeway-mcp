@@ -321,6 +321,8 @@ const ME = 7001;
   out = await p.say(N, '/alerts pay month');
   check('Crew Pass not launched + Radar on: /alerts pay gives a code and the exact amount', /payment code: <code>313131<\/code>/.test(out) && out.includes('1000.313131'), out);
   check('the code records its quote (price, period, max periods)', (() => { const c = p.store.payCodesOf(N)[0]; return c.priceWei === (1000n * E18).toString() && c.periodDays === 30 && c.maxPeriods === 3; })());
+  out = await p.say(N, '/delete');
+  check('/delete with an open payment code warns that a burn made for it must be verified first', /open agent alerts payment code/.test(out) && /\/alerts verify/.test(out), out);
   out = await p.say(N, '/crew');
   check('Crew Pass not launched: /crew still answers "coming soon" for that account', /coming soon/i.test(out) && !/join/i.test(out.replace(/coming soon/gi, '')), out);
   const tx1 = '0x' + 'c1'.repeat(32);
