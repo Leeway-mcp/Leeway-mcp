@@ -140,7 +140,7 @@ const nextPerm = OL.buildPermission({ ...eoaPerm, start: eoaPerm.end, end: eoaPe
 const nextSig = await ownerKey.signTypedData(OL.typedData(nextPerm, 84532));
 OL.writeStore(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), next: { permission: OL.serializePermission(nextPerm).permission } });
 const st2 = await OL.storeSignature({ file, signature: nextSig, client: null, cfg: ecfg, spender: ok.spender, policy: pol });
-check('store-signature: a renewal signature goes to the renewal slot', st2.slot === 'next' && OL.loadStore(file).next.signature === nextSig);
+check('store-signature: a renewal signature goes to the renewal slot', st2.slot === 'next' && OL.loadStore(file, eoaPerm.end - 1).next?.signature === nextSig);
 check('store: before the end the current permission is in force', OL.loadStore(file, eoaPerm.end - 1).permission.start === eoaPerm.start);
 check('store: at the end the signed renewal takes over', (() => { const s = OL.loadStore(file, eoaPerm.end); return s.promoted && s.permission.start === nextPerm.start && s.signature === nextSig; })());
 check('store: no file → null', OL.loadStore(path.join(tmp, 'none.json')) === null);
