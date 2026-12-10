@@ -237,7 +237,7 @@ const ME = 7001;
 }
 {
   // a priced plan, paid by a burn on a fake Robinhood Chain
-  const priced = parsePlans({ plans: [{ id: 'month', name: 'Agent alerts, 30 days', periodDays: 30, priceTokens: 1000, maxPeriodsPerPayment: 3 }], payment: { minConfirmations: 20, codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 7 } });
+  const priced = parsePlans({ plans: [{ id: 'month', name: 'Agent alerts, 30 days', periodDays: 30, priceTokens: 1000, maxPeriodsPerPayment: 3 }], payment: { minConfirmations: 20, codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 8 }, launched: true, hostedBy: 'crew' });
   const word = (h) => '0x' + h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
   const burnChain = { head: 5000, txs: new Map(), times: new Map() };
   const rpcFetch = async (_u, init) => {
@@ -285,6 +285,109 @@ const ME = 7001;
   const rr = await post(p, env.url, approval(p), env.secret);
   check('after /delete the old webhook is refused (401)', rr.status === 401);
   check('the burn payment record is kept (it is the record of a payment; privacy.html says so)', fs.readFileSync(p.billing.files.subs, 'utf8').includes(`"userId":"${N}"`));
+  await p.close();
+}
+
+/* ================= the Radar launch switch in the front door (radar/launch-ready) ================= */
+{
+  const word = (h) => '0x' + h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+  const TRANSFER_SIG = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const E18 = 10n ** 18n;
+  const burnChain = { head: 5000, txs: new Map(), times: new Map() };
+  const rpcFetch = async (_u, init) => {
+    const { method, params } = JSON.parse(init.body);
+    const ok = (result) => ({ status: 200, json: async () => ({ result }) });
+    if (method === 'eth_chainId') return ok('0x1237');
+    if (method === 'eth_blockNumber') return ok('0x' + burnChain.head.toString(16));
+    if (method === 'eth_getTransactionReceipt') return ok(burnChain.txs.get(params[0]) || null);
+    if (method === 'eth_getBlockByNumber') return ok({ timestamp: '0x' + (burnChain.times.get(params[0]) ?? 0).toString(16) });
+    return { status: 200, json: async () => ({ error: { message: 'no' } }) };
+  };
+  let blk = 4000;
+  const burn = (tx, amountWei, timeMs) => { blk++; const b = '0x' + blk.toString(16); burnChain.txs.set(tx, { transactionHash: tx, status: '0x1', blockNumber: b, logs: [{ address: TOKEN, topics: [TRANSFER_SIG, word('0x' + '22'.repeat(20)), word(DEAD)], data: word(amountWei.toString(16)) }] }); burnChain.times.set(b, Math.floor(timeMs / 1000)); };
+  const plansOf = (price, top = {}) => parsePlans({ plans: [{ id: 'month', name: 'Agent alerts, 30 days', periodDays: 30, priceTokens: price, maxPeriodsPerPayment: 3 }], payment: { minConfirmations: 20, codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 8 }, launched: true, hostedBy: 'crew', ...top });
+  const seq = []; const randomCode = () => (seq.length ? seq.shift() : 424_242);
+  const dir = tmpRoot();
+  const mk = (plans) => makeWorld({ dir, dbFile: path.join(dir, 'crew.db'), plans, rpcFetch, randomCode, launched: () => false });
+
+  // Crew Pass not launched, Radar switch on: /alerts sells, nothing else of Crew Pass opens
+  let p = await mk(plansOf(1000));
+  const N = 7301;
+  let out = await p.say(N, '/alerts plans');
+  check('Crew Pass not launched + Radar on: /alerts plans answers with the price and "not an investment"', /1,000 \$LEEWAY burned per 30 days/.test(out) && /not an investment/.test(out), out);
+  out = await p.say(N, '/alerts');
+  check('Crew Pass not launched: /alerts says "Included with Crew Pass (coming soon)", never a /crew join hint', /Included with Crew Pass \(coming soon\)/.test(out) && /pay by burning/.test(out), out);
+  seq.push(313_131);
+  out = await p.say(N, '/alerts pay month');
+  check('Crew Pass not launched + Radar on: /alerts pay gives a code and the exact amount', /payment code: <code>313131<\/code>/.test(out) && out.includes('1000.313131'), out);
+  check('the code records its quote (price, period, max periods)', (() => { const c = p.store.payCodesOf(N)[0]; return c.priceWei === (1000n * E18).toString() && c.periodDays === 30 && c.maxPeriods === 3; })());
+  out = await p.say(N, '/crew');
+  check('Crew Pass not launched: /crew still answers "coming soon" for that account', /coming soon/i.test(out) && !/join/i.test(out.replace(/coming soon/gi, '')), out);
+  const tx1 = '0x' + 'c1'.repeat(32);
+  burn(tx1, amountForCode(1000n * E18, 313_131), p.now() + 30_000);
+  p.chain.advanceHours(1);
+  out = await p.say(N, `/alerts verify ${tx1}`);
+  check('burn verified: 30 days paid, payer shown', /Payment accepted/.test(out) && /\+30 days/.test(out) && /0x2222/.test(out), out);
+  out = await p.say(N, '/alerts');
+  check('a burn-paid account gets its feed before the Crew Pass launch', /LEEWAY_APPROVAL_WEBHOOK=/.test(out) && /Burn-paid/.test(out), out);
+  out = await p.say(N, '/crew');
+  const out2 = await p.say(N, '/watch 0x' + '33'.repeat(20));
+  check('a burn-paid member row does not open Crew Pass early: /crew and /watch still "coming soon"', /coming soon/i.test(out) && /coming soon/i.test(out2), `${out} | ${out2}`);
+  out = await p.say(N, '/delete');
+  check('a burn-paid account can always reach /delete before the launch', /delete confirm/.test(out), out);
+
+  // a used code stays reserved until its claim window ends
+  seq.push(313_131, 515_151);
+  out = await p.say(7302, '/alerts pay month');
+  check('a used code is not handed out again while its claim window is open (the next user gets other digits)', /515151/.test(out) && !/313131/.test(out), out);
+  const tx2 = '0x' + 'c2'.repeat(32);
+  burn(tx2, amountForCode(1000n * E18, 313_131), p.now() + 30_000); // N's wallet sends the same amount again
+  p.chain.advanceHours(1);
+  out = await p.say(7302, `/alerts verify ${tx2}`);
+  check('a repeat burn carrying a used code cannot be claimed by another user', /Not accepted/.test(out) && /does not end with your payment code/.test(out), out);
+
+  // the price is raised, then the switch goes off: burns made for issued codes are honoured at their quote
+  seq.push(717_171);
+  await p.say(7303, '/alerts pay month');
+  const tx3 = '0x' + 'c3'.repeat(32);
+  burn(tx3, amountForCode(1000n * E18, 717_171), p.now() + 30_000);
+  await p.close();
+  p = await mk(plansOf(1500));
+  p.chain.advanceHours(1);
+  out = await p.say(7303, `/alerts verify ${tx3}`);
+  check('price raised after the burn: the burn made at the quoted price is accepted (one period)', /Payment accepted/.test(out) && /\+30 days/.test(out), out);
+  seq.push(818_181);
+  await p.say(7304, '/alerts pay month');
+  const c4 = p.store.payCodesOf(7304)[0];
+  check('/alerts pay after a price change quotes the new price', c4.priceWei === (1500n * E18).toString());
+  const tx4 = '0x' + 'c4'.repeat(32);
+  burn(tx4, amountForCode(1500n * E18, 818_181), p.now() + 30_000);
+  await p.close();
+  p = await mk(plansOf(1500, { launched: false }));
+  p.chain.advanceHours(1);
+  out = await p.say(7304, `/alerts verify ${tx4}`);
+  check('switch turned off after the burn: still accepted at its quote; the account keeps /alerts', /Payment accepted/.test(out), out);
+  out = await p.say(7305, '/alerts plans');
+  check('switch off: a new account gets "coming soon" for /alerts before the Crew Pass launch', /coming soon/i.test(out) && !/1,500/.test(out), out);
+  check('switch off: no new code for anyone', /launching soon/.test(p.billing.pay({ tgUserId: '7306', chatId: '7306' }, 'month')) && p.store.payCodesOf(7306).length === 0);
+  await p.close();
+
+  // one seller per plans.json: "hostedBy": "radar-bot" means the crew service sells nothing
+  p = await mk(plansOf(1000, { hostedBy: 'radar-bot' }));
+  check('hostedBy radar-bot: the crew service sells nothing (one burn can never pay in two services)', !p.billing.onSale() && /not sold in this bot/.test(p.billing.pay({ tgUserId: '7307', chatId: '7307' }, 'month')) && p.store.payCodesOf(7307).length === 0);
+  await p.close();
+}
+{
+  // a crew.db from before quotes: the new columns are added at open; an old code is read with no quote
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = tmpRoot(); const file = path.join(dir, 'crew.db');
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE alert_pay_codes(id INTEGER PRIMARY KEY, code INTEGER NOT NULL, tg_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, plan TEXT NOT NULL, issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, claim_until INTEGER NOT NULL, used_tx TEXT)');
+  db.prepare('INSERT INTO alert_pay_codes(code, tg_user_id, chat_id, plan, issued_at, expires_at, claim_until) VALUES (?, ?, ?, ?, ?, ?, ?)').run(121212, '7401', '7401', 'month', 1, 2, 9e15);
+  db.close();
+  const p = await makeWorld({ dir, dbFile: file });
+  const c = p.store.payCodesOf(7401)[0];
+  check('an older crew.db gets the quote columns at open; its codes read with no quote (current plan, only while on sale)', c && c.code === 121212 && c.priceWei === null && c.periodDays === null && p.store.reservedPayCodes(10).has(121212));
   await p.close();
 }
 

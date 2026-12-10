@@ -431,6 +431,7 @@ export function createCrewBot(o) {
 
   /* ---------- agent alerts (M4) ---------- */
 
+  const RADAR_HELP = '/alerts  Leeway Radar: your own leeway-mcp server\'s approval requests and Spend radar alerts in this chat (paid by burning $LEEWAY: /alerts plans).';
   const ALERTS_USAGE = '/alerts shows your feed (or connects one) · /alerts new replaces it · /alerts revoke deletes it · without Crew Pass: /alerts plans, /alerts pay, /alerts verify &lt;tx&gt;';
   function envLines(c) {
     return [
@@ -462,7 +463,7 @@ export function createCrewBot(o) {
       const state = member && isOpen(cfg) ? passView(member, cfg, now()).state : 'none';
       return [
         '<b>Agent alerts</b>: your leeway-mcp server\'s approval requests and Spend radar alerts, relayed to this chat.',
-        `Included with Crew Pass (/crew). Your pass: ${esc(STATE_LABEL[state] || state)}${state === 'paused' ? ': hosted delivery is paused until the pass is active again' : ''}.`,
+        launched() ? `Included with Crew Pass (/crew). Your pass: ${esc(STATE_LABEL[state] || state)}${state === 'paused' ? ': hosted delivery is paused until the pass is active again' : ''}.` : 'Included with Crew Pass (coming soon).',
         ...(feed ? ['Your feed is kept, but nothing is delivered while agent alerts are off. /alerts revoke deletes it.'] : []),
         ...(billing ? billing.statusLines(uid) : []),
         billing?.onSale?.() ? 'Without Crew Pass: pay by burning $LEEWAY (/alerts plans), or run your own relay for free (community/radar-bot, MIT).' : 'Or run your own relay for free (community/radar-bot, MIT).',
@@ -693,9 +694,21 @@ export function createCrewBot(o) {
   const SOON = '⛵ <b>Crew Pass</b> is coming soon.\n\nFollow https://t.me/leewaymcp for the launch. Until then: /help';
   const NOT_A_COMMAND = "I don't know that command. Here is what I can do: /help";
   const crewSoon = () => (front ? front.crewSoon() : SOON);
-  /** Crew Pass is not launched and this account is neither the owner nor already a member: show "coming soon". */
-  const preview = (uid) => !launched() && !(owner && uid === owner) && !store.getMemberByTg(uid);
+  /**
+   * Crew Pass is not launched and this account is neither the owner nor already in the crew: show "coming soon".
+   * "Already in the crew" means a member who linked a wallet (or holds a pass state): a member row made only for a
+   * burn-paid agent alerts period (/alerts while the Radar switch is on) does not open Crew Pass before its launch.
+   */
+  const inCrew = (m) => !!m && (store.walletsOf(m.id).length > 0 || store.movesTo(m.id).length > 0 || m.state !== 'none');
+  const preview = (uid) => !launched() && !(owner && uid === owner) && !inCrew(store.getMemberByTg(uid));
   const PREVIEW_OPEN = new Set(['/myid']); // harmless for anyone: the sender's own id (CREW_OWNER_ID setup)
+  /**
+   * Paid agent alerts (the Radar relay) have their own switch, radar-bot/plans.json "launched": while it sells here,
+   * or for anyone with a paid period, an open payment code or a member row, /alerts and the data commands (/privacy,
+   * /delete) answer before the Crew Pass launch too. Nothing else of Crew Pass opens.
+   */
+  const RADAR_OPEN = new Set(['/alerts', '/privacy', '/delete']);
+  const radarOpen = (uid, cmd) => RADAR_OPEN.has(cmd) && !!alerts && !!billing && (billing.onSale() || billing.engaged(uid) || !!store.getMemberByTg(uid));
 
   /** A button of the front door's keyboards (private chats only). The Crew Pass button gives the join link once launched. */
   async function handleCallback(cq) {
@@ -755,8 +768,8 @@ export function createCrewBot(o) {
     let out;
     const soon = preview(uid);
     try {
-      if (soon && cmd === '/help' && front) out = front.help();
-      else if (soon && cmd && cmd !== '/help' && COMMANDS.includes(cmd) && !PREVIEW_OPEN.has(cmd)) out = crewSoon();
+      if (soon && cmd === '/help' && front) out = billing?.onSale() && alerts ? `${front.help()}\n\n${RADAR_HELP}` : front.help();
+      else if (soon && cmd && cmd !== '/help' && COMMANDS.includes(cmd) && !PREVIEW_OPEN.has(cmd) && !radarOpen(uid, cmd)) out = crewSoon();
       else if (soon && cmd && ownerCommands[cmd]) out = NOT_A_COMMAND;
       else if (cmd && ownerCommands[cmd]) out = owner && uid === owner ? await ownerCommands[cmd](msg, arg) : unknown();
       else if (cmd === '/profile') out = await cmdProfile(msg, arg, { full, doc });

@@ -134,6 +134,12 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   if (!colsOf('watches').has('seq')) db.exec('ALTER TABLE watches ADD COLUMN seq INTEGER; UPDATE watches SET seq = id;');
   const profileCols = new Set(db.prepare("SELECT name FROM pragma_table_info('profiles')").all().map((r) => r.name));
   if (!profileCols.has('reviewed_at')) db.exec('ALTER TABLE profiles ADD COLUMN reviewed_at INTEGER');
+  // a payment code carries its quote (price in wei as text, period, max periods): a later price change or a plan taken
+  // off sale never turns a burn made for the code into an underpayment or a refusal
+  const payCols = colsOf('alert_pay_codes');
+  if (!payCols.has('price_wei')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN price_wei TEXT');
+  if (!payCols.has('period_days')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN period_days INTEGER');
+  if (!payCols.has('max_periods')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN max_periods INTEGER');
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not on this OS */ }
   const q = (sql) => db.prepare(sql);
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -584,14 +590,20 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     text: q('DELETE FROM alert_outbox WHERE received_at <= ?').run(t - textMs).changes,
     seen: q('DELETE FROM alert_seen WHERE at <= ?').run(t - seenMs).changes,
   });
-  const toPayCode = (r) => ({ id: Number(r.id), code: Number(r.code), tgUserId: r.tg_user_id, chatId: r.chat_id, plan: r.plan, issuedAt: r.issued_at, expiresAt: r.expires_at, claimUntil: r.claim_until, usedTx: r.used_tx ?? null });
+  const toPayCode = (r) => ({ id: Number(r.id), code: Number(r.code), tgUserId: r.tg_user_id, chatId: r.chat_id, plan: r.plan, issuedAt: r.issued_at, expiresAt: r.expires_at, claimUntil: r.claim_until, usedTx: r.used_tx ?? null, priceWei: r.price_wei ?? null, periodDays: r.period_days ?? null, maxPeriods: r.max_periods ?? null });
   const payCodesOf = (tgUserId) => q('SELECT * FROM alert_pay_codes WHERE tg_user_id = ? ORDER BY id').all(String(tgUserId)).map(toPayCode);
   /** Codes that can still be claimed (unused, claim window open): no two of them may carry the same digits. */
   const claimablePayCodes = (t = now()) => q('SELECT * FROM alert_pay_codes WHERE used_tx IS NULL AND claim_until >= ?').all(t).map(toPayCode);
+  /**
+   * Digits that may not be handed out now: every code whose claim window is open, used or not. A used code stays
+   * reserved, so a second burn carrying it (a repeat, a wallet retry) can never be claimed by someone given the same
+   * digits later.
+   */
+  const reservedPayCodes = (t = now()) => new Set(q('SELECT code FROM alert_pay_codes WHERE claim_until >= ?').all(t).map((r) => Number(r.code)));
   function addPayCode(c) {
-    const info = q('INSERT INTO alert_pay_codes(code, tg_user_id, chat_id, plan, issued_at, expires_at, claim_until) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(Number(c.code), String(c.tgUserId), String(c.chatId), String(c.plan), c.issuedAt, c.expiresAt, c.claimUntil);
-    return { ...c, id: Number(info.lastInsertRowid), usedTx: null };
+    const info = q('INSERT INTO alert_pay_codes(code, tg_user_id, chat_id, plan, issued_at, expires_at, claim_until, price_wei, period_days, max_periods) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(Number(c.code), String(c.tgUserId), String(c.chatId), String(c.plan), c.issuedAt, c.expiresAt, c.claimUntil, c.priceWei == null ? null : String(c.priceWei), c.periodDays ?? null, c.maxPeriods ?? null);
+    return { ...c, id: Number(info.lastInsertRowid), usedTx: null, priceWei: c.priceWei == null ? null : String(c.priceWei), periodDays: c.periodDays ?? null, maxPeriods: c.maxPeriods ?? null };
   }
   const usePayCode = (id, txHash) => q('UPDATE alert_pay_codes SET used_tx = ? WHERE id = ? AND used_tx IS NULL').run(lc(txHash), Number(id)).changes === 1;
 
@@ -757,7 +769,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     allowanceOf, listWatches, listActiveWatches, addWatch, removeWatch, setOutflowThreshold, pauseBusyWatch, recordAlert, memberChat,
     watchState, watchedAddresses, pruneWatchState,
     getFeed, feedOfMember, setFeed, deleteFeed, setFeedNotice, queueAlert, outboxItems, dropOutbox, dropOutboxOfFeed, bumpOutbox, queuedFor, pruneAlerts,
-    payCodesOf, claimablePayCodes, addPayCode, usePayCode,
+    payCodesOf, claimablePayCodes, reservedPayCodes, addPayCode, usePayCode,
     getProfile, profilesOf, allProfiles, insertProfile, approveProfile, updateProfileStatement, dropPendingUpdate, deleteProfile, takeSubmitSlot,
     deleteMemberByTg, runRetention, stats,
   };

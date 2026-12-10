@@ -17,7 +17,8 @@ export const FEED_ID_RE = /^[0-9a-f]{32}$/;
 /* ---------- plans ---------- */
 
 /**
- * plans.json -> { plans: [{ id, name, periodDays, priceWei|null, priceTokens|null, maxPeriodsPerPayment }], payment, usdEstimate }.
+ * plans.json -> { plans: [{ id, name, periodDays, priceWei|null, priceTokens|null, maxPeriodsPerPayment }], payment,
+ * launched, hostedBy, usdEstimate }.
  * Throws with a clear message on a malformed file. priceTokens must be a whole number of tokens (the payment code uses
  * the 6 decimals below the token) or null (not on sale).
  */
@@ -53,14 +54,68 @@ export function parsePlans(raw) {
   if (payment.maxTxAgeDays * 24 < payment.codeTtlHours + payment.claimGraceDays * 24) {
     throw new Error(`plans.json: payment.maxTxAgeDays (${payment.maxTxAgeDays}) must cover codeTtlHours + claimGraceDays (${payment.codeTtlHours} h + ${payment.claimGraceDays} days), or a burn verified late in its claim window is refused as too old`);
   }
+  // The launch switch: nothing is sold until the owner sets "launched": true, even with prices set. Absent = false.
+  if (j.launched !== undefined && typeof j.launched !== 'boolean') throw new Error('plans.json: "launched" must be true or false');
+  // Exactly one hosted service sells from this file, so one burn can never pay in two places (each service keeps its
+  // own used-tx record). "crew" = @LeewayProBot /alerts (community/crew); "radar-bot" = this standalone bot (for
+  // self-hosted copies). Absent = nobody sells.
+  if (j.hostedBy !== undefined && !SELLERS.includes(j.hostedBy)) throw new Error(`plans.json: "hostedBy" must be one of ${SELLERS.join(', ')}`);
   return {
     plans,
     payment,
+    launched: j.launched === true,
+    hostedBy: SELLERS.includes(j.hostedBy) ? j.hostedBy : null,
     usdEstimate: false, // deliberately not configurable in v1: no reliable on-chain price source (docs/RADAR_BOT.md)
   };
 }
+export const SELLERS = Object.freeze(['crew', 'radar-bot']);
 export const loadPlans = (file = DEFAULT_PLANS) => parsePlans(fs.readFileSync(file, 'utf8'));
-export const onSale = (cfg) => cfg.plans.filter((p) => p.priceWei !== null);
+/**
+ * The plans this service may sell now: priced, the launch switch on, and this service named in "hostedBy". Empty
+ * means "launching soon" (or "sold elsewhere"): no new payment code. Codes already issued keep their own quote and
+ * stay claimable until their window ends, whatever this returns later.
+ */
+export const onSale = (cfg, service = 'radar-bot') => (cfg.launched === true && cfg.hostedBy === service ? cfg.plans.filter((p) => p.priceWei !== null) : []);
+/** Why nothing is on sale for this service: 'elsewhere' | 'no_price' | 'not_launched' | null (something is on sale). */
+export function saleState(cfg, service = 'radar-bot') {
+  if (onSale(cfg, service).length) return null;
+  if (cfg.hostedBy && cfg.hostedBy !== service) return 'elsewhere';
+  if (!cfg.plans.some((p) => p.priceWei !== null)) return 'no_price';
+  return 'not_launched';
+}
+/** Is this plan sold by this service right now? */
+export const planOnSale = (cfg, service, plan) => !!plan && onSale(cfg, service).includes(plan);
+/** A config that sells nothing (used when plans.json stops parsing after an edit: fail closed). */
+export const closedPlans = (cfg) => ({ ...cfg, launched: false });
+
+/**
+ * plans.json, re-read when the file changes (size or mtime), so flipping the launch switch or a price needs no restart.
+ * A file that no longer parses closes sales (codes already issued keep their own quote) until it is fixed; that is
+ * logged once per change. A file that does not parse at start throws: the service refuses to start. -> () => cfg
+ */
+export function watchPlans(file = DEFAULT_PLANS, { log = () => {} } = {}) {
+  let cfg = loadPlans(file);
+  const sigOf = () => { const s = fs.statSync(file); return `${s.size}:${s.mtimeMs}`; };
+  let sig = '';
+  try { sig = sigOf(); } catch { /* keep the parsed config */ }
+  return () => {
+    let s;
+    try { s = sigOf(); } catch { return cfg; }
+    if (s === sig) return cfg;
+    sig = s;
+    try {
+      cfg = loadPlans(file);
+      log(`plans.json re-read: ${cfg.launched ? 'launched' : 'not launched'}, hosted by ${cfg.hostedBy || 'nobody'}`);
+    } catch (e) {
+      cfg = closedPlans(cfg);
+      log(`plans.json no longer parses (${String(e.message).slice(0, 160)}): sales closed until it is fixed`);
+    }
+    return cfg;
+  };
+}
+
+/** One line for every price list: a burn pays for a service; it is not an investment and promises nothing. */
+export const NOT_AN_INVESTMENT = 'A burn pays for this service. It is not an investment, earns nothing and says nothing about the token\'s price.';
 
 /* ---------- per-subscriber webhook secrets ---------- */
 

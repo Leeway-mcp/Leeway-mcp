@@ -41,6 +41,8 @@ export function makeChecker(label) {
  * @param {string} [o.dir]        temp dir for crew.db, billing files and the profiles dir
  * @param {object} [o.plans]      parsed radar plans for billing (default: the shipped plans.json, every price null)
  * @param {Function} [o.rpcFetch] fake Robinhood Chain RPC for burns
+ * @param {Function} [o.launched] the Crew Pass launch switch (default: launched)
+ * @param {Function} [o.randomCode] payment code generator for billing (default: random)
  */
 export async function makeWorld(o = {}) {
   const dir = o.dir || tmpRoot();
@@ -57,11 +59,11 @@ export async function makeWorld(o = {}) {
   const tg = makeTelegramFake();
   const tgApi = makeTelegram(BOT_TOKEN, tg.fetch);
   const send = (chatId, html) => tgApi('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
-  const billing = createAlertsBilling({ store, dataDir: dir, now, log, ledgerKey: o.ledgerKey === undefined ? LEDGER_KEY : o.ledgerKey, ...(o.plans ? { plans: o.plans } : {}), ...(o.rpcFetch ? { rpcFetch: o.rpcFetch, rpcUrl: 'http://rpc.test' } : {}) });
+  const billing = createAlertsBilling({ store, dataDir: dir, now, log, ledgerKey: o.ledgerKey === undefined ? LEDGER_KEY : o.ledgerKey, ...(o.plans ? { plans: o.plans } : {}), ...(o.rpcFetch ? { rpcFetch: o.rpcFetch, rpcUrl: 'http://rpc.test' } : {}), ...(o.randomCode ? { randomCode: o.randomCode } : {}) });
   const alerts = createAlerts({ store, feedKey: FEED_KEY, billing, send, now, log, publicUrl: 'https://leeway.icu' });
   const profilesDir = path.join(dir, 'public', 'agent');
   const profiles = createProfiles({ store, dir: profilesDir, now, log, publicUrl: 'https://leeway.icu' });
-  const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now, log, fetchImpl: tg.fetch, ownerId: OWNER, alerts, billing, profiles, launched: () => true });
+  const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now, log, fetchImpl: tg.fetch, ownerId: OWNER, alerts, billing, profiles, launched: o.launched || (() => true) });
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, now, log, notify: reason === 'link' ? null : bot.notify });
   const recheck = () => runRecheck({ store, holding, cfg, exclusions, notify: bot.notify, now, log, sleep: async () => {} });
   const api = createCrewApi({ store, cfg, linker, now, log, evaluate, notify: bot.notify, alerts, allowLocalhost: true });
