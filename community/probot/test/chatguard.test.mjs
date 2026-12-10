@@ -143,6 +143,13 @@ check('fakeContractMention: not the real token, not other addresses without the 
   const b = bad.map(([u, r]) => [u, linkVerdict(u), r]); const g = good.map((u) => [u, linkVerdict(u)]);
   check('linkVerdict: telegra.ph wallet lures, punycode / typo / claim look-alikes of leeway.icu, fake Leeway support on t.me', b.every(([, got, want]) => got === want), JSON.stringify(b.filter(([, got, want]) => got !== want)));
   check('linkVerdict: leeway.icu, GitHub, npm, the official t.me links, an ordinary telegra.ph post, other projects, explorers are fine', g.every(([, v]) => v === null), JSON.stringify(g.filter(([, v]) => v)));
+  check('linkVerdict: "https://leeway.icu@evil.example" (the user-name trick) → flagged; a hidden link that shows "leeway.icu" but opens another site → flagged',
+    linkVerdict('https://leeway.icu@evil.example/claim') === 'userinfo-lookalike' && linkVerdict('https://user@example.com') === null
+    && scanMessageLinks({ text: 'official site: leeway.icu', entities: [{ type: 'text_link', offset: 15, length: 10, url: 'https://evil.example/x' }] })?.reason === 'masked-link'
+    && scanMessageLinks({ text: 'Leeway docs', entities: [{ type: 'text_link', offset: 0, length: 11, url: 'https://leeway.icu/docs.html' }] }) === null
+    && scanMessageLinks({ text: 'Leeway repo', entities: [{ type: 'text_link', offset: 0, length: 11, url: 'https://github.com/Leeway-mcp/Leeway-mcp' }] }) === null
+    && scanMessageLinks({ text: 'claim: https://leeway.icu/claim', entities: [{ type: 'text_link', offset: 7, length: 24, url: 'https://evil.example/claim' }] })?.reason === 'masked-link'
+    && scanMessageLinks({ text: 'Leeway on X', entities: [{ type: 'text_link', offset: 0, length: 11, url: 'https://x.com/Leewayicu/status/1' }] }) === null);
   check('linkVerdict: PROBOT_GUARD_DENY domains and their subdomains', linkVerdict('https://sub.evil.example/x', '', ['evil.example']) === 'denylist' && linkVerdict('https://notevil.example', '', ['evil.example']) === null);
   check('tgUsernameVerdict: @Leeway_Support and @LeewayAdminDesk; not @leewaymcp or @alice_dev', tgUsernameVerdict('Leeway_Support') === 'fake-support' && tgUsernameVerdict('LeewayAdminDesk') === 'fake-support' && !tgUsernameVerdict('leewaymcp') && !tgUsernameVerdict('alice_dev'));
   const ent = { text: 'claim your reward here', entities: [{ type: 'text_link', offset: 0, length: 5, url: 'https://leeway-rewards.app/claim' }] };

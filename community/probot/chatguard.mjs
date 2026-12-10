@@ -286,6 +286,10 @@ export function linkVerdict(href, text = '', deny = []) {
   if (!/^https?:$/.test(u.protocol) && !u.hostname) return null;
   const host = u.hostname.toLowerCase().replace(/\.+$/, '');
   if (!host || isOfficialHost(host)) return null;
+  // "https://leeway.icu@evil.example/…": everything before @ is a user name, the browser opens evil.example
+  let userinfo = '';
+  try { userinfo = decodeURIComponent(`${u.username}${u.password}`); } catch { userinfo = `${u.username}${u.password}`; }
+  if (userinfo && skeleton(userinfo).includes(BRAND)) return 'userinfo-lookalike';
   if (deny.some((d) => host === d || host.endsWith(`.${d}`))) return 'denylist';
   let pathPart = '';
   try { pathPart = decodeURIComponent(u.pathname + u.search); } catch { pathPart = u.pathname + u.search; }
@@ -334,6 +338,18 @@ export function extractMentions(msg) {
 /** The first scam verdict among a message's links and @mentions: { reason, host } or null. */
 export function scanMessageLinks(msg, deny = []) {
   const text = [msg?.text, msg?.caption].filter((x) => typeof x === 'string').join('\n');
+  // a hidden link whose visible text is a Leeway-looking address but which opens another site ("leeway.icu/claim" -> evil.example)
+  for (const [t, ents] of [[msg?.text, msg?.entities], [msg?.caption, msg?.caption_entities]]) {
+    if (typeof t !== 'string' || !Array.isArray(ents)) continue;
+    for (const e of ents) {
+      if (e?.type !== 'text_link' || typeof e.url !== 'string' || !Number.isInteger(e.offset)) continue;
+      const shown = t.slice(e.offset, e.offset + (e.length || 0));
+      let host = '';
+      try { host = new URL(/:\/\//.test(e.url) ? e.url : `http://${e.url}`).hostname.toLowerCase(); } catch { continue; }
+      const showsLeewayHost = [...shown.normalize('NFKC').matchAll(BARE_HOST)].some((m) => skeleton(m[0].replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0]).includes(BRAND));
+      if (showsLeewayHost && !isOfficialHost(host)) return { reason: 'masked-link', host };
+    }
+  }
   for (const href of extractLinks(msg)) {
     const reason = linkVerdict(href, text, deny);
     if (reason) { let host = ''; try { host = new URL(/:\/\//.test(href) ? href : `http://${href}`).hostname; } catch { /* kept empty */ } return { reason, host }; }
