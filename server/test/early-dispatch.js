@@ -52,7 +52,7 @@ for (const [file] of EARLY) {
   // new.js: Node built-ins only (no npm package either), and no module that could open a socket
   const src = fs.readFileSync(path.join(SRC, 'new.js'), 'utf8');
   const specs = [...src.matchAll(/(?:^import\s+(?:[^'"]*?\s+from\s+)?|import\(\s*)['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-  check('new.js imports only node:fs, node:os, node:path and node:url', specs.length > 0 && specs.every((x) => ['node:fs', 'node:os', 'node:path', 'node:url'].includes(x)), specs.join(','));
+  check('new.js imports only node:crypto (the manifest SHA-256), node:fs, node:os, node:path and node:url', specs.length > 0 && specs.every((x) => ['node:crypto', 'node:fs', 'node:os', 'node:path', 'node:url'].includes(x)), specs.join(','));
   check('new.js reads no environment variable to decide where templates come from or where files go', !/process\.env/.test(src));
 }
 {

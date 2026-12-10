@@ -147,10 +147,12 @@ Limits come from `leeway.config.env`, in the format `leeway-mcp init` writes ($5
 | `leeway.config.env` | the limits |
 | `merchant.ts` | the x402 stub: 127.0.0.1 only, only its own `Host`, x402 v2 `exact` on Base Sepolia USDC, settles nothing |
 | `owner.ts` | `npm run owner -- approve <id> --state <folder>` (also `deny`, `sessions`, `verify`) |
-| `offline.mjs` | `--offline`: the Base Sepolia USDC reads and the reputation lookup answered locally; every other outside connection refused |
+| `offline.mjs` | `--offline`: the Base Sepolia USDC reads (on Leeway's Base Sepolia RPC host only) and the reputation lookup answered locally; loopback IP literals (the merchant stub) pass; every other outside connection refused |
 | `test/run.ts` | `npm test`: the offline run end to end, plus its checks (below) |
 
-Each run's state folder (ledger, approvals, the session and the throwaway key file, mode 600) is a new folder under your OS temp directory; its path is printed and it stays after the run so you can look at it. Your own `~/.leeway-mcp` is never read or written.
+Each run's state folder (ledger, approvals, the session and the throwaway key file, mode 600) is a new folder under your OS temp directory; its path is printed and it stays after the run so you can look at it. Your own `~/.leeway-mcp` is never read or written. Delete it when you are done: on Windows the key file's mode 600 is not enforced, and the folder has your temp folder's permissions. `LEEWAY_DEMO_STATE=<folder>` picks another state folder: a new or empty one, or one an earlier run made (it holds a `.leeway-demo-state` marker); your home folder and anything inside `~/.leeway-mcp` are refused.
+
+The agent always talks to the Leeway server the project starts, over stdio: `LEEWAY_MCP_URL` and `LEEWAY_HTTP_TOKEN` in your shell (a `leeway-mcp http` server elsewhere, possibly on a mainnet) are ignored, so none of the project's settings can be bypassed that way.
 
 ## Test it
 

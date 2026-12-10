@@ -50,6 +50,9 @@ const tgz = info?.[0]?.filename ? path.join(packDir, path.basename(info[0].filen
 if (!check('npm pack builds the package', pack.status === 0 && tgz && fs.existsSync(tgz), (pack.stderr || pack.error?.message || '').slice(-400))) done(1);
 const tplFiles = info[0].files.filter((f) => f.path.startsWith('templates/x402-agent/'));
 const tplBytes = tplFiles.reduce((s, f) => s + f.size, 0);
+const manifest = JSON.parse(fs.readFileSync(path.join(SERVER, 'templates', 'manifest.json'), 'utf8'))['x402-agent'];
+check('the package ships exactly the template files of the manifest (nothing untracked: no .env, node_modules, lockfile or state/)', JSON.stringify(tplFiles.map((f) => f.path.slice('templates/x402-agent/'.length)).sort()) === JSON.stringify(Object.keys(manifest).sort()), tplFiles.map((f) => f.path).join(' '));
+check('...and templates/manifest.json', info[0].files.some((f) => f.path === 'templates/manifest.json'));
 check(`the package ships templates/x402-agent (${tplFiles.length} files, ${tplBytes} bytes; package ${info[0].size} bytes packed, ${info[0].unpackedSize} unpacked)`, tplFiles.some((f) => f.path === 'templates/x402-agent/package.json') && tplFiles.some((f) => f.path === 'templates/x402-agent/_gitignore') && tplFiles.some((f) => f.path === 'templates/x402-agent/test/run.ts'));
 
 /* ---------- 2. install the tarball, `new` from the install, under a network and write guard ---------- */
@@ -70,8 +73,11 @@ const deny = (what) => { try { fs.writeSync(2, 'GUARD: ' + what + '\\n'); } catc
 for (const [o, ks] of [[net, ['connect', 'createConnection']], [net.Socket.prototype, ['connect']], [tls, ['connect']], [dns, ['lookup', 'resolve', 'resolve4', 'resolve6']], [http, ['request', 'get']], [https, ['request', 'get']], [dgram, ['createSocket']]]) for (const k of ks) o[k] = () => deny('network ' + k);
 globalThis.fetch = () => deny('network fetch');
 const allow = path.resolve(process.env.GUARD_ALLOW).toLowerCase();
-const ok = (p) => { const r = path.relative(allow, path.resolve(String(p)).toLowerCase()); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
-for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'rmSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'cpSync', 'writeFile', 'mkdir']) { const orig = fs[k]; fs[k] = (p, ...r) => (ok(p) ? orig(p, ...r) : deny('write ' + k + ' ' + p)); }
+// demo/ itself, or its temporary build folder next to it (.demo.leeway-new-XXXXXX), renamed into place at the end
+const build = (p) => { for (let d = path.resolve(String(p)).toLowerCase(); path.dirname(d) !== d; d = path.dirname(d)) if (path.dirname(d) === path.dirname(allow) && path.basename(d).startsWith('.' + path.basename(allow) + '.leeway-new-')) return true; return false; };
+const ok = (p) => { const r = path.relative(allow, path.resolve(String(p)).toLowerCase()); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)) || build(p); };
+for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'mkdtempSync', 'rmSync', 'rmdirSync', 'unlinkSync', 'copyFileSync', 'symlinkSync', 'cpSync', 'writeFile', 'mkdir']) { const orig = fs[k]; fs[k] = (p, ...r) => (ok(p) ? orig(p, ...r) : deny('write ' + k + ' ' + p)); }
+{ const ren = fs.renameSync; fs.renameSync = (a, b, ...r) => (ok(a) && ok(b) ? ren(a, b, ...r) : deny('rename ' + a + ' -> ' + b)); }
 const open = fs.openSync; fs.openSync = (p, f = 'r', ...r) => (typeof f === 'string' && /^rs?$/.test(f) ? open(p, f, ...r) : ok(p) ? open(p, f, ...r) : deny('open ' + p));
 mod.syncBuiltinESMExports();
 `);

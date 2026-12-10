@@ -5,7 +5,10 @@
 //   shell is dropped for the Leeway processes, which get only what is built here.
 // - State: a new folder in the OS temp directory per run (ledger, approvals, the session, the test wallet's key file),
 //   used as the Leeway processes' home folder, so ~/.leeway-mcp is never read or written. LEEWAY_DEMO_STATE picks
-//   another folder.
+//   another folder: a new or empty one, or one an earlier run made (it holds the .leeway-demo-state marker); your home
+//   folder, Leeway's own state folder and anything inside it are refused.
+// - The Leeway server is always this project's own child process over stdio: LEEWAY_MCP_URL / LEEWAY_HTTP_TOKEN in your
+//   shell (another Leeway server, possibly on a mainnet) are ignored.
 // - Limits: leeway.config.env (the format `leeway-mcp init` writes) is copied to <state>/.leeway-mcp/config.env, where
 //   Leeway reads it as its config file. Leeway treats that file as untrusted: it can only make the defaults stricter.
 // - The wallet: `leeway-mcp init-wallet` makes a throwaway key in the state folder (file mode 600). It holds nothing,
@@ -55,9 +58,33 @@ function cliEnv(state: string): Record<string, string> {
   return { ...env, ...leewaySettings(state) };
 }
 
-/** The state folder: new under the OS temp directory, or LEEWAY_DEMO_STATE. Holds Leeway's config file, copied in. */
-export function prepareState(): string {
-  const state = process.env.LEEWAY_DEMO_STATE ? path.resolve(process.env.LEEWAY_DEMO_STATE) : fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402-agent-'));
+/** The file that marks a folder as a demo state folder (written when the folder is made or first used). */
+export const STATE_MARKER = '.leeway-demo-state';
+const real = (p: string): string => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const inside = (dir: string, p: string): boolean => {
+  const norm = (s: string) => (process.platform === 'win32' ? real(s).toLowerCase() : real(s));
+  const rel = path.relative(norm(dir), norm(p));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+/**
+ * The state folder: new under the OS temp directory, or LEEWAY_DEMO_STATE. Holds Leeway's config file, copied in.
+ * LEEWAY_DEMO_STATE must not be your home folder (Leeway would use your own ~/.leeway-mcp), a folder above it, or
+ * anything inside ~/.leeway-mcp; it must be new, empty, or a state folder an earlier run made.
+ */
+export function prepareState({ env = process.env, home = os.homedir() }: { env?: NodeJS.ProcessEnv; home?: string } = {}): string {
+  let state: string;
+  if (env.LEEWAY_DEMO_STATE) {
+    state = path.resolve(env.LEEWAY_DEMO_STATE);
+    if (inside(state, home)) throw new Error(`LEEWAY_DEMO_STATE (${state}) is your home folder or a folder above it: Leeway would read and write your own ~/.leeway-mcp. Choose a new folder for the demo.`);
+    if (inside(path.join(home, '.leeway-mcp'), state)) throw new Error(`LEEWAY_DEMO_STATE (${state}) is inside Leeway's own state folder (${path.join(home, '.leeway-mcp')}). Choose a new folder for the demo.`);
+    if (fs.existsSync(state)) {
+      if (fs.lstatSync(state).isSymbolicLink() || !fs.statSync(state).isDirectory()) throw new Error(`LEEWAY_DEMO_STATE (${state}) is not a plain folder`);
+      if (fs.readdirSync(state).length && !fs.existsSync(path.join(state, STATE_MARKER))) throw new Error(`LEEWAY_DEMO_STATE (${state}) is a folder with files in it that no demo run made (no ${STATE_MARKER} marker). Choose a new or empty folder.`);
+    } else fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  } else state = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402-agent-'));
+  const marker = path.join(state, STATE_MARKER);
+  if (!fs.existsSync(marker)) fs.writeFileSync(marker, 'state folder of the leeway-mcp x402-agent demo (ledger, approvals, a throwaway key)\n', { flag: 'wx', mode: 0o600 });
   fs.mkdirSync(path.join(state, '.leeway-mcp'), { recursive: true, mode: 0o700 });
   const cfg = path.join(state, '.leeway-mcp', 'config.env');
   if (!fs.existsSync(cfg)) fs.writeFileSync(cfg, fs.readFileSync(path.join(HERE, 'leeway.config.env')), { mode: 0o600 });
@@ -84,7 +111,9 @@ export async function startLeeway({ state = prepareState(), offline = false, too
   if (wallet.status !== 0) throw new Error(`leeway-mcp init-wallet failed:\n${wallet.out}`);
   const address = /address\s+(0x[0-9a-fA-F]{40})/.exec(wallet.out)?.[1] ?? null;
   const args = [...(offline ? ['--import', pathToFileURL(path.join(HERE, 'offline.mjs')).href] : []), SERVER_ENTRY];
-  const client = await connectLeeway({ env: serverEnv(state), args, stderr: 'inherit', name: 'x402-agent-template' });
+  // url and token given as '': connectLeeway would otherwise take LEEWAY_MCP_URL / LEEWAY_HTTP_TOKEN from the shell and
+  // talk to another Leeway server, where none of this project's settings apply. Always stdio, always this server.
+  const client = await connectLeeway({ url: '', token: '', env: serverEnv(state), args, stderr: 'inherit', name: 'x402-agent-template' });
   const guard = createLeewayGuard({ client, include: tools });
   return { guard, state, address, close: () => guard.close() };
 }

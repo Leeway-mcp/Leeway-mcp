@@ -36,7 +36,7 @@
     "start": "node src/index.js",
     "test": "node scripts/run-tests.mjs",
     "bench": "node bench/run.mjs",
-    "prepack": "node scripts/copy-changelog.mjs",
+    "prepack": "node scripts/copy-changelog.mjs && node scripts/check-templates.mjs",
     "sync-site": "node scripts/sync-site.mjs",
     "test:sign-or-dont": "node test/sign-or-dont.js",
     "update-psl": "node scripts/update-psl.mjs",

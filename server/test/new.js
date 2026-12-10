@@ -10,11 +10,20 @@
 //   - no socket, DNS, HTTP or fetch, and no write outside the target: guarded in this process and in the CLI child
 //   - nothing is written under the scratch HOME's .leeway-mcp (a broken config.env there does not stop `new`)
 //   - the size budget of server/templates, and `templates` in package.json "files"
+//   - the manifest: a template folder holding anything its manifest entry does not list (.env, node_modules, a lockfile,
+//     state/, any other file) or a listed file that differs is refused before anything is written; prepack runs
+//     scripts/check-templates.mjs, which passes on the shipped templates (tracked files only, no secret)
+//   - the copy is built in a temporary folder next to the target and renamed into place: a folder swapped for a junction
+//     during the copy stops it with nothing written outside and nothing left behind; a current folder reached through a
+//     junction works; a project named after one of its own dependencies (leeway-mcp) is refused
+//   - the secret scanner catches every known shape (hex keys with and without 0x, bot tokens, sk-/ghp_ keys, seed
+//     phrases, passphrases, webhook URLs); the mainnet list comes from data.js; settings.ts is pinned by its SHA-256
 // HOME, USERPROFILE, APPDATA, LOCALAPPDATA and the temp folders point into a scratch folder before new.js is imported.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +39,8 @@ Object.assign(process.env, {
 if (path.resolve(os.homedir()) !== path.resolve(isoHome)) { console.error(`refusing to run: os.homedir() is still ${os.homedir()}`); process.exit(1); }
 
 const N = await import('../src/new.js');
+const CT = await import('../scripts/check-templates.mjs');
+const D = await import('../src/data.js');
 const VERSION = JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8')).version;
 
 let failed = 0;
@@ -49,12 +60,19 @@ write(path.join(TPL, 'no-pin', 'package.json'), JSON.stringify({ name: 'x', depe
 write(path.join(TPL, 'big', 'package.json'), JSON.stringify(PKG));
 write(path.join(TPL, 'big', 'blob.bin'), Buffer.alloc(N.MAX_TEMPLATE_BYTES + 1));
 write(path.join(TPL, 'linked', 'package.json'), JSON.stringify(PKG));
+write(path.join(TPL, 'stray', 'package.json'), JSON.stringify(PKG));
+write(path.join(TPL, 'stray', 'index.mjs'), 'export {};\n');
+const MANIFEST = Object.fromEntries(['demo-app', 'no-pin', 'stray'].map((n) => [n, N.buildManifest(path.join(TPL, n))]));
+const sha = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+MANIFEST.big = { 'package.json': sha(path.join(TPL, 'big', 'package.json')), 'blob.bin': sha(path.join(TPL, 'big', 'blob.bin')) }; // above the size limit: buildManifest refuses it
+MANIFEST.linked = { 'package.json': N.buildManifest(path.join(TPL, 'demo-app'))['package.json'] };
+fs.writeFileSync(path.join(TPL, N.MANIFEST_FILE), JSON.stringify(MANIFEST));
 const outsideSecret = path.join(scratch, 'outside');
 write(path.join(outsideSecret, 'secret.txt'), 'not for copying');
 const linkedOk = mkLink(outsideSecret, path.join(TPL, 'linked', 'escape'));
 const REG = {
   'demo-app': { description: 'a demo', next: ['cd {dir}', 'npm install', 'npm start'], note: 'Testnet only.' },
-  'no-pin': { description: 'x' }, big: { description: 'x' }, linked: { description: 'x' },
+  'no-pin': { description: 'x' }, big: { description: 'x' }, linked: { description: 'x' }, stray: { description: 'x' },
 };
 const work = path.join(scratch, 'work');
 fs.mkdirSync(work);
@@ -68,12 +86,15 @@ function guard() {
   const deny = (o, k) => { const orig = o[k]; restore.push(() => { o[k] = orig; }); o[k] = function guarded() { attempts.net.push(k); throw new Error(`new test guard: ${k}`); }; };
   for (const [o, ks] of [[netMod.default, ['connect', 'createConnection']], [netMod.default.Socket.prototype, ['connect']], [tlsMod.default, ['connect']], [dnsMod.default, ['lookup', 'resolve', 'resolve4', 'resolve6']], [dnsMod.default.promises, ['lookup', 'resolve']], [httpMod.default, ['request', 'get']], [httpsMod.default, ['request', 'get']], [dgramMod.default, ['createSocket']], [globalThis, ['fetch']]]) for (const k of ks) deny(o, k);
   const rec = (k, i = 0) => { const orig = fs[k]; restore.push(() => { fs[k] = orig; }); fs[k] = function recorded(...a) { attempts.write.push([k, String(a[i])]); return orig.apply(fs, a); }; };
-  for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'rmSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'createWriteStream', 'cpSync']) rec(k);
+  for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'mkdtempSync', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'createWriteStream', 'cpSync']) rec(k);
   const openSync = fs.openSync; restore.push(() => { fs.openSync = openSync; });
   fs.openSync = function recordedOpen(p, flags = 'r', ...r) { if (!(typeof flags === 'string' && /^rs?$/.test(flags))) attempts.write.push(['openSync', String(p)]); return openSync.call(fs, p, flags, ...r); };
 }
 const unguard = () => { while (restore.length) restore.pop()(); };
-const writesOutside = (root) => attempts.write.filter(([, p]) => !N.isInside(root, path.resolve(work, p)));
+// inside the target, or inside its temporary build folder next to it (.<name>.leeway-new-XXXXXX)
+const inBuild = (root, p) => { const a = path.resolve(work, p); return path.dirname(a).toLowerCase() === path.dirname(root).toLowerCase() ? path.basename(a).startsWith(N.BUILD_PREFIX(path.basename(root))) : [...N.ancestors(a)].some((d) => path.dirname(d).toLowerCase() === path.dirname(root).toLowerCase() && path.basename(d).startsWith(N.BUILD_PREFIX(path.basename(root)))); };
+const writesOutside = (root) => attempts.write.filter(([, p]) => !N.isInside(root, path.resolve(work, p)) && !inBuild(root, p));
+const buildLeftovers = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /\.leeway-new-/.test(n)) : []);
 
 /* ---------- 1. template names ---------- */
 const BAD_NAMES = ['', '..', '.', '../demo-app', 'demo-app/..', 'demo-app/../big', '/etc', '/demo-app', 'C:\\demo-app', 'c:demo-app', '\\\\server\\share', '\\demo-app', 'demo-app\\', 'Demo-App', 'DEMO-APP', 'demo_app', 'demo-app ', ' demo-app', 'demo--app', '-demo', 'demo-', 'demo-app\u0000', 'demo-app%2f..', '__proto__', 'constructor', 'toString', 'hasOwnProperty', 'x402-agent', 'nope', 'a'.repeat(65)];
@@ -107,6 +128,8 @@ check('...byte for byte (all but package.json)', ['README.md', 'src/index.mjs', 
 check('...the result lists the files written', res.files?.length === 5 && res.version === VERSION);
 check('no network call during the copy (socket, TLS, DNS, HTTP, UDP, fetch guarded)', attempts.net.length === 0, attempts.net.join(','));
 check('every write of the copy is inside the new folder', attempts.write.length > 0 && writesOutside(target).length === 0, JSON.stringify(writesOutside(target)));
+check('...nothing is written under the target\'s name before the finished copy is renamed into place', attempts.write.filter(([, p]) => N.isInside(target, path.resolve(work, p))).every(([k]) => k === 'chmodSync') && attempts.write.some(([k, p]) => k === 'renameSync' && inBuild(target, p)), JSON.stringify(attempts.write.filter(([, p]) => N.isInside(target, path.resolve(work, p)))));
+check('...and no temporary build folder is left behind', buildLeftovers(work).length === 0, buildLeftovers(work).join(','));
 check('every file is created exclusively (O_EXCL "wx" in new.js, nothing else writes)', /writeFileSync\(abs, data, \{ flag: 'wx'/.test(fs.readFileSync(path.join(SERVER, 'src', 'new.js'), 'utf8')) && (fs.readFileSync(path.join(SERVER, 'src', 'new.js'), 'utf8').match(/writeFileSync\(/g) ?? []).length === 1);
 {
   attempts.write.length = 0;
@@ -155,6 +178,30 @@ check('every file is created exclusively (O_EXCL "wx" in new.js, nothing else wr
   }
   const missing = throwsWith(() => N.createProject('demo-app', 'mm', opts({ templatesDir: path.join(scratch, 'nowhere') })), /missing from this installation/);
   check('a template folder missing from the installation is refused', Boolean(missing) && !fs.existsSync(path.join(work, 'mm')));
+  // untracked files left in an installation: refused before anything is written, whatever they are
+  const strays = { '.env': 'OPENAI_API_KEY=x\n', 'node_modules/x/index.js': '1', 'package-lock.json': '{}', 'state/.leeway-mcp/agent-key.json': '{}', 'extra.txt': 'not listed', 'debug.log': 'x' };
+  for (const [rel, data] of Object.entries(strays)) {
+    const at = path.join(TPL, 'stray', ...rel.split('/'));
+    write(at, data);
+    const e = throwsWith(() => N.createProject('stray', 'st', opts()), /never belongs in a template|not in its manifest/);
+    check(`a template holding an untracked ${rel} is refused before anything is written`, Boolean(e) && JSON.stringify(tree(work)) === JSON.stringify(before) && buildLeftovers(work).length === 0, e?.message);
+    fs.rmSync(path.join(TPL, 'stray', rel.split('/')[0]), { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(TPL, 'stray', 'index.mjs'), 'export const changed = 1;\n');
+  check('a template file that differs from its manifest (SHA-256) is refused', Boolean(throwsWith(() => N.createProject('stray', 'st', opts()), /differs from its manifest/)) && JSON.stringify(tree(work)) === JSON.stringify(before));
+  fs.writeFileSync(path.join(TPL, 'stray', 'index.mjs'), 'export {};\n');
+  fs.rmSync(path.join(TPL, 'stray', 'index.mjs'));
+  check('a file listed in the manifest but missing is refused', Boolean(throwsWith(() => N.createProject('stray', 'st', opts()), /is missing index\.mjs/)) && JSON.stringify(tree(work)) === JSON.stringify(before));
+  fs.writeFileSync(path.join(TPL, 'stray', 'index.mjs'), 'export {};\n');
+  write(path.join(TPL, 'nomani', 'package.json'), JSON.stringify(PKG));
+  const nm = throwsWith(() => N.createProject('nomani', 'st', opts({ templates: { ...REG, nomani: { description: 'x' } } })), /no entry in the template manifest/);
+  check('a template with no manifest entry is refused', Boolean(nm) && JSON.stringify(tree(work)) === JSON.stringify(before));
+  fs.rmSync(path.join(TPL, 'nomani'), { recursive: true, force: true });
+  // a project named after one of its own dependencies: npm would refuse to install it (ENOSELF)
+  for (const dep of ['leeway-mcp', 'other', 'Leeway-MCP']) {
+    const e = (() => { try { N.createProject('demo-app', dep, opts()); return null; } catch (x) { return x; } })();
+    check(`a folder named ${dep} (a dependency's name as the project name) is refused, exit 2, nothing created`, e?.exitCode === 2 && /own dependencies/.test(e.message) && !fs.existsSync(path.join(work, dep)), e?.message);
+  }
 }
 
 /* ---------- 4. symlinks and junctions ---------- */
@@ -179,6 +226,26 @@ if (links) {
   const r = (() => { try { return N.createProject('demo-app', 'ok', opts({ cwd: elsewhere })); } catch (x) { return x; } })();
   check('a folder inside the current one is fine (the current folder and its parents are not checked)', r.target === path.join(elsewhere, 'ok'), r.message);
   fs.rmSync(path.join(elsewhere, 'ok'), { recursive: true, force: true });
+  // the current folder itself reached through a junction (cd into a junction): works, lands in the real folder
+  const realCwd = path.join(scratch, 'real-cwd');
+  fs.mkdirSync(realCwd);
+  const viaCwd = path.join(scratch, 'cwd-link');
+  if (mkLink(realCwd, viaCwd)) {
+    const rj = (() => { try { return N.createProject('demo-app', 'proj', opts({ cwd: viaCwd })); } catch (x) { return x; } })();
+    check('a current folder reached through a junction works (compared with its real location)', rj.target === path.join(viaCwd, 'proj') && tree(path.join(realCwd, 'proj')).length === 8, rj.message);
+    check('...and leaves no temporary folder', buildLeftovers(realCwd).length === 0);
+  }
+  check('refused targets left no temporary build folder in the work folder', buildLeftovers(work).length === 0, buildLeftovers(work).join(','));
+  // a folder swapped for a junction while the copy runs (the race the build folder closes): stopped, nothing written
+  // through the junction, nothing left behind
+  const outside2 = path.join(scratch, 'race-outside');
+  fs.mkdirSync(outside2);
+  const mk = fs.mkdirSync;
+  fs.mkdirSync = function swapping(p, ...r) { const out = mk.call(fs, p, ...r); if (typeof p === 'string' && /leeway-new-.*[\\/]sub$/.test(p)) { fs.rmdirSync(p); fs.symlinkSync(outside2, p, process.platform === 'win32' ? 'junction' : 'dir'); } return out; };
+  let raced;
+  try { raced = N.createProject('demo-app', 'raced', opts()); } catch (x) { raced = x; } finally { fs.mkdirSync = mk; }
+  check('a folder swapped for a junction during the copy stops it (no project, nothing written through the junction)', raced instanceof Error && /changed while copying/.test(raced.message) && !fs.existsSync(path.join(work, 'raced')) && tree(outside2).length === 0, raced?.message);
+  check('...and its temporary build folder is removed (the junction itself, not what it points to)', buildLeftovers(work).length === 0 && fs.existsSync(outside2), buildLeftovers(work).join(','));
 }
 
 /* ---------- 5. Windows and POSIX paths (pure helpers) ---------- */
@@ -220,9 +287,13 @@ const deny = (what) => { try { fs.writeSync(2, 'GUARD: ' + what + '\\n'); } catc
 for (const [o, ks] of [[net, ['connect', 'createConnection']], [net.Socket.prototype, ['connect']], [tls, ['connect']], [dns, ['lookup', 'resolve', 'resolve4', 'resolve6']], [dns.promises, ['lookup', 'resolve']], [http, ['request', 'get']], [https, ['request', 'get']], [dgram, ['createSocket']]]) for (const k of ks) o[k] = () => deny('network ' + k);
 globalThis.fetch = () => deny('network fetch');
 const allow = process.env.GUARD_ALLOW ? path.resolve(process.env.GUARD_ALLOW) : null;
-const ok = (p) => { if (!allow) return false; const r = path.relative(allow.toLowerCase(), path.resolve(String(p)).toLowerCase()); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+const inside = (dir, p) => { const r = path.relative(dir.toLowerCase(), path.resolve(String(p)).toLowerCase()); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+// the target, or its temporary build folder next to it (.<name>.leeway-new-XXXXXX, and the mkdtemp prefix itself)
+const build = (p) => { const a = path.resolve(String(p)); for (let d = a; path.dirname(d) !== d; d = path.dirname(d)) if (path.dirname(d).toLowerCase() === path.dirname(allow).toLowerCase() && path.basename(d).startsWith('.' + path.basename(allow) + '.leeway-new-')) return true; return false; };
+const ok = (p) => Boolean(allow) && (inside(allow, p) || build(p));
 let inAllowed = 0; // a guarded call whose path was allowed: its own writeSync calls go through
-for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'rmSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'createWriteStream', 'writeFile', 'appendFile', 'mkdir', 'rm', 'unlink', 'rename', 'cpSync']) { const orig = fs[k]; fs[k] = (p, ...r) => { if (!ok(p)) return deny('write ' + k + ' ' + p); inAllowed++; try { return orig(p, ...r); } finally { inAllowed--; } }; }
+for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'mkdtempSync', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'createWriteStream', 'writeFile', 'appendFile', 'mkdir', 'mkdtemp', 'rm', 'rmdir', 'unlink', 'rename', 'cpSync']) { const orig = fs[k]; fs[k] = (p, ...r) => { if (!ok(p)) return deny('write ' + k + ' ' + p); inAllowed++; try { return orig(p, ...r); } finally { inAllowed--; } }; }
+{ const ren = fs.renameSync; fs.renameSync = (a, b, ...r) => (ok(b) ? ren(a, b, ...r) : deny('rename to ' + b)); }
 const open = fs.openSync; fs.openSync = (p, f = 'r', ...r) => (typeof f === 'string' && /^rs?$/.test(f) ? open(p, f, ...r) : ok(p) ? open(p, f, ...r) : deny('open ' + f + ' ' + p));
 const ws = fs.writeSync; fs.writeSync = (fd, ...r) => (fd === 1 || fd === 2 || inAllowed ? ws(fd, ...r) : deny('writeSync fd ' + fd));
 mod.syncBuiltinESMExports();
@@ -257,11 +328,11 @@ const snap = (d) => tree(d).map((r) => { const a = path.join(d, ...r.replace(/\/
   // the shipped template, through the CLI: no socket, writes only in the new folder
   const demo = path.join(cliWork, 'demo');
   const made = cli(['new', 'x402-agent', 'demo'], { allow: demo });
-  check('CLI `new x402-agent demo`: exit 0, no socket, writes only inside demo/', made.status === 0 && !/GUARD/.test(made.stderr) && JSON.stringify(fs.readdirSync(cliWork)) === '["demo"]', `${made.status} ${made.stderr}`);
+  check('CLI `new x402-agent demo`: exit 0, no socket, writes only inside demo/ (and its temporary build folder, gone afterwards)', made.status === 0 && !/GUARD/.test(made.stderr) && JSON.stringify(fs.readdirSync(cliWork)) === '["demo"]', `${made.status} ${made.stderr}`);
   check('...prints the folder, the pinned version and the next three commands', made.stdout.includes(`Created x402-agent in ${demo}`) && made.stdout.includes(`leeway-mcp pinned to ${VERSION}`) && made.stdout.replace(/\r/g, '').includes('Next:\n  cd demo\n  npm install\n  npm start\n'), made.stdout);
   const shipped = tree(path.join(N.TEMPLATES_DIR, 'x402-agent')).map((r) => r.replace(/(^|\/)_gitignore$/, '$1.gitignore')).sort();
   check('...every template file, nothing else', JSON.stringify(tree(demo).sort()) === JSON.stringify(shipped), tree(demo).join(' '));
-  check('...package.json: leeway-mcp pinned exactly', JSON.parse(fs.readFileSync(path.join(demo, 'package.json'), 'utf8')).dependencies['leeway-mcp'] === VERSION);
+  check('...package.json: leeway-mcp pinned exactly', (() => { try { return JSON.parse(fs.readFileSync(path.join(demo, 'package.json'), 'utf8')).dependencies['leeway-mcp'] === VERSION; } catch { return false; } })());
   const before = snap(demo);
   const again = cli(['new', 'x402-agent', 'demo'], { allow: demo });
   check('CLI: a second `new x402-agent demo` is refused (exit 1) and changes nothing', again.status === 1 && /is not empty/.test(again.stderr) && snap(demo) === before, `${again.status} ${again.stderr}`);
@@ -276,6 +347,33 @@ const snap = (d) => tree(d).map((r) => { const a = path.join(d, ...r.replace(/\/
 // Package-size budget: at most four templates are planned (PLAN-1.4.0, item 2); the first one is about 44 KB unpacked
 const TEMPLATES_BUDGET_BYTES = 160 * 1024; // all of server/templates together (unpacked bytes, as npm pack lists them)
 const TEMPLATE_BUDGET_BYTES = 56 * 1024; // any one template
+const WORDS = await CT.loadWordlist();
+const TESTNETS = Object.entries(D.CHAINS).filter(([, c]) => c.testnet === true).map(([k]) => k).sort();
+const MAINNETS = Object.keys(D.CHAINS).filter((k) => !TESTNETS.includes(k));
+// settings.ts of x402-agent, pinned: CHAIN base-sepolia, ALLOW_MAINNET false. Changing it needs this test changed too.
+const SETTINGS_SHA256 = { 'x402-agent': 'ef9487ed82840a6e83ec4355bfae9ca297eae2ac93afd3268211364b28f28435' };
+{
+  // the scanner itself: every shape the red team found missing is caught, and plain code is not
+  const samples = { telegram: 'LEEWAY_TELEGRAM_BOT_TOKEN=7312345678:AAH3kQ9xYzAbCdEfGhIjKlMnOpQrStUvWxY', hexNo0x: 'const key = "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";', hex0x: 'k = 0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318', openai: 'OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789', mnemonic: 'const words = "test test test test test test test test test test test junk";', ghp: 'const gh = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";', passphrase: 'LEEWAY_OWNER_PASSPHRASE=correct horse battery staple', webhook: 'LEEWAY_SLACK_WEBHOOK=https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXXXXXX', quotedToken: "LEEWAY_HTTP_TOKEN: 'abcdef0123456789abcdef'", stripe: 'sk_live_abcdefgh1234' };
+  check('the BIP-39 word list is available to the scanner (@scure/bip39)', WORDS?.size === 2048);
+  const missed = Object.entries(samples).filter(([, t]) => CT.secretFindings(t, WORDS).length === 0).map(([k]) => k);
+  check('the template scanner catches every known secret shape', missed.length === 0, missed.join(','));
+  const plain = ["token: '',", 'LEEWAY_HTTP_TOKEN: otherToken,', "const otherToken = 'o'.repeat(32);", 'const USDC = \'0x036cbd53842c5426634e7929541ec2318f3dcf7e\';', 'Buy the forecast, the tides and the air quality report.'];
+  check('...and plain code is not flagged', plain.every((t) => CT.secretFindings(t, WORDS).length === 0), plain.filter((t) => CT.secretFindings(t, WORDS).length).join(' | '));
+  check('the mainnet list comes from data.js (every chain without testnet: true)', MAINNETS.includes('base') && MAINNETS.includes('ethereum') && MAINNETS.includes('robinhood') && !MAINNETS.includes('base-sepolia') && MAINNETS.length + TESTNETS.length === Object.keys(D.CHAINS).length);
+  const leewayTs = fs.readFileSync(path.join(N.TEMPLATES_DIR, 'x402-agent', 'leeway.ts'), 'utf8');
+  const tn = /export const TESTNETS: readonly string\[\] = Object\.freeze\((\[[^\]]*\])\)/.exec(leewayTs);
+  check('x402-agent leeway.ts TESTNETS is exactly the testnets of data.js', Boolean(tn) && JSON.stringify(JSON.parse(tn[1].replace(/'/g, '"')).sort()) === JSON.stringify(TESTNETS), tn?.[1]);
+  check('x402-agent leeway.ts passes the checked chain only (LEEWAY_EXECUTION_CHAINS: assertChain())', /const chain = assertChain\(\);/.test(leewayTs) && /LEEWAY_EXECUTION_CHAINS: chain,/.test(leewayTs) && (leewayTs.match(/LEEWAY_EXECUTION_CHAINS:/g) ?? []).length === 1);
+  check('x402-agent leeway.ts never connects to LEEWAY_MCP_URL (url and token given as empty strings)', /connectLeeway\(\{ url: '', token: '',/.test(leewayTs) && (leewayTs.match(/connectLeeway\(/g) ?? []).length === 1);
+  for (const [name, pin] of Object.entries(SETTINGS_SHA256)) {
+    const got = createHash('sha256').update(fs.readFileSync(path.join(N.TEMPLATES_DIR, name, 'settings.ts'))).digest('hex');
+    check(`template ${name}: settings.ts is exactly the pinned one (SHA-256 ${pin.slice(0, 12)}…)`, got === pin, got);
+  }
+  const problems = await CT.checkTemplates();
+  check('scripts/check-templates.mjs (prepack): the shipped templates are exactly their manifest, tracked, with no secret', problems.length === 0, problems.join(' | '));
+  check('package.json prepack runs scripts/check-templates.mjs', /check-templates\.mjs/.test(JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8')).scripts.prepack));
+}
 {
   const pkg = JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8'));
   check('package.json "files" ships templates/', pkg.files.includes('templates'));
@@ -296,16 +394,17 @@ const TEMPLATE_BUDGET_BYTES = 56 * 1024; // any one template
     check(`template ${name}: every other dependency pinned to an exact version`, exact);
     const hasDot = tree(path.join(dir, name)).some((r) => r.split('/').some((p) => p.startsWith('.')));
     check(`template ${name}: no dot-file (npm pack drops .gitignore and .npmrc; ship _gitignore)`, !hasDot);
-    // no secret and no mainnet setting ships: no 32-byte hex value, no key or token assignment, no seed phrase
-    // placeholder, no LEEWAY_AGENT_KEY / LEEWAY_EXECUTION_CHAINS value, no mainnet in an execution-chain setting
+    // no secret and no mainnet setting ships (scripts/check-templates.mjs secretFindings: the same scan prepack runs)
     const texts = tree(path.join(dir, name)).filter((r) => !r.endsWith('/')).map((r) => [r, fs.readFileSync(path.join(dir, name, ...r.split('/')), 'utf8')]);
-    const secretish = texts.filter(([, t]) => /0x[0-9a-fA-F]{64}/.test(t) || /(PRIVATE_KEY|SECRET|TOKEN|MNEMONIC|SEED_PHRASE)\s*[=:]\s*['"]?[A-Za-z0-9+/_-]{16,}/i.test(t) || /sk_(live|test)_[A-Za-z0-9]{8,}/.test(t) || /LEEWAY_AGENT_KEY\s*[=:]\s*['"]?0x/i.test(t)).map(([r]) => r);
-    check(`template ${name}: no key, token or seed phrase in any file`, secretish.length === 0, secretish.join(','));
-    const MAINNETS = ['base', 'ethereum', 'polygon', 'arbitrum', 'avalanche', 'optimism', 'bsc', 'gnosis', 'celo', 'mode', 'robinhood'];
+    const secretish = texts.filter(([, t]) => CT.secretFindings(t, WORDS).length).map(([r, t]) => `${r}: ${CT.secretFindings(t, WORDS).join('; ')}`);
+    check(`template ${name}: no key, token, passphrase, webhook URL or seed phrase in any file`, secretish.length === 0, secretish.join(' | '));
     // (test/ files are left out: they hold mainnet values on purpose, to show they are refused)
     const chainSettings = texts.filter(([r]) => !r.startsWith('test/')).flatMap(([r, t]) => [...t.matchAll(/LEEWAY_EXECUTION_CHAINS\s*(?:=\s*|:\s*['"])([a-z0-9,-]+)/gi), ...t.matchAll(/export const CHAIN(?::\s*\w+)?\s*=\s*['"]([^'"]+)['"]/g)].map((m) => [r, m[1]]));
-    check(`template ${name}: every chain it sets is a testnet`, chainSettings.every(([, v]) => v.split(',').every((c) => !MAINNETS.includes(c.trim()))), JSON.stringify(chainSettings));
+    check(`template ${name}: every chain it sets is a testnet (mainnets: data.js CHAINS without testnet: true)`, chainSettings.every(([, v]) => v.split(',').every((c) => !MAINNETS.includes(c.trim()))), JSON.stringify(chainSettings));
     check(`template ${name}: no mainnet switch turned on (ALLOW_MAINNET stays false)`, texts.every(([, t]) => !/export const ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!\s|false;)/.test(t)));
+    // only settings.ts may set CHAIN or ALLOW_MAINNET, and only as shipped; no other file exports, re-exports or assigns them
+    const setters = texts.filter(([r]) => r !== 'settings.ts' && !r.startsWith('test/')).filter(([, t]) => /\b(?:export\s+(?:const|let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|as\s+(?:CHAIN|ALLOW_MAINNET)\b|(?:let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|^\s*(?:CHAIN|ALLOW_MAINNET)\s*=(?!=))/m.test(t)).map(([r]) => r);
+    check(`template ${name}: CHAIN and ALLOW_MAINNET are set in settings.ts only`, setters.length === 0, setters.join(','));
   }
   check(`server/templates: ${total} bytes in all, within the ${TEMPLATES_BUDGET_BYTES}-byte package budget`, total <= TEMPLATES_BUDGET_BYTES);
   check('runningVersion() is the version index.js reports', N.runningVersion() === /const VERSION = '([^']+)'/.exec(fs.readFileSync(INDEX, 'utf8'))[1]);
