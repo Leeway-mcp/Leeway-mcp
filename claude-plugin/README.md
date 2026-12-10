@@ -1,6 +1,6 @@
 # Leeway plugin for Claude Code
 
-Leeway: spending guardrails for AI agents. This plugin adds the [Leeway MCP server](https://github.com/Leeway-mcp/Leeway-mcp) (npm: [`leeway-mcp`](https://www.npmjs.com/package/leeway-mcp)) and a few skills to Claude Code. Before Claude pays, swaps, approves or sends anything, it checks the recipient, the token and the exact transaction with Leeway's tools, asks Leeway's policy engine, and tells you plainly whether it looks OK, needs your approval, or should not go ahead. When Leeway refuses something, Claude explains why and what you, the owner, can do. Nothing in the plugin can approve or spend: approvals stay with you, outside Claude Code.
+Leeway: spending limits, approvals and a verifiable ledger for AI agents that pay, in front of the wallet you already use. This plugin is the read-only start: it adds the [Leeway MCP server](https://github.com/Leeway-mcp/Leeway-mcp) (npm: [`leeway-mcp`](https://www.npmjs.com/package/leeway-mcp)) and a few skills to Claude Code. Before Claude pays, swaps, approves or sends anything, it checks the recipient, the token and the exact transaction with Leeway's tools, asks Leeway's policy engine, and tells you plainly whether it looks OK, needs your approval, or should not go ahead. When Leeway refuses something, Claude explains why and what you, the owner, can do. Nothing in the plugin can approve or spend: approvals stay with you, outside Claude Code. When you let an agent pay, the limits, your approvals and the ledger come from a Leeway server you set up yourself, signing with its own agent key or, through Leeway Firewall, in front of a wallet you already use (see [Turning signing on](#turning-signing-on)).
 
 ## Install
 
@@ -55,7 +55,7 @@ No skill pre-approves a tool (`allowed-tools` is never set), and no skill or hoo
 
 ## Turning signing on
 
-The plugin's server never signs. The plugin sets `LEEWAY_PROFILE` and `LEEWAY_EXECUTION` in the server's environment, and `~/.leeway-mcp/config.env` cannot override environment settings. To let an agent sign (Base Sepolia testnet by default), add Leeway as your own MCP server with the settings you choose, as the [main README](https://github.com/Leeway-mcp/Leeway-mcp#readme) describes: a wallet, an owner key and an approval channel. The skills work with that server too. Every spend still goes through simulation, the policy engine and your approval.
+The plugin's server never signs. The plugin sets `LEEWAY_PROFILE` and `LEEWAY_EXECUTION` in the server's environment, and `~/.leeway-mcp/config.env` cannot override environment settings. To let an agent sign (Base Sepolia testnet by default), add Leeway as your own MCP server with the settings you choose, as the [main README](https://github.com/Leeway-mcp/Leeway-mcp#readme) describes: a wallet, an owner key and an approval channel. To keep the wallet you already use, put [Leeway Firewall](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/FIREWALL.md) (`npx leeway-mcp proxy`, a local JSON-RPC proxy that holds no key) in front of it instead. The skills work with that server too. Every spend still goes through simulation, the policy engine and your approval.
 
 ## Changelog
 
