@@ -10,6 +10,10 @@
 //   paused   grace ran out (or a wallet the pass needed was removed): perks off, watches beyond the free tier paused
 //            (not deleted). Resumes by itself once the window minimum is back at the threshold.
 //
+// The only way into active, from any state, is windowMin >= threshold, read twice: the first eligible read sets
+// eligibleSince, and the pass turns active only on a later eligible read at least cfg.activationConfirmMs (15 min)
+// after it (red team AO P2-2: a lagging RPC node can make one read look better than the chain). A read that is not
+// eligible, or a reconciliation failure, clears eligibleSince. The due sweep picks the second read up on time.
 // The only way into active, from any state, is windowMin >= threshold. A dip stays inside the window for the whole
 // window, and grace is shorter than the window (config validation), so a pass that dipped always pauses before it can
 // recover, and one bag of tokens can never keep two passes on: the member it moves to waits the full window, the member
@@ -32,6 +36,7 @@ function serial(store, id, fn) {
 }
 export const utc = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
+export const confirmMsOf = (cfg) => cfg.activationConfirmMs ?? 15 * 60_000;
 /**
  * Pure state transition. prev: the stored member; m: a measure from holding.measure (with wallets = counted wallets,
  * dipAt = when the combined balance first fell below the threshold inside the window).
@@ -45,6 +50,14 @@ export function transition(prev, m, { now, cfg, reason = 'recheck' }) {
   if (!m.wallets) return to('none', prev.state === 'active' || prev.state === 'grace' ? 'ended' : null);
   if (m.eligible) {
     if (prev.state === 'active') return to('active');
+    const seen = prev.eligibleSince ?? null;
+    const wait = confirmMsOf(cfg); // config.json cannot set less than 15 minutes; 0 only in the older state-machine tests
+    if (wait > 0 && (seen === null || now - seen < wait)) {
+      // first consistent read: wait for the second one (grace still ends on time)
+      if (prev.state === 'grace') return removal || now >= (prev.graceEnds ?? 0) ? to('paused', 'paused') : to('grace');
+      if (prev.state === 'paused') return to('paused');
+      return to('pending');
+    }
     return to('active', prev.state === 'grace' ? 'recovered' : prev.state === 'paused' ? 'resumed' : 'activated');
   }
   if (prev.state === 'active') {
@@ -80,8 +93,9 @@ export function passView(member, cfg, now) {
   if (!v.open || !member) return v;
   v.crew = v.state === 'active' || (v.state === 'grace' && (member.graceEnds ?? 0) > now);
   if (v.state === 'grace') { v.graceEnds = member.graceEnds; v.backAt = earliestBack(member, cfg, now); }
-  if ((v.state === 'pending' || v.state === 'paused') && member.heldSince && member.current !== null && member.current >= T) {
-    v.activeAt = member.heldSince + cfg.windowMs;
+  if ((v.state === 'pending' || v.state === 'paused') && member.current !== null && member.current >= T && (member.heldSince || member.eligibleSince)) {
+    // eligible once already: active after the confirming read; otherwise once the window has passed
+    v.activeAt = Math.max(member.heldSince ? member.heldSince + cfg.windowMs : 0, member.eligibleSince ? member.eligibleSince + confirmMsOf(cfg) : 0);
     v.countdownMs = Math.max(0, v.activeAt - now);
   }
   return v;
@@ -126,14 +140,16 @@ export function eventMessage(event, member, cfg, { reason = 'recheck', now = Dat
  * Telegram texts about a wallet move (HTML). kind: 'notice' (to the member the wallet would leave), 'incoming' (to the
  * member it would join), 'done-from', 'done-to', 'cancelled' (to the member it would have joined).
  */
-export function moveMessage(kind, { address, effectiveAt = null, label = null } = {}) {
+export function moveMessage(kind, { address, effectiveAt = null, label = null, signToKeep = false } = {}) {
   const w = `<code>${esc(maskAddr(address))}</code>`;
   const who = label ? ` (${esc(label)})` : '';
   switch (kind) {
     case 'notice': return [
       `<b>Wallet move requested.</b> Another Telegram account${who} signed in with your linked wallet ${w} and asked to link it.`,
       `It stays yours and keeps backing your Crew Pass until <b>${esc(utc(effectiveAt))}</b>; then it moves to that account and your pass loses it.`,
-      `To keep it, send <code>/keep ${esc(maskAddr(address))}</code> before then. If you did not sign this, the wallet's keys may be compromised: move your funds to a safe wallet.`,
+      signToKeep
+        ? 'It was linked from a Telegram account without a @username, so only a fresh signature from the wallet keeps it: to keep it, send /crew and sign in with it again before then. If you did not sign this, the wallet\'s keys may be compromised: move your funds to a safe wallet.'
+        : `To keep it, send <code>/keep ${esc(maskAddr(address))}</code> before then. If you did not sign this, the wallet's keys may be compromised: move your funds to a safe wallet.`,
     ].join('\n');
     case 'incoming': return `Wallet ${w} already backs another member's Crew Pass. It moves to your account on <b>${esc(utc(effectiveAt))}</b> unless that member keeps it, and it does not count for your pass until then.`;
     case 'done-from': return `Wallet ${w} moved to another Telegram account after the notice period. It no longer backs your Crew Pass (/status).`;
@@ -156,14 +172,20 @@ async function evaluateOnce({ store, holding, cfg, exclusions, memberId, reason:
   let excluded;
   try { excluded = exclusions(); } catch (e) { log(e.message); return { ok: false, error: 'exclusions-invalid' }; }
   let m;
-  try { m = await holding.measure(store.walletsOf(memberId).map((w) => w.address), { excluded, snap }); } catch (e) { log(`holding read failed: ${String(e.message).slice(0, 160)}`); return { ok: false, error: 'chain-unavailable' }; }
+  try { m = await holding.measure(store.walletsOf(memberId).map((w) => w.address), { excluded, snap }); } catch (e) {
+    log(`holding read failed: ${String(e.message).slice(0, 160)}`);
+    if (e?.kind === 'busy') return { ok: false, error: 'busy' };
+    if (e?.kind === 'mismatch') { if (store.clearEligible) store.clearEligible(memberId); return { ok: false, error: 'chain-inconsistent' }; }
+    return { ok: false, error: 'chain-unavailable' };
+  }
   const cur = store.getMember(memberId);
   if (!cur) return { ok: false, error: 'deleted' }; // /delete ran while the chain was read
   const t = now();
   // A wallet left this member (unlink, or moved after the notice period) since the last evaluation: no grace.
   const reason = !REMOVAL_REASONS.has(asked) && cur.removalPending > 0 ? 'moved' : asked;
   const tr = transition(cur, m, { now: t, cfg, reason });
-  if (!store.setPass(memberId, { state: tr.state, stateSince: tr.stateSince, graceEnds: tr.graceEnds, everActive: tr.everActive, heldSince: m.heldSince, windowMin: m.windowMin, current: m.current, checkedAt: t, checkedBlock: m.head, removalSeen: cur.removalPending })) return { ok: false, error: 'deleted' };
+  const eligibleSince = m.eligible ? (cur.eligibleSince ?? t) : null;
+  if (!store.setPass(memberId, { state: tr.state, stateSince: tr.stateSince, graceEnds: tr.graceEnds, everActive: tr.everActive, heldSince: m.heldSince, windowMin: m.windowMin, current: m.current, checkedAt: t, checkedBlock: m.head, removalSeen: cur.removalPending, eligibleSince })) return { ok: false, error: 'deleted' };
   const member = store.getMember(memberId);
   if (!member) return { ok: false, error: 'deleted' };
   if (tr.event) {
@@ -195,14 +217,14 @@ async function applyDueMoves({ store, notify, log }) {
  * Every linked wallet is read in one batch first; one member's failure never stops the others.
  */
 export async function runRecheck({ store, holding, cfg, exclusions, notify = null, now = Date.now, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), messagesPerSecond = 10 }) {
-  const res = { checked: 0, activated: 0, grace: 0, paused: 0, resumed: 0, recovered: 0, ended: 0, errors: 0, moved: 0, skipped: null };
+  const res = { checked: 0, activated: 0, grace: 0, paused: 0, resumed: 0, recovered: 0, ended: 0, errors: 0, busy: 0, inconsistent: 0, moved: 0, skipped: null };
   if (!isOpen(cfg)) { res.skipped = 'closed'; return res; }
   try { exclusions(); } catch (e) { log(e.message); res.skipped = 'exclusions-invalid'; store.audit('recheck.skipped', null, 'exclusions file invalid'); return res; }
   res.moved = (await applyDueMoves({ store, notify, log })).size;
   const wallets = store.allLinkedWallets ? store.allLinkedWallets() : [];
   let snap;
   try {
-    snap = await holding.snapshot({ maxAgeMs: 0, wallets });
+    snap = await holding.snapshot({ maxAgeMs: 0 });
     if (holding.prepare) await holding.prepare(snap, wallets);
   } catch (e) { log(`re-check: chain unavailable (${String(e.message).slice(0, 160)})`); res.skipped = 'chain-unavailable'; res.errors++; store.audit('recheck.skipped', null, 'chain unavailable'); return res; }
   try { if (holding.forget) holding.forget(new Set(wallets)); } catch (e) { log(`holding cache prune failed: ${String(e.message).slice(0, 120)}`); }
@@ -213,7 +235,11 @@ export async function runRecheck({ store, holding, cfg, exclusions, notify = nul
     try {
       r = await evaluateMember({ store, holding, cfg, exclusions, memberId: m.id, now, snap, log, notify: notify ? async (chat, text) => { sent.push(1); await notify(chat, text); } : null });
     } catch (e) { log(`re-check of one member failed: ${String(e?.message).slice(0, 160)}`); res.errors++; continue; }
-    if (!r.ok) { if (r.error !== 'deleted') res.errors++; continue; }
+    if (!r.ok) {
+      // busy (a wallet used up its request budget) and chain-inconsistent: that member stays as it was, the owner is alarmed
+      if (r.error === 'busy') res.busy++; else if (r.error === 'chain-inconsistent') res.inconsistent++; else if (r.error !== 'deleted') res.errors++;
+      continue;
+    }
     res.checked++;
     if (r.event) res[r.event]++;
     if (sent.length) await sleep(gap);
@@ -235,7 +261,7 @@ export async function runDue({ store, holding, cfg, exclusions, notify = null, n
   for (const id of ids) {
     try {
       const r = await evaluateMember({ store, holding, cfg, exclusions, memberId: id, now, log, notify });
-      if (r.ok) { out.evaluated++; if (r.event) out.events++; } else if (r.error !== 'deleted' && r.error !== 'unknown member') out.errors++;
+      if (r.ok) { out.evaluated++; if (r.event) out.events++; } else if (!['deleted', 'unknown member', 'busy', 'chain-inconsistent'].includes(r.error)) out.errors++;
     } catch (e) { out.errors++; log(`due check failed: ${String(e?.message).slice(0, 160)}`); }
   }
   return out;
@@ -266,6 +292,33 @@ export function createRecheckMonitor({ notifyOwner = null, now = Date.now, alert
       return { failingSince, alerted };
     },
     failing: () => failingSince !== null,
+  };
+}
+
+/**
+ * Re-check watchdog (red team AO P1-1): one owner alarm when a run takes longer than limitMs (20 minutes), and one
+ * when it finally ends. start() when a run begins, stop() when it ends.
+ */
+export const RECHECK_WATCHDOG_MS = 20 * 60_000;
+export function createRecheckWatchdog({ alarm = () => {}, limitMs = RECHECK_WATCHDOG_MS, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log = () => {} } = {}) {
+  let timer = null; let startedAt = null; let fired = false;
+  const say = (text) => { log(text); try { Promise.resolve(alarm(text)).catch(() => {}); } catch { /* best effort */ } };
+  return {
+    start() {
+      if (timer) clearTimer(timer);
+      startedAt = now(); fired = false;
+      timer = setTimer(() => { fired = true; say(`Leeway Crew: the pass re-check has been running for more than ${Math.round(limitMs / 60_000)} minutes (the Robinhood Chain RPC may be slow, or linked wallets are flooded with transfers). Passes stay as they were until it ends. Check CREW_RPC_URL and the service log (docs/OPS-DEPLOY.md, "Crew alarms").`); }, limitMs);
+      timer?.unref?.();
+    },
+    stop() {
+      if (timer) clearTimer(timer);
+      timer = null;
+      const took = startedAt === null ? 0 : now() - startedAt;
+      if (fired) say(`Leeway Crew: the slow pass re-check ended after ${Math.round(took / 60_000)} minutes.`);
+      fired = false; startedAt = null;
+      return took;
+    },
+    running: () => startedAt !== null,
   };
 }
 

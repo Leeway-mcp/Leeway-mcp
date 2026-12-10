@@ -127,7 +127,7 @@ export function createPublicCommands({ sources, now = Date.now }) {
     const statusLine = {
       open: `Status: <b>🟢 Open</b> · closes ${esc(fmtDateTime(p.end))} (<b>${esc(fmtLeft(Date.parse(p.end) - t))} left</b>)`,
       upcoming: `Status: <b>🕓 Upcoming</b> · opens ${esc(fmtDateTime(p.start))} (in ${esc(fmtLeft(Date.parse(p.start) - t))}), closes ${esc(fmtDateTime(p.end))}`,
-      closed: `Status: <b>🔒 Closed</b> since ${esc(fmtDateTime(p.end))} · triage, then the owner signs the final standings and the payout file`,
+      closed: `Status: <b>🔒 Closed</b> since ${esc(fmtDateTime(p.end))} · triage, then the owner signs and publishes the final standings`,
       none: '<b>Closed</b> · no valid findings',
       winners: '<b>Closed</b> · the winners are signed and published',
       soon: 'Dates are announced at launch.',

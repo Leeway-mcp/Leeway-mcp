@@ -11,7 +11,7 @@ name: leeway-probot
 
 services:
   probot:
-    image: node:24-alpine # pin a digest when deploying (docker pull node:24-alpine && docker images --digests)
+    image: node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c # pinned by digest: the image of server/Dockerfile (docs/OPS-DEPLOY.md, "Node image")
     container_name: leeway-probot
     restart: unless-stopped
     user: "1000:1000"

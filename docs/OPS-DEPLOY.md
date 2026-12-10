@@ -30,6 +30,23 @@ back. Design, data and privacy: [docs/OPS.md](OPS.md) (Ops), [docs/design/crew-p
   **[Telegram]** (your own account talking to @LeewayProBot). Placeholders look like `<THIS>`.
 - Pushing a branch, moving `main` and flipping the launch switch happen only on the owner's explicit go.
 
+### Node image
+
+Every container here runs one Node image, pinned by digest: the multi-arch image of `server/Dockerfile` (Dependabot
+proposes updates there). The compose files in `deploy/leeway-probot`, `deploy/leeway-crew` and `deploy/leeway-ops` carry
+the same reference, and the one-off `docker run` commands below use it through `$NODE_IMAGE`. Set it once per SSH
+session **[server]**:
+
+```sh
+NODE_IMAGE=node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+sudo docker pull "$NODE_IMAGE" >/dev/null && echo pinned image ok    # a digest that does not exist fails here
+```
+
+To move to a newer Node 24 image: take the reference from `server/Dockerfile` after its Dependabot update (or
+`sudo docker pull node:24-alpine && sudo docker image inspect --format '{{index .RepoDigests 0}}' node:24-alpine`,
+written as `node:24.x.y-alpineN@sha256:…`), put it in the three compose files and here in one commit, and restart the
+services after it is on the checkout they run from. Never run a bare `node:24-alpine` tag on this host.
+
 ## 1. Site deploy gate: pull only after CI is green
 
 leeway.icu is served from `/opt/leeway/repo/site` on the shared VPS (see [deploy/leeway-web/README.md](../deploy/leeway-web/README.md); **never run `deploy/setup.sh` on that host**). The repository moves only through `main`: a cron job, run as the deploy user every 10 minutes, fast-forwards `/opt/leeway/repo` to a new `origin/main` commit once CI is green on it ("Installed version" below). Nobody pulls by hand with `sudo`. The original, ungated auto-pull fetched `origin/main` and reset to it, so a commit went live **before** CI had checked it; the rest of this part explains why that changed and how the gate was installed.
@@ -156,7 +173,7 @@ sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 755 /opt/leeway/probot-src
 git clone -q --depth 1 --branch feat/bot-polish https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/probot-src
 git -C /opt/leeway/probot-src log -1 --oneline                   # the head you pushed in 2a.1
 sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/probot-src/community:/c -w /c \
-  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+  "$NODE_IMAGE" npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 ```
 
 ### 2a.3 Files and the token
@@ -228,7 +245,7 @@ so `/bounty`, `/guard` and the CHANGELOG fallback follow `main`:
 ```sh
 # community/node_modules in the main checkout (skip if the Crew Pass service already installed it, C9); deploy user's ids
 sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/repo/community:/c -w /c \
-  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+  "$NODE_IMAGE" npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 git -C /opt/leeway/repo status --short | head -3                 # must print nothing (node_modules is gitignored)
 sudo sed -i 's#- /opt/leeway/probot-src:/repo:ro#- /opt/leeway/repo:/repo:ro#' /opt/leeway/probot/docker-compose.yml
 cd /opt/leeway/probot && sudo docker compose up -d && sudo docker compose logs --tail=5 probot
@@ -249,7 +266,13 @@ typing it again:
 ```sh
 sudo sed -n 's/^PROBOT_TOKEN=/CREW_BOT_TOKEN=/p' /opt/leeway/probot/probot.env | sudo tee -a /opt/leeway/crew/crew.env >/dev/null   # in C3, instead of the read -rsp line
 cd /opt/leeway/probot && sudo docker compose down                                                                                     # right before C4
+# the polling offset: the crew service starts after the last update the bot-only service handled, so nothing is answered twice
+sudo install -m 600 -o 1000 -g 1000 /var/lib/leeway-probot/state.json /var/lib/leeway-crew/probot-state.json
 ```
+
+The crew service reads `probot-state.json` once, on its first poll, and only while its own database has no offset yet
+(its log says `polling offset taken over from the bot-only service`). Without the file, Telegram re-sends the updates
+the bot-only service handled in its last poll, and they are answered a second time.
 
 If Crew Pass is rolled back, bring this service back with `sudo docker compose up -d` in `/opt/leeway/probot` once
 `leeway-crew` is down.
@@ -319,7 +342,8 @@ find /opt/leeway/repo ! -user "$(id -un)" -print -quit          # must print not
 cat /etc/cron.d/leeway-site; tail -3 /opt/leeway/pull.log       # the gate from part 1, run as the deploy user
 curl -s https://leeway.icu/api/health; echo                     # Leeway Ops if it runs ({"ok":true,...}); anything else = not running
 sudo docker exec edge-caddy-1 caddy version                     # 2.8+ for log_skip (2.5-2.7: write skip_log instead)
-sudo cp /opt/edge/sites/leeway.caddy /root/leeway.caddy.bak-crew-$(date +%F)
+sudo cp -p /opt/edge/sites/leeway.caddy /root/leeway.caddy.bak-crew-$(date +%F)   # -p: the copy keeps owner and mode
+sudo stat -c '%n %U:%G %a' /opt/edge/sites/*.caddy                 # note owner and mode of every site file (C5 keeps them)
 sudo cp /opt/leeway/Caddyfile /root/leeway-web.Caddyfile.bak-crew-$(date +%F)
 sudo cp /opt/leeway/docker-compose.yml /root/leeway-web.compose.bak-crew-$(date +%F)
 sudo grep -nE '^\s*log(\s|$|\{)' /opt/edge/sites/leeway.caddy || echo "no log directive in the leeway.icu site block"
@@ -356,7 +380,7 @@ git clone -q --depth 1 --branch crew/launch-ready https://github.com/Leeway-mcp/
 git -C /opt/leeway/crew-src log -1 --oneline                     # the head you pushed in C1
 # viem for the API (signatures, balances); files owned by the deploy user, npm cache in the container's /tmp
 sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/crew-src/community:/c -w /c \
-  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+  "$NODE_IMAGE" npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 ```
 
 The container mounts the whole checkout read-only: Wallet Watch also loads `server/src/data.js`,
@@ -473,18 +497,35 @@ If Leeway Ops runs, its `@opsapi` handle stays as it is (the matchers do not ove
 `X-Forwarded-For`. Then put the secret in, validate, reload and check:
 
 ```sh
-SECRET=$(sudo sed -n 's/^CREW_PROXY_SECRET=//p' /opt/leeway/crew/crew.env)
-sudo sed -i "s/REPLACE_WITH_CREW_PROXY_SECRET/$SECRET/" /opt/edge/sites/leeway.caddy; unset SECRET
+# put_secret ENV_FILE VAR SITE_FILE PLACEHOLDER: the secret never reaches a command line (ps, sudo's auth.log). A root
+# shell reads it from the env file into its own environment, awk takes it from ENVIRON, and the site file is rewritten
+# in place (cat > file: same inode, owner and mode), so a bind-mounted file stays current inside the container.
+put_secret() {
+  sudo ENVF="$1" VAR="$2" F="$3" PH="$4" sh -c '
+    set -eu; umask 077
+    S=$(sed -n "s/^$VAR=//p" "$ENVF"); [ -n "$S" ] || { echo "$VAR is empty in $ENVF" >&2; exit 1; }
+    T=$(mktemp); trap "rm -f \"$T\"" EXIT
+    S="$S" PH="$PH" awk "{ gsub(ENVIRON[\"PH\"], ENVIRON[\"S\"]); print }" "$F" > "$T"
+    cat "$T" > "$F"'
+}
+put_secret /opt/leeway/crew/crew.env CREW_PROXY_SECRET /opt/edge/sites/leeway.caddy REPLACE_WITH_CREW_PROXY_SECRET
 sudo grep -c REPLACE_WITH /opt/edge/sites/leeway.caddy          # must print 0
-sudo chmod 600 /opt/edge/sites/leeway.caddy
+sudo stat -c '%n %U:%G %a' /opt/edge/sites/*.caddy               # leeway.caddy: the same owner and mode as before (C0)
+# The file now holds a secret. Tighten it to 600 only when Caddy reads its config as root inside the container;
+# otherwise keep the mode the sibling site files have (a mode Caddy cannot read breaks every site on the host).
+[ "$(sudo docker exec edge-caddy-1 id -u)" = 0 ] && sudo chmod 600 /opt/edge/sites/leeway.caddy
+# check from inside the container that Caddy sees the new file (a stale bind mount would still show the old one)
+sudo docker exec edge-caddy-1 caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | grep -c 'leeway-crew:8791'   # 1 or more
+sudo docker exec edge-caddy-1 caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | grep -c REPLACE_WITH         # 0
 sudo docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
 curl -s https://leeway.icu/api/crew/health; echo                # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
 curl -sI https://leeway.icu/ | head -1                          # the site still answers 200
 ```
 
-If `validate` fails, restore the copy from C0 (`sudo cp /root/leeway.caddy.bak-crew-<date> /opt/edge/sites/leeway.caddy`)
-and validate again before any reload.
+If `validate` fails, restore the copy from C0 (`sudo cp -p /root/leeway.caddy.bak-crew-<date> /opt/edge/sites/leeway.caddy`:
+it writes into the existing file, so the inode stays, and `-p` puts the original owner and mode back) and validate
+again before any reload.
 
 ### C6. The static site's access log must not keep join codes
 
@@ -593,7 +634,7 @@ changed, then `cd /opt/leeway/crew && sudo docker compose restart crew`.
 ```sh
 git -C /opt/leeway/repo log -1 --oneline                         # the C8 commit (or later) has arrived
 sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/repo/community:/c -w /c \
-  node:24-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+  "$NODE_IMAGE" npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 find /opt/leeway/repo ! -user "$(id -un)" -print -quit           # must print nothing
 sudo sed -i 's#- /opt/leeway/crew-src:/repo:ro#- /opt/leeway/repo:/repo:ro#' /opt/leeway/crew/docker-compose.yml
 sudo grep -n ':/repo:ro' /opt/leeway/crew/docker-compose.yml     # - /opt/leeway/repo:/repo:ro
@@ -663,7 +704,14 @@ node server/scripts/check-site-claims.mjs                        # must pass
 git commit -am "Crew Pass: launched" && git push origin main     # the gate publishes it after green CI
 ```
 
-The same commit opens the bot for everyone: the crew service reads `launched` from its checkout on every message.
+The same commit opens the bot for everyone: the crew service reads `launched` from its checkout on every message, and
+the API reads it at most 5 seconds later. **Only `launched` is read live.** Every other `config.json` value (threshold,
+window, grace, tiers, chains, the bot username) is read when the service starts: after changing one, restart the
+service (`cd /opt/leeway/crew && sudo docker compose restart crew`). `/crewstats` says the same.
+
+When the switch goes back to `false`, join links that accounts without a membership already hold stop working (the
+bot freezes them within a minute, and the API refuses them at the link step); the owner's own link and members keep
+working.
 After C9 the 10-minute auto-pull brings it; before C9 run **[server]** `git -C /opt/leeway/crew-src pull -q --ff-only`
 (deploy user, no `sudo`; the switch commit must then be on the branch the checkout follows). check-site-claims refuses
 a page whose labels do not match `launched`.
@@ -675,7 +723,7 @@ a page whose labels do not match `launched`.
 | The launch was announced too early | **[laptop]** set `"launched": false`, `node server/scripts/crew-claims.mjs --apply-launch`, check, commit, push | labels and the bot say "coming soon" again for new accounts; members keep access; the service keeps running |
 | The site misbehaves after C8 | the site rollback below | the old pages return after green CI; the service keeps running from `/opt/leeway/crew-src` (before C9) |
 | The service misbehaves | **[server]** `cd /opt/leeway/crew && sudo docker compose stop crew` (`start` to resume) | the bot stops answering, the join page shows an error, Wallet Watch and alerts pause; data is kept |
-| `/api/crew` must close | **[server]** restore `/root/leeway.caddy.bak-crew-<date>` to `/opt/edge/sites/leeway.caddy`, validate, reload | `/api/crew` answers with the site again; other projects untouched |
+| `/api/crew` must close | **[server]** `sudo cp -p /root/leeway.caddy.bak-crew-<date> /opt/edge/sites/leeway.caddy` (same inode, original owner and mode), validate, reload | `/api/crew` answers with the site again; other projects untouched |
 | The static site container | **[server]** restore `/root/leeway-web.Caddyfile.bak-crew-<date>` and `/root/leeway-web.compose.bak-crew-<date>`, validate, `sudo docker compose up -d --remove-orphans --force-recreate web` | the `/agent` routes and the `c` log filter are gone |
 | Everything | "Remove" below | |
 
@@ -709,6 +757,17 @@ The service sends these to `CREW_OWNER_ID` (or `CREW_OPS_CHAT_ID`), counts only,
   cached logs. Someone is sending token dust to members' wallets; checks stay correct (the cache holds only members'
   wallets, is pruned to the window plus an hour, and zero-value transfers are dropped). Watch memory and disk
   (`sudo du -sh /var/lib/leeway-crew`).
+- **Holding check, busy wallets**: a linked wallet needed more than 200 log requests in one check (transfer spam,
+  often zero-value transfers that a node still counts toward its result cap). That member's pass stays as it was
+  (`/status` says so); each check continues from the last block it saved, and other members are not slowed down.
+  `/crewstats` shows the count. If it does not clear within a few hours, the RPC's log limits are too tight for the
+  spam: a paid Robinhood Chain RPC (`CREW_RPC_URL`) helps.
+- **Holding check, logs that do not add up**: a wallet's Transfer logs did not match its balance (`balanceOf`). One
+  node of a load-balanced RPC is usually behind the others. That wallet's cache is dropped and read again from scratch;
+  the pass did not change, and it turns active only after two consistent reads 15 minutes apart. If it repeats, point
+  `CREW_RPC_URL` at an RPC that serves logs and state from the same node.
+- **Re-check running over 20 minutes**: one message when a run passes 20 minutes, one when it ends. A slow RPC or
+  many busy wallets; the bot keeps answering meanwhile (chain reads never hold up other users).
 - **Re-checks failing for more than an hour** (the Robinhood Chain RPC is down or rate-limits the server): passes stay
   as they were, but grace periods still end on time. Retries run every 10 minutes; a second message says when they
   work again. Check `sudo docker compose logs --tail=50 crew` and, if needed, set `CREW_RPC_URL` to another Robinhood
@@ -726,7 +785,7 @@ The service sends these to `CREW_OWNER_ID` (or `CREW_OPS_CHAT_ID`), counts only,
 
 ```sh
 cd /opt/leeway/crew && sudo docker compose down
-sudo cp /root/leeway.caddy.bak-crew-<date> /opt/edge/sites/leeway.caddy     # or take the @crewapi handle out by hand
+sudo cp -p /root/leeway.caddy.bak-crew-<date> /opt/edge/sites/leeway.caddy  # or take the @crewapi handle out by hand
 sudo docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo rm -rf /var/lib/leeway-crew /var/lib/leeway-crew-public /opt/leeway/crew
@@ -760,7 +819,7 @@ so opening it early breaks nothing.
 dig +short ops.leeway.icu                         # must print the VPS address; add an A record "ops" first if not
 docker exec edge-caddy-1 caddy version            # v2.8 or newer: use log_skip as written; v2.5-2.7: write skip_log instead
 sudo cat /opt/edge/sites/leeway.caddy             # the current leeway.icu site block (compare with step 7)
-sudo cp /opt/edge/sites/leeway.caddy /root/leeway.caddy.bak-$(date +%F)
+sudo cp -p /opt/edge/sites/leeway.caddy /root/leeway.caddy.bak-$(date +%F)
 curl -sI https://www.leeway.icu | head -3         # expected: 301 to https://leeway.icu/
 ```
 
@@ -792,8 +851,8 @@ git clone -q --depth 1 --branch crew/launch-ready https://github.com/Leeway-mcp/
 
 ```sh
 cd /opt/leeway/ops-src/community
-sudo docker run --rm -it -v "$PWD":/c:ro -w /c node:24-alpine node ops/scripts/hash-password.mjs   # -> OPS_ADMIN_HASH=...
-sudo docker run --rm -v "$PWD":/c:ro -w /c node:24-alpine node ops/scripts/setup-totp.mjs          # -> OPS_TOTP_SECRET=... and an otpauth:// URI
+sudo docker run --rm -it -v "$PWD":/c:ro -w /c "$NODE_IMAGE" node ops/scripts/hash-password.mjs   # -> OPS_ADMIN_HASH=...
+sudo docker run --rm -v "$PWD":/c:ro -w /c "$NODE_IMAGE" node ops/scripts/setup-totp.mjs          # -> OPS_TOTP_SECRET=... and an otpauth:// URI
 openssl rand -hex 24                                                                               # -> OPS_PROXY_SECRET
 ```
 
@@ -832,7 +891,7 @@ sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-ops /var/backups/leeway-o
 - Check the authenticator without the secret landing in shell history:
 
   ```sh
-  sudo docker run --rm --env-file /opt/leeway/ops/ops.env -v /opt/leeway/ops-src/community:/c:ro -w /c node:24-alpine \
+  sudo docker run --rm --env-file /opt/leeway/ops/ops.env -v /opt/leeway/ops-src/community:/c:ro -w /c "$NODE_IMAGE" \
     node ops/scripts/setup-totp.mjs --check <code from the app>          # -> Code OK.
   ```
 
@@ -849,10 +908,12 @@ The log must not say "X-Forwarded-For is believed only from 127.0.0.1": that mea
 ### 6. Caddy: the dashboard at ops.leeway.icu
 
 ```sh
-sudo install -m 600 /opt/leeway/ops-src/deploy/leeway-ops/ops.caddy /opt/edge/sites/leeway-ops.caddy
-SECRET=$(sudo sed -n 's/^OPS_PROXY_SECRET=//p' /opt/leeway/ops/ops.env)
-sudo sed -i "s/REPLACE_WITH_OPS_PROXY_SECRET/$SECRET/" /opt/edge/sites/leeway-ops.caddy; unset SECRET
+# a new site file: the same owner and mode as the sibling site files (see C5 for why; 600 only if Caddy runs as root)
+M=$(sudo stat -c '%a' /opt/edge/sites/leeway.caddy); O=$(sudo stat -c '%u:%g' /opt/edge/sites/leeway.caddy)
+sudo install -m "$M" -o "${O%:*}" -g "${O#*:}" /opt/leeway/ops-src/deploy/leeway-ops/ops.caddy /opt/edge/sites/leeway-ops.caddy; unset M O
+put_secret /opt/leeway/ops/ops.env OPS_PROXY_SECRET /opt/edge/sites/leeway-ops.caddy REPLACE_WITH_OPS_PROXY_SECRET   # the function from C5
 sudo grep -c REPLACE_WITH /opt/edge/sites/leeway-ops.caddy            # must print 0
+sudo docker exec edge-caddy-1 caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | grep -c 'leeway-ops:8790'   # seen inside the container
 docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
@@ -898,9 +959,10 @@ write `skip_log`), and so is overwriting `X-Forwarded-For` (otherwise a visitor 
 secret in, validate, reload and check:
 
 ```sh
-SECRET=$(sudo sed -n 's/^OPS_PROXY_SECRET=//p' /opt/leeway/ops/ops.env)
-sudo sed -i "s/REPLACE_WITH_OPS_PROXY_SECRET/$SECRET/" /opt/edge/sites/leeway.caddy; unset SECRET
-sudo chmod 600 /opt/edge/sites/leeway.caddy
+put_secret /opt/leeway/ops/ops.env OPS_PROXY_SECRET /opt/edge/sites/leeway.caddy REPLACE_WITH_OPS_PROXY_SECRET   # the function from C5
+sudo grep -c REPLACE_WITH /opt/edge/sites/leeway.caddy          # must print 0
+[ "$(sudo docker exec edge-caddy-1 id -u)" = 0 ] && sudo chmod 600 /opt/edge/sites/leeway.caddy   # else keep the siblings' mode
+sudo docker exec edge-caddy-1 caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | grep -c REPLACE_WITH   # 0, seen inside the container
 docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
 curl -s https://leeway.icu/api/health          # {"ok":true,"version":"1.0.0"}

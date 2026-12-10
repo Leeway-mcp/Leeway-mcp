@@ -64,7 +64,7 @@ tampered and re-keyed statements, hostile text); both skip when puppeteer-core o
 | `crewTier` | `{ wallets: 10 }` | Wallet Watch for crew, on every launch chain |
 | `launchChains` | `["base", "robinhood"]` | Wallet Watch chains |
 | `botUsername` | `"LeewayProBot"` | `CREW_BOT_USERNAME`. The site shows `@LeewayProBot` because this is set; `null` makes it say "announced at launch" |
-| `launched` | `false` | The one launch switch. Site: `false` shows "Beta · coming soon" and "Coming soon" (crew.html, token.html, index.html, rewards.html, docs.html), `true` shows "Beta · live" and "Live" (run `node server/scripts/crew-claims.mjs --apply-launch` after changing it; check-site-claims refuses mismatched labels). Bot: while `false` the Crew Pass commands answer "coming soon" exactly like the bot-only service (community/probot), except for `CREW_OWNER_ID` and accounts that are already members; `/myid` answers everyone. The bot re-reads the file on every message (no restart). The API needs a join code, and only `/crew` issues them |
+| `launched` | `false` | The one launch switch (the only value read live: every other key here needs a restart of the service). Site: `false` shows "Beta · coming soon" and "Coming soon" (crew.html, token.html, index.html, rewards.html, docs.html), `true` shows "Beta · live" and "Live" (run `node server/scripts/crew-claims.mjs --apply-launch` after changing it; check-site-claims refuses mismatched labels). Bot: while `false` the Crew Pass commands answer "coming soon" exactly like the bot-only service (community/probot), except for `CREW_OWNER_ID` and accounts that are already members; `/myid` answers everyone. The bot re-reads the file on every message (no restart). The API needs a join code, and only `/crew` issues them; while `false` a join code links only for the owner and existing members, and the codes of other accounts are frozen when the switch goes back to `false` |
 | `exclusionsFile` | `../supply/excluded.json` | Published supply exclusions; a malformed file stops linking and re-checks (fail closed) until fixed |
 | `excludedAddresses` | dEaD, Pons pool | Never eligible (zero, dEaD and the token are always excluded) |
 | `linkedWalletsMax`, `codeTtlMinutes`, `nonceTtlMinutes`, `maxCodesPerHour`, `maxNoncesPerCode`, `confirmations`, `maxHeadLagSeconds`, `watchDefaults.largeOutflowUsd` | 10, 10, 10, 5, 5, 20, 600, 1000 | Limits and defaults |
@@ -124,12 +124,22 @@ same commit: `server/scripts/check-site-claims.mjs` (CI) fails otherwise. The si
 
 `lib/holding.mjs` reads public chain data only, and only for linked wallets (red team J H1: anyone can make the token
 emit zero-value Transfer spam, so the service never keeps the token's full history). `eth_getLogs` asks for the
-Transfer topic with topic1 or topic2 set to a batch of linked wallets (within the RPC's topic limits; ranges and
-batches are halved when the node refuses), over the window start minus one hour to the head. Logs are cached per wallet
-in `crew.db` (`holding_logs`, `holding_ranges`) up to `head - confirmations`; zero-value and `from == to` logs are
+Transfer topic with topic1 or topic2 set to a batch of linked wallets (within the RPC's topic limits), over the window
+start minus one hour to the head. When a node refuses a query for matching too many logs, the wallet batch is split
+first, so a wallet flooded with (zero-value) transfers ends up alone, and only that wallet's block range is halved; it
+grows back after successful pages, and nobody else slows down. A node's own block-range limit shrinks the shared range
+(it grows back too). Timeouts are retried with backoff, never read as "too large". The cache's end block is saved after
+every page, so a long fill resumes where it stopped, and each wallet has a request budget per check: one that uses it
+up is "busy" (its member's pass stays as it was, the owner is alarmed, the next check continues). Syncs lock per
+wallet: one member's long fill never holds up another member's check (red team AO P1-1). Logs are cached per wallet
+in `crew.db` (`holding_logs`, `holding_ranges`) up to the newest block that is both `confirmations` deep and at least
+15 minutes old; everything newer is read again for every check, never cached. Each check reconciles every wallet: the
+balance saved at the cache's end block plus the cached and the newest transfers must equal `balanceOf` at the head
+(and, on a first fill, `balanceOf` just before the cached range plus the cached transfers must equal the balance at its
+end, where the node still has that state). A mismatch (one node of a load-balanced RPC behind the others) drops the
+wallet's cache and fails the check: nothing changes (red team AO P2-2). Zero-value and `from == to` logs are
 dropped at ingest; rows older than the window plus the margin are pruned, and wallets nobody links any more are dropped
-(at unlink, move and `/delete`). An empty fetch writes nothing; the last unconfirmed blocks are read live and never
-cached. Nothing is held in memory beyond one RPC page: the walk streams rows from SQLite. A wallet with more than 20,000
+(at unlink, move and `/delete`). An empty fetch writes nothing. Nothing is held in memory beyond one RPC page: the walk streams rows from SQLite. A wallet with more than 20,000
 logs in the window, or a cache over 500,000 logs, raises an owner alarm (counts only). For a member's wallets: the
 combined `balanceOf` at the head block, then the window's transfers walked backwards give every combined balance in the
 window; the lowest is the window minimum, and the first moment it was below the threshold (`dipAt`) anchors grace. Transfers are netted per transaction (a router taking and giving back tokens in one transaction is
@@ -146,7 +156,14 @@ read. Excluded wallets count as zero.
 | `grace` | the window minimum fell below the threshold: perks stay on until graceEnds = the moment the balance first fell below it + 48 h (anchored to the chain, not to the re-check, and enforced whenever perks are read, so it ends on time even while re-checks fail) |
 | `paused` | grace ran out, or a wallet the pass needed was removed: perks off, watches beyond the free tier paused (not deleted). Resumes by itself when the window minimum is back at the threshold |
 
-The only way into `active`, from any state, is window minimum ≥ threshold. The re-check runs hourly in the service
+The only way into `active`, from any state, is window minimum ≥ threshold, read twice: the first eligible read sets
+`eligible_since`, and the pass turns active on a later eligible read at least 15 minutes after it
+(`activationConfirmMinutes`, never less than 15; the due sweep takes that read on time). A read that is not eligible,
+or a failed reconciliation, starts the pair again. `/status` shows the countdown to the confirming read. The re-check
+runs hourly in the service, and the owner is alarmed when one run takes longer than 20 minutes. The bot never waits on
+the chain: `/status` and `/unlink` wait at most 8 seconds for a fresh check and otherwise answer from the last one (the
+result follows as a message if it changes the pass), and the update loop answers other users while a slow update
+finishes. The re-check runs hourly in the service
 (every 10 minutes while it fails; the owner is alerted after an hour of failures), a due sweep every minute evaluates
 members whose countdown ran out or whose grace ended (so activation is not up to an hour late), and `/status`
 re-checks when the last check is older than 10 minutes (at most every 5 minutes per user). One member's failure never
@@ -297,10 +314,12 @@ A public page per agent at `leeway.icu/agent/<name>`, built only from a Leeway V
    letters, digits and `_ . -` (no spaces, the Leeway Verified 1.0 rule), a policy summary of at most 20 lines of 160 characters, a token symbol of at
    most 16 characters, and no invisible or direction-changing character anywhere. Then **the owner reviews every new
    profile** by hand: the review notice shows the names, the key, the statement id and every text the page will show
-   (in as many messages as it takes); `/queue`, `/approve <name> <statement id>`, `/reject <name> [reason]`
-   (owner-only; the member is told either way, with the reason). The approval names the statement id, so a statement
-   replaced after the review is never published by it: replacing a statement under review sends the owner a new
-   review, and an approval naming the old id is refused.
+   (in as many messages as it takes); `/queue`, `/approve <name> <statement id> <review code>`, `/reject <name> [reason]`
+   (owner-only; the member is told either way, with the reason). The review code is the first 16 hex characters of the
+   SHA-256 of exactly the stored statement, computed by the service (the statement id is chosen by the member, so it is
+   not enough on its own): a statement replaced after the review has another code, so an old approval never publishes
+   it, and replacing a statement under review sends the owner a new review. A statement id a profile carried before
+   (submitted, replaced or updated) is refused in any later update (red team AO P2-4).
 4. On approval the service re-checks the statement and writes, atomically, `<CREW_PROFILES_DIR>/<name>.json`
    (`{type: "leeway.agent.profile", version: 1, slug, name, issuer_fingerprint, published_at, updated_at, reviewed_at,
    statement}`) and `<CREW_PROFILES_DIR>/badge/<name>.svg`. That file is the public contract

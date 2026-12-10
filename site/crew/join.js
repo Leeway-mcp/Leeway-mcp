@@ -161,8 +161,18 @@ async function checkCode() {
     return true; // the check is a convenience: if it cannot run, the sign-in itself still checks everything
   }
   if (st.code?.used) { $('stepWallet').hidden = true; show('err', 'Not linked.', 'This join link was already used.', `Send /crew to ${BOT} for a new link, or /status to see your pass.`); return false; }
+  // A @username is shown as is. An account without one is shown by its numeric id (a first name is only a hint, never
+  // in @-form), with a pointer to /myid: anyone can pick any first name.
   const label = st.account?.label;
-  $('accountLabel').textContent = label || 'that asked the bot for this link (it has no @username)';
+  const id = /^\d{1,20}$/.test(String(st.account?.id ?? '')) ? String(st.account.id) : '';
+  if (st.account?.username !== false && /^@[A-Za-z0-9_]{4,32}$/.test(String(label || ''))) {
+    $('accountLabel').textContent = label;
+    $('accountId').hidden = true;
+  } else {
+    $('accountLabel').textContent = id ? `with the id ${id}` : 'that asked the bot for this link';
+    $('accountId').textContent = `This account has no @username${label ? ` (its first name reads "${String(label).replace(/^[@\uFF20\uFE6B\s]+/u, '')}", which anyone can pick)` : ''}. Send /myid to ${BOT}: the id it shows must be ${id || 'the one above'}. If it is not, do not sign.`;
+    $('accountId').hidden = false;
+  }
   $('account').hidden = false;
   if (Number.isFinite(st.now)) state.clockOffset = st.now - Date.now();
   if (Number.isFinite(st.code?.expiresAt)) { state.expiresAt = st.code.expiresAt; tick(); timer = setInterval(tick, 15000); }

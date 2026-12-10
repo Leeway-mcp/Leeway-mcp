@@ -91,6 +91,9 @@ async function link(tgId, account) {
   const n = linker.nonce({ code, address: account.address });
   const r = await linker.link({ code, address: account.address, message: n.message, signature: await account.signMessage({ message: n.message }) });
   await evaluateMember({ store, holding, cfg, exclusions, memberId: r.memberId, reason: 'link', now: () => chain.nowMs(), log });
+  // activation takes a second consistent read at least 15 minutes later (red team AO P2-2), as the due sweep does
+  chain.head += Math.ceil(cfg.activationConfirmMs / 1000 / chain.blockSec);
+  await evaluateMember({ store, holding, cfg, exclusions, memberId: r.memberId, reason: 'recheck', now: () => chain.nowMs(), log });
   return r;
 }
 const poll = async () => { const r = await watch.pollOnce('base'); return r; };

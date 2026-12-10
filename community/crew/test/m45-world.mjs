@@ -74,7 +74,7 @@ export async function makeWorld(o = {}) {
   const say = async (from, text, { tick = true } = {}) => { if (tick) chain.head++; return bot.handleUpdate({ update_id: ++uid, message: { message_id: uid, chat: { id: from, type: 'private' }, from: { id: from }, text } }); };
   const sayDoc = async (from, document, caption) => { chain.head++; return bot.handleUpdate({ update_id: ++uid, message: { message_id: uid, chat: { id: from, type: 'private' }, from: { id: from }, document, ...(caption !== undefined ? { caption } : {}) } }); };
   let nKey = 0;
-  /** A crew member: tokens held for 80 hours, wallet linked, pass active. */
+  /** A crew member: tokens held for 80 hours, wallet linked, pass active (after the confirming second read). */
   async function crewMember(tgId, tokens = 5000) {
     const account = privateKeyToAccount('0x' + (0xabc000 + ++nKey).toString(16).padStart(64, '0'));
     chain.transfer(ZERO, account.address, tokens);
@@ -84,6 +84,9 @@ export async function makeWorld(o = {}) {
     const signature = await account.signMessage({ message: n.message });
     const r = await linker.link({ code, address: account.address, message: n.message, signature });
     await evaluate(r.memberId, 'link');
+    // activation needs a second consistent read at least cfg.activationConfirmMs later (red team AO P2-2)
+    chain.head += Math.ceil(cfg.activationConfirmMs / 1000 / chain.blockSec);
+    await evaluate(r.memberId, 'recheck');
     return { account, member: store.getMember(r.memberId) };
   }
   /** Sells the bag and lets the grace period run out: the pass pauses. */

@@ -3,7 +3,7 @@
 // hold an API key, and node error texts often embed links, so every message passes through cleanError().
 
 export class RpcError extends Error {
-  /** kind: rate_limit | too_large | too_many_selectors | needs_address | http | rpc | network | malformed */
+  /** kind: rate_limit | too_large | too_many_selectors | needs_address | timeout | http | rpc | network | malformed */
   constructor(kind, message, { code = null, status = null, retryAfterMs = null } = {}) {
     super(message);
     this.name = 'RpcError';
@@ -19,7 +19,9 @@ export const cleanError = (s, max = 180) => String(s ?? '').replace(/[a-z][a-z0-
 
 const RATE_RE = /rate.?limit|too many requests|request limit|limit reached|throttl|exceeded .*(capacity|quota|credits)|compute units/i;
 const SELECTOR_RE = /exceed max topics|selectors specified|too many (topics|addresses)|max(imum)? (number of )?(topics|addresses)/i;
-const LARGE_RE = /query returned more than|more than \d+ (results|logs)|block range|range (is )?too (large|wide|big)|exceeds? (the )?(max(imum)?|limit)|response (size|is too)|too many (logs|results)|narrow the (block )?range|only \d+ are allowed|spans? \d+ blocks|ranges? over \d+ blocks|log response size|limit exceeded|timeout|timed out/i;
+const LARGE_RE = /query returned more than|more than \d+ (results|logs)|block range|range (is )?too (large|wide|big)|exceeds? (the )?(max(imum)?|limit)|response (size|is too)|too many (logs|results)|narrow the (block )?range|only \d+ are allowed|spans? \d+ blocks|ranges? over \d+ blocks|log response size|limit exceeded/i;
+/** A node or gateway that ran out of time: retried with backoff, never read as "range too large" (red team AO P1-1). */
+export const TIMEOUT_RE = /\btime[ -]?out\b|timed out|took too long|deadline exceeded|ETIMEDOUT|request aborted/i;
 const NEEDS_ADDRESS_RE = /specify an address|address (is )?required|must (specify|include|provide) (an |the )?address/i;
 
 /** Maps an HTTP status / JSON-RPC error to an RpcError kind. */
@@ -30,6 +32,7 @@ export function classify({ status = null, code = null, message = '' } = {}) {
   // "query returned more than 10000 results" style answers win over generic limit wording
   if (/query returned more than|more than \d+ (results|logs)|narrow the (block )?range|spans? \d+ blocks|ranges? over \d+ blocks/i.test(m)) return 'too_large';
   if (status === 429 || code === 429 || code === -32029 || code === -32011 || code === -32090 || RATE_RE.test(m)) return 'rate_limit';
+  if (TIMEOUT_RE.test(m)) return 'timeout';
   if (code === -32005 || LARGE_RE.test(m)) return 'too_large';
   if (status && status >= 400) return 'http';
   return 'rpc';
@@ -107,7 +110,7 @@ export function makeRpc({
     return new RpcError(classify({ status, code, message: msg }), `RPC error${code !== null ? ` ${code}` : ''}: ${msg}`, { code, status });
   };
 
-  // retries rate limits and network errors; everything else goes straight to the caller
+  // retries rate limits, timeouts and network errors; everything else goes straight to the caller
   async function withBackoff(what, fn) {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -115,7 +118,7 @@ export function makeRpc({
         if (gap > minGapMs) gap = Math.max(minGapMs, Math.floor(gap * 0.8));
         return out;
       } catch (e) {
-        const retryable = e instanceof RpcError && (e.kind === 'rate_limit' || e.kind === 'network');
+        const retryable = e instanceof RpcError && (e.kind === 'rate_limit' || e.kind === 'network' || e.kind === 'timeout');
         if (!retryable || attempt >= maxRetries) throw e;
         stats.retries++;
         if (e.kind === 'rate_limit') { stats.rateLimited++; gap = Math.min(10_000, Math.max(gap * 2, minGapMs || 250, 250)); }
