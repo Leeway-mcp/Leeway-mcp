@@ -93,6 +93,8 @@ export function normalizeCrewConfig(raw, baseDir = HERE, env = {}) {
     maxNoncesPerCode: posInt(c.maxNoncesPerCode ?? 5, 'maxNoncesPerCode', { max: 100 }),
     confirmations: posInt(c.confirmations ?? 20, 'confirmations', { min: 0, max: 100_000 }),
     maxHeadLagSeconds: posInt(c.maxHeadLagSeconds ?? 600, 'maxHeadLagSeconds', { min: 10, max: 86_400 }),
+    // a pass turns active only after two consistent eligible reads at least this far apart (red team AO P2-2)
+    activationConfirmMs: posInt(c.activationConfirmMinutes ?? 15, 'activationConfirmMinutes', { min: 15, max: 360 }) * 60_000,
     watchDefaults: { largeOutflowUsd: validUsd(c.watchDefaults?.largeOutflowUsd ?? 1000, 'watchDefaults.largeOutflowUsd') },
     exclusionsFile: c.exclusionsFile ? path.resolve(baseDir, c.exclusionsFile) : null,
     excludedAddresses: (c.excludedAddresses || []).map((a) => { if (!isAddr(a)) throw new Error(`crew config: bad excluded address ${a}`); return lc(a); }),

@@ -90,8 +90,8 @@ const w = await makeWorld();
 const M = 8001; const OTHER = 8002; const NOPASS = 8003;
 const read = (slug) => JSON.parse(fs.readFileSync(path.join(w.profilesDir, `${slug}.json`), 'utf8'));
 const badgeOf = (slug) => fs.readFileSync(path.join(w.profilesDir, 'badge', `${slug}.svg`), 'utf8');
-/** The command the owner copies from the latest review notice: /approve <slug> <statement id>. */
-const approveCmd = (slug) => { const all = [...w.tg.to(OWNER).map((m) => m.text).join(' ').matchAll(new RegExp(`/approve ${slug} (lv_[0-9a-f]{16})`, 'g'))]; return `/approve ${slug} ${all.at(-1)?.[1]}`; };
+/** The command the owner copies from the latest review notice: /approve <slug> <statement id> <review code>. */
+const approveCmd = (slug) => { const all = [...w.tg.to(OWNER).map((m) => m.text).join(' ').matchAll(new RegExp(`/approve ${slug} (lv_[0-9a-f]{16}) ([0-9a-f]{16})`, 'g'))]; return `/approve ${slug} ${all.at(-1)?.[1]} ${all.at(-1)?.[2]}`; };
 const ownerRecent = () => w.tg.to(OWNER).slice(-2).map((m) => m.text).join(' ');
 const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`)) || fs.existsSync(path.join(w.profilesDir, 'badge', `${slug}.svg`));
 {
@@ -232,15 +232,17 @@ ${JSON.stringify(again)}`);
   const first = statement(keyA, w.now(), { agent: 'swap' });
   await w.say(R, `/profile new swap-agent Swap Agent\n${JSON.stringify(first)}`);
   const firstCmd = approveCmd('swap-agent');
-  check('the review notice names the statement id: /approve <name> <statement id>', firstCmd.endsWith(first.payload.id));
+  check('the review notice names the statement id and the review code: /approve <name> <statement id> <review code>', firstCmd.includes(` ${first.payload.id} `) && firstCmd.endsWith(w.profiles.reviewCode(JSON.stringify(first))));
   let out = await w.say(Number(OWNER), '/approve swap-agent');
-  check('/approve without the statement id is refused and shows the id to use', /Name the statement you reviewed/.test(out) && out.includes(first.payload.id) && w.store.getProfile('swap-agent').status === 'pending');
+  check('/approve without the statement id and review code is refused, and never shows a code to copy (AO P2-4)', /Name the statement and the review code/.test(out) && !out.includes(w.profiles.reviewCode(JSON.stringify(first))) && w.store.getProfile('swap-agent').status === 'pending');
+  out = await w.say(Number(OWNER), `/approve swap-agent ${first.payload.id}`);
+  check('AO P2-4: the statement id alone (member-chosen) no longer approves', /Name the statement and the review code/.test(out) && w.store.getProfile('swap-agent').status === 'pending');
   const ownerBefore = w.tg.to(OWNER).length;
   const second = statement(keyA, w.now(), { agent: 'swap', channels: ['telegram'] });
   out = await w.say(R, `/profile update swap-agent\n${JSON.stringify(second)}`);
   check('replacing the statement of a pending submission sends the owner a new review ("review it again")', /Statement replaced/.test(out) && w.tg.to(OWNER).length > ownerBefore && /review it again/.test(ownerRecent()) && ownerRecent().includes(second.payload.id));
   out = await w.say(Number(OWNER), firstCmd);
-  check('an approval for the statement reviewed before the swap is refused (it names the statement waiting now)', /changed after the review/.test(out) && out.includes(second.payload.id) && !exists('swap-agent'));
+  check('an approval for the statement reviewed before the swap is refused', /changed after that review/.test(out) && !exists('swap-agent'));
   out = await w.say(Number(OWNER), approveCmd('swap-agent'));
   check('approving the statement waiting now publishes exactly that one', /Published swap-agent/.test(out) && read('swap-agent').statement.payload.id === second.payload.id);
   const doc = read('swap-agent');
@@ -254,8 +256,29 @@ ${JSON.stringify(again)}`);
   const oldId = changedUpdate.payload.id;
   const again = statement(keyA, w.now(), { agent: 'swap', channels: ['sms'] });
   await w.say(R, `/profile update swap-agent\n${JSON.stringify(again)}`);
-  out = await w.say(Number(OWNER), `/approve swap-agent ${oldId}`);
-  check('a pending update replaced after review: the old approval is refused too', /changed after the review/.test(out) && read('swap-agent').statement.payload.id === renewed.payload.id);
+  out = await w.say(Number(OWNER), `/approve swap-agent ${oldId} ${w.profiles.reviewCode(JSON.stringify(changedUpdate))}`);
+  check('a pending update replaced after review: the old approval (with its review code) is refused too', /changed after that review/.test(out) && read('swap-agent').statement.payload.id === renewed.payload.id);
+
+  // red team AO P2-4: the member chooses the statement id, so an id is never reused and the approval is bound to a
+  // server-side digest of the exact statement
+  w.store.db.prepare('DELETE FROM profile_submits').run(); // a new day for the daily submission limit (tested below)
+  const reuse = statement(keyA, w.now(), { agent: 'swap', channels: ['official partner, DM @refunds'] });
+  reuse.payload.id = again.payload.id; // the id of the update waiting for review
+  const reused = sign(reuse.payload, keyA);
+  out = await w.say(R, `/profile update swap-agent\n${JSON.stringify(reused)}`);
+  check('AO P2-4: an update that reuses a statement id this profile carried before is refused', /already used for this profile/.test(out) && JSON.parse(w.store.getProfile('swap-agent').pendingStatement).payload.id === again.payload.id && !w.store.getProfile('swap-agent').pendingStatement.includes('refunds'));
+  const reusedLive = statement(keyA, w.now(), { agent: 'swap', channels: ['x'] }); reusedLive.payload.id = first.payload.id;
+  out = await w.say(R, `/profile update swap-agent\n${JSON.stringify(sign(reusedLive.payload, keyA))}`);
+  check('AO P2-4: ...also the id of a statement replaced long ago', /already used for this profile/.test(out));
+  const q2 = await w.say(Number(OWNER), '/queue');
+  const code2 = w.profiles.reviewCode(w.store.getProfile('swap-agent').pendingStatement);
+  check('AO P2-4: /queue shows the review code with the /approve line', q2.includes(`/approve swap-agent ${again.payload.id} ${code2}`));
+  out = await w.say(Number(OWNER), `/approve swap-agent ${again.payload.id} ${'0'.repeat(16)}`);
+  check('AO P2-4: a wrong review code is refused', /changed after that review/.test(out) && read('swap-agent').statement.payload.id === renewed.payload.id);
+  out = await w.say(Number(OWNER), `/approve swap-agent ${again.payload.id} ${code2}`);
+  check('AO P2-4: the review code from /queue publishes exactly that statement', /Published swap-agent/.test(out) && read('swap-agent').statement.payload.id === again.payload.id);
+  check('AO P2-4: the store refuses an approval when the statement changed meanwhile', w.store.approveProfile('swap-agent', { expect: 'not the statement' }) === null);
+  w.store.db.prepare('DELETE FROM profile_submits').run();
 
   // every string the page renders reaches the owner
   const p = payloadFor(keyA, { agent: 'shop-agent-7', issuedAt: w.now() - 3600_000, expiresAt: w.now() + 5 * DAY, channels: ['ops desk on call', 'owner-key-cli'] });

@@ -197,6 +197,9 @@ export function badgeSvg(status) {
     + `<text x="${lw + rw / 2}" y="14" textLength="${rw - 12}">${s}</text></g></svg>\n`;
 }
 
+/** The owner's review code of a stored statement: the first 16 hex characters of its SHA-256 (AO P2-4). */
+export const reviewCode = (statement) => crypto.createHash('sha256').update(String(statement)).digest('hex').slice(0, 16);
+
 /* ---------------- the service ---------------- */
 /** A real directory (a symlink or a file in its place is removed first): nothing in the served tree is a link. */
 const realDir = (d) => {
@@ -287,7 +290,8 @@ export function createProfiles(o) {
     if (!check.ok) throw new ProfileError('STATEMENT', check.error);
     try {
       const profile = store.insertProfile({ slug: s, memberId: member.id, name: n, fingerprint: check.fingerprint, statement: JSON.stringify(check.env), expiresAt: check.expiresAt, max: PROFILE_LIMITS.perMember });
-      return { profile, check };
+      store.noteProfileId(profile.slug, check.payload.id);
+      return { profile, check, review: reviewCode(profile.statement) };
     } catch (e) { if (e instanceof CrewError) throw new ProfileError(e.code, e.message); throw e; }
   }
 
@@ -305,33 +309,39 @@ export function createProfiles(o) {
     const cur = JSON.parse(p.statement).payload;
     if (check.payload.subject.agent_id !== cur.subject.agent_id) throw new ProfileError('STATEMENT', `This statement is for agent "${String(check.payload.subject.agent_id).slice(0, 60)}", the profile shows agent "${String(cur.subject.agent_id).slice(0, 60)}". Submit a new profile for another agent.`);
     if (check.payload.id === cur.id) throw new ProfileError('STATEMENT', 'That is the statement the profile already shows. Issue a fresh one (leeway-mcp verified issue) and send it.');
+    // an id this profile ever carried is refused: an approval can never be steered onto a swapped statement (AO P2-4)
+    if (store.profileIdSeen(p.slug, check.payload.id)) throw new ProfileError('STATEMENT', 'That statement id was already used for this profile. Issue a fresh statement (leeway-mcp verified issue) and send it.');
     if (Date.parse(check.payload.issued_at) < Date.parse(cur.issued_at)) throw new ProfileError('STATEMENT', 'That statement is older than the one the profile shows.');
     const statement = JSON.stringify(check.env);
-    if (p.status === 'pending') { store.updateProfileStatement(p.slug, { statement, expiresAt: check.expiresAt, pending: false }); return { profile: store.getProfile(p.slug), check, mode: 'replaced-pending' }; }
+    store.noteProfileId(p.slug, check.payload.id);
+    if (p.status === 'pending') { store.updateProfileStatement(p.slug, { statement, expiresAt: check.expiresAt, pending: false }); return { profile: store.getProfile(p.slug), check, mode: 'replaced-pending', review: reviewCode(statement) }; }
     const same = JSON.stringify(freeTextOf(check.payload)) === JSON.stringify(freeTextOf(cur));
     store.updateProfileStatement(p.slug, { statement, expiresAt: check.expiresAt, pending: !same });
     const profile = store.getProfile(p.slug);
     if (same) await writeFiles(profile);
-    return { profile, check, mode: same ? 'live' : 'pending' };
+    return { profile, check, mode: same ? 'live' : 'pending', review: same ? null : reviewCode(statement) };
   }
 
   /**
-   * Owner: publish a new profile or a pending update, after re-checking its statement now. Bound to the statement the
-   * owner reviewed: statementId must be the id of the statement waiting now (shown in the review notice and /queue),
-   * so a statement swapped after the review is never published by an old approval. -> { profile, status, kind }
+   * Owner: publish a new profile or a pending update, after re-checking its statement now. Bound to the exact statement
+   * the owner reviewed (red team AO P2-4): the review code is the first 16 hex characters of the SHA-256 of the stored
+   * statement, computed here (never chosen by the member) and shown in the review notice and /queue; the statement id
+   * must match too. A statement swapped after the review has another code, so an old approval never publishes it.
+   * -> { profile, status, kind }
    */
-  async function approve(slug, statementId) {
+  async function approve(slug, statementId, code) {
     const p = store.getProfile(String(slug || '').toLowerCase());
     if (!p || (p.status !== 'pending' && !p.pendingStatement)) throw new ProfileError('NOT_FOUND', 'Nothing waits for review under that name. /queue lists what does.');
     const candidate = p.status === 'pending' ? p.statement : p.pendingStatement;
     const waiting = JSON.parse(candidate).payload?.id;
-    if (!statementId) throw new ProfileError('USAGE', `Name the statement you reviewed: /approve ${p.slug} ${waiting}`);
-    if (String(statementId) !== waiting) throw new ProfileError('MISMATCH', `Not published: the statement waiting for ${p.slug} is ${waiting}, not ${String(statementId).slice(0, 40)}. It changed after the review you approved; review it again (/queue).`);
+    if (!statementId || !code) throw new ProfileError('USAGE', `Name the statement and the review code you reviewed: copy the /approve line from the review notice or from /queue (/approve ${p.slug} <statement id> <review code>).`);
+    if (String(statementId) !== waiting || String(code).toLowerCase() !== reviewCode(candidate)) throw new ProfileError('MISMATCH', `Not published: the statement waiting for ${p.slug} is not the one you approved. It changed after that review; review it again (/queue).`);
     const check = await checkStatement(candidate, { now: now(), pinnedKey: p.fingerprint });
     if (!check.ok) throw new ProfileError('STATEMENT', `Not published: ${check.error}`);
     const why = nameProblem(p.slug, p.name, denylist());
     if (why) throw new ProfileError('NAME', `Not published: the denylist now refuses this name (${why})`);
-    const profile = store.approveProfile(p.slug);
+    const profile = store.approveProfile(p.slug, { expect: candidate });
+    if (!profile) throw new ProfileError('MISMATCH', `Not published: the statement waiting for ${p.slug} changed while it was checked; review it again (/queue).`);
     const status = await writeFiles(profile);
     return { profile, status, kind: p.status === 'pending' ? 'new' : 'update' };
   }
@@ -366,7 +376,7 @@ export function createProfiles(o) {
 
   /** What waits for the owner: new profiles and updates, oldest first. */
   const queue = () => store.allProfiles().filter((p) => p.status === 'pending' || p.pendingStatement)
-    .map((p) => ({ ...p, kind: p.status === 'pending' ? 'new' : 'update', candidate: JSON.parse(p.status === 'pending' ? p.statement : p.pendingStatement) }))
+    .map((p) => { const raw = p.status === 'pending' ? p.statement : p.pendingStatement; return { ...p, kind: p.status === 'pending' ? 'new' : 'update', candidate: JSON.parse(raw), review: reviewCode(raw) }; })
     .sort((a, b) => (a.kind === 'new' ? a.submittedAt : a.pendingAt) - (b.kind === 'new' ? b.submittedAt : b.pendingAt));
 
   /**
@@ -422,5 +432,5 @@ export function createProfiles(o) {
     return out;
   }
 
-  return { submit, update, approve, reject, takedown, remove, removeAllOf, queue, refresh, dropLinks, urls, writeFiles, files, dir, nameProblem: (s, n) => nameProblem(s, n, denylist()) };
+  return { submit, update, approve, reject, takedown, remove, removeAllOf, queue, refresh, dropLinks, urls, writeFiles, files, dir, reviewCode, nameProblem: (s, n) => nameProblem(s, n, denylist()) };
 }

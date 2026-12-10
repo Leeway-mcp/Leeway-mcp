@@ -3,8 +3,8 @@
 // Robinhood Chain). The service never sees a private key and never asks for a transaction.
 //
 // Flow: /crew in the bot -> one-time join code (10 minutes, single use, bound to that Telegram account; the account's
-// @username or first name is kept with the code so the join page and the signed message can show whose account it
-// is) -> leeway.icu/crew/join.html?c=CODE -> POST /api/crew/nonce {code, address} -> the wallet signs the message ->
+// @username or first name is kept with the code so the join page can show whose account it is; only a @username goes
+// into the signed message) -> leeway.icu/crew/join.html?c=CODE -> POST /api/crew/nonce {code, address} -> the wallet signs the message ->
 // POST /api/crew/link {code, address, message, signature} -> the wallet backs that member's pass. A wallet that
 // already backs another member moves only after a notice period (store.linkWallet).
 import { randomBytes, randomInt } from 'node:crypto';
@@ -33,18 +33,24 @@ export const newCode = () => randomBytes(18).toString('base64url');
 export const codeHashOf = (code) => sha256(`leeway-crew-code:${code}`);
 /** 32 alphanumeric characters (EIP-4361 nonces must be alphanumeric, at least 8). */
 export const newNonce = () => Array.from({ length: 32 }, () => ALNUM[randomInt(ALNUM.length)]).join('');
+/** A Telegram @username label (the only label form that may start with "@" or go into the signed statement). */
+export const USERNAME_LABEL_RE = /^@[A-Za-z0-9_]{4,32}$/;
+export const isUsernameLabel = (label) => typeof label === 'string' && USERNAME_LABEL_RE.test(label);
 /**
  * The Telegram account as the join page shows it: "@username", else the first name (control, bidi and zero-width
- * characters removed, 40 characters at most), else null. Kept only with the join code.
+ * characters removed, leading "@" look-alikes removed so it can never pass for a @username, 40 characters at most),
+ * else null. Kept only with the join code. A first name never goes into the signed statement (red team AO P2-3): the
+ * page shows it next to the numeric id, with a pointer to /myid.
  */
 export function accountLabel(from) {
   const u = String(from?.username ?? '');
   if (/^[A-Za-z0-9_]{4,32}$/.test(u)) return `@${u}`;
-  const name = [...String(from?.first_name ?? '')].filter((ch) => { const cp = ch.codePointAt(0); return cp >= 0x20 && !(cp >= 0x7f && cp <= 0x9f) && !(cp >= 0x200b && cp <= 0x200f) && !(cp >= 0x202a && cp <= 0x202e) && !(cp >= 0x2066 && cp <= 0x2069) && cp !== 0xfeff && !(cp >= 0xe0000 && cp <= 0xe007f); }).join('').replace(/\s+/g, ' ').trim();
+  const name = [...String(from?.first_name ?? '').normalize('NFKC')].filter((ch) => { const cp = ch.codePointAt(0); return cp >= 0x20 && !(cp >= 0x7f && cp <= 0x9f) && !(cp >= 0x200b && cp <= 0x200f) && !(cp >= 0x202a && cp <= 0x202e) && !(cp >= 0x2066 && cp <= 0x2069) && cp !== 0xfeff && !(cp >= 0xe0000 && cp <= 0xe007f); }).join('')
+    .replace(/\s+/g, ' ').replace(/^[\s@＠﹫]+/u, '').trim();
   return name ? [...name].slice(0, 40).join('') : null;
 }
-/** The part of a label that may go into the one-line EIP-4361 statement (its grammar allows URI characters only). */
-const statementLabel = (label) => (label && /^@?[A-Za-z0-9 ._'-]{1,40}$/.test(label) ? label : null);
+/** The part of a label that may go into the one-line EIP-4361 statement: a @username only. */
+const statementLabel = (label) => (isUsernameLabel(label) ? label : null);
 /** The statement binds the Telegram account (EIP-4361 statements are one line). */
 export const statementFor = (tgUserId, label = null) => `This links this wallet to Telegram account ${tgUserId}${statementLabel(label) ? ` (${statementLabel(label)})` : ''} for Leeway Crew Pass. It is not a transaction and cannot move funds.`;
 
@@ -113,8 +119,19 @@ export function makeSignatureVerifier({ rpcUrl, chainId = SIWE.chainId, fetchImp
  * @param {object} o.verifier     makeSignatureVerifier(...)
  * @param {Function} o.exclusions makeExclusions(cfg): throws while the exclusions file is malformed (fail closed)
  */
-export function createLinker({ store, cfg, verifier, exclusions, now = Date.now, log = () => {} }) {
+export function createLinker({ store, cfg, verifier, exclusions, now = Date.now, log = () => {}, launched = null, ownerId = '' }) {
   const open = () => { if (!isOpen(cfg)) fail(503, 'closed', 'Crew Pass is not open yet.'); };
+  /**
+   * The launch switch (red team AO P3-1): while config.json "launched" is false, a join code links only for the owner
+   * (CREW_OWNER_ID, soft launch) and accounts that are already members, whatever the bot issued before a rollback.
+   * Checked at the link (the step that changes anything); the bot also freezes such codes when the switch goes off.
+   */
+  const owner = /^\d{1,15}$/.test(String(ownerId ?? '').trim()) ? String(ownerId).trim() : '';
+  const launchGate = (c) => {
+    if (typeof launched !== 'function' || launched() === true) return;
+    if ((owner && String(c.tgUserId) === owner) || store.getMemberByTg(c.tgUserId)) return;
+    fail(503, 'not_launched', 'Crew Pass is not launched yet. Follow https://t.me/leewaymcp for the launch.');
+  };
   const excludedSet = () => { try { return exclusions(); } catch (e) { log(e.message); return fail(503, 'exclusions_invalid', 'Linking is paused for maintenance. Please try again later.'); } };
   const checkAddress = (address) => {
     if (typeof address !== 'string' || !isAddr(address) || lc(address) === ZERO) fail(400, 'bad_address', 'That is not a valid wallet address.');
@@ -156,7 +173,7 @@ export function createLinker({ store, cfg, verifier, exclusions, now = Date.now,
     return {
       domain: SIWE.domain, uri: SIWE.uri, version: SIWE.version, chainId: SIWE.chainId, nonce: n,
       statement: statementFor(c.tgUserId, c.label), issuedAt: new Date(issuedAt).toISOString(), expirationTime: new Date(expiresAt).toISOString(),
-      account: { id: String(c.tgUserId), label: c.label }, codeExpiresAt: new Date(c.expiresAt).toISOString(),
+      account: { id: String(c.tgUserId), label: c.label, username: isUsernameLabel(c.label) }, codeExpiresAt: new Date(c.expiresAt).toISOString(),
       address: address ? checksum(address) : null,
       ...(address && { message: buildMessage({ address, tgUserId: c.tgUserId, label: c.label, nonce: n, issuedAt, expiresAt }) }),
     };
@@ -175,6 +192,7 @@ export function createLinker({ store, cfg, verifier, exclusions, now = Date.now,
     if (typeof signature !== 'string' || !SIG_RE.test(signature)) fail(400, 'bad_signature_format', 'The signature is missing or malformed.');
     if (typeof address !== 'string' || !isAddr(address)) fail(400, 'bad_address', 'That is not a valid wallet address.');
     const c = codeOf(code);
+    launchGate(c);
     let p;
     try { p = parseSiweMessage(message); } catch { p = null; }
     if (!p || !p.domain || !p.address || !p.nonce) fail(400, 'bad_message', 'The signed message is not a Leeway sign-in message.');
@@ -192,6 +210,7 @@ export function createLinker({ store, cfg, verifier, exclusions, now = Date.now,
     }
   }
   async function linkWithNonce({ c, n, p, address, message, signature }) {
+    if (c.frozen) fail(503, 'not_launched', 'Crew Pass is not launched yet. Follow https://t.me/leewaymcp for the launch.');
     if (c.expiresAt <= now()) fail(410, 'code_expired', 'This join link expired (links work for 10 minutes). Send /crew to the bot for a new one.');
     if (n.usedAt) fail(409, 'nonce_used', 'This sign-in request was already used. Reload the page to get a new one.');
     if (n.expiresAt <= now() || (p.expirationTime && p.expirationTime.getTime() <= now())) fail(410, 'nonce_expired', 'This sign-in request expired. Reload the page to get a new one.');
@@ -209,7 +228,7 @@ export function createLinker({ store, cfg, verifier, exclusions, now = Date.now,
       fail(401, 'bad_signature', 'The signature does not match this wallet. Sign with the wallet you connected, without changing the message.');
     }
     let r;
-    try { r = store.linkWallet({ codeHash: c.codeHash, tgUserId: c.tgUserId, chatId: c.chatId, address, kind: v.kind }); } catch (e) {
+    try { r = store.linkWallet({ codeHash: c.codeHash, tgUserId: c.tgUserId, chatId: c.chatId, address, kind: v.kind, viaUsername: isUsernameLabel(c.label) }); } catch (e) {
       if (e instanceof CrewError && e.code === 'LIMIT') fail(409, 'limit', e.message);
       if (e instanceof CrewError && e.code === 'CODE') fail(410, 'code_used', e.message);
       if (e instanceof CrewError && e.code === 'PENDING') fail(409, 'move_pending', e.message);
@@ -226,7 +245,7 @@ export function createLinker({ store, cfg, verifier, exclusions, now = Date.now,
     if (typeof code !== 'string' || !CODE_RE.test(code)) fail(400, 'bad_code', 'This join link is not valid.');
     const c = store.getCode(codeHashOf(code));
     const t = now();
-    if (!c || (c.revoked && !c.usedAt) || (!c.usedAt && c.expiresAt <= t) || (c.usedAt && t - c.usedAt > 30 * 60_000)) fail(404, 'code_unknown', 'This join link is not valid any more. Send /status to the bot.');
+    if (!c || ((c.revoked || c.frozen) && !c.usedAt) || (!c.usedAt && c.expiresAt <= t) || (c.usedAt && t - c.usedAt > 30 * 60_000)) fail(404, 'code_unknown', 'This join link is not valid any more. Send /status to the bot.');
     return { code: c, member: store.getMemberByTg(c.tgUserId) };
   }
 

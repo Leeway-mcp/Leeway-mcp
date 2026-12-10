@@ -15,9 +15,10 @@ import { createCrewBot, COMMANDS } from '../bot.mjs';
 import { HERE, loadCrewConfig, makeExclusions, normalizeCrewConfig } from '../lib/config.mjs';
 import { createHolding } from '../lib/holding.mjs';
 import { ANTI_PHISHING, LinkError, SIWE, accountLabel, buildMessage, codeHashOf, createLinker, makeSignatureVerifier, statementFor } from '../lib/link.mjs';
-import { createRecheckMonitor, eventMessage, evaluateMember, passView, runDue, runRecheck, transition } from '../lib/recheck.mjs';
+import { createRecheckMonitor, createRecheckWatchdog, eventMessage, evaluateMember, passView, runDue, runRecheck, transition } from '../lib/recheck.mjs';
+import { classify } from '../lib/watch/rpc.mjs';
 import { DAY, RETENTION, RETENTION_EVERY_MS, openStore } from '../lib/store.mjs';
-import { LIMITS, createCrewApi, reusedBotToken } from '../server.mjs';
+import { LIMITS, createCrewApi, handoverOffset, makeLaunchSwitch, reusedBotToken } from '../server.mjs';
 import { ZERO, makeChain, makeTelegramFake, tok } from './fixtures.mjs';
 
 let failed = 0; let passed = 0;
@@ -32,7 +33,10 @@ const err = async (fn) => { try { await fn(); return null; } catch (e) { return 
 const RAW = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
 const exclFile = path.join(tmp, 'excluded.json');
 fs.writeFileSync(exclFile, JSON.stringify({ addresses: [] }));
-const mkCfg = (over = {}) => normalizeCrewConfig({ ...RAW, deployBlock: 100, confirmations: 5, thresholdTokens: '1000', exclusionsFile: exclFile, ...over }, HERE, {});
+// The state-machine simulations below predate the two-read activation rule (red team AO P2-2) and check other things;
+// they run with activationConfirmMs 0 (only possible on the in-memory object: config.json cannot go below 15 minutes).
+// The rule itself is tested with the real value ("AO P2-2" below): pass { confirm: true }.
+const mkCfg = ({ confirm = false, ...over } = {}) => { const c = normalizeCrewConfig({ ...RAW, deployBlock: 100, confirmations: 5, thresholdTokens: '1000', exclusionsFile: exclFile, ...over }, HERE, {}); return confirm ? c : { ...c, activationConfirmMs: 0 }; };
 
 function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = () => true } = {}) {
   const chain = makeChain();
@@ -52,8 +56,8 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   let uid = 0;
   const say = async (from, text, { type = 'private', tick = true } = {}) => { if (tick) chain.head++; return bot.handleUpdate({ update_id: ++uid, message: { message_id: uid, chat: { id: from, type }, from: { id: from }, text } }); };
   /** /crew-style link: code -> nonce -> personal_sign -> link -> immediate evaluation (as the API does). */
-  async function link(tgId, account, { evaluateNow = true } = {}) {
-    const { code } = linker.issueCode(tgId, tgId);
+  async function link(tgId, account, { evaluateNow = true, label = `@user${tgId}` } = {}) {
+    const { code } = linker.issueCode(tgId, tgId, label);
     const n = linker.nonce({ code, address: account.address });
     const signature = await account.signMessage({ message: n.message });
     const r = await linker.link({ code, address: account.address, message: n.message, signature });
@@ -294,7 +298,8 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   const headBefore = w4.chain.head - 300;
   const m2 = await h2.measure([W1]);
   const froms = getLogs(w4.chain).map((f) => Number(BigInt(f.fromBlock)));
-  check('log cache: a restart fetches only blocks after the cached ones', froms.length >= 1 && froms.every((f) => f > headBefore - 10) && m2.eligible, JSON.stringify(froms));
+  // the cache ends 15 minutes (75 blocks here) before the head: those newest blocks are read again (red team AO P2-2)
+  check('log cache: a restart fetches only blocks after the cached ones', froms.length >= 1 && froms.every((f) => f > headBefore - 100) && m2.eligible, JSON.stringify(froms));
   h2.close(); w4.holding.close();
 }
 
@@ -331,6 +336,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   const ha = createHolding({ rpc: { request: a.chain.request }, cfg: a.cfg, now: a.now, snapshotMaxAgeMs: 0, alarm: (t) => alarms.push(t), limits: { alarmLogsPerWallet: 20, alarmTotalLogs: 1_000_000 } });
   a.chain.transfer(ZERO, W1, 1500); a.chain.advanceHours(80);
   for (let i = 0; i < 30; i++) a.chain.transfer(SPAMMER, W1, 1n);
+  a.chain.advanceHours(1); // only blocks older than 15 minutes are cached (red team AO P2-2), and the alarm counts the cache
   const ma = await ha.measure([W1]);
   check('a wallet flooded with real transfers stays correct and raises one owner alarm (counts only, no address)', ma.eligible && alarms.length === 1 && !/0x[0-9a-f]{40}/i.test(alarms[0]), alarms.join(' | '));
   // the unconfirmed tail is read live and never cached
@@ -345,7 +351,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   const req = r.chain.request; let refused = 0;
   const hr = createHolding({ rpc: { request: async (x) => { if (x.method === 'eth_getLogs') { const f = x.params[0]; if (Number(BigInt(f.toBlock)) - Number(BigInt(f.fromBlock)) > 5000) { refused++; throw new Error('query returned more than 10000 results'); } } return req(x); } }, cfg: r.cfg, now: r.now, snapshotMaxAgeMs: 0 });
   const mr = await hr.measure([W1]);
-  check('a node that refuses big block ranges gets them halved; the result is the same', refused > 0 && mr.windowMin === tok(900) && hr.tuning.maxRange <= 5001);
+  check('a node that refuses a query for too many logs: that one wallet\'s range is halved and remembered for it, the shared range stays (red team AO P1-1); the result is the same', refused > 0 && mr.windowMin === tok(900) && hr.stats.splits > 0 && hr.tuning.maxRange === 5_000_000, JSON.stringify({ splits: hr.stats.splits, max: hr.tuning.maxRange }));
 }
 
 /* ================= pass states: pending, active, grace, paused, resumed ================= */
@@ -597,7 +603,8 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   check('L1: a permissive EIP-7702 delegate does not let anyone link the account (EOA recovery only)', (await tryLink(7103, DEL.address, '0x' + '00'.repeat(64)))?.code === 'bad_signature' && (await tryLink(7104, DEL.address, '0x' + '11'.repeat(100)))?.code === 'bad_signature');
   const ok7702 = await (async () => { const { code } = w.linker.issueCode(7106, 7106); const n = w.linker.nonce({ code, address: DEL.address }); return w.linker.link({ code, address: DEL.address, message: n.message, signature: await DEL.signMessage({ message: n.message }) }); })().catch((e) => e);
   check('L1: an EIP-7702 account signing with its own key is linked as an EOA', ok7702.kind === 'eoa');
-  check('labels: @username, else the first name without control or bidi characters, else none; the statement only carries URI-safe labels', accountLabel({ username: 'ann_k', first_name: 'Ann' }) === '@ann_k' && accountLabel({ first_name: 'An\u202en' }) === 'Ann' && accountLabel({}) === null && statementFor('5', 'Анна') === statementFor('5') && statementFor('5', 'Ann').includes('(Ann)'));
+  check('labels: @username, else the first name without control or bidi characters, else none; the statement only carries URI-safe labels', accountLabel({ username: 'ann_k', first_name: 'Ann' }) === '@ann_k' && accountLabel({ first_name: 'An\u202en' }) === 'Ann' && accountLabel({}) === null && statementFor('5', 'Анна') === statementFor('5') && statementFor('5', '@ann_k').includes('(@ann_k)'));
+  check('AO P2-3: a first name never shows in @-form and never goes into the signed statement', accountLabel({ first_name: '@victim_holder' }) === 'victim_holder' && accountLabel({ first_name: '\uFF20victim' }) === 'victim' && accountLabel({ first_name: ' @ @x' }) === 'x' && accountLabel({ first_name: '@' }) === null && statementFor('5', 'Ann') === statementFor('5') && statementFor('5', 'victim_holder') === statementFor('5'));
 
   // L2: grace is anchored to the dip, so an outage right after the bag moves never gives two passes
   const o = world();
@@ -839,7 +846,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   check('unknown path 404, wrong method 405', (await req(PORT, 'GET', '/api/crew/nope')).status === 404 && (await req(PORT, 'GET', '/api/crew/link')).status === 405);
   // full flow over HTTP
   const a = acct(61); w.chain.transfer(ZERO, a.address, 1500); w.chain.advanceHours(80);
-  const { code } = w.linker.issueCode(8001, 8001);
+  const { code } = w.linker.issueCode(8001, 8001, '@holder_acct');
   res = await req(PORT, 'POST', '/api/crew/nonce', { body: { code, address: a.address }, headers: SITE });
   check('POST /api/crew/nonce: SIWE parameters and message, CORS header for leeway.icu', res.status === 200 && res.body.domain === 'leeway.icu' && res.body.uri === 'https://leeway.icu/crew' && res.body.chainId === 4663 && res.body.message && res.headers['access-control-allow-origin'] === 'https://leeway.icu');
   const message = res.body.message; const signature = await a.signMessage({ message });
@@ -859,6 +866,9 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   const { code: c2 } = w.linker.issueCode(8002, 8002, '@other_acct');
   const st2 = await req(PORT, 'GET', `/api/crew/status?code=${c2}`, { headers: SITE });
   check('GET /api/crew/status?code= before linking: the account label the join page shows, and the code expiry', st2.status === 200 && st2.body.account.label === '@other_acct' && st2.body.code.used === false && st2.body.code.expiresAt > w.now());
+  const { code: c5 } = w.linker.issueCode(8005, 8005, 'victim_holder');
+  const st5 = await req(PORT, 'GET', `/api/crew/status?code=${c5}`, { headers: SITE });
+  check('AO P2-3: an account without a @username: the join page gets its numeric id (for /myid), and the first name is never in @-form', st5.body.account.username === false && st5.body.account.id === '8005' && st5.body.account.label === 'victim_holder' && st2.body.account.username === true && st2.body.account.id === undefined);
   const n2 = (await req(PORT, 'POST', '/api/crew/nonce', { body: { code: c2, address: a.address }, headers: SITE })).body;
   res = await req(PORT, 'POST', '/api/crew/link', { body: { code: c2, address: a.address, message: n2.message, signature: await a.signMessage({ message: n2.message }) }, headers: SITE });
   await api.flush();
@@ -922,6 +932,235 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   check('switch back to false: a new account sees "coming soon" again', /coming soon/.test(await g.say(9105, '/crew')));
   on = true;
   check('the switch is read on every message (no restart needed)', !/coming soon/.test(await g.say(9105, '/crew')));
+}
+
+/* ================= red team AO: holding availability (P1-1) ================= */
+{
+  const noop = async () => {};
+  const H = acct(81); const SP = acct(82);
+  const has = (x, a) => JSON.stringify(x.params[0].topics).includes(a.address.slice(2).toLowerCase());
+  // (a) a node that caps matched logs, and a burst of zero-value transfers at one linked wallet
+  const CAP = 20;
+  const z = world();
+  const zreq = z.chain.request;
+  const zh = createHolding({ rpc: { request: async (x) => { const r = await zreq(x); if (x.method === 'eth_getLogs' && r.length > CAP) throw new Error(`logs matched by query exceeds limit of ${CAP}`); return r; } }, cfg: z.cfg, now: z.now, snapshotMaxAgeMs: 0, sleep: noop });
+  z.chain.transfer(ZERO, H.address, 1500); z.chain.advanceHours(80);
+  for (let b = 0; b < 3; b++) { z.chain.transfer(SP.address, SINK, 0n); for (let i = 0; i < CAP / 2; i++) z.chain.transfer(SP.address, SINK, 0n, { sameTx: true }); }
+  z.chain.advanceHours(1);
+  const zs = await zh.snapshot({ maxAgeMs: 0 });
+  await zh.prepare(zs, [H.address, SP.address]);
+  const r1 = zh.tuning.perWallet.get(SP.address.toLowerCase())?.range ?? Infinity;
+  check('AO P1-1: a zero-value transfer burst at one wallet splits the wallet batch first; the shared range and the other wallet keep full size', zh.stats.splits > 0 && zh.tuning.maxRange === 5_000_000 && !zh.tuning.perWallet.has(H.address.toLowerCase()), JSON.stringify({ splits: zh.stats.splits, max: zh.tuning.maxRange }));
+  const zm = await zh.measure([H.address], { snap: zs });
+  check('AO P1-1: ...and the other member is measured as before', zm.eligible && zm.windowMin === tok(1500));
+  for (let i = 0; i < 4; i++) { z.chain.advanceHours(1); await zh.measure([SP.address]); }
+  const r2 = zh.tuning.perWallet.get(SP.address.toLowerCase())?.range ?? Infinity;
+  check('AO P1-1: the busy wallet\'s reduced range grows back after successful pages', r1 === Infinity || r2 > r1, `${r1} -> ${r2}`);
+  // (b) timeouts: retried with backoff, never "too large"
+  check('AO P1-1: classify: a timeout is its own kind, a result cap stays too_large', classify({ message: 'The request took too long to respond. The request timed out.' }) === 'timeout' && classify({ message: 'request timeout' }) === 'timeout' && classify({ message: 'query returned more than 10000 results' }) === 'too_large');
+  const t = world(); let tn = 0; const slept = [];
+  t.chain.transfer(ZERO, H.address, 1500); t.chain.advanceHours(80);
+  const treq = t.chain.request;
+  const th = createHolding({ rpc: { request: async (x) => { if (x.method === 'eth_getLogs' && tn < 3) { tn++; throw Object.assign(new Error('The request took too long to respond.'), { details: 'The request timed out.', name: 'TimeoutError' }); } return treq(x); } }, cfg: t.cfg, now: t.now, snapshotMaxAgeMs: 0, sleep: async (ms) => { slept.push(ms); } });
+  const tm = await th.measure([H.address]);
+  check('AO P1-1: a timed-out eth_getLogs is retried with growing backoff and never split as "too large"', tm.eligible && th.stats.timeouts === 3 && th.tuning.maxRange === 5_000_000 && th.tuning.perWallet.size === 0 && slept.length === 3 && slept[0] < slept[1] && slept[1] < slept[2], JSON.stringify(slept));
+  // (c) holding_ranges.to_block is saved after every page: a long fill resumes where it stopped
+  const pp = world(); let reqs = 0; let failAfter = 5; const froms = [];
+  pp.chain.transfer(ZERO, H.address, 1500); pp.chain.advanceHours(80);
+  const preq = pp.chain.request;
+  const ph = createHolding({ rpc: { request: async (x) => { if (x.method === 'eth_getLogs') { const f = x.params[0]; if (Number(BigInt(f.toBlock)) - Number(BigInt(f.fromBlock)) >= 1000) throw new Error('block range too large: only 1000 blocks are allowed'); if (++reqs > failAfter) throw new Error('upstream unavailable'); froms.push(Number(BigInt(f.fromBlock))); } return preq(x); } }, cfg: pp.cfg, now: pp.now, snapshotMaxAgeMs: 0, sleep: noop });
+  const ps = await ph.snapshot({ maxAgeMs: 0 });
+  const pe = await err(() => ph.measure([H.address], { snap: ps }));
+  const firstFrom = froms[0]; froms.length = 0; failAfter = Infinity;
+  const shrunk = ph.tuning.maxRange;
+  await ph.measure([H.address], { snap: ps });
+  check('AO P1-1: a fill that fails halfway keeps its pages: the next try starts after the last saved page', !!pe && firstFrom === ps.lo && froms.length > 0 && Math.min(...froms) > ps.lo, JSON.stringify({ firstFrom, lo: ps.lo, min: Math.min(...froms) }));
+  check('AO P1-1: a node\'s own block-range limit shrinks the shared range (it grows back later)', shrunk < 1000, String(shrunk));
+  // (d) the per-wallet request budget: the member is busy, the owner is alarmed, the others go on
+  const bz = world(); const alarmsB = []; const spFroms = [];
+  bz.chain.transfer(ZERO, H.address, 1500); bz.chain.transfer(ZERO, SP.address, 1500); bz.chain.advanceHours(80);
+  const breq = bz.chain.request;
+  const bh = createHolding({ rpc: { request: async (x) => { if (x.method === 'eth_getLogs' && has(x, SP)) { const f = x.params[0]; spFroms.push(Number(BigInt(f.fromBlock))); if (Number(BigInt(f.toBlock)) - Number(BigInt(f.fromBlock)) > 50) throw new Error('query returned more than 10000 results'); } return breq(x); } }, cfg: bz.cfg, now: bz.now, snapshotMaxAgeMs: 0, sleep: noop, alarm: (x) => alarmsB.push(x), limits: { walletRequestBudget: 40 } });
+  const rH = await bz.link(8101, H, { evaluateNow: false }); const rS = await bz.link(8102, SP, { evaluateNow: false });
+  const evS = await evaluateMember({ store: bz.store, holding: bh, cfg: bz.cfg, exclusions: bz.exclusions, memberId: rS.memberId, now: bz.now });
+  check('AO P1-1: a wallet that uses up its request budget makes its member "busy": nothing changes, the owner is alarmed (counts only)', !evS.ok && evS.error === 'busy' && bz.store.getMember(rS.memberId).state === 'none' && alarmsB.length === 1 && /request/.test(alarmsB[0]) && !/0x[0-9a-f]{40}/i.test(alarmsB[0]) && bh.busyWallets() === 1, alarmsB.join(' | '));
+  const evH = await evaluateMember({ store: bz.store, holding: bh, cfg: bz.cfg, exclusions: bz.exclusions, memberId: rH.memberId, now: bz.now });
+  check('AO P1-1: ...another member is measured as usual meanwhile', evH.ok && evH.member.state === 'active');
+  const before = Math.max(...spFroms); spFroms.length = 0;
+  const rr = await runRecheck({ store: bz.store, holding: bh, cfg: bz.cfg, exclusions: bz.exclusions, now: bz.now, sleep: noop });
+  check('AO P1-1: the next check continues from the last saved block; the re-check counts the member as busy, not as an error', Math.min(...spFroms) >= before && rr.busy === 1 && rr.errors === 0 && rr.checked === 1, JSON.stringify(rr));
+  // (e) per-wallet locks: one member's long fill never holds up another member
+  const lk = world();
+  lk.chain.transfer(ZERO, H.address, 1500); lk.chain.transfer(ZERO, SP.address, 1500); lk.chain.advanceHours(80);
+  const lreq = lk.chain.request;
+  const lh = createHolding({ rpc: { request: async (x) => { if (x.method === 'eth_getLogs' && has(x, SP)) { await new Promise((r) => setTimeout(r, 15)); const f = x.params[0]; if (Number(BigInt(f.toBlock)) - Number(BigInt(f.fromBlock)) > 2000) throw new Error('query returned more than 10000 results'); } return lreq(x); } }, cfg: lk.cfg, now: lk.now, snapshotMaxAgeMs: 0, sleep: noop });
+  let spDone = false;
+  const pSP = lh.measure([SP.address]).then(() => { spDone = true; });
+  await new Promise((r) => setTimeout(r, 30));
+  const mHl = await lh.measure([H.address]);
+  check('AO P1-1: a member\'s check does not wait for another wallet\'s long initial fill (locks are per wallet)', mHl.eligible && !spDone);
+  await pSP;
+  check('AO P1-1: ...and that fill completes', spDone);
+  // (f) the re-check watchdog
+  const al = []; let fire = null; let clock = 0;
+  const wd = createRecheckWatchdog({ alarm: (x) => al.push(x), now: () => clock, setTimer: (fn) => { fire = fn; return {}; }, clearTimer: () => {} });
+  wd.start(); clock = 5 * 60_000; wd.stop();
+  check('AO P1-1: watchdog: a quick re-check raises nothing', al.length === 0);
+  wd.start(); clock += 21 * 60_000; fire(); clock += 9 * 60_000; wd.stop();
+  check('AO P1-1: watchdog: a re-check running over 20 minutes alarms the owner once, and again when it ends', al.length === 2 && /more than 20 minutes/.test(al[0]) && /ended after 30 minutes/.test(al[1]), al.join(' | '));
+}
+
+/* ================= red team AO: the bot never waits on the chain (P1-1) ================= */
+{
+  const e = world();
+  const M = acct(84); e.chain.transfer(ZERO, M.address, 1500); e.chain.advanceHours(80);
+  await e.link(8201, M);
+  e.chain.head += 100; // the last check is 20 minutes old: /status reads again
+  const hang = { measure: () => new Promise(() => {}), snapshot: () => new Promise(() => {}) };
+  const tg2 = makeTelegramFake();
+  const bot2 = createCrewBot({ token: BOT_TOKEN, store: e.store, cfg: e.cfg, linker: e.linker, holding: hang, exclusions: e.exclusions, now: e.now, log: () => {}, fetchImpl: tg2.fetch, ownerId: OWNER, launched: () => true, timing: { chainWaitMs: 60, loopWaitMs: 40 } });
+  const t0 = Date.now();
+  const st = await bot2.handleUpdate({ update_id: 1, message: { message_id: 1, chat: { id: 8201, type: 'private' }, from: { id: 8201 }, text: '/status' } });
+  check('AO P1-1: /status with a black-holed RPC answers from the last check after the wait (not never)', Date.now() - t0 < 2000 && /Your Crew Pass/.test(st) && /slow right now/.test(st), st.slice(0, 120));
+  tg2.updates.push(
+    { update_id: 2, message: { message_id: 2, chat: { id: 8201, type: 'private' }, from: { id: 8201 }, text: '/unlink ' + M.address } },
+    { update_id: 3, message: { message_id: 3, chat: { id: 8202, type: 'private' }, from: { id: 8202 }, text: '/help' } },
+  );
+  const t1 = Date.now();
+  await bot2.pollOnce({ timeout: 0 });
+  const helpAt = tg2.sent.findIndex((m) => String(m.chat_id) === '8202');
+  check('AO P1-1: the update loop moves on: another user is answered while a slow /unlink is still running', helpAt >= 0 && Date.now() - t1 < 2000 && e.store.meta.get('tg_offset') === '4');
+  await bot2.idle();
+  check('AO P1-1: ...and the slow /unlink is answered too (unlinked; the pass update follows as a message)', tg2.sent.some((m) => String(m.chat_id) === '8201' && /Unlinked/.test(m.text) && /slow right now/.test(m.text)) && !e.store.walletOwner(M.address));
+}
+
+/* ================= red team AO: completeness (P2-2) ================= */
+{
+  const noop = async () => {};
+  const lagRpc = (chain, state) => ({ request: async (x) => {
+    if (x.method === 'eth_getLogs' && state.lagHead !== null) {
+      const f = { ...x.params[0] };
+      if (Number(BigInt(f.toBlock)) > state.lagHead) f.toBlock = '0x' + Math.max(state.lagHead, Number(BigInt(f.fromBlock)) - 1).toString(16);
+      if (Number(BigInt(f.toBlock)) < Number(BigInt(f.fromBlock))) return [];
+      return chain.request({ method: x.method, params: [f] });
+    }
+    if (x.method === 'eth_getLogs' && state.dropCached && Number(BigInt(x.params[0].toBlock)) <= chain.head - 75) return [];
+    return chain.request(x);
+  } });
+  // (a) eth_getLogs a few blocks behind eth_call: the fresh purchase is missing, without an error
+  const lg = world({ cfgOver: { confirm: true } }); const st = { lagHead: null }; const alarmsL = [];
+  const lh = createHolding({ rpc: lagRpc(lg.chain, st), cfg: lg.cfg, now: lg.now, snapshotMaxAgeMs: 0, sleep: noop, alarm: (x) => alarmsL.push(x) });
+  const B = acct(85); lg.chain.advanceHours(100); lg.chain.transfer(ZERO, B.address, 1500); const T0 = lg.chain.head; lg.chain.head += 10; st.lagHead = T0 - 1;
+  const e1 = await err(() => lh.measure([B.address]));
+  check('AO P2-2: a lagging eth_getLogs node (a purchase missing, no error) fails the read as a mismatch: never eligible, the owner is alarmed', e1?.kind === 'mismatch' && alarmsL.length === 1 && !/0x[0-9a-f]{40}/i.test(alarmsL[0]), e1?.message);
+  st.lagHead = null;
+  const e2 = await lh.measure([B.address]);
+  check('AO P2-2: once the node is consistent, the purchase is seen (windowMin 0)', !e2.eligible && e2.windowMin === 0n);
+  // (b) only blocks at least 15 minutes old are cached
+  const dp = world();
+  const D = acct(86); dp.chain.advanceHours(100); dp.chain.transfer(ZERO, D.address, 1500); dp.chain.head += 50; // 10 minutes
+  await dp.holding.measure([D.address]);
+  const rowsYoung = dp.holding.cacheStats().rows;
+  dp.chain.head += 30; // 16 minutes
+  await dp.holding.measure([D.address]);
+  check('AO P2-2: a transfer younger than 15 minutes is read again for every snapshot, never cached; older, it is cached', rowsYoung === 0 && dp.holding.cacheStats().rows === 1);
+  // (c) per-sync reconciliation: a later sync that misses a log never makes a pass active
+  const rc = world({ cfgOver: { confirm: true } }); const st2 = { lagHead: null, dropCached: false };
+  const rh = createHolding({ rpc: lagRpc(rc.chain, st2), cfg: rc.cfg, now: rc.now, snapshotMaxAgeMs: 0, sleep: noop });
+  const A = acct(87); rc.chain.transfer(ZERO, A.address, 1500); rc.chain.advanceHours(80);
+  const ra = await rc.link(8301, A, { evaluateNow: false });
+  const ev = (reason = 'recheck') => evaluateMember({ store: rc.store, holding: rh, cfg: rc.cfg, exclusions: rc.exclusions, memberId: ra.memberId, reason, now: rc.now });
+  const ev1 = await ev('link');
+  check('AO P2-2: the first eligible read does not activate: pending, with a countdown to the confirming read (15 min)', ev1.ok && ev1.member.state === 'pending' && ev1.member.eligibleSince !== null && passView(ev1.member, rc.cfg, rc.now()).countdownMs > 14 * 60_000 && passView(ev1.member, rc.cfg, rc.now()).countdownMs <= 15 * 60_000);
+  rc.chain.transfer(A.address, SINK, 1000); rc.chain.advanceHours(1); st2.dropCached = true; // the sale lands in the cached range, and the node misses it
+  const ev2 = await ev();
+  check('AO P2-2: logs that do not add up to the balance: the cache is dropped, the read fails closed, the pass stays pending and needs two fresh reads', !ev2.ok && ev2.error === 'chain-inconsistent' && rc.store.getMember(ra.memberId).state === 'pending' && rc.store.getMember(ra.memberId).eligibleSince === null && rh.cacheStats().wallets === 0, JSON.stringify(ev2));
+  st2.dropCached = false;
+  const ev3 = await ev();
+  check('AO P2-2: the next consistent read sees the sale (not eligible, still pending)', ev3.ok && ev3.member.state === 'pending' && ev3.member.windowMin === tok(500));
+  // (d) the confirming read: the due sweep activates 15 minutes after the first eligible read
+  const dd = world({ cfgOver: { confirm: true } });
+  const C = acct(88); dd.chain.transfer(ZERO, C.address, 1500); dd.chain.advanceHours(80);
+  await dd.link(8401, C);
+  const due0 = await runDue({ store: dd.store, holding: dd.holding, cfg: dd.cfg, exclusions: dd.exclusions, notify: dd.bot.notify, now: dd.now });
+  check('AO P2-2: right after the first read nothing is due yet; the pass is pending', due0.evaluated === 0 && dd.state(8401) === 'pending');
+  dd.chain.head += 76; // a bit over 15 minutes
+  const due1 = await runDue({ store: dd.store, holding: dd.holding, cfg: dd.cfg, exclusions: dd.exclusions, notify: dd.bot.notify, now: dd.now });
+  check('AO P2-2: the due sweep takes the confirming read 15 minutes later and activates ("You\'re crew." sent)', due1.events === 1 && dd.state(8401) === 'active' && /You're crew/.test(dd.tg.last(8401)));
+  check('AO P2-2: config: activationConfirmMinutes defaults to 15 and cannot go lower', mkCfg({ confirm: true }).activationConfirmMs === 15 * 60_000 && (() => { try { mkCfg({ confirm: true, activationConfirmMinutes: 5 }); return false; } catch { return true; } })());
+  check('AO P2-2: transition: eligible but first seen under 15 minutes ago stays pending; after that it activates', transition({ state: 'pending', eligibleSince: dd.now() - 60_000 }, { wallets: 1, eligible: true }, { now: dd.now(), cfg: dd.cfg }).state === 'pending' && transition({ state: 'pending', eligibleSince: dd.now() - 16 * 60_000 }, { wallets: 1, eligible: true }, { now: dd.now(), cfg: dd.cfg }).event === 'activated' && transition({ state: 'grace', graceEnds: dd.now() + 1000, eligibleSince: null }, { wallets: 1, eligible: true }, { now: dd.now(), cfg: dd.cfg }).state === 'grace');
+}
+
+/* ================= red team AO: labels and /keep (P2-3) ================= */
+{
+  const k = world();
+  const KW = acct(89); k.chain.transfer(ZERO, KW.address, 1500); k.chain.advanceHours(80);
+  await k.link(8501, KW, { label: 'Victim Holder' }); // linked from an account without a @username
+  await k.link(8502, KW, { label: '@real_owner' });
+  const out = await k.say(8501, '/keep');
+  check('AO P2-3: a wallet linked from an account without a @username is not kept with /keep: only a fresh wallet signature keeps it', !/^Kept/.test(out) && /sign in with it again/.test(out) && !!k.store.getMove(KW.address), out.slice(0, 120));
+  const re = await k.link(8501, KW, { label: 'Victim Holder' });
+  check('AO P2-3: ...the holder signing with the wallet again keeps it', re.keptFrom === k.store.getMemberByTg(8502).id && !k.store.getMove(KW.address));
+  const k2 = world(); const K2 = acct(90); k2.chain.transfer(ZERO, K2.address, 1500); k2.chain.advanceHours(80);
+  await k2.link(8511, K2, { label: '@has_name' }); await k2.link(8512, K2, { label: '@other_one' });
+  check('AO P2-3: a wallet linked from a @username account is still kept with /keep', /^Kept/.test(await k2.say(8511, '/keep')));
+  const { code } = k.linker.issueCode(8520, 8520, 'victim_holder');
+  const n = k.linker.nonce({ code, address: acct(91).address });
+  check('AO P2-3: the nonce answer says the account has no @username; the statement carries the id only', n.account.username === false && n.account.id === '8520' && !/victim_holder/.test(n.statement));
+}
+
+/* ================= red team AO: launch switch, hand-over, config, rows, token (P3) ================= */
+{
+  // P3-1: switch back to false: codes of non-members are frozen; the API refuses non-members while not launched
+  let sw = true;
+  const g = world({ launched: () => sw });
+  const reply = await g.say(9301, '/crew');
+  const code = /c=([A-Za-z0-9_-]{24})/.exec(reply)?.[1];
+  const ownerReply = await g.say(Number(OWNER), '/crew');
+  const ownerCode = /c=([A-Za-z0-9_-]{24})/.exec(ownerReply)?.[1];
+  sw = false;
+  await g.say(9302, '/help');
+  const S = acct(92); g.chain.transfer(ZERO, S.address, 10);
+  const n1 = g.linker.nonce({ code, address: S.address });
+  const e1 = await err(async () => g.linker.link({ code, address: S.address, message: n1.message, signature: await S.signMessage({ message: n1.message }) }));
+  check('AO P3-1: switch back to false: a join code a stranger got while launched no longer links (frozen)', !!code && e1?.code === 'not_launched' && !g.store.getMemberByTg(9301));
+  check('AO P3-1: ...the join page reports it as not valid any more', (await err(() => g.linker.memberForCode(code)))?.code === 'code_unknown');
+  const O = acct(93); g.chain.transfer(ZERO, O.address, 10);
+  const n2 = g.linker.nonce({ code: ownerCode, address: O.address });
+  const okOwner = await g.linker.link({ code: ownerCode, address: O.address, message: n2.message, signature: await O.signMessage({ message: n2.message }) });
+  check('AO P3-1: ...the owner\'s code (soft launch) still links', !!okOwner.memberId);
+  const gated = createLinker({ store: g.store, cfg: g.cfg, verifier: g.verifier, exclusions: g.exclusions, now: g.now, launched: () => false, ownerId: OWNER });
+  const { code: c3 } = gated.issueCode(9303, 9303, '@stranger');
+  const n3 = gated.nonce({ code: c3, address: S.address });
+  const e3 = await err(async () => gated.link({ code: c3, address: S.address, message: n3.message, signature: await S.signMessage({ message: n3.message }) }));
+  check('AO P3-1: the API linker follows the switch: a non-member cannot link while not launched', e3?.code === 'not_launched');
+  const { code: c4 } = gated.issueCode(Number(OWNER), Number(OWNER), '@owner');
+  const S4 = acct(94); g.chain.transfer(ZERO, S4.address, 10);
+  const n4 = gated.nonce({ code: c4, address: S4.address });
+  check('AO P3-1: ...an existing member (the owner here) still can', !!(await gated.link({ code: c4, address: S4.address, message: n4.message, signature: await S4.signMessage({ message: n4.message }) })).memberId);
+  const cf = path.join(tmp, 'switch.json'); fs.writeFileSync(cf, JSON.stringify({ launched: true }));
+  let tclock = 0; const ls = makeLaunchSwitch(cf, false, { now: () => tclock });
+  const a1 = ls(); fs.writeFileSync(cf, '{ broken'); tclock += 6000; const a2 = ls(); fs.writeFileSync(cf, JSON.stringify({ launched: false })); tclock += 6000;
+  check('AO P3-1: the server\'s launch switch is read live, keeps the last value while the file does not parse', a1 === true && a2 === true && ls() === false);
+  // P3-5: the polling offset of the bot-only service is taken over
+  const off = path.join(tmp, 'probot-state.json'); fs.writeFileSync(off, JSON.stringify({ offset: 777 }));
+  const h = world();
+  const tg3 = makeTelegramFake();
+  const b3 = createCrewBot({ token: BOT_TOKEN, store: h.store, cfg: h.cfg, linker: h.linker, holding: h.holding, exclusions: h.exclusions, now: h.now, log: () => {}, fetchImpl: tg3.fetch, launched: () => true, initialOffset: handoverOffset(off) });
+  await b3.pollOnce({ timeout: 0 });
+  check('AO P3-5: the Crew bot starts after the last update the bot-only service handled (its state.json)', handoverOffset(off) === 777 && h.store.meta.get('tg_offset') === '777' && handoverOffset(path.join(tmp, 'none.json')) === null);
+  // P3-6: /crewstats says which config values need a restart
+  const stats = await h.say(Number(OWNER), '/crewstats');
+  check('AO P3-6: /crewstats: the launch switch is read live, every other config value at start (restart)', /Launch switch: on/.test(stats) && /restart/.test(stats));
+  // P3-7: a bare /watch from someone without a linked wallet stores nothing
+  const before = h.store.stats().members;
+  const wout = await h.say(9311, '/watch 0x' + '22'.repeat(20) + ' base');
+  check('AO P3-7: /watch without a linked wallet creates no member record', /needs one linked wallet/.test(wout) && h.store.stats().members === before && !h.store.getMemberByTg(9311));
+  // P3-8: a token of another bot is refused
+  const tg4 = makeTelegramFake();
+  const b4 = createCrewBot({ token: BOT_TOKEN, store: h.store, cfg: { ...h.cfg, botUsername: 'OtherCrewBot' }, linker: h.linker, holding: h.holding, exclusions: h.exclusions, now: h.now, log: () => {}, fetchImpl: tg4.fetch, launched: () => true });
+  const e4 = await err(() => b4.run({ signal: AbortSignal.abort() }));
+  check('AO P3-8: the Crew bot refuses to run with a token of another bot (getMe is not the expected username)', /belongs to @LeewayProBot, not @OtherCrewBot/.test(e4?.message || ''), e4?.message);
 }
 
 console.log(failed ? `\n${failed} crew check(s) failed, ${passed} passed` : `\ncrew: all ${passed} checks passed`);

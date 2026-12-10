@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CHAINS, CrewError, ZERO, chainKeyOf, isAddr, isOpen, lc } from './config.mjs';
-import { HOLDING_SCHEMA } from './holding.mjs';
+import { HOLDING_SCHEMA, migrateHolding } from './holding.mjs';
 
 export const DAY = 24 * 3600_000;
 // Join codes and nonces: a code works for codeTtlMinutes (10), a nonce never outlives its code, and the hourly job
@@ -43,19 +43,19 @@ CREATE TABLE IF NOT EXISTS members(
   id TEXT PRIMARY KEY, tg_user_id TEXT NOT NULL UNIQUE, chat_id TEXT NOT NULL, created INTEGER NOT NULL,
   state TEXT NOT NULL DEFAULT 'none', state_since INTEGER, grace_ends INTEGER, held_since INTEGER,
   window_min TEXT, current TEXT, checked_at INTEGER, checked_block INTEGER, ever_active INTEGER NOT NULL DEFAULT 0,
-  removal_pending INTEGER NOT NULL DEFAULT 0, bot_blocked_at INTEGER);
+  removal_pending INTEGER NOT NULL DEFAULT 0, bot_blocked_at INTEGER, eligible_since INTEGER);
 CREATE TABLE IF NOT EXISTS wallets(
   address TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL, linked_at INTEGER NOT NULL);
+  kind TEXT NOT NULL, linked_at INTEGER NOT NULL, via_username INTEGER);
 CREATE INDEX IF NOT EXISTS wallets_member ON wallets(member_id);
 CREATE TABLE IF NOT EXISTS wallet_moves(
   address TEXT PRIMARY KEY, from_member TEXT NOT NULL, to_member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL, requested_at INTEGER NOT NULL, effective_at INTEGER NOT NULL);
+  kind TEXT NOT NULL, requested_at INTEGER NOT NULL, effective_at INTEGER NOT NULL, via_username INTEGER);
 CREATE INDEX IF NOT EXISTS wallet_moves_from ON wallet_moves(from_member);
 CREATE INDEX IF NOT EXISTS wallet_moves_to ON wallet_moves(to_member);
 CREATE TABLE IF NOT EXISTS codes(
   code_hash TEXT PRIMARY KEY, tg_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, created INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL, used_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0, nonces INTEGER NOT NULL DEFAULT 0, tg_label TEXT);
+  expires_at INTEGER NOT NULL, used_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0, nonces INTEGER NOT NULL DEFAULT 0, tg_label TEXT, frozen INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS codes_user ON codes(tg_user_id, created);
 CREATE TABLE IF NOT EXISTS nonces(
   nonce TEXT PRIMARY KEY, code_hash TEXT NOT NULL, address TEXT, issued_at INTEGER NOT NULL,
@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS profiles(
   submitted_at INTEGER NOT NULL, published_at INTEGER, updated_at INTEGER,
   pending_statement TEXT, pending_expires_at INTEGER, pending_at INTEGER, reviewed_at INTEGER);
 CREATE INDEX IF NOT EXISTS profiles_member ON profiles(member_id);
+CREATE TABLE IF NOT EXISTS profile_ids(
+  slug TEXT NOT NULL REFERENCES profiles(slug) ON DELETE CASCADE, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(slug, id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS profile_submits(h TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS profile_submits_h ON profile_submits(h, at);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
@@ -127,13 +129,17 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   const memberCols = new Set(db.prepare("SELECT name FROM pragma_table_info('members')").all().map((r) => r.name));
   if (!memberCols.has('removal_pending')) db.exec('ALTER TABLE members ADD COLUMN removal_pending INTEGER NOT NULL DEFAULT 0');
   if (!memberCols.has('bot_blocked_at')) db.exec('ALTER TABLE members ADD COLUMN bot_blocked_at INTEGER');
+  if (!memberCols.has('eligible_since')) db.exec('ALTER TABLE members ADD COLUMN eligible_since INTEGER');
   const colsOf = (t) => new Set(db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map((r) => r.name));
   if (!colsOf('codes').has('tg_label')) db.exec('ALTER TABLE codes ADD COLUMN tg_label TEXT');
+  if (!colsOf('codes').has('frozen')) db.exec('ALTER TABLE codes ADD COLUMN frozen INTEGER NOT NULL DEFAULT 0');
+  for (const t of ['wallets', 'wallet_moves']) if (!colsOf(t).has('via_username')) db.exec(`ALTER TABLE ${t} ADD COLUMN via_username INTEGER`);
   if (!colsOf('watches').has('paused')) db.exec('ALTER TABLE watches ADD COLUMN paused TEXT');
   // watch ids are random now: "oldest first" follows seq (older rows, with sequential ids, keep their order)
   if (!colsOf('watches').has('seq')) db.exec('ALTER TABLE watches ADD COLUMN seq INTEGER; UPDATE watches SET seq = id;');
   const profileCols = new Set(db.prepare("SELECT name FROM pragma_table_info('profiles')").all().map((r) => r.name));
   if (!profileCols.has('reviewed_at')) db.exec('ALTER TABLE profiles ADD COLUMN reviewed_at INTEGER');
+  migrateHolding(db);
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not on this OS */ }
   const q = (sql) => db.prepare(sql);
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -151,7 +157,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     id: r.id, tgUserId: r.tg_user_id, chatId: r.chat_id, created: r.created, state: r.state, stateSince: r.state_since,
     graceEnds: r.grace_ends, heldSince: r.held_since, windowMin: r.window_min === null ? null : BigInt(r.window_min),
     current: r.current === null ? null : BigInt(r.current), checkedAt: r.checked_at, checkedBlock: r.checked_block, everActive: !!r.ever_active, removalPending: Number(r.removal_pending),
-    botBlockedAt: r.bot_blocked_at ?? null,
+    botBlockedAt: r.bot_blocked_at ?? null, eligibleSince: r.eligible_since ?? null,
   } : null);
   const getMember = (id) => toMember(q('SELECT * FROM members WHERE id = ?').get(String(id)));
   const getMemberByTg = (tgUserId) => toMember(q('SELECT * FROM members WHERE tg_user_id = ?').get(String(tgUserId)));
@@ -165,13 +171,15 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     audit('member.create', id);
     return getMember(id);
   }
+  /** After a failed reconciliation: the member needs a fresh pair of consistent reads before activation. */
+  const clearEligible = (memberId) => q('UPDATE members SET eligible_since = NULL WHERE id = ?').run(String(memberId)).changes > 0;
   /** p.removalSeen: how many wallet removals the caller's evaluation took into account (they are cleared; newer ones stay). */
   function setPass(memberId, p) {
     const cur = getMember(memberId); if (!cur) return false;
     const v = { ...cur, ...p };
     if (!PASS_STATES.includes(v.state)) throw new Error(`bad pass state ${v.state}`);
-    q(`UPDATE members SET state = ?, state_since = ?, grace_ends = ?, held_since = ?, window_min = ?, current = ?, checked_at = ?, checked_block = ?, ever_active = ?, removal_pending = MAX(0, removal_pending - ?) WHERE id = ?`)
-      .run(v.state, v.stateSince ?? null, v.graceEnds ?? null, v.heldSince ?? null, v.windowMin == null ? null : String(v.windowMin), v.current == null ? null : String(v.current), v.checkedAt ?? null, v.checkedBlock ?? null, v.everActive ? 1 : 0, Number(p.removalSeen || 0), memberId);
+    q(`UPDATE members SET state = ?, state_since = ?, grace_ends = ?, held_since = ?, window_min = ?, current = ?, checked_at = ?, checked_block = ?, ever_active = ?, removal_pending = MAX(0, removal_pending - ?), eligible_since = ? WHERE id = ?`)
+      .run(v.state, v.stateSince ?? null, v.graceEnds ?? null, v.heldSince ?? null, v.windowMin == null ? null : String(v.windowMin), v.current == null ? null : String(v.current), v.checkedAt ?? null, v.checkedBlock ?? null, v.everActive ? 1 : 0, Number(p.removalSeen || 0), v.eligibleSince ?? null, memberId);
     return true;
   }
   /** Members the hourly re-check looks at: anyone with a linked wallet or a pass state other than none. */
@@ -186,8 +194,10 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
    * Members whose pass may change now without a new transfer: a countdown that has run out, or a grace period that has
    * ended. The due sweep (server.mjs, every minute) evaluates them, so activation does not wait for the hourly re-check.
    */
+  const confirmMs = () => cfg.activationConfirmMs ?? 15 * 60_000;
   const dueMembers = (t = now()) => q(`SELECT id FROM members WHERE (state IN ('pending', 'paused') AND held_since IS NOT NULL AND held_since + ? <= ? AND (checked_at IS NULL OR checked_at < held_since + ?))
-    OR (state = 'grace' AND grace_ends IS NOT NULL AND grace_ends <= ?) ORDER BY id`).all(cfg.windowMs, t, cfg.windowMs, t).map((r) => r.id);
+    OR (state = 'grace' AND grace_ends IS NOT NULL AND grace_ends <= ?)
+    OR (state <> 'active' AND eligible_since IS NOT NULL AND eligible_since + ? <= ? AND (checked_at IS NULL OR checked_at < eligible_since + ?)) ORDER BY id`).all(cfg.windowMs, t, cfg.windowMs, t, confirmMs(), t, confirmMs()).map((r) => r.id);
   /**
    * Telegram answered 403 for this member (they blocked @LeewayProBot): their watches are paused (left out of
    * listActiveWatches, kept) until they message the bot again, which calls this with false. -> true when it changed.
@@ -215,11 +225,12 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
    * so the member it would leave is told and can keep it (/keep). Until then it counts for that member only.
    * -> { member, movedFrom: null, pendingMove: null | { from, effectiveAt }, already: boolean, keptFrom: memberId|null }
    */
-  function linkWallet({ codeHash, tgUserId, chatId, address, kind }) {
+  function linkWallet({ codeHash, tgUserId, chatId, address, kind, viaUsername = null }) {
+    const via = viaUsername === null || viaUsername === undefined ? null : viaUsername ? 1 : 0;
     const a = lc(address);
     if (!isAddr(a) || a === ZERO) throw new CrewError('ADDRESS', 'bad wallet address');
     return tx(() => {
-      const used = q('UPDATE codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND revoked = 0').run(now(), codeHash).changes;
+      const used = q('UPDATE codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND revoked = 0 AND frozen = 0').run(now(), codeHash).changes;
       if (!used) throw new CrewError('CODE', 'This join link was already used. Send /crew to the bot for a new one.');
       const m = ensureMember(tgUserId, chatId);
       const owner = walletOwner(a);
@@ -228,6 +239,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
         // the member who holds the wallet signed again: that keeps it, and cancels a pending move away
         let keptFrom = null;
         if (move) { q('DELETE FROM wallet_moves WHERE address = ?').run(a); keptFrom = move.toMember; audit('wallet.move_cancelled', m.id, 'kept with a fresh signature'); }
+        q('UPDATE wallets SET via_username = ? WHERE address = ?').run(via, a);
         audit('wallet.relink', m.id, 'same member');
         return { member: m, movedFrom: null, pendingMove: null, already: true, keptFrom };
       }
@@ -237,12 +249,12 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       if (owner) {
         if (move) throw new CrewError('PENDING', 'This wallet is already moving to another Telegram account. Try again after that move is done or cancelled.');
         const effectiveAt = now() + moveNoticeMs();
-        q('INSERT INTO wallet_moves(address, from_member, to_member, kind, requested_at, effective_at) VALUES (?, ?, ?, ?, ?, ?)').run(a, owner, m.id, kind, now(), effectiveAt);
+        q('INSERT INTO wallet_moves(address, from_member, to_member, kind, requested_at, effective_at, via_username) VALUES (?, ?, ?, ?, ?, ?, ?)').run(a, owner, m.id, kind, now(), effectiveAt, via);
         audit('wallet.move_requested', m.id, `kind=${kind}`);
         audit('wallet.move_notice', owner, 'another account signed for a wallet of this member');
-        return { member: m, movedFrom: null, pendingMove: { from: owner, effectiveAt }, already: false, keptFrom: null };
+        return { member: m, movedFrom: null, pendingMove: { from: owner, effectiveAt, signToKeep: walletVia(a) === 0 }, already: false, keptFrom: null };
       }
-      q('INSERT INTO wallets(address, member_id, kind, linked_at) VALUES (?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET member_id = excluded.member_id, kind = excluded.kind, linked_at = excluded.linked_at').run(a, m.id, kind, now());
+      q('INSERT INTO wallets(address, member_id, kind, linked_at, via_username) VALUES (?, ?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET member_id = excluded.member_id, kind = excluded.kind, linked_at = excluded.linked_at, via_username = excluded.via_username').run(a, m.id, kind, now(), via);
       if (move) q('DELETE FROM wallet_moves WHERE address = ?').run(a); // a stale move record of a wallet nobody holds
       audit('wallet.link', m.id, `kind=${kind}`);
       return { member: m, movedFrom: null, pendingMove: null, already: false, keptFrom: null };
@@ -250,14 +262,22 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   }
   /* ---------- wallet moves: a wallet that backs one member, signed for by another account ---------- */
   const moveNoticeMs = () => cfg.moveNoticeMs ?? cfg.windowMs;
-  const toMove = (r) => (r ? { address: r.address, fromMember: r.from_member, toMember: r.to_member, kind: r.kind, requestedAt: r.requested_at, effectiveAt: r.effective_at } : null);
+  const toMove = (r) => (r ? { address: r.address, fromMember: r.from_member, toMember: r.to_member, kind: r.kind, requestedAt: r.requested_at, effectiveAt: r.effective_at, viaUsername: r.via_username ?? null } : null);
+  /** 1: linked through a join code of an account with a @username; 0: one without (first name only); null: older row. */
+  const walletVia = (address) => { const r = q('SELECT via_username FROM wallets WHERE address = ?').get(lc(address)); return r ? (r.via_username ?? null) : null; };
   const getMove = (address) => toMove(q('SELECT * FROM wallet_moves WHERE address = ?').get(lc(address)));
   const movesFrom = (memberId) => q('SELECT * FROM wallet_moves WHERE from_member = ? ORDER BY effective_at').all(String(memberId)).map(toMove);
   const movesTo = (memberId) => q('SELECT * FROM wallet_moves WHERE to_member = ? ORDER BY effective_at').all(String(memberId)).map(toMove);
-  /** /keep: the member a wallet would leave cancels the move. -> the move (its toMember is told) or null. */
+  /**
+   * /keep: the member a wallet would leave cancels the move. -> the move (its toMember is told) or null. A wallet that
+   * was linked through the join link of an account without a @username (whose join page could only show a first name,
+   * red team AO P2-3) is not kept with /keep: only a fresh signature from the wallet keeps it (the holder signs in with
+   * it again through /crew), so the move goes ahead otherwise. -> { refused: 'sign_to_keep', move } then.
+   */
   function cancelMove(memberId, address) {
     const mv = getMove(address);
     if (!mv || mv.fromMember !== String(memberId)) return null;
+    if (walletVia(mv.address) === 0) return { refused: 'sign_to_keep', move: mv };
     q('DELETE FROM wallet_moves WHERE address = ?').run(mv.address);
     audit('wallet.move_cancelled', String(memberId), 'kept with /keep');
     return mv;
@@ -269,7 +289,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     if (owner && owner !== mv.fromMember) return null; // the wallet went elsewhere meanwhile
     if (!q('SELECT 1 FROM members WHERE id = ?').get(mv.toMember)) return null;
     if (q('SELECT COUNT(*) AS n FROM wallets WHERE member_id = ?').get(mv.toMember).n >= cfg.linkedWalletsMax) return null;
-    q('INSERT INTO wallets(address, member_id, kind, linked_at) VALUES (?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET member_id = excluded.member_id, kind = excluded.kind, linked_at = excluded.linked_at').run(mv.address, mv.toMember, mv.kind, now());
+    q('INSERT INTO wallets(address, member_id, kind, linked_at, via_username) VALUES (?, ?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET member_id = excluded.member_id, kind = excluded.kind, linked_at = excluded.linked_at, via_username = excluded.via_username').run(mv.address, mv.toMember, mv.kind, now(), mv.viaUsername ?? null);
     audit('wallet.link', mv.toMember, `kind=${mv.kind} moved`);
     // Persisted, so the member it left pauses at once (no grace: they had the whole notice period) even after a restart.
     if (owner) { q('UPDATE members SET removal_pending = removal_pending + 1 WHERE id = ?').run(owner); audit('wallet.moved_away', owner, 'moved after the notice period'); }
@@ -317,9 +337,19 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       return { expiresAt: t + cfg.codeTtlMs };
     });
   }
+  /**
+   * The launch switch went (back) to false (red team AO P3-1): unused join codes of accounts that are not members are
+   * frozen, except the owner's (soft launch). A frozen code never links (linkWallet and the linker refuse it) and the
+   * join page reports it as no longer valid. -> codes frozen
+   */
+  function revokeOpenCodes({ exceptTg = '' } = {}) {
+    const n = q('UPDATE codes SET frozen = 1 WHERE used_at IS NULL AND revoked = 0 AND frozen = 0 AND tg_user_id <> ? AND tg_user_id NOT IN (SELECT tg_user_id FROM members)').run(String(exceptTg || '')).changes;
+    if (n) audit('codes.frozen_unlaunched', null, `count=${n}`);
+    return n;
+  }
   const getCode = (codeHash) => {
     const r = q('SELECT * FROM codes WHERE code_hash = ?').get(codeHash);
-    return r ? { codeHash: r.code_hash, tgUserId: r.tg_user_id, chatId: r.chat_id, created: r.created, expiresAt: r.expires_at, usedAt: r.used_at, revoked: !!r.revoked, nonces: r.nonces, label: r.tg_label ?? null } : null;
+    return r ? { codeHash: r.code_hash, tgUserId: r.tg_user_id, chatId: r.chat_id, created: r.created, expiresAt: r.expires_at, usedAt: r.used_at, revoked: !!r.revoked, frozen: !!r.frozen, nonces: r.nonces, label: r.tg_label ?? null } : null;
   };
   function addNonce({ nonce, codeHash, address, issuedAt, expiresAt }) {
     return tx(() => {
@@ -618,9 +648,11 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     });
   }
   /** Owner approval of a new profile (status -> published) or of a pending update (pending_statement -> statement). */
-  function approveProfile(slug) {
+  function approveProfile(slug, { expect = null } = {}) {
     return tx(() => {
       const p = getProfile(slug); if (!p) return null;
+      // bound to the exact statement the owner reviewed: refused when it changed meanwhile (red team AO P2-4)
+      if (expect !== null && (p.status === 'pending' ? p.statement : p.pendingStatement) !== expect) return null;
       const t = now();
       if (p.status === 'pending') q("UPDATE profiles SET status = 'published', published_at = ?, updated_at = ?, reviewed_at = ? WHERE slug = ?").run(t, t, t, p.slug);
       else if (p.pendingStatement) q('UPDATE profiles SET statement = pending_statement, expires_at = pending_expires_at, pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL, updated_at = ?, reviewed_at = ? WHERE slug = ?').run(t, t, p.slug);
@@ -638,6 +670,9 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     if (n) audit(pending ? 'profile.update_pending' : 'profile.update', getProfile(slug)?.memberId ?? null);
     return n > 0;
   }
+  /** Statement ids a profile has carried (submitted, replaced, updated): a reused id is refused (red team AO P2-4). */
+  const noteProfileId = (slug, id) => q('INSERT OR IGNORE INTO profile_ids(slug, id, at) VALUES (?, ?, ?)').run(String(slug), String(id), now()).changes > 0;
+  const profileIdSeen = (slug, id) => !!q('SELECT 1 FROM profile_ids WHERE slug = ? AND id = ?').get(String(slug), String(id));
   const dropPendingUpdate = (slug) => q('UPDATE profiles SET pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL WHERE slug = ?').run(String(slug)).changes > 0;
   /**
    * Daily limit on profile submissions, kept here so a restart does not reset it. h is a one-way hash of the Telegram
@@ -654,6 +689,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   }
   function deleteProfile(slug, action = 'profile.delete') {
     const p = getProfile(slug); if (!p) return false;
+    q('DELETE FROM profile_ids WHERE slug = ?').run(p.slug);
     q('DELETE FROM profiles WHERE slug = ?').run(p.slug);
     audit(action, p.memberId);
     return true;
@@ -750,15 +786,15 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   return {
     db, file, meta, tx, checkpoint, scrub, close: () => db.close(),
     audit, auditList,
-    getMember, getMemberByTg, ensureMember, setPass, membersForRecheck, isCrew, dueMembers, setBotBlocked, setBotBlockedByChat,
+    getMember, getMemberByTg, ensureMember, setPass, clearEligible, membersForRecheck, isCrew, dueMembers, setBotBlocked, setBotBlockedByChat,
     walletsOf, walletOwner, linkWallet, unlinkWallet, allLinkedWallets, pruneHolding,
     getMove, movesFrom, movesTo, cancelMove, processDueMoves,
-    createCode, getCode, addNonce, getNonce, consumeNonce, forgetNonceAddress,
+    createCode, revokeOpenCodes, walletVia, getCode, addNonce, getNonce, consumeNonce, forgetNonceAddress,
     allowanceOf, listWatches, listActiveWatches, addWatch, removeWatch, setOutflowThreshold, pauseBusyWatch, recordAlert, memberChat,
     watchState, watchedAddresses, pruneWatchState,
     getFeed, feedOfMember, setFeed, deleteFeed, setFeedNotice, queueAlert, outboxItems, dropOutbox, dropOutboxOfFeed, bumpOutbox, queuedFor, pruneAlerts,
     payCodesOf, claimablePayCodes, addPayCode, usePayCode,
-    getProfile, profilesOf, allProfiles, insertProfile, approveProfile, updateProfileStatement, dropPendingUpdate, deleteProfile, takeSubmitSlot,
+    getProfile, profilesOf, allProfiles, insertProfile, approveProfile, updateProfileStatement, dropPendingUpdate, noteProfileId, profileIdSeen, deleteProfile, takeSubmitSlot,
     deleteMemberByTg, runRetention, stats,
   };
 }

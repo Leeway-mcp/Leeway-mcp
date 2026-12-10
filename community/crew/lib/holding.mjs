@@ -23,6 +23,25 @@
 //      dipAt: the first moment inside the window the combined balance was below the threshold (grace is anchored to
 //      it, so a re-check that comes late, after an RPC outage, never stretches the grace period).
 // Exclusions: an excluded wallet counts as zero. A stale chain head (older than maxHeadLagSeconds) fails the snapshot.
+//
+// Availability (red team AO P1-1): a node that refuses a query for returning too many logs gets the WALLET BATCH split
+// first (a busy wallet ends up on its own), and only a single wallet's block range is then halved. That range is
+// remembered per wallet and grows back after successful pages, so transfer spam aimed at one linked wallet never slows
+// down anyone else. A node's own block-range limit ("spans N blocks, only M allowed") shrinks the shared range, which
+// also grows back. Timeouts are retried with backoff, never read as "too large". holding_ranges.to_block is saved after
+// every page, so a long fill resumes where it stopped. Each snapshot gives every wallet a request budget
+// (LIMITS.walletRequestBudget eth_getLogs); a wallet that uses it up is "busy": its member's pass stays as it was
+// (measure() throws kind 'busy'), the owner is alarmed (counts only), and the next check continues from the saved
+// block. Syncs lock per wallet, so one member's long fill never holds up another member's check.
+//
+// Completeness (red team AO P2-2: a load-balanced RPC whose eth_getLogs node lags behind its eth_call node answers []
+// for the newest blocks, without an error): only blocks older than LIMITS.cacheDepthMs (15 minutes at least) and
+// `confirmations` are cached; everything newer is read again for every snapshot. Every measure reconciles each wallet:
+// the balance stored at the last cached block, plus the cached transfers since, plus the newest transfers, must equal
+// balanceOf at the head; on a first fill, balanceOf just before the cached range plus the cached transfers must equal
+// the balance at the last cached block (where the node still has that state). A mismatch drops the wallet's cache and
+// fails the measure (kind 'mismatch': nothing changes, and the member needs a fresh pair of consistent reads before
+// the pass can turn active, see recheck.mjs).
 // Alarms (o.alarm, the owner's Telegram chat): a wallet with more than LIMITS.alarmLogsPerWallet logs in the window,
 // or more than LIMITS.alarmTotalLogs cached rows, at most once per LIMITS.alarmEveryMs each. Counts only.
 import fs from 'node:fs';
@@ -31,7 +50,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { httpRpc } from '../../rewards/indexer.mjs';
 import { TRANSFER_TOPIC } from '../../rewards/lib.mjs';
 import { lc } from './config.mjs';
-import { classify } from './watch/rpc.mjs';
+import { TIMEOUT_RE, classify } from './watch/rpc.mjs';
 
 const hex = (n) => '0x' + BigInt(n).toString(16);
 const pad = (a) => '0x' + lc(a).replace(/^0x/, '').padStart(64, '0');
@@ -42,11 +61,17 @@ export { httpRpc };
 export const LIMITS = Object.freeze({
   marginMs: 3600_000, // rows kept (and fetched) before the window start, so a moving window never needs a re-fetch
   walletsPerQuery: 400, // topic values per filter: the Robinhood RPC allows 1,000 per position
-  maxRange: 5_000_000, // first block range per query; halved when the node refuses (remembered)
+  maxRange: 5_000_000, // first block range per query; a node's own range limit shrinks it (it grows back)
+  growAfter: 4, // successful pages before a reduced range (per wallet) doubles again
+  sharedGrowAfter: 32, // the same for the shared range and batch size (a node limit: grow back slowly)
+  timeoutRetries: 4, // a timed-out eth_getLogs is retried this often, with backoff (never split as "too large")
+  walletRequestBudget: 200, // eth_getLogs per wallet per snapshot (a request for k wallets counts 1/k for each)
+  cacheDepthMs: 15 * 60_000, // only blocks at least this old are cached (never less than 15 minutes)
   alarmLogsPerWallet: 20_000,
   alarmTotalLogs: 500_000,
   alarmEveryMs: 6 * 3600_000,
 });
+const MIN_CACHE_DEPTH_MS = 15 * 60_000;
 
 /** Tables of the per-wallet Transfer-log cache (the crew store creates them too, so /delete and unlink prune them). */
 export const HOLDING_SCHEMA = `
@@ -55,8 +80,23 @@ CREATE TABLE IF NOT EXISTS holding_logs(
   from_addr TEXT NOT NULL, to_addr TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY(wallet, block, log_index)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS holding_logs_block ON holding_logs(block);
-CREATE TABLE IF NOT EXISTS holding_ranges(wallet TEXT PRIMARY KEY, from_block INTEGER NOT NULL, to_block INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS holding_ranges(wallet TEXT PRIMARY KEY, from_block INTEGER NOT NULL, to_block INTEGER NOT NULL, bal TEXT, bal_block INTEGER);
 `;
+/** Adds the reconciliation columns to a holding_ranges table made by an older version. */
+export function migrateHolding(db) {
+  const cols = new Set(db.prepare("SELECT name FROM pragma_table_info('holding_ranges')").all().map((r) => r.name));
+  if (!cols.has('bal')) db.exec('ALTER TABLE holding_ranges ADD COLUMN bal TEXT');
+  if (!cols.has('bal_block')) db.exec('ALTER TABLE holding_ranges ADD COLUMN bal_block INTEGER');
+}
+
+/** An error of the holding check with a machine kind: busy | mismatch | incomplete | timeout | too_large | too_many_selectors | malformed. */
+export class HoldingError extends Error {
+  constructor(kind, message, extra = {}) { super(message); this.name = 'HoldingError'; this.kind = kind; Object.assign(this, extra); }
+}
+/** Result-cap answers ("query returned more than 10000 results") versus a node's block-range limit. */
+const CAP_RE = /query returned more than|more than \d+ (results|logs)|logs matched|exceeds? (the )?limit of|too many (logs|results)|response (size|is too)|log response size/i;
+const RANGE_RE = /block range|range (is )?too (large|wide|big)|spans? \d+ blocks|ranges? over \d+ blocks|only \d+ (blocks )?are allowed/i;
+const isTimeout = (e, text) => e?.name === 'TimeoutError' || TIMEOUT_RE.test(text);
 
 /** A raw Transfer log -> { block, logIndex, tx, from, to, value } or null (removed, other contract, malformed, no-op). */
 export function ingestTransfer(l, token) {
@@ -73,6 +113,8 @@ export function ingestTransfer(l, token) {
   if (!/^0x[0-9a-f]{64}$/.test(tx) || !Number.isSafeInteger(block) || !Number.isSafeInteger(logIndex)) return null;
   return { block, logIndex, tx, from, to, value };
 }
+/** What one stored or fetched row changes in the balance of wallet w. */
+const deltaFor = (w, r) => (r.to === w ? r.value : 0n) - (r.from === w ? r.value : 0n);
 
 function openCacheDb(cacheDir) {
   if (!cacheDir) return new DatabaseSync(':memory:');
@@ -91,19 +133,26 @@ function openCacheDb(cacheDir) {
  * @param {object} [o.db]               a node:sqlite database to keep the cache in (the crew store's db, so /delete
  *                                      and its VACUUM cover it)
  * @param {string|null} [o.cacheDir]    otherwise a directory for holding.db (null: in memory)
- * @param {Function} [o.alarm]          (text) => void: owner alarm (log spam, cache size); counts only, no addresses
+ * @param {Function} [o.alarm]          (text) => void: owner alarm (log spam, cache size, busy wallets, mismatches);
+ *                                      counts only, no addresses
  */
 export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, now = Date.now, log = () => {}, alarm = () => {}, snapshotMaxAgeMs = 30_000, limits = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const L = { ...LIMITS, ...limits };
+  const depthMs = Math.max(MIN_CACHE_DEPTH_MS, L.cacheDepthMs);
   const db = givenDb || openCacheDb(cacheDir);
   db.exec(HOLDING_SCHEMA);
+  migrateHolding(db);
   const q = (sql) => db.prepare(sql);
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
-  const tuning = { walletsPerQuery: L.walletsPerQuery, maxRange: L.maxRange };
-  const stats = { requests: 0, fetched: 0, dropped: 0, stored: 0, pruned: 0 };
+  /** Shared tuning (a node's limits). Per-wallet block ranges after result-cap refusals live in perWallet. */
+  const tuning = { walletsPerQuery: L.walletsPerQuery, maxRange: L.maxRange, perWallet: new Map() };
+  let sharedOk = 0;
+  const stats = { requests: 0, fetched: 0, dropped: 0, stored: 0, pruned: 0, timeouts: 0, busy: 0, mismatches: 0, splits: 0 };
   const times = new Map(); // block -> seconds (bounded)
   const alarmed = new Map(); // kind -> last time
-  let verified = false; let lastStart = cfg.deployBlock; let snap = null; let inflight = null; let syncing = Promise.resolve(); let prunedAt = -Infinity;
+  const busyNow = new Map(); // wallet -> since (ms): used up its request budget in the last check
+  const locks = new Map(); // wallet -> release promise of the last caller that locked it
+  let verified = false; let lastStart = cfg.deployBlock; let snap = null; let inflight = null; let prunedAt = -Infinity; let anchorWarned = false;
 
   const raise = (kind, text) => {
     const t = now();
@@ -130,9 +179,9 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
     return t;
   }
   /** First block in [deployBlock, head] with timestamp >= ts (interpolation and bisection, alternately). */
-  async function blockAtOrAfter(ts, head, headTime) {
+  async function blockAtOrAfter(ts, head, headTime, { remember = true } = {}) {
     if (headTime < ts) return head + 1;
-    let lo = Math.min(Math.max(cfg.deployBlock, lastStart), head);
+    let lo = Math.min(Math.max(cfg.deployBlock, remember ? lastStart : cfg.deployBlock), head);
     let tLo = await blockTime(lo);
     if (tLo >= ts && lo > cfg.deployBlock) { lo = cfg.deployBlock; tLo = await blockTime(lo); }
     if (tLo >= ts) return lo;
@@ -143,34 +192,84 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
       const tm = await blockTime(mid);
       if (tm >= ts) { hi = mid; tHi = tm; } else { lo = mid; tLo = tm; }
     }
-    lastStart = hi;
+    if (remember) lastStart = hi;
     return hi;
   }
 
+  /* ---------- per-wallet locks: one sync per wallet at a time, other wallets never wait ---------- */
+  async function withLocks(ws, fn) {
+    const waits = [...new Set(ws.map((w) => locks.get(w)).filter(Boolean))];
+    let release; const mine = new Promise((r) => { release = r; });
+    for (const w of ws) locks.set(w, mine);
+    try { await Promise.all(waits); return await fn(); } finally {
+      release();
+      for (const w of ws) if (locks.get(w) === mine) locks.delete(w);
+    }
+  }
+
+  /* ---------- tuning ---------- */
+  const rangeFor = (w) => tuning.perWallet.get(w)?.range ?? tuning.maxRange;
+  function shrinkWallet(w, range) {
+    const t = tuning.perWallet.get(w) || { range: tuning.maxRange, ok: 0 };
+    t.range = Math.max(1, Math.min(t.range, range)); t.ok = 0;
+    tuning.perWallet.set(w, t);
+  }
+  function walletOk(w) {
+    const t = tuning.perWallet.get(w);
+    if (!t || ++t.ok < L.growAfter) return;
+    t.ok = 0; t.range = Math.min(tuning.maxRange, t.range * 2);
+    if (t.range >= tuning.maxRange) tuning.perWallet.delete(w);
+  }
+  function sharedSuccess() {
+    if (tuning.maxRange >= L.maxRange && tuning.walletsPerQuery >= L.walletsPerQuery) return;
+    if (++sharedOk < L.sharedGrowAfter) return;
+    sharedOk = 0;
+    tuning.maxRange = Math.min(L.maxRange, tuning.maxRange * 2);
+    tuning.walletsPerQuery = Math.min(L.walletsPerQuery, tuning.walletsPerQuery * 2);
+  }
+
   /* ---------- eth_getLogs for a set of wallets, adaptive ---------- */
-  async function getLogs(topics, from, to) {
+  /**
+   * One eth_getLogs, charged to the snapshot's per-wallet budget (ctx.used) before it is sent. Timeouts and transient
+   * errors are retried with backoff; refusals come back as HoldingError too_large / too_many_selectors.
+   */
+  async function getLogs(ctx, ws, topics, from, to) {
     for (let attempt = 0; ; attempt++) {
+      for (const w of ws) {
+        const n = (ctx.used.get(w) || 0) + 1 / ws.length;
+        ctx.used.set(w, n);
+        if (n > L.walletRequestBudget) throw new HoldingError('busy', 'wallet request budget used up', { wallet: w });
+      }
       try {
         stats.requests++;
         const r = await rpc.request({ method: 'eth_getLogs', params: [{ address: cfg.token, topics, fromBlock: hex(from), toBlock: hex(to) }] });
-        if (!Array.isArray(r)) throw Object.assign(new Error('eth_getLogs: bad result'), { kind: 'malformed' });
+        if (!Array.isArray(r)) throw new HoldingError('malformed', 'eth_getLogs: bad result');
         return r;
       } catch (e) {
-        if (e.kind === 'malformed') throw e;
-        const kind = classify({ status: e?.status ?? null, code: typeof e?.code === 'number' ? e.code : null, message: errText(e) });
-        if (kind === 'too_large' || kind === 'too_many_selectors') throw Object.assign(new Error(errText(e).trim().slice(0, 160)), { kind });
-        if (attempt >= 3) throw new Error(`rpc eth_getLogs: ${errText(e).trim().split('\n')[0].slice(0, 120)}`);
+        if (e instanceof HoldingError) throw e;
+        const text = errText(e);
+        if (isTimeout(e, text)) {
+          stats.timeouts++;
+          if (attempt >= L.timeoutRetries) throw new HoldingError('timeout', `rpc eth_getLogs: timed out ${attempt + 1} times`);
+          await sleep(500 * 2 ** attempt);
+          continue;
+        }
+        const kind = classify({ status: e?.status ?? null, code: typeof e?.code === 'number' ? e.code : null, message: text });
+        if (kind === 'too_large' || kind === 'too_many_selectors') throw new HoldingError(kind, text.trim().slice(0, 160), { rangeLimit: kind === 'too_large' && RANGE_RE.test(text) && !CAP_RE.test(text) });
+        if (attempt >= 3) throw new Error(`rpc eth_getLogs: ${text.trim().split('\n')[0].slice(0, 120)}`);
         await sleep(300 * 2 ** attempt);
       }
     }
   }
+
   /**
    * Every non-trivial Transfer from or to `wallets` in [from, to], handed to onPage(rows) one RPC page at a time (rows:
    * [{ wallet, block, logIndex, tx, from, to, value }], one row per involved wallet of the set). Never accumulates.
+   * onProgress(wallets, block): those wallets are complete up to `block` (both topic positions read).
+   * Wallets that use up their budget are added to ctx.busy and dropped; the others go on.
    */
-  async function fetchWallets(wallets, from, to, onPage) {
-    const set = new Set(wallets);
-    const ingest = (raw) => {
+  async function fetchWallets(ctx, wallets, from, to, onPage, onProgress = () => {}) {
+    const ingest = (set, raw) => {
       const rows = [];
       for (const l of raw) {
         const t = ingestTransfer(l, cfg.token);
@@ -182,34 +281,72 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
       stats.fetched += rows.length;
       if (rows.length) onPage(rows);
     };
-    async function run(ws, pos, a, b) {
+    /** One page [a, b] for wallets ws at one topic position; splits wallets first, then a single wallet's range. */
+    async function page(ws, pos, a, b) {
       const list = ws.map(pad);
       const topics = pos === 1 ? [TRANSFER_TOPIC, list] : [TRANSFER_TOPIC, null, list];
       let raw;
-      try { raw = await getLogs(topics, a, b); } catch (e) {
-        if (e.kind === 'too_large' && b > a) {
-          const mid = a + Math.floor((b - a) / 2);
-          tuning.maxRange = Math.max(1, Math.min(tuning.maxRange, mid - a + 1));
-          log(`holding: node refused ${b - a + 1} blocks, range -> ${tuning.maxRange}`);
-          await run(ws, pos, a, mid); await run(ws, pos, mid + 1, b);
+      try { raw = await getLogs(ctx, ws, topics, a, b); } catch (e) {
+        if (e.kind === 'too_many_selectors' && ws.length > 1) {
+          tuning.walletsPerQuery = Math.max(1, Math.min(tuning.walletsPerQuery, Math.ceil(ws.length / 2))); sharedOk = 0;
+          log(`holding: node refused ${ws.length} wallets per query, batch -> ${tuning.walletsPerQuery}`);
+          for (const part of chunk(ws, Math.ceil(ws.length / 2))) await page(part, pos, a, b);
           return;
         }
-        if ((e.kind === 'too_many_selectors' || e.kind === 'too_large') && ws.length > 1) {
-          tuning.walletsPerQuery = Math.max(1, Math.min(tuning.walletsPerQuery, Math.ceil(ws.length / 2)));
-          log(`holding: node refused ${ws.length} wallets per query, batch -> ${tuning.walletsPerQuery}`);
-          for (const part of chunk(ws, Math.ceil(ws.length / 2))) await run(part, pos, a, b);
+        if (e.kind === 'too_large' && e.rangeLimit && b > a) {
+          // the node's own block-range limit: the shared range shrinks (it grows back after successes); the unit is
+          // planned again with it, so every smaller page is saved as it completes
+          tuning.maxRange = Math.max(1, Math.min(tuning.maxRange, Math.floor((b - a + 1) / 2))); sharedOk = 0;
+          log(`holding: node refused ${b - a + 1} blocks, shared range -> ${tuning.maxRange}`);
+          throw new HoldingError('replan', 'range shrunk');
+        }
+        if (e.kind === 'too_large' && ws.length > 1) {
+          // too many logs: find the busy wallet(s) first, so nobody else's range shrinks
+          stats.splits++;
+          for (const part of chunk(ws, Math.ceil(ws.length / 2))) await page(part, pos, a, b);
           return;
+        }
+        if (e.kind === 'too_large' && b > a) {
+          // one wallet with too many logs in this range: its own range halves; planned again (it goes alone now)
+          shrinkWallet(ws[0], Math.floor((b - a + 1) / 2));
+          stats.splits++;
+          throw new HoldingError('replan', 'wallet range shrunk');
         }
         throw e;
       }
-      ingest(raw);
+      sharedSuccess();
+      ingest(new Set(ws), raw);
     }
-    for (const batch of chunk([...set], tuning.walletsPerQuery)) {
-      for (let a = from; a <= to;) {
-        const b = Math.min(to, a + tuning.maxRange - 1);
-        await run(batch, 1, a, b);
-        await run(batch, 2, a, b);
-        a = b + 1;
+    // units: wallets at full range go in batches; a wallet with a reduced range goes alone
+    let queue = [];
+    const plan = (ws, a) => {
+      const normal = ws.filter((w) => !tuning.perWallet.has(w));
+      for (const part of chunk(normal, tuning.walletsPerQuery)) queue.push({ ws: part, a });
+      for (const w of ws) if (tuning.perWallet.has(w)) queue.push({ ws: [w], a });
+    };
+    plan([...new Set(wallets)], from);
+    while (queue.length) {
+      const u = queue.shift();
+      if (!u.ws.length || u.a > to) continue;
+      const range = Math.min(...u.ws.map(rangeFor));
+      const b = Math.min(to, u.a + range - 1);
+      try {
+        await page(u.ws, 1, u.a, b);
+        await page(u.ws, 2, u.a, b);
+      } catch (e) {
+        if (e.kind === 'replan') { const before = queue; queue = []; plan(u.ws, u.a); queue.push(...before); continue; }
+        if (e.kind !== 'busy') throw e;
+        ctx.busy.add(e.wallet);
+        const others = u.ws.filter((w) => w !== e.wallet);
+        if (others.length) queue.unshift({ ws: others, a: u.a }); // the same page again without it (rows are idempotent)
+        continue;
+      }
+      onProgress(u.ws, b);
+      if (u.ws.length === 1) walletOk(u.ws[0]);
+      if (b < to) {
+        const before = queue; queue = [];
+        plan(u.ws, b + 1);
+        queue.push(...before);
       }
     }
   }
@@ -221,48 +358,60 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
     tx(() => { for (const r of rows) n += ins.run(r.wallet, r.block, r.logIndex, r.tx, r.from, r.to, r.value.toString()).changes; });
     stats.stored += n;
   };
-  const rangeOf = (w) => q('SELECT from_block, to_block FROM holding_ranges WHERE wallet = ?').get(w) || null;
+  const rangeOf = (w) => q('SELECT from_block, to_block, bal, bal_block FROM holding_ranges WHERE wallet = ?').get(w) || null;
+  const dropWallet = (w) => tx(() => { q('DELETE FROM holding_logs WHERE wallet = ?').run(w); q('DELETE FROM holding_ranges WHERE wallet = ?').run(w); });
+  const newCtx = () => ({ used: new Map(), busy: new Set() });
 
-  /** Brings the cache of `wallets` up to s.safe (confirmed blocks), from s.lo at the earliest. Serialised. */
-  function sync(s, wallets) {
-    const run = syncing.then(async () => {
-      const groups = new Map(); // start block -> wallets
-      for (const w of wallets) {
-        const r = rangeOf(w);
-        let start;
-        if (!r || r.from_block > s.windowStartBlock || r.to_block < s.lo - 1) {
-          // new wallet, a cache that does not reach back to the window start, or one too old to extend: refill
-          tx(() => { q('DELETE FROM holding_logs WHERE wallet = ?').run(w); q('INSERT OR REPLACE INTO holding_ranges(wallet, from_block, to_block) VALUES (?, ?, ?)').run(w, s.lo, s.lo - 1); });
-          start = s.lo;
-        } else start = r.to_block + 1;
-        if (start > s.safe) continue;
-        if (!groups.has(start)) groups.set(start, []);
-        groups.get(start).push(w);
-      }
-      for (const [start, ws] of groups) {
-        await fetchWallets(ws, start, s.safe, storeRows);
-        const up = q('UPDATE holding_ranges SET to_block = MAX(to_block, ?) WHERE wallet = ?');
-        tx(() => { for (const w of ws) up.run(s.safe, w); });
-      }
-    });
-    syncing = run.catch(() => {});
-    return run;
+  /** Brings the cache of `ws` (locked) up to s.safe, from s.lo at the earliest; to_block is saved after every page. */
+  async function syncLocked(s, ws) {
+    const groups = new Map(); // start block -> wallets
+    for (const w of ws) {
+      if (s.ctx.busy.has(w)) continue;
+      const r = rangeOf(w);
+      let start;
+      if (!r || r.from_block > s.windowStartBlock || r.to_block < s.lo - 1) {
+        // new wallet, a cache that does not reach back to the window start, or one too old to extend: refill
+        tx(() => { q('DELETE FROM holding_logs WHERE wallet = ?').run(w); q('INSERT OR REPLACE INTO holding_ranges(wallet, from_block, to_block, bal, bal_block) VALUES (?, ?, ?, NULL, NULL)').run(w, s.lo, s.lo - 1); });
+        start = s.lo;
+      } else start = r.to_block + 1;
+      if (start > s.safe) continue;
+      if (!groups.has(start)) groups.set(start, []);
+      groups.get(start).push(w);
+    }
+    const up = q('UPDATE holding_ranges SET to_block = MAX(to_block, ?) WHERE wallet = ?');
+    for (const [start, g] of groups) {
+      await fetchWallets(s.ctx, g, start, s.safe, storeRows, (done, b) => tx(() => { for (const w of done) up.run(b, w); }));
+    }
   }
-  /** Unconfirmed tail (s.safe, s.head] for wallets not read yet in this snapshot: memory only, never cached. */
+  function sync(s, wallets) {
+    return (async () => { for (const batch of chunk(wallets, Math.max(1, tuning.walletsPerQuery))) await withLocks(batch, () => syncLocked(s, batch)); })();
+  }
+  /** Newest blocks (s.safe, s.head] for wallets not read yet in this snapshot: memory only, never cached. */
   async function tailFor(s, wallets) {
-    const missing = wallets.filter((w) => !s.tail.has(w));
+    const missing = wallets.filter((w) => !s.tail.has(w) && !s.ctx.busy.has(w));
     if (!missing.length) return;
     if (s.head <= s.safe) { for (const w of missing) s.tail.set(w, []); return; }
     const got = new Map(missing.map((w) => [w, []]));
-    await fetchWallets(missing, s.safe + 1, s.head, (rows) => { for (const r of rows) got.get(r.wallet).push(r); });
-    for (const [w, rows] of got) s.tail.set(w, rows);
+    const seen = new Set(); // a log between two wallets of the batch comes back at both topic positions: once per wallet
+    await fetchWallets(s.ctx, missing, s.safe + 1, s.head, (rows) => { for (const r of rows) { const k = `${r.wallet}:${r.block}:${r.logIndex}`; if (!seen.has(k)) { seen.add(k); got.get(r.wallet).push(r); } } });
+    for (const [w, rows] of got) if (!s.ctx.busy.has(w)) s.tail.set(w, rows);
   }
-  /** The confirmed cache and the unconfirmed tail of `wallets`, up to date for snapshot s (no-op when they are). */
+  /**
+   * The cache and the newest blocks of `wallets`, up to date for snapshot s (no-op when they are). Busy wallets are
+   * left as far as they got (measure() refuses them); the owner is alarmed.
+   */
   async function prepare(s, wallets) {
     const W = [...new Set(wallets.map(lc))];
     if (!W.length) return;
+    const busyBefore = s.ctx.busy.size;
     await sync(s, W);
     await tailFor(s, W);
+    for (const w of W) if (!s.ctx.busy.has(w)) busyNow.delete(w);
+    if (s.ctx.busy.size > busyBefore) {
+      for (const w of s.ctx.busy) if (!busyNow.has(w)) busyNow.set(w, now());
+      stats.busy += s.ctx.busy.size - busyBefore;
+      raise('busy', `Crew holding check: ${busyNow.size} linked wallet(s) need more than ${L.walletRequestBudget} log requests in one check (token-transfer spam?). Their members' passes stay as they were; each check continues from the last block it read. docs/OPS-DEPLOY.md, "Crew alarms".`);
+    }
   }
 
   /** Drops rows older than the window plus the margin (at most once an hour unless forced). -> rows removed */
@@ -280,6 +429,7 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
   /** Forgets every wallet not in `keep` (a Set of lowercase addresses): unlinked, moved away, deleted. -> wallets */
   function forget(keep) {
     const gone = q('SELECT wallet FROM holding_ranges').all().map((r) => r.wallet).filter((w) => !keep.has(w));
+    for (const w of [...tuning.perWallet.keys(), ...busyNow.keys()]) if (!keep.has(w)) { tuning.perWallet.delete(w); busyNow.delete(w); }
     if (!gone.length) return 0;
     tx(() => { for (const w of gone) { q('DELETE FROM holding_logs WHERE wallet = ?').run(w); q('DELETE FROM holding_ranges WHERE wallet = ?').run(w); } });
     return gone.length;
@@ -292,7 +442,8 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
     return { total, busy };
   }
 
-  async function build(wallets) {
+  /** The chain view: head, the cached boundary (old enough AND confirmed), the window. Reads no logs. */
+  async function build() {
     if (!verified) {
       const cid = Number(BigInt(await call('eth_chainId')));
       if (cid !== cfg.chainId) throw new Error(`RPC chain id ${cid} is not ${cfg.chainId}`);
@@ -303,35 +454,68 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
     const t = now();
     const lag = Math.floor(t / 1000) - headTime;
     if (lag > cfg.maxHeadLagSeconds) throw new Error(`the chain head is ${lag} s old (stale RPC)`);
-    const safe = Math.max(cfg.deployBlock - 1, head - cfg.confirmations);
     const windowStartTs = Math.floor(t / 1000) - Math.round(cfg.windowMs / 1000);
     const lo = Math.max(cfg.deployBlock, Math.min(head + 1, await blockAtOrAfter(windowStartTs - Math.round(L.marginMs / 1000), head, headTime)));
     const windowStartBlock = Math.max(lo, await blockAtOrAfter(windowStartTs, head, headTime));
-    const s = { at: t, head, headTime, safe, lo, windowStartBlock, windowStartTs, tail: new Map(), balances: new Map() };
-    if (wallets.length) await prepare(s, wallets);
+    // cached: blocks at least depthMs old (by their timestamp) and at least `confirmations` deep
+    const oldEnough = (await blockAtOrAfter(Math.floor(t / 1000) - Math.round(depthMs / 1000), head, headTime, { remember: false })) - 1;
+    const safe = Math.max(cfg.deployBlock - 1, Math.min(head - cfg.confirmations, oldEnough));
+    const s = { at: t, head, headTime, safe, lo, windowStartBlock, windowStartTs, tail: new Map(), balances: new Map(), ctx: newCtx() };
     pruneOld(s);
-    if (wallets.length) checkAlarms();
     snap = s;
     return s;
   }
   /**
-   * One consistent view of the chain, reused for maxAgeMs (single flight: concurrent callers share one build).
-   * wallets: linked wallets to bring up to date in one batched read (the hourly re-check passes all of them).
+   * One consistent view of the chain, reused for maxAgeMs (single flight: concurrent callers share one build). It
+   * reads no logs: callers prepare() the wallets they need (the hourly re-check passes all of them at once).
    */
-  function snapshot({ maxAgeMs = snapshotMaxAgeMs, wallets = [] } = {}) {
+  function snapshot({ maxAgeMs = snapshotMaxAgeMs } = {}) {
     if (snap && now() - snap.at <= maxAgeMs) return Promise.resolve(snap);
-    if (!inflight) inflight = build([...new Set(wallets.map(lc))]).finally(() => { inflight = null; });
+    if (!inflight) inflight = build().finally(() => { inflight = null; });
     return inflight;
   }
-  async function balanceAt(s, a) {
-    if (s.balances.has(a)) return s.balances.get(a);
-    const res = await call('eth_call', [{ to: cfg.token, data: '0x70a08231' + a.slice(2).padStart(64, '0') }, hex(s.head)]);
+  async function balanceAt(s, a, block = s.head) {
+    if (block === s.head && s.balances.has(a)) return s.balances.get(a);
+    const res = await call('eth_call', [{ to: cfg.token, data: '0x70a08231' + a.slice(2).padStart(64, '0') }, hex(block)]);
     if (typeof res !== 'string' || !/^0x[0-9a-fA-F]*$/.test(res)) throw new Error('balanceOf: bad result');
     const v = BigInt(res === '0x' ? 0 : res);
-    s.balances.set(a, v);
+    if (block === s.head) s.balances.set(a, v);
     return v;
   }
-  /** Rows of `W` in the window, newest first: the unconfirmed tail, then the cache (streamed, deduplicated). */
+  /** Sum of a wallet's cached deltas in (from, to]. */
+  function cachedDelta(w, from, to) {
+    let d = 0n;
+    for (const r of q('SELECT from_addr, to_addr, value FROM holding_logs WHERE wallet = ? AND block > ? AND block <= ?').iterate(w, from, to)) d += deltaFor(w, { from: r.from_addr, to: r.to_addr, value: BigInt(r.value) });
+    return d;
+  }
+  /**
+   * Balance reconciliation of one wallet for snapshot s (red team AO P2-2). -> null when consistent, else a reason.
+   * Stores the balance at s.safe on success.
+   */
+  async function reconcile(s, w) {
+    const r = rangeOf(w);
+    if (!r || r.to_block < s.safe) return 'incomplete';
+    const tail = (s.tail.get(w) || []).reduce((d, row) => d + deltaFor(w, row), 0n);
+    const atSafe = (await balanceAt(s, w)) - tail;
+    if (r.bal !== null && r.bal_block !== null) {
+      const bal = BigInt(r.bal);
+      const ok = r.bal_block <= s.safe ? bal + cachedDelta(w, r.bal_block, s.safe) === atSafe : bal - cachedDelta(w, s.safe, r.bal_block) === atSafe;
+      if (!ok) return 'balance';
+    } else {
+      // first fill: the balance just before the cached range, where the node still has that state
+      let before = null;
+      if (r.from_block - 1 < cfg.deployBlock) before = 0n;
+      else {
+        try { before = await balanceAt(s, w, r.from_block - 1); } catch (e) {
+          if (!anchorWarned) { anchorWarned = true; log(`holding: no historical balance at the range start (${String(e.message).slice(0, 80)}); first fills are checked from the next snapshot on`); }
+        }
+      }
+      if (before !== null && before + cachedDelta(w, r.from_block - 1, s.safe) !== atSafe) return 'anchor';
+    }
+    if (r.bal_block === null || r.bal_block < s.safe) q('UPDATE holding_ranges SET bal = ?, bal_block = ? WHERE wallet = ?').run(atSafe.toString(), s.safe, w);
+    return null;
+  }
+  /** Rows of `W` in the window, newest first: the newest blocks, then the cache (streamed, deduplicated). */
   function* windowRows(s, W) {
     const seen = new Set();
     const tail = W.flatMap((w) => s.tail.get(w) || []).filter((r) => r.block >= s.windowStartBlock && r.block <= s.head)
@@ -350,11 +534,24 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
    *    the run began before the window: then eligible is true).
    *    dipAt: when the combined balance first fell below the threshold inside the window (the window start when it
    *    was already below then); null when it never was.
+   * Throws HoldingError 'busy' (a wallet used up its request budget), 'mismatch' (the balances do not reconcile: the
+   * wallet's cache is dropped) or 'incomplete'.
    */
   async function measure(wallets, { excluded = new Set(), snap: given = null } = {}) {
     const W = [...new Set(wallets.map(lc))].filter((a) => !excluded.has(a));
-    const s = given || await snapshot({ wallets: W });
+    const s = given || await snapshot();
     await prepare(s, W);
+    const busy = W.filter((w) => s.ctx.busy.has(w));
+    if (busy.length) throw new HoldingError('busy', `${busy.length} wallet(s) have too many transfers to read in one check`, { wallets: busy });
+    const bad = [];
+    for (const w of W) { const why = await reconcile(s, w); if (why) bad.push([w, why]); }
+    if (bad.length) {
+      if (bad.some(([, why]) => why === 'incomplete')) throw new HoldingError('incomplete', 'the log cache is not complete for this snapshot');
+      for (const [w] of bad) { dropWallet(w); s.tail.delete(w); }
+      stats.mismatches += bad.length;
+      raise('mismatch', `Crew holding check: the Transfer logs of ${bad.length} linked wallet(s) did not add up to their balance (an RPC node behind the others?). Their cache was dropped and those passes did not change; they are read again from scratch at the next check. If this repeats, check CREW_RPC_URL (docs/OPS-DEPLOY.md, "Crew alarms").`);
+      throw new HoldingError('mismatch', `${bad.length} wallet(s): logs and balance do not reconcile (${bad.map(([, why]) => why).join(', ')})`, { wallets: bad.map(([w]) => w) });
+    }
     const T = cfg.thresholdWei;
     let current = 0n;
     for (const a of W) current += await balanceAt(s, a);
@@ -376,6 +573,7 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
         else { if (group) step(group); group = { tx: l.tx, block: l.block, delta: d }; }
       }
       if (group) step(group);
+      if (!s.alarmsChecked) { s.alarmsChecked = true; checkAlarms(); }
     }
     if (min < 0n) min = 0n;
     const heldSince = T !== null && current >= T && crossBlock !== null ? (await blockTime(crossBlock)) * 1000 : null;
@@ -386,8 +584,10 @@ export function createHolding({ rpc, cfg, db: givenDb = null, cacheDir = null, n
 
   return {
     snapshot, prepare, measure, blockTime, forget, stats, tuning, checkAlarms,
+    /** Wallets that used up their request budget in the last check they were in (count for /crewstats). */
+    busyWallets: () => busyNow.size,
     /** Cached rows and wallets (for /crewstats and the alarms). */
-    cacheStats: () => ({ rows: Number(q('SELECT COUNT(*) AS n FROM holding_logs').get().n), wallets: Number(q('SELECT COUNT(*) AS n FROM holding_ranges').get().n) }),
+    cacheStats: () => ({ rows: Number(q('SELECT COUNT(*) AS n FROM holding_logs').get().n), wallets: Number(q('SELECT COUNT(*) AS n FROM holding_ranges').get().n), busy: busyNow.size }),
     close: () => { if (!givenDb) try { db.close(); } catch { /* already closed */ } },
   };
 }

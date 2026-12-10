@@ -204,6 +204,7 @@ const ME = 7001;
   w.chain.transfer(ZERO, account.address, 5000);
   w.chain.advanceHours(73);
   await w.recheck();
+  w.chain.head += 80; await w.recheck(); // the confirming second read, 15 minutes later (red team AO P2-2)
   check('pass active again: coverage says crew', w.alerts.coverage(w.store.getMemberByTg(G)).via === 'crew');
 }
 

@@ -25,6 +25,7 @@ import { limiter } from '../ops/lib/net.mjs';
 import { createSources } from './sources.mjs';
 import { CREW_ONLY, PUBLIC_MENU, createPublicCommands } from './commands.mjs';
 import { BOT_USERNAME, redact } from './lib.mjs';
+import { BIP39_ENGLISH } from './bip39-english.mjs';
 
 export const LIMITS = Object.freeze({
   user: { max: 6, windowMs: 60_000 }, // commands + button presses per Telegram user
@@ -35,12 +36,22 @@ export const LIMITS = Object.freeze({
 });
 export const HEALTH_MAX_AGE_MS = 3 * 60_000;
 
-/** Twelve or more lowercase words, or a 64-hex string: looks like a seed phrase or a private key. */
+const BIP39 = new Set(BIP39_ENGLISH);
+/**
+ * Looks like a seed phrase or a private key: a 64-hex string, or a run of at least 12 BIP-39 words in a row. The text
+ * is normalised first (NFKC, lower case; numbering, punctuation, dashes and line breaks become spaces), so "1. abandon
+ * 2. ability …", "my seed: …", a trailing period or words joined by dashes are caught too (red team AO P3-2).
+ */
 export const looksSecret = (s) => {
-  const t = String(s).trim();
+  const t = String(s).normalize('NFKC').trim();
   if (/(^|[^0-9a-f])(0x)?[0-9a-f]{64}([^0-9a-f]|$)/i.test(t)) return true;
-  const words = t.toLowerCase().split(/[\s,]+/).filter(Boolean);
-  return words.length >= 12 && words.length <= 25 && words.every((w) => /^[a-z]{3,8}$/.test(w));
+  let run = 0;
+  for (const w of t.toLowerCase().split(/[^a-z]+/)) {
+    if (!w) continue;
+    run = BIP39.has(w) ? run + 1 : 0;
+    if (run >= 12) return true;
+  }
+  return false;
 };
 
 /**
@@ -96,6 +107,15 @@ export function createProBot(o) {
   }
 
   /** Per-user limit; over it a private chat gets one warning a minute, a group gets nothing. -> true when refused. */
+  let prunedAt = -Infinity;
+  /** The in-memory maps stay small: entries older than their window are dropped once a minute (red team AO P3-7). */
+  function pruneMaps() {
+    const t = now();
+    if (t - prunedAt < 60_000) return;
+    prunedAt = t;
+    for (const [k, at] of warned) if (t - at >= LIMITS.user.windowMs) warned.delete(k);
+    for (const [k, at] of lastInGroup) if (t - at >= LIMITS.groupRepeatMs) lastInGroup.delete(k);
+  }
   async function limitedUser(from, chat) {
     if (!userLimit.hit(String(from.id))) return false;
     stats.dropped++;
@@ -179,6 +199,7 @@ export function createProBot(o) {
   /** One update. Returns the reply text (or the popup text for a button), or null when nothing was sent. */
   async function handleUpdate(u) {
     stats.updates++;
+    pruneMaps();
     if (u?.callback_query) return onCallback(u.callback_query);
     if (u?.message) return onMessage(u.message);
     stats.ignored++;

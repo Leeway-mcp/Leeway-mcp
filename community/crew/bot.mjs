@@ -31,7 +31,7 @@ import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, graceLine, moveMessage, passView, utc } from './lib/recheck.mjs';
 import { RETENTION } from './lib/store.mjs';
 import { chainConfig, coverageOf } from './lib/watch/chains.mjs';
-import { createProBot, looksSecret } from '../probot/bot.mjs';
+import { LIMITS as FRONT_LIMITS, createProBot, looksSecret } from '../probot/bot.mjs';
 
 const SYMBOL_LABEL = { CBBTC: 'cbBTC' };
 /**
@@ -52,6 +52,13 @@ export function coverageLine(cov, usd) {
  * several wallets in a row; never more than 30 in all.
  */
 export const BOT_LIMITS = Object.freeze({ commands: { max: 8, windowMs: 60_000 }, watchEdits: { max: 20, windowMs: 60_000 }, all: { max: 30, windowMs: 60_000 }, freshStatus: { max: 1, windowMs: 5 * 60_000 }, deleteConfirmMs: 5 * 60_000 });
+/**
+ * Chain reads never hold up the bot (red team AO P1-1): /status and /unlink wait at most chainWaitMs for a fresh check
+ * and otherwise answer from the last one (the result follows as a message when it changes something); the update loop
+ * moves on to the next update after loopWaitMs while a slow one finishes in the background (one user's updates stay in
+ * order). In-memory maps (delete confirmations, profile drafts, warnings) are pruned every pruneEveryMs.
+ */
+export const BOT_TIMING = Object.freeze({ chainWaitMs: 8000, loopWaitMs: 1500, pruneEveryMs: 60_000, maxInflight: 200 });
 const WATCH_EDITS = new Set(['/watch', '/unwatch', '/threshold']);
 export const COMMANDS = Object.freeze(['/crew', '/status', '/watch', '/watches', '/unwatch', '/threshold', '/alerts', '/profile', '/wallets', '/unlink', '/keep', '/privacy', '/delete', '/help']);
 export const OWNER_COMMANDS = Object.freeze(['/crewstats', '/queue', '/approve', '/reject', '/takedown']);
@@ -106,6 +113,7 @@ export function createCrewBot(o) {
   const profiles = o.profiles || null;
   const front = o.front || null;
   const launched = typeof o.launched === 'function' ? o.launched : front ? () => front.crewLaunched() === true : () => cfg.launched === true;
+  const timing = { ...BOT_TIMING, ...(o.timing || {}) };
   const fetchImpl = o.fetchImpl || globalThis.fetch;
   const coverage = (key) => {
     try { return watch?.coverage?.(key) || coverageOf(chainConfig(key)); } catch { return null; }
@@ -127,9 +135,28 @@ export function createCrewBot(o) {
   const watchLimit = limiter(BOT_LIMITS.watchEdits.max, BOT_LIMITS.watchEdits.windowMs, now);
   const allLimit = limiter(BOT_LIMITS.all.max, BOT_LIMITS.all.windowMs, now);
   const freshLimit = limiter(BOT_LIMITS.freshStatus.max, BOT_LIMITS.freshStatus.windowMs, now);
+  // the public front door keeps the bot-only service's per-user limit, so the hand-over changes nothing (AO P3-3)
+  const frontLimit = limiter(FRONT_LIMITS.user.max, FRONT_LIMITS.user.windowMs, now);
+  let botName = String(cfg.botUsername || 'LeewayProBot').replace(/^@/, '').toLowerCase();
   const confirmDelete = new Map(); // tg id -> deadline (ms)
   const drafts = new Map(); // tg id -> { kind: 'new'|'update', slug, name, until }: /profile waiting for its statement
   const warned = new Map(); // tg id -> when "too many messages" was last sent
+  let prunedAt = -Infinity;
+  /** Drops expired entries of the in-memory maps (AO P3-7). */
+  function pruneMaps() {
+    const t = now();
+    if (t - prunedAt < timing.pruneEveryMs) return;
+    prunedAt = t;
+    for (const [k, until] of confirmDelete) if (t > until) confirmDelete.delete(k);
+    for (const [k, d] of drafts) if (t > d.until) drafts.delete(k);
+    for (const [k, at] of warned) if (t - at >= BOT_LIMITS.commands.windowMs) warned.delete(k);
+  }
+  /** A chain read raced against chainWaitMs: -> { done: true, r } or { done: false, later } (later: the same promise). */
+  const raceChain = (p) => {
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(() => r({ done: false, later: p }), timing.chainWaitMs); });
+    return Promise.race([p.then((r) => ({ done: true, r })), late]).finally(() => clearTimeout(timer));
+  };
   const T = () => `${fmtTokens(cfg.thresholdWei)} $LEEWAY`;
   const chainNames = (keys = cfg.launchChains) => keys.map((k) => CHAINS[k].name).join(' and ');
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -232,9 +259,19 @@ export function createCrewBot(o) {
     if (!m || (!store.walletsOf(m.id).length && !store.movesTo(m.id).length && m.state === 'none')) return isOpen(cfg) ? 'No Crew Pass yet. Send /crew to link a wallet.' : 'Crew Pass is not open yet. /crew explains it.';
     let extra = '';
     if (isOpen(cfg) && store.walletsOf(m.id).length && (!m.checkedAt || now() - m.checkedAt > 10 * 60_000) && !freshLimit.hit(String(msg.from.id))) {
-      const r = await evaluate(m.id, 'recheck');
-      if (r.ok) { m = r.member; if (r.event) extra = eventMessage(r.event, m, cfg, { now: now() }) || ''; }
-      else if (r.error === 'chain-unavailable') extra = 'Robinhood Chain could not be read just now: this is the status from the last check.';
+      const x = await raceChain(evaluate(m.id, 'recheck'));
+      const chatId = m.chatId;
+      if (!x.done) {
+        extra = 'Robinhood Chain is slow right now: this is the status from the last check. The fresh check goes on, and I send you a message if it changes your pass.';
+        x.later.then((r) => { if (r?.ok && r.event) { const t = eventMessage(r.event, r.member, cfg, { now: now() }); if (t) notify(chatId, t); } }).catch(() => {});
+      } else {
+        const r = x.r;
+        if (r.ok) { m = r.member; if (r.event) extra = eventMessage(r.event, m, cfg, { now: now() }) || ''; }
+        else if (r.error === 'busy') extra = 'Your linked wallets have more token transfers than one check can read (transfer spam?): this is the status from the last check. The check goes on where it stopped, within the hour.';
+        else if (r.error === 'chain-unavailable' || r.error === 'chain-inconsistent') extra = 'Robinhood Chain could not be read just now: this is the status from the last check.';
+      }
+      if (!store.getMember(m.id)) return 'Nothing is stored for your account any more.';
+      m = store.getMember(m.id);
     }
     const v = passView(m, cfg, now());
     const wallets = store.walletsOf(m.id);
@@ -292,9 +329,14 @@ export function createCrewBot(o) {
     const a = found.address;
     const moved = store.processDueMoves ? store.processDueMoves() : [];
     for (const d of moved) if (d.to) { await notifyMember(d.to, moveMessage('done-to', { address: d.address })); evaluateMember({ store, holding, cfg, exclusions, memberId: d.to, reason: 'link', now, log }).catch(() => {}); }
-    const r = await evaluate(m.id, 'unlink');
+    const x = await raceChain(evaluate(m.id, 'unlink'));
     const L = [`Unlinked <code>${esc(maskAddr(a))}</code>.`];
-    if (r.ok && r.event) L.push(eventMessage(r.event, r.member, cfg, { reason: 'unlink', now: now() }));
+    const r = x.done ? x.r : null;
+    if (!x.done) {
+      L.push('Robinhood Chain is slow right now: your pass is being checked again, and I send you a message when it changes.');
+      const chatId = m.chatId;
+      x.later.then((rr) => { if (rr?.ok && rr.event) { const t = eventMessage(rr.event, rr.member, cfg, { reason: 'unlink', now: now() }); if (t) notify(chatId, t); } }).catch(() => {});
+    } else if (r.ok && r.event) L.push(eventMessage(r.event, r.member, cfg, { reason: 'unlink', now: now() }));
     else if (r.ok) L.push(`Pass: ${esc(STATE_LABEL[r.member.state] || r.member.state)}.`);
     else L.push('Your pass status will update within the hour.');
     return L.join('\n');
@@ -308,6 +350,12 @@ export function createCrewBot(o) {
     if (found.ambiguous || !found.address) return `Send /keep and the wallet address (full, or the short form). Waiting to move: ${pending.map((a) => `<code>${esc(maskAddr(a))}</code>`).join(', ')}.`;
     const mv = store.cancelMove(m.id, found.address);
     if (!mv) return 'That wallet is not waiting to move.';
+    if (mv.refused === 'sign_to_keep') {
+      return [
+        `<code>${esc(maskAddr(mv.move.address))}</code> was linked from a Telegram account without a @username, so /keep cannot hold it: only a fresh signature from the wallet itself can.`,
+        `If it is your wallet, send /crew and sign in with it again before <b>${esc(utc(mv.move.effectiveAt))}</b>. Otherwise it moves to the account that signed for it then.`,
+      ].join('\n');
+    }
     await notifyMember(mv.toMember, moveMessage('cancelled', { address: mv.address }));
     return `Kept <code>${esc(maskAddr(mv.address))}</code>: it stays linked to this account and keeps backing your pass. If you did not ask for the move, the wallet's keys may be compromised: move your funds to a safe wallet.`;
   }
@@ -316,8 +364,9 @@ export function createCrewBot(o) {
     const [a, chainArg, ...rest] = arg.split(/\s+/).filter(Boolean);
     if (!a || rest.length) return `Send /watch 0x… [chain]. Chains: ${esc(cfg.launchChains.join(', '))}.`;
     if (!isAddr(a)) return 'That is not a valid wallet address (0x followed by 40 hex characters).';
-    const m = store.ensureMember(msg.from.id, msg.chat.id);
-    const al = store.allowanceOf(m);
+    // the member row is made only once the checks pass (AO P3-7): a bare /watch from a stranger stores nothing
+    const existing = store.getMemberByTg(msg.from.id);
+    const al = store.allowanceOf(existing);
     if (al.needsWallet) return 'Not added. Wallet Watch needs one linked wallet first: send /crew and sign in with any wallet you own (no tokens needed for the free tier).';
     let chains;
     if (chainArg) {
@@ -326,6 +375,7 @@ export function createCrewBot(o) {
       chains = [k];
     } else if (al.chains >= cfg.launchChains.length) chains = [...cfg.launchChains];
     else return `The free tier covers ${esc(plural(cfg.freeTier.chains, 'chain'))}: pick it, for example <code>/watch ${esc(a)} ${esc(cfg.launchChains[0])}</code>. Chains: ${esc(cfg.launchChains.join(', '))}.`;
+    const m = store.ensureMember(msg.from.id, msg.chat.id);
     const added = []; const notes = [];
     for (const k of chains) {
       try { added.push(store.addWatch(m.id, a, k)); } catch (e) {
@@ -422,9 +472,10 @@ export function createCrewBot(o) {
       `Members: ${s.members} · crew now: <b>${s.crew}</b> (active ${s.states.active}, grace ${s.states.grace})`,
       `Pending: ${s.states.pending} · paused: ${s.states.paused} · no pass: ${s.states.none}`,
       `Linked wallets: ${s.linkedWallets} · wallet moves waiting: ${s.pendingMoves} · watched wallets: ${s.watchedWallets} · watches paused (bot blocked): ${s.botBlocked}, (too busy): ${s.busyWatches}`,
-      `Holding cache: ${s.holdingLogs} Transfer logs · memory ${Math.round(process.memoryUsage().rss / 1048576)} MB`,
+      `Holding cache: ${s.holdingLogs} Transfer logs · wallets too busy to read in one check: ${holding?.busyWallets ? holding.busyWallets() : 0} · memory ${Math.round(process.memoryUsage().rss / 1048576)} MB`,
       `Agent alert feeds: ${s.alertFeeds} · alerts queued: ${s.alertsQueued} · agent profiles: ${s.profilesPublished} published, ${s.profilesPending} waiting for review (/queue)`,
       isOpen(cfg) ? `Threshold ${esc(T())} · window ${cfg.windowHours} h · grace ${cfg.graceHours} h` : 'Not open (thresholdTokens is null)',
+      `Launch switch: ${launched() ? 'on' : 'off'} (read live). Every other config.json value is read at start: restart the service after changing one.`,
     ].join('\n');
   }
   const cmdMyId = (msg) => `Your numeric Telegram id: <code>${esc(String(msg.from.id))}</code>. The bot's owner puts theirs in CREW_OWNER_ID (docs/OPS-DEPLOY.md).`;
@@ -531,20 +582,21 @@ export function createCrewBot(o) {
    * page will show (the owner's own words), in as many messages as it takes. Sent again whenever the statement waiting
    * for review changes, so an approval always refers to text the owner has seen.
    */
-  async function ownerReview(profile, check, kind) {
+  async function ownerReview(profile, check, kind, review) {
     if (!owner) return;
     const id = check.payload.id;
+    const code = review || profiles.reviewCode(profile.status === 'pending' ? profile.statement : profile.pendingStatement);
     await notify(owner, [
       `<b>Agent profile for review</b> (${kind === 'new' ? 'new' : kind === 'replaced' ? 'new, statement replaced: review it again' : 'update with changed text'})`,
       `Name: <b>${esc(profile.slug)}</b> · display name "${esc(profile.name)}"`,
       `Agent <code>${esc(check.payload.subject.agent_id)}</code> · owner key <code>${esc(check.fingerprint)}</code> · valid until ${esc(utc(check.expiresAt))}`,
-      `Statement <code>${esc(id)}</code>`,
+      `Statement <code>${esc(id)}</code> · review code <code>${esc(code)}</code> (the SHA-256 of exactly this statement: a changed statement gets another code)`,
       check.summary ? esc(check.summary.slice(0, PROFILE_LIMITS.summaryChars)) : '',
       'Check the names for impersonation (brands, projects, people) and every text below for anything misleading: the page shows all of it.',
-      `/approve ${esc(profile.slug)} ${esc(id)} · /reject ${esc(profile.slug)} &lt;reason&gt;`,
+      `/approve ${esc(profile.slug)} ${esc(id)} ${esc(code)} · /reject ${esc(profile.slug)} &lt;reason&gt;`,
     ].filter(Boolean).join('\n'));
     const lines = freeTextOf(check.payload).map((x) => { const i = x.indexOf('='); return `• ${esc(x.slice(0, i) || 'text')}: <code>${esc(x.slice(i + 1))}</code>`; });
-    let chunk = [`<b>Text the page of ${esc(profile.slug)} shows</b> (statement <code>${esc(id)}</code>, the owner's own words):`];
+    let chunk = [`<b>Text the page of ${esc(profile.slug)} shows</b> (statement <code>${esc(id)}</code>, review code <code>${esc(code)}</code>, the owner's own words):`];
     for (const l of lines) {
       if (chunk.join('\n').length + l.length > 3800) { await notify(owner, chunk.join('\n')); chunk = ['(continued)']; }
       chunk.push(l);
@@ -557,13 +609,13 @@ export function createCrewBot(o) {
     if (why) return why;
     try {
       if (kind === 'new') {
-        const { profile, check } = await profiles.submit({ member, slug, name, raw });
-        await ownerReview(profile, check, 'new');
+        const { profile, check, review } = await profiles.submit({ member, slug, name, raw });
+        await ownerReview(profile, check, 'new', review);
         return [`<b>Submitted for review:</b> ${esc(profile.slug)} "${esc(profile.name)}"`, ...checkedLines(check), 'The owner reviews every new name to keep out impersonation. You get a message here when the page is live (or why not).'].join('\n');
       }
-      const { profile, check, mode } = await profiles.update({ member, slug, raw });
-      if (mode === 'pending') await ownerReview(profile, check, 'update');
-      if (mode === 'replaced-pending') await ownerReview(profile, check, 'replaced');
+      const { profile, check, mode, review } = await profiles.update({ member, slug, raw });
+      if (mode === 'pending') await ownerReview(profile, check, 'update', review);
+      if (mode === 'replaced-pending') await ownerReview(profile, check, 'replaced', review);
       const u = profiles.urls(profile.slug);
       return [
         mode === 'live' ? `<b>Profile updated:</b> ${esc(u.page)}` : mode === 'pending' ? `<b>Update waiting for review</b> (the statement's text changed). The page keeps showing the previous statement until then.` : `<b>Statement replaced</b> in your submission ${esc(profile.slug)}, still waiting for review.`,
@@ -631,17 +683,17 @@ export function createCrewBot(o) {
       const pl = p.candidate.payload;
       return [
         `• <b>${esc(p.slug)}</b> "${esc(p.name)}" · ${p.kind}${p.kind === 'update' ? ' (text changed)' : ''} · agent <code>${esc(String(pl.subject.agent_id).slice(0, 60))}</code>`,
-        `  key <code>${esc(p.fingerprint)}</code> · valid until ${esc(utc(Date.parse(pl.expires_at)))} · statement <code>${esc(pl.id)}</code>`,
-        `  /approve ${esc(p.slug)} ${esc(pl.id)} · /reject ${esc(p.slug)} &lt;reason&gt;`,
+        `  key <code>${esc(p.fingerprint)}</code> · valid until ${esc(utc(Date.parse(pl.expires_at)))} · statement <code>${esc(pl.id)}</code> · review code <code>${esc(p.review)}</code>`,
+        `  /approve ${esc(p.slug)} ${esc(pl.id)} ${esc(p.review)} · /reject ${esc(p.slug)} &lt;reason&gt;`,
       ].join('\n');
     }), ...(q.length > 5 ? [`… and ${q.length - 5} more.`] : [])].join('\n');
   }
   async function cmdApprove(_msg, arg) {
     if (!profiles) return 'Agent profiles are not switched on.';
-    const [slug = '', statementId = ''] = arg.split(/\s+/);
-    if (!slug) return 'Usage: /approve &lt;name&gt; &lt;statement id&gt; (both are in the review notice and /queue)';
+    const [slug = '', statementId = '', code = ''] = arg.split(/\s+/);
+    if (!slug) return 'Usage: /approve &lt;name&gt; &lt;statement id&gt; &lt;review code&gt; (all three are in the review notice and /queue)';
     try {
-      const { profile, status, kind } = await profiles.approve(slug, statementId);
+      const { profile, status, kind } = await profiles.approve(slug, statementId, code);
       const u = profiles.urls(profile.slug);
       const m = store.getMember(profile.memberId);
       if (m) {
@@ -695,6 +747,19 @@ export function createCrewBot(o) {
   const crewSoon = () => (front ? front.crewSoon() : SOON);
   /** Crew Pass is not launched and this account is neither the owner nor already a member: show "coming soon". */
   const preview = (uid) => !launched() && !(owner && uid === owner) && !store.getMemberByTg(uid);
+  /**
+   * The launch switch went (back) to false (or the service starts while it is false): unused join codes of accounts
+   * that are not members are revoked (red team AO P3-1; the API refuses them too). Called on every update and by the
+   * server's minute sweep. -> codes revoked
+   */
+  let lastLaunched = null;
+  function checkLaunch() {
+    const l = launched() === true;
+    let n = 0;
+    if (!l && lastLaunched !== false) { try { n = store.revokeOpenCodes({ exceptTg: owner }); } catch (e) { log(`code revocation failed: ${String(e.message).slice(0, 120)}`); } if (n) log(`launch switch off: ${n} unused join link(s) of non-members revoked`); }
+    lastLaunched = l;
+    return n;
+  }
   const PREVIEW_OPEN = new Set(['/myid']); // harmless for anyone: the sender's own id (CREW_OWNER_ID setup)
 
   /** A button of the front door's keyboards (private chats only). The Crew Pass button gives the join link once launched. */
@@ -705,7 +770,8 @@ export function createCrewBot(o) {
     if (frontBot && (chat?.type === 'group' || chat?.type === 'supergroup')) return frontBot.handleUpdate({ callback_query: cq });
     if (!front || !cq?.from || cq.from.is_bot || chat?.type !== 'private' || typeof cq.data !== 'string') { if (cq?.id) await ack(); return null; }
     const uid = String(cq.from.id);
-    if (allLimit.hit(uid) || cmdLimit.hit(uid)) { await ack('Too many taps. Please wait a minute.'); return null; }
+    checkLaunch();
+    if (allLimit.hit(uid) || frontLimit.hit(uid)) { await ack('Too many taps. Please wait a minute.'); return null; }
     let r = null;
     try {
       r = cq.data === 'pb:crew' && launched() && isOpen(cfg) ? { out: cmdCrew({ from: cq.from, chat }) } : await front.onCallback(cq.data);
@@ -719,7 +785,13 @@ export function createCrewBot(o) {
   }
 
   /** Over a limit: one clear warning per minute, nothing processed. -> true when the message is refused. */
-  async function limited(uid, chatId, cmd) {
+  async function limited(uid, chatId, cmd, publicFront = false) {
+    if (publicFront) {
+      // the public front door: the bot-only service's limit and warning, exactly (AO P3-3)
+      if (!allLimit.hit(uid) && !frontLimit.hit(uid)) return false;
+      if (now() - (warned.get(uid) ?? -Infinity) >= FRONT_LIMITS.user.windowMs) { warned.set(uid, now()); await reply(chatId, 'Too many messages. Please wait a minute and try again.').catch(() => {}); }
+      return true;
+    }
     const watchEdit = WATCH_EDITS.has(cmd);
     const lim = watchEdit ? watchLimit : cmdLimit;
     const over = allLimit.hit(uid) || lim.hit(uid);
@@ -742,13 +814,20 @@ export function createCrewBot(o) {
     // groups: the public commands and mentions only, through the bot-only handler (never a member's data)
     if (frontBot && msg && (msg.chat?.type === 'group' || msg.chat?.type === 'supergroup')) return frontBot.handleUpdate(update);
     if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot) return null;
+    pruneMaps();
+    checkLaunch();
     const doc = msg.document && typeof msg.document === 'object' ? msg.document : null;
-    const text = typeof msg.text === 'string' ? msg.text : typeof msg.caption === 'string' ? msg.caption : doc ? '' : null;
-    if (text === null) return null;
     const uid = String(msg.from.id);
-    const m = text.trim().match(/^(\/[a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
-    const cmd = m ? m[1].toLowerCase() : null; const full = m?.[2] || ''; const arg = full.trim().slice(0, 300);
-    if (await limited(uid, msg.chat.id, cmd)) return null;
+    // as the bot-only service: text messages only; a caption counts only on a document (a /profile statement file), and
+    // a document without a caption only when a /profile draft waits for it (AO P3-3)
+    const text = typeof msg.text === 'string' ? msg.text : doc && typeof msg.caption === 'string' ? msg.caption : doc && drafts.has(uid) ? '' : null;
+    if (text === null) return null;
+    const m = text.trim().match(/^(\/[a-z_]+)(?:@(\w+))?(?:\s+([\s\S]*))?$/i);
+    if (m?.[2] && m[2].toLowerCase() !== botName) return null; // a command for another bot (the bot-only service ignores it too)
+    const cmd = m ? m[1].toLowerCase() : null; const full = m?.[3] || ''; const arg = full.trim().slice(0, 300);
+    const publicFront = !!front && (!cmd || cmd === '/start' || cmd === '/help' || FRONT_COMMANDS.includes(cmd) || (!COMMANDS.includes(cmd) && !ownerCommands[cmd] && cmd !== '/myid'))
+      && !(cmd === null && drafts.has(uid));
+    if (await limited(uid, msg.chat.id, cmd, publicFront)) return null;
     // A message from a member whose watches were paused by a 403 means the bot is unblocked: resume them.
     const sender = store.getMemberByTg(uid);
     const resumed = !!sender?.botBlockedAt && store.setBotBlocked(sender.id, false);
@@ -776,19 +855,44 @@ export function createCrewBot(o) {
     return answer;
   }
 
+  /**
+   * Updates are handled one user at a time, in order, but the loop never waits more than loopWaitMs for one update: a
+   * slow one (a chain read, a download) finishes in the background, and other users are answered meanwhile (AO P1-1).
+   */
+  const inflight = new Map(); // user key -> the tail of that user's queue
+  const keyOf = (u) => String(u?.message?.from?.id ?? u?.callback_query?.from?.id ?? 'other');
+  function dispatch(u) {
+    const k = keyOf(u);
+    const task = (inflight.get(k) || Promise.resolve()).then(() => handleUpdate(u)).catch((e) => log(`update failed: ${String(e.message).slice(0, 160)}`));
+    inflight.set(k, task);
+    task.then(() => { if (inflight.get(k) === task) inflight.delete(k); });
+    return task;
+  }
   async function pollOnce({ timeout = 30 } = {}) {
+    // the hand-over from the bot-only service: start after the last update it handled, so nothing is answered twice
+    if (!store.meta.get('tg_offset') && Number.isSafeInteger(o.initialOffset) && o.initialOffset > 0) { store.meta.set('tg_offset', o.initialOffset); log(`polling offset taken over from the bot-only service: ${o.initialOffset}`); }
     const offset = Number(store.meta.get('tg_offset') || 0);
     const updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: front ? ['message', 'callback_query'] : ['message'] });
     for (const u of updates) {
-      try { await handleUpdate(u); } catch (e) { log(`update failed: ${String(e.message).slice(0, 160)}`); }
+      const task = dispatch(u);
+      let timer;
+      await Promise.race([task, new Promise((r) => { timer = setTimeout(r, timing.loopWaitMs); })]);
+      clearTimeout(timer);
       store.meta.set('tg_offset', u.update_id + 1);
     }
+    // never more than maxInflight slow updates at once: then wait for them before polling again
+    if (inflight.size > timing.maxInflight) await Promise.all([...inflight.values()]);
     return updates.length;
   }
+  /** Waits for every update still being handled (tests, shutdown). */
+  const idle = () => Promise.all([...inflight.values()]);
 
   async function run({ signal } = {}) {
     const me = await api('getMe', {});
-    if (cfg.botUsername && lc(me.username) !== lc(cfg.botUsername)) log(`warning: this token belongs to @${me.username}, not @${cfg.botUsername} (CREW_BOT_USERNAME / config.json)`);
+    // a token of another bot is refused, like the bot-only service does (AO P3-8)
+    const expected = String(cfg.botUsername || 'LeewayProBot').replace(/^@/, '');
+    if (lc(me?.username) !== lc(expected)) throw new Error(`this token belongs to @${me?.username}, not @${expected} (CREW_BOT_USERNAME / config.json): the bot is not started`);
+    botName = String(me.username).toLowerCase();
     log(`bot @${me.username} polling`);
     let backoff = 1000;
     while (!signal?.aborted) {
@@ -799,7 +903,7 @@ export function createCrewBot(o) {
     }
   }
 
-  return { handleUpdate, pollOnce, run, notify, notifyOwner, send: reply };
+  return { handleUpdate, pollOnce, run, notify, notifyOwner, send: reply, checkLaunch, idle };
 }
 
 if (isMain(import.meta.url)) {

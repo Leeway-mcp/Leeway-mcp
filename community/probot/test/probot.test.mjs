@@ -528,6 +528,52 @@ const tick = (ms = 11_000) => { clock += ms; };
   await crew.pollOnce({ timeout: 0 });
   check('Crew Pass bot with the front door polls for button presses too', JSON.stringify(ctg.calls.find((x) => x.method === 'getUpdates').body.allowed_updates) === JSON.stringify(['message', 'callback_query']));
   check('Crew Pass bot logs stay token-free', clogs.every((l) => !l.includes(SECRET_PART)));
+
+  // red team AO P3-3: more of the hand-over, after the 19 updates above
+  const ptg2 = makeTg();
+  const solo2 = createProBot({ token: BOT_TOKEN, front, fetchImpl: ptg2.fetch, now, log: () => {}, username: 'LeewayProBot' });
+  const both2 = async (u) => [await solo2.handleUpdate({ update_id: ++uid, ...structuredClone(u) }), await crew.handleUpdate({ update_id: ++uid, ...structuredClone(u) })];
+  const pm = (id, extra) => ({ message: { message_id: ++mid, date: Math.floor(clock / 1000), chat: { id, type: 'private' }, from: { id, first_name: 'T' }, ...extra } });
+  const extra = [
+    ['private /burns@OtherBot (a command for another bot)', pm(1801, { text: '/burns@OtherBot' })],
+    ['private /crew@OtherBot', pm(1802, { text: '/crew@OtherBot' })],
+    ['private photo with a seed-phrase caption', pm(1803, { photo: [{ file_id: 'p' }], caption: 'abandon ability able about above absent absorb abstract absurd abuse access accident' })],
+    ['private document without a caption', pm(1804, { document: { file_id: 'd' } })],
+    ['private sticker', pm(1805, { sticker: { file_id: 's' } })],
+  ];
+  const diffs2 = [];
+  for (const [name, u] of extra) { const [x, y] = await both2(u); if (String(x) !== String(y)) diffs2.push(`${name}: ${String(x).slice(0, 40)} | ${String(y).slice(0, 40)}`); }
+  check('AO P3-3: /cmd@OtherBot, photo captions, a bare document and stickers get the same answer (none) from both services', diffs2.length === 0, diffs2.join(' / '));
+  const fx = []; const fy = [];
+  for (let i = 0; i < 12; i++) { const [x, y] = await both2(pm(1810, { text: '/faq' })); fx.push(x); fy.push(y); }
+  const ans = (xs) => xs.filter((r) => /FAQ/.test(String(r))).length;
+  check('AO P3-3: a flood of public commands is answered the same number of times (6 a minute), with the same warning', ans(fx) === LIMITS.user.max && ans(fy) === LIMITS.user.max && ctg.sent().some((m) => m.text === 'Too many messages. Please wait a minute and try again.'), `${ans(fx)} / ${ans(fy)}`);
+}
+
+/* ================= red team AO: seed-phrase warning, payout wording ================= */
+{
+  const variants = [
+    'abandon ability able about above absent absorb abstract absurd abuse access accident',
+    '1. abandon 2. ability 3. able 4. about 5. above 6. absent 7. absorb 8. abstract 9. absurd 10. abuse 11. access 12. accident',
+    '1) abandon\n2) ability\n3) able\n4) about\n5) above\n6) absent\n7) absorb\n8) abstract\n9) absurd\n10) abuse\n11) access\n12) accident',
+    'my seed: abandon ability able about above absent absorb abstract absurd abuse access accident',
+    'abandon ability able about above absent absorb abstract absurd abuse access accident.',
+    'abandon-ability-able-about-above-absent-absorb-abstract-absurd-abuse-access-accident',
+    'Abandon Ability Able About Above Absent Absorb Abstract Absurd Abuse Access Accident',
+    'ＡＢＡＮＤＯＮ ability able about above absent absorb abstract absurd abuse access accident',
+    '0x' + 'ab'.repeat(32),
+  ];
+  check('AO P3-2: the seed-phrase warning catches numbered, prefixed, dotted, dashed, capitalised and full-width pastes', variants.every(looksSecret), variants.filter((v) => !looksSecret(v)).map((v) => v.slice(0, 20)).join(' | '));
+  const normal = [
+    'hi, when does the next round of the bug bounty open and what are the prizes this time?',
+    'abandon ability able about above absent absorb abstract absurd abuse access', // 11 words
+    'please check my wallet balance because the bot said my pass is pending since yesterday evening',
+  ];
+  check('AO P3-2: ordinary messages (and 11 words) do not trigger it', normal.every((t) => !looksSecret(t)), normal.filter(looksSecret).join(' | '));
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const srcs = ['../bot.mjs', '../commands.mjs', '../lib.mjs', '../sources.mjs', '../../crew/bot.mjs'].map((f) => fs.readFileSync(path.join(here, f), 'utf8'));
+  const payout = srcs.flatMap((t) => t.split('\n').filter((l) => /payout/i.test(l) && !/no payouts/i.test(l)));
+  check('AO info: the bot texts carry no payout wording except "no payouts"', payout.length === 0, payout.join(' / ').slice(0, 200));
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

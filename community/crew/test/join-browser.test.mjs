@@ -1,7 +1,7 @@
 // Browser test for site/crew/join.html: a real Chrome (puppeteer-core) with a mocked EIP-6963 wallet whose
 // personal_sign is backed by a local viem account, talking to the REAL Crew API (createCrewApi) over a fake chain.
 // Checks: no code -> clear message; no wallet -> clear message; the happy path (discovery, the exact sign-in message
-// shown, personal_sign, "You're crew."); the countdown for a new holder; a rejection in the wallet; a used link; the
+// shown, personal_sign, active after the confirming read); the countdown for a new holder; a rejection in the wallet; a used link; the
 // wallet is only ever asked for eth_requestAccounts and personal_sign; the code leaves the address bar; no page errors
 // or CSP violations; crew.html and join.html fit a 390 px phone.
 //
@@ -136,10 +136,11 @@ try {
     const msg = await page.$eval('#msg', (e) => e.textContent);
     check('the exact sign-in message is shown before signing (leeway.icu, Telegram account, chain 4663, URI)', msg.startsWith('leeway.icu wants you to sign in with your Ethereum account:') && msg.includes(holder.address) && msg.includes('Telegram account 9102') && msg.includes('Chain ID: 4663') && msg.includes('URI: https://leeway.icu/crew'));
     await page.click('#signBtn');
-    check('signed and linked: "You\'re crew." (held for 80 hours)', await waitResult(page, /You're crew/), JSON.stringify(await result(page)));
+    // held for 80 hours: the pass turns active after the confirming second read 15 minutes later (red team AO P2-2)
+    check('signed and linked: held for 80 hours, active after the confirming read in about 15 minutes', await waitResult(page, /Wallet linked/) && /becomes active in about 15 min/.test((await result(page)).text), JSON.stringify(await result(page)));
     const calls = await page.evaluate(() => window.__calls);
     check('the wallet was asked only for eth_requestAccounts and personal_sign (never a transaction)', calls.length === 2 && calls[0] === 'eth_requestAccounts' && calls[1] === 'personal_sign', calls.join(','));
-    check('the wallet is linked on the server and the bot was told', store.walletOwner(holder.address) === store.getMemberByTg(9102)?.id && notices.some((n) => n.chat === '9102' && /You're crew/.test(n.text)));
+    check('the wallet is linked on the server and the bot was told', store.walletOwner(holder.address) === store.getMemberByTg(9102)?.id && notices.some((n) => n.chat === '9102' && /Wallet linked/.test(n.text) && /active in about/.test(n.text)));
     check('no page errors and no CSP violations in the happy path', errors.length === 0 && !(await page.evaluate(() => window.__csp || [])).length, errors.join(' | '));
     await close();
   }
