@@ -6,6 +6,10 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
 const VERSION_RE = /^(latest|next|\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$/;
+// The leeway-mcp release this action is tested with, and the default of its `leeway-version` input (action.yml says
+// the same; test/export.test.mjs checks both). An exact version, never `latest`: a new leeway-mcp release cannot
+// change what an unchanged workflow checks, and a compromised `latest` on npm is not picked up by default.
+export const DEFAULT_LEEWAY_VERSION = '1.3.0';
 
 /** The environment the CLI runs in. */
 export function isolatedEnv(root, base = process.env) {

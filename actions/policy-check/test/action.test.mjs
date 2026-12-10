@@ -1,4 +1,5 @@
-// End-to-end tests of the action on throwaway git repositories, with this checkout's engine (server/src/index.js) as
+// End-to-end tests of the action on throwaway git repositories, with this checkout's engine (server/src/index.js, or
+// the one test/engine.mjs finds) as
 // the leeway-mcp CLI: the dry run, the verdicts, the label gate, the comment upsert against a fake GitHub API, the step
 // outputs and the escaping of what a pull request controls.
 //   node --test actions/policy-check/test/action.test.mjs

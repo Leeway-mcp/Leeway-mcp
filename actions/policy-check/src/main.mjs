@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { diffPolicies, RANK } from './diff.mjs';
 import { renderComment } from './comment.mjs';
 import { github } from './github.mjs';
-import { isolatedEnv, installLeeway, leewayRunner } from './leeway.mjs';
+import { isolatedEnv, installLeeway, leewayRunner, DEFAULT_LEEWAY_VERSION } from './leeway.mjs';
 
 const DEFAULT_LABEL = 'policy-loosen-approved';
 const MAX_EXAMPLES = 15;
@@ -45,7 +45,7 @@ function readInputs(env, args) {
     ledger: pick('ledger', 'ledger', ''),
     replaySince: pick('replaySince', 'replay-since', ''),
     label: pick('label', 'label', DEFAULT_LABEL).trim() || DEFAULT_LABEL,
-    leewayVersion: pick('leewayVersion', 'leeway-version', 'latest').trim(),
+    leewayVersion: pick('leewayVersion', 'leeway-version', DEFAULT_LEEWAY_VERSION).trim() || DEFAULT_LEEWAY_VERSION,
     leewayCommand: pick('leewayCommand', 'leeway-command', '').trim(),
     comment: bool(pick('comment', 'comment', 'true')),
     failOnLoosen: bool(pick('failOnLoosen', 'fail-on-loosen', 'true')),
