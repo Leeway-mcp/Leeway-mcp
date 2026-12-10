@@ -30,6 +30,8 @@
     "test:crew-browser": "node crew/test/join-browser.test.mjs",
     "test:crew-profile-browser": "node crew/test/profile-browser.test.mjs",
     "crew": "node crew/server.mjs",
+    "test:probot": "node probot/test/probot.test.mjs",
+    "probot": "node probot/bot.mjs",
     "test:x402-index": "node x402-index/test/x402-index.test.mjs",
     "test:announce": "node announce/test/announce.test.mjs",
     "announce": "node announce/announce.mjs",

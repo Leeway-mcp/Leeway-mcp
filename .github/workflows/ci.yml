@@ -97,6 +97,9 @@ jobs:
       - name: "Leeway Week digest tests (offline: fixture repos, fake npm registry)"
         working-directory: community
         run: npm run test:digest
+      - name: "@LeewayProBot public commands tests (offline: fake Bot API, fake chain RPC, fake npm and GitHub)"
+        working-directory: community
+        run: npm run test:probot
       - name: "Crew Pass and Leeway Ops tests (offline: fake Telegram, fake JSON-RPC, fixture Transfer logs)"
         working-directory: community
         run: |

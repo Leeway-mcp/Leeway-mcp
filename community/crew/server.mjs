@@ -296,7 +296,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     profiles = createProfiles({ store, dir: env.profilesDir, publicUrl: env.publicUrl, log });
     if (env.ownerIdRaw && !env.ownerId) console.warn('[crew] CREW_OWNER_ID is not a numeric Telegram user id (1 to 15 digits): ignored, so owner commands and profile moderation are off');
     if (!env.ownerId) log('CREW_OWNER_ID not set: agent profiles can be submitted but nobody can approve them');
-    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles });
+    // The public front door of @LeewayProBot (community/probot): the same /start, /burns, /bounty, /release, /guard and /faq
+    // as the bot-only service (docs/OPS-DEPLOY.md 2a), so nothing changes for users when this service takes the token over.
+    let front = null;
+    try {
+      const [{ createPublicCommands }, { createSources }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs')]);
+      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl }) });
+    } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
+    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front });
     if (env.ownerId || env.opsChatId) ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); };
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
   const notify = bot ? bot.notify : null;
