@@ -84,7 +84,8 @@ docker compose --profile owner run --rm owner team init \
 `team init` writes roster v1 (`approvers.json`: version, quorum, hash, approvers), signs it with the owner key when one
 is configured (owner passphrase on the terminal) and records it in the hash-chained ledger (`roster_changed`). A 0.9
 registry already in the file (`approvers add` entries) is adopted. From here on the owner key signs nothing: the roster
-decides.
+decides. Since 1.3.0, without an owner key `team init` is refused and no approver counts, anchored roster or not, unless
+the server runs with `LEEWAY_UNKEYED_OWNER=agent-can-approve` (threat model S47).
 
 Names, Telegram ids and roles can be set later (or now) with `--approver` repeated; `team add` below takes `--name`,
 `--telegram` and `--roles`.
