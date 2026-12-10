@@ -20,6 +20,24 @@ const leakedFix = (hit, tail) => (hit.kind === 'public-test-key'
   ? `Never send real funds to it: anyone can sign with this key. Use it on a local test chain only; for a key that pays, ${FRONT_FIX}.`
   : tail);
 
+const RANK = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
+/**
+ * Records a secret finding once per (file, value): the same value again in the same file adds nothing, unless it comes
+ * with a higher severity, which then replaces the finding (the same key under PRIVATE_KEY in code and under TOKEN in an
+ * env line is reported once per file, at its highest severity). Every value goes into `secrets` for redaction.
+ * @param {{secrets: Set<string>, seen: Map<string, object>, add: Function}} ctx
+ * @returns {boolean} true when the finding is new
+ */
+export function recordSecret({ secrets, seen, add }, file, hit, finding) {
+  secrets.add(hit.secret);
+  const key = `${file}\0${hit.secret}`;
+  const prev = seen.get(key);
+  if (!prev) { seen.set(key, finding); add(finding); return true; }
+  // a higher severity replaces the finding; so does the same severity with a line where the first had none (a name)
+  if (RANK[finding.severity] > RANK[prev.severity] || (RANK[finding.severity] === RANK[prev.severity] && prev.line == null && finding.line != null)) { for (const k of Object.keys(prev)) delete prev[k]; Object.assign(prev, finding); }
+  return false;
+}
+
 /** A secret found in a line of raw text (a comment, an env file, a source file): one finding. */
 export function lineSecretFinding({ hit, client, file, line, where }) {
   return {
@@ -34,9 +52,11 @@ export function lineSecretFinding({ hit, client, file, line, where }) {
  * One MCP client config file.
  * @param {{client: string, kind: string, path: string, scope: string}} c   path: as shown in findings
  * @param {string} text
- * @param {{secrets: string[], add: Function, servers: object[], file: object, repo?: boolean}} ctx
+ * @param {{secrets: Set<string>, seen: Map, add: Function, servers: object[], file: object, repo?: boolean, tick?: Function}} ctx
+ *   tick: called once per line (the repository scan stops a file there at its time limit)
  */
-export function analyzeConfig(c, text, { secrets, add, servers, file, repo = false }) {
+export function analyzeConfig(c, text, ctx) {
+  const { add, servers, file, repo = false, tick } = ctx;
   const covered = new Set();
   let data = null;
   try { data = c.kind === 'codex' ? parseTomlLite(text) : parseJsonc(text); } catch (e) {
@@ -48,7 +68,6 @@ export function analyzeConfig(c, text, { secrets, add, servers, file, repo = fal
   file.servers = list.length;
   for (const s of list) {
     const a = analyzeServer(s);
-    for (const x of a.secrets) secrets.push(x.hit.secret);
     const where = `${c.client}${s.scope ? ` (${s.scope})` : c.scope && c.scope !== 'user' ? ` (${c.scope})` : ''}`;
     const entry = {
       client: c.client, file: c.path, line: s.line, scope: s.scope ?? c.scope, name: s.name,
@@ -59,7 +78,7 @@ export function analyzeConfig(c, text, { secrets, add, servers, file, repo = fal
     servers.push(entry);
     for (const x of a.secrets) {
       covered.add(x.line);
-      add({
+      recordSecret(ctx, c.path, x.hit, {
         severity: x.hit.severity, kind: 'plaintext-secret', secretKind: x.hit.kind, client: c.client, file: c.path, line: x.line, server: s.name, fingerprint: x.hit.fingerprint,
         title: secretTitle(x.hit),
         what: `${x.hit.label} in ${x.field === 'args' ? 'the command line' : x.field}${x.field === 'args' ? ` (${x.name})` : ` ${x.name}`} of server "${s.name}" in ${where} (fingerprint ${x.hit.fingerprint}). Any program, sync tool or backup that can read this file has it${x.hit.severity === 'critical' ? ', and with it the wallet' : ''}.`,
@@ -102,17 +121,18 @@ export function analyzeConfig(c, text, { secrets, add, servers, file, repo = fal
         what: `Server "${s.name}" in ${where} is Leeway${a.leeway.match === 'name' ? ' (a remote server named leeway: the scan cannot confirm what runs behind it)' : ''}: profile ${a.leeway.profile}, signing ${a.leeway.execution}${a.leeway.limits.length ? `, ${a.leeway.limits.join(', ')}` : ', limits from Leeway\'s defaults or ~/.leeway-mcp/config.env'}${a.leeway.remote ? ', remote' : ''}.`,
         fix: a.leeway.profile.startsWith('full') && !a.leeway.execution.startsWith('off') ? 'The full profile shows the agent every signing tool: choose LEEWAY_PROFILE=payments or readonly unless it must swap or send. Run `leeway-mcp doctor` to check the setup.' : 'Run `leeway-mcp doctor` to check the setup.',
       });
-      if (repo && a.leeway.match === 'package' && !a.leeway.remote) for (const f of leewayConfigChecks(s.env)) add(leewayCheckFinding(f, { client: c.client, file: c.path, line: s.line, server: s.name, where: `server "${s.name}" in ${where}` }));
+      if (repo && a.leeway.match === 'package' && !a.leeway.remote) for (const f of leewayConfigChecks(s.env, { always: true })) add(leewayCheckFinding(f, { client: c.client, file: c.path, line: s.line, server: s.name, where: `server "${s.name}" in ${where}` }));
     }
   }
   // the raw text: comments, unknown shapes, a file that did not parse
-  text.split(/\r?\n/).forEach((line, n) => {
+  let prev = '';
+  text.split(/\r?\n/).forEach((raw, n) => {
+    tick?.();
+    const line = raw.length > 100000 ? raw.slice(0, 100000) : raw;
+    const before = prev;
+    prev = line.slice(-2000);
     if (covered.has(n + 1)) return;
-    for (const hit of scanLine(line)) {
-      if (secrets.includes(hit.secret)) continue;
-      secrets.push(hit.secret);
-      add(lineSecretFinding({ hit, client: c.client, file: c.path, line: n + 1, where: `in this ${c.client} config file, outside any server entry it understood` }));
-    }
+    for (const hit of scanLine(line, { prev: before })) recordSecret(ctx, c.path, hit, lineSecretFinding({ hit, client: c.client, file: c.path, line: n + 1, where: `in this ${c.client} config file, outside any server entry it understood` }));
   });
 }
 
@@ -120,6 +140,7 @@ export function analyzeConfig(c, text, { secrets, add, servers, file, repo = fal
 export function leewayCheckFinding(f, { client, file, line, server, where }) {
   const base = { severity: f.severity, kind: f.kind, client, file, line, ...(server && { server }) };
   if (f.kind === 'leeway-high-limits') return { ...base, title: 'Leeway limits are very high', what: `Leeway in ${where} allows ${f.detail}. Leeway's defaults are $25 per transaction, $50 a day and a $500 hard cap; limits this high leave little for Leeway to stop.`, fix: 'Lower the limits to what the agent really needs, and let larger spends wait for your approval (they park instead of failing).' };
+  if (f.kind === 'leeway-limit-unchecked') return { ...base, title: 'Leeway limit set elsewhere', what: `Leeway in ${where} takes ${f.detail} from a variable set outside this file: the scan cannot check how high it is.`, fix: 'Check the value where it is set (the CI secret, the client environment).' };
   if (f.kind === 'leeway-no-owner-key') return { ...base, title: 'Leeway signs without an owner key in this config', what: `Leeway in ${where}: ${f.detail}. Without an owner key, a program running as the same OS user as Leeway can approve requests from the CLI or by editing approvals.json (heuristic: an owner key file in ~/.leeway-mcp is not seen from the repository).`, fix: `Run \`leeway-mcp owner-key init\` on the owner's machine and pin its public key with LEEWAY_OWNER_PUBKEY (${DOCS}#lw402).` };
   return { ...base, title: 'Leeway runs the full profile with signing on', what: `Leeway in ${where}: ${f.detail}. The full profile shows the agent every signing tool (swaps, sends, contract calls).`, fix: 'Choose LEEWAY_PROFILE=payments (x402 payments only) or readonly unless the agent must swap or send.' };
 }
@@ -130,19 +151,17 @@ export function leewayCheckFinding(f, { client, file, line, server, where }) {
  * @param {string} file   as shown in findings
  * @param {string} unit   the skill's name (its folder or file under the skill folder)
  */
-export function analyzeSkill(s, file, unit, text, { secrets, add, entry }) {
-  const a = analyzeSkillText(text);
+export function analyzeSkill(s, file, unit, text, ctx) {
+  const { add, entry, tick } = ctx;
+  const a = analyzeSkillText(text, { tick });
   const noun = s.kind === 'skills' ? 'skill' : s.kind.replace(/s$/, '');
   for (const x of a.secrets) {
-    if (secrets.includes(x.hit.secret)) continue;
-    secrets.push(x.hit.secret);
-    entry.flagged++;
-    add({
+    if (recordSecret(ctx, file, x.hit, {
       severity: x.hit.severity, kind: 'plaintext-secret', secretKind: x.hit.kind, client: s.client, file, line: x.line, skill: unit, fingerprint: x.hit.fingerprint,
       title: x.hit.kind === 'public-test-key' ? secretTitle(x.hit, ` in a ${noun}`) : x.hit.severity === 'critical' ? `Plain-text ${x.hit.kind === 'seed-phrase' ? 'seed phrase' : 'private key'} in a ${noun}` : 'Plain-text secret in a skill',
       what: `${x.hit.label} in ${noun} "${unit}" (fingerprint ${x.hit.fingerprint}). Every agent that loads it can read it.`,
       fix: leakedFix(x.hit, `Delete it and treat it as leaked: move the funds to a new wallet; ${FRONT_FIX}.`),
-    });
+    })) entry.flagged++;
   }
   if (a.keyLines.length) {
     entry.flagged++;
@@ -170,12 +189,12 @@ function settingsFindings(c, data, add) {
   if (plugins.length) add({ severity: 'info', kind: 'leeway', client: c.client, file: c.path, line: null, title: 'Leeway plugin is enabled', what: `The Leeway Claude Code plugin (${plugins.join(', ')}) is enabled: read-only Leeway server, check-before-you-pay skill and a warn-only hook for payment tools of other servers.`, fix: 'Nothing to do. The plugin warns but does not block: the servers above still bypass Leeway unless you remove them.' });
 }
 
-/** A dotenv-style or key-assignment value: a finding when it is a plain-text secret (and not seen before). */
-export function assignmentSecret({ name, value, line }, { secrets, add, client, file, where }) {
+/** A dotenv-style or key-assignment value: true when it is a plain-text secret (recorded once per file and value). */
+export function assignmentSecret({ name, value, line }, ctx) {
+  const { client, file, where } = ctx;
   const hit = detectSecretValue(value, { name, where: 'env' });
-  if (!hit || secrets.includes(hit.secret)) return false;
-  secrets.push(hit.secret);
-  add({ ...lineSecretFinding({ hit, client, file, line, where: hit.label.includes(name) ? where : `in ${name} ${where}` }), name });
+  if (!hit) return false;
+  recordSecret(ctx, file, hit, { ...lineSecretFinding({ hit, client, file, line, where: hit.label.includes(name) ? where : `in ${name} ${where}` }), name });
   return true;
 }
 
@@ -188,7 +207,7 @@ export const skillUnit = (root, file) => path.posix.relative(root.replace(/\\/g,
 // medium >= 4, low < 4); precision: how often a hit is real (SARIF "precision" property).
 export const RULES = [
   { id: 'LW001', name: 'PlaintextPrivateKey', title: 'Plain-text private key', sev: 'critical', score: '9.5', precision: 'high', text: 'A private key (64 hex characters under a key-like name or next to a key word, a base58 or WIF key, a 64-byte keypair array) is written in plain text. Anyone who can read the file can sign with it.' },
-  { id: 'LW002', name: 'PlaintextSeedPhrase', title: 'Plain-text seed phrase', sev: 'critical', score: '9.5', precision: 'very-high', text: 'A BIP-39 seed phrase (12 to 24 English words with a valid checksum) is written in plain text. Anyone who can read the file controls every account derived from it.' },
+  { id: 'LW002', name: 'PlaintextSeedPhrase', title: 'Plain-text seed phrase', sev: 'critical', score: '9.5', precision: 'medium', text: 'A BIP-39 seed phrase is written in plain text: 12, 15, 18, 21 or 24 English list words with a valid checksum, under a key-like name (MNEMONIC, SEED_PHRASE, ...), or in text as a whole run of words with a word such as mnemonic, seed or recovery on its line or the line before (or 24 words). Anyone who can read the file controls every account derived from it.' },
   { id: 'LW003', name: 'PlaintextSecret', title: 'Plain-text secret', sev: 'high', score: '7.5', precision: 'medium', text: 'A Stripe live key, a literal value under a key-like name (PRIVATE_KEY, SECRET_KEY, ...), a 64-hex value in env or args, or a secret under a name such as TOKEN or API_KEY is written in plain text.' },
   { id: 'LW004', name: 'PublicTestKey', title: 'Public test key', sev: 'low', score: '2.0', precision: 'very-high', text: 'A well-known public test key or phrase (the Hardhat / Anvil default accounts, the BIP-39 test vector). Anyone can sign with it: fine on a local test chain, never for real funds.' },
   { id: 'LW101', name: 'ServerCanMoveMoney', title: 'MCP server can move money', sev: 'high', score: '7.0', precision: 'medium', text: 'An MCP server that holds a key, or a known payment or wallet server, is configured for the agent directly: Leeway limits and approvals do not apply to it.' },
@@ -202,7 +221,7 @@ export const RULES = [
   { id: 'LW401', name: 'LeewayHighLimits', title: 'Leeway limits are very high', sev: 'medium', score: '4.5', precision: 'high', text: 'A Leeway config in the repository sets a per-transaction limit above $500, a daily limit above $1,000 or a hard cap above $10,000 (or a value that is not a number).' },
   { id: 'LW402', name: 'LeewayNoOwnerKey', title: 'Leeway signs without an owner key in this config', sev: 'low', score: '3.0', precision: 'low', text: 'A Leeway config in the repository has signing on and no LEEWAY_OWNER_PUBKEY: without an owner key, a program running as the same OS user can approve requests.' },
   { id: 'LW403', name: 'LeewayFullProfile', title: 'Leeway runs the full profile with signing on', sev: 'low', score: '2.5', precision: 'high', text: 'A Leeway config in the repository uses the full tool profile with signing on: the agent sees every signing tool.' },
-  { id: 'LW900', name: 'Note', title: 'Note', sev: 'info', score: '0.0', precision: 'high', text: 'Informational: Leeway is configured, a file did not parse or was not read, an env file named by a config was not opened, a symlink or hard-linked file was skipped, or the scan stopped at a limit.' },
+  { id: 'LW900', name: 'Note', title: 'Note', sev: 'info', score: '0.0', precision: 'high', text: 'Informational: Leeway is configured, a Leeway limit is set elsewhere, a file did not parse or was not read, an env file named by a config was not opened, a symlink, a hard-linked file or a folder of installed code was skipped, or the scan stopped at a limit.' },
 ];
 export const RULE_BY_ID = new Map(RULES.map((r) => [r.id, r]));
 const RULE_OF_KIND = {

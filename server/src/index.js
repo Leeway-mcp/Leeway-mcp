@@ -59,16 +59,18 @@
 //   leeway-mcp safe-proposals [--json]   LEEWAY_SIGNER=safe-propose: settle executed proposals, list the open ones
 //   leeway-mcp scan [--json] [--project <dir> | --no-project]   which AI tools on this machine can spend money: MCP configs and
 //                                    skills of Claude, Cursor, VS Code, Windsurf, Cline, Zed, Codex (offline, read-only, docs/SCAN.md)
-//   leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file>] [--fail-on <severity>]   agent payment risk in
-//                                    one repository, for CI (SARIF 2.1.0; reads that folder only, follows no symlink)
+//   leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file>] [--fail-on <severity>] [--allow-incomplete]
+//                                    agent payment risk in one repository, for CI (SARIF 2.1.0; reads that folder only,
+//                                    follows no symlink; exit 3 when incomplete)
 //   leeway-mcp --version
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
 // Early commands, first of all and in this order. Each module acts only when argv[2] is exactly its own command and then
 // exits; for any other command it does nothing. ESM evaluates them one after the other, so `try` exits before replay.js or
-// scan.js is even loaded, and `replay` before scan.js; for every other command they load only Node built-ins (and viem's
-// BIP-39 word list for scan), never a Leeway module that reads settings or state. test/early-dispatch.js checks all this.
+// scan.js is even loaded, and `replay` before scan.js; for every other command they load only Node built-ins (scan embeds
+// its BIP-39 word list and loads no npm package at all), never a Leeway module that reads settings or state.
+// test/early-dispatch.js checks all this.
 import './trylaunch.js'; // `leeway-mcp try`: the demo in a child process with an allow-listed environment (try.js)
 import './replay-early.js'; // `leeway-mcp replay`: offline, each case in its own scratch environment (replay.js)
 import './scan-entry.js'; // `leeway-mcp scan`: read-only and offline, without loading the server (scan.js)

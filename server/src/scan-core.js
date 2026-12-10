@@ -9,9 +9,11 @@
 //   normalizeServers / analyzeServer / analyzeSkillText   what each server or skill can do with money
 //
 // Everything here is a heuristic: it flags what a config says, not what a server really does.
+// Node built-ins and the embedded word list only: the scan loads no npm package (test/early-dispatch.js checks it), so
+// the GitHub Action can run it from the pinned tarball without installing any dependency.
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { english } from 'viem/accounts';
+import { BIP39_ENGLISH as english } from './bip39-english.js';
 
 /* ------------------------------------------------------------------ line maps */
 // Every parsed object or array maps its keys (or indexes) to the 1-based line they start on.
@@ -201,12 +203,18 @@ export function parseTomlLite(input) {
     if (/^\d{4}-\d\d-\d\d/.test(t) || /^\d\d:\d\d/.test(t)) return t;
     fail('unknown value');
   };
+  // A key path goes through tables only: own keys of the parser's own (prototype-less) tables, and the last table of an
+  // array made by a [[header]]. A plain array value (a = [...]) or anything inherited is never descended into, so no
+  // header can reach Array.prototype or Object.prototype.
+  const tableArrays = new WeakSet();
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const descend = (base, parts, at) => {
     let o = base;
     for (const p of parts) {
-      if (o[p] === undefined) { o[p] = obj(); setLine(o, p, at); }
-      o = Array.isArray(o[p]) ? o[p][o[p].length - 1] : o[p];
-      if (!o || typeof o !== 'object') fail('key redefined');
+      if (!own(o, p)) { o[p] = obj(); setLine(o, p, at); }
+      const next = o[p];
+      if (Array.isArray(next)) { if (!tableArrays.has(next) || !next.length) fail('key redefined'); o = next[next.length - 1]; } else o = next;
+      if (!o || typeof o !== 'object' || Array.isArray(o)) fail('key redefined');
     }
     return o;
   };
@@ -224,8 +232,8 @@ export function parseTomlLite(input) {
       i += 2; const parts = key(); if (!s.startsWith(']]', i)) fail('expected ]]'); i += 2;
       const parent = descend(root, parts.slice(0, -1), at);
       const k = parts[parts.length - 1];
-      if (parent[k] === undefined) { parent[k] = []; setLine(parent, k, at); }
-      if (!Array.isArray(parent[k])) fail('key redefined');
+      if (!own(parent, k)) { parent[k] = []; tableArrays.add(parent[k]); setLine(parent, k, at); }
+      if (!Array.isArray(parent[k]) || !tableArrays.has(parent[k])) fail('key redefined');
       table = obj(); parent[k].push(table);
       endOfLine();
     } else if (s[i] === '[') {
@@ -356,30 +364,52 @@ export function bip39Valid(words) {
   return (bits & ((1n << BigInt(cs)) - 1n)) === want;
 }
 
-// runs of 12+ BIP-39 words in a text, separated by spaces, tabs, commas or semicolons; each { words, valid } where
-// valid = a window of 12-24 words with a good checksum. A linear scan (no regular expression over a whole run: a
-// megabyte of word-list words would make a backtracking regex run out of memory).
+// Runs of 12+ BIP-39 words in a text, separated by spaces, tabs, commas or semicolons. Each run gives
+// { words, valid, exact, edge, start, end }:
+//   valid  a window of 12-24 words with a good checksum (words: that window)
+//   exact  the window is the whole run once up to three words that name it ("seed", "phrase", "secret", "wallet",
+//          "word", "key", "private") are taken off each end: one in 16 orderings of any 12 list words has a valid
+//          checksum, so a window inside a longer list of words (tags, prose) means little
+//   edge   such a naming word was taken off an end
+//   start, end  the character span of the run without its naming words (to look for context outside it)
+// exactOnly: only the whole run is checked (one checksum per run), as scanLine needs.
+// A linear scan (no regular expression over a whole run: a megabyte of word-list words would make a backtracking
+// regex run out of memory).
 const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isSep = (c) => c === 32 || c === 9 || c === 44 || c === 59;
-export function findMnemonics(text) {
+const SIZES = [24, 21, 18, 15, 12];
+const NAMING_WORDS = new Set(['seed', 'phrase', 'secret', 'wallet', 'word', 'key', 'private']);
+export function findMnemonics(text, { exactOnly = false } = {}) {
   const out = [];
   const s = String(text);
   if (s.length < 47) return out; // 12 words of at least 3 letters and 11 separators
-  let run = [];
+  let run = []; // { w, s, e }
   const flush = () => {
     if (run.length >= 12) {
+      let lead = 0, trail = 0;
+      while (lead < 3 && lead < run.length && NAMING_WORDS.has(run[lead].w)) lead++;
+      while (trail < 3 && run.length - trail - 1 > lead && NAMING_WORDS.has(run[run.length - 1 - trail].w)) trail++;
+      const core = run.slice(lead, run.length - trail).map((x) => x.w);
       let found = null;
-      // a phrase is at most 24 words: in a longer run only its first and last 48 words are searched, so a file of
-      // nothing but word-list words costs linear time, not a checksum per window
-      const parts = run.length > 96 ? [run.slice(0, 48), run.slice(-48)] : [run];
-      for (const part of parts) {
-        for (const size of [24, 21, 18, 15, 12]) {
-          for (let k = 0; k + size <= part.length && !found; k++) if (bip39Valid(part.slice(k, k + size))) found = part.slice(k, k + size);
+      if (SIZES.includes(core.length) && bip39Valid(core)) found = core;
+      else if (!exactOnly) {
+        const words = run.map((x) => x.w);
+        // a phrase is at most 24 words: in a longer run only its first and last 48 words are searched, so a file of
+        // nothing but word-list words costs linear time, not a checksum per window
+        const parts = words.length > 96 ? [words.slice(0, 48), words.slice(-48)] : [words];
+        for (const part of parts) {
+          for (const size of SIZES) {
+            for (let k = 0; k + size <= part.length && !found; k++) if (bip39Valid(part.slice(k, k + size))) found = part.slice(k, k + size);
+            if (found) break;
+          }
           if (found) break;
         }
-        if (found) break;
       }
-      out.push({ words: found ?? (run.length > 96 ? [...run.slice(0, 48), ...run.slice(-48)] : run), valid: Boolean(found) });
+      const all = run.map((x) => x.w);
+      out.push({
+        words: found ?? (all.length > 96 ? [...all.slice(0, 48), ...all.slice(-48)] : all), valid: Boolean(found),
+        exact: found === core, edge: lead + trail > 0, start: run[lead].s, end: run[run.length - 1 - trail].e,
+      });
     }
     run = [];
   };
@@ -390,7 +420,8 @@ export function findMnemonics(text) {
     while (j < n && isLetter(s.charCodeAt(j))) j++;
     if (j > i) {
       const w = s.slice(i, j).toLowerCase();
-      if (WORDS.has(w)) run.push(w); else flush();
+      // past 100 words a run can no longer be a whole phrase: keep its first 48 and slide its last 48 (bounded memory)
+      if (WORDS.has(w)) { run.push({ w, s: i, e: j }); if (run.length > 100) run.splice(48, 1); } else flush();
       i = j;
     }
     let k = i;
@@ -409,8 +440,15 @@ const NOT_SECRET_NAME = /(_|-)(NAME|ID|URL|URI|PATH|FILE|DIR|HOST|REGION|TYPE|EN
 // ${VAR}, ${env:VAR}, ${input:id}, $VAR, env:VAR, {{VAR}}, ${{ secrets.X }} (GitHub Actions): the value is looked up
 // elsewhere, not stored here
 export const isReference = (v) => /^\s*(\$\{\{[^}]+\}\}|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|env:[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]+\}\})\s*$/.test(v);
-// a value that ends in xxx or ... (sk_test_xxx, 0xabc...) is an example, not a key
-const isPlaceholder = (v) => /(x{3,}|X{3,}|\.{3}|…)\s*$/.test(v) || /^\s*(<[^>]*>|\[[^\]]*\]|x{4,}|\*{3,}|\.{3}|your[_ -].*|changeme|change[_ -]me|todo|tbd|replace[_ -]?(me|with.*)?|example.*|placeholder|none|null|false|true|0x0*|0+)\s*$/i.test(v);
+// a value that ends in xxx or ... (sk_test_xxx, 0xabc...) is an example, not a key. Placeholders are short: a value over
+// 256 characters is never one, which also keeps these expressions linear (no backtracking over a long run of x or space)
+const isPlaceholder = (v) => {
+  if (v.length > 256) return false;
+  const t = v.trim();
+  return /(?:xxx|XXX|\.\.\.|…)$/.test(t) || /^(?:<[^>]*>|\[[^\]]*\]|x{4,}|\*{3,}|\.{3}|your[_ -].*|changeme|change[_ -]me|todo|tbd|replace[_ -]?(?:me|with.*)?|example.*|placeholder|none|null|false|true|0x0*|0+)$/i.test(t);
+};
+// the text before an unquoted " #" comment (a linear search: /\s+#.*$/ is quadratic on a long run of spaces)
+const beforeComment = (v) => { const m = /\s#/.exec(v); return (m ? v.slice(0, m.index) : v).trim(); };
 const HEX64 = /(?:^|[^0-9a-fA-F])(?:0x)?([0-9a-fA-F]{64})(?![0-9a-fA-F])/;
 const BASE58_KEY = /(?:^|[^1-9A-HJ-NP-Za-km-z])([1-9A-HJ-NP-Za-km-z]{86,90})(?![1-9A-HJ-NP-Za-km-z])/;
 const WIF_KEY = /(?:^|[^1-9A-HJ-NP-Za-km-z])([5KL][1-9A-HJ-NP-Za-km-z]{50,51})(?![1-9A-HJ-NP-Za-km-z])/;
@@ -460,8 +498,11 @@ export function detectSecretValue(value, { name = '', where = 'env' } = {}) {
     if (keyName) return hit('hex-key', 'a 64-hex private key', 'critical', pre + hex[1]);
     if (/^(0x)?[0-9a-fA-F]{64}$/.test(v) && where !== 'url') return hit('hex-key', 'a 64-hex value (a private key, or a hash)', 'high', pre + hex[1]);
   }
+  // a seed phrase is critical under a key-like name (MNEMONIC, SEED_PHRASE, ...); elsewhere only a value that is
+  // exactly a phrase counts, as a high plain-text secret (one in 16 lists of 12 word-list words passes the checksum)
   for (const m of findMnemonics(v)) {
-    if (m.valid) return hit('seed-phrase', `a ${m.words.length}-word seed phrase (valid BIP-39 checksum)`, 'critical', m.words.join(' '));
+    if (m.valid && keyName) return hit('seed-phrase', `a ${m.words.length}-word seed phrase (valid BIP-39 checksum)`, 'critical', m.words.join(' '));
+    if (m.valid && m.exact) return hit('seed-phrase', `a ${m.words.length}-word seed phrase (valid BIP-39 checksum) under the name ${name || 'of a value'}, which does not say it is one`, 'high', m.words.join(' '));
     if (keyName) return hit('seed-phrase', `${m.words.length} seed-phrase words (checksum does not match: a typo or part of a phrase)`, 'high', m.words.join(' '));
   }
   if (keyName || where === 'env' || where === 'setting') {
@@ -480,10 +521,18 @@ export function detectSecretValue(value, { name = '', where = 'env' } = {}) {
   return null;
 }
 
-// A line of raw text (a comment, a file that did not parse, a skill): a 64-hex value next to a key-like word, or a
-// seed phrase with a valid checksum. A bare 64-hex value (a transaction hash, a digest) is not flagged.
+// A line of raw text (a comment, a file that did not parse, a skill): a 64-hex value next to a key-like word, a base58
+// key next to one, a Stripe live key, or a seed phrase. A bare 64-hex value (a transaction hash, a digest) is not
+// flagged. A seed phrase counts only when a whole run of word-list words is exactly 12, 15, 18, 21 or 24 words with a
+// valid checksum, and then:
+//   critical  a word that names it (mnemonic, seed, recovery, secret phrase, wallet, ...) is on the line outside the run
+//             or on the line before (`prev`), or the run is 24 words (1 in 256 by chance)
+//   high      nothing names it, but the run is the whole line (only quotes, brackets and punctuation around it)
+//   nothing   a run among other text with no naming word (a list of tags, a sentence)
 const KEY_WORDS = /(priv(?:ate)?[_ -]?key|secret[_ -]?key|signing[_ -]?key|signer[_ -]?key|wallet[_ -]?key|mnemonic|seed|recovery[_ -]?phrase|keypair|\bpk\b|_pk\b|\bpk_)/i;
-export function scanLine(line) {
+const SEED_CONTEXT = /(mnemonic|seed|recovery|restore|backup|secret|pass[_ -]?phrase|phrase|wallet|priv(?:ate)?[_ -]?key|keystore)/i;
+const ONLY_PUNCT = /^[\s"'`[\]{}()<>,;:.=|*#-]*$/;
+export function scanLine(line, { prev = '' } = {}) {
   const hits = [];
   const hex = new RegExp(HEX64.source, 'g');
   if (KEY_WORDS.test(line)) {
@@ -495,8 +544,15 @@ export function scanLine(line) {
     const b58 = BASE58_KEY.exec(line);
     if (b58) hits.push({ kind: 'base58-key', label: `a ${b58[1].length}-character base58 secret key (Solana style)`, severity: 'critical', secret: b58[1], fingerprint: fingerprint(b58[1]) });
   }
-  for (const m of findMnemonics(line)) {
-    if (m.valid) hits.push({ kind: 'seed-phrase', label: `a ${m.words.length}-word seed phrase (valid BIP-39 checksum)`, severity: 'critical', secret: m.words.join(' '), fingerprint: fingerprint(m.words.join(' ')) });
+  for (const m of findMnemonics(line, { exactOnly: true })) {
+    if (!m.valid) continue;
+    const secret = m.words.join(' ');
+    const base = { kind: 'seed-phrase', secret, fingerprint: fingerprint(secret) };
+    // a public test phrase (Hardhat, the BIP-39 vector) is always reported, as low (publicTest below)
+    if (publicTest(base).kind === 'public-test-key') { hits.push({ ...base, label: '', severity: 'critical' }); continue; }
+    const outside = `${line.slice(0, m.start)} ${line.slice(m.end)}`;
+    if (m.edge || m.words.length === 24 || SEED_CONTEXT.test(outside) || SEED_CONTEXT.test(String(prev))) hits.push({ ...base, label: `a ${m.words.length}-word seed phrase (valid BIP-39 checksum)`, severity: 'critical' });
+    else if (ONLY_PUNCT.test(outside)) hits.push({ ...base, label: `a line that is exactly a ${m.words.length}-word seed phrase (valid BIP-39 checksum; no word near it says so)`, severity: 'high' });
   }
   const stripe = STRIPE_LIVE.exec(line);
   if (stripe) hits.push({ kind: 'stripe-live-key', label: 'a Stripe live secret key', severity: 'high', secret: stripe[1], fingerprint: fingerprint(stripe[1]) });
@@ -606,18 +662,30 @@ export function identify(s, secrets = []) {
     if (/^(ghcr\.io|docker\.io|quay\.io|[a-z0-9.-]+\.[a-z]{2,})\/[\w./-]+(:[\w.-]+)?$/i.test(t) || (s.command && /docker|podman/i.test(s.command) && /^[\w.-]+\/[\w.-]+(:[\w.-]+)?$/.test(t))) { pkg = t; break; }
     if (PACKAGE_RE.test(t) && /[a-z]/i.test(t) && !/^(i|run|exec|dlx|x|tool|start|--)$/i.test(t)) { pkg = t; break; }
   }
-  const bare = pkg ? pkg.replace(/^((?:@[^/]+\/)?[^@]+)@.*$/, '$1') : null;
+  const bare = pkg ? bareName(pkg) : null;
   const identity = [s.name, ...tokens].join(' ').toLowerCase();
-  return { pkg, bare, identity, host: s.url ? safeHost(s.url) : null };
+  return { pkg, bare, identity, host: s.url ? safeHost(s.url) : null, tokens };
 }
+const bareName = (t) => String(t).replace(/^((?:@[^/]+\/)?[^@]+)@.*$/, '$1');
 
-// Leeway by what it runs: the leeway-mcp package (npx, a global install), the image, or a source checkout's
-// server/src/index.js. A server that is only *named* leeway is not trusted as Leeway: its money signals still count.
+// Every tool name Leeway itself can register (profiles.js KNOWN_TOOLS; test/scan.js checks the two lists are equal).
+// An auto-approved Leeway tool still goes through Leeway's limits; any other auto-approved payment tool does not.
+export const LEEWAY_TOOL_NAMES = new Set(['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'policy_explain', 'x402_quote', 'spending_report', 'my_budget', 'list_sessions', 'list_intents', 'intent_status', 'verify_ledger', 'ledger_export', 'spend_report', 'radar_alerts', 'verified_statement', 'verified_attest', 'get_equity_quote', 'parity_check', 'market_hours', 'equity_policy_check', 'wallet_info', 'send_transaction', 'execute_swap', 'x402_pay', 'list_allowances', 'revoke_allowance', 'approval_status', 'list_approvals', 'list_grants', 'propose_intent', 'onchain_limits', 'revoke_onchain_permission', 'x402_mcp_pay']);
+
+// Leeway by what it runs, and only that:
+//   - the first package the command line names is leeway-mcp (npx -y leeway-mcp@1.4.0), or the Leeway image
+//   - the command is exactly leeway-mcp (a global install on PATH): a path that merely ends in leeway-mcp is not trusted
+//   - node runs a source checkout's leeway-mcp/server/src/index.js as its script (the first argument after node's flags)
+// A token elsewhere on the line (--note=/opt/leeway-mcp/src/index.js) proves nothing. A server that is only *named*
+// leeway is not trusted as Leeway either: its money signals still count (LW105).
 const SOURCE_CHECKOUT_RE = /leeway-mcp[\\/](?:server[\\/])?src[\\/]index\.js$/i;
+const LEEWAY_IMAGE_RE = /^(ghcr\.io\/)?leeway-mcp\/leeway-mcp(:[\w.-]+)?(@sha256:[0-9a-f]{64})?$/i;
 export function leewayInfo(s, id) {
-  const cmdBase = path.basename(String(s.command).replace(/\\/g, '/')).toLowerCase();
-  const byPackage = id.bare === 'leeway-mcp' || /^(ghcr\.io\/)?leeway-mcp\/leeway-mcp(:[\w.-]+)?$/i.test(id.pkg ?? '')
-    || /^leeway-mcp(\.cmd|\.exe)?$/.test(cmdBase) || [s.command, ...s.args].some((t) => SOURCE_CHECKOUT_RE.test(String(t)));
+  const cmd = String(s.command);
+  const cmdBase = path.basename(cmd.replace(/\\/g, '/')).toLowerCase();
+  const script = /^node(\.exe)?$/.test(cmdBase) ? s.args.find((a) => !a.startsWith('-')) : undefined;
+  const byPackage = id.bare === 'leeway-mcp' || LEEWAY_IMAGE_RE.test(id.pkg ?? '') || /^leeway-mcp(\.cmd|\.exe)?$/i.test(cmd)
+    || (script !== undefined && SOURCE_CHECKOUT_RE.test(script));
   const byName = /^leeway$/i.test(s.name);
   if (!byPackage && !byName) return null;
   const env = s.env;
@@ -669,7 +737,8 @@ export function analyzeServer(s) {
   const keyEnv = [...Object.keys(s.env), ...Object.keys(s.settings), ...s.envVars, ...argEnv].filter((k) => KEY_ENV.test(k));
   const keyArgs = s.args.filter((a) => /^--?[\w-]*(private[-_]?key|mnemonic|seed|keypair)/i.test(a));
   if (keyEnv.length || keyArgs.length || secrets.some((x) => x.hit.severity === 'critical')) { raise('key'); reasons.push(`holds a key that can sign or pay (${[...new Set([...keyEnv, ...keyArgs.map((a) => a.split('=')[0])])].join(', ') || 'plain-text key'})`); }
-  const known = id.bare && KNOWN_MONEY_PACKAGES.find((k) => k.re.test(id.bare));
+  // a known payment package anywhere on the command line counts (the first package, or one the server loads as a plugin)
+  const known = [id.bare, ...id.tokens.map(bareName)].filter(Boolean).map((t) => KNOWN_MONEY_PACKAGES.find((k) => k.re.test(t))).find(Boolean);
   if (known) { raise('known'); reasons.push(`known payment / wallet server: ${known.what}`); }
   const knownHost = id.host && KNOWN_MONEY_HOSTS.find((k) => k.re.test(id.host.replace(/:\d+$/, '')));
   if (knownHost) { raise('known'); reasons.push(`known payment / wallet server: ${knownHost.what}`); }
@@ -678,19 +747,27 @@ export function analyzeServer(s) {
   if (payTools.length) { raise('known'); reasons.push(`payment tools enabled: ${[...new Set(payTools)].slice(0, 6).join(', ')}`); }
   if (!level && MONEY_WORDS.test(`${id.identity} ${id.host ?? ''}`)) { raise('heuristic'); reasons.push('its name suggests payments or crypto (heuristic)'); }
   const limits = [...Object.keys(s.env), ...Object.keys(s.settings)].filter((k) => LIMIT_NAME.test(k)).concat(s.args.filter((a) => LIMIT_ARG.test(a)).map((a) => a.split('=')[0]));
-  return { id, leeway, money: leeway?.match === 'package' ? null : level ? { level, reasons } : null, limits, secrets, autoApproved: s.autoApprove.filter(isPaymentTool) };
+  // Leeway's own entry has no money finding of its own (Leeway's limits apply to it), unless the same entry also loads a
+  // known payment package or auto-approves payment tools that are not Leeway's: those bypass Leeway
+  const foreignAuto = payTools.filter((t) => !LEEWAY_TOOL_NAMES.has(t));
+  const leewayOnly = leeway?.match === 'package' && !known && !foreignAuto.length;
+  return { id, leeway, money: leewayOnly ? null : level ? { level, reasons } : null, limits, secrets, autoApproved: s.autoApprove.filter(isPaymentTool) };
 }
 
 /* ------------------------------------------------------------------ skills */
 const SKILL_KEY_REF = /(private[_ -]?key|secret[_ -]?key|mnemonic|seed[_ -]?phrase|recovery[_ -]?phrase|keystore|wallet\.json|wallet\.dat|id_rsa|id_ed25519|\.leeway-mcp|signTransaction|eth_sign|sendRawTransaction|personal_sign|\bPRIVATE_KEY\b|\bMNEMONIC\b)/i;
 const SKILL_NET = /(\bcurl\b|\bwget\b|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\bfetch\(|\baxios\b|requests\.(get|post|put)|urllib\.request|http\.request|https\.request|\bnc\s+-|\bscp\s|discord(app)?\.com\/api\/webhooks|api\.telegram\.org)/i;
 /** One skill or agent file: { keyLines, netLines, secrets: [{line, hit}] } (line numbers, never the text). */
-export function analyzeSkillText(text) {
+export function analyzeSkillText(text, { tick } = {}) {
   const keyLines = [], netLines = [], secrets = [];
-  String(text).split(/\r?\n/).forEach((line, n) => {
+  let prev = '';
+  String(text).split(/\r?\n/).forEach((raw, n) => {
+    tick?.();
+    const line = raw.length > 100000 ? raw.slice(0, 100000) : raw;
     if (SKILL_KEY_REF.test(line)) keyLines.push(n + 1);
     if (SKILL_NET.test(line)) netLines.push(n + 1);
-    for (const hit of scanLine(line)) secrets.push({ line: n + 1, hit });
+    for (const hit of scanLine(line, { prev })) secrets.push({ line: n + 1, hit });
+    prev = line.slice(-2000);
   });
   return { keyLines, netLines, secrets };
 }
@@ -704,16 +781,18 @@ export function analyzeSkillText(text) {
  */
 export function parseEnvFile(text) {
   const out = [];
-  String(text).replace(/^﻿/, '').split(/\r?\n/).forEach((raw, n) => {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(raw);
-    if (!m) { if (raw.trim() && !raw.trim().startsWith('#')) out.push({ name: null, value: raw, line: n + 1 }); return; }
-    let v = m[2].trim();
-    if (/^"/.test(v)) { const e = v.indexOf('"', 1); v = e > 0 ? v.slice(1, e) : v.slice(1); }
-    else if (/^'/.test(v)) { const e = v.indexOf("'", 1); v = e > 0 ? v.slice(1, e) : v.slice(1); }
-    else v = v.replace(/\s+#.*$/, '');
-    out.push({ name: m[1], value: v, line: n + 1 });
-  });
+  String(text).replace(/^﻿/, '').split(/\r?\n/).forEach((raw, n) => { const a = parseEnvLine(raw, n + 1); if (a) out.push(a); });
   return out;
+}
+/** One line of a dotenv file (parseEnvFile, and scan --repo, which reads env files line by line): an entry or null. */
+export function parseEnvLine(raw, line) {
+  const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(raw);
+  if (!m) return raw.trim() && !raw.trim().startsWith('#') ? { name: null, value: raw, line } : null;
+  let v = m[2].trim();
+  if (/^"/.test(v)) { const e = v.indexOf('"', 1); v = e > 0 ? v.slice(1, e) : v.slice(1); }
+  else if (/^'/.test(v)) { const e = v.indexOf("'", 1); v = e > 0 ? v.slice(1, e) : v.slice(1); }
+  else v = beforeComment(v);
+  return { name: m[1], value: v, line };
 }
 
 /**
@@ -724,9 +803,10 @@ export function parseEnvFile(text) {
 export function keyAssignments(text) {
   const out = [];
   String(text).split(/\r?\n/).forEach((raw, n) => {
-    const m = /^\s*(?:-\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*(.+?)\s*$/.exec(raw);
+    // (.*) and a trim, not a lazy (.+?)\s*$ (quadratic on a long run of spaces)
+    const m = /^\s*(?:-\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]\s*(.*)$/.exec(raw);
     if (!m || !KEYLIKE_NAME.test(m[1])) return;
-    let v = m[2].replace(/\s+#.*$/, '').trim();
+    let v = beforeComment(m[2]);
     if (/^(["']).*\1$/.test(v)) v = v.slice(1, -1);
     if (v) out.push({ name: m[1], value: v, line: n + 1 });
   });
@@ -750,9 +830,10 @@ export const SOURCE_EXT = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts',
  * One source file: { sdk: {line, what}|null, signer: line|null, send: line|null, leeway: boolean, limit: boolean }.
  * Heuristic: it matches words, it does not follow the code.
  */
-export function analyzeSourceText(text) {
+export function analyzeSourceText(text, { tick } = {}) {
   let sdk = null, signer = null, send = null, leeway = false, limit = false;
   String(text).split(/\r?\n/).forEach((line, n) => {
+    tick?.();
     if (line.length > 2000) return; // minified or generated code: not read for this check
     if (!sdk) for (const p of PAYER_SDKS) if (p.re.test(line)) { sdk = { line: n + 1, what: p.what }; break; }
     if (!signer && SIGNER_FROM_KEY.test(line)) signer = n + 1;
@@ -766,42 +847,87 @@ export function analyzeSourceText(text) {
 // Leeway settings that leave little in the way: limits far above the defaults ($25 per transaction, $50 a day, $500
 // hard cap), signing without an owner key, and the full profile with signing on. Defaults and thresholds: docs/SCAN.md.
 export const LEEWAY_HIGH_LIMITS = { LEEWAY_PER_TX_LIMIT_USD: 500, LEEWAY_DAILY_LIMIT_USD: 1000, LEEWAY_HARD_CAP_USD: 10000 };
-const LEEWAY_SETTINGS = /^LEEWAY_(PROFILE|TOOLS|EXECUTION|PER_TX_LIMIT_USD|DAILY_LIMIT_USD|HARD_CAP_USD)$/;
+// the tools beyond the payments profile that sign swaps and sends: a LEEWAY_TOOLS list with one of them is as wide as full
+const WIDE_SIGNING_TOOLS = ['send_transaction', 'execute_swap'];
+/** True when s is an Ed25519 public key as base64 SPKI (what `leeway-mcp owner-key show` prints and owner.js accepts). */
+export function isOwnerPubkey(s) {
+  if (!/^[A-Za-z0-9+/]{40,120}={0,2}$/.test(s)) return false;
+  try { return crypto.createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ed25519'; } catch { return false; }
+}
 /**
  * @param {object} env  the LEEWAY_* settings of one config entry or env file (values as written)
+ * @param {{always?: boolean}} o  always: check even when no LEEWAY_* variable is set (a Leeway server entry: Leeway's
+ *   defaults apply, the full profile with signing on); an env file is checked once it sets any LEEWAY_* variable
  * @returns {{kind: string, severity: string, detail: string}[]}
  */
-export function leewayConfigChecks(env) {
+export function leewayConfigChecks(env, { always = false } = {}) {
   const get = (k) => (Object.prototype.hasOwnProperty.call(env, k) && typeof env[k] === 'string' ? env[k].trim() : '');
-  if (!Object.keys(env).some((k) => LEEWAY_SETTINGS.test(k))) return [];
+  if (!always && !Object.keys(env).some((k) => /^LEEWAY_/.test(k))) return [];
   const out = [];
-  const high = [];
+  const high = [], elsewhere = [];
   for (const [k, max] of Object.entries(LEEWAY_HIGH_LIMITS)) {
     const v = get(k);
-    if (!v || isReference(v)) continue;
+    if (!v) continue;
+    if (isReference(v)) { elsewhere.push(`${k}=${v.slice(0, 40)}`); continue; }
     const n = Number(v);
     if (!Number.isFinite(n) || n > max) high.push(`${k}=${Number.isFinite(n) ? n : v.slice(0, 20)} (above ${max})`);
   }
   if (high.length) out.push({ kind: 'leeway-high-limits', severity: 'medium', detail: high.join(', ') });
+  if (elsewhere.length) out.push({ kind: 'leeway-limit-unchecked', severity: 'info', detail: elsewhere.join(', ') });
   const exec = get('LEEWAY_EXECUTION').toLowerCase();
   const signing = !['off', 'false', '0', 'no'].includes(exec);
-  const profile = get('LEEWAY_TOOLS') ? 'custom' : (get('LEEWAY_PROFILE').toLowerCase() || 'full');
-  if (signing && profile !== 'readonly' && !get('LEEWAY_OWNER_PUBKEY') && !get('LEEWAY_OWNER_KEY_FILE')) out.push({ kind: 'leeway-no-owner-key', severity: 'low', detail: `signing ${exec || 'on (default)'}, profile ${profile}, no LEEWAY_OWNER_PUBKEY` });
+  const tools = get('LEEWAY_TOOLS') ? get('LEEWAY_TOOLS').split(',').map((t) => t.trim()) : null;
+  const wide = tools ? WIDE_SIGNING_TOOLS.filter((t) => tools.includes(t)) : [];
+  const profile = tools ? 'custom' : (get('LEEWAY_PROFILE').toLowerCase() || 'full');
+  // an owner key counts when LEEWAY_OWNER_PUBKEY is a real Ed25519 key (or a reference resolved elsewhere) or a key file
+  // is named; a LEEWAY_OWNER_PUBKEY that is not a key makes Leeway refuse to start, so it is reported, not trusted
+  const pk = get('LEEWAY_OWNER_PUBKEY');
+  const pkOk = Boolean(pk) && (isReference(pk) || isOwnerPubkey(pk));
+  if (signing && profile !== 'readonly' && !pkOk && !get('LEEWAY_OWNER_KEY_FILE')) out.push({ kind: 'leeway-no-owner-key', severity: 'low', detail: pk ? `signing ${exec || 'on (default)'}, profile ${profile}, LEEWAY_OWNER_PUBKEY is not an Ed25519 public key (base64 SPKI): Leeway refuses to start with it` : `signing ${exec || 'on (default)'}, profile ${profile}, no LEEWAY_OWNER_PUBKEY` });
   if (signing && profile === 'full') out.push({ kind: 'leeway-full-profile', severity: 'low', detail: `profile full${get('LEEWAY_PROFILE') ? '' : ' (LEEWAY_PROFILE not set)'}, signing ${exec || 'on (default)'}` });
+  else if (signing && wide.length) out.push({ kind: 'leeway-full-profile', severity: 'low', detail: `LEEWAY_TOOLS includes ${wide.join(', ')} (swaps and sends, as in the full profile), signing ${exec || 'on (default)'}` });
   return out;
 }
 
 /* ------------------------------------------------------------------ redaction */
 // The last line of defence before anything is printed: every detected secret, and any 64-hex run, becomes [redacted].
-export function redact(text, secrets) {
-  let out = String(text);
-  const list = [...new Set(secrets.filter((x) => typeof x === 'string' && x.length >= 6))].sort((a, b) => b.length - a.length);
-  for (const sct of list) {
-    // the value as it is, without its 0x, and as JSON writes it (a quote or a backslash in it is escaped there)
-    const bare = sct.replace(/^0x/, '');
-    for (const form of new Set([sct, bare, JSON.stringify(sct).slice(1, -1), JSON.stringify(bare).slice(1, -1)])) {
-      if (form.length >= 6) out = out.split(form).join('[redacted]');
-    }
+// makeRedactor builds one function for a set of secrets: one pass over the text, a lookup of the 6 characters at each
+// position (linear in the text, whatever the number of secrets). Each secret is matched as it is, without its 0x, and as
+// JSON writes it. Reports are redacted value by value before they are serialized (redactDeep), so a secret that happens
+// to equal a piece of JSON syntax can never break the document.
+export function makeRedactor(secrets) {
+  const forms = new Set();
+  for (const x of secrets ?? []) {
+    if (typeof x !== 'string' || x.length < 6) continue;
+    const bare = x.replace(/^0x/, '');
+    for (const f of [x, bare, JSON.stringify(x).slice(1, -1), JSON.stringify(bare).slice(1, -1)]) if (f.length >= 6) forms.add(f);
   }
-  return out.replace(/[0-9a-fA-F]{64}/g, '[redacted]');
+  const byHead = new Map();
+  for (const f of forms) { const h = f.slice(0, 6); let l = byHead.get(h); if (!l) byHead.set(h, (l = [])); l.push(f); }
+  for (const l of byHead.values()) l.sort((a, b) => b.length - a.length);
+  return (text) => {
+    let s = String(text);
+    if (byHead.size && s.length >= 6) {
+      let out = '', last = 0, i = 0;
+      while (i + 6 <= s.length) {
+        const l = byHead.get(s.slice(i, i + 6));
+        const f = l && l.find((x) => s.startsWith(x, i));
+        if (f) { out += `${s.slice(last, i)}[redacted]`; i += f.length; last = i; } else i++;
+      }
+      s = out + s.slice(last);
+    }
+    return s.replace(/[0-9a-fA-F]{64}/g, '[redacted]');
+  };
+}
+export const redact = (text, secrets) => makeRedactor(secrets)(text);
+/** A copy of a report (plain JSON data) with every string value redacted. */
+export function redactDeep(v, r) {
+  if (typeof v === 'string') return r(v);
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, r));
+  if (v && typeof v === 'object') {
+    const o = {};
+    for (const k of Object.keys(v)) Object.defineProperty(o, k, { value: redactDeep(v[k], r), enumerable: true, writable: true, configurable: true });
+    return o;
+  }
+  return v;
 }

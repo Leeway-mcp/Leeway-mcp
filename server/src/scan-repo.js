@@ -1,28 +1,37 @@
 // `leeway-mcp scan --repo <dir>`: agent payment risk in a repository, for a pull request check or a CI job.
 //
 // It reads the folder as it is on disk (in CI: the checkout), never the home folder or a system path, and:
-//   - never follows a symlink or junction (skipped and counted), never reads a hard-linked file (it may be a link to a
-//     file outside the folder), never opens a device, a pipe or an archive (.zip, .gz, .tar, ... are not read at all)
-//   - reads a file only if its name says it is a config, an env file, a skill, a text or a source file, and only up to
-//     1 MB (4 MB for MCP configs); bigger files are listed, never opened
-//   - stops at 20,000 files, 256 MB in total, 200,000 directory entries, 32 levels or 120 seconds, and says so; MCP
-//     client configs are read first, so a padded repository cannot push them past a limit
+//   - never follows a symlink or junction for reading, never reads a hard-linked file (it may be a link to a file outside
+//     the folder), never opens a device, a pipe or an archive (.zip, .gz, .tar, ... are not read at all)
+//   - reads a file only if its name says it is a config, an env file, a skill, a text or a source file. MCP client
+//     configs and skill files are read up to 64 MB, env files line by line whatever their size, other files up to 1 MB
+//     (bigger ones are listed, never opened)
+//   - first reads the MCP client configs and skill folders at the repository root (looked up by name, before any
+//     folder is listed), then walks the rest breadth first and reads MCP configs, skills, env files, text and source in
+//     that order
+//   - stops at 20,000 files, 256 MB in total, 200,000 directory entries (folders and files it would read), 32 levels or
+//     120 seconds (checked inside a file too), and says so. A scan that stopped, or that could not read an MCP config,
+//     a skill or an env file it found (too large, unreadable, a link to a file it cannot read), is incomplete: the CLI
+//     exits 3 unless --allow-incomplete
 //   - runs nothing from the repository (no git, no npm, no interpreter) and opens no network connection
-// A finding names a repository-relative path with forward slashes. Secrets are reported by kind, line and fingerprint.
+// A finding names a repository-relative path with forward slashes. Secrets are reported by kind, line and fingerprint;
+// a secret in a file or folder name is reported too and redacted wherever the name appears.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseJsonc, parseEnvFile, keyAssignments, scanLine, analyzeSourceText, leewayConfigChecks, SOURCE_EXT } from './scan-core.js';
+import { StringDecoder } from 'node:string_decoder';
+import { parseJsonc, parseEnvLine, keyAssignments, scanLine, analyzeSourceText, leewayConfigChecks, SOURCE_EXT } from './scan-core.js';
 import {
-  FRONT_TEXT, SKILL_EXT, analyzeConfig, analyzeSkill, assignmentSecret, leewayCheckFinding, lineSecretFinding, summarize,
+  FRONT_TEXT, SKILL_EXT, analyzeConfig, analyzeSkill, assignmentSecret, leewayCheckFinding, lineSecretFinding, recordSecret, summarize,
 } from './scan-analyze.js';
 
 export const REPO_DEFAULTS = {
   maxFiles: 20000, maxSeconds: 120, maxEntries: 200000, maxDepth: 32,
-  maxFileBytes: 1024 * 1024, maxConfigBytes: 4 * 1024 * 1024, maxTotalBytes: 256 * 1024 * 1024,
+  maxFileBytes: 1024 * 1024, maxConfigBytes: 64 * 1024 * 1024, maxTotalBytes: 256 * 1024 * 1024,
 };
-// folders that hold installed or generated code, not the project's own files
+// folders that hold installed or generated code, not the project's own files (listed in a note when present)
 const SKIP_DIRS = new Set(['.git', '.hg', '.svn', 'node_modules', 'bower_components', '.venv', 'venv', '__pycache__', '.tox', '.mypy_cache', '.pytest_cache', '.ruff_cache', '.next', '.nuxt', '.turbo', '.parcel-cache', '.gradle', '.terraform']);
+const VCS_DIRS = new Set(['.git', '.hg', '.svn']);
 // never read, whatever the rest of the name says (a ".env.zip" is an archive)
 const NEVER_EXT = new Set(['.zip', '.gz', '.tgz', '.bz2', '.xz', '.7z', '.rar', '.tar', '.zst', '.lz4', '.lzma', '.br', '.z', '.jar', '.war', '.ear', '.whl', '.egg', '.apk', '.ipa', '.aab', '.dmg', '.iso', '.img', '.vhd', '.vmdk', '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.mp4', '.mov', '.mp3', '.wav', '.woff', '.woff2', '.ttf', '.otf', '.exe', '.dll', '.so', '.dylib', '.bin', '.wasm', '.class', '.pyc', '.o', '.a', '.node', '.sqlite', '.db']);
 const TEXT_EXT = new Set(['.json', '.jsonc', '.json5', '.toml', '.yaml', '.yml', '.ini', '.cfg', '.conf', '.properties', '.txt', '.md', '.markdown', '.mdx', '.tf', '.tfvars', '.hcl', '.xml', '.gradle', '.sh', '.bash', '.zsh', '.fish', '.ps1', '.psm1', '.bat', '.cmd', '.go', '.rs', '.rb', '.java', '.kt', '.kts', '.scala', '.sol', '.php', '.cs', '.swift', '.dart', '.lua', '.ex', '.exs', '.vue', '.svelte', '.astro', '.ipynb']);
@@ -48,6 +57,8 @@ const MCP_PATHS = [
 ];
 const SKILL_DIRS = [['.claude/skills', 'Claude Code', 'skills'], ['.claude/agents', 'Claude Code', 'agents'], ['.claude/commands', 'Claude Code', 'commands'], ['.agents/skills', 'Codex', 'skills'], ['.codex/skills', 'Codex', 'skills'], ['.cursor/skills', 'Cursor', 'skills'], ['.devin/skills', 'Devin Desktop', 'skills'], ['.windsurf/skills', 'Windsurf', 'skills']];
 const PRIORITY = { mcp: 0, skill: 1, env: 2, text: 3, source: 4 };
+// what a client or an agent loads: a scan that could not read one of these is incomplete
+const SENSITIVE = new Set(['mcp', 'skill', 'env']);
 
 /** What a repository-relative path (forward slashes) is to the scan, or null when it is not read. */
 export function classify(rel) {
@@ -68,58 +79,136 @@ export function classify(rel) {
   return null;
 }
 
+// stats as bigints: a Windows file index does not fit in a double, so a number comparison could call two files the same
 const sameFile = (a, b) => a.ino === b.ino && a.dev === b.dev && a.size === b.size;
 const isNoFollowAvailable = () => process.platform !== 'win32' && typeof fs.constants.O_NOFOLLOW === 'number';
+// The file opened must sit at the path that was checked: lstat does not see a parent folder that was swapped for a
+// symlink or junction after the walk listed it. Linux: the path the kernel holds for the open descriptor
+// (/proc/self/fd); elsewhere the real path of the name, right after the open.
+function openedElsewhere(fd, abs) {
+  const want = path.resolve(abs);
+  if (process.platform === 'linux') {
+    try { return fs.readlinkSync(`/proc/self/fd/${fd}`) !== want; } catch { /* no /proc: compare the real path */ }
+  }
+  let real;
+  try { real = fs.realpathSync.native(want); } catch { return true; }
+  return process.platform === 'linux' ? real !== want : real.toLowerCase() !== want.toLowerCase();
+}
+
 /**
- * Reads one regular file read-only: lstat first (a symlink, a hard link, a device or a file over the cap is never
+ * Opens one regular file read-only: lstat first (a symlink, a hard link, a device or a file over the cap is never
  * opened), open without following links and without blocking where the OS allows, then the opened file must be the one
- * lstat saw. At most maxBytes are read.
- * @returns {{status: 'read', text: string, bytes: number}|{status: string, error?: string}}
+ * lstat saw (and, on Linux, sit at the path that was checked).
+ * @returns {{status: 'open', fd: number, size: number}|{status: string, error?: string, bytes?: number}}
  */
-export function readRepoFile(abs, maxBytes) {
+function openRepoFile(abs, maxBytes) {
   let st;
-  try { st = fs.lstatSync(abs); } catch (e) { return { status: 'error', error: e.code || e.message }; }
+  try { st = fs.lstatSync(abs, { bigint: true }); } catch (e) { return { status: 'error', error: e.code || e.message }; }
   if (st.isSymbolicLink()) return { status: 'symlink' };
   if (!st.isFile()) return { status: 'not-a-file' };
-  if (st.nlink > 1) return { status: 'hardlink' };
-  if (st.size > maxBytes) return { status: 'too-large', bytes: st.size };
+  if (st.nlink > 1n) return { status: 'hardlink' };
+  if (st.size > BigInt(Math.floor(maxBytes))) return { status: 'too-large', bytes: Number(st.size) };
   let fd;
   try {
     fd = isNoFollowAvailable() ? fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK ?? 0)) : fs.openSync(abs, 'r');
   } catch (e) { return { status: e.code === 'ELOOP' ? 'symlink' : 'error', error: e.code || e.message }; }
+  let ok = false;
   try {
-    const fst = fs.fstatSync(fd);
-    if (!fst.isFile() || !sameFile(fst, st)) return { status: 'changed' };
-    const buf = Buffer.alloc(Math.min(st.size, maxBytes) + 1);
+    const fst = fs.fstatSync(fd, { bigint: true });
+    if (!fst.isFile() || !sameFile(fst, st) || openedElsewhere(fd, abs)) return { status: 'changed' };
+    ok = true;
+    return { status: 'open', fd, size: Number(st.size) };
+  } catch (e) { return { status: 'error', error: e.code || e.message }; } finally { if (!ok) try { fs.closeSync(fd); } catch { /* already closed */ } }
+}
+
+/**
+ * Reads one regular file read-only (openRepoFile's checks), at most maxBytes.
+ * binary: false keeps a file with NUL bytes (what a client or an agent loads is read whatever it holds)
+ * @returns {{status: 'read', text: string, bytes: number}|{status: string, error?: string}}
+ */
+export function readRepoFile(abs, maxBytes, { binary = true } = {}) {
+  const o = openRepoFile(abs, maxBytes);
+  if (o.status !== 'open') return o;
+  try {
+    const buf = Buffer.alloc(Math.min(o.size, maxBytes) + 1);
     let n = 0;
     for (;;) {
-      const r = fs.readSync(fd, buf, n, buf.length - n, n);
+      const r = fs.readSync(o.fd, buf, n, buf.length - n, n);
       if (r <= 0) break;
       n += r;
       if (n >= buf.length) return { status: 'too-large', bytes: n };
     }
-    const head = buf.subarray(0, Math.min(n, 1024));
-    if (head.includes(0)) return { status: 'binary' };
+    if (binary && buf.subarray(0, Math.min(n, 1024)).includes(0)) return { status: 'binary' };
     return { status: 'read', text: buf.toString('utf8', 0, n), bytes: n };
-  } catch (e) { return { status: 'error', error: e.code || e.message }; } finally { try { fs.closeSync(fd); } catch { /* already closed */ } }
+  } catch (e) { return { status: 'error', error: e.code || e.message }; } finally { try { fs.closeSync(o.fd); } catch { /* already closed */ } }
+}
+
+/**
+ * Reads one regular file line by line (openRepoFile's checks), in 1 MB chunks, whatever its size up to maxBytes: an env
+ * file padded past any size cap is still read to its end. A line longer than maxLine is cut there (its start is kept).
+ * onLine(line, lineNumber) may throw to stop.
+ * @returns {{status: 'read', bytes: number}|{status: string, error?: string}}
+ */
+export function readRepoLines(abs, maxBytes, onLine, { maxLine = 1024 * 1024 } = {}) {
+  const o = openRepoFile(abs, maxBytes);
+  if (o.status !== 'open') return o;
+  try {
+    const dec = new StringDecoder('utf8');
+    const buf = Buffer.alloc(1024 * 1024);
+    let carry = '', cut = false, n = 0, pos = 0, lineNo = 0;
+    const emit = (line) => { lineNo++; onLine(line.endsWith('\r') ? line.slice(0, -1) : line, lineNo); };
+    for (;;) {
+      const r = fs.readSync(o.fd, buf, 0, Math.min(buf.length, o.size - pos), pos);
+      if (r <= 0) break;
+      pos += r; n += r;
+      const chunk = dec.write(buf.subarray(0, r));
+      let start = 0;
+      for (let k = chunk.indexOf('\n'); k >= 0; k = chunk.indexOf('\n', start)) {
+        const piece = chunk.slice(start, k);
+        if (!cut) carry += piece.slice(0, Math.max(0, maxLine - carry.length));
+        emit(carry); carry = ''; cut = false;
+        start = k + 1;
+      }
+      if (!cut) { carry += chunk.slice(start, start + Math.max(0, maxLine - carry.length)); if (carry.length >= maxLine) cut = true; }
+      if (pos >= o.size) break;
+    }
+    if (!cut) carry += dec.end();
+    if (carry) emit(carry);
+    return { status: 'read', bytes: n };
+  } finally { try { fs.closeSync(o.fd); } catch { /* already closed */ } }
 }
 
 const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const inside = (child, parent) => norm(child) === norm(parent) || norm(child).startsWith(norm(parent.endsWith(path.sep) ? parent : parent + path.sep));
 
-/** Refuses a folder that is the home folder, holds it, or is a filesystem root. Returns the real path. */
+/**
+ * Refuses a folder that is the home folder, holds it, or is a filesystem root. Returns the real path. The home check
+ * compares paths and also the device and file id of the folder with those of the home folder and each folder above it,
+ * so another spelling of the same folder (\\localhost\D$\..., a bind mount) is refused too.
+ */
 export function checkRepoRoot(dir) {
   const abs = path.resolve(dir);
   let st;
-  try { st = fs.statSync(abs); } catch (e) { throw new Error(`--repo ${dir}: ${e.code === 'ENOENT' ? 'no such folder' : e.code || e.message}`); }
+  try { st = fs.statSync(abs, { bigint: true }); } catch (e) { throw new Error(`--repo ${dir}: ${e.code === 'ENOENT' ? 'no such folder' : e.code || e.message}`); }
   if (!st.isDirectory()) throw new Error(`--repo ${dir}: not a folder`);
   const real = fs.realpathSync.native(abs);
   if (path.parse(real).root === real) throw new Error(`--repo ${dir}: a filesystem root is not a repository`);
   let home = null;
   try { home = fs.realpathSync.native(os.homedir()); } catch { /* no home folder */ }
-  if (home && inside(home, real)) throw new Error(`--repo ${dir}: this folder is (or holds) your home folder; --repo scans one project. Run \`leeway-mcp scan\` without --repo for this machine`);
+  const refuse = () => { throw new Error(`--repo ${dir}: this folder is (or holds) your home folder; --repo scans one project. Run \`leeway-mcp scan\` without --repo for this machine`); };
+  if (home && inside(home, real)) refuse();
+  if (home && st.ino !== 0n) {
+    for (let p = home; ; p = path.dirname(p)) {
+      let h = null;
+      try { h = fs.statSync(p, { bigint: true }); } catch { /* unreadable: the path check above stands */ }
+      if (h && h.ino === st.ino && h.dev === st.dev) refuse();
+      if (path.dirname(p) === p) break;
+    }
+  }
   return real;
 }
+
+const DEADLINE = Symbol('deadline');
 
 /**
  * @param {string} dir
@@ -135,76 +224,133 @@ export function runRepoScan(dir, o = {}) {
   const stop = { hard: false };
   const halt = (reason) => { if (!reasons.includes(reason)) reasons.push(reason); stop.hard = true; };
   const note = (reason) => { if (!reasons.includes(reason)) reasons.push(reason); };
+  const timeLimit = `the ${lim.maxSeconds} s time limit`;
 
-  /* 1. walk, breadth first (files near the root, where configs live, come first): names only, no file opened */
-  const candidates = [];
-  const skipped = { symlinks: [], hardlinks: [], tooLarge: [], binary: 0, unreadable: [] };
-  let entries = 0;
-  const queue = [{ abs: root, rel: '', depth: 0 }];
-  while (queue.length && !stop.hard) {
-    const { abs: absDir, rel, depth } = queue.shift();
-    let list;
-    try { list = fs.readdirSync(absDir, { withFileTypes: true }); } catch { skipped.unreadable.push(rel || '.'); continue; }
-    list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const e of list) {
-      if (++entries > lim.maxEntries) { halt(`more than ${lim.maxEntries} directory entries`); break; }
-      if ((entries & 255) === 0 && clock() > deadline) { halt(`the ${lim.maxSeconds} s time limit`); break; }
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isSymbolicLink()) { skipped.symlinks.push(r); continue; }
-      if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name)) continue;
-        if (depth + 1 > lim.maxDepth) { note(`folders nested deeper than ${lim.maxDepth} levels (not read)`); continue; }
-        queue.push({ abs: path.join(absDir, e.name), rel: r, depth: depth + 1 });
-      } else if (e.isFile()) {
-        const cls = classify(r);
-        if (cls) candidates.push({ rel: r, abs: path.join(absDir, e.name), cls });
+  const secrets = new Set(), findings = [], files = [], servers = [], checked = [];
+  const add = (f) => findings.push(f);
+  const seen = new Map();
+  let ticks = 0;
+  const tick = () => { if ((++ticks & 255) === 0 && clock() > deadline) throw DEADLINE; };
+  const ctx = { secrets, seen, add, tick };
+
+  // a secret in a file or folder name: every listed path is searched (each name once), reported, and redacted from
+  // every output, the SARIF URI included
+  const namesSeen = new Set();
+  const listed = (rel) => {
+    for (const seg of rel.split('/')) {
+      if (namesSeen.has(seg)) continue;
+      namesSeen.add(seg);
+      const stem = seg.includes('.') ? seg.slice(0, seg.lastIndexOf('.')) : seg;
+      for (const text of new Set([seg, stem])) {
+        for (const hit of scanLine(text)) recordSecret(ctx, rel, hit, lineSecretFinding({ hit, client: null, file: rel, line: null, where: 'in this file or folder name' }));
       }
     }
+    return rel;
+  };
+
+  /* 1. what to read: root MCP configs and skill folders by name first, then a breadth-first walk (names only) */
+  const candidates = [];
+  const have = new Set(); // repository-relative paths already queued
+  const skipped = { symlinks: [], hardlinks: [], tooLarge: [], binary: 0, unreadable: [], dirs: new Map() };
+  const unreadSensitive = []; // { rel, why }
+  const linkedSensitive = []; // { rel, abs, cls }
+  let entries = 0, iter = 0;
+  const queue = [];
+  const walked = new Set(); // folders (relative) listed before the walk
+  let pre = 0; // 0: root MCP configs, 1: root skill folders, 2: the walk (read in that order)
+  const want = (rel, abs, cls) => { if (have.has(rel)) return; have.add(rel); candidates.push({ rel, abs, cls, pre }); };
+  for (const [suffix] of MCP_PATHS) {
+    const abs = path.join(root, ...suffix.split('/'));
+    let st; try { st = fs.lstatSync(abs); } catch { continue; }
+    entries++;
+    if (st.isSymbolicLink()) { have.add(suffix); linkedSensitive.push({ rel: listed(suffix), abs, cls: classify(suffix) }); } else if (st.isFile()) want(listed(suffix), abs, classify(suffix));
   }
-  candidates.sort((a, b) => PRIORITY[a.cls.type] - PRIORITY[b.cls.type] || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  // a folder: its entries in name order, each counted against the entry limit only if it is a folder or a file to read
+  const listDir = (absDir, rel, depth, out) => {
+    let list;
+    try { list = fs.readdirSync(absDir, { withFileTypes: true }); } catch { skipped.unreadable.push(listed(rel || '.')); return; }
+    list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of list) {
+      if ((++iter & 255) === 0 && clock() > deadline) { halt(timeLimit); return; }
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) {
+        const cls = classify(r);
+        if (cls && SENSITIVE.has(cls.type)) { if (!have.has(r)) { have.add(r); linkedSensitive.push({ rel: listed(r), abs: path.join(absDir, e.name), cls }); } } else skipped.symlinks.push(listed(r));
+        continue;
+      }
+      if (e.isDirectory()) {
+        if (SKIP_DIRS.has(e.name)) { if (!VCS_DIRS.has(e.name)) skipped.dirs.set(e.name, (skipped.dirs.get(e.name) ?? 0) + 1); continue; }
+        if (walked.has(r)) continue;
+        if (++entries > lim.maxEntries) { halt(`more than ${lim.maxEntries} directory entries`); return; }
+        if (depth + 1 > lim.maxDepth) { note(`folders nested deeper than ${lim.maxDepth} levels (not read)`); continue; }
+        out.push({ abs: path.join(absDir, e.name), rel: r, depth: depth + 1 });
+      } else if (e.isFile()) {
+        const cls = classify(r);
+        if (!cls || have.has(r)) continue;
+        if (++entries > lim.maxEntries) { halt(`more than ${lim.maxEntries} directory entries`); return; }
+        want(listed(r), path.join(absDir, e.name), cls);
+      }
+    }
+  };
+  // the skill folders at the root, each walked to the end before anything else
+  pre = 1;
+  for (const [dir] of SKILL_DIRS) {
+    const abs = path.join(root, ...dir.split('/'));
+    let st; try { st = fs.lstatSync(abs); } catch { continue; }
+    if (st.isSymbolicLink()) { have.add(dir); linkedSensitive.push({ rel: listed(dir), abs, cls: { type: 'skill-dir' } }); continue; }
+    if (!st.isDirectory()) continue;
+    walked.add(dir);
+    const sub = [{ abs, rel: dir, depth: dir.split('/').length }];
+    while (sub.length && !stop.hard) { const d = sub.shift(); listDir(d.abs, d.rel, d.depth, sub); }
+  }
+  pre = 2;
+  queue.push({ abs: root, rel: '', depth: 0 });
+  while (queue.length && !stop.hard) { const d = queue.shift(); listDir(d.abs, d.rel, d.depth, queue); }
+  candidates.sort((a, b) => a.pre - b.pre || PRIORITY[a.cls.type] - PRIORITY[b.cls.type] || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 
   /* 2. read and analyse, highest priority first */
-  const secrets = [], findings = [], files = [], servers = [], checked = [];
   const skills = new Map();
-  const add = (f) => findings.push(f);
   const codeHits = [];
   let total = 0, filesRead = 0, tried = 0;
-  for (const c of candidates) {
-    if (filesRead >= lim.maxFiles) { halt(`the ${lim.maxFiles}-file limit`); break; }
-    if (total >= lim.maxTotalBytes) { halt(`the ${Math.round(lim.maxTotalBytes / 1048576)} MB read limit`); break; }
-    if (clock() > deadline) { halt(`the ${lim.maxSeconds} s time limit`); break; }
-    tried++;
+  const partial = [];
+  const sweep = (line, n, file, where, prev) => {
+    if (line.length > 100000) line = line.slice(0, 100000); // a minified line: its start only
+    for (const hit of scanLine(line, { prev })) recordSecret(ctx, file, hit, lineSecretFinding({ hit, client: null, file, line: n, where }));
+  };
+  const readOne = (c) => {
     const t = c.cls.type;
-    const r = readRepoFile(c.abs, t === 'mcp' ? lim.maxConfigBytes : lim.maxFileBytes);
-    if (r.status === 'symlink' || r.status === 'changed') { skipped.symlinks.push(c.rel); continue; }
-    if (r.status === 'hardlink') { skipped.hardlinks.push(c.rel); continue; }
-    if (r.status === 'too-large') { skipped.tooLarge.push(c.rel); if (t === 'mcp' || t === 'env') add({ severity: 'info', kind: 'unreadable', client: c.cls.client ?? null, file: c.rel, line: null, title: 'File too large, not read', what: `This ${t === 'mcp' ? `${c.cls.client} config` : 'env'} file is larger than ${Math.round((t === 'mcp' ? lim.maxConfigBytes : lim.maxFileBytes) / 1048576)} MB, so it was not opened: anything in it is not covered.`, fix: 'Check the file by hand.' }); continue; }
-    if (r.status === 'binary') { skipped.binary++; continue; }
-    if (r.status !== 'read') { skipped.unreadable.push(c.rel); continue; }
-    filesRead++; total += r.bytes; checked.push(c.rel);
+    if (t === 'env') {
+      // line by line, to the end of the file: the only cap is what is left of the total read limit
+      const leewayEnv = Object.create(null);
+      let firstLeeway = null, prev = '';
+      const r = readRepoLines(c.abs, lim.maxTotalBytes - total, (raw, n) => {
+        tick();
+        const line = raw.length > 100000 ? raw.slice(0, 100000) : raw;
+        const a = parseEnvLine(line.replace(/^﻿/, ''), n);
+        if (a?.name) {
+          if (/^LEEWAY_/.test(a.name)) { leewayEnv[a.name] = a.value; firstLeeway ??= a.line; }
+          if (!assignmentSecret(a, { ...ctx, client: null, file: c.rel, where: 'in this env file' })) sweep(`${a.name}=${a.value}`, a.line, c.rel, 'in this env file', prev);
+        } else if (a) sweep(a.value, a.line, c.rel, 'in this env file', prev);
+        prev = line.slice(-2000);
+      });
+      if (r.status === 'read') for (const f of leewayConfigChecks(leewayEnv)) add(leewayCheckFinding(f, { client: null, file: c.rel, line: firstLeeway, where: `the env file ${c.rel}` }));
+      return r;
+    }
+    const r = readRepoFile(c.abs, SENSITIVE.has(t) ? lim.maxConfigBytes : lim.maxFileBytes, { binary: !SENSITIVE.has(t) });
+    if (r.status !== 'read') return r;
     const text = r.text;
     if (t === 'mcp') {
       const cfg = { client: c.cls.client, kind: c.cls.kind, path: c.rel, scope: 'project' };
       const file = { client: cfg.client, path: c.rel, scope: 'project', kind: cfg.kind, status: 'read', servers: 0 };
       files.push(file);
-      analyzeConfig(cfg, text, { secrets, add, servers, file, repo: true });
+      analyzeConfig(cfg, text, { ...ctx, servers, file, repo: true });
     } else if (t === 'skill') {
       const key = c.cls.root;
       if (!skills.has(key)) skills.set(key, { client: c.cls.client, path: key, scope: 'project', kind: c.cls.kind, files: 0, flagged: 0 });
       const entry = skills.get(key);
       entry.files++;
       const unit = c.rel.slice(key.length + 1).split('/')[0];
-      analyzeSkill(c.cls, c.rel, unit, text, { secrets, add, entry });
-    } else if (t === 'env') {
-      const leewayEnv = Object.create(null);
-      let firstLeeway = null;
-      for (const a of parseEnvFile(text)) {
-        if (a.name) {
-          if (/^LEEWAY_/.test(a.name)) { leewayEnv[a.name] = a.value; firstLeeway ??= a.line; }
-          if (!assignmentSecret(a, { secrets, add, client: null, file: c.rel, where: 'in this env file' })) sweep(`${a.name}=${a.value}`, a.line, c.rel, 'in this env file');
-        } else sweep(a.value, a.line, c.rel, 'in this env file');
-      }
-      for (const f of leewayConfigChecks(leewayEnv)) add(leewayCheckFinding(f, { client: null, file: c.rel, line: firstLeeway, where: `the env file ${c.rel}` }));
+      analyzeSkill(c.cls, c.rel, unit, text, { ...ctx, entry });
     } else {
       // a JSON file with a top-level mcpServers object is an MCP config wherever it sits (examples, templates)
       if (/\.jsonc?$/i.test(c.rel) && /"mcpServers"\s*:/.test(text)) {
@@ -214,26 +360,63 @@ export function runRepoScan(dir, o = {}) {
           const cfg = { client: 'MCP config', kind: 'mcpServers', path: c.rel, scope: 'project' };
           const file = { client: cfg.client, path: c.rel, scope: 'project', kind: cfg.kind, status: 'read', servers: 0 };
           files.push(file);
-          analyzeConfig(cfg, text, { secrets, add, servers, file, repo: true });
-          continue;
+          analyzeConfig(cfg, text, { ...ctx, servers, file, repo: true });
+          return r;
         }
       }
       const covered = new Set();
-      if (c.cls.assign) for (const a of keyAssignments(text)) if (assignmentSecret(a, { secrets, add, client: null, file: c.rel, where: 'in this file' })) covered.add(a.line);
-      text.split(/\r?\n/).forEach((line, n) => { if (!covered.has(n + 1)) sweep(line, n + 1, c.rel, t === 'source' ? 'in this source file' : 'in this file'); });
+      if (c.cls.assign) for (const a of keyAssignments(text)) if (assignmentSecret(a, { ...ctx, client: null, file: c.rel, where: 'in this file' })) covered.add(a.line);
+      let prev = '';
+      text.split(/\r?\n/).forEach((line, n) => {
+        tick();
+        if (!covered.has(n + 1)) sweep(line, n + 1, c.rel, t === 'source' ? 'in this source file' : 'in this file', prev);
+        prev = line.length > 2000 ? line.slice(-2000) : line;
+      });
       if (t === 'source') {
-        const a = analyzeSourceText(text);
+        const a = analyzeSourceText(text, { tick });
         if ((a.sdk || (a.signer && a.send)) && !a.leeway && !a.limit) codeHits.push({ rel: c.rel, a });
       }
     }
-  }
-  function sweep(line, n, file, where) {
-    if (line.length > 100000) line = line.slice(0, 100000); // a minified line: its start only
-    for (const hit of scanLine(line)) {
-      if (secrets.includes(hit.secret)) continue;
-      secrets.push(hit.secret);
-      add(lineSecretFinding({ hit, client: null, file, line: n, where }));
+    return r;
+  };
+  const fileDone = (c, r) => {
+    const t = c.cls.type;
+    if (r.status === 'read') { filesRead++; total += r.bytes; checked.push(c.rel); return; }
+    if (r.status === 'symlink' || r.status === 'changed') skipped.symlinks.push(c.rel);
+    else if (r.status === 'hardlink') skipped.hardlinks.push(c.rel);
+    else if (r.status === 'too-large') skipped.tooLarge.push(c.rel);
+    else if (r.status === 'binary') skipped.binary++;
+    else skipped.unreadable.push(c.rel);
+    if (!SENSITIVE.has(t)) return;
+    if (t === 'env' && r.status === 'too-large') { halt(`the ${Math.round(lim.maxTotalBytes / 1048576)} MB read limit`); return; }
+    const why = { symlink: 'a link', changed: 'reached through a linked folder, or changed while it was opened', hardlink: 'a hard-linked file', 'too-large': `larger than ${Math.round(lim.maxConfigBytes / 1048576)} MB`, 'not-a-file': 'not a regular file' }[r.status] ?? `unreadable (${r.error ?? r.status})`;
+    unreadSensitive.push({ rel: c.rel, why, cls: c.cls });
+  };
+  for (const c of candidates) {
+    if (filesRead >= lim.maxFiles) { halt(`the ${lim.maxFiles}-file limit`); break; }
+    if (total >= lim.maxTotalBytes) { halt(`the ${Math.round(lim.maxTotalBytes / 1048576)} MB read limit`); break; }
+    if (clock() > deadline) { halt(timeLimit); break; }
+    tried++;
+    let r;
+    try { r = readOne(c); } catch (e) {
+      if (e !== DEADLINE) throw e;
+      partial.push(c.rel); checked.push(c.rel); filesRead++;
+      halt(timeLimit);
+      break;
     }
+    fileDone(c, r);
+    if (stop.hard) break;
+  }
+  // a linked MCP config, skill folder or env file: covered when the link resolves inside the repository to a file this
+  // scan read; a link that resolves nowhere (a dangling link) has nothing to read; anything else was not covered
+  const checkedSet = new Set(checked);
+  for (const l of linkedSensitive) {
+    let real = null;
+    try { real = fs.realpathSync.native(l.abs); } catch { skipped.symlinks.push(l.rel); continue; }
+    const rel = inside(real, root) ? path.relative(root, real).split(path.sep).join('/') : null;
+    const covered = rel !== null && (l.cls.type === 'skill-dir' ? true : checkedSet.has(rel));
+    skipped.symlinks.push(l.rel);
+    if (!covered) unreadSensitive.push({ rel: l.rel, why: rel === null ? 'a link to a path outside the repository' : 'a link to a file this scan did not read', cls: l.cls });
   }
   for (const { rel, a } of codeHits) {
     const how = [a.sdk && `uses ${a.sdk.what} (line ${a.sdk.line})`, a.signer && a.send && `builds a signer from a key (line ${a.signer}) and sends or pays (line ${a.send})`].filter(Boolean).join(' and ');
@@ -247,17 +430,27 @@ export function runRepoScan(dir, o = {}) {
 
   /* 3. what was not read */
   const list = (a) => `${a.slice(0, 5).join(', ')}${a.length > 5 ? `, and ${a.length - 5} more` : ''}`;
-  if (skipped.symlinks.length) add({ severity: 'info', kind: 'symlink-skipped', client: null, file: null, line: null, title: 'Symlinks not followed', what: `${skipped.symlinks.length} symlink${skipped.symlinks.length > 1 ? 's' : ''} or junction${skipped.symlinks.length > 1 ? 's' : ''} skipped (${list(skipped.symlinks)}): --repo never follows a link, so whatever it points to is not covered.`, fix: 'Scan the target folder on its own if it belongs to this project.' });
+  for (const u of unreadSensitive) {
+    const what = u.cls.type === 'mcp' ? `${u.cls.client} config` : u.cls.type === 'env' ? 'env file' : u.cls.type === 'skill-dir' ? 'skill folder' : 'skill';
+    add({ severity: 'info', kind: 'unreadable', client: u.cls.client ?? null, file: u.rel, line: null, title: `${what[0].toUpperCase()}${what.slice(1)} not read`, what: `This ${what} is ${u.why}, so it was not read: anything in it is not covered, and the scan is incomplete.`, fix: 'Commit it as a regular file inside the repository (no link), keep it under the size limit, or check it by hand and pass --allow-incomplete.' });
+  }
+  if (unreadSensitive.length) note(`${unreadSensitive.length} MCP config${unreadSensitive.length > 1 ? 's, skills or env files' : ', skill or env file'} not read (${list(unreadSensitive.map((u) => u.rel))})`);
+  if (partial.length) note(`${partial[0]} only partly read (stopped inside it at the time limit)`);
+  if (skipped.symlinks.length) add({ severity: 'info', kind: 'symlink-skipped', client: null, file: null, line: null, title: 'Symlinks not followed', what: `${skipped.symlinks.length} symlink${skipped.symlinks.length > 1 ? 's' : ''} or junction${skipped.symlinks.length > 1 ? 's' : ''} skipped (${list(skipped.symlinks)}): --repo never follows a link, so whatever it points to is not covered (an MCP config, skill or env file behind a link counts as read only when the link leads to a file of this repository that was read).`, fix: 'Scan the target folder on its own if it belongs to this project.' });
   if (skipped.hardlinks.length) add({ severity: 'info', kind: 'hardlink-skipped', client: null, file: null, line: null, title: 'Hard-linked files not read', what: `${skipped.hardlinks.length} file${skipped.hardlinks.length > 1 ? 's have' : ' has'} more than one hard link (${list(skipped.hardlinks)}): such a file may be a link to a file outside the repository, so it was not opened.`, fix: 'Check these files by hand.' });
   if (skipped.tooLarge.length) add({ severity: 'info', kind: 'too-large-skipped', client: null, file: null, line: null, title: 'Large files not read', what: `${skipped.tooLarge.length} file${skipped.tooLarge.length > 1 ? 's' : ''} over the size limit (${list(skipped.tooLarge)}) ${skipped.tooLarge.length > 1 ? 'were' : 'was'} not opened.`, fix: 'Check them by hand if they can hold keys.' });
+  if (skipped.dirs.size) {
+    const names = [...skipped.dirs].map(([k, n]) => (n > 1 ? `${k} (${n})` : k));
+    add({ severity: 'info', kind: 'skipped-folders', client: null, file: null, line: null, title: 'Folders of installed or generated code not read', what: `${list(names)}: these folders hold installed packages or build output and are never read. A key committed inside one of them is not covered.`, fix: 'Do not commit these folders; if one is committed, check it by hand.' });
+  }
   if (reasons.length) {
     const left = candidates.length - tried;
-    add({ severity: 'info', kind: 'scan-incomplete', client: null, file: null, line: null, title: 'Scan incomplete', what: `Stopped or skipped at ${reasons.join('; ')}${stop.hard ? `: ${left} file${left === 1 ? '' : 's'} found and not read${entries > lim.maxEntries || reasons.some((x) => x.includes('time')) ? ', and folders not listed' : ''}` : ''}. Files near the repository root and MCP client configs are read first.`, fix: 'Raise --max-files or --max-seconds, or scan a subfolder.' });
+    add({ severity: 'info', kind: 'scan-incomplete', client: null, file: null, line: null, title: 'Scan incomplete', what: `Stopped or skipped at ${reasons.join('; ')}${stop.hard ? `: ${left} file${left === 1 ? '' : 's'} found and not read${entries > lim.maxEntries || reasons.includes(timeLimit) ? ', and folders not listed' : ''}` : ''}. The MCP client configs and skill folders at the repository root are read before anything else; files further down are read in this order: MCP configs, skills, env files, text, source.`, fix: 'Raise --max-files or --max-seconds, scan a subfolder, or remove what pads the repository. The CLI exits 3 on an incomplete scan; --allow-incomplete accepts it (exit 0 when nothing else fails).' });
   }
 
   const skillsOut = [...skills.values()];
   const summary = summarize({ findings, servers, read: files, skills: skillsOut });
-  Object.assign(summary, { filesRead, bytesRead: total, complete: reasons.length === 0, incomplete: reasons, skipped: { symlinks: skipped.symlinks.length, hardlinks: skipped.hardlinks.length, tooLarge: skipped.tooLarge.length, binary: skipped.binary, unreadable: skipped.unreadable.length } });
+  Object.assign(summary, { filesRead, bytesRead: total, complete: reasons.length === 0, incomplete: reasons, skipped: { symlinks: skipped.symlinks.length, hardlinks: skipped.hardlinks.length, tooLarge: skipped.tooLarge.length, binary: skipped.binary, unreadable: skipped.unreadable.length, folders: [...skipped.dirs.values()].reduce((a, b) => a + b, 0) } });
   const report = {
     tool: 'leeway-mcp scan', version: 1, mode: 'repo', generatedAt: (o.now ?? new Date()).toISOString(), platform: process.platform,
     repo: root, home: null, project: null, offline: true, readOnly: true, putLeewayInFront: FRONT_TEXT,

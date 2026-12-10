@@ -5,15 +5,16 @@
 //   - stable rule ids (LW001 ...) with a help link into docs/SCAN.md; a result's partialFingerprints is a hash of the
 //     rule, the file and the finding's subject, never of a secret value
 //   - repository-relative URIs only (uriBaseId %SRCROOT%): no absolute path of the machine that ran the scan
-//   - no snippet, no region text: a secret appears only as its kind and fingerprint, and the whole document goes
-//     through the same redaction as the text and JSON reports
+//   - no snippet, no region text: a secret appears only as its kind and fingerprint. Every value from the report (file
+//     names and messages) is redacted as raw text first, then escaped or percent-encoded: a secret in a file name never
+//     reaches a URI in an encoded form that redaction would miss
 //   - file names, server names and package names come from the repository: message.text is plain text with control and
 //     bidi characters replaced, brackets escaped (SARIF embedded-link syntax) and < > replaced, and no message carries
 //     markdown (only the fixed rule help does)
 // Deterministic: the same repository gives the same bytes (no timestamps).
 import crypto from 'node:crypto';
 import { RULES, RULE_BY_ID, DOCS } from './scan-analyze.js';
-import { redact } from './scan-core.js';
+import { makeRedactor } from './scan-core.js';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 export const SARIF_VERSION = '2.1.0';
@@ -55,10 +56,12 @@ const subjectHash = (f) => crypto.createHash('sha256').update(JSON.stringify([f.
 export function renderSarif(report, { toolVersion = null } = {}) {
   const results = [];
   const notifications = [];
-  for (const f of report.findings) {
+  const R = makeRedactor(report._secrets ?? []);
+  for (const raw of report.findings) {
+    const f = { ...raw, file: raw.file == null ? raw.file : R(raw.file), title: R(raw.title), what: R(raw.what), fix: R(raw.fix), server: raw.server == null ? raw.server : R(raw.server), skill: raw.skill == null ? raw.skill : R(raw.skill), name: raw.name == null ? raw.name : R(raw.name) };
     const r = RULE_BY_ID.get(f.ruleId);
     if (!r || f.severity === 'info' || !INDEX.has(r.id) || !f.file) {
-      if (['scan-incomplete', 'symlink-skipped', 'hardlink-skipped', 'too-large-skipped', 'unreadable', 'parse-error'].includes(f.kind)) {
+      if (['scan-incomplete', 'symlink-skipped', 'hardlink-skipped', 'too-large-skipped', 'unreadable', 'parse-error', 'skipped-folders'].includes(f.kind)) {
         notifications.push({ level: f.kind === 'scan-incomplete' ? 'warning' : 'note', message: { text: sarifText(`${f.title}${f.file ? ` (${f.file}${f.line ? `, line ${f.line}` : ''})` : ''}: ${f.what}`) } });
       }
       continue;
@@ -98,6 +101,7 @@ export function renderSarif(report, { toolVersion = null } = {}) {
       properties: { complete: report.summary.complete !== false, filesRead: report.summary.filesRead ?? null, offline: true, readOnly: true },
     }],
   };
-  // ##[ is the runner's legacy command marker: written as ##[ it is the same JSON value but never a log command
-  return redact(JSON.stringify(doc, null, 2), report._secrets ?? []).replace(/##\[/g, '##\\u005b') + '\n';
+  // ##[ is the runner's legacy command marker: written as ##[ it is the same JSON value but never a log command. The
+  // values are redacted already; a 64-hex run cannot appear in the fixed parts.
+  return JSON.stringify(doc, null, 2).replace(/##\[/g, '##\\u005b') + '\n';
 }

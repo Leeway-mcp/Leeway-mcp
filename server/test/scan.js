@@ -382,6 +382,28 @@ check('CLI: help lists scan', (() => { const h = spawnSync(process.execPath, [pa
   check('scanMain returns 1 with secrets and writes valid JSON', code === 1 && Boolean(JSON.parse(txt).findings.length));
 }
 
+/* ---------- 5. red team AS (scan --repo hardening that the machine scan shares) ---------- */
+{
+  const { BIP39_ENGLISH } = await import('../src/bip39-english.js');
+  const sha = crypto.createHash('sha256').update(`${BIP39_ENGLISH.join('\n')}\n`).digest('hex');
+  check('AS P2-4: the embedded BIP-39 list is the published english.txt (SHA-256 2f5eed53…dbda), the same as viem\'s', sha === '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda' && JSON.stringify([...BIP39_ENGLISH]) === JSON.stringify(english), sha);
+  const { KNOWN_TOOLS } = await import('../src/profiles.js');
+  check('AS P1-3: scan-core\'s list of Leeway tool names equals profiles.js KNOWN_TOOLS', JSON.stringify([...core.LEEWAY_TOOL_NAMES].sort()) === JSON.stringify([...KNOWN_TOOLS].sort()));
+  // an MCP config over the cap (4 MB here) and a skill file over 1 MB are reported in the text without --verbose, and
+  // the summary says the scan is incomplete
+  const uh = path.join(scratch, 'unread', 'home');
+  write(path.join(uh, '.cursor', 'mcp.json'), `{"mcpServers":{}}${' '.repeat(4 * 1024 * 1024 + 10)}`);
+  write(path.join(uh, '.claude', 'skills', 'big', 'SKILL.md'), `${'x'.repeat(1024 * 1024 + 10)}\n`);
+  const r = runScan({ home: uh, platform: 'linux', project: null });
+  const txt = renderText(r);
+  check('AS P1-1: an oversize config and an oversize skill file make the machine scan incomplete, and the text says so without --verbose', r.summary.complete === false && /Incomplete: 2 config or skill files not read/.test(txt) && /Config file not read/.test(txt) && /Skill file not read/.test(txt) && !/Nothing to report/.test(txt), txt.slice(0, 600));
+  // P3-3: a secret equal to a piece of JSON does not break the JSON report
+  const jh = path.join(scratch, 'jsonfrag', 'home');
+  write(path.join(jh, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { w: { command: 'npx', args: ['base-mcp'], env: { SECRET_KEY: '"version": 1,', API_TOKEN: '"tool": "leeway-mcp scan",' } } } }));
+  let parsed = null; try { parsed = JSON.parse(renderJson(runScan({ home: jh, platform: 'linux', project: null }))); } catch { /* checked */ }
+  check('AS P3-3: the machine scan JSON still parses when a secret equals a JSON fragment', parsed?.tool === 'leeway-mcp scan');
+}
+
 check('the real home folder was never scanned', !Object.values(reports).some((r) => r.home === path.resolve(realHome)) && path.resolve(realHome) !== path.resolve(cliHome));
 fs.rmSync(scratch, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall scan checks passed');

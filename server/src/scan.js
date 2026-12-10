@@ -8,14 +8,16 @@
 //                   [--system-root <dir>] [--verbose]
 //
 //   leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on <severity>]
-//                   [--max-files <n>] [--max-seconds <n>]      (scan-repo.js: one repository folder, for CI)
+//                   [--max-files <n>] [--max-seconds <n>] [--allow-incomplete]   (scan-repo.js: one repository folder, for CI)
 //
 // Exit code: 1 when a plain-text key, seed phrase or other secret was found (with --repo or --fail-on: a finding at or
-// above the --fail-on severity), 2 on an error, 0 otherwise. `--sarif <file>` is the only option that writes a file.
+// above the --fail-on severity), 2 on an error, 3 (--repo) when the scan is incomplete and nothing else failed (unless
+// --allow-incomplete), 0 otherwise. `--sarif <file>` is the only option that writes a file.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { clientLocations, redact, MAX_CONFIG_BYTES, MAX_CLAUDE_JSON_BYTES } from './scan-core.js';
+import { clientLocations, redact, makeRedactor, redactDeep, MAX_CONFIG_BYTES, MAX_CLAUDE_JSON_BYTES } from './scan-core.js';
 import { DOCS, FRONT_FIX, FRONT_TEXT, ORDER, SKILL_EXT, analyzeConfig, analyzeSkill, skillUnit, summarize } from './scan-analyze.js';
 import { runRepoScan, REPO_DEFAULTS } from './scan-repo.js';
 import { renderSarif } from './scan-sarif.js';
@@ -80,12 +82,14 @@ export function runScan(o = {}) {
   if (!['win32', 'darwin', 'linux'].includes(platform)) throw new Error(`unsupported platform "${platform}" (win32, darwin or linux)`);
   const project = o.project === null ? null : path.resolve(o.project ?? process.cwd());
   const loc = clientLocations({ platform, home, env: o.env ?? process.env, project, systemRoot: o.systemRoot ?? null, fixture });
-  const secrets = [];
+  const secrets = new Set();
+  const seen = new Map();
   const findings = [];
   const files = [];
   const servers = [];
   const skillsOut = [];
   const add = (f) => findings.push(f);
+  const notRead = []; // config and skill files found and not read: the report says it is incomplete
 
   for (const c of loc.configs) {
     const r = readText(c.path, c.kind === 'claude-json' ? MAX_CLAUDE_JSON_BYTES : MAX_CONFIG_BYTES);
@@ -93,8 +97,8 @@ export function runScan(o = {}) {
     if (r.linked) file.symlink = true;
     files.push(file);
     if (r.status === 'missing') continue;
-    if (r.status !== 'read') { file.error = r.error; add({ severity: 'info', kind: 'unreadable', client: c.client, file: c.path, line: null, title: 'Config file not read', what: `${r.error}: this file was skipped, so anything in it is not covered by this report.`, fix: 'Check the file by hand.' }); continue; }
-    analyzeConfig(c, r.text, { secrets, add, servers, file });
+    if (r.status !== 'read') { file.error = r.error; notRead.push(c.path); add({ severity: 'info', kind: 'unreadable', client: c.client, file: c.path, line: null, title: 'Config file not read', what: `${r.error}: this file was skipped, so anything in it is not covered by this report.`, fix: 'Check the file by hand.' }); continue; }
+    analyzeConfig(c, r.text, { secrets, seen, add, servers, file });
   }
 
   const budget = { left: MAX_SKILL_FILES, truncated: false };
@@ -105,14 +109,16 @@ export function runScan(o = {}) {
     skillsOut.push(entry);
     for (const f of list) {
       const r = readText(f, MAX_SKILL_FILE_BYTES);
-      if (r.status !== 'read' || r.text.slice(0, 1024).includes('\0')) continue;
-      analyzeSkill(s, f, skillUnit(s.path, f), r.text, { secrets, add, entry });
+      if (r.status !== 'read') { notRead.push(f); add({ severity: 'info', kind: 'unreadable', client: s.client, file: f, line: null, title: 'Skill file not read', what: `${r.error}: this skill file was skipped, so anything in it is not covered by this report.`, fix: 'Check the file by hand.' }); continue; }
+      analyzeSkill(s, f, skillUnit(s.path, f), r.text, { secrets, seen, add, entry });
     }
   }
   if (budget.truncated) add({ severity: 'info', kind: 'skills-truncated', client: null, file: null, line: null, title: 'Skill scan stopped early', what: `More than ${MAX_SKILL_FILES} files in skill folders: the rest were not read.`, fix: 'Scan a smaller set with --project, or check the remaining skill folders by hand.' });
 
   const read = files.filter((f) => f.status !== 'missing');
   const summary = summarize({ findings, servers, read, skills: skillsOut });
+  const incomplete = [...(notRead.length ? [`${notRead.length} config or skill file${notRead.length > 1 ? 's' : ''} not read`] : []), ...(budget.truncated ? [`more than ${MAX_SKILL_FILES} skill files`] : [])];
+  Object.assign(summary, { complete: incomplete.length === 0, incomplete });
   const report = {
     tool: 'leeway-mcp scan', version: SCAN_VERSION, generatedAt: (o.now ?? new Date()).toISOString(), platform, home, project,
     offline: true, readOnly: true, putLeewayInFront: FRONT_TEXT,
@@ -133,7 +139,10 @@ const SEV = { critical: 'CRITICAL', high: 'HIGH    ', medium: 'MEDIUM  ', low: '
 // with "::", or holds the legacy "##[" marker) is defused.
 const oneLine = (x) => String(x).replace(/[\r\n\u0085\u2028\u2029]/g, '?');
 export const defuseCommands = (line) => line.replace(/^(\s*):(?=:)/, '$1: ').replace(/##\[/g, '# #[');
-export function renderText(report, { verbose = false } = {}) {
+export function renderText(raw, { verbose = false } = {}) {
+  // every value is redacted before the text is built, and the whole text once more at the end
+  const R = makeRedactor(raw._secrets ?? []);
+  const report = redactDeep(raw, R);
   const repo = report.mode === 'repo';
   const home = report.home;
   const tilde = (p) => (p && home && (p === home || p.startsWith(home + path.sep)) ? `~${p.slice(home.length)}` : p);
@@ -152,9 +161,12 @@ export function renderText(report, { verbose = false } = {}) {
   }
   out.push(`${s.servers} MCP server${s.servers === 1 ? '' : 's'} · ${s.canMoveMoney} can move money · ${s.plaintextSecrets} plain-text secret${s.plaintextSecrets === 1 ? '' : 's'} · ${s.withoutLimit} without a spending limit · ${s.flaggedSkills} skill warning${s.flaggedSkills === 1 ? '' : 's'}`);
   out.push(s.leeway.length ? `Leeway: ${s.leeway.map((l) => `${l.client} "${l.name}", profile ${l.profile}`).join('; ')}` : `Leeway: not configured in any ${repo ? 'MCP config of this repository' : 'client'}`);
-  if (repo && !s.complete) out.push(`Incomplete: ${s.incomplete.join('; ')} (see below)`);
-  const shown = report.findings.filter((f) => verbose || f.severity !== 'info' || f.kind === 'leeway' || f.kind === 'parse-error' || f.kind === 'scan-incomplete');
-  if (!shown.some((f) => f.severity !== 'info')) out.push('', repo ? 'Nothing to report: no MCP server that can move money, no plain-text key, no skill that reads keys, no code that pays without a limit.' : 'Nothing to report: no server that can move money, no plain-text key, no skill that reads keys.');
+  if (s.complete === false) out.push(`Incomplete: ${s.incomplete.join('; ')} (see below)`);
+  const shown = report.findings.filter((f) => verbose || f.severity !== 'info' || ['leeway', 'parse-error', 'scan-incomplete', 'unreadable', 'skills-truncated', 'leeway-limit-unchecked'].includes(f.kind));
+  if (!shown.some((f) => f.severity !== 'info')) {
+    if (s.complete === false) out.push('', 'Nothing found in the files that were read, but the scan is incomplete: what was not read is not covered (see below).');
+    else out.push('', repo ? 'Nothing to report: no MCP server that can move money, no plain-text key, no skill that reads keys, no code that pays without a limit.' : 'Nothing to report: no server that can move money, no plain-text key, no skill that reads keys.');
+  }
   if (shown.length) {
     out.push('');
     for (const f of shown) {
@@ -182,12 +194,12 @@ export function renderText(report, { verbose = false } = {}) {
   if (verbose) { out.push(repo ? 'Read' : 'Checked'); for (const p of report.checked) out.push(`  ${tilde(p)}`); out.push(''); }
   if (report.findings.some((f) => f.fix.includes(FRONT_FIX))) out.push(FRONT_TEXT, '');
   out.push(`${report.note} Details: ${DOCS}`);
-  const text = redact(out.map(oneLine).join('\n'), report._secrets ?? []).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩]/g, '?');
+  const text = R(out.map(oneLine).join('\n')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩]/g, '?');
   return text.split('\n').map(defuseCommands).join('\n') + '\n';
 }
 // JSON escapes every control character; "##[" (the runner's legacy command marker) is written as "##\u005b", the same
-// JSON value
-export const renderJson = (report) => redact(JSON.stringify(report, null, 2), report._secrets ?? []).replace(/##\[/g, '##\\u005b') + '\n';
+// JSON value. Every string value is redacted before serializing: a secret equal to a piece of JSON cannot break it.
+export const renderJson = (report) => JSON.stringify(redactDeep(report, makeRedactor(report._secrets ?? [])), null, 2).replace(/##\[/g, '##\\u005b') + '\n';
 
 /** leeway-mcp's own version, for the SARIF driver (read from its package.json, never from the scanned folder). */
 export function toolVersion() {
@@ -195,7 +207,7 @@ export function toolVersion() {
 }
 
 /* ------------------------------------------------------------------ CLI */
-export const SCAN_USAGE = 'usage: leeway-mcp scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--system-root <dir>] [--verbose]\n       leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] [--max-files <n>] [--max-seconds <n>] [--verbose]';
+export const SCAN_USAGE = 'usage: leeway-mcp scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--system-root <dir>] [--verbose]\n       leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] [--max-files <n>] [--max-seconds <n>] [--allow-incomplete] [--verbose]';
 const SCAN_HELP = `${SCAN_USAGE}
 
 Which of your AI tools can spend your money? Reads the MCP configs and skill folders of Claude Desktop, Claude Code,
@@ -216,7 +228,8 @@ Repository mode (for pull request checks and CI): --repo <dir> reads that folder
 system path: MCP client configs committed to it, payment servers without Leeway in front, plain-text keys and seed
 phrases in env files, configs and code (by kind, line and fingerprint, never the value), code that pays through an
 x402 or wallet SDK without a limit, and Leeway settings that leave little in the way. It follows no symlink, opens no
-archive, runs nothing from the repository and stops at ${REPO_DEFAULTS.maxFiles} files or ${REPO_DEFAULTS.maxSeconds} s.
+archive, runs nothing from the repository and stops at ${REPO_DEFAULTS.maxFiles} files or ${REPO_DEFAULTS.maxSeconds} s. A scan that stopped at a
+limit, or could not read an MCP config, a skill or an env file it found, is incomplete and exits 3.
 
   --repo <dir>        scan this repository folder
   --format <f>        text (default), json or sarif (SARIF 2.1.0, for GitHub code scanning)
@@ -225,9 +238,11 @@ archive, runs nothing from the repository and stops at ${REPO_DEFAULTS.maxFiles}
                       medium, low, or none (never)
   --max-files <n>     read at most n files (default ${REPO_DEFAULTS.maxFiles})
   --max-seconds <n>   stop after n seconds (default ${REPO_DEFAULTS.maxSeconds})
+  --allow-incomplete  exit 0 (not 3) when the scan is incomplete and nothing else fails
 
 Exit code: 0 nothing at or above the --fail-on level (without --repo and --fail-on: no plain-text critical or high
-secret), 1 there is, 2 an error (a usage error, a folder that cannot be scanned, a SARIF file that cannot be written).
+secret), 1 there is, 2 an error (a usage error, a folder that cannot be scanned, a SARIF file that cannot be written),
+3 (--repo) the scan is incomplete and nothing is at or above the --fail-on level (unless --allow-incomplete).
 Details: ${DOCS}
 `;
 
@@ -242,7 +257,9 @@ function writeOut(fd, text) {
 
 /**
  * Writes the one file `--sarif` names: created new (never over an existing file), or with --force replacing an
- * existing regular file (never a symlink, a directory or a device).
+ * existing regular file with one hard link (never a symlink, a directory, a device or a file that has another name). A
+ * replacement is written to a new file next to it and renamed over it: the rename replaces the name itself, so a link
+ * swapped in at that name is replaced, never written through, and no other name of the old file changes.
  */
 export function writeSarifFile(file, text, { force = false } = {}) {
   const abs = path.resolve(file);
@@ -250,7 +267,11 @@ export function writeSarifFile(file, text, { force = false } = {}) {
   try { st = fs.lstatSync(abs); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (st && !force) throw new Error(`${file} already exists (use --force to replace it)`);
   if (st && (st.isSymbolicLink() || !st.isFile())) throw new Error(`${file} is not a regular file: not replaced`);
-  fs.writeFileSync(abs, text, { flag: st ? 'w' : 'wx', mode: 0o644 });
+  if (st && st.nlink > 1) throw new Error(`${file} has more than one hard link: not replaced (another name would change too)`);
+  if (!st) { fs.writeFileSync(abs, text, { flag: 'wx', mode: 0o644 }); return; }
+  const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  fs.writeFileSync(tmp, text, { flag: 'wx', mode: 0o644 });
+  try { fs.renameSync(tmp, abs); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* not created */ } throw e; }
 }
 
 const FAIL_LEVELS = ['critical', 'high', 'medium', 'low', 'none'];
@@ -258,7 +279,7 @@ const FAIL_LEVELS = ['critical', 'high', 'medium', 'low', 'none'];
 export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
   if (args.includes('--help') || args.includes('-h')) { writeOut(stdout, SCAN_HELP); return 0; }
   const valued = ['--project', '--home', '--platform', '--system-root', '--repo', '--format', '--sarif', '--fail-on', '--max-files', '--max-seconds'];
-  const known = ['--json', '--no-project', '--verbose', '--force', ...valued];
+  const known = ['--json', '--no-project', '--verbose', '--force', '--allow-incomplete', ...valued];
   const val = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
   const usage = (msg) => { writeOut(stderr, `${msg}\n${SCAN_USAGE}\n`); return 2; };
   const seen = new Set();
@@ -283,7 +304,7 @@ export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
   if (repoDir) {
     for (const o of ['--project', '--no-project', '--home', '--platform', '--system-root']) if (args.includes(o)) return usage(`${o} does not go with --repo (it scans the repository folder only)`);
   } else {
-    for (const o of ['--sarif', '--max-files', '--max-seconds']) if (args.includes(o)) return usage(`${o} needs --repo`);
+    for (const o of ['--sarif', '--max-files', '--max-seconds', '--allow-incomplete']) if (args.includes(o)) return usage(`${o} needs --repo`);
     if (format === 'sarif') return usage('--format sarif needs --repo (SARIF names files relative to a repository)');
     const platform = val('--platform');
     if (platform && !val('--home')) { writeOut(stderr, `--platform needs --home (the layout of this machine is always ${process.platform})\n`); return 2; }
@@ -300,7 +321,14 @@ export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
   } catch (e) { writeOut(stderr, `leeway-mcp scan: ${defuseCommands(oneLine(redact(e.message, report?._secrets ?? [])))}\n`); return 2; }
   writeOut(stdout, format === 'sarif' ? sarif : format === 'json' ? renderJson(report) : renderText(report, { verbose: args.includes('--verbose') }));
   const level = failOn ?? (repoDir ? 'high' : null);
-  if (level === 'none') return 0;
-  if (level) return report.findings.some((f) => f.severity !== 'info' && ORDER[f.severity] <= ORDER[level]) ? 1 : 0;
-  return report.findings.some((f) => f.kind === 'plaintext-secret' && (f.severity === 'critical' || f.severity === 'high')) ? 1 : 0;
+  const fails = level === 'none' ? false
+    : level ? report.findings.some((f) => f.severity !== 'info' && ORDER[f.severity] <= ORDER[level])
+      : report.findings.some((f) => f.kind === 'plaintext-secret' && (f.severity === 'critical' || f.severity === 'high'));
+  if (fails) return 1;
+  // a gate never passes on a scan that did not cover the repository, unless that was asked for
+  if (repoDir && report.summary.complete === false && !args.includes('--allow-incomplete')) {
+    writeOut(stderr, 'leeway-mcp scan: incomplete scan (exit 3): see "Incomplete" in the report; --allow-incomplete accepts it\n');
+    return 3;
+  }
+  return 0;
 }
