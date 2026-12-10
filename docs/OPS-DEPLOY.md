@@ -7,7 +7,7 @@ back. Design, data and privacy: [docs/OPS.md](OPS.md) (Ops), [docs/design/crew-p
 | Part | What | When |
 |---|---|---|
 | [1. Site deploy gate](#1-site-deploy-gate-pull-only-after-ci-is-green) | how a commit on `main` reaches leeway.icu | always (installed) |
-| [2a. Bot only](#2a-bot-only-leewayprobot-answers-without-crew-pass) | @LeewayProBot online with its public commands, no Crew Pass, steps 2a.0 to 2a.7 | now: the bot is silent until this runs |
+| [2a. Bot only](#2a-bot-only-leewayprobot-answers-without-crew-pass) | @LeewayProBot online with its public commands, no Crew Pass, steps 2a.0 to 2a.7; 2a.8 the optional live $LEEWAY buy feed | now: the bot is silent until this runs |
 | [2. Crew Pass launch](#2-crew-pass-launch-checklist) | the owner's inputs, steps C0 to C11, verify, roll back | the Crew Pass launch |
 | [3. Leeway Ops reference](#3-leeway-ops-wave-2-reference) | cookie consent, analytics, tickets, owner dashboard | before or after Crew Pass (a separate service) |
 
@@ -264,6 +264,103 @@ rm -rf /opt/leeway/probot-src
 
 Never `deploy/setup.sh`, never `sudo git pull`: this part touches only `/opt/leeway/probot`, `/opt/leeway/probot-src` and
 `/var/lib/leeway-probot`.
+
+### 2a.8 Live $LEEWAY buy feed in the community group (optional, off by default)
+
+The bot can post every real on-chain $LEEWAY buy into the community group, because the Robinhood Chain community's buy
+bot does not show them. Code and tests: `community/probot/buys.mjs` (README, "Buy feed"). What it does:
+
+- Reads Uniswap v4 `Swap` events of the Pons LEEWAY/ETH pool (pool id `0xd815…4552`) on the v4 PoolManager
+  `0x8366…0951` with `eth_getLogs`, only blocks with 2 confirmations or more, from a block cursor kept in
+  `/var/lib/leeway-probot/buys.json`. A restart neither replays nor skips. Ranges are capped, and RPC failures back off
+  up to 5 minutes without stopping the bot.
+- A buy is ETH into the pool and LEEWAY out to the trader. Buys of 0.001 ETH or more are posted. Several in a minute are
+  batched into one message. Sells are not posted unless `PROBOT_BUY_SELLS=1`.
+- Buys by the deployer wallet `0xeffb…2ad3` are the team's buy-and-burn. They are posted as **"🔥 buy & burn (team)"**
+  ("not organic demand"), or left out with `PROBOT_BUY_TEAM=hide`.
+- Message: ETH spent (the amount that went into the pool swap; the Pons hook fee and any router fee come on top),
+  LEEWAY received, ~USD (ETH/USD from Coinbase, else CoinGecko, cached for 5 minutes, left out when neither answers),
+  the buyer's short address and the transaction on Blockscout, the market cap (pool price × (1B − the dEaD balance)) and
+  a size bar. No predictions, no hype words.
+- It posts **only** to the group ids in `PROBOT_BUY_CHATS` (negative numbers; a user id is refused, so it can never DM).
+  `/buys` (the last 5 buys) exists only in those groups. `/chatid` answers group admins only.
+- It posts only while this container holds the token (a 409 Conflict pauses it), so two services never post twice.
+
+New outbound HTTPS: `api.coinbase.com` and `api.coingecko.com` (the ETH/USD price). No new npm dependency.
+
+**What the owner provides:** the go to merge `feat/buy-alerts` into `feat/bot-polish` and push (a fast-forward), and
+adding @LeewayProBot to the community group.
+
+**1. Pull the code** **[server]**, as `hopdeploy` (git without `sudo`, never `sudo git pull`, never `deploy/setup.sh`):
+
+```sh
+git -C /opt/leeway/probot-src pull --ff-only
+git -C /opt/leeway/probot-src log -1 --oneline            # the head that was pushed
+test -f /opt/leeway/probot-src/community/probot/buys.mjs && echo "buy feed code present"
+cd /opt/leeway/probot && sudo docker compose up -d --force-recreate && sudo docker compose logs --tail=5 probot
+```
+
+The feed is still off (no `PROBOT_BUY_CHATS`). The new `/chatid` command is live.
+
+**2. Find the group id and add it to `probot.env`.**
+
+**[Telegram]**: the owner adds @LeewayProBot to the community group as an ordinary member. (If the group allows only
+admins to post, give the bot the "send messages" right only.) Then a group admin sends `/chatid@LeewayProBot` in the
+group. The bot answers with the id, for example `-1001234567890`. It stays silent for anyone who is not an admin.
+
+Without `/chatid` (another way): stop the bot, read `getUpdates` once with the token kept out of the command line
+(2a.4), and look for `"chat":{"id":-100…` of the group (someone must have sent `/burns@LeewayProBot` there first):
+
+```sh
+cd /opt/leeway/probot && sudo docker compose stop
+TOKEN=$(sudo sed -n 's/^PROBOT_TOKEN=//p' /opt/leeway/probot/probot.env)
+printf 'url = "https://api.telegram.org/bot%s/getUpdates?timeout=0"\n' "$TOKEN" | curl -s -K - | grep -o '"chat":{"id":-[0-9]*,"title":"[^"]*"' | sort -u
+unset TOKEN
+cd /opt/leeway/probot && sudo docker compose start
+```
+
+**[server]**: add the id (the format is checked first; the file stays root 600):
+
+```sh
+CHAT='-1001234567890'                                     # the id from /chatid
+printf '%s\n' "$CHAT" | grep -qE '^-[0-9]{5,16}$' && printf 'PROBOT_BUY_CHATS=%s\n' "$CHAT" | sudo tee -a /opt/leeway/probot/probot.env >/dev/null
+sudo grep -c '^PROBOT_BUY_CHATS=' /opt/leeway/probot/probot.env   # 1
+sudo stat -c '%U %a' /opt/leeway/probot/probot.env               # root 600
+```
+
+Optional lines in the same file (defaults in brackets): `PROBOT_BUY_MIN_ETH` [0.001], `PROBOT_BUY_CONFIRMATIONS` [2],
+`PROBOT_BUY_SELLS=1` [off], `PROBOT_BUY_TEAM=hide` [label], `PROBOT_BUY_BATCH_PER_MIN` [4], `PROBOT_BUY_POLL_SEC` [15],
+`PROBOT_BUY_MAX_RANGE` [10000 blocks], `PROBOT_BUY_MAX_AGE_MIN` [60]. Several groups: ids separated by commas.
+
+**3. Restart so the container reads the new environment.** `docker compose restart` keeps the old environment, so recreate:
+
+```sh
+cd /opt/leeway/probot && sudo docker compose up -d --force-recreate && sleep 20 && sudo docker compose logs --tail=10 probot
+#   [probot] buys: buy feed on: 1 chat(s), min 0.001 ETH, 2 confirmation(s), sells off, team buys labelled
+#   [probot] buys: starting at block 134…              (first start only: buys from here on, nothing older)
+sudo docker exec leeway-probot node probot/bot.mjs --health                 # ok
+sudo docker compose logs probot | grep -cE '[0-9]{8,}:[A-Za-z0-9_-]{30,}'   # 0
+```
+
+**[Telegram]**: in the group, `/buys@LeewayProBot` answers "No buys … seen since the feed started" until the first buy,
+then lists the last five. The first real buy appears within about 15 seconds. Check it against the transaction link.
+
+What the log may say: `buys: chain read failed … (retrying with back-off)` (the RPC is down; logged at most every 5
+minutes, nothing is lost), `buys: post to a buy chat failed` (the bot was removed from the group or cannot post there;
+the post waits up to an hour), `buys: PROBOT_BUY_CHATS: "…" is not a group chat id` (fix the line, recreate).
+
+**Off or pause:** delete the `PROBOT_BUY_CHATS` line (`sudo sed -i '/^PROBOT_BUY_CHATS=/d' /opt/leeway/probot/probot.env`)
+and recreate as in step 3. The cursor stays in `buys.json`. When the feed comes back (or after a restart), the buys made
+in between are posted once, marked with how long ago they happened. Buys found more than 60 minutes after they happened
+(`PROBOT_BUY_MAX_AGE_MIN`) are only listed in `/buys`, not posted, so a long pause never floods the group. A post that
+cannot be sent for an hour is dropped. To start fresh at the chain head instead, also run
+`sudo rm /var/lib/leeway-probot/buys.json`.
+
+**Hand-over to Crew Pass (2a.7):** the Crew Pass service loads the same feed module. Copy the `PROBOT_BUY_*` lines into
+`crew.env` (`sudo grep '^PROBOT_BUY_' /opt/leeway/probot/probot.env | sudo tee -a /opt/leeway/crew/crew.env >/dev/null`).
+To keep the cursor, so that buys during the switch are not skipped, copy `/var/lib/leeway-probot/buys.json` into the Crew
+data directory (`CREW_DATA_DIR`, owned by the container's user) before C4. Without it, the Crew service starts at the
+chain head.
 
 ## 2. Crew Pass launch checklist
 

@@ -3,7 +3,8 @@
 # nothing for the edge Caddy to route. Runbook: docs/OPS-DEPLOY.md, part 2a "Bot only".
 #
 #   live copy: /opt/leeway/probot/docker-compose.yml   secret: /opt/leeway/probot/probot.env (PROBOT_TOKEN; root, 600)
-#   data:      /var/lib/leeway-probot (state.json: the Telegram polling offset only; no user data)
+#   data:      /var/lib/leeway-probot (state.json: the Telegram polling offset; buys.json: the buy feed's block cursor,
+#              queue and last buys, public chain data only; no user data)
 #   code:      /opt/leeway/probot-src (temporary checkout of the branch, read-only), later /opt/leeway/repo (2a.6)
 #
 # One poller per token: when the Crew Pass service (part 2) takes the bot over, stop this one first (2a.7).
@@ -17,7 +18,7 @@ services:
     user: "1000:1000"
     working_dir: /repo/community
     command: ["node", "probot/bot.mjs"]
-    env_file: ./probot.env # PROBOT_TOKEN only
+    env_file: ./probot.env # PROBOT_TOKEN, and PROBOT_BUY_* when the buy feed is on (2a.8; recreate after a change)
     environment:
       PROBOT_USERNAME: LeewayProBot # refuses to run with a token of any other bot
       PROBOT_DATA_DIR: /data
