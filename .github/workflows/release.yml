@@ -7,10 +7,11 @@ name: Release
 #             leeway-mcp-<version>.mcpb plus leeway-mcp.mcpb, the stable name behind
 #             https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb
 #             This job never publishes to npm (the owner does that) and needs no secret beyond GITHUB_TOKEN.
-#             publish-mcp-registry: for a plain vX.Y.Z tag whose commit is on main, wait until npm serves
-#             leeway-mcp@X.Y.Z with mcpName io.github.Leeway-mcp/leeway-mcp, then publish server/server.json to the
-#             official MCP Registry with a pinned, Sigstore-verified mcp-publisher over GitHub OIDC (no secret), and
-#             fail unless the registry API lists the version. The only job here with id-token: write (docs/REGISTRY.md).
+#             MCP Registry, three jobs for a plain vX.Y.Z tag whose commit is on main: registry-checks (no id-token)
+#             waits until npm serves leeway-mcp@X.Y.Z with mcpName io.github.Leeway-mcp/leeway-mcp, built from this
+#             commit, and downloads a pinned, Sigstore-verified mcp-publisher; publish-mcp-registry (the only job here
+#             with id-token: write, nothing but the checked handover, login github-oidc, publish, logout) publishes
+#             server/server.json; verify-mcp-registry fails unless the registry API lists the version (docs/REGISTRY.md).
 # A Guard release is never marked "latest", so /releases/latest/ keeps pointing at the newest server release.
 # workflow_dispatch: builds both packages from the chosen ref (the bundle is kept as a workflow artifact), no release;
 #   validate-mcp-registry runs mcp-publisher validate on the chosen ref's server/server.json (a dry run: no login,
@@ -128,20 +129,21 @@ jobs:
           curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/latest.mcpb" https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb
           cmp "$RUNNER_TEMP/latest.mcpb" server/dist/leeway-mcp.mcpb && echo "releases/latest/download/leeway-mcp.mcpb is this build"
 
-  publish-mcp-registry:
-    name: Official MCP Registry
-    # Only a plain release tag (vX.Y.Z, no pre-release suffix) pushed to this repository. Fork repositories run their own
-    # copy of the workflow with their own OIDC identity, which the registry maps to their own io.github.<owner>/*
-    # namespace, never to Leeway-mcp's. workflow_dispatch goes to validate-mcp-registry below, which has no id-token.
+  registry-checks:
+    name: Official MCP Registry (checks, no id-token)
+    # Job A of three for a plain release tag (vX.Y.Z, no pre-release suffix) pushed to this repository. Everything that
+    # needs no OIDC token runs here: the tag and version checks, the on-main check, the npm wait, the already-listed
+    # check, the verified mcp-publisher download and `validate`. It hands the checked archive and server.json to job B
+    # (publish-mcp-registry), the only job with id-token, which runs nothing else. Job C (verify-mcp-registry) checks
+    # the listing. Fork repositories run their own copy with their own OIDC identity (their own io.github.<owner>/*).
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    concurrency:
-      group: mcp-registry-publish
-      cancel-in-progress: false
     permissions:
       contents: read
-      id-token: write # mcp-publisher login github-oidc: the registry grants io.github.<repository owner>/* to this token
+    outputs:
+      listed: ${{ steps.listed.outputs.listed }}
+      server-json-sha256: ${{ steps.handover.outputs.server-json-sha256 }}
     env:
       # Pinned on purpose: bump deliberately, never to the mutable releases/latest URL (registry docs, GitHub Actions).
       MCP_PUBLISHER_VERSION: v1.8.23
@@ -154,18 +156,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: The tag's commit is on main
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
-            echo "::error::$TAG ($GITHUB_SHA) is not on main: nothing is published to the MCP Registry"
-            exit 1
-          fi
+      # The tag's shape is checked first, before any step prints it.
       - name: The tag matches every version field and the server name
         run: |
           set -euo pipefail
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::$TAG is not a plain vX.Y.Z tag"; exit 1; fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::the tag is not a plain vX.Y.Z tag: nothing is published"; exit 1; fi
           node -e '
             const [v, name] = process.argv.slice(1);
             const p = require("./server/package.json"), s = require("./server/server.json"), m = require("./server/mcpb/manifest.json");
@@ -181,6 +176,14 @@ jobs:
             if (bad.length) { console.error(`expected version ${v} and name ${name}:\n` + bad.join("\n")); process.exit(1); }
             console.log(`server.json, package.json and the bundle manifest all say ${name} ${v}`);
           ' "${TAG#v}" "$SERVER_NAME"
+      - name: The tag's commit is on main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::$TAG ($GITHUB_SHA) is not on main: nothing is published to the MCP Registry"
+            exit 1
+          fi
       - name: Wait until npm serves leeway-mcp@<version> with the server name
         # The registry reads mcpName from the published npm package. The owner publishes to npm by hand, so allow up to
         # 45 minutes; after that the job fails and can be re-run once npm has the version.
@@ -190,10 +193,25 @@ jobs:
           for i in $(seq 1 90); do
             GOT="$(npm view "leeway-mcp@${V}" mcpName --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
             if [ "$GOT" = "$SERVER_NAME" ]; then echo "npm leeway-mcp@${V} mcpName: $GOT"; exit 0; fi
-            echo "attempt $i/90: npm leeway-mcp@${V} mcpName is '${GOT}', want '${SERVER_NAME}'; next try in 30 s"
+            echo "attempt $i/90: npm leeway-mcp@${V} mcpName is not ${SERVER_NAME} yet; next try in 30 s"
             sleep 30
           done
           echo "::error::npm leeway-mcp@${V} does not carry mcpName ${SERVER_NAME} after 45 minutes: nothing published"
+          exit 1
+      - name: npm's leeway-mcp@<version> was published from this commit
+        # npm records the commit the package was packed from (gitHead). It must be the tag's commit, or an ancestor of
+        # it on main whose server/ folder is identical (the release date set after the publish); anything else stops.
+        run: |
+          set -euo pipefail
+          V="${TAG#v}"
+          HEAD_NPM="$(npm view "leeway-mcp@${V}" gitHead --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
+          if ! [[ "$HEAD_NPM" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::npm leeway-mcp@${V} has no gitHead: publish from a git checkout of the tag"; exit 1; fi
+          if [ "$HEAD_NPM" = "$GITHUB_SHA" ]; then echo "npm leeway-mcp@${V} gitHead is the tag's commit ${GITHUB_SHA}"; exit 0; fi
+          if git cat-file -e "${HEAD_NPM}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$HEAD_NPM" "$GITHUB_SHA" && git diff --quiet "$HEAD_NPM" "$GITHUB_SHA" -- server; then
+            echo "::notice::npm leeway-mcp@${V} gitHead ${HEAD_NPM} is an ancestor of the tag's commit ${GITHUB_SHA} with an identical server/ folder"
+            exit 0
+          fi
+          echo "::error::npm leeway-mcp@${V} was published from ${HEAD_NPM}, not from the tag's commit ${GITHUB_SHA} (or an ancestor with the same server/): nothing published"
           exit 1
       - name: Is this version already listed?
         # A re-run of the same tag (or a run after a manual publish) only verifies; the registry refuses a duplicate version.
@@ -210,7 +228,8 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Download mcp-publisher and verify its Sigstore bundle
-        # As in https://modelcontextprotocol.io/registry/github-actions, plus a pinned sha256 of the archive.
+        # As in https://modelcontextprotocol.io/registry/github-actions, plus a pinned sha256 of the archive. The archive
+        # is kept for job B, which checks the sha256 once more before it extracts the binary.
         run: |
           set -euo pipefail
           [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || { echo "::error::the pinned sha256 is for linux amd64"; exit 1; }
@@ -228,28 +247,95 @@ jobs:
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             "$archive"
           tar xzf "$archive" mcp-publisher
-          rm -f "$archive" "$archive.sigstore.json"
-      - name: Log in to the MCP Registry (GitHub OIDC, no secret)
-        if: steps.listed.outputs.listed == 'false'
-        working-directory: server
-        run: |
-          "$RUNNER_TEMP/mcp-publisher/mcp-publisher" login github-oidc
+          rm -f "$archive.sigstore.json"
       - name: Validate server.json
         working-directory: server
         run: |
           "$RUNNER_TEMP/mcp-publisher/mcp-publisher" validate
-      - name: Publish server.json
-        if: steps.listed.outputs.listed == 'false'
-        working-directory: server
+      - name: Hand over the checked archive and server.json
+        id: handover
         run: |
-          "$RUNNER_TEMP/mcp-publisher/mcp-publisher" publish
+          set -euo pipefail
+          out="$RUNNER_TEMP/handover"
+          mkdir -p "$out"
+          cp "$RUNNER_TEMP/mcp-publisher/mcp-publisher_linux_amd64.tar.gz" "$out/"
+          cp server/server.json "$out/server.json"
+          echo "server-json-sha256=$(sha256sum "$out/server.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Upload the handover for the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-registry-handover
+          path: ${{ runner.temp }}/handover/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-mcp-registry:
+    name: Official MCP Registry (publish, id-token)
+    # Job B: the only job in this repository's release flow with id-token: write. No checkout, no npm, no third-party
+    # action: the handover from job A, its sha256 checked again, then login github-oidc, publish, logout. Skipped when
+    # job A found the version already listed.
+    needs: registry-checks
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.registry-checks.outputs.listed == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The owner can require a reviewer for this environment (Settings -> Environments -> mcp-registry), so every
+    # registry publish waits for the owner's click; GitHub creates the environment on the first run if it is missing.
+    environment: mcp-registry
+    concurrency:
+      group: mcp-registry-publish
+      cancel-in-progress: false
+    permissions:
+      id-token: write # mcp-publisher login github-oidc: the registry grants io.github.<repository owner>/* to this token
+    env:
+      MCP_PUBLISHER_SHA256: d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c
+      SERVER_JSON_SHA256: ${{ needs.registry-checks.outputs.server-json-sha256 }}
+    steps:
+      - name: Download the handover from the checks job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mcp-registry-handover
+          path: handover
+      - name: Check the handover again and extract mcp-publisher
+        working-directory: handover
+        run: |
+          set -euo pipefail
+          [[ "$SERVER_JSON_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no server.json digest from the checks job"; exit 1; }
+          [ "$(ls -A | sort | tr '\n' ' ')" = "mcp-publisher_linux_amd64.tar.gz server.json " ] || { echo "::error::unexpected files in the handover"; exit 1; }
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher_linux_amd64.tar.gz" | sha256sum -c -
+          echo "${SERVER_JSON_SHA256}  server.json" | sha256sum -c -
+          tar xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
+          rm -f mcp-publisher_linux_amd64.tar.gz
+      - name: Log in to the MCP Registry (GitHub OIDC, no secret)
+        working-directory: handover
+        run: |
+          ./mcp-publisher login github-oidc
+      - name: Publish server.json
+        working-directory: handover
+        run: |
+          ./mcp-publisher publish
       - name: Log out of the MCP Registry
         if: always()
+        working-directory: handover
         run: |
-          if [ -x "$RUNNER_TEMP/mcp-publisher/mcp-publisher" ]; then "$RUNNER_TEMP/mcp-publisher/mcp-publisher" logout || true; fi
+          if [ -x ./mcp-publisher ]; then ./mcp-publisher logout || true; fi
+
+  verify-mcp-registry:
+    name: Official MCP Registry (verify the listing)
+    # Job C: after job B published (or was skipped because the version was already listed), the registry API must list
+    # the version with the npm package. No id-token, no checkout.
+    needs: [registry-checks, publish-mcp-registry]
+    if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.registry-checks.result == 'success' && (needs.publish-mcp-registry.result == 'success' || needs.publish-mcp-registry.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    env:
+      SERVER_NAME: io.github.Leeway-mcp/leeway-mcp
+      TAG: ${{ github.ref_name }}
+    steps:
       - name: The registry API lists this version
         run: |
           set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::the tag is not a plain vX.Y.Z tag"; exit 1; fi
           V="${TAG#v}"
           for i in $(seq 1 10); do
             if curl -fsS -o "$RUNNER_TEMP/registry.json" "https://registry.modelcontextprotocol.io/v0.1/servers?search=${SERVER_NAME}&version=${V}" &&

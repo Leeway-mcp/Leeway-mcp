@@ -106,6 +106,7 @@ export const STEPS = [
   "node test/lookalike.js",
   "node test/claude-plugin.js",
   "node test/release-workflow.js",
+  "node test/workflow-id-token.js",
   "node test/install-links.js",
   "node test/scan.js",
   "node test/idempotency.js",

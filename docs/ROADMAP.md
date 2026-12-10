@@ -128,7 +128,7 @@ Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-579
 | Reporting | [SECURITY.md](../SECURITY.md): private reporting through GitHub or email, response targets, scope, safe harbour | ✅ |
 | Threat model | [docs/THREAT_MODEL.md](THREAT_MODEL.md): assets, trust boundaries, threats mapped to code, and the known limitations | ✅ |
 | OWASP MCP Top 10 | [docs/security/OWASP-MCP.md](security/OWASP-MCP.md): each risk in the OWASP MCP Top 10 (beta) mapped to what Leeway does today, the gaps, and what is planned | ✅ first mapping |
-| Supply chain | Actions pinned by commit SHA, least-privilege workflow permissions, OpenSSF Scorecard, npm publishing from a GitHub Release with provenance and an SBOM, Dependabot for npm and Actions | ✅ |
+| Supply chain | Actions pinned by commit SHA, least-privilege workflow permissions, OpenSSF Scorecard, npm publishing by the owner (2FA) with an SBOM on each GitHub Release, OIDC tokens only in listed release jobs, Dependabot for npm and Actions | ✅ |
 
 ### Community · $LEEWAY ✅
 

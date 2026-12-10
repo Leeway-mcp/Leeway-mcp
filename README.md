@@ -673,7 +673,7 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 
 - **Report a vulnerability privately:** [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting or security@leeway.icu). Please do not open public issues for security problems. Valid reports are eligible for [Break Leeway](https://leeway.icu/break-leeway.html), our bug bounty.
 - **What Leeway protects, how, and its known limits:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). By default the limits are enforced by the server; 0.8 (opt-in, end-to-end test pending) adds an on-chain daily cap through Coinbase Spend Permissions, with the residual risk described in L1.
-- **Supply chain:** actions pinned by commit SHA, Dependabot and [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp). From the release after 0.7.0, `leeway-mcp` is published to npm from CI with [provenance](https://docs.npmjs.com/generating-provenance-statements), and each GitHub Release carries a CycloneDX SBOM.
+- **Supply chain:** actions pinned by commit SHA, Dependabot and [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp). `leeway-mcp` is published to npm by the owner (2FA); the release workflow publishes to the MCP Registry over GitHub OIDC from one job with a fixed step list, and a repository test allows OIDC tokens only in listed jobs.
 - The team never asks for seed phrases or private keys and never DMs first.
 
 ## Roadmap
@@ -706,7 +706,7 @@ The guard core (`server/src/onchain.js`) is isomorphic: the landing playground a
 
 ## Maintainers
 
-Releases go branch → pull request → CI → merge → GitHub Release `vX.Y.Z` → [`npm-publish.yml`](.github/workflows/npm-publish.yml), which runs the full test suite and publishes `leeway-mcp` with `npm publish --provenance` (it never runs on ordinary pushes). Secrets, branch protection and the security settings to enable are in [docs/MAINTAINERS.md](docs/MAINTAINERS.md).
+Releases go branch → pull request → CI → merge → GitHub Release `vX.Y.Z` → [`npm-publish.yml`](.github/workflows/npm-publish.yml), which runs the full test suite and can publish `leeway-mcp` with an `NPM_TOKEN` (not set today: the owner publishes by hand with 2FA; the job has no OIDC token, so no npm provenance; it never runs on ordinary pushes). Secrets, branch protection and the security settings to enable are in [docs/MAINTAINERS.md](docs/MAINTAINERS.md).
 
 ## Community
 

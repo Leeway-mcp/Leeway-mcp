@@ -5,198 +5,25 @@
 // cross-checked against the raw text so a parser slip cannot hide a step.
 // What it asserts (TASKS 1.1, docs/REGISTRY.md):
 //   - id-token: write appears only on publish-mcp-registry (never at the top level or on another job);
-//   - that job runs only for a pushed plain vX.Y.Z tag, checks that the tag's commit is on main and that the tag equals
-//     every version field, waits (bounded) for npm to serve leeway-mcp@<version> with the right mcpName, downloads a
-//     pinned mcp-publisher, checks its sha256 and its Sigstore bundle with cosign before extracting it, then
-//     login github-oidc -> validate -> publish, and finally fails unless the registry API lists the version;
+//   - three jobs, each with an exact condition, exact keys and an exact step list (name, action, keys), with no
+//     continue-on-error, shell override, defaults or extra action anywhere: registry-checks (no id-token) checks the tag
+//     shape before printing it, that it equals every version field and that its commit is on main, waits (bounded) for
+//     npm to serve leeway-mcp@<version> with the right mcpName and a gitHead of this commit, downloads a pinned
+//     mcp-publisher, checks its sha256 and its Sigstore bundle with cosign, validates, and hands the archive and
+//     server.json over; publish-mcp-registry (id-token only) checks both sha256 values again, then login github-oidc ->
+//     publish -> logout and nothing else; verify-mcp-registry fails unless the registry API lists the version;
 //   - the workflow_dispatch dry run only validates: no login, no publish, no id-token;
 //   - every action in every workflow is pinned by a full commit SHA, and no workflow uses pull_request_target;
 //   - server.json, package.json, the bundle manifest and the Claude Code plugin agree on name, versions and repository.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseYaml } from './workflow-yaml.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
-
-/* ---------------- a small YAML reader for GitHub workflow files ---------------- */
-// Block mappings and sequences, flow {..} and [..], quoted and plain scalars, | and > block scalars, comments.
-// Anything else throws, so the test fails loudly instead of checking a half-read file.
-function parseYaml(text, label = 'yaml') {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  let i = 0;
-  const err = (msg) => { throw new Error(`${label} line ${i + 1}: ${msg}`); };
-  const indentOf = (l) => l.match(/^ */)[0].length;
-  const isBlank = (l) => /^\s*(#.*)?$/.test(l);
-  const next = () => { while (i < lines.length && isBlank(lines[i])) i++; return i < lines.length; };
-  const stripComment = (s) => {
-    let q = null;
-    for (let k = 0; k < s.length; k++) {
-      const c = s[k];
-      if (q) {
-        if (q === '"' && c === '\\') { k++; continue; }
-        if (c === q) { if (q === "'" && s[k + 1] === "'") { k++; continue; } q = null; }
-        continue;
-      }
-      if ((c === "'" || c === '"') && (k === 0 || /[\s[{,:]/.test(s[k - 1]))) { q = c; continue; }
-      if (c === '#' && (k === 0 || /\s/.test(s[k - 1]))) return s.slice(0, k).trimEnd();
-    }
-    if (q) err('unterminated quote');
-    return s.trimEnd();
-  };
-  const unquote = (s) => {
-    if (s.startsWith("'")) { if (!s.endsWith("'") || s.length < 2) err(`bad single-quoted scalar ${s}`); return s.slice(1, -1).replace(/''/g, "'"); }
-    if (s.startsWith('"')) { try { return JSON.parse(s); } catch { err(`bad double-quoted scalar ${s}`); } }
-    return s;
-  };
-  const scalar = (s) => {
-    if (s === '' || s === '~' || s === 'null') return null;
-    if (/^[&*!%@`]/.test(s)) err(`anchors, aliases, tags and reserved indicators are not supported: ${s}`);
-    if (s[0] === '{' || s[0] === '[') return flow(s);
-    if (s[0] === "'" || s[0] === '"') return unquote(s);
-    if (s === 'true' || s === 'false') return s === 'true';
-    if (/^-?\d+$/.test(s)) return Number(s);
-    return s;
-  };
-  const flow = (src) => {
-    let p = 0;
-    const ws = () => { while (src[p] === ' ') p++; };
-    const atom = (stopAtColon) => {
-      ws();
-      if (src[p] === "'" || src[p] === '"') {
-        const q = src[p]; let k = p + 1;
-        for (; k < src.length; k++) {
-          if (q === '"' && src[k] === '\\') { k++; continue; }
-          if (src[k] === q) { if (q === "'" && src[k + 1] === "'") { k++; continue; } break; }
-        }
-        if (k >= src.length) err('unterminated quote in flow value');
-        const raw = src.slice(p, k + 1); p = k + 1; return raw;
-      }
-      let k = p;
-      while (k < src.length && !',]}'.includes(src[k]) && !(stopAtColon && src[k] === ':')) k++;
-      const raw = src.slice(p, k).trim(); p = k; return raw;
-    };
-    const val = () => {
-      ws();
-      if (src[p] === '{') {
-        p++; const o = {}; ws();
-        if (src[p] === '}') { p++; return o; }
-        for (;;) {
-          const k = unquote(atom(true)); ws();
-          if (src[p] !== ':') err('expected ":" in flow mapping');
-          p++;
-          if (Object.hasOwn(o, k)) err(`duplicate key ${k}`);
-          o[k] = val(); ws();
-          if (src[p] === ',') { p++; continue; }
-          if (src[p] === '}') { p++; return o; }
-          err('expected "," or "}" in flow mapping');
-        }
-      }
-      if (src[p] === '[') {
-        p++; const a = []; ws();
-        if (src[p] === ']') { p++; return a; }
-        for (;;) {
-          a.push(val()); ws();
-          if (src[p] === ',') { p++; continue; }
-          if (src[p] === ']') { p++; return a; }
-          err('expected "," or "]" in flow sequence');
-        }
-      }
-      return scalar(atom(false));
-    };
-    const v = val(); ws();
-    if (p !== src.length) err(`trailing text after flow value: ${src.slice(p)}`);
-    return v;
-  };
-  const splitKey = (s) => {
-    if (s[0] === '{' || s[0] === '[' || s[0] === '-' && (s[1] === ' ' || s.length === 1)) return null;
-    let q = null;
-    for (let k = 0; k < s.length; k++) {
-      const c = s[k];
-      if (q) { if (c === q) q = null; continue; }
-      if (k === 0 && (c === '"' || c === "'")) { q = c; continue; }
-      if (c === ':' && (k + 1 === s.length || s[k + 1] === ' ')) return [unquote(s.slice(0, k).trim()), s.slice(k + 1).trim()];
-    }
-    return null;
-  };
-  const block = (header, parentIndent) => {
-    const out = []; let bi = null;
-    while (i < lines.length) {
-      const l = lines[i];
-      if (l.trim() === '') { out.push(''); i++; continue; }
-      const ind = indentOf(l);
-      if (ind <= parentIndent) break;
-      if (/^ *\t/.test(l)) err('tab in indentation');
-      if (bi === null) bi = ind;
-      if (ind < bi) err('block scalar line less indented than its first line');
-      out.push(l.slice(bi)); i++;
-    }
-    while (out.length && out[out.length - 1] === '') out.pop();
-    const textOut = header[0] === '>' ? out.join(' ').replace(/ {2,}/g, ' ') : out.join('\n');
-    return header.endsWith('-') ? textOut : `${textOut}\n`;
-  };
-  const value = (rest, indent) => {
-    if (rest === '') {
-      if (!next()) return null;
-      const ind = indentOf(lines[i]);
-      const s = lines[i].slice(ind);
-      if (ind > indent) return node(ind);
-      if (ind === indent && (s.startsWith('- ') || s.trimEnd() === '-')) return seq(indent);
-      return null;
-    }
-    if (/^[|>][-+]?$/.test(rest)) return block(rest, indent);
-    if (/^[|>]/.test(rest)) err(`unsupported block scalar header ${rest}`);
-    return scalar(rest);
-  };
-  const map = (indent) => {
-    const o = {};
-    while (next()) {
-      const l = lines[i]; const ind = indentOf(l);
-      if (ind < indent) break;
-      if (ind > indent) err('unexpected indentation');
-      if (/^ *\t/.test(l)) err('tab in indentation');
-      const s = stripComment(l.slice(indent));
-      if (s.startsWith('- ') || s === '-') break;
-      if (s === '---' || s === '...' || s.startsWith('? ')) err(`unsupported construct ${s}`);
-      const kv = splitKey(s);
-      if (!kv) err(`expected "key: value", got ${s}`);
-      const [k, rest] = kv;
-      if (Object.hasOwn(o, k)) err(`duplicate key ${k}`);
-      i++;
-      o[k] = value(rest, indent);
-    }
-    return o;
-  };
-  const seq = (indent) => {
-    const a = [];
-    while (next()) {
-      const l = lines[i]; const ind = indentOf(l);
-      if (ind < indent) break;
-      if (ind > indent) err('unexpected indentation in sequence');
-      const raw = l.slice(indent);
-      if (!(raw.startsWith('- ') || raw.trimEnd() === '-')) break;
-      const after = stripComment(raw.slice(1));
-      const inner = after.trimStart();
-      const innerIndent = indent + 1 + (after.length - inner.length);
-      if (inner === '') { i++; a.push(value('', indent)); continue; }
-      if (splitKey(inner) && inner[0] !== "'" && inner[0] !== '"') { lines[i] = ' '.repeat(innerIndent) + inner; a.push(map(innerIndent)); continue; }
-      i++;
-      a.push(/^[|>]/.test(inner) ? block(inner, indent) : scalar(inner));
-    }
-    return a;
-  };
-  const node = (indent) => {
-    const s = lines[i].slice(indent);
-    return s.startsWith('- ') || s.trimEnd() === '-' ? seq(indent) : map(indent);
-  };
-  if (!next()) return null;
-  if (indentOf(lines[i]) !== 0) err('the document must start at column 0');
-  const doc = node(0);
-  if (next()) err('text after the document');
-  return doc;
-}
 
 /* ---------------- the reader itself, on a fixture ---------------- */
 {
@@ -254,10 +81,13 @@ for (const f of wfFiles) {
 const relText = read('.github', 'workflows', 'release.yml');
 const rel = parseYaml(relText, 'release.yml');
 const jobs = rel.jobs ?? {};
+const A = jobs['registry-checks'] ?? {};
 const PUB = jobs['publish-mcp-registry'] ?? {};
+const C = jobs['verify-mcp-registry'] ?? {};
 const DRY = jobs['validate-mcp-registry'] ?? {};
 const SERVER_NAME = 'io.github.Leeway-mcp/leeway-mcp';
-check('release.yml has the publish-mcp-registry and validate-mcp-registry jobs', Object.keys(PUB).length > 0 && Object.keys(DRY).length > 0, Object.keys(jobs).join(', '));
+const REG_JOBS = [['registry-checks', A], ['publish-mcp-registry', PUB], ['verify-mcp-registry', C], ['validate-mcp-registry', DRY]];
+check('release.yml has the registry-checks, publish-mcp-registry, verify-mcp-registry and validate-mcp-registry jobs', REG_JOBS.every(([, j]) => Object.keys(j).length > 0), Object.keys(jobs).join(', '));
 check('release.yml runs on pushed v* tags and on workflow_dispatch', (rel.on?.push?.tags ?? []).includes('v*') && Object.hasOwn(rel.on ?? {}, 'workflow_dispatch'));
 const rawSteps = relText.split('\n').filter((l) => /^\s*-\s+(name|uses|run):/.test(l)).length;
 const parsedSteps = Object.values(jobs).reduce((n, j) => n + (j.steps?.length ?? 0), 0);
@@ -265,62 +95,128 @@ check(`release.yml: the reader saw every step (${rawSteps})`, rawSteps === parse
 
 // permissions: the top level is read-only; id-token: write exists only on publish-mcp-registry
 check('top-level permissions are exactly contents: read', JSON.stringify(rel.permissions) === '{"contents":"read"}', JSON.stringify(rel.permissions));
+check('no workflow-level defaults (a default shell or working directory for every step)', rel.defaults === undefined);
 const withIdToken = Object.entries(jobs).filter(([, j]) => j.permissions && typeof j.permissions === 'object' && Object.hasOwn(j.permissions, 'id-token')).map(([k]) => k);
 check('id-token appears on exactly one job, publish-mcp-registry', JSON.stringify(withIdToken) === '["publish-mcp-registry"]', withIdToken.join(', '));
 check('no job uses a blanket permissions value (write-all / read-all)', Object.values(jobs).every((j) => j.permissions === undefined || typeof j.permissions === 'object') && typeof rel.permissions === 'object');
-check('publish-mcp-registry permissions are exactly contents: read and id-token: write', JSON.stringify(PUB.permissions) === '{"contents":"read","id-token":"write"}', JSON.stringify(PUB.permissions));
+check('registry-checks permissions are exactly contents: read (no id-token)', JSON.stringify(A.permissions) === '{"contents":"read"}', JSON.stringify(A.permissions));
+check('publish-mcp-registry permissions are exactly id-token: write (nothing else, not even contents)', JSON.stringify(PUB.permissions) === '{"id-token":"write"}', JSON.stringify(PUB.permissions));
+check('verify-mcp-registry has no permissions at all', JSON.stringify(C.permissions) === '{}', JSON.stringify(C.permissions));
 check('validate-mcp-registry permissions are exactly contents: read (no id-token)', JSON.stringify(DRY.permissions) === '{"contents":"read"}', JSON.stringify(DRY.permissions));
 check('exactly one line of release.yml sets id-token (to write)', relText.split('\n').filter((l) => /^\s*id-token\s*:/.test(l)).length === 1 && /^\s*id-token:\s*write\b/m.test(relText));
 
-// who can trigger it
-const pubIf = String(PUB.if ?? '');
-check('publish-mcp-registry runs only on a push of a refs/tags/v* ref without a pre-release suffix', /github\.event_name == 'push'/.test(pubIf) && /startsWith\(github\.ref, 'refs\/tags\/v'\)/.test(pubIf) && /!contains\(github\.ref_name, '-'\)/.test(pubIf) && !/workflow_dispatch|\|\|/.test(pubIf), pubIf);
+// who can trigger them: the exact job conditions
+const TAG_IF = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')";
+check('registry-checks: exact job condition (a pushed plain v* tag)', A.if === TAG_IF, A.if);
+check('publish-mcp-registry: exact job condition (the same tag condition, and registry-checks found the version not listed)', PUB.if === `${TAG_IF} && needs.registry-checks.outputs.listed == 'false'`, PUB.if);
+check('verify-mcp-registry: exact job condition (after a successful publish, or a skip because it was listed)', C.if === `always() && ${TAG_IF} && needs.registry-checks.result == 'success' && (needs.publish-mcp-registry.result == 'success' || needs.publish-mcp-registry.result == 'skipped')`, C.if);
 check('validate-mcp-registry runs only on workflow_dispatch', String(DRY.if ?? '') === "github.event_name == 'workflow_dispatch'", DRY.if);
-check('publish-mcp-registry has a timeout and a non-cancelling concurrency group', Number(PUB['timeout-minutes']) > 0 && Number(PUB['timeout-minutes']) <= 120 && PUB.concurrency?.group && PUB.concurrency['cancel-in-progress'] === false);
-check('no registry job declares secrets, an environment or a GitHub token', ![PUB, DRY].some((j) => /secrets\.|github\.token|GITHUB_TOKEN/.test(JSON.stringify(j))));
+check('the job chain: publish needs registry-checks; verify needs both', PUB.needs === 'registry-checks' && JSON.stringify(C.needs) === '["registry-checks","publish-mcp-registry"]');
+check('registry-checks hands over listed and the server.json sha256 as outputs', JSON.stringify(A.outputs) === JSON.stringify({ listed: '${{ steps.listed.outputs.listed }}', 'server-json-sha256': '${{ steps.handover.outputs.server-json-sha256 }}' }), JSON.stringify(A.outputs));
 
-// the steps of publish-mcp-registry, in order
-const steps = PUB.steps ?? [];
+// exact job shapes: keys, step lists, step keys; no continue-on-error, no shell override, no defaults
+const JOB_KEYS = {
+  'registry-checks': ['name', 'if', 'runs-on', 'timeout-minutes', 'permissions', 'outputs', 'env', 'steps'],
+  'publish-mcp-registry': ['name', 'needs', 'if', 'runs-on', 'timeout-minutes', 'environment', 'concurrency', 'permissions', 'env', 'steps'],
+  'verify-mcp-registry': ['name', 'needs', 'if', 'runs-on', 'timeout-minutes', 'permissions', 'env', 'steps'],
+};
+const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262';
+const COSIGN = 'sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6';
+const UPLOAD = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02';
+const DOWNLOAD = 'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093';
+// [name or null, uses or null, the step's exact keys, its exact `if` or undefined]
+const STEPS = {
+  'registry-checks': [
+    [null, CHECKOUT, ['uses', 'with']],
+    ['The tag matches every version field and the server name', null, ['name', 'run']],
+    ["The tag's commit is on main", null, ['name', 'run']],
+    ['Wait until npm serves leeway-mcp@<version> with the server name', null, ['name', 'run']],
+    ["npm's leeway-mcp@<version> was published from this commit", null, ['name', 'run']],
+    ['Is this version already listed?', null, ['name', 'id', 'run']],
+    ['Install cosign', COSIGN, ['name', 'uses']],
+    ['Download mcp-publisher and verify its Sigstore bundle', null, ['name', 'run']],
+    ['Validate server.json', null, ['name', 'working-directory', 'run']],
+    ['Hand over the checked archive and server.json', null, ['name', 'id', 'run']],
+    ['Upload the handover for the publish job', UPLOAD, ['name', 'uses', 'with']],
+  ],
+  'publish-mcp-registry': [
+    ['Download the handover from the checks job', DOWNLOAD, ['name', 'uses', 'with']],
+    ['Check the handover again and extract mcp-publisher', null, ['name', 'working-directory', 'run']],
+    ['Log in to the MCP Registry (GitHub OIDC, no secret)', null, ['name', 'working-directory', 'run']],
+    ['Publish server.json', null, ['name', 'working-directory', 'run']],
+    ['Log out of the MCP Registry', null, ['name', 'if', 'working-directory', 'run'], 'always()'],
+  ],
+  'verify-mcp-registry': [
+    ['The registry API lists this version', null, ['name', 'run']],
+  ],
+};
+const keysOf = (o) => JSON.stringify(Object.keys(o ?? {}).sort());
+for (const [jn, want] of Object.entries(STEPS)) {
+  const j = jobs[jn] ?? {};
+  check(`${jn}: exactly the expected job keys (no continue-on-error, defaults, environment, services or container)`, keysOf(j) === JSON.stringify([...JOB_KEYS[jn]].sort()), keysOf(j));
+  const got = j.steps ?? [];
+  const shape = (s) => [s.name ?? null, s.uses ?? null, Object.keys(s).sort(), s.if];
+  const wantShape = want.map(([n, u, k, i]) => [n, u, [...k].sort(), i]);
+  check(`${jn}: exactly ${want.length} steps, in order, each with its exact name, action and keys (no extra action, no step if, no continue-on-error, no shell)`, JSON.stringify(got.map(shape)) === JSON.stringify(wantShape), JSON.stringify(got.map(shape)).slice(0, 600));
+}
+check('no registry job or step anywhere sets continue-on-error, shell or defaults', REG_JOBS.every(([, j]) => !/"continue-on-error"|"shell"|"defaults"/.test(JSON.stringify(j))));
+check('no "continue-on-error", "shell:" or "defaults:" line in release.yml at all', !/^\s*(-\s+)?(continue-on-error|shell|defaults)\s*:/m.test(relText));
+check('only checkout, cosign-installer, upload-artifact (A) and download-artifact (B) are used by the registry jobs', REG_JOBS.flatMap(([, j]) => (j.steps ?? []).map((s) => s.uses).filter(Boolean)).every((u) => [CHECKOUT, COSIGN, UPLOAD, DOWNLOAD].includes(u)));
+check('publish-mcp-registry uses no action but download-artifact, and no checkout', (PUB.steps ?? []).filter((s) => s.uses).map((s) => s.uses).join() === DOWNLOAD);
+const allRuns = REG_JOBS.flatMap(([, j]) => (j.steps ?? []).map((s) => String(s.run ?? ''))).join('\n');
+check('no registry run script pipes into a shell, evals, or installs anything (curl | sh, bash <(), eval, npx, npm install, pip)', !/\|\s*(sudo\s+)?(ba|z|da)?sh\b|<\(\s*curl|\beval\b|\bnpx\b|npm (i|install|ci)\b|pip3? install|\bsource\b/.test(allRuns));
+const hosts = [...allRuns.matchAll(/https?:\/\/([^/"'\s$]+)/g)].map((m) => m[1]);
+check('registry run scripts reach only github.com, registry.npmjs.org, registry.modelcontextprotocol.io and token.actions.githubusercontent.com', hosts.every((h) => ['github.com', 'registry.npmjs.org', 'registry.modelcontextprotocol.io', 'token.actions.githubusercontent.com'].includes(h)), [...new Set(hosts)].join(', '));
+check('registry-checks has a timeout; publish-mcp-registry a short one and a non-cancelling concurrency group', Number(A['timeout-minutes']) > 0 && Number(A['timeout-minutes']) <= 120 && Number(PUB['timeout-minutes']) > 0 && Number(PUB['timeout-minutes']) <= 15 && PUB.concurrency?.group === 'mcp-registry-publish' && PUB.concurrency['cancel-in-progress'] === false);
+check('no registry job uses secrets or a GitHub token', !REG_JOBS.some(([, j]) => /secrets\.|github\.token|GITHUB_TOKEN/.test(JSON.stringify(j))));
+check('publish-mcp-registry runs in the mcp-registry environment (the owner can require a reviewer); no other registry job has one', PUB.environment === 'mcp-registry' && [A, C, DRY].every((j) => j.environment === undefined));
+
+// job A: the steps, in order
+const steps = A.steps ?? [];
 const runOf = (s) => String(s.run ?? '');
 const idx = (pred) => steps.findIndex(pred);
 const iCheckout = idx((s) => /^actions\/checkout@/.test(s.uses ?? ''));
-const iOnMain = idx((s) => /git merge-base --is-ancestor "\$GITHUB_SHA" refs\/remotes\/origin\/main/.test(runOf(s)));
 const iVersion = idx((s) => /\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$/.test(runOf(s)));
+const iOnMain = idx((s) => /git merge-base --is-ancestor "\$GITHUB_SHA" refs\/remotes\/origin\/main/.test(runOf(s)));
 const iNpm = idx((s) => /npm view "leeway-mcp@\$\{V\}" mcpName/.test(runOf(s)));
+const iHead = idx((s) => /npm view "leeway-mcp@\$\{V\}" gitHead/.test(runOf(s)));
 const iListed = idx((s) => s.id === 'listed');
 const iCosign = idx((s) => /^sigstore\/cosign-installer@[0-9a-f]{40}$/.test(s.uses ?? ''));
 const iVerify = idx((s) => /cosign verify-blob/.test(runOf(s)));
-const iLogin = idx((s) => /mcp-publisher" login github-oidc\s*$/.test(runOf(s)));
 const iValidate = idx((s) => /mcp-publisher" validate\s*$/.test(runOf(s)));
-const iPublish = idx((s) => /mcp-publisher" publish\s*$/.test(runOf(s)));
-const iRegistry = idx((s) => /registry\.modelcontextprotocol\.io\/v0\.1\/servers\?search=\$\{SERVER_NAME\}&version=\$\{V\}/.test(runOf(s)));
-const order = { iCheckout, iOnMain, iVersion, iNpm, iListed, iCosign, iVerify, iLogin, iValidate, iPublish, iRegistry };
-check('every expected step of publish-mcp-registry is present', Object.values(order).every((n) => n >= 0), JSON.stringify(order));
-check('order: checkout, on-main check, version check, npm wait, already-listed check, cosign, verify, login, validate, publish, registry check', Object.values(order).every((n, k, a) => k === 0 || n > a[k - 1]), JSON.stringify(order));
+const iHandover = idx((s) => s.id === 'handover');
+const iUpload = idx((s) => (s.uses ?? '') === UPLOAD);
+const order = { iCheckout, iVersion, iOnMain, iNpm, iHead, iListed, iCosign, iVerify, iValidate, iHandover, iUpload };
+check('every expected step of registry-checks is present', Object.values(order).every((n) => n >= 0), JSON.stringify(order));
+check('order: checkout, tag/version check (before anything prints the tag), on-main, npm wait, npm gitHead, already-listed, cosign, verify, validate, handover, upload', Object.values(order).every((n, k, a) => k === 0 || n > a[k - 1]), JSON.stringify(order));
 
 const co = steps[iCheckout] ?? {};
-check('checkout keeps no credentials and fetches full history (for the on-main check)', co.with?.['persist-credentials'] === false && co.with?.['fetch-depth'] === 0);
-check('the on-main check fetches main and fails the job when the commit is not on it', /git fetch --no-tags origin \+refs\/heads\/main:refs\/remotes\/origin\/main/.test(runOf(steps[iOnMain] ?? {})) && /exit 1/.test(runOf(steps[iOnMain] ?? {})));
+check('checkout keeps no credentials and fetches full history (for the on-main and gitHead checks)', JSON.stringify(co.with) === '{"persist-credentials":false,"fetch-depth":0}');
 const ver = runOf(steps[iVersion] ?? {});
+check('the tag shape is checked first, and its error does not print the tag', /^set -euo pipefail\nif ! \[\[ "\$TAG" =~ \^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$ \]\]; then echo "::error::the tag is not a plain vX\.Y\.Z tag[^"$]*"; exit 1; fi\n/.test(ver));
+check('no step of registry-checks before the tag check mentions $TAG', steps.slice(0, iVersion).every((s) => !/\$TAG|\$\{TAG/.test(runOf(s))));
+check('the on-main check fetches main and fails the job when the commit is not on it', /git fetch --no-tags origin \+refs\/heads\/main:refs\/remotes\/origin\/main/.test(runOf(steps[iOnMain] ?? {})) && /exit 1/.test(runOf(steps[iOnMain] ?? {})));
 check('the version check compares the tag with package.json, both server.json versions, the bundle manifest, mcpName and the server name', ['p.version !== v', 's.version !== v', 'pk.version !== v', 'm.version !== v', 'pk.identifier !== p.name', 's.name !== name', 'p.mcpName !== name'].every((x) => ver.includes(x)) && /"\$\{TAG#v\}" "\$SERVER_NAME"/.test(ver));
 
 const npmRun = runOf(steps[iNpm] ?? {});
 const tries = Number(npmRun.match(/for i in \$\(seq 1 (\d+)\)/)?.[1] ?? 0);
 const pause = Number(npmRun.match(/sleep (\d+)/)?.[1] ?? 0);
-check('the npm wait is bounded (a counted loop, no while-true) and gives up within the job timeout', tries > 0 && pause > 0 && tries * pause <= Number(PUB['timeout-minutes']) * 60 - 300 && !/while\s+(true|:)/.test(npmRun), `${tries} x ${pause}s`);
-check('the npm wait compares mcpName with the server name and fails at the end', /\[ "\$GOT" = "\$SERVER_NAME" \]/.test(npmRun) && /exit 1\s*$/.test(npmRun) && /--registry=https:\/\/registry\.npmjs\.org\//.test(npmRun));
+check('the npm wait is bounded (a counted loop, no while-true) and gives up within the job timeout', tries > 0 && pause > 0 && tries * pause <= Number(A['timeout-minutes']) * 60 - 300 && !/while\s+(true|:)/.test(npmRun), `${tries} x ${pause}s`);
+check('the npm wait compares mcpName with the server name, never prints what npm answered, and fails at the end', /\[ "\$GOT" = "\$SERVER_NAME" \]/.test(npmRun) && !/echo[^\n]*attempt[^\n]*\$\{?GOT/.test(npmRun) && /exit 1\s*$/.test(npmRun) && /--registry=https:\/\/registry\.npmjs\.org\//.test(npmRun));
+const headRun = runOf(steps[iHead] ?? {});
+check('npm gitHead: 40 hex checked before use, equal to GITHUB_SHA, or an ancestor with an identical server/ folder; anything else fails', /\[\[ "\$HEAD_NPM" =~ \^\[0-9a-f\]\{40\}\$ \]\]/.test(headRun) && /\[ "\$HEAD_NPM" = "\$GITHUB_SHA" \]/.test(headRun) && /git merge-base --is-ancestor "\$HEAD_NPM" "\$GITHUB_SHA"/.test(headRun) && /git diff --quiet "\$HEAD_NPM" "\$GITHUB_SHA" -- server/.test(headRun) && /exit 1\s*$/.test(headRun) && headRun.indexOf('=~') < headRun.indexOf('echo "npm'));
 
-const env = PUB.env ?? {};
-check(`the job's SERVER_NAME is ${SERVER_NAME}`, env.SERVER_NAME === SERVER_NAME && DRY.env?.SERVER_NAME === SERVER_NAME);
-check('TAG comes from github.ref_name through env (no ${{ }} inside any run script of either registry job)', env.TAG === '${{ github.ref_name }}' && [...steps, ...(DRY.steps ?? [])].every((s) => !/\$\{\{/.test(runOf(s))));
+const env = A.env ?? {};
+check(`the jobs' SERVER_NAME is ${SERVER_NAME}`, env.SERVER_NAME === SERVER_NAME && C.env?.SERVER_NAME === SERVER_NAME && DRY.env?.SERVER_NAME === SERVER_NAME);
+check('TAG comes from github.ref_name through env (no ${{ }} inside any run script of a registry job)', env.TAG === '${{ github.ref_name }}' && C.env?.TAG === '${{ github.ref_name }}' && REG_JOBS.every(([, j]) => (j.steps ?? []).every((s) => !/\$\{\{/.test(runOf(s)))));
 
-// the publisher binary: pinned version, pinned sha256, Sigstore bundle verified before extraction
+// the publisher binary: pinned version, pinned sha256, Sigstore bundle verified before extraction; checked again in B
 const pinV = String(env.MCP_PUBLISHER_VERSION ?? '');
-check(`mcp-publisher is pinned to an exact release (${pinV}) and both registry jobs pin the same one`, /^v\d+\.\d+\.\d+$/.test(pinV) && DRY.env?.MCP_PUBLISHER_VERSION === pinV);
-check('the archive sha256 is pinned and the same in both jobs', /^[0-9a-f]{64}$/.test(String(env.MCP_PUBLISHER_SHA256 ?? '')) && DRY.env?.MCP_PUBLISHER_SHA256 === env.MCP_PUBLISHER_SHA256);
+check(`mcp-publisher is pinned to an exact release (${pinV}) and the dry run pins the same one`, /^v\d+\.\d+\.\d+$/.test(pinV) && DRY.env?.MCP_PUBLISHER_VERSION === pinV);
+check('the archive sha256 is pinned and the same in registry-checks, publish-mcp-registry and the dry run', /^[0-9a-f]{64}$/.test(String(env.MCP_PUBLISHER_SHA256 ?? '')) && DRY.env?.MCP_PUBLISHER_SHA256 === env.MCP_PUBLISHER_SHA256 && PUB.env?.MCP_PUBLISHER_SHA256 === env.MCP_PUBLISHER_SHA256);
 check('nothing downloads mcp-publisher from the mutable releases/latest URL', !/releases\/latest\/download\/mcp-publisher/.test(relText));
 const verifySteps = [steps[iVerify], (DRY.steps ?? []).find((s) => /cosign verify-blob/.test(runOf(s)))];
-for (const [label, s] of [['publish', verifySteps[0]], ['dry run', verifySteps[1]]]) {
+for (const [label, s] of [['registry-checks', verifySteps[0]], ['dry run', verifySteps[1]]]) {
   const r = runOf(s ?? {});
   const at = (re) => r.search(re);
   check(`${label}: download URL is releases/download/\${MCP_PUBLISHER_VERSION}`, r.includes('base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"'));
@@ -328,17 +224,26 @@ for (const [label, s] of [['publish', verifySteps[0]], ['dry run', verifySteps[1
   check(`${label}: sha256 and Sigstore checks run before tar extracts the binary, under set -e`, /^set -euo pipefail/m.test(r) && at(/sha256sum -c -/) >= 0 && at(/cosign verify-blob/) > at(/sha256sum -c -/) && at(/tar xzf/) > at(/cosign verify-blob/));
   check(`${label}: the binary lives in RUNNER_TEMP, not in the checkout`, /dir="\$RUNNER_TEMP\/mcp-publisher"/.test(r));
 }
-check('cosign is installed by a SHA-pinned sigstore/cosign-installer in both jobs', (DRY.steps ?? []).some((s) => /^sigstore\/cosign-installer@[0-9a-f]{40}$/.test(s.uses ?? '')) && iCosign >= 0);
+check('cosign is installed by a SHA-pinned sigstore/cosign-installer in both jobs that verify', (DRY.steps ?? []).some((s) => (s.uses ?? '') === COSIGN) && iCosign >= 0);
+const hand = runOf(steps[iHandover] ?? {});
+check('the handover holds the verified archive and server.json, and outputs the server.json sha256', /cp "\$RUNNER_TEMP\/mcp-publisher\/mcp-publisher_linux_amd64\.tar\.gz" "\$out\/"/.test(hand) && /cp server\/server\.json "\$out\/server\.json"/.test(hand) && /server-json-sha256=\$\(sha256sum "\$out\/server\.json"/.test(hand));
+check('the upload keeps the handover one day, fails when empty', steps[iUpload]?.with?.name === 'mcp-registry-handover' && steps[iUpload]?.with?.['if-no-files-found'] === 'error' && steps[iUpload]?.with?.['retention-days'] === 1);
 
-// login, validate, publish
-check('the only login is `login github-oidc` (no --token, no PAT, no DNS key)', [...relText.matchAll(/mcp-publisher" login ([^\n]*)/g)].map((m) => m[1].trim()).join('|') === 'github-oidc');
-check('login and publish are skipped when the version is already listed; validate always runs', steps[iLogin]?.if === "steps.listed.outputs.listed == 'false'" && steps[iPublish]?.if === "steps.listed.outputs.listed == 'false'" && steps[iValidate]?.if === undefined);
-check('validate and publish run in server/ (where server.json lives)', [iLogin, iValidate, iPublish].every((n) => steps[n]?.['working-directory'] === 'server'));
+// job B: nothing but the handover, checked again, login, publish, logout
+const B = PUB.steps ?? [];
+check('publish-mcp-registry: SERVER_JSON_SHA256 comes from the registry-checks output', PUB.env?.SERVER_JSON_SHA256 === '${{ needs.registry-checks.outputs.server-json-sha256 }}' && keysOf(PUB.env) === '["MCP_PUBLISHER_SHA256","SERVER_JSON_SHA256"]');
+check('publish-mcp-registry: downloads the handover by name into handover/', JSON.stringify(B[0]?.with) === '{"name":"mcp-registry-handover","path":"handover"}');
+const reCheck = runOf(B[1] ?? {});
+check('publish-mcp-registry: the archive and server.json sha256 are checked again, the file list is exact, before tar runs', /^set -euo pipefail/.test(reCheck) && /\[\[ "\$SERVER_JSON_SHA256" =~ \^\[0-9a-f\]\{64\}\$ \]\]/.test(reCheck) && /"mcp-publisher_linux_amd64\.tar\.gz server\.json "/.test(reCheck) && reCheck.indexOf('echo "${MCP_PUBLISHER_SHA256}  mcp-publisher_linux_amd64.tar.gz" | sha256sum -c -') > 0 && reCheck.indexOf('echo "${SERVER_JSON_SHA256}  server.json" | sha256sum -c -') > 0 && reCheck.indexOf('tar xzf') > reCheck.indexOf('server.json" | sha256sum -c -'));
+check('publish-mcp-registry: exactly `login github-oidc`, `publish`, then `logout` (always), in handover/', runOf(B[2] ?? {}) === './mcp-publisher login github-oidc\n' && runOf(B[3] ?? {}) === './mcp-publisher publish\n' && runOf(B[4] ?? {}) === 'if [ -x ./mcp-publisher ]; then ./mcp-publisher logout || true; fi\n' && B.slice(1).every((s) => s['working-directory'] === 'handover'));
+check('the only login in release.yml is `login github-oidc` (no --token, no PAT, no DNS key)', [...Object.values(jobs).flatMap((j) => (j.steps ?? []).map(runOf)).join('\n').matchAll(/mcp-publisher"? login ([^\n]*)/g)].map((m) => m[1].trim()).join('|') === 'github-oidc');
+check('only publish-mcp-registry runs `mcp-publisher publish` or `login`', Object.entries(jobs).filter(([k]) => k !== 'publish-mcp-registry').every(([, j]) => (j.steps ?? []).every((s) => !/mcp-publisher[^\n]*\b(publish|login)\b/.test(runOf(s)))));
+
+// job C
+const regRun = runOf((C.steps ?? [])[0] ?? {});
+check('verify-mcp-registry: bounded, matches name, version and the npm package, fails the job when missing', /for i in \$\(seq 1 \d+\)/.test(regRun) && /s\.name === name && s\.version === v/.test(regRun) && /pk\.identifier === "leeway-mcp" && pk\.version === v/.test(regRun) && /exit 1\s*$/.test(regRun) && /registry\.modelcontextprotocol\.io\/v0\.1\/servers\?search=\$\{SERVER_NAME\}&version=\$\{V\}/.test(regRun));
 const listedRun = runOf(steps[iListed] ?? {});
 check('the already-listed check asks the exact version endpoint and fails on anything but 200 or 404', /v0\.1\/servers\/\$\{SERVER_NAME\/\\\/\/%2F\}\/versions\/\$\{V\}/.test(listedRun) && /200\)/.test(listedRun) && /404\)/.test(listedRun) && /\*\) .*exit 1/.test(listedRun));
-const regRun = runOf(steps[iRegistry] ?? {});
-check('the registry check is bounded, matches name, version and the npm package, and fails the job when missing', /for i in \$\(seq 1 \d+\)/.test(regRun) && /s\.name === name && s\.version === v/.test(regRun) && /pk\.identifier === "leeway-mcp" && pk\.version === v/.test(regRun) && /exit 1\s*$/.test(regRun) && steps[iRegistry]?.if === undefined);
-check('only publish-mcp-registry runs `mcp-publisher publish` or `login`', Object.entries(jobs).filter(([k]) => k !== 'publish-mcp-registry').every(([, j]) => (j.steps ?? []).every((s) => !/mcp-publisher[^\n]*\b(publish|login)\b/.test(runOf(s)))));
 
 // the dry run
 const dry = DRY.steps ?? [];

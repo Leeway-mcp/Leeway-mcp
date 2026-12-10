@@ -5,7 +5,7 @@ Owner-facing notes: how a release works, which secrets and settings the reposito
 ## 1. How a change reaches users
 
 ```
-branch ─► pull request ─► CI green ─► merge to main ─► GitHub Release vX.Y.Z ─► npm publish --provenance + SBOM
+branch ─► pull request ─► CI green ─► merge to main ─► GitHub Release vX.Y.Z ─► npm publish (owner, 2FA; or npm-publish.yml with NPM_TOKEN) + SBOM
 ```
 
 1. **Branch.** Work on a branch (`feat/...`, `fix/...`, `chore/...`), never directly on `main`.
@@ -21,7 +21,7 @@ branch ─► pull request ─► CI green ─► merge to main ─► GitHub Re
       - `server/mcpb/manifest.json` → `version` (the Claude Desktop bundle; the `mcpb` job refuses a tag that does not match)
       - `server/Dockerfile` → `ARG VERSION=X.Y.Z` (checked by the Docker workflow), and the default tag `${LEEWAY_VERSION:-X.Y.Z}` in `deploy/docker/docker-compose.yml`
    2. Merge it. Then on GitHub: **Releases → Draft a new release → Choose a tag →** type `vX.Y.Z` → **Create new tag on publish**, target `main`, title `leeway-mcp vX.Y.Z`, paste the CHANGELOG entry, **Publish release**.
-   3. `.github/workflows/npm-publish.yml` starts. It checks that the tag equals every version field, runs the full server test suite, generates a CycloneDX SBOM, runs `npm publish --provenance --access public` from `server/`, and attaches `leeway-mcp-X.Y.Z.cdx.json` to the release. A release marked **pre-release** is published under the npm dist-tag `next` instead of `latest`.
+   3. `.github/workflows/npm-publish.yml` starts. It checks that the tag equals every version field, runs the full server test suite, generates a CycloneDX SBOM, runs `npm publish --access public` from `server/` (without provenance: the job has no `id-token`, because any OIDC token of this repository can publish to the MCP Registry, docs/REGISTRY.md), and attaches `leeway-mcp-X.Y.Z.cdx.json` to the release. A release marked **pre-release** is published under the npm dist-tag `next` instead of `latest`.
    4. Check the result: the npm page shows a **Provenance** section linking back to the workflow run, and `npm audit signatures` in any project that installs `leeway-mcp` reports a verified attestation.
    5. **Bump the Claude Code plugin's pinned server**, only after the npm publish succeeded, in a small PR: `claude-plugin/.mcp.json` → `"args": ["-y", "leeway-mcp@X.Y.Z"]`, `claude-plugin/.claude-plugin/plugin.json` → `version` (patch, so `claude plugin update` picks it up), and the `npx -y leeway-mcp@X.Y.Z` line plus a changelog line in `claude-plugin/README.md`. Not before the publish: the marketplace serves `main`, and a pin to a version npm does not have yet breaks the plugin. `test/claude-plugin.js` accepts a pin between its documented minimum and `server/package.json`.
    6. **Move the Python package's pinned server** in the same PR, only after the npm publish: `LEEWAY_MCP_VERSION` in `python/leeway-guard/src/leeway_guard/client.py` and the doc lines `server/test/python-guard.js` checks. The pin ships inside the `leeway-guard` wheel, so users get it with the next `leeway-guard` release ([PYPI.md](PYPI.md), "The leeway-mcp pin").
@@ -58,7 +58,7 @@ No other secret is needed by CI. Bot tokens, the treasury key and agent keys mus
 
 (Alternatively **Settings → Secrets and variables → Actions → New repository secret** → `NPM_TOKEN`. The workflow reads either.)
 
-**Later: tokenless publishing.** npm supports trusted publishing from GitHub Actions over OIDC (npmjs.com → package `leeway-mcp` → **Settings → Trusted Publisher → GitHub Actions**: organization `Leeway-mcp`, repository `Leeway-mcp`, workflow `npm-publish.yml`, environment `npm`). It needs npm CLI 11.5.1 or newer in the workflow. Once set up and tested, the `NPM_TOKEN` secret can be deleted and the token revoked on npm.
+**Later: tokenless publishing.** npm supports trusted publishing from GitHub Actions over OIDC (npmjs.com → package `leeway-mcp` → **Settings → Trusted Publisher → GitHub Actions**: organization `Leeway-mcp`, repository `Leeway-mcp`, workflow `npm-publish.yml`, environment `npm`). It needs npm CLI 11.5.1 or newer in the workflow. Once set up and tested, the `NPM_TOKEN` secret can be deleted and the token revoked on npm. It also needs `id-token: write` on the publish job, which makes that job able to publish to the MCP Registry as well (docs/REGISTRY.md): add it to the allowlist in `server/test/workflow-id-token.js` with an exact step list, replace `npx` with a pinned, verified install and keep `--ignore-scripts`.
 
 ## 2b. Docker image on GHCR
 
@@ -117,7 +117,7 @@ And for the accounts: require two-factor authentication for the organization (**
 
 - The README badge (`https://api.scorecard.dev/projects/github.com/Leeway-mcp/Leeway-mcp/badge`) shows a score after the workflow has run once on `main`. To get the first score right after merging: **Actions → OpenSSF Scorecard → Run workflow** (branch `main`).
 - Full report: <https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp>. Findings also appear under **Security → Code scanning**.
-- Checks that improve only with settings or time, not code: **Branch-Protection** and **Code-Review** (section 4, and merging through PRs), **Maintained** (activity over 90 days), **Contributors** (people from several organizations), **CII-Best-Practices** (optional: register the project at <https://www.bestpractices.dev> and answer the questionnaire), **Signed-Releases** (the SBOM and npm provenance help; signing release assets is a possible next step).
+- Checks that improve only with settings or time, not code: **Branch-Protection** and **Code-Review** (section 4, and merging through PRs), **Maintained** (activity over 90 days), **Contributors** (people from several organizations), **CII-Best-Practices** (optional: register the project at <https://www.bestpractices.dev> and answer the questionnaire), **Signed-Releases** (the SBOM helps; npm provenance needs an `id-token` job, see docs/REGISTRY.md; signing release assets is a possible next step).
 
 Badges in the README are dynamic and checkable: npm version (shields.io reads the npm registry), CI status (GitHub), license (shields.io reads the repository), and the Scorecard score. Do not add static "audited", "secure" or download-count badges that are not backed by a live source.
 

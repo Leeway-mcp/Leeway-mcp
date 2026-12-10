@@ -4,9 +4,14 @@ name: Publish leeway-mcp to npm
 #   1. the full server test suite must pass
 #   2. the tag must equal server/package.json "version"
 #   3. a CycloneDX SBOM of the production dependency tree is generated
-#   4. npm publish --provenance (signed build attestation linking the package to this workflow run)
+#   4. npm publish (no provenance: see below)
 #   5. the SBOM is attached to the GitHub Release as an asset (not committed to the repo)
-# Needs the repository secret NPM_TOKEN (an npm granular access token with publish rights on leeway-mcp).
+# Needs the repository secret NPM_TOKEN (an npm granular access token with publish rights on leeway-mcp). Today the owner
+# publishes to npm by hand (2FA) and NPM_TOKEN is not set, so this job stops at "Check the token is configured".
+# No id-token here: the official MCP Registry accepts ANY GitHub OIDC token of this account for io.github.Leeway-mcp/*,
+# so a job with id-token: write is a registry publisher, and this one runs npm ci and npx. npm provenance needs
+# id-token; turning it back on means adding this job to the allowlist in server/test/workflow-id-token.js with an exact
+# step list (docs/REGISTRY.md, "Which jobs can mint an OIDC token").
 on:
   release:
     types: [published]
@@ -56,7 +61,6 @@ jobs:
     environment: npm
     permissions:
       contents: write # attach the SBOM to the release
-      id-token: write # npm provenance (OIDC)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -67,9 +71,9 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: npm
           cache-dependency-path: server/package-lock.json
-      - name: Install (production tree)
+      - name: Install (production tree, no install scripts)
         working-directory: server
-        run: npm ci --omit=dev
+        run: npm ci --omit=dev --ignore-scripts
       - name: Check the token is configured
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -80,16 +84,16 @@ jobs:
         run: |
           V=$(node -p "require('./package.json').version")
           npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --output-format JSON --output-file "../leeway-mcp-$V.cdx.json"
-      - name: Publish with provenance
+      - name: Publish
         working-directory: server
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           if [ "$PRERELEASE" = "true" ]; then
-            npm publish --provenance --access public --tag next
+            npm publish --access public --tag next
           else
-            npm publish --provenance --access public
+            npm publish --access public
           fi
       - name: Attach SBOM to the release
         env:
