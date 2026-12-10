@@ -405,6 +405,46 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   check('ELICIT_TOOLS covers every card tool that parks a spend (x402_mcp_pay included)', parking.every((t) => elicit.ELICIT_TOOLS.includes(t)) && elicit.ELICIT_TOOLS.includes('x402_mcp_pay'), parking.filter((t) => !elicit.ELICIT_TOOLS.includes(t)).join(','));
 }
 
+/* ---- red team AI-2 (1.4): a restart of the process that serves /decide resets no guess budget ---- */
+{
+  elicit._resetElicitState();
+  const c = await connect({ preview: true });
+  const { out } = await park(c);
+  await until(() => elicitationsIn(c.sent).length === 1);
+  const chatLink = elicitationsIn(c.sent)[0].params.url;
+  const g = await openLink(chatLink);
+  for (let i = 0; i < 5; i++) await post(chatLink, g, { passphrase: `ai2 wrong guess ${i}` });
+  decisions._forgetGuessBudgets(); // what a restart does to this process's memory
+  const g2 = await openLink(chatLink);
+  const after = await post(chatLink, g2, { passphrase: PASS });
+  check('AI-2: after a restart, the 5 wrong passphrases in the ledger still lock the chat-client link for that request', after.status === 429 && getApproval(out.approval_id).status === 'pending', String(after.status));
+  // 10 or more chat-client failures in the last hour (this request and the earlier one): the chat-client budget stays locked
+  const other = await park(c);
+  await until(() => elicitationsIn(c.sent).length === 2);
+  const link2 = elicitationsIn(c.sent)[1].params.url;
+  decisions._forgetGuessBudgets();
+  const g3 = await openLink(link2);
+  const locked = await post(link2, g3, { passphrase: PASS });
+  check('AI-2: after a restart, 10 chat-client failures in the ledger in the last hour lock chat-client approvals for every request', locked.status === 429 && getApproval(other.out.approval_id).status === 'pending', String(locked.status));
+  const owners = decisions.decisionLinks(other.out.approval_id).approve;
+  const og = await openLink(owners);
+  const ownerOk = await post(owners, og, { passphrase: PASS });
+  check('AI-2: the owner\'s own link still approves (the chat-client failures never lock it)', ownerOk.status === 200 && getApproval(other.out.approval_id).status === 'approved');
+  c.restore();
+}
+
+/* ---- doctor names the preview (open question 8, 1.4) ---- */
+{
+  const { doctor } = await import('../src/console.js');
+  const lines = [];
+  await doctor({ env: { ...process.env, LEEWAY_ELICIT: 'preview', LEEWAY_DECISION_BASE_URL: D }, out: (s) => lines.push(String(s)) });
+  const row = lines.join('\n').split('\n').find((l) => /chat-client approvals \(preview\)/.test(l)) ?? '';
+  check('doctor shows a row for chat-client approvals when the preview is on', /accepting the prompt approves nothing/.test(row) || /no prompt will be sent/.test(row), row.trim());
+  const off = [];
+  await doctor({ env: { ...process.env, LEEWAY_ELICIT: '' }, out: (s) => off.push(String(s)) });
+  check('doctor shows no such row while the preview is off', !off.join('\n').includes('chat-client approvals'));
+}
+
 /* ---- logs ---- */
 {
   const tokens = [link, ...serverLogs].filter((x) => /decide\?t=/.test(x)).map((u) => new URL(u).searchParams.get('t').split('.')[1]);

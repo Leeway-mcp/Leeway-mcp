@@ -175,6 +175,8 @@ const canonicalLine = (e, line) => JSON.stringify(e) === line.trim() && !badAmou
 // decoded text); a line still being written (no newline yet) is measured in bytes, as read. A character is at least one
 // byte and fitEntry keeps every line it writes to MAX_LINE bytes, so no line Leeway writes is ever refused.
 const MAX_LINE = 1 << 20;
+// wrong passphrases and codes on decision links the ledger cache keeps (the newest; far more than any guess budget counts)
+const LINK_FAILS_KEPT = 5000;
 const OVERLONG = `a line longer than ${MAX_LINE} characters`;
 const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that never ends)`;
 const overlong = (line) => line.length > MAX_LINE;
@@ -228,7 +230,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -522,7 +524,9 @@ function ingest(c, line) {
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
-  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused') { c.valid++; c.last = e; return; }
+  // a wrong one is also kept (time, request, channel) for the decision endpoint's guess budgets (decisions.js, red team AI-2)
+  if (e?.kind === 'link_auth_failed') { const t = Date.parse(e.at); if (Number.isFinite(t)) { c.linkFails.push({ t, approval: typeof e.approval === 'string' ? e.approval : null, chat: e.by === 'passphrase:chat-link', n: e.aggregate ? Math.max(0, Number(e.dropped) || 0) : 1 + Math.max(0, Number(e.dropped) || 0) }); if (c.linkFails.length > LINK_FAILS_KEPT) c.linkFails.splice(0, c.linkFails.length - LINK_FAILS_KEPT); } c.valid++; c.last = e; return; }
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
   if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
@@ -900,6 +904,16 @@ function rewindOf(c, m = readMark()) {
 }
 /** The head marker as stored (ledger.head.json), or null. For doctor. */
 export const ledgerHead = () => readMark();
+
+/**
+ * Wrong passphrases or codes on decision links recorded in the ledger (link_auth_failed) since `since` (ms), of chat-client
+ * links (`chat: true`, by passphrase:chat-link) or of the owner's other links (`chat: false`): [{t, approval, n}]. The
+ * decision endpoint's guess budgets count them, so restarting the process that serves /decide resets nothing (red team
+ * AI-2). Entries are read whatever the chain says: more counted failures only lock link approvals sooner.
+ */
+export function ledgerLinkFails({ since = 0, chat = false } = {}) {
+  return readLog().linkFails.filter((f) => f.t >= since && f.chat === Boolean(chat));
+}
 // The payment path: incremental chain state, this process's memory, and the head marker, checked like
 // ledgerRewind (the entry at the marker's seq must carry the marker's hash, whether or not entries follow it).
 // The marker normally names the last entry, so the common case reads nothing beyond the cache.

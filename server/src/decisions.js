@@ -65,7 +65,7 @@ import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL
 import { passkeyPreview, mintApprovalChallenge, verifyApprovalAssertion, discardChallenge, enrollmentFor, completeRegistration } from './passkeys.js';
 import { teamRequested, linkCanApprove, LINK_DECIDER } from './team.js';
 import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey } from './owner.js';
-import { approvalDecidedInLedger, recordEvent, isLookalikeReason } from './policy.js';
+import { approvalDecidedInLedger, recordEvent, isLookalikeReason, ledgerLinkFails } from './policy.js';
 import { approvalLines, formats } from './content.js';
 import { numEnv } from './config.js';
 
@@ -76,7 +76,7 @@ const LINK_TTL_MIN = numEnv('LEEWAY_DECISION_LINK_TTL_MIN', 15, { min: 0, max: 6
 const MAX_TTL_MS = 60 * 60_000;
 const SKEW_MS = 2 * 60_000;
 const MAX_PASS_TRIES = 5; // wrong passphrases or codes per request
-const GLOBAL_FAILS = 10, GLOBAL_WINDOW_MS = 60 * 60_000, LOCK_MS = 15 * 60_000; // across requests, per process
+const GLOBAL_FAILS = 10, GLOBAL_WINDOW_MS = 60 * 60_000, LOCK_MS = 15 * 60_000; // across requests (counted from the ledger too)
 
 function loadSecret(file = decisionSecretFile) {
   try {
@@ -236,16 +236,34 @@ export function passphraseTransportOk(req, base = decisionBaseUrl()) {
   try { host = new URL(base).hostname; } catch { return false; }
   return String(base).startsWith('http://') && loopbackHost(host) && loopback(req);
 }
-// Guess budgets, per process. Links sent to the owner's channels share one; chat-client links (ch: elicit, handed to an
-// MCP client that may be the agent) have their own, so guessing through them never locks the owner's other links.
+// Guess budgets. Links sent to the owner's channels share one; chat-client links (ch: elicit, handed to an MCP client that
+// may be the agent) have their own, so guessing through them never locks the owner's other links. Each budget counts the
+// wrong ones this process saw AND those the ledger holds (link_auth_failed, every process writes one per wrong guess), the
+// larger of the two: restarting the process that serves /decide (an agent that controls a stdio server's lifecycle) no
+// longer resets the per-request or the hourly budget (red team AI-2).
 const newBudget = () => ({ tries: new Map() /* approval id -> wrong passphrases or codes */, fails: [] /* times, for the global budget */, until: 0 });
 const budgets = { link: newBudget(), elicit: newBudget() };
 const budgetOf = (payload) => (payload?.ch === ELICIT_CHANNEL ? budgets.elicit : budgets.link);
 /** Why link approvals (of this budget) are locked right now, or null. */
 function linkLock(now = Date.now(), b = budgets.link) {
   while (b.fails.length && now - b.fails[0] > GLOBAL_WINDOW_MS) b.fails.shift();
+  // the ledger's count for this budget in the last hour: at GLOBAL_FAILS or more, locked until LOCK_MS after the latest
+  const lf = ledgerFails(b, now - GLOBAL_WINDOW_MS);
+  if (lf.n >= GLOBAL_FAILS && lf.last + LOCK_MS > b.until) b.until = lf.last + LOCK_MS;
   return now < b.until ? `${b === budgets.elicit ? 'Approvals from chat-client links' : 'Link approvals'} are locked until ${new Date(b.until).toISOString().slice(11, 16)} UTC after ${GLOBAL_FAILS} wrong passphrases or codes in an hour. Approve in a terminal or in Telegram; denying still works.` : null;
 }
+// link_auth_failed entries of budget `b` since `since` (all of them, or one request's): their count and the latest time.
+// A ledger that cannot be read counts nothing here; this process's own counts still apply.
+function ledgerFails(b, since, id = null) {
+  try {
+    const xs = ledgerLinkFails({ since, chat: b === budgets.elicit }).filter((f) => id == null || f.approval === id);
+    return { n: xs.reduce((a, f) => a + f.n, 0), last: xs.reduce((a, f) => Math.max(a, f.t), 0) };
+  } catch { return { n: 0, last: 0 }; }
+}
+/** Wrong passphrases or codes for request `id` in budget `b`: this process's count or the ledger's, whichever is larger. */
+const triesFor = (b, id) => Math.max(b.tries.get(id) || 0, ledgerFails(b, 0, id).n);
+/** Test hook: forget this process's guess counts, as a restart does (the ledger's counts stay). */
+export function _forgetGuessBudgets() { for (const k of Object.keys(budgets)) budgets[k] = newBudget(); }
 /** One wrong passphrase or code: counted for the request and globally (in its budget), written to the ledger for spend radar. */
 function failedAttempt(id, by, now = Date.now(), b = budgets.link) {
   b.tries.set(id, (b.tries.get(id) || 0) + 1);
@@ -382,7 +400,7 @@ export async function handleDecision(req, res, url) {
       if (fromChat && !ownerKeyConfigured()) return nothing(res, 403, `This link was opened from your chat client and approves only with your owner passphrase, but no owner key is configured. Approve ${record.id} in a terminal or in Telegram.`);
       const lock = linkLock(Date.now(), budget);
       if (lock) return nothing(res, 429, lock);
-      const used = budget.tries.get(record.id) || 0;
+      const used = triesFor(budget, record.id);
       if (used >= MAX_PASS_TRIES) return nothing(res, 429, `Too many wrong ${ownerKeyConfigured() ? 'passphrases' : 'codes'} for ${record.id}: this link is locked. Approve in a terminal or in Telegram.`);
       if (form.get('pk_nonce') != null && fromChat) {
         // a chat-client link approves only with the owner passphrase: no passkey, even with the preview on

@@ -17,7 +17,8 @@ import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls } from './data.js';
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
-import { configErrors } from './config.js';
+import { configErrors, elicitSetting } from './config.js';
+import { elicitationLinkProblem } from './decisions.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
@@ -165,7 +166,17 @@ function channelChecks(env, { ok, warn, bad }) {
     }
   }
   passkeyChecks(env, { ok, warn, bad });
+  elicitChecks(env, { ok, warn });
   return on;
+}
+
+/** Approvals opened from the chat client (preview, elicit.js). No row at all while LEEWAY_ELICIT is unset or off. */
+function elicitChecks(env, { ok, warn }) {
+  const s = elicitSetting(env);
+  if (!s.on) return; // an invalid value is a configuration error, listed with the others
+  const problem = elicitationLinkProblem();
+  if (problem) warn('chat-client approvals (preview)', `on, but no prompt will be sent: ${problem}`, 'see docs/design/elicitation-approvals.md (settings); the other approval channels work as before');
+  else ok('chat-client approvals (preview)', `stdio only: a parked request opens your decision page in a client that supports URL elicitation; accepting the prompt approves nothing, only your owner passphrase on the page does · guess budgets counted from the ledger too, so a restart resets nothing · preview: real-client run pending`);
 }
 
 /** Passkey approvals (preview, passkeys.js). No row at all while LEEWAY_PASSKEY is unset or off. */
