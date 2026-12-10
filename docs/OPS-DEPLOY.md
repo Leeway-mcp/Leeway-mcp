@@ -272,15 +272,20 @@ behind `leeway.icu/api/crew`, the bot @LeewayProBot, Wallet Watch (alerts throug
 hosted relay, webhook `leeway.icu/api/crew/hook/<feed id>`), agent profiles (M5: files served at `leeway.icu/agent/` by a
 tiny separate container, C6b), the hourly pass re-check and a one-minute due sweep, with one SQLite file.
 
-**What ships.** The branch `feat/crew-launch` is today's `main` plus `release/crew`: Crew Pass M1 to M5, the Leeway
+**What ships.** The branch `crew/launch-ready` is `main` (at 20b4451, 2026-12-10) plus `release/crew`, `feat/crew-launch` and `feat/bot-polish`: Crew Pass M1 to M5, the bot's public front door, the Leeway
 Ops site parts (cookie consent, opt-in first-party analytics, the feedback form; they degrade quietly when Ops is not
 running: analytics send nothing and the form offers email), and the no-holder-payouts cleanup. Nothing in it changes
 the MCP server package or Leeway Guard.
 
-**Soft launch first.** `community/crew/config.json` has `"launched": false`. With the service running, the bot, join
-links, Wallet Watch, agent alerts and profiles all work for whoever uses them, while every Crew Pass label on the site
-says "coming soon" (crew.html, token.html, index.html, rewards.html, docs.html; check-site-claims enforces it). The
-launch switch (C11) only flips those labels to "live". Nothing on the server changes with it.
+**Soft launch first, one switch.** `community/crew/config.json` has `"launched": false`. While it is false, every Crew
+Pass label on the site says "coming soon" (crew.html, token.html, index.html, rewards.html, docs.html; check-site-claims
+enforces it) and the bot answers exactly as the bot-only service of part 2a does: the Crew Pass commands (`/crew`,
+`/watch`, `/alerts`, ...) and the ⛵ button say "coming soon", groups get the public commands. Two exceptions: the owner
+(`CREW_OWNER_ID`) gets every command, to test the soft launch with real wallets, and an account that is already a member
+keeps full access (so switching back to false never locks anyone out of `/status`, `/unwatch` or `/delete`). `/myid`
+answers everyone. The launch switch (C11) flips the site labels and, at the same moment, opens the bot: the service
+re-reads `config.json` from its checkout on every message, so no restart is needed once it runs from the auto-pulled
+main checkout (C9); before C9, pull `/opt/leeway/crew-src` after the switch commit.
 
 **Order: crew service first, then the site.** C0 to C7 bring the service and `/api/crew` up from a separate checkout of
 the branch; the current site never calls `/api/crew`, so this breaks nothing. Only then `main` moves (C8) and the gate
@@ -293,7 +298,7 @@ after, or not at all.
 |---|---|---|
 | The @LeewayProBot token (the current one; the owner keeps it) | typed at a hidden prompt in C3, into `/opt/leeway/crew/crew.env` only | never in the repo, a chat, a ticket or a command line. No other process may poll it (C3 checks) |
 | `CREW_OWNER_ID`: your **numeric** Telegram id | C3 | @userinfobot answers `Id: 123456789`; or leave it empty, start (C4), send `/myid` to the bot, add it and restart. It is the only account that can approve agent profiles and it gets the owner alarms |
-| The go to push `feat/crew-launch` | C1 | branch only, not `main` |
+| The go to push `crew/launch-ready` | C1 | branch only, not `main` |
 | The go to move `main` | C8 | publishes the pages ("coming soon") |
 | The go to flip the launch switch | C11 | after the soft launch looks right |
 | Optional: a paid Base RPC URL | `CREW_WATCH_RPC_BASE` in C3 | without it Base runs in curated scope (USDC, WETH, cbBTC, DAI, AERO, Permit2) |
@@ -337,8 +342,8 @@ git fetch origin && git rev-parse origin/main | tee ~/leeway-main-before-crew.tx
 
 ```sh
 git fetch origin
-git merge-base --is-ancestor origin/main feat/crew-launch && echo "contains main" || echo "main moved: see 'If main moved' in C8 first"
-git push origin feat/crew-launch
+git merge-base --is-ancestor origin/main crew/launch-ready && echo "contains main" || echo "main moved: see 'If main moved' in C8 first"
+git push origin crew/launch-ready
 ```
 
 ### C2. A temporary checkout, and the community dependencies
@@ -347,7 +352,7 @@ git push origin feat/crew-launch
 
 ```sh
 sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 755 /opt/leeway/crew-src
-git clone -q --depth 1 --branch feat/crew-launch https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/crew-src
+git clone -q --depth 1 --branch crew/launch-ready https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/crew-src
 git -C /opt/leeway/crew-src log -1 --oneline                     # the head you pushed in C1
 # viem for the API (signatures, balances); files owned by the deploy user, npm cache in the container's /tmp
 sudo docker run --rm --user "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm -v /opt/leeway/crew-src/community:/c -w /c \
@@ -547,8 +552,8 @@ curl -sI https://leeway.icu/agent/none-yet.json | head -1       # 404 as well
 ### C7. Check before the site moves
 
 **[Telegram]**: `/help`, `/privacy` and `/myid` answer; `/alerts` answers (agent alerts on); `/queue` answers you as the
-owner ("No agent profile waits for review"); `/crew` gives a join link (do not share it yet: `crew/join.html` is not on
-the site until C8).
+owner ("No agent profile waits for review"); `/crew` gives you (the owner) a join link (do not share it yet:
+`crew/join.html` is not on the site until C8). From any other account `/crew` answers "coming soon" until C11.
 
 ### C8. Move `main` (owner's go)
 
@@ -557,7 +562,7 @@ the site until C8).
 ```sh
 git fetch origin
 git checkout main && git merge --ff-only origin/main             # local main = remote main
-git merge --ff-only origin/feat/crew-launch                      # exactly the commit CI and the review saw
+git merge --ff-only origin/crew/launch-ready                      # exactly the commit CI and the review saw
 node server/scripts/check-site-claims.mjs                        # must pass
 git push origin main
 ```
@@ -569,12 +574,12 @@ Then CI runs on `main`; the gate (part 1) fast-forwards `/opt/leeway/repo` withi
 re-run the suites, push the branch, and start C8 again:
 
 ```sh
-git checkout feat/crew-launch && git pull --ff-only origin feat/crew-launch
+git checkout crew/launch-ready && git pull --ff-only origin crew/launch-ready
 git merge origin/main                                            # resolve conflicts if any
 # run tests with HOME, USERPROFILE, TEMP/TMP/TMPDIR and LEEWAY_LEDGER/GRANTS/APPROVALS/SESSIONS pointed at a scratch folder
 (cd community && npm ci && npm test && npm run test:crew && npm run test:crew-watch && npm run test:crew-m45 && npm run test:ops)
 (cd server && npm ci && npm test) && node server/scripts/check-site-claims.mjs
-git push origin feat/crew-launch
+git push origin crew/launch-ready
 ```
 
 If that merge changed `community/`, update the service's checkout too **[server]** (no `sudo` for git):
@@ -658,14 +663,16 @@ node server/scripts/check-site-claims.mjs                        # must pass
 git commit -am "Crew Pass: launched" && git push origin main     # the gate publishes it after green CI
 ```
 
-Nothing on the server changes: the switch only flips the site's labels, and check-site-claims refuses a page whose
-labels do not match `launched`.
+The same commit opens the bot for everyone: the crew service reads `launched` from its checkout on every message.
+After C9 the 10-minute auto-pull brings it; before C9 run **[server]** `git -C /opt/leeway/crew-src pull -q --ff-only`
+(deploy user, no `sudo`; the switch commit must then be on the branch the checkout follows). check-site-claims refuses
+a page whose labels do not match `launched`.
 
 ### Roll back
 
 | What went wrong | Roll back | Effect |
 |---|---|---|
-| The launch was announced too early | **[laptop]** set `"launched": false`, `node server/scripts/crew-claims.mjs --apply-launch`, check, commit, push | labels say "coming soon" again; the service keeps running |
+| The launch was announced too early | **[laptop]** set `"launched": false`, `node server/scripts/crew-claims.mjs --apply-launch`, check, commit, push | labels and the bot say "coming soon" again for new accounts; members keep access; the service keeps running |
 | The site misbehaves after C8 | the site rollback below | the old pages return after green CI; the service keeps running from `/opt/leeway/crew-src` (before C9) |
 | The service misbehaves | **[server]** `cd /opt/leeway/crew && sudo docker compose stop crew` (`start` to resume) | the bot stops answering, the join page shows an error, Wallet Watch and alerts pause; data is kept |
 | `/api/crew` must close | **[server]** restore `/root/leeway.caddy.bak-crew-<date>` to `/opt/edge/sites/leeway.caddy`, validate, reload | `/api/crew` answers with the site again; other projects untouched |
@@ -734,10 +741,10 @@ paid period may still be running.
 ## 3. Leeway Ops (wave 2) reference
 
 Leeway Ops is the self-hosted backend for the site's cookie consent, opt-in first-party analytics and feedback tickets,
-plus the owner dashboard at `ops.leeway.icu`. Its site parts ship with `feat/crew-launch` (C8). The Ops service itself
+plus the owner dashboard at `ops.leeway.icu`. Its site parts ship with `crew/launch-ready` (C8). The Ops service itself
 is separate from Crew Pass: the crew service only shares code from `community/ops/lib/` (IP truncation, rate limits,
 the trusted-proxy rule), not the running Ops service. These steps were written for the wave 2 branch; today they run
-from a checkout of `feat/crew-launch`, and git on the server always runs as the deploy user, without `sudo`.
+from a checkout of `crew/launch-ready`, and git on the server always runs as the deploy user, without `sudo`.
 
 ### Why this order
 
@@ -770,7 +777,7 @@ name before anything is reloaded.
 
 ### 1. Push the branch (not `main`)
 
-The branch is `feat/crew-launch`, pushed in C1 (owner's go). Nothing else to push for Ops.
+The branch is `crew/launch-ready`, pushed in C1 (owner's go). Nothing else to push for Ops.
 
 ### 2. A separate checkout for Leeway Ops (temporary)
 
@@ -778,7 +785,7 @@ The branch is `feat/crew-launch`, pushed in C1 (owner's go). Nothing else to pus
 
 ```sh
 sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 755 /opt/leeway/ops-src
-git clone -q --depth 1 --branch feat/crew-launch https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/ops-src
+git clone -q --depth 1 --branch crew/launch-ready https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway/ops-src
 ```
 
 ### 3. Secrets: password, authenticator, proxy secret

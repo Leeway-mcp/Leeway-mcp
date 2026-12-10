@@ -211,7 +211,7 @@ export function createPublicCommands({ sources, now = Date.now }) {
       '',
       q('Found a bug?', `Report it privately: ${LINKS.report} (or ${SECURITY_EMAIL}). Please don't post it in a chat. Valid security reports can win in Break Leeway.`),
       '',
-      q('What is $LEEWAY for?', 'Access: Crew Pass perks for holders, coming soon. Burns: hosted services will be paid by burning, and every burn is public (/burns). Bounty: Break Leeway prizes are paid in $LEEWAY. There are no holder rewards, no staking and no payouts. Leeway and Guard never need the token.'),
+      q('What is $LEEWAY for?', `Access: ${sources.crewLaunched() ? `Crew Pass, holder access to hosted Leeway features (${LINKS.crew})` : 'Crew Pass, holder access to hosted Leeway features, coming soon'}. Burns: hosted services will be paid by burning, and every burn is public (/burns). Bounty: Break Leeway prizes are paid in $LEEWAY. There are no holder rewards, no staking and no payouts. Leeway and Guard never need the token.`),
       '',
       q('Where do I follow Leeway?', `Channel: ${LINKS.channel} · X: ${LINKS.x} · Website: ${LINKS.website}`),
       '',

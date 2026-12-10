@@ -1,5 +1,7 @@
-// Leeway Crew Pass bot: @LeewayProBot (docs/telegram/BOT.md). Private chats only; started by server.mjs when
-// CREW_BOT_TOKEN is set (env only, never logged, never a token of another Leeway bot).
+// Leeway Crew Pass bot: @LeewayProBot (docs/telegram/BOT.md). Crew Pass commands in private chats only; started by
+// server.mjs when CREW_BOT_TOKEN is set (env only, never logged, never a token of another Leeway bot). With the public
+// front door (community/probot) groups get the public commands, exactly as from the bot-only service, and while
+// config.json "launched" is false the Crew Pass commands answer "coming soon" (owner and existing members excepted).
 //
 // Commands (the same list as the bot's menu):
 //   /crew                what Crew Pass is, plus a one-time join link (10 minutes, single use, this account only)
@@ -29,6 +31,7 @@ import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, graceLine, moveMessage, passView, utc } from './lib/recheck.mjs';
 import { RETENTION } from './lib/store.mjs';
 import { chainConfig, coverageOf } from './lib/watch/chains.mjs';
+import { createProBot, looksSecret } from '../probot/bot.mjs';
 
 const SYMBOL_LABEL = { CBBTC: 'cbBTC' };
 /**
@@ -86,7 +89,14 @@ export const PRIVACY_LINES = Object.freeze([
  * @param {object} [o.billing]    burn-to-pay for non-members (lib/alerts-billing.mjs)
  * @param {object} [o.profiles]   agent profiles (lib/profiles.mjs); null = /profile says it is not switched on
  * @param {object} [o.front]      the public front door (probot/commands.mjs createPublicCommands): /start with its quick-link
- *                                keyboard, /burns /bounty /release /guard /faq and their buttons; null = /start shows /help
+ *                                keyboard, /burns /bounty /release /guard /faq and their buttons; null = /start shows /help.
+ *                                With it, groups get the bot-only service's behaviour (probot/bot.mjs: commands and mentions
+ *                                only, never personal data), so taking the token over from leeway-probot changes nothing there
+ * @param {Function} [o.launched] -> true once Crew Pass is launched (default: front.crewLaunched(), which re-reads
+ *                                community/crew/config.json "launched", else cfg.launched). While false, the Crew Pass
+ *                                commands answer "coming soon" exactly like the bot-only service, except for the owner
+ *                                (CREW_OWNER_ID, to test the soft launch) and accounts that are already members (a rollback
+ *                                of the switch never locks anyone out of /status, /unwatch, /privacy or /delete)
  */
 export function createCrewBot(o) {
   const { store, cfg, linker, holding, exclusions } = o;
@@ -95,6 +105,7 @@ export function createCrewBot(o) {
   const billing = o.billing || null;
   const profiles = o.profiles || null;
   const front = o.front || null;
+  const launched = typeof o.launched === 'function' ? o.launched : front ? () => front.crewLaunched() === true : () => cfg.launched === true;
   const fetchImpl = o.fetchImpl || globalThis.fetch;
   const coverage = (key) => {
     try { return watch?.coverage?.(key) || coverageOf(chainConfig(key)); } catch { return null; }
@@ -110,6 +121,8 @@ export function createCrewBot(o) {
   };
   const owner = /^\d{1,15}$/.test(String(o.ownerId ?? '').trim()) ? String(o.ownerId).trim() : ''; // never a partial match
   const api = makeTelegram(o.token, fetchImpl);
+  // Groups and plain private text: the bot-only service's handler on the same token (it only answers the update it got).
+  const frontBot = front ? (o.frontBot || createProBot({ token: o.token, front, fetchImpl, now, log: (m) => log(`front: ${m}`), username: cfg.botUsername || 'LeewayProBot', setMenu: false })) : null;
   const cmdLimit = limiter(BOT_LIMITS.commands.max, BOT_LIMITS.commands.windowMs, now);
   const watchLimit = limiter(BOT_LIMITS.watchEdits.max, BOT_LIMITS.watchEdits.windowMs, now);
   const allLimit = limiter(BOT_LIMITS.all.max, BOT_LIMITS.all.windowMs, now);
@@ -676,18 +689,26 @@ export function createCrewBot(o) {
     for (const c of FRONT_COMMANDS) commands[c] = () => front.commands[c]();
   }
   const unknown = () => `I understand ${[...COMMANDS, ...(front ? FRONT_COMMANDS : [])].join(' ')}.`;
+  // Before the launch switch: what the bot-only service (leeway-probot) answers, so the hand-over is invisible.
+  const SOON = '⛵ <b>Crew Pass</b> is coming soon.\n\nFollow https://t.me/leewaymcp for the launch. Until then: /help';
+  const NOT_A_COMMAND = "I don't know that command. Here is what I can do: /help";
+  const crewSoon = () => (front ? front.crewSoon() : SOON);
+  /** Crew Pass is not launched and this account is neither the owner nor already a member: show "coming soon". */
+  const preview = (uid) => !launched() && !(owner && uid === owner) && !store.getMemberByTg(uid);
+  const PREVIEW_OPEN = new Set(['/myid']); // harmless for anyone: the sender's own id (CREW_OWNER_ID setup)
 
   /** A button of the front door's keyboards (private chats only). The Crew Pass button gives the join link once launched. */
   async function handleCallback(cq) {
     const ack = (text, alert = false) => api('answerCallbackQuery', { callback_query_id: cq.id, ...(text && { text, show_alert: alert }) })
       .catch((e) => log(`answerCallbackQuery failed: ${String(e.message).slice(0, 120)}`));
     const chat = cq?.message?.chat;
+    if (frontBot && (chat?.type === 'group' || chat?.type === 'supergroup')) return frontBot.handleUpdate({ callback_query: cq });
     if (!front || !cq?.from || cq.from.is_bot || chat?.type !== 'private' || typeof cq.data !== 'string') { if (cq?.id) await ack(); return null; }
     const uid = String(cq.from.id);
     if (allLimit.hit(uid) || cmdLimit.hit(uid)) { await ack('Too many taps. Please wait a minute.'); return null; }
     let r = null;
     try {
-      r = cq.data === 'pb:crew' && front.crewLaunched() && isOpen(cfg) ? { out: cmdCrew({ from: cq.from, chat }) } : await front.onCallback(cq.data);
+      r = cq.data === 'pb:crew' && launched() && isOpen(cfg) ? { out: cmdCrew({ from: cq.from, chat }) } : await front.onCallback(cq.data);
     } catch (e) { log(`button failed: ${String(e.message).slice(0, 160)}`); r = { toast: 'Something went wrong. Please try again in a minute.' }; }
     if (!r) { await ack(); return null; }
     await ack(r.toast, !!r.alert);
@@ -718,6 +739,8 @@ export function createCrewBot(o) {
   async function handleUpdate(update) {
     if (update?.callback_query) return handleCallback(update.callback_query);
     const msg = update?.message;
+    // groups: the public commands and mentions only, through the bot-only handler (never a member's data)
+    if (frontBot && msg && (msg.chat?.type === 'group' || msg.chat?.type === 'supergroup')) return frontBot.handleUpdate(update);
     if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot) return null;
     const doc = msg.document && typeof msg.document === 'object' ? msg.document : null;
     const text = typeof msg.text === 'string' ? msg.text : typeof msg.caption === 'string' ? msg.caption : doc ? '' : null;
@@ -730,11 +753,17 @@ export function createCrewBot(o) {
     const sender = store.getMemberByTg(uid);
     const resumed = !!sender?.botBlockedAt && store.setBotBlocked(sender.id, false);
     let out;
+    const soon = preview(uid);
     try {
-      if (cmd && ownerCommands[cmd]) out = owner && uid === owner ? await ownerCommands[cmd](msg, arg) : unknown();
+      if (soon && cmd === '/help' && front) out = front.help();
+      else if (soon && cmd && cmd !== '/help' && COMMANDS.includes(cmd) && !PREVIEW_OPEN.has(cmd)) out = crewSoon();
+      else if (soon && cmd && ownerCommands[cmd]) out = NOT_A_COMMAND;
+      else if (cmd && ownerCommands[cmd]) out = owner && uid === owner ? await ownerCommands[cmd](msg, arg) : unknown();
       else if (cmd === '/profile') out = await cmdProfile(msg, arg, { full, doc });
       else if (cmd && commands[cmd]) out = await commands[cmd](msg, arg);
       else if (!cmd && drafts.has(uid) && (doc || text.trim().startsWith('{'))) out = await completeDraft(msg, text, doc);
+      else if (!cmd && looksSecret(text)) out = '⚠️ <b>That looks like a seed phrase or a private key.</b> Never send it to anyone, including this bot and anyone claiming to be Leeway. Delete the message now, and if it is a real one, move your funds to a new wallet. I did not store or log it.';
+      else if (soon && front) out = cmd ? NOT_A_COMMAND : "I'm a bot and I answer commands. Try /start or /help.";
       else out = unknown();
     } catch (e) {
       log(`command ${cmd} failed: ${String(e.message).slice(0, 160)}`);

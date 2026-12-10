@@ -47,7 +47,9 @@ Everyone gets these, in a private chat or in a group (commands and mentions only
 `/start` (welcome and quick-link buttons), `/burns`, `/bounty`, `/release`, `/guard`, `/faq`, `/help`. They live in
 [`community/probot/`](../../community/probot/README.md) and run either alone (the bot-only service,
 [docs/OPS-DEPLOY.md part 2a](../OPS-DEPLOY.md#2a-bot-only-leewayprobot-answers-without-crew-pass), which sets the menu to
-these seven at start) or inside the Crew Pass service, which adds the commands below.
+these seven at start) or inside the Crew Pass service, which adds the commands below. Inside the service, groups get exactly the bot-only
+behaviour, and while `launched` is false in `community/crew/config.json` the commands below answer "coming soon" (the
+owner and existing members excepted), so taking the token over from the bot-only service changes nothing for users.
 
 ## Commands
 

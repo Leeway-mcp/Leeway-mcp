@@ -61,7 +61,7 @@ export async function makeWorld(o = {}) {
   const alerts = createAlerts({ store, feedKey: FEED_KEY, billing, send, now, log, publicUrl: 'https://leeway.icu' });
   const profilesDir = path.join(dir, 'public', 'agent');
   const profiles = createProfiles({ store, dir: profilesDir, now, log, publicUrl: 'https://leeway.icu' });
-  const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now, log, fetchImpl: tg.fetch, ownerId: OWNER, alerts, billing, profiles });
+  const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now, log, fetchImpl: tg.fetch, ownerId: OWNER, alerts, billing, profiles, launched: () => true });
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, now, log, notify: reason === 'link' ? null : bot.notify });
   const recheck = () => runRecheck({ store, holding, cfg, exclusions, notify: bot.notify, now, log, sleep: async () => {} });
   const api = createCrewApi({ store, cfg, linker, now, log, evaluate, notify: bot.notify, alerts, allowLocalhost: true });

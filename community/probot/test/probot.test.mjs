@@ -478,7 +478,7 @@ const tick = (ms = 11_000) => { clock += ms; };
   const st = await say(801, '/start');
   const s = ctg.sent()[0];
   check('Crew Pass bot with the front door: /start is the same welcome with the same 7-button keyboard', /Welcome to Leeway/.test(st) && JSON.stringify(s.reply_markup.inline_keyboard) === JSON.stringify(front.start().buttons));
-  check('Crew Pass bot: /burns /bounty /release /guard /faq answered; /help keeps the Crew commands and points to them', /Burned:/.test(await say(802, '/burns')) && /Round 1/.test(await say(803, '/bounty')) && /leeway-mcp 1\.0\.3/.test(await say(804, '/release')) && /Leeway Guard/.test(await say(805, '/guard')) && /FAQ/.test(await say(806, '/faq')) && /\/crew/.test(await say(807, '/help')) && /Also: \/burns · \/bounty/.test(await say(808, '/help')));
+  check('Crew Pass bot: /burns /bounty /release /guard /faq answered; before the launch /help is the public help', /Burned:/.test(await say(802, '/burns')) && /Round 1/.test(await say(803, '/bounty')) && /leeway-mcp 1\.0\.3/.test(await say(804, '/release')) && /Leeway Guard/.test(await say(805, '/guard')) && /FAQ/.test(await say(806, '/faq')) && (await say(807, '/help')) === front.help().text);
   ctg.clear();
   const b = await crew.handleUpdate({ update_id: ++uid, callback_query: { id: 'c1', from: { id: 809 }, data: CALLBACKS.burns, message: { message_id: 1, chat: { id: 809, type: 'private' } } } });
   check('Crew Pass bot: the 🔥 Burns button answers in the chat', /Burned:/.test(b) && ctg.sent()[0].chat_id === 809 && ctg.acks().length === 1);
@@ -490,7 +490,40 @@ const tick = (ms = 11_000) => { clock += ms; };
   check('Crew Pass bot: ⛵ Crew Pass once launched → the /crew reply with the one-time join link', /Leeway Crew Pass/.test(c3) && /join\.html#c=TEST/.test(c3));
   setLaunched(false); ctg.clear();
   const gq = await crew.handleUpdate({ update_id: ++uid, callback_query: { id: 'c4', from: { id: 812 }, data: CALLBACKS.burns, message: { message_id: 1, chat: { id: -100812, type: 'supergroup' } } } });
-  check('Crew Pass bot stays private-only: a button in a group is answered without posting', gq === null && ctg.sent().length === 0);
+  check('Crew Pass bot: a button in a group is answered as the bot-only service answers it (public burns, in that group)', /Burned:/.test(gq) && ctg.sent()[0]?.chat_id === -100812);
+
+  // The hand-over from leeway-probot must be invisible: the same updates get the same replies from a standalone
+  // bot-only service and from the Crew Pass bot while "launched" is false (except /myid, which the owner needs).
+  const ptg = makeTg();
+  const solo = createProBot({ token: BOT_TOKEN, front, fetchImpl: ptg.fetch, now, log: () => {}, username: 'LeewayProBot' });
+  const NOW_S = Math.floor(clock / 1000);
+  const cases = [
+    ['private', '/start'], ['private', '/help'], ['private', '/crew'], ['private', '/status'], ['private', '/watch 0x' + '11'.repeat(20)],
+    ['private', '/alerts'], ['private', '/privacy'], ['private', '/delete'], ['private', '/faq'], ['private', '/nope'], ['private', 'hello there'],
+    ['private', 'abandon ability able about above absent absorb abstract absurd abuse access accident'],
+    ['supergroup', '/burns@LeewayProBot'], ['supergroup', '/status'], ['supergroup', '/crew@LeewayProBot'], ['supergroup', 'gm everyone'],
+    ['supergroup', 'hey @LeewayProBot what is this'], ['supergroup', '/burns@OtherBot'], ['group', '/faq'],
+  ];
+  let same = 0; const diffs = [];
+  for (const [i, [type, text]] of cases.entries()) {
+    const chat = type === 'private' ? { id: 900 + i, type } : { id: -1009000 - i, type };
+    const upd = () => ({ update_id: ++uid, message: { message_id: ++mid, date: NOW_S, chat, from: { id: 900 + i, first_name: 'T' }, text } });
+    const x = await solo.handleUpdate(upd()); const y = await crew.handleUpdate(upd());
+    if (x === y) same++; else diffs.push(`${type} ${text.slice(0, 20)}: ${String(x).slice(0, 60)} | ${String(y).slice(0, 60)}`);
+  }
+  check(`hand-over: ${cases.length} private and group updates get the same reply from the bot-only service and the Crew Pass bot (not launched)`, same === cases.length, diffs.join(' || '));
+  ctg.clear();
+  await crew.handleUpdate({ update_id: ++uid, message: { message_id: 77, date: NOW_S, chat: { id: -100777, type: 'supergroup' }, from: { id: 777 }, text: '/burns' } });
+  check('Crew Pass bot in a group: the reply is threaded to the command, like the bot-only service', ctg.sent()[0]?.reply_parameters?.message_id === 77);
+  const gs = await crew.handleUpdate({ update_id: ++uid, message: { message_id: 78, date: NOW_S, chat: { id: -100778, type: 'supergroup' }, from: { id: 778 }, text: '/status' } });
+  check("Crew Pass bot in a group: /status never shows anyone's pass", !/Your Crew Pass|Linked wallets/.test(String(gs)), gs);
+  setLaunched(true);
+  const live = await say(814, '/crew');
+  check('once launched (config re-read, no restart): /crew gives the one-time join link', /join\.html#c=TEST/.test(live), live);
+  check('once launched: /help lists the Crew Pass commands and the public ones', /\/crew/.test(await say(815, '/help')) && /Also: \/burns · \/bounty/.test(await say(816, '/help')));
+  check('once launched: the FAQ says Crew Pass is live with the page link, and still no payouts', front.faq().text.includes(`hosted Leeway features (${LINKS.crew})`) && /no payouts/.test(front.faq().text));
+  setLaunched(false);
+  check('not launched: the FAQ says coming soon', /hosted Leeway features, coming soon/.test(front.faq().text));
   ctg.updates.push({ update_id: 1, message: { message_id: 1, chat: { id: 813, type: 'private' }, from: { id: 813 }, text: '/faq' } });
   await crew.pollOnce({ timeout: 0 });
   check('Crew Pass bot with the front door polls for button presses too', JSON.stringify(ctg.calls.find((x) => x.method === 'getUpdates').body.allowed_updates) === JSON.stringify(['message', 'callback_query']));

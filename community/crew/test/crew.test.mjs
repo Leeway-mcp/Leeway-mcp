@@ -34,7 +34,7 @@ const exclFile = path.join(tmp, 'excluded.json');
 fs.writeFileSync(exclFile, JSON.stringify({ addresses: [] }));
 const mkCfg = (over = {}) => normalizeCrewConfig({ ...RAW, deployBlock: 100, confirmations: 5, thresholdTokens: '1000', exclusionsFile: exclFile, ...over }, HERE, {});
 
-function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
+function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = () => true } = {}) {
   const chain = makeChain();
   const cfg = mkCfg(cfgOver);
   const now = () => chain.nowMs();
@@ -46,7 +46,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   const log = (s) => logs.push(String(s));
   const linker = createLinker({ store, cfg, verifier, exclusions, now, log });
   const tg = makeTelegramFake();
-  const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now, log, fetchImpl: tg.fetch, ownerId: OWNER });
+  const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now, log, fetchImpl: tg.fetch, ownerId: OWNER, launched });
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, now, log, notify: reason === 'link' ? null : bot.notify });
   const recheck = () => runRecheck({ store, holding, cfg, exclusions, notify: bot.notify, now, log, sleep: async () => {} });
   let uid = 0;
@@ -892,6 +892,36 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   check('threshold null: the API answers 503 closed', res.status === 503 && res.body.error === 'closed' && (await req(CPORT, 'GET', '/api/crew/health')).body.open === false);
   for (const s of servers) s.close();
   check('API logs never contain a wallet address or a Telegram id', !w.logs.join('\n').match(/0x[0-9a-fA-F]{40}|8001/));
+}
+
+/* ================= the launch switch in the bot: "coming soon" until launched (owner and members excepted) ================= */
+{
+  check('config.json ships with the launch switch off (launched: false)', loadCrewConfig(path.join(HERE, 'config.json'), {}).launched === false);
+  check('config: launched must be a boolean', (() => { try { mkCfg({ launched: 'yes' }); return false; } catch { return true; } })() && mkCfg({ launched: true }).launched === true);
+  let on = false;
+  const g = world({ launched: () => on });
+  const gm = (tgId) => g.store.getMemberByTg(tgId);
+  let n = 9110;
+  for (const c of ['/crew', '/status', '/watch 0x' + '11'.repeat(20), '/watches', '/alerts', '/profile', '/wallets', '/privacy', '/delete', '/threshold 500']) {
+    const id = ++n; const out = await g.say(id, c);
+    check(`not launched: ${c.split(' ')[0]} from a new account answers "coming soon" and creates nothing`, /Crew Pass<\/b> is coming soon/.test(out) && !gm(id), out);
+  }
+  check('not launched: no member record and no join code for any new account', g.store.stats().members === 0, JSON.stringify(g.store.stats()));
+  check('not launched: /myid still answers (owner setup)', /9101/.test(await g.say(9101, '/myid')));
+  check('not launched: owner commands from others look unknown', /don't know that command/.test(await g.say(9102, '/queue')));
+  const own = await g.say(Number(OWNER), '/crew');
+  check('not launched: the owner gets the real /crew with a join link (soft-launch test)', /join\.html/.test(own), own);
+  const seed = await g.say(9103, 'abandon ability able about above absent absorb abstract absurd abuse access accident', { tick: false });
+  check('a private message that looks like a seed phrase gets the warning, never echoed or logged', /looks like a seed phrase/.test(seed) && !/abandon/.test(seed) && !g.logs.join('\n').includes('abandon'), seed);
+  // an existing member keeps full access when the switch goes back to false (rollback)
+  on = true;
+  await g.link(9104, acct(41));
+  check('launched: a new account links and gets the real /status', !!gm(9104) && /Your Crew Pass/.test(await g.say(9104, '/status')));
+  on = false;
+  check('switch back to false: an existing member still gets /status and /privacy (nobody is locked out)', /Your Crew Pass/.test(await g.say(9104, '/status')) && /Privacy/.test(await g.say(9104, '/privacy')));
+  check('switch back to false: a new account sees "coming soon" again', /coming soon/.test(await g.say(9105, '/crew')));
+  on = true;
+  check('the switch is read on every message (no restart needed)', !/coming soon/.test(await g.say(9105, '/crew')));
 }
 
 console.log(failed ? `\n${failed} crew check(s) failed, ${passed} passed` : `\ncrew: all ${passed} checks passed`);

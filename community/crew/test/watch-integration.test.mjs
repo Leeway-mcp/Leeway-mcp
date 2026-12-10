@@ -81,7 +81,7 @@ const watch = createCrewWatch({
   chains: ['base'], chainOverrides: { base: { rpc: 'https://rpc.invalid', scope: 'full', minRequestGapMs: 0, confirmations: 3, rescanBlocks: 6 } },
   fetchImpl: base.fetch, addressSecurity: async () => ({ phishing_activities: '0' }), getJSON, blocklist: () => new Map(), now: wnow, sleep: wsleep, env: {},
 });
-const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now: () => chain.nowMs(), log, fetchImpl: tg.fetch, watch });
+const bot = createCrewBot({ token: BOT_TOKEN, store, cfg, linker, holding, exclusions, now: () => chain.nowMs(), log, fetchImpl: tg.fetch, watch, launched: () => true });
 const recheck = () => runRecheck({ store, holding, cfg, exclusions, notify: bot.notify, now: () => chain.nowMs(), log, sleep: async () => {} });
 let uid = 0;
 const say = (from, text) => { chain.head++; return bot.handleUpdate({ update_id: ++uid, message: { message_id: uid, chat: { id: from, type: 'private' }, from: { id: from }, text } }); };

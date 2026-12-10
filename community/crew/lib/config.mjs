@@ -74,6 +74,7 @@ export function normalizeCrewConfig(raw, baseDir = HERE, env = {}) {
   if (crewTier.wallets < freeTier.wallets) throw new Error('crew config: crewTier.wallets must be at least freeTier.wallets');
   const launchChains = Array.isArray(c.launchChains) ? c.launchChains.map((k) => String(k)) : [];
   if (!launchChains.length || launchChains.some((k) => !CHAINS[k]) || new Set(launchChains).size !== launchChains.length) throw new Error(`crew config: launchChains must be a non-empty list of ${Object.keys(CHAINS).join(', ')}`);
+  if (c.launched !== undefined && typeof c.launched !== 'boolean') throw new Error('crew config: launched must be true or false');
   const botUsername = env.CREW_BOT_USERNAME || c.botUsername || null;
   if (botUsername !== null && !/^[A-Za-z][A-Za-z0-9_]{3,30}[Bb][Oo][Tt]$/.test(String(botUsername).replace(/^@/, ''))) throw new Error('crew config: botUsername (CREW_BOT_USERNAME) must be a Telegram bot username (ends in "bot"), without the @');
   const out = {
@@ -84,6 +85,7 @@ export function normalizeCrewConfig(raw, baseDir = HERE, env = {}) {
     windowHours, graceHours, windowMs: windowHours * HOUR, graceMs: graceHours * HOUR,
     freeTier, crewTier, launchChains,
     botUsername: botUsername ? String(botUsername).replace(/^@/, '') : null,
+    launched: c.launched === true, // the one launch switch: false = Crew Pass "coming soon" on the site and in the bot
     linkedWalletsMax: posInt(c.linkedWalletsMax ?? 10, 'linkedWalletsMax', { max: 50 }),
     codeTtlMs: posInt(c.codeTtlMinutes ?? 10, 'codeTtlMinutes', { max: 60 }) * 60_000,
     nonceTtlMs: posInt(c.nonceTtlMinutes ?? 10, 'nonceTtlMinutes', { max: 60 }) * 60_000,
