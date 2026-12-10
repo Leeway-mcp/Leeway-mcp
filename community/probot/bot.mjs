@@ -8,8 +8,10 @@
 //
 // Env: PROBOT_TOKEN (required), PROBOT_USERNAME (default LeewayProBot: refuses to run a token of another bot),
 // PROBOT_DATA_DIR (keeps the polling offset; default: memory only), PROBOT_HEARTBEAT (file touched after each poll),
-// PROBOT_SET_MENU=0 (do not replace the command menu at start), PROBOT_RPC_URL (Robinhood Chain RPC), and the buy feed's
-// PROBOT_BUY_* settings (probot/buys.mjs; off unless PROBOT_BUY_CHATS lists group chat ids).
+// PROBOT_SET_MENU=0 (do not replace the command menu at start), PROBOT_RPC_URL (Robinhood Chain RPC), the buy feed's
+// PROBOT_BUY_* settings (probot/buys.mjs; off unless PROBOT_BUY_CHATS lists group chat ids), and the chat guard's
+// PROBOT_GUARD_* settings (probot/chatguard.mjs; off unless PROBOT_GUARD_CHATS lists group chat ids; CREW_OWNER_ID gets
+// its impersonation notices).
 //
 // Behaviour:
 //   private chats: every command; other text gets a short pointer to /help (and a warning when it looks like a seed
@@ -18,8 +20,12 @@
 //                  mentioned. Nothing else, no greetings on join, no replies to old messages after a restart.
 //                  /chatid answers group admins only (the id to put in PROBOT_BUY_CHATS); /buys exists only in the chats
 //                  of PROBOT_BUY_CHATS.
-//   never first:   every reply goes to the chat the update came from, as an answer to it. No broadcast, no DM. The one
-//                  exception is the buy feed, which posts only to the group chats listed in PROBOT_BUY_CHATS.
+//   never first:   every reply goes to the chat the update came from, as an answer to it. No broadcast, no DM. The
+//                  exceptions are the buy feed, which posts only to the group chats listed in PROBOT_BUY_CHATS, and the
+//                  chat guard, which acts only in the group chats of PROBOT_GUARD_CHATS (and may notify CREW_OWNER_ID).
+//   chat guard:    in PROBOT_GUARD_CHATS only (probot/chatguard.mjs): every group message is checked first (seed phrases
+//                  and keys deleted, fake contract addresses answered with /ca, scam links of new members deleted, staff-
+//                  like names of new members flagged, a batched welcome); /guard status|on|off and /warn for group admins.
 //   rate limits:   per user, per group, per group and command (a repeat within 30 s is dropped), and overall.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +38,7 @@ import { BOT_USERNAME, redact } from './lib.mjs';
 import { BIP39_ENGLISH } from './bip39-english.mjs';
 import { createBuyFeedFromEnv } from './buys.mjs';
 import { createAnimationSender, makeTelegramUpload } from './animations.mjs';
+import { createChatGuardFromEnv } from './chatguard.mjs';
 
 export const LIMITS = Object.freeze({
   user: { max: 6, windowMs: 60_000 }, // commands + button presses per Telegram user
@@ -75,6 +82,7 @@ export const looksSecret = (s) => {
  * @param {object|false} [o.animations] the buy posts' animation sender (probot/animations.mjs); default one built on this
  *                                  token and fetch, caching Telegram file_ids in o.animationCacheFile; false = text only
  * @param {string|null} [o.animationCacheFile]
+ * @param {object|null} [o.chatGuard] the chat guard (probot/chatguard.mjs), default front.chatGuard; null/absent = off
  */
 export function createProBot(o) {
   const now = o.now || Date.now;
@@ -83,7 +91,10 @@ export function createProBot(o) {
   const log = (m) => rawLog(redact(m, token));
   const front = o.front || createPublicCommands({ sources: createSources({ now, log, ...(o.sources || {}) }), now, buys: o.buys || null });
   const buys = o.buys || front.buys || null;
+  const guard = o.chatGuard || front.chatGuard || null;
   const api = makeTelegram(token, o.fetchImpl || globalThis.fetch);
+  /** What the chat guard gets from this runner: the Telegram client, the bot's own id, and the /ca text. */
+  const guardIo = { api, botId: Number(token.split(':')[0]) || null, contract: () => front.contract().text };
   const animations = o.animations === false ? null : o.animations || createAnimationSender({ api, upload: makeTelegramUpload(token, o.fetchImpl || globalThis.fetch), cacheFile: o.animationCacheFile || null, log });
   let lastPollOkAt = null; let lastPollConflictAt = -Infinity;
   const expected = String(o.username || BOT_USERNAME).replace(/^@/, '');
@@ -194,7 +205,17 @@ export function createProBot(o) {
     return null;
   }
 
-  async function onMessage(msg) {
+  /** The chat guard sees every message of its groups first; { stop } means it handled the message (nothing else runs). */
+  async function guardMessage(msg, opts) {
+    if (!guard || !isGroup(msg?.chat) || !guard.active(msg.chat.id)) return null;
+    try { return await guard.onMessage(msg, guardIo, opts); } catch (e) { log(`chat guard failed: ${String(e.message).slice(0, 160)}`); return null; }
+  }
+  /** /guard status|on|off and /warn in a group: group admins only (anyone else: /warn is silence, /guard is the extension info). */
+  const guardCommand = (group, cmd, arg) => !!guard && group && (cmd === '/warn' || (cmd === '/guard' && /^(status|on|off)$/i.test(String(arg || '').trim())));
+
+  async function onMessage(msg, { edited = false } = {}) {
+    const g = await guardMessage(msg, { edited });
+    if (g?.stop || edited) { if (!g?.stop) stats.ignored++; return null; }
     const chat = msg.chat; const from = msg.from;
     // an anonymous group admin writes as the group itself (from = @GroupAnonymousBot, sender_chat = the group)
     const anonAdmin = !!(chat && msg.sender_chat && msg.sender_chat.id === chat.id);
@@ -208,6 +229,15 @@ export function createProBot(o) {
     if (m) {
       if (m[2] && m[2].toLowerCase() !== me) { stats.ignored++; return null; } // a command for another bot
       const cmd = m[1].toLowerCase();
+      if (guardCommand(group, cmd, m[3])) {
+        if (await limitedUser(from, chat)) return null;
+        if (await isGroupAdmin(msg)) {
+          let r = null;
+          try { r = await guard.command(msg, cmd, String(m[3] || '').slice(0, 64), guardIo); } catch (e) { log(`chat guard command failed: ${String(e.message).slice(0, 160)}`); }
+          return r?.text ? answer(chat, msg.message_id, r.text) : null;
+        }
+        if (cmd === '/warn') { stats.ignored++; return null; } // not an admin: silence
+      }
       // group-only extras: /chatid (admins only, the id for PROBOT_BUY_CHATS) and /buys (only in the buy feed's chats)
       const extra = group && (cmd === '/chatid' || (cmd === '/buys' && !!buys?.isBuyChat(chat.id)));
       const known = cmd === '/start' || front.commands[cmd] || CREW_ONLY.includes(cmd) || extra;
@@ -250,6 +280,12 @@ export function createProBot(o) {
     const chat = cq.message?.chat;
     if (!cq.from || cq.from.is_bot || !chat || typeof cq.data !== 'string' || !(isGroup(chat) || chat.type === 'private')) { await reply(); stats.ignored++; return null; }
     if (userLimit.hit(String(cq.from.id))) { stats.dropped++; await reply('Too many taps. Please wait a minute.'); return null; }
+    if (cq.data.startsWith('cg:')) { // the chat guard's "Approve" button (group admins only, checked by the guard)
+      let r = { toast: '' };
+      if (guard && isGroup(chat)) { try { r = await guard.onCallback(cq, guardIo); } catch (e) { log(`chat guard button failed: ${String(e.message).slice(0, 160)}`); r = { toast: 'Something went wrong. Please try again in a minute.' }; } }
+      await reply(r.toast || undefined, !!r.alert);
+      return r.toast || null;
+    }
     if (isGroup(chat) && limitedGroup(chat, cq.data)) { await reply('Just posted above ☝️'); return null; }
     let r = null;
     try { r = await front.onCallback(cq.data); } catch (e) { log(`button ${cq.data.slice(0, 20)} failed: ${String(e.message).slice(0, 160)}`); r = { toast: 'Something went wrong. Please try again in a minute.' }; }
@@ -264,8 +300,24 @@ export function createProBot(o) {
     pruneMaps();
     if (u?.callback_query) return onCallback(u.callback_query);
     if (u?.message) return onMessage(u.message);
+    if (u?.edited_message) return onMessage(u.edited_message, { edited: true }); // only the chat guard looks at edits
+    if (u?.chat_member && guard && isGroup(u.chat_member.chat)) {
+      try { return await guard.onChatMember(u.chat_member, guardIo); } catch (e) { log(`chat guard failed: ${String(e.message).slice(0, 160)}`); return null; }
+    }
     stats.ignored++;
     return null;
+  }
+
+  /** Telegram update types: messages and buttons; with the chat guard on also edited messages and chat_member (joins). */
+  const allowedUpdates = () => ['message', 'callback_query', ...(guard?.allowedUpdates || [])];
+  /** The chat guard's clock (batched welcome, removing its warnings after a minute), every 5 s while polling. -> stop() */
+  function startGuard({ signal } = {}) {
+    if (!guard?.enabled) return () => {};
+    const t = setInterval(() => { guard.tick(guardIo).catch((e) => log(`chat guard tick failed: ${String(e.message).slice(0, 120)}`)); }, 5000);
+    t.unref?.();
+    const stop = () => clearInterval(t);
+    signal?.addEventListener?.('abort', stop, { once: true });
+    return stop;
   }
 
   function saveOffset() {
@@ -279,7 +331,7 @@ export function createProBot(o) {
   /** One long-poll round; the offset is saved after each update, so a restart never replays or skips one. */
   async function pollOnce({ timeout = 30 } = {}) {
     let updates;
-    try { updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: ['message', 'callback_query'] }); } catch (e) {
+    try { updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: allowedUpdates() }); } catch (e) {
       if (/Conflict/i.test(String(e.message))) lastPollConflictAt = now();
       throw e;
     }
@@ -296,6 +348,7 @@ export function createProBot(o) {
     const me = await api('getMe', {});
     if (String(me?.username || '').toLowerCase() !== expected.toLowerCase()) throw new Error(`this token belongs to @${me?.username}, not @${expected} (PROBOT_USERNAME)`);
     username = me.username;
+    if (Number.isSafeInteger(me?.id)) guardIo.botId = me.id;
     if (o.setMenu !== false) {
       try { await api('setMyCommands', { commands: PUBLIC_MENU.map(([command, description]) => ({ command, description })) }); } catch (e) { log(`setMyCommands failed: ${String(e.message).slice(0, 120)}`); }
     }
@@ -306,6 +359,7 @@ export function createProBot(o) {
 
   async function runLoop({ signal } = {}) {
     await start();
+    startGuard({ signal });
     let backoff = 1000;
     while (!signal?.aborted) {
       try { await pollOnce(); backoff = 1000; } catch (e) {
@@ -317,7 +371,7 @@ export function createProBot(o) {
     }
   }
 
-  return { handleUpdate, pollOnce, start, run: runLoop, api, stats, front, buys, post, pollHealthy };
+  return { handleUpdate, pollOnce, start, run: runLoop, api, stats, front, buys, chatGuard: guard, post, pollHealthy, startGuard, allowedUpdates, guardTick: () => (guard ? guard.tick(guardIo) : Promise.resolve(0)) };
 }
 
 /** --health: the heartbeat file is younger than HEALTH_MAX_AGE_MS. */
@@ -346,8 +400,10 @@ if (isMain(import.meta.url)) {
     env, dataDir, send: (chatId, text, opts) => bot.post(chatId, text, opts), canPost: () => !!bot && bot.pollHealthy(),
     log: (m) => console.log(`[probot] buys: ${redact(m, token)}`),
   });
+  // the chat guard (off unless PROBOT_GUARD_CHATS is set): acts only in those group chats
+  const guard = createChatGuardFromEnv({ env, log: (m) => console.log(`[probot] ${redact(m, token)}`) });
   bot = createProBot({
-    token, username: env.PROBOT_USERNAME || BOT_USERNAME, stateFile: dataDir ? path.join(dataDir, 'state.json') : null, heartbeatFile,
+    token, username: env.PROBOT_USERNAME || BOT_USERNAME, chatGuard: guard, stateFile: dataDir ? path.join(dataDir, 'state.json') : null, heartbeatFile,
     animationCacheFile: dataDir ? path.join(dataDir, 'buys-media.json') : null,
     setMenu: env.PROBOT_SET_MENU !== '0', sources: { ...(env.PROBOT_RPC_URL && { rpcUrl: env.PROBOT_RPC_URL }) }, buys,
   });

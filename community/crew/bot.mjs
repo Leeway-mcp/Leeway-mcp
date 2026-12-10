@@ -1,7 +1,8 @@
 // Leeway Crew Pass bot: @LeewayProBot (docs/telegram/BOT.md). Crew Pass commands in private chats only; started by
 // server.mjs when CREW_BOT_TOKEN is set (env only, never logged, never a token of another Leeway bot). With the public
 // front door (community/probot) groups get the public commands, exactly as from the bot-only service (also the bare
-// "ca", /chatid for admins and /buys in the buy feed's groups; the feed itself is posted by server.mjs), and while
+// "ca", /chatid for admins and /buys in the buy feed's groups; the feed itself is posted by server.mjs; and the chat
+// guard of PROBOT_GUARD_CHATS, probot/chatguard.mjs, carried on the front door as front.chatGuard), and while
 // config.json "launched" is false the Crew Pass commands answer "coming soon" (owner and existing members excepted).
 //
 // Commands (the same list as the bot's menu):
@@ -847,8 +848,11 @@ export function createCrewBot(o) {
   async function handleUpdate(update) {
     if (update?.callback_query) return handleCallback(update.callback_query);
     const msg = update?.message;
-    // groups: the public commands and mentions only, through the bot-only handler (never a member's data)
+    // groups: the public commands and mentions only, through the bot-only handler (never a member's data); with the chat
+    // guard on (front.chatGuard), also edited group messages and chat_member updates (joins), which only the guard reads
     if (frontBot && msg && (msg.chat?.type === 'group' || msg.chat?.type === 'supergroup')) return frontBot.handleUpdate(update);
+    const gm = update?.edited_message || update?.chat_member;
+    if (frontBot && gm && (gm.chat?.type === 'group' || gm.chat?.type === 'supergroup')) return frontBot.handleUpdate(update);
     if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot) return null;
     pruneMaps();
     checkLaunch();
@@ -897,7 +901,7 @@ export function createCrewBot(o) {
    * slow one (a chain read, a download) finishes in the background, and other users are answered meanwhile (AO P1-1).
    */
   const inflight = new Map(); // user key -> the tail of that user's queue
-  const keyOf = (u) => String(u?.message?.from?.id ?? u?.callback_query?.from?.id ?? 'other');
+  const keyOf = (u) => String(u?.message?.from?.id ?? u?.callback_query?.from?.id ?? u?.edited_message?.from?.id ?? u?.chat_member?.from?.id ?? 'other');
   function dispatch(u) {
     const k = keyOf(u);
     const task = (inflight.get(k) || Promise.resolve()).then(() => handleUpdate(u)).catch((e) => log(`update failed: ${String(e.message).slice(0, 160)}`));
@@ -910,7 +914,7 @@ export function createCrewBot(o) {
     if (!store.meta.get('tg_offset') && Number.isSafeInteger(o.initialOffset) && o.initialOffset > 0) { store.meta.set('tg_offset', o.initialOffset); log(`polling offset taken over from the bot-only service: ${o.initialOffset}`); }
     const offset = Number(store.meta.get('tg_offset') || 0);
     let updates;
-    try { updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: front ? ['message', 'callback_query'] : ['message'] }); } catch (e) {
+    try { updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: frontBot ? frontBot.allowedUpdates() : ['message'] }); } catch (e) {
       if (/Conflict/i.test(String(e.message))) lastPollConflictAt = now(); // another process polls this token
       throw e;
     }
@@ -941,6 +945,7 @@ export function createCrewBot(o) {
     if (lc(me?.username) !== lc(expected)) throw new Error(`this token belongs to @${me?.username}, not @${expected} (CREW_BOT_USERNAME / config.json): the bot is not started`);
     botName = String(me.username).toLowerCase();
     log(`bot @${me.username} polling`);
+    frontBot?.startGuard?.({ signal }); // the chat guard's clock (off unless PROBOT_GUARD_CHATS is set)
     let backoff = 1000;
     while (!signal?.aborted) {
       try { await pollOnce(); backoff = 1000; } catch (e) {

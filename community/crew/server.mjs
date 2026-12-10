@@ -32,6 +32,8 @@
 // The $LEEWAY buy feed of the bot-only service (createCrewBuyFeed, probot/buys.mjs): PROBOT_BUY_CHATS (off when empty),
 // PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM, PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other
 // PROBOT_BUY_* lines, read under the same names as leeway-probot; its state in CREW_DATA_DIR/buys.json and buys-media.json.
+// The chat guard of the bot-only service (probot/chatguard.mjs): PROBOT_GUARD_CHATS (off when empty), PROBOT_GUARD_STAFF,
+// PROBOT_GUARD_RESTRICT, PROBOT_GUARD_LINKS and the other PROBOT_GUARD_* lines, read under the same names; memory only.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -372,10 +374,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const feed = await createCrewBuyFeed({ env: process.env, token: env.botToken, dataDir: env.dataDir, rpcUrl, canPost: () => !!bot && bot.pollHealthy(), log: (m) => log(`buys: ${m}`) });
       buys = feed ? feed.buys : null;
     } catch (e) { log(`buys: buy feed not loaded (${String(e.message).slice(0, 120)})`); }
+    // The chat guard of the bot-only service (probot/chatguard.mjs) comes along the same way: off unless PROBOT_GUARD_CHATS
+    // is set, read under the same PROBOT_GUARD_* names, impersonation notices to CREW_OWNER_ID; it rides on the front door
+    // (front.chatGuard), so the community group sees no change when this service takes the token over. Memory only.
+    let guard = null;
+    try {
+      const { createChatGuardFromEnv } = await import('../probot/chatguard.mjs');
+      guard = createChatGuardFromEnv({ env: process.env, log: (m) => log(m) });
+    } catch (e) { log(`chat guard not loaded (${String(e.message).slice(0, 120)})`); }
     let front = null;
     try {
       const [{ createPublicCommands }, { createSources }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs')]);
-      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl, crewLaunched: launched }), buys });
+      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl, crewLaunched: launched }), buys, chatGuard: guard });
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
     // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
     const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));
