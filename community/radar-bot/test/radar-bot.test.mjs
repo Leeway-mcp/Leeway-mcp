@@ -441,9 +441,16 @@ check('the bot token never appears in any log line (also on network errors)', lo
   fs.writeFileSync(file, '{ "plans": [ broken'); fs.utimesSync(file, 1_700_000_200, 1_700_000_200);
   wr = await ws(801, '/pay month');
   check('a plans.json that stops parsing closes sales (fail closed) and is logged', /launching soon/.test(wr) && wb.codes.filter((c) => c.userId === '801').length === 0 && logs.some((l) => /no longer parses/.test(l)), wr);
-  let threw = false;
-  try { watchPlans(file); } catch { threw = true; }
-  check('a plans.json that does not parse at start stops the service', threw);
+  // red team AP-7: a broken or missing plans.json at start closes sales and alarms; it never stops the service
+  const probs = []; let threw = false; let started = null;
+  try { started = watchPlans(file, { onProblem: (t) => probs.push(t) }); } catch { threw = true; }
+  check('a plans.json that does not parse at start: the service starts with sales closed, and the owner is alarmed', !threw && onSale(started(), 'crew').length === 0 && onSale(started(), 'radar-bot').length === 0 && /does not parse/.test(probs[0] || ''));
+  const gone = path.join(path.dirname(file), 'plans-gone.json'); fs.writeFileSync(gone, JSON.stringify({ ...JSON.parse(fs.readFileSync(DEFAULT_PLANS, 'utf8')), launched: true, hostedBy: 'crew', plans: [{ id: 'month', periodDays: 30, priceTokens: 50000 }] }));
+  const probs2 = []; const g = watchPlans(gone, { onProblem: (t) => probs2.push(t) });
+  const sellsBefore = onSale(g(), 'crew').length; fs.unlinkSync(gone);
+  check('a plans.json removed while running closes sales (fail closed) and alarms once', sellsBefore === 1 && onSale(g(), 'crew').length === 0 && onSale(g(), 'crew').length === 0 && probs2.length === 1 && /missing/.test(probs2[0]));
+  const probs3 = []; const m = watchPlans(path.join(path.dirname(file), 'never-there.json'), { onProblem: (t) => probs3.push(t) });
+  check('a plans.json missing at start: sales closed, alarmed', onSale(m(), 'crew').length === 0 && /missing/.test(probs3[0] || ''));
 }
 
 /* ---------- webhook limits before the signature are per network, never global (red team L: F3, F8) ---------- */

@@ -43,6 +43,7 @@ export function makeChecker(label) {
  * @param {Function} [o.rpcFetch] fake Robinhood Chain RPC for burns
  * @param {Function} [o.launched] the Crew Pass launch switch (default: launched)
  * @param {Function} [o.randomCode] payment code generator for billing (default: random)
+ * @param {object} [o.billingOptions] more createAlertsBilling options (alarm, send, waitMs, rpcOptions, plansFile)
  */
 export async function makeWorld(o = {}) {
   const dir = o.dir || tmpRoot();
@@ -59,7 +60,7 @@ export async function makeWorld(o = {}) {
   const tg = makeTelegramFake();
   const tgApi = makeTelegram(BOT_TOKEN, tg.fetch);
   const send = (chatId, html) => tgApi('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
-  const billing = createAlertsBilling({ store, dataDir: dir, now, log, ledgerKey: o.ledgerKey === undefined ? LEDGER_KEY : o.ledgerKey, ...(o.plans ? { plans: o.plans } : {}), ...(o.rpcFetch ? { rpcFetch: o.rpcFetch, rpcUrl: 'http://rpc.test' } : {}), ...(o.randomCode ? { randomCode: o.randomCode } : {}) });
+  const billing = createAlertsBilling({ store, dataDir: dir, now, log, ledgerKey: o.ledgerKey === undefined ? LEDGER_KEY : o.ledgerKey, ...(o.plans ? { plans: o.plans } : {}), ...(o.rpcFetch ? { rpcFetch: o.rpcFetch, rpcUrl: 'http://rpc.test' } : {}), ...(o.randomCode ? { randomCode: o.randomCode } : {}) , ...(o.billingOptions || {}) });
   const alerts = createAlerts({ store, feedKey: FEED_KEY, billing, send, now, log, publicUrl: 'https://leeway.icu' });
   const profilesDir = path.join(dir, 'public', 'agent');
   const profiles = createProfiles({ store, dir: profilesDir, now, log, publicUrl: 'https://leeway.icu' });

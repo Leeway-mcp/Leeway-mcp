@@ -31,6 +31,7 @@ import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, graceLine, moveMessage, passView, utc } from './lib/recheck.mjs';
 import { RETENTION } from './lib/store.mjs';
 import { chainConfig, coverageOf } from './lib/watch/chains.mjs';
+import { NOT_AN_INVESTMENT } from '../radar-bot/lib.mjs';
 import { LIMITS as FRONT_LIMITS, createProBot, looksSecret } from '../probot/bot.mjs';
 
 const SYMBOL_LABEL = { CBBTC: 'cbBTC' };
@@ -484,7 +485,8 @@ export function createCrewBot(o) {
 
   /* ---------- agent alerts (M4) ---------- */
 
-  const RADAR_HELP = '/alerts  Leeway Radar: your own leeway-mcp server\'s approval requests and Spend radar alerts in this chat (paid by burning $LEEWAY: /alerts plans).';
+  // the help line names a price model, so it says what a burn is (red team AP-10)
+  const RADAR_HELP = `/alerts  Leeway Radar: your own leeway-mcp server's approval requests and Spend radar alerts in this chat (paid by burning $LEEWAY: /alerts plans). ${NOT_AN_INVESTMENT}`;
   const ALERTS_USAGE = '/alerts shows your feed (or connects one) · /alerts new replaces it · /alerts revoke deletes it · without Crew Pass: /alerts plans, /alerts pay, /alerts verify &lt;tx&gt;';
   function envLines(c) {
     return [

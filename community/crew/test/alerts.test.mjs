@@ -11,11 +11,14 @@ import httpMod from 'node:http';
 import path from 'node:path';
 import { DEAD, TOKEN } from '../../burns/snapshot.mjs';
 import { amountForCode } from '../../payments/verify-burn.mjs';
-import { feedSecret, parsePlans, signBody } from '../../radar-bot/lib.mjs';
+import { NOT_AN_INVESTMENT, defang, feedSecret, parsePlans, signBody } from '../../radar-bot/lib.mjs';
+import { createHmac } from 'node:crypto';
+import { BILLING_LIMITS, createAlertsBilling } from '../lib/alerts-billing.mjs';
+import { usedTxMac } from '../../payments/verify-burn.mjs';
 import { ALERT_LIMITS } from '../lib/alerts.mjs';
 import { COMMANDS } from '../bot.mjs';
 import { RETENTION } from '../lib/store.mjs';
-import { FEED_KEY, OWNER, BOT_TOKEN, makeChecker, makeWorld, tmpRoot } from './m45-world.mjs';
+import { FEED_KEY, LEDGER_KEY, OWNER, BOT_TOKEN, makeChecker, makeWorld, tmpRoot } from './m45-world.mjs';
 import { ZERO } from './fixtures.mjs';
 
 const t = makeChecker('crew agent alerts (M4)');
@@ -465,6 +468,126 @@ const ME = 7001;
   const { ownerIdOf } = await import('../server.mjs');
   check('CREW_OWNER_ID is trimmed and must be 1 to 15 digits', ownerIdOf(' 4242 ') === '4242' && ownerIdOf('42a') === '' && ownerIdOf('@owner') === '' && ownerIdOf('') === '');
   await h.close();
+}
+
+/* ================= red team AP: burn-to-pay hardening ================= */
+{
+  const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const word = (h) => '0x' + h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+  const plan = (o = {}, pay = {}) => parsePlans({ plans: [{ id: 'month', name: 'Agent alerts, 30 days', periodDays: 30, priceTokens: 1000, maxPeriodsPerPayment: 3 }], payment: { minConfirmations: 20, codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 8, ...pay }, launched: true, hostedBy: 'crew', ...o });
+  const holder = { p: plan() };
+  const plans = new Proxy({}, { get: (_o, k) => holder.p[k] });
+  const bc = { head: 5000, txs: new Map(), times: new Map(), mode: 'ok', blk: 4000 };
+  const rpcFetch = async (_u, init) => {
+    const { method, params } = JSON.parse(init.body);
+    if (bc.mode === 'hang') return new Promise(() => {});
+    const ok = (result) => ({ status: 200, json: async () => ({ result }) });
+    if (method === 'eth_chainId') return ok('0x1237');
+    if (method === 'eth_blockNumber') return ok('0x' + bc.head.toString(16));
+    if (method === 'eth_getTransactionReceipt') return ok(bc.txs.get(params[0]) || null);
+    if (method === 'eth_getBlockByNumber') return ok(bc.times.has(params[0]) ? { timestamp: '0x' + bc.times.get(params[0]).toString(16) } : null);
+    return { status: 200, json: async () => ({ error: { message: 'no' } }) };
+  };
+  const burn = (tx, amountWei, timeMs, from = '0x' + '11'.repeat(20)) => { const b = '0x' + (++bc.blk).toString(16); bc.txs.set(tx, { transactionHash: tx, status: '0x1', blockNumber: b, logs: [{ address: TOKEN, topics: [TRANSFER, word(from), word(DEAD)], data: word(amountWei.toString(16)) }] }); bc.times.set(b, Math.floor(timeMs / 1000)); };
+  const tx = (n) => '0x' + n.toString(16).padStart(64, '0');
+  const price = 1000n * 10n ** 18n;
+  const seq = []; const randomCode = () => (seq.length ? seq.shift() : 100_001 + Math.floor(Math.random() * 800_000) * 1 + 1);
+  const alarms = []; const sent = [];
+  const dir = tmpRoot();
+  const p = await makeWorld({ dir, dbFile: path.join(dir, 'crew.db'), plans, rpcFetch, randomCode, billingOptions: { alarm: (x) => alarms.push(x) } });
+  const codeOf = (out) => Number(/payment code: <code>(\d{6})<\/code>/.exec(out)?.[1]);
+  const V = async (u, h) => { p.chain.advanceHours(0.2); return p.say(u, `/alerts verify ${h}`); };
+
+  // AP-5: codes never end in 0; /delete keeps the digits reserved; a burn may predate its code by 5 s at most
+  seq.push(4200, 4210, 4201);
+  let out = await p.say(8601, '/alerts pay month');
+  check('AP-5: payment codes never end in 0 (a rounded amount cannot hit another person\'s code)', codeOf(out) === 4201, out.slice(0, 200));
+  check('AP-4: the pay message warns that wallets may round the decimals, and says instructions only come from /alerts pay', /Check all 6 decimals/.test(out) && /round/.test(out) && /only ever come from \/alerts pay/.test(out));
+  burn(tx(1), amountForCode(price, 4201) - 1n * 10n ** 12n + 0n, p.now() + 5_000); // 1000.004200: a wallet that rounded
+  out = await V(8601, tx(1));
+  check('AP-4: a burn that does not carry the code: refused, with a clear next step (the owner can check and add days)', /does not end with your payment code/.test(out) && /community chat/.test(out) && /add the paid days/.test(out), out);
+  await p.say(8601, '/delete'); await p.say(8601, '/delete confirm');
+  check('AP-5: /delete removes the Telegram id from the code but keeps its digits reserved until the claim window ends', p.store.payCodesOf('8601').length === 0 && p.store.reservedPayCodes(p.now()).has(4201));
+  seq.push(4201, 4202);
+  out = await p.say(8602, '/alerts pay month');
+  check('AP-5: ...so nobody is given those digits meanwhile', codeOf(out) === 4202, String(codeOf(out)));
+  burn(tx(2), amountForCode(price, 4202), p.now() - 30_000);
+  out = await V(8602, tx(2));
+  check('AP-5: a burn mined 30 s before the code was issued is refused (only 5 s of clock skew allowed)', /before your payment code was issued/.test(out), out);
+  // I-6 overpay, I-5 crew notice
+  seq.push(4203); await p.say(8603, '/alerts pay month');
+  burn(tx(3), price * 5n + 4203n * 10n ** 12n, p.now() + 5_000);
+  out = await V(8603, tx(3));
+  check('AP I-6: a burn above the most one payment buys says so (3 of 5 periods credited)', /Payment accepted/.test(out) && /\+90 days/.test(out) && /more than 3 periods/.test(out), out);
+  await p.crewMember(8604);
+  out = await p.say(8604, '/alerts pay month');
+  check('AP I-5: a crew member who asks to pay is told agent alerts are already included', /active Crew Pass: agent alerts are already included/.test(out));
+  // AP-10: every status with a price says what a burn is
+  check('AP-10: /alerts status lines with a price or a period carry the not-an-investment line', p.billing.statusLines('8603').includes(NOT_AN_INVESTMENT) && p.billing.statusLines('8602').includes(NOT_AN_INVESTMENT));
+  // AP-8: a code issued with a long claim window is honoured after the owner shortens maxTxAgeDays
+  holder.p = plan({}, { codeTtlHours: 168, claimGraceDays: 30, maxTxAgeDays: 40 });
+  seq.push(4204); await p.say(8605, '/alerts pay month');
+  burn(tx(4), amountForCode(price, 4204), p.now() + 5_000);
+  p.chain.advanceHours(24 * 12);
+  holder.p = plan();
+  out = await V(8605, tx(4));
+  check('AP-8: a burn inside its code\'s claim window is never "too old" after the configured maximum is lowered', /Payment accepted/.test(out), out);
+  // AP-2: an edited quote in crew.db buys nothing
+  seq.push(4205); out = await p.say(8606, '/alerts pay month');
+  p.store.db.prepare('UPDATE alert_pay_codes SET price_wei = ?, period_days = ?, max_periods = ? WHERE code = ?').run((10n ** 18n).toString(), 3650, 100, 4205);
+  burn(tx(5), amountForCode(10n ** 18n, 4205) * 100n, p.now() + 5_000);
+  out = await V(8606, tx(5));
+  check('AP-2: a payment code whose quote was edited in crew.db is refused (MAC from CREW_LEDGER_KEY)', !/Payment accepted/.test(out) && p.billing.activeUntil('8606') === 0, out);
+  seq.push(4206); await p.say(8607, '/alerts pay month');
+  p.store.db.prepare('UPDATE alert_pay_codes SET price_wei = ? WHERE code = ?').run('1000', 4206);
+  check('AP-2: a quote outside the plans.json bounds (price below 1 token) is refused even before the MAC', p.billing.statusLines('8607').every((l) => !/per period/.test(l)));
+  // AP-1: a hanging RPC: /alerts verify answers "checking" and sends the result later; a global bucket exists
+  const later = [];
+  const b2 = createAlertsBilling({ store: p.store, dataDir: tmpRoot(), now: p.now, log: () => {}, ledgerKey: LEDGER_KEY, plans, rpcFetch, rpcUrl: 'http://rpc.test', randomCode, waitMs: 60, rpcOptions: { timeoutMs: 200, retries429: 0 }, send: async (chat, text) => { later.push([chat, text]); } });
+  seq.push(4207); b2.pay({ tgUserId: '8608', chatId: '8608' }, 'month');
+  bc.mode = 'hang';
+  const t0 = Date.now();
+  out = await b2.verify({ tgUserId: '8608', chatId: '8608' }, tx(6));
+  check('AP-1: with a hanging RPC, /alerts verify answers at once that the check goes on', /Checking your burn/.test(out) && Date.now() - t0 < 2000, out);
+  await new Promise((r) => setTimeout(r, 600));
+  check('AP-1: ...and the result follows as a message when the RPC calls time out (nothing used up)', later.length === 1 && later[0][0] === '8608' && /could not read Robinhood Chain/.test(later[0][1]) && /stays valid/.test(later[0][1]), JSON.stringify(later));
+  bc.mode = 'ok';
+  check('AP-1: a global verify bucket (60 a minute for everyone) and at most 2 chain checks at once', BILLING_LIMITS.verifyAll.max === 60 && BILLING_LIMITS.verifyConcurrency === 2 && BILLING_LIMITS.rpc.timeoutMs === 8000 && BILLING_LIMITS.rpc.retries429 === 1);
+  let refusedAll = 0;
+  for (let i = 0; i < 70; i++) { const u = String(8700 + i); b2.pay({ tgUserId: u, chatId: u }, 'month'); const r = await b2.verify({ tgUserId: u, chatId: u }, tx(900 + i)); if (/Many payment checks/.test(r)) refusedAll++; }
+  check('AP-1: past 60 checks a minute from many accounts, further checks are refused for a while', refusedAll >= 9, String(refusedAll));
+  // AP-2: the start-up repair: only authentic records, re-read on chain, owner told
+  await p.close();
+  const usedFile = path.join(dir, 'alerts-billing', 'used-txs.jsonl');
+  const usedKey = createHmac('sha256', Buffer.from(LEDGER_KEY, 'hex')).update('leeway-used-tx-key-v1').digest();
+  const rec = (h, extra) => { const r = { userId: '8610', plan: 'month', code: 4301, priceWei: price.toString(), periodDays: 30, maxPeriods: 3, periods: 1, days: 30, amount: amountForCode(price, 4301).toString(), from: '0x' + '11'.repeat(20), ...extra, tx: h, at: new Date(p.now()).toISOString() }; r.mac = usedTxMac(usedKey, r); return r; };
+  burn(tx(10), amountForCode(price, 4301), p.now() - 3600_000);
+  burn(tx(11), amountForCode(price, 4302), p.now() - 3600_000);
+  fs.appendFileSync(usedFile, [JSON.stringify(rec(tx(10))), JSON.stringify(rec(tx(11), { userId: '8611', code: 4302, periods: 3, days: 90, amount: (price * 3n + 4302n * 10n ** 12n).toString() })), JSON.stringify({ tx: tx(12), userId: '8612', plan: 'month', periods: 100, days: 3650, amount: '1' })].join('\n') + '\n');
+  alarms.length = 0;
+  const p2 = await makeWorld({ dir, dbFile: path.join(dir, 'crew.db'), plans, rpcFetch, randomCode, billingOptions: { alarm: (x) => alarms.push(x) } });
+  const rep = await p2.billing.ready;
+  check('AP-2: a crash between "used" and "ledger" is repaired after the burn is read again on chain and matches', rep.repaired === 1 && p2.billing.activeUntil('8610') > p2.now() && p2.billing.verifyLedger().ok, JSON.stringify(rep));
+  check('AP-2: a record that does not match its burn (3 periods claimed for 1) is not repaired; the owner is told', p2.billing.activeUntil('8611') === 0 && alarms.some((a) => /does not match its burn/.test(a)));
+  check('AP-2: a line written without the key (no MAC) never becomes a paid period; the owner is told', p2.billing.activeUntil('8612') === 0 && alarms.some((a) => /no valid MAC/.test(a)) && !alarms.some((a) => /0x[0-9a-f]{40}/i.test(a)), alarms.join(' | '));
+  // AP-3: the reconcile script lists what a restored backup lacks (read-only)
+  const { readRecord, onlyIn } = await import('../scripts/reconcile-payments.mjs');
+  const backupDir = tmpRoot(); fs.mkdirSync(path.join(backupDir, 'alerts-billing'), { recursive: true });
+  for (const f of ['subscriptions.jsonl']) fs.copyFileSync(path.join(dir, 'alerts-billing', f), path.join(backupDir, 'alerts-billing', f));
+  fs.writeFileSync(path.join(backupDir, 'alerts-billing', 'used-txs.jsonl'), fs.readFileSync(usedFile, 'utf8').split('\n').filter((l) => l.includes(tx(10))).join('\n') + '\n');
+  const key = Buffer.from(LEDGER_KEY, 'hex');
+  const live = readRecord(dir, key); const restored = readRecord(backupDir, key);
+  const extra = onlyIn(live, restored);
+  check('AP-3: reconcile: the live record verifies, and the payments missing from a restored copy are listed (authentic ones flagged)', live.ledger.ok && extra.some((x) => x.tx === tx(11)) && extra.find((x) => x.tx === tx(12))?.authentic === false && live.unauthentic.length === 1, JSON.stringify(extra.map((x) => [x.tx.slice(-4), x.authentic])));
+  await p2.close();
+  // AP-6: relayed merchant text never carries a full address
+  const LOOK = '0x0000000071727De22E5E9d8BAf0edAc6f37ddEaD';
+  check('AP-6: a full address in relayed text is shortened (a vanity look-alike of 0x…dEaD loses its force)', !defang(`burn to ${LOOK}`).includes(LOOK) && /0x0000…dEaD/.test(defang(`burn to ${LOOK}`)));
+  // AP-7: a missing plans.json at start: sales closed, alarm, no throw
+  const al7 = [];
+  let b7 = null; let threw7 = null;
+  try { b7 = createAlertsBilling({ store: p2.store, dataDir: tmpRoot(), plansFile: path.join(tmpRoot(), 'missing-plans.json'), ledgerKey: LEDGER_KEY, alarm: (x) => al7.push(x) }); } catch (e) { threw7 = e; }
+  check('AP-7: plans.json missing at start: the service starts with paid alerts closed, and the owner is alarmed', !threw7 && b7 && b7.onSale() === false && /missing/.test(al7[0] || ''), threw7?.message);
 }
 
 await w.close();

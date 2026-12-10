@@ -297,7 +297,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try { exclusions(); } catch (e) { console.warn(`[crew] ${e.message}`); }
   const rpcUrl = env.rpcUrl || cfg.rpc;
   // owner alarms (holding cache, memory, re-checks, VACUUM): the owner's Telegram chat once the bot runs, the log always
-  let ownerAlert = (text) => log(`alarm: ${text}`);
+  // alarms raised before the bot runs (a broken plans.json, used-tx records without a MAC) are sent once it does
+  const earlyAlarms = [];
+  let ownerAlert = (text) => { log(`alarm: ${text}`); if (earlyAlarms.length < 20) earlyAlarms.push(text); };
   const alarm = (text) => ownerAlert(text);
   // The holding cache lives in crew.db (per-wallet Transfer logs of linked wallets only), so /delete and VACUUM cover it.
   // The old full-history cache (data/cache/<chain>-<token>/logs.json, before this version) is no longer read.
@@ -312,7 +314,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const tg = makeTelegram(env.botToken);
     const send = (chatId, html) => tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
     let billing = null;
-    try { billing = createAlertsBilling({ store, dataDir: env.dataDir, rpcUrl, log, ledgerKey: process.env.CREW_LEDGER_KEY || null }); } catch (e) { console.error(`[crew] agent alerts billing: ${e.message}`); process.exit(1); }
+    // paid agent alerts: a broken plans.json closes sales (never stops the service, red team AP-7); a payment ledger
+    // that fails verification turns the paid relay off (alarm) while Crew Pass, Wallet Watch and the front door run on
+    try { billing = createAlertsBilling({ store, dataDir: env.dataDir, rpcUrl, log, ledgerKey: process.env.CREW_LEDGER_KEY || null, send, alarm }); } catch (e) {
+      billing = null;
+      console.error(`[crew] agent alerts billing: ${e.message}`);
+      alarm(`Leeway Crew: paid agent alerts are off: ${String(e.message).slice(0, 200)}. Crew Pass and the rest run on (docs/OPS-DEPLOY.md, "Crew alarms").`);
+    }
     if (env.alertsFeedKey) {
       try { alerts = createAlerts({ store, feedKey: env.alertsFeedKey, billing, send, publicUrl: env.publicUrl, log }); } catch (e) { console.error(`[crew] agent alerts: ${e.message}`); process.exit(1); }
     } else log('CREW_ALERTS_FEED_KEY not set: agent alerts are off (/alerts says so)');
@@ -329,7 +337,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
     const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));
     bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset });
-    if (env.ownerId || env.opsChatId) ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); };
+    if (env.ownerId || env.opsChatId) { ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); }; for (const t of earlyAlarms.splice(0)) bot.notifyOwner(t); }
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
   const notify = bot ? bot.notify : null;
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, notify: reason === 'link' ? null : notify, log });

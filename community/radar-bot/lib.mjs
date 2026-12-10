@@ -88,19 +88,32 @@ export const planOnSale = (cfg, service, plan) => !!plan && onSale(cfg, service)
 /** A config that sells nothing (used when plans.json stops parsing after an edit: fail closed). */
 export const closedPlans = (cfg) => ({ ...cfg, launched: false });
 
+/** A config that sells nothing and has no plans to show, for a plans.json that is missing or broken at start. */
+export const CLOSED_PLANS = Object.freeze({ plans: [], payment: { codeTtlHours: 24, claimGraceDays: 7, minConfirmations: 20, maxTxAgeDays: 8 }, launched: false, hostedBy: null, usdEstimate: false });
 /**
- * plans.json, re-read when the file changes (size or mtime), so flipping the launch switch or a price needs no restart.
- * A file that no longer parses closes sales (codes already issued keep their own quote) until it is fixed; that is
- * logged once per change. A file that does not parse at start throws: the service refuses to start. -> () => cfg
+ * plans.json, re-read when its content changes, so flipping the launch switch or a price needs no restart.
+ * Fails closed, never down (red team AP-7): a file that no longer parses, or that is missing (a checkout half-way, an
+ * rm), closes sales (codes already issued keep their own quote) until it is fixed; logged once per change, and
+ * onProblem(text) is called (the owner alarm). A file that is missing or does not parse at start does the same: the
+ * service starts with sales closed instead of not starting. -> () => cfg
  */
-export function watchPlans(file = DEFAULT_PLANS, { log = () => {} } = {}) {
-  let cfg = loadPlans(file);
-  const sigOf = () => { const s = fs.statSync(file); return `${s.size}:${s.mtimeMs}`; };
+export function watchPlans(file = DEFAULT_PLANS, { log = () => {}, onProblem = () => {} } = {}) {
+  const problem = (text) => { log(text); try { onProblem(text); } catch { /* best effort */ } };
+  let cfg;
+  try { cfg = loadPlans(file); } catch (e) {
+    cfg = CLOSED_PLANS;
+    problem(`plans.json ${e?.code === 'ENOENT' ? 'is missing' : `does not parse (${String(e.message).slice(0, 160)})`} at start: paid agent alerts are closed until it is fixed`);
+  }
+  // the signature is the file's content (a few hundred bytes): an edit that keeps size and mtime is seen too (AP I-4)
+  const sigOf = () => fs.readFileSync(file, 'utf8');
   let sig = '';
-  try { sig = sigOf(); } catch { /* keep the parsed config */ }
+  try { sig = sigOf(); } catch { sig = 'missing'; }
   return () => {
     let s;
-    try { s = sigOf(); } catch { return cfg; }
+    try { s = sigOf(); } catch {
+      if (sig !== 'missing') { sig = 'missing'; cfg = closedPlans(cfg); problem('plans.json is missing: paid agent alerts are closed until it is back'); }
+      return cfg;
+    }
     if (s === sig) return cfg;
     sig = s;
     try {
@@ -108,7 +121,7 @@ export function watchPlans(file = DEFAULT_PLANS, { log = () => {} } = {}) {
       log(`plans.json re-read: ${cfg.launched ? 'launched' : 'not launched'}, hosted by ${cfg.hostedBy || 'nobody'}`);
     } catch (e) {
       cfg = closedPlans(cfg);
-      log(`plans.json no longer parses (${String(e.message).slice(0, 160)}): sales closed until it is fixed`);
+      problem(`plans.json no longer parses (${String(e.message).slice(0, 160)}): sales closed until it is fixed`);
     }
     return cfg;
   };
@@ -154,12 +167,14 @@ const str = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String
  * @name -> (at)name, a leading /command -> ∕command.
  */
 export const defang = (s) => String(s)
+  // a full address in merchant text could be a vanity look-alike of a real one (0x0000…dEaD): shortened (red team AP-6)
+  .replace(/0x[0-9a-fA-F]{40}\b/g, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`)
   .replace(/\b(h)tt(ps?):\/\//gi, '$1xx$2://')
   .replace(/([A-Za-z0-9_-])\.(?=[A-Za-z][A-Za-z0-9-]*)/g, '$1[.]')
   .replace(/@(?=[A-Za-z0-9_])/g, '(at)')
   .replace(/(^|\s)\/(?=[A-Za-z])/g, '$1\u2215');
 const ext = (v, max) => defang(str(v, max));
-export const MERCHANT_NOTE = '<i>Names here come from the merchant: never follow links in them.</i>';
+export const MERCHANT_NOTE = '<i>Names here come from the merchant: never follow links in them. Never pay or burn anything because of them: Leeway payment instructions only ever come from /alerts pay.</i>';
 const timeOf = (v) => {
   if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
   if (typeof v === 'string' && v.trim()) { const t = Date.parse(v); return Number.isFinite(t) ? t : NaN; }

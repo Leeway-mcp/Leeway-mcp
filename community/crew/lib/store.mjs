@@ -145,6 +145,8 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   if (!payCols.has('price_wei')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN price_wei TEXT');
   if (!payCols.has('period_days')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN period_days INTEGER');
   if (!payCols.has('max_periods')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN max_periods INTEGER');
+  // the quote's MAC (keyed from CREW_LEDGER_KEY): an edited crew.db row cannot change what a burn buys (red team AP-2)
+  if (!payCols.has('quote_mac')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN quote_mac TEXT');
   migrateHolding(db);
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not on this OS */ }
   const q = (sql) => db.prepare(sql);
@@ -626,7 +628,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     text: q('DELETE FROM alert_outbox WHERE received_at <= ?').run(t - textMs).changes,
     seen: q('DELETE FROM alert_seen WHERE at <= ?').run(t - seenMs).changes,
   });
-  const toPayCode = (r) => ({ id: Number(r.id), code: Number(r.code), tgUserId: r.tg_user_id, chatId: r.chat_id, plan: r.plan, issuedAt: r.issued_at, expiresAt: r.expires_at, claimUntil: r.claim_until, usedTx: r.used_tx ?? null, priceWei: r.price_wei ?? null, periodDays: r.period_days ?? null, maxPeriods: r.max_periods ?? null });
+  const toPayCode = (r) => ({ id: Number(r.id), code: Number(r.code), tgUserId: r.tg_user_id, chatId: r.chat_id, plan: r.plan, issuedAt: r.issued_at, expiresAt: r.expires_at, claimUntil: r.claim_until, usedTx: r.used_tx ?? null, priceWei: r.price_wei ?? null, periodDays: r.period_days ?? null, maxPeriods: r.max_periods ?? null, quoteMac: r.quote_mac ?? null });
   const payCodesOf = (tgUserId) => q('SELECT * FROM alert_pay_codes WHERE tg_user_id = ? ORDER BY id').all(String(tgUserId)).map(toPayCode);
   /** Codes that can still be claimed (unused, claim window open): no two of them may carry the same digits. */
   const claimablePayCodes = (t = now()) => q('SELECT * FROM alert_pay_codes WHERE used_tx IS NULL AND claim_until >= ?').all(t).map(toPayCode);
@@ -637,9 +639,9 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
    */
   const reservedPayCodes = (t = now()) => new Set(q('SELECT code FROM alert_pay_codes WHERE claim_until >= ?').all(t).map((r) => Number(r.code)));
   function addPayCode(c) {
-    const info = q('INSERT INTO alert_pay_codes(code, tg_user_id, chat_id, plan, issued_at, expires_at, claim_until, price_wei, period_days, max_periods) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(Number(c.code), String(c.tgUserId), String(c.chatId), String(c.plan), c.issuedAt, c.expiresAt, c.claimUntil, c.priceWei == null ? null : String(c.priceWei), c.periodDays ?? null, c.maxPeriods ?? null);
-    return { ...c, id: Number(info.lastInsertRowid), usedTx: null, priceWei: c.priceWei == null ? null : String(c.priceWei), periodDays: c.periodDays ?? null, maxPeriods: c.maxPeriods ?? null };
+    const info = q('INSERT INTO alert_pay_codes(code, tg_user_id, chat_id, plan, issued_at, expires_at, claim_until, price_wei, period_days, max_periods, quote_mac) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(Number(c.code), String(c.tgUserId), String(c.chatId), String(c.plan), c.issuedAt, c.expiresAt, c.claimUntil, c.priceWei == null ? null : String(c.priceWei), c.periodDays ?? null, c.maxPeriods ?? null, c.quoteMac ?? null);
+    return { ...c, id: Number(info.lastInsertRowid), usedTx: null, priceWei: c.priceWei == null ? null : String(c.priceWei), periodDays: c.periodDays ?? null, maxPeriods: c.maxPeriods ?? null, quoteMac: c.quoteMac ?? null };
   }
   const usePayCode = (id, txHash) => q('UPDATE alert_pay_codes SET used_tx = ? WHERE id = ? AND used_tx IS NULL').run(lc(txHash), Number(id)).changes === 1;
 
@@ -734,13 +736,16 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   function deleteMemberByTg(tgUserId) {
     const tg = String(tgUserId);
     const m = getMemberByTg(tg);
-    const hadCodes = q('SELECT COUNT(*) AS n FROM codes WHERE tg_user_id = ?').get(tg).n > 0 || q('SELECT COUNT(*) AS n FROM alert_pay_codes WHERE tg_user_id = ?').get(tg).n > 0;
+    const hadCodes = q('SELECT COUNT(*) AS n FROM codes WHERE tg_user_id = ?').get(tg).n > 0 || q("SELECT COUNT(*) AS n FROM alert_pay_codes WHERE tg_user_id = ?").get(tg).n > 0;
     if (!m && !hadCodes) return false;
     const moved = [];
     tx(() => {
       q('DELETE FROM nonces WHERE code_hash IN (SELECT code_hash FROM codes WHERE tg_user_id = ?)').run(tg);
       q('DELETE FROM codes WHERE tg_user_id = ?').run(tg);
-      q('DELETE FROM alert_pay_codes WHERE tg_user_id = ?').run(tg);
+      // payment codes: the Telegram id and chat go now, but the row (code digits and claim window only) stays until its
+      // claim window ends, so its digits are never handed to someone else while a burn carrying them can be claimed
+      // (red team AP-5). The retention job deletes it then.
+      q("UPDATE alert_pay_codes SET tg_user_id = '', chat_id = '' WHERE tg_user_id = ?").run(tg);
       if (m) {
         for (const mv of movesFrom(m.id)) { const r = applyMove(mv); if (r) moved.push({ address: r.address, to: r.to }); }
         q('DELETE FROM wallet_moves WHERE from_member = ? OR to_member = ?').run(m.id, m.id);
