@@ -17,6 +17,7 @@
 //   package.json        private, no dependencies; devDependency leeway-mcp at exactly the action's default version,
 //                       for `npm ci --ignore-scripts && npm test` (the tests find the engine in node_modules)
 //   EXPORT.json         where it came from: the monorepo commit, the action folder, and the sha256 of every file
+//   .gitignore          node_modules/ (from `npm ci` for the tests)
 // No .github folder, no workflow, no other YAML file. A symlink, or any file type other than a regular file, stops the
 // export. <out-dir> must be empty or missing; --force replaces only a previous export (one with EXPORT.json).
 import fs from 'node:fs';
@@ -149,6 +150,7 @@ export function exportActionRepo({ outDir, name = 'policy-check', repo = `Leeway
     put(f, f === 'README.md' ? rewriteReadme(buf.toString('utf8'), { name, repo, ref }) : buf);
   }
   put('LICENSE', licenseText);
+  put('.gitignore', 'node_modules/\n'); // `npm ci` for the tests must never end up in a commit
   const tests = files.filter((f) => /^test\/[^/]+\.test\.mjs$/.test(f) && !STAY_BEHIND.has(f)).map((f) => f);
   const pkg = {
     name: `${name}-action`,

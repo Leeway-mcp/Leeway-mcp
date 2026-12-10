@@ -41,7 +41,8 @@ function childEnv(extra = {}) {
 
 test('layout: action.yml at the root, README, LICENSE, package.json, EXPORT.json, src/ and test/ only', () => {
   const top = [...new Set(files.map((f) => f.split('/')[0]))].sort();
-  assert.deepEqual(top, ['EXPORT.json', 'LICENSE', 'README.md', 'action.yml', 'package.json', 'src', 'test']);
+  assert.deepEqual(top, ['.gitignore', 'EXPORT.json', 'LICENSE', 'README.md', 'action.yml', 'package.json', 'src', 'test']);
+  assert.equal(fs.readFileSync(path.join(out, '.gitignore'), 'utf8'), 'node_modules/\n');
   assert.ok(files.includes('action.yml') && files.includes('src/main.mjs') && files.includes('test/engine.mjs') && files.includes('test/fixtures/loosen/base.json'));
   assert.deepEqual(result.files, [...files].sort());
 });
@@ -51,7 +52,7 @@ test('no workflow and no YAML besides action.yml; the monorepo-only export test 
   assert.deepEqual(files.filter((f) => /\.ya?ml$/i.test(f)), ['action.yml']);
   assert.ok(!files.some((f) => /(^|\/)\.github\/|workflows?\//i.test(f)));
   assert.ok(!files.includes('test/export.test.mjs'));
-  assert.ok(!files.some((f) => f.split('/').some((p) => p.startsWith('.'))), 'no dotfiles');
+  assert.deepEqual(files.filter((f) => f.split('/').some((p) => p.startsWith('.'))), ['.gitignore'], 'no dotfile but .gitignore');
 });
 
 test('action.yml and the source files are copied byte for byte; LICENSE is the MIT text of the monorepo', () => {
