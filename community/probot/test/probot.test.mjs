@@ -244,14 +244,17 @@ check('releaseBullets: the "## Highlights" leads only, at most 3', JSON.stringif
   cl = createPublicCommands({ sources: mkSources(), now });
   r = await cl.release(); // (not kept for the wording scan: old CHANGELOG text talks about stock-token feed prices)
   check('/release: no release notes file → title and leads from the CHANGELOG entry (no date in that heading: none shown), link to CHANGELOG.md', /leeway-mcp 0\.7\.3<\/b>\n<b>Robinhood stocks, one-click installs<\/b>/.test(r.text) && (r.text.match(/^• /gm) || []).length >= 1 && r.text.includes('https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md'), r.text);
+  // a checkout older than the release: its own CHANGELOG stops at 1.0.2 and it has no docs/releases/v1.0.3.md
+  const oldRoot = path.join(tmp, 'old-checkout'); fs.mkdirSync(oldRoot, { recursive: true });
+  fs.writeFileSync(path.join(oldRoot, 'CHANGELOG.md'), '# Changelog\n\n## Server\n\n### 1.0.2 · Older (2026-12-07)\nOlder.\n');
   net.version = '1.0.3'; net.calls.length = 0;
-  cl = createPublicCommands({ sources: mkSources(), now });
+  cl = createPublicCommands({ sources: mkSources({ opts: { root: oldRoot } }), now });
   r = keep(await cl.release());
   check('/release: a checkout older than the release → notes and date from main on GitHub (raw), link to the notes',
     /leeway-mcp 1\.0\.3<\/b> · released 8 Dec 2026/.test(r.text) && /<b>Payment scheme, EIP-7702 and Robinhood Chain fixes<\/b>/.test(r.text) && /• Refused by name before signing\n• Robinhood Chain simulation fits the public RPC\n/.test(r.text) && !/Not this|From the changelog/.test(r.text)
     && r.text.includes('https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.3.md') && net.calls.some((u) => u.endsWith('/main/CHANGELOG.md')), r.text);
   net.raw = 'down';
-  cl = createPublicCommands({ sources: mkSources(), now });
+  cl = createPublicCommands({ sources: mkSources({ opts: { root: oldRoot } }), now });
   r = keep(await cl.release());
   check('/release: npm answers but no notes anywhere → version and install command, link to CHANGELOG.md', /leeway-mcp 1\.0\.3<\/b>\n\nInstall or update:/.test(r.text) && r.text.includes('blob/main/CHANGELOG.md'), r.text);
   net.raw = 'ok';
