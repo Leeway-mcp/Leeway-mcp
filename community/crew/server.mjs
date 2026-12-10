@@ -29,6 +29,9 @@
 // (https://leeway.icu: the webhook URL shown to members). Agent profiles (M5): CREW_PROFILES_DIR (the directory served
 // as leeway.icu/agent/ for <slug>.json and badge/<slug>.svg; default <CREW_DATA_DIR>/public/agent), CREW_OWNER_ID
 // (moderation: /queue /approve /reject /takedown).
+// The $LEEWAY buy feed of the bot-only service (createCrewBuyFeed, probot/buys.mjs): PROBOT_BUY_CHATS (off when empty),
+// PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM, PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other
+// PROBOT_BUY_* lines, read under the same names as leeway-probot; its state in CREW_DATA_DIR/buys.json and buys-media.json.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -277,6 +280,37 @@ export function createCrewWatch({ store, token, log = (m) => console.log(`[crew]
   });
 }
 
+/**
+ * The live $LEEWAY buy feed of the bot-only service (probot/buys.mjs + probot/animations.mjs), wired exactly as
+ * probot/bot.mjs wires it, so the group keeps its feed when this service takes the token over:
+ * - the same env, read under the same names (PROBOT_BUY_CHATS, PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM,
+ *   PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other PROBOT_BUY_* lines; parseBuyConfig is shared). Mapped to
+ *   Crew names, because this service already has them: the data dir (PROBOT_DATA_DIR -> CREW_DATA_DIR), the chain RPC
+ *   (PROBOT_RPC_URL -> CREW_RPC_URL, default config.json rpc) and the token (PROBOT_TOKEN -> CREW_BOT_TOKEN);
+ * - the same state files under the same names in the data dir: buys.json (block cursor, queue, posted keys, the
+ *   backfill record) and buys-media.json (the cached animation file_ids). Copied from /var/lib/leeway-probot at the
+ *   hand-over, they carry on where the bot-only service stopped: nothing posted twice, no animation uploaded twice;
+ * - the same way out (probot/bot.mjs post()): only a group chat listed in PROBOT_BUY_CHATS (checked again here, never a
+ *   user), the animation with the text as its caption, the plain text message when that is not possible;
+ * - canPost: no post while this process does not hold the token (its polling failed with 409 or has not worked yet).
+ * -> { buys, post, animations } or null when PROBOT_BUY_CHATS is empty (the feed is off). Token-free logs.
+ */
+export async function createCrewBuyFeed({ env = process.env, token, dataDir = null, rpcUrl, canPost, telegramFetch, rpcFetch, fetchImpl, now, log = (m) => console.log(`[crew] buys: ${m}`) }) {
+  const [{ createBuyFeedFromEnv }, { createAnimationSender, makeTelegramUpload }, { redact }] = await Promise.all([import('../probot/buys.mjs'), import('../probot/animations.mjs'), import('../probot/lib.mjs')]);
+  const say = (m) => log(redact(String(m), String(token || '')));
+  const api = makeTelegram(token, telegramFetch || globalThis.fetch);
+  let buys = null; let animations = null;
+  async function post(chatId, html, opts = {}) {
+    if (!buys || !buys.isBuyChat(chatId) || !/^-\d+$/.test(String(chatId))) throw new Error('refused: not a configured buy chat');
+    if (opts?.animation && animations && (await animations.send(String(chatId), html, opts.animation))) return;
+    await api('sendMessage', { chat_id: String(chatId), text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  }
+  buys = createBuyFeedFromEnv({ env, dataDir, rpcUrl, rpcFetch, fetchImpl, canPost, now, log: say, send: post });
+  if (!buys) return null;
+  animations = createAnimationSender({ api, upload: makeTelegramUpload(token, telegramFetch || globalThis.fetch), cacheFile: dataDir ? path.join(dataDir, 'buys-media.json') : null, log: say });
+  return { buys, post, animations };
+}
+
 /** Bot tokens of the other Leeway bots: the Crew bot must be a different bot (its numeric id is the part before ':'). */
 export function reusedBotToken(token, env = process.env) {
   const id = String(token).split(':')[0];
@@ -304,7 +338,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const holding = createHolding({ rpc: httpRpc(rpcUrl), cfg, db: store.db, log, alarm });
   const launched = makeLaunchSwitch(env.configFile, cfg.launched);
   const linker = createLinker({ store, cfg, verifier: makeSignatureVerifier({ rpcUrl }), exclusions, log, launched, ownerId: env.ownerId });
-  let bot = null; let watch = null; let alerts = null; let profiles = null;
+  let bot = null; let watch = null; let alerts = null; let profiles = null; let buys = null;
   if (env.botToken) {
     const { createCrewBot } = await import('./bot.mjs');
     const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
@@ -321,10 +355,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!env.ownerId) log('CREW_OWNER_ID not set: agent profiles can be submitted but nobody can approve them');
     // The public front door of @LeewayProBot (community/probot): the same /start, /burns, /bounty, /release, /guard and /faq
     // as the bot-only service (docs/OPS-DEPLOY.md 2a), so nothing changes for users when this service takes the token over.
+    // The live $LEEWAY buy feed of the bot-only service comes along (createCrewBuyFeed above): off unless PROBOT_BUY_CHATS
+    // is set, posts only to those group chats while this process holds the token, state in CREW_DATA_DIR/buys.json and
+    // buys-media.json; /buys, /chatid and the bare "ca" ride on the front door (groups go through its handler).
+    try {
+      const feed = await createCrewBuyFeed({ env: process.env, token: env.botToken, dataDir: env.dataDir, rpcUrl, canPost: () => !!bot && bot.pollHealthy(), log: (m) => log(`buys: ${m}`) });
+      buys = feed ? feed.buys : null;
+    } catch (e) { log(`buys: buy feed not loaded (${String(e.message).slice(0, 120)})`); }
     let front = null;
     try {
       const [{ createPublicCommands }, { createSources }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs')]);
-      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl }) });
+      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl }), buys });
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
     // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
     const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));
@@ -392,6 +433,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   refreshProfiles(); setInterval(refreshProfiles, RETENTION_EVERY_MS).unref();
   const ac = new AbortController();
   if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
+  if (bot && buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[crew] buy feed stopped: ${e.message}`));
   if (watch) {
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);

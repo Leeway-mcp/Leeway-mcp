@@ -36,6 +36,8 @@ export const LINKS = Object.freeze({
   chrome: 'https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon',
   firefox: 'https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/',
   tokenOnChain: `${EXPLORER}/token/${TOKEN}`,
+  // the Pons LEEWAY/ETH pool (Uniswap v4) on GeckoTerminal: the buy feed's "Chart" link and /ca
+  chart: 'https://www.geckoterminal.com/robinhood/pools/0xd81560543a5221a49e12267ba4032fd05d58ba0bcd348156cecbbe0410084552',
   dead: `${EXPLORER}/address/${DEAD}`,
 });
 export const SECURITY_EMAIL = 'security@leeway.icu';

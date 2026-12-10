@@ -1,6 +1,7 @@
 // Leeway Crew Pass bot: @LeewayProBot (docs/telegram/BOT.md). Crew Pass commands in private chats only; started by
 // server.mjs when CREW_BOT_TOKEN is set (env only, never logged, never a token of another Leeway bot). With the public
-// front door (community/probot) groups get the public commands, exactly as from the bot-only service, and while
+// front door (community/probot) groups get the public commands, exactly as from the bot-only service (also the bare
+// "ca", /chatid for admins and /buys in the buy feed's groups; the feed itself is posted by server.mjs), and while
 // config.json "launched" is false the Crew Pass commands answer "coming soon" (owner and existing members excepted).
 //
 // Commands (the same list as the bot's menu):
@@ -31,7 +32,8 @@ import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, graceLine, moveMessage, passView, utc } from './lib/recheck.mjs';
 import { RETENTION } from './lib/store.mjs';
 import { chainConfig, coverageOf } from './lib/watch/chains.mjs';
-import { LIMITS as FRONT_LIMITS, createProBot, looksSecret } from '../probot/bot.mjs';
+import { HEALTH_MAX_AGE_MS, LIMITS as FRONT_LIMITS, createProBot, looksSecret } from '../probot/bot.mjs';
+import { isCaTrigger } from '../probot/commands.mjs';
 
 const SYMBOL_LABEL = { CBBTC: 'cbBTC' };
 /**
@@ -129,8 +131,12 @@ export function createCrewBot(o) {
   };
   const owner = /^\d{1,15}$/.test(String(o.ownerId ?? '').trim()) ? String(o.ownerId).trim() : ''; // never a partial match
   const api = makeTelegram(o.token, fetchImpl);
-  // Groups and plain private text: the bot-only service's handler on the same token (it only answers the update it got).
-  const frontBot = front ? (o.frontBot || createProBot({ token: o.token, front, fetchImpl, now, log: (m) => log(`front: ${m}`), username: cfg.botUsername || 'LeewayProBot', setMenu: false })) : null;
+  // Groups: the bot-only service's handler on the same token (it only answers the update it got): the public commands,
+  // the bare "ca", /chatid for group admins and /buys in the buy feed's chats (front.buys). It never posts the feed itself
+  // (server.mjs createCrewBuyFeed does, with its own animation sender and file_id cache), so no animation sender here.
+  const frontBot = front ? (o.frontBot || createProBot({ token: o.token, front, fetchImpl, now, log: (m) => log(`front: ${m}`), username: cfg.botUsername || 'LeewayProBot', setMenu: false, animations: false })) : null;
+  // Telegram polling health, as the bot-only service keeps it: the buy feed posts only while this process holds the token
+  let lastPollOkAt = null; let lastPollConflictAt = -Infinity;
   const cmdLimit = limiter(BOT_LIMITS.commands.max, BOT_LIMITS.commands.windowMs, now);
   const watchLimit = limiter(BOT_LIMITS.watchEdits.max, BOT_LIMITS.watchEdits.windowMs, now);
   const allLimit = limiter(BOT_LIMITS.all.max, BOT_LIMITS.all.windowMs, now);
@@ -208,7 +214,7 @@ export function createCrewBot(o) {
       '',
       `Wallet Watch: free with any linked wallet (${esc(freeLine())}); crew members get ${esc(crewLine())}.`,
       `Crew members also get agent alerts (/alerts) and up to ${PROFILE_LIMITS.perMember} agent profiles (/profile).`,
-      ...(front ? ['', 'Also: /burns · /bounty · /release · /guard · /faq'] : []),
+      ...(front ? ['', 'Also: /burns · /bounty · /release · /guard · /faq · /ca'] : []),
       '',
       `<b>${esc(ANTI_PHISHING)}</b> The team never DMs first and never asks for a seed phrase or private key.`,
     ].join('\n');
@@ -735,7 +741,7 @@ export function createCrewBot(o) {
   const commands = { '/crew': cmdCrew, '/status': cmdStatus, '/watch': cmdWatch, '/watches': cmdWatches, '/unwatch': cmdUnwatch, '/threshold': cmdThreshold, '/alerts': cmdAlerts, '/wallets': cmdWallets, '/unlink': cmdUnlink, '/keep': cmdKeep, '/privacy': cmdPrivacy, '/delete': cmdDelete, '/help': cmdHelp, '/start': cmdHelp, '/myid': cmdMyId };
   const ownerCommands = { '/crewstats': cmdStats, '/queue': cmdQueue, '/approve': cmdApprove, '/reject': cmdReject, '/takedown': cmdTakedown };
   // The public front door, when given: /start (with "/start burns" deep links) and the read-only public commands.
-  const FRONT_COMMANDS = ['/burns', '/bounty', '/release', '/guard', '/faq'];
+  const FRONT_COMMANDS = ['/burns', '/bounty', '/release', '/guard', '/faq', '/ca', '/contract'];
   if (front) {
     commands['/start'] = (msg, arg) => { const p = front.startPayload(arg); return p ? p() : front.start(); };
     for (const c of FRONT_COMMANDS) commands[c] = () => front.commands[c]();
@@ -841,6 +847,7 @@ export function createCrewBot(o) {
       else if (cmd === '/profile') out = await cmdProfile(msg, arg, { full, doc });
       else if (cmd && commands[cmd]) out = await commands[cmd](msg, arg);
       else if (!cmd && drafts.has(uid) && (doc || text.trim().startsWith('{'))) out = await completeDraft(msg, text, doc);
+      else if (!cmd && front && isCaTrigger(text)) out = front.contract(); // a message that is exactly "ca", as in the bot-only service
       else if (!cmd && looksSecret(text)) out = '⚠️ <b>That looks like a seed phrase or a private key.</b> Never send it to anyone, including this bot and anyone claiming to be Leeway. Delete the message now, and if it is a real one, move your funds to a new wallet. I did not store or log it.';
       else if (soon && front) out = cmd ? NOT_A_COMMAND : "I'm a bot and I answer commands. Try /start or /help.";
       else out = unknown();
@@ -872,7 +879,12 @@ export function createCrewBot(o) {
     // the hand-over from the bot-only service: start after the last update it handled, so nothing is answered twice
     if (!store.meta.get('tg_offset') && Number.isSafeInteger(o.initialOffset) && o.initialOffset > 0) { store.meta.set('tg_offset', o.initialOffset); log(`polling offset taken over from the bot-only service: ${o.initialOffset}`); }
     const offset = Number(store.meta.get('tg_offset') || 0);
-    const updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: front ? ['message', 'callback_query'] : ['message'] });
+    let updates;
+    try { updates = await api('getUpdates', { offset: offset || undefined, timeout, allowed_updates: front ? ['message', 'callback_query'] : ['message'] }); } catch (e) {
+      if (/Conflict/i.test(String(e.message))) lastPollConflictAt = now(); // another process polls this token
+      throw e;
+    }
+    lastPollOkAt = now();
     for (const u of updates) {
       const task = dispatch(u);
       let timer;
@@ -886,6 +898,11 @@ export function createCrewBot(o) {
   }
   /** Waits for every update still being handled (tests, shutdown). */
   const idle = () => Promise.all([...inflight.values()]);
+  /**
+   * False while another process polls this token (409 in the last 2 minutes) or polling has not worked yet: the buy
+   * feed's canPost (server.mjs), exactly as probot/bot.mjs pollHealthy, so two services never both post the feed.
+   */
+  const pollHealthy = () => lastPollOkAt !== null && now() - lastPollConflictAt > 2 * 60_000 && now() - lastPollOkAt < HEALTH_MAX_AGE_MS;
 
   async function run({ signal } = {}) {
     const me = await api('getMe', {});
@@ -903,7 +920,7 @@ export function createCrewBot(o) {
     }
   }
 
-  return { handleUpdate, pollOnce, run, notify, notifyOwner, send: reply, checkLaunch, idle };
+  return { handleUpdate, pollOnce, run, notify, notifyOwner, send: reply, checkLaunch, idle, pollHealthy };
 }
 
 if (isMain(import.meta.url)) {

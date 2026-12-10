@@ -224,6 +224,12 @@ Each `/watch` reply says what Wallet Watch
 covers on that chain (on Base with the public RPC: the curated tokens and Permit2 only). Alerts come from the same
 bot; a member whose chat answers 403 (they blocked the bot) has their watches paused until they message it again.
 
+Groups and the public commands go through the front door of the bot-only service (`community/probot`), so the
+hand-over from `leeway-probot` changes nothing there: `/start`, `/burns`, `/bounty`, `/release`, `/guard`, `/faq`,
+`/ca` and `/contract` (and a message that is exactly "ca", in groups and private chats), `/chatid` for group admins,
+and the live $LEEWAY buy feed with `/buys` in its groups (`createCrewBuyFeed` in `server.mjs`: the same
+`probot/buys.mjs` and `probot/animations.mjs`, posting only while this process holds the token).
+
 Anti-phishing, in `/crew`, `/help` and on both pages: **"Leeway never asks you to send tokens, approve tokens or sign
 a transaction to join. Only one sign-in message."**
 
@@ -413,7 +419,7 @@ Token names and symbols in alert text are attacker-controlled: escape them (`esc
 | `CREW_BOT_TOKEN` | — | @LeewayProBot token (env only, never logged). Without it the API runs alone (no bot, no notices) |
 | `CREW_BOT_USERNAME` | `LeewayProBot` | must match `config.json` and the bot behind the token (warned otherwise) |
 | `CREW_PORT` / `CREW_HOST` | `8791` / `127.0.0.1` | |
-| `CREW_DATA_DIR` | `community/crew/data` | `crew.db`, `cache/` |
+| `CREW_DATA_DIR` | `community/crew/data` | `crew.db`, `cache/`; the buy feed's `buys.json` and `buys-media.json`; `probot-state.json` at the hand-over |
 | `CREW_CONFIG` | `community/crew/config.json` | |
 | `CREW_RPC_URL` | config `rpc` | Robinhood Chain RPC (balances, logs, ERC-1271) |
 | `CREW_TRUST_PROXY`, `CREW_PROXY_SECRET`, `CREW_TRUSTED_PROXIES` | off | trusted-proxy rule (secret at least 24 characters) |
@@ -429,6 +435,7 @@ Token names and symbols in alert text are attacker-controlled: escape them (`esc
 | `CREW_LEDGER_KEY` | — | 64+ hex (`openssl rand -hex 32`): HMAC key of the agent alerts payment ledger chain. Set it before the first payment; without it the service warns |
 | `CREW_PUBLIC_URL` | `https://leeway.icu` | base of the webhook URL shown by `/alerts` and of profile links |
 | `CREW_PROFILES_DIR` | `<CREW_DATA_DIR>/public/agent` | where approved profiles are written: `<name>.json` and `badge/<name>.svg`, served as `leeway.icu/agent/` |
+| `PROBOT_BUY_CHATS`, `PROBOT_BUY_MIN_ETH`, `PROBOT_BUY_SELLS`, `PROBOT_BUY_TEAM`, `PROBOT_BUY_GIF`, `PROBOT_BUY_BACKFILL_MINUTES`, other `PROBOT_BUY_*` | off | the live $LEEWAY buy feed, read under the bot-only service's names (probot/README.md, "Buy feed"); copied from `probot.env` at the hand-over. Its RPC is `CREW_RPC_URL` (`PROBOT_RPC_URL` is not read). Mapping: docs/OPS-DEPLOY.md 2a.8 |
 
 Local run: `cd community && CREW_ALLOW_LOCALHOST=1 node crew/server.mjs` (API only), then
 `curl http://127.0.0.1:8791/api/crew/health`.
