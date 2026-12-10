@@ -346,6 +346,9 @@ if (puppeteer && chrome) {
     const requests = [], errors = [];
     page.on('request', (rq) => requests.push(rq.url()));
     page.on('pageerror', (e) => errors.push(e.message));
+    // the page checks validity windows against Date.now(); the vectors are fixed at vec.now (their statement expires 7
+    // days after it was issued), so run the page's clock from vec.now, as the Node checks above pass `now: vec.now`
+    await page.evaluateOnNewDocument((t) => { const real = Date.now.bind(Date); const off = t - real(); Date.now = () => real() + off; }, Date.parse(vec.now));
     await page.goto(`http://127.0.0.1:${port}/verify.html`, { waitUntil: 'networkidle2', timeout: 45000 });
     const runPage = async (doc, keys, pin) => {
       await page.evaluate((d, k, p) => { document.getElementById('stmt').value = d; document.getElementById('keys').value = k; document.getElementById('pin').value = p; document.getElementById('chain').checked = false; document.getElementById('result').hidden = true; document.getElementById('result').replaceChildren(); }, doc, keys, pin);

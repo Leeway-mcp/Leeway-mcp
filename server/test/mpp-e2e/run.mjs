@@ -131,6 +131,8 @@ async function startLeeway(rpcUrl) {
     LEEWAY_MICRO_ALLOWANCE_USD: String(LIMITS.micro), LEEWAY_PER_TX_LIMIT_USD: String(LIMITS.perTx), LEEWAY_HARD_CAP_USD: String(LIMITS.hardCap), LEEWAY_DAILY_LIMIT_USD: String(LIMITS.daily),
     LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '100', LEEWAY_MAX_MICRO_PER_HOUR: '100', LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '',
     LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
+    // the owner approves from the CLI without an owner key: that needs the opt-out npm test sets (1.3.0)
+    ...(process.env.LEEWAY_UNKEYED_OWNER && { LEEWAY_UNKEYED_OWNER: process.env.LEEWAY_UNKEYED_OWNER }),
   };
   const transport = new StdioClientTransport({ command: process.execPath, args: ['--import', preload, path.join(SERVER_DIR, 'src', 'index.js')], env: childEnv, stderr: 'pipe', cwd: SERVER_DIR });
   const errLog = fs.createWriteStream(path.join(dir, 'leeway-stderr.log'));

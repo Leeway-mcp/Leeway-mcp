@@ -382,6 +382,8 @@ async function mcp(name, { setup = [], calls, env: extra = {} }) {
   const d = fs.mkdtempSync(path.join(dir, `mcp-${name}-`));
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: d, USERPROFILE: d, TEMP: process.env.TEMP, TMP: process.env.TMP, ...baseEnv(d),
+    // the owner's setup grants are unsigned (no owner key here): they need the opt-out npm test sets (1.3.0)
+    ...(process.env.LEEWAY_UNKEYED_OWNER && { LEEWAY_UNKEYED_OWNER: process.env.LEEWAY_UNKEYED_OWNER }),
     LEEWAY_AGENT_KEY: PK, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'true',
     LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', STUB_LOG: path.join(d, 'stub.jsonl'), ...extra,
   };
