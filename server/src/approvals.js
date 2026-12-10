@@ -257,7 +257,9 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // One approval_decided ledger entry per decision (approve or deny), written before the decision is stored and
     // never rate-limited: a ledger later emptied while an approved request can still be used reads as a rewind (D-6),
     // and spend radar counts approvals, denials and approvals expiring unused from the same entry.
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs } : null }, now);
+    // an approval also carries its proof (owner signature or Telegram attestation) and what it was for, so `session suggest`
+    // counts only approvals it can check were the owner's (red team AR-1)
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null }, now);
     write(db);
     if (pk && a.status === 'approved') notePasskeyUse(pk.proof.cred, pk.signCount);
     return pub(a);

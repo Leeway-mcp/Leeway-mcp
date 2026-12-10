@@ -250,7 +250,7 @@ function linkLock(now = Date.now(), b = budgets.link) {
   // the ledger's count for this budget in the last hour: at GLOBAL_FAILS or more, locked until LOCK_MS after the latest
   const lf = ledgerFails(b, now - GLOBAL_WINDOW_MS);
   if (lf.n >= GLOBAL_FAILS && lf.last + LOCK_MS > b.until) b.until = lf.last + LOCK_MS;
-  return now < b.until ? `${b === budgets.elicit ? 'Approvals from chat-client links' : 'Link approvals'} are locked until ${new Date(b.until).toISOString().slice(11, 16)} UTC after ${GLOBAL_FAILS} wrong passphrases or codes in an hour. Approve in a terminal or in Telegram; denying still works.` : null;
+  return now < b.until ? `${b === budgets.elicit ? 'Approvals from chat-client links' : 'Link approvals'} are locked until ${new Date(b.until).toISOString().slice(0, 16).replace('T', ' ')} UTC after ${GLOBAL_FAILS} wrong passphrases or codes in an hour. Approve in a terminal or in Telegram; denying still works.` : null;
 }
 // link_auth_failed entries of budget `b` since `since` (all of them, or one request's): their count and the latest time.
 // A ledger that cannot be read counts nothing here; this process's own counts still apply.

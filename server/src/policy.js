@@ -177,6 +177,10 @@ const canonicalLine = (e, line) => JSON.stringify(e) === line.trim() && !badAmou
 const MAX_LINE = 1 << 20;
 // wrong passphrases and codes on decision links the ledger cache keeps (the newest; far more than any guess budget counts)
 const LINK_FAILS_KEPT = 5000;
+const LINK_FAIL_SKEW_MS = 5 * 60_000; // a link_auth_failed entry dated further ahead than this is not counted
+// recordEvent's cap per kind (per guess budget for link_auth_failed) and process per hour; see recordEvent
+export const EVENT_MAX_PER_HOUR = 600;
+const CHAT_LINK = 'passphrase:chat-link'; // decisions.js: the `by` of a wrong passphrase on a chat-client link
 const OVERLONG = `a line longer than ${MAX_LINE} characters`;
 const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that never ends)`;
 const overlong = (line) => line.length > MAX_LINE;
@@ -525,7 +529,18 @@ function ingest(c, line) {
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
   // a wrong one is also kept (time, request, channel) for the decision endpoint's guess budgets (decisions.js, red team AI-2)
-  if (e?.kind === 'link_auth_failed') { const t = Date.parse(e.at); if (Number.isFinite(t)) { c.linkFails.push({ t, approval: typeof e.approval === 'string' ? e.approval : null, chat: e.by === 'passphrase:chat-link', n: e.aggregate ? Math.max(0, Number(e.dropped) || 0) : 1 + Math.max(0, Number(e.dropped) || 0) }); if (c.linkFails.length > LINK_FAILS_KEPT) c.linkFails.splice(0, c.linkFails.length - LINK_FAILS_KEPT); } c.valid++; c.last = e; return; }
+  // An entry dated in the future (beyond clock skew) is not counted at all, and one entry never weighs more than the
+  // per-hour cap recordEvent writes (EVENT_MAX_PER_HOUR): a single appended line can then lock link approvals for one
+  // LOCK_MS at most, never until 2099 (red team AR-2). The budget is the entry's `budget` (1.4) or, before, its `by`.
+  if (e?.kind === 'link_auth_failed') {
+    const t = Date.parse(e.at), dropped = Math.min(EVENT_MAX_PER_HOUR, Math.max(0, Math.floor(Number(e.dropped)) || 0));
+    if (Number.isFinite(t) && t <= Date.now() + LINK_FAIL_SKEW_MS) {
+      const chat = e.budget === 'chat' || (e.budget !== 'owner' && e.by === CHAT_LINK);
+      c.linkFails.push({ t: Math.min(t, Date.now()), approval: typeof e.approval === 'string' ? e.approval : null, chat, n: e.aggregate ? dropped : 1 + dropped });
+      if (c.linkFails.length > LINK_FAILS_KEPT) c.linkFails.splice(0, c.linkFails.length - LINK_FAILS_KEPT);
+    }
+    c.valid++; c.last = e; return;
+  }
   if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
@@ -1091,6 +1106,11 @@ function cleanMeta(m) {
   // when an owner approval covered the spend, or once it is paid at least $0.01 on two different UTC days (rememberCounterparty)
   if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.payTo === 'string' && /^0x[0-9a-f]{40}$/.test(m.payTo.toLowerCase())) out.payTo = m.payTo.toLowerCase();
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
+  // since 1.4, x402 / MPP: the paid URL's key without its query (pathKeyOf: the same endpoint whatever query the agent
+  // adds) and the exact merchant key a session must name for it (sessionHostOf: host[:port], the port kept). `session
+  // suggest` reads both (red team AR-3, AR-4): a price change on one endpoint, and the origin the owner actually approved
+  if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.pathKey === 'string' && /^[0-9a-f]{16}$/.test(m.pathKey)) out.pathKey = m.pathKey;
+  if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.sessionHost === 'string' && m.sessionHost.length <= 300 && /^[a-z0-9.-]+(:\d{1,5})?$/.test(m.sessionHost)) out.sessionHost = m.sessionHost;
   // an x402 spend made for a paid MCP tool call (x402_mcp_pay): paidmcp.js reads it to tell a missing pins file from none yet
   if (out.tool === 'x402' && m.via === 'mcp') out.via = 'mcp';
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
@@ -1109,6 +1129,10 @@ function cleanMeta(m) {
 /** Ledger key of a paid URL: the first 16 hex of SHA-256 over the URL without its fragment. Never the URL itself. */
 export function urlKeyOf(url) {
   try { const u = new URL(String(url)); u.hash = ''; return createHash('sha256').update(u.href).digest('hex').slice(0, 16); } catch { return null; }
+}
+/** Ledger key of a paid endpoint: like urlKeyOf, without the query too (scheme, host, port and path). */
+export function pathKeyOf(url) {
+  try { const u = new URL(String(url)); u.hash = ''; u.search = ''; return createHash('sha256').update(`path:${u.href}`).digest('hex').slice(0, 16); } catch { return null; }
 }
 
 /**
@@ -1131,9 +1155,18 @@ export function urlKeyOf(url) {
 // another x402 version, an oversized challenge). Like x402_unsupported, never policy_denied: the server chooses what it
 // answers, so these never count towards spend radar's denial_burst or a radar pause, and they have their own cap.
 const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
-const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
-const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
-const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };
+const EVENT_AGG_MS = 60_000;
+// kind (or kind + budget, see laneOf) -> { kind, extra, times, dropped, lastAgg, timer }
+const eventState = new Map();
+// link_auth_failed is counted per guess budget (decisions.js): the owner's links and chat-client links each have their
+// own cap, their own dropped counter and their own aggregate entries, every one of them naming its budget, so failures
+// on chat-client links never reach the owner's budget, not even as an aggregate (red team AR-2)
+const laneOf = (kind, body) => (kind === 'link_auth_failed' ? (body?.by === CHAT_LINK ? 'chat' : 'owner') : null);
+const evState = (kind, lane = null) => {
+  const k = lane ? `${kind}:${lane}` : kind;
+  if (!eventState.has(k)) eventState.set(k, { kind, extra: lane ? { budget: lane } : {}, times: [], dropped: 0, lastAgg: -Infinity, timer: null });
+  return eventState.get(k);
+};
 function appendEvent(e, st) {
   const dropped = st.dropped;
   if (dropped) e.dropped = dropped;
@@ -1142,17 +1175,17 @@ function appendEvent(e, st) {
 /** Writes the dropped-event counters as aggregate entries (also called by a timer a minute after events were dropped). */
 export function flushDroppedEvents(now = Date.now()) {
   const t = new Date(now).getTime();
-  for (const [kind, st] of eventState) {
+  for (const st of eventState.values()) {
     if (st.timer) { clearTimeout(st.timer); st.timer = null; }
     if (!st.dropped) continue;
-    try { const at = new Date(t).toISOString(); appendEvent({ at, day: dayOf(at), kind, aggregate: true }, st); st.lastAgg = t; } catch { /* best effort */ }
+    try { const at = new Date(t).toISOString(); appendEvent({ at, day: dayOf(at), kind: st.kind, ...st.extra, aggregate: true }, st); st.lastAgg = t; } catch { /* best effort */ }
   }
 }
 export function recordEvent(kind, body = {}, now = Date.now()) {
   if (!EVENT_KINDS.has(kind)) return null;
   try {
     const t = new Date(now).getTime();
-    const st = evState(kind);
+    const st = evState(kind, laneOf(kind, body));
     while (st.times.length && t - st.times[0] > HOUR_MS) st.times.shift();
     const over = st.times.length >= EVENT_MAX_PER_HOUR;
     if (over && t - st.lastAgg < EVENT_AGG_MS) {
@@ -1162,7 +1195,7 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     }
     if (over) st.lastAgg = t; else st.times.push(t);
     const at = new Date(t).toISOString();
-    const e = { at, day: dayOf(at), kind };
+    const e = { at, day: dayOf(at), kind, ...st.extra };
     if (body.usd != null && Number.isFinite(Number(body.usd))) e.usd = round(Number(body.usd));
     if (body.counterparty) e.counterparty = cpText(body.counterparty);
     if (typeof body.approval === 'string' && /^[0-9A-F]{6,16}$/i.test(body.approval)) e.approval = body.approval.toUpperCase();
@@ -1190,9 +1223,12 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
  * went backwards (see ledgerRewind): the chain itself still verifies, so it is shown as a warning, not a refusal.
  * @returns {{ok: boolean, entries: object[], count: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, detail?: string}}}
  */
-export function ledgerSnapshot() {
+export function ledgerSnapshot({ readOnly = false } = {}) {
   let lines;
   try { lines = readLines(); } catch (e) { return { ...unreadable(e), entries: [], count: 0, unreadable: true, rewind: { rewound: false } }; }
+  // read-only callers (`session suggest`): an empty log next to a pre-0.6 ledger.json is reported, never imported (the
+  // import is a write), and the rewind check reads the cache as it is (readLog would import it too)
+  if (readOnly && !lines.length && legacyEntries().length) return { ok: false, legacyOnly: true, entries: [], count: 0, head: GENESIS, file: logFile, error: 'only a pre-0.6 ledger.json', rewind: { rewound: false } };
   const out = [];
   let prev = GENESIS;
   for (let i = 0; i < lines.length; i++) {
@@ -1204,7 +1240,7 @@ export function ledgerSnapshot() {
     out.push(e);
   }
   let rewind = { rewound: false };
-  try { rewind = ledgerRewind(); } catch { /* best effort */ }
+  try { rewind = readOnly ? rewindOf(sync(), readMark()) : ledgerRewind(); } catch { /* best effort */ }
   return { ok: true, entries: out, count: lines.length, head: prev, file: logFile, rewind };
 }
 
@@ -1308,13 +1344,25 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
  * approvals therefore always has entries and a head marker, so emptying it and removing the marker while
  * approvals.json still lists a usable approval counts as a rewind. Not a spend.
  */
-export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null, passkey = null } = {}, now = Date.now()) {
+export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null, passkey = null, proof = null, counterparty = null, sessionHost = null } = {}, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
     const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
-    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: decision === 'approve' ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...passkeyTag(passkey), ...agentTag(agentId) });
+    const ok = decision === 'approve';
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: ok ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...decisionTag(ok ? proof : null, counterparty, sessionHost), ...passkeyTag(passkey), ...agentTag(agentId) });
   });
+}
+// Since 1.4 an approval's ledger entry carries the owner's decision proof (owner key signature or Telegram attestation
+// over approvals.js decisionPayload: id, paramsHash, decision, useBy), so a reader can check that the OWNER approved it and
+// not only that a line says so (`session suggest`, red team AR-1), plus what the request was for as the server stored it
+// when the owner decided: its counterparty and, for x402, the exact session host (host[:port]).
+function decisionTag(proof, counterparty, sessionHost) {
+  const out = {};
+  if (proof && (proof.via === 'owner' || proof.via === 'telegram') && typeof proof.sig === 'string' && /^[A-Za-z0-9+/=]{1,200}$/.test(proof.sig)) out.proof = { via: proof.via, sig: proof.sig };
+  if (counterparty != null && String(counterparty)) out.counterparty = cpText(counterparty);
+  if (typeof sessionHost === 'string' && sessionHost.length <= 300 && /^[a-z0-9.-]+(:\d{1,5})?$/.test(sessionHost)) out.sessionHost = sessionHost;
+  return out;
 }
 // passkey approvals (preview): which passkey approved (a hash of its credential id, never the id) and its signature counter
 const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.isSafeInteger(p.signCount) && p.signCount >= 0 ? { passkey: { cred: String(p.cred), signCount: p.signCount, ...(p.be != null && { be: !!p.be, bs: !!p.bs }) } } : {});
@@ -2246,9 +2294,11 @@ export function agentBudget(agent = null, now = Date.now()) {
     sessions: activeSessionsFor(c, claims, agent, now),
   };
 }
-// Active sessions as my_budget shows them: the terms and what is left, nothing the agent could use to widen one.
+// Active sessions as my_budget shows them: the terms and what is left, nothing the agent could use to widen one. Only
+// the sessions that may cover this caller's payments (matchSession): those started for this agent, or with no agent
+// for a caller with none, never every agent's sessions (red team AR I-8)
 function activeSessionsFor(c, claims, agent, now) {
-  return readSessions().filter((s) => agent == null || sameAgent(s, agent)).map((s) => sessionView(s, c, now, claims)).filter((s) => s.status === 'active')
+  return readSessions().filter((s) => sameAgent(s, agent)).map((s) => sessionView(s, c, now, claims)).filter((s) => s.status === 'active')
     .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))
     .map(({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }) => ({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }));
 }
@@ -2562,9 +2612,12 @@ function writeSessions(sessions) {
 // What the owner signs when starting a session (owner key mode): every field that decides what it covers (sessionPayload,
 // grantpayload.js).
 const sessionCtx = (s) => ({ kind: 'session', valueUsd: s.maxUsdTotal, agentId: s.agentId ?? null });
-// a stored session that is not well formed covers nothing (a hand-edited file, a future format)
+// a stored session that is not well formed covers nothing (a hand-edited file, a future format), and neither does one
+// above today's limits: a budget above LEEWAY_GRANT_MAX_USD or the hard cap, a per-payment cap above the hard cap (the
+// owner lowered them after it started, or `init` started it under the old ones: red team AR-5)
 const wellFormed = (s) => /^S[0-9A-F]{16}$/.test(s.id) && Date.parse(s.expiresAt) - Date.parse(s.createdAt) <= policy.sessionMaxHours * HOUR_MS + 1000 && Array.isArray(s.merchants) && s.merchants.length > 0 && s.merchants.length <= SESSION_MAX_MERCHANTS && s.merchants.every((m) => { try { return normSessionMerchant(m) === m; } catch { return false; } })
-  && s.maxUsdTotal > 0 && s.maxUsdPerPayment > 0 && s.maxUsdPerPayment <= s.maxUsdTotal && (s.maxPayments == null || (Number.isInteger(s.maxPayments) && s.maxPayments >= 1));
+  && s.maxUsdTotal > 0 && s.maxUsdPerPayment > 0 && s.maxUsdPerPayment <= s.maxUsdTotal && (s.maxPayments == null || (Number.isInteger(s.maxPayments) && s.maxPayments >= 1))
+  && s.maxUsdTotal <= Math.min(policy.grantMaxUsd, policy.hardCapUsd) + 1e-9 && s.maxUsdPerPayment <= policy.hardCapUsd + 1e-9;
 
 function sessionView(s, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
@@ -3076,5 +3129,5 @@ export const stateFiles = { ledgerLog: logFile, pendingJournal: pendingFile, gra
 
 // `leeway-mcp session suggest` only reads: it never writes the first-start head marker either (a ledger without one is
 // refused by it, and the next command that may write creates the marker as before)
-const readOnlyRun = process.argv[2] === 'session' && process.argv[3] === 'suggest';
+const readOnlyRun = (process.argv[2] === 'session' || process.argv[2] === 'sessions') && process.argv[3] === 'suggest';
 if (!readOnlyRun) initHeadMarker();

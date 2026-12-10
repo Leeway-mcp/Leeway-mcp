@@ -65,13 +65,15 @@ export function approvalLines(a, f = formats.plain) {
 
 /**
  * A pending x402 request: the owner's budget sessions for its merchant (approvals.js `sessions`, read live), the same
- * line on every channel (Telegram renders it too): "Session for this merchant: S…: $0.40 of $0.50 left (2 of 5 payments
- * left), max $0.10 per payment, ends … UTC". Null when no session names the merchant.
+ * line on every channel (Telegram renders it too). It says first that they did NOT cover this request (it is here
+ * because it needs you; the Why line says why), so it never reads as reassurance: "Not covered by your session for this
+ * merchant (see Why): S…: $0.40 of $0.50 left (2 of 5 payments left), max $0.10 per payment, ends … UTC". Null when no
+ * session names the merchant.
  */
 export function sessionsLine(a, f = formats.plain) {
   const ss = Array.isArray(a?.sessions) ? a.sessions.filter((s) => s && typeof s === 'object').slice(0, 3) : [];
   if (!ss.length) return null;
-  return `${ss.length > 1 ? 'Sessions' : 'Session'} for this merchant: ${f.esc(cut(ss.map(sessionLine).join('; '), 600))}`;
+  return `Not covered by your ${ss.length > 1 ? 'sessions' : 'session'} for this merchant (see Why): ${f.esc(cut(ss.map(sessionLine).join('; '), 600))}`;
 }
 
 /**

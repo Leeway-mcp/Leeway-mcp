@@ -68,10 +68,31 @@ const BASE = ['payments', 'testnet', '', '', '', 'n', 'n'];
   const h = harness([...BASE, 'y', 'https://api.weather.example/x', 'api.weather.example', '500', '2', '3', '1', '0', '5', '48', '6'], { limits: { sessionMaxHours: 24, maxUsd: 100 } });
   const res = await runWizard(h.io);
   check('a URL is not a host: re-asked', h.lines.some((l) => /is not a host name a session can name/.test(l)));
-  check('budget above the hard cap / grant limit: re-asked', h.lines.some((l) => /at most \$100/.test(l)));
+  check('budget above the hard cap / grant limit: re-asked (the grant limit defaults to the new daily budget, $50)', h.lines.some((l) => /at most \$50 /.test(l)), h.lines.find((l) => /session budget must/.test(l)));
   check('cap per payment above the budget: re-asked', h.lines.some((l) => /at most the session budget \(\$2\)/.test(l)));
   check('zero payments and hours above the maximum: re-asked', h.lines.some((l) => /whole number of payments/.test(l)) && h.lines.some((l) => /at most 24/.test(l)));
   check('the accepted terms', JSON.stringify(res.session?.terms) === JSON.stringify({ merchants: ['api.weather.example'], budgetUsd: 2, perPaymentUsd: 1, maxPayments: 5, hours: 6 }), JSON.stringify(res.session?.terms));
+}
+
+/* ---------- the session fits the limits the server runs with AFTER the wizard (red team AR-5) ---------- */
+{
+  // the running server allows $100 (its old daily budget); the owner now sets a daily budget of $5 and a hard cap of $25:
+  // LEEWAY_GRANT_MAX_USD is not set, so the new grant limit is the new daily budget, $5
+  const h = harness(['payments', 'testnet', '5', '5', '25', 'n', 'n', 'y', 'api.weather.example', '25', '5', '', '', ''], { limits: { sessionMaxHours: 24, maxUsd: 100 } });
+  const res = await runWizard(h.io);
+  check('AR-5: a session budget above the NEW grant limit (the new daily budget) is re-asked', h.lines.some((l) => /at most \$5 \(/.test(l)) && res.session?.terms.budgetUsd === 5, JSON.stringify(res.session?.terms));
+  const h2 = harness(['payments', 'testnet', '50', '25', '500', 'n', 'n', 'y', 'api.weather.example', '20', '10', '1', '', '', ''], { limits: { sessionMaxHours: 24, maxUsd: 100, grantMaxUsdSetting: '10' } });
+  const r2 = await runWizard(h2.io);
+  check('AR-5: an explicit LEEWAY_GRANT_MAX_USD ($10) caps the session budget', h2.lines.some((l) => /at most \$10 \(/.test(l)) && r2.session?.terms.budgetUsd === 10 && r2.session.terms.perPaymentUsd === 1, JSON.stringify(r2.session?.terms));
+}
+
+/* ---------- host checks say why (red team AR I-4) ---------- */
+{
+  const h = harness([...BASE, 'y', '*.co.uk', '127.0.0.1, localhost', 'n', 'y', '', '', '', '', '']);
+  const res = await runWizard(h.io);
+  check('I-4: a wildcard over a public suffix is refused with the reason from the Public Suffix List', h.lines.some((l) => /\*\.co\.uk" is not a host name a session can name: .*public suffix/.test(l)), h.lines.find((l) => /co\.uk/.test(l)));
+  check('I-4: an IP address needs an explicit yes (default no: left out)', h.asked.some((q) => /127\.0\.0\.1 is a private or loopback IP address, not a public merchant host name\. Keep it\? \[y\/n\] \(n\)/.test(q)));
+  check('I-4: a loopback name kept only after an explicit yes', h.asked.some((q) => /localhost is a loopback name/.test(q)) && JSON.stringify(res.session?.terms.merchants) === '["localhost"]', JSON.stringify(res.session?.terms));
 }
 
 /* ---------- host spelling: case, punycode, wildcards ---------- */
@@ -112,6 +133,9 @@ const BASE = ['payments', 'testnet', '', '', '', 'n', 'n'];
   check('recorded in the ledger: session_started with its terms and their hash', e && /^[0-9a-f]{64}$/.test(e.bound) && e.maxUsdTotal === 0.5 && e.maxPayments === 5 && e.createdVia === 'init' && P.verifyLedgerFull().ok);
   check('config.env stays tighten-only: it applies unchanged as an untrusted file and holds no session setting', (() => { const t = h.files[h.io.file]; const env = {}; const m = mergeConfig(env, parseConfig(t).values); return !m.errors.length && !m.ignored.length && !/SESSION/.test(t); })());
   check('the wizard does not manage any session setting in config.env', !MANAGED_KEYS.some((k) => /SESSION/.test(k)));
+  // AR-5: under lower limits (a restart with a grant limit below the session's budget) the session covers nothing
+  const low = spawnSync(process.execPath, ['src/index.js', 'session', 'list'], { env: { ...process.env, LEEWAY_GRANT_MAX_USD: '0.2', HOME: dir, USERPROFILE: dir }, encoding: 'utf8', timeout: 60000 });
+  check('AR-5: a session above today\'s LEEWAY_GRANT_MAX_USD is invalid (covers nothing)', low.status === 0 && new RegExp(`${s?.id}\\s+invalid`).test(low.stdout), low.stdout.trim() || low.stderr.trim());
   P.endSession(s.id, 'test');
 }
 

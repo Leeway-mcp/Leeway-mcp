@@ -36,6 +36,8 @@ const { serveDashboard } = await import('../src/console.js');
 /* ---------- the format ---------- */
 check('format: the exact line', sessionLeftText({ remainingUsd: 0.4, maxUsdTotal: 0.5, paymentsLeft: 2, maxPayments: 5 }) === WANT, sessionLeftText({ remainingUsd: 0.4, maxUsdTotal: 0.5, paymentsLeft: 2, maxPayments: 5 }));
 check('format: sub-cent amounts stay exact, whole dollars get two decimals', usdText(0.005) === '$0.005' && usdText(12) === '$12.00' && usdText(0.1) === '$0.10' && usdText('x') === '$?');
+check('I-6 format: a positive amount too small for six decimals is never shown as $0.00, a huge one never as a bare exponent', usdText(1e-9) === 'under $0.000001' && usdText(0) === '$0.00' && usdText(1e21) === '$1.000e+21' && usdText(999999999999) === '$999999999999.00');
+check('I-5 format: a session that ended covers nothing more, and the line never says "left"', (() => { const t = sessionLine({ id: 'S1', status: 'ended', remainingUsd: 0.4, maxUsdTotal: 0.5, spentUsd: 0.1, payments: 1, maxPayments: 5, paymentsLeft: 4, maxUsdPerPayment: 0.1 }); return t === 'S1 [ended]: covers nothing more ($0.10 of $0.50 used in 1 payment)' && !/left/.test(t); })());
 check('format: a session without a payment count says so', sessionLeftText({ remainingUsd: 1, maxUsdTotal: 1, payments: 0, maxPayments: null }) === '$1.00 of $1.00 left (0 payments made, no payment count limit)');
 
 /* ---------- a session with three payments made ---------- */
@@ -68,15 +70,16 @@ const req = createApproval({ kind: 'x402', params: { kind: 'x402', url: `https:/
 const pub = getApproval(req.id);
 check('the pending request carries the session for its merchant', pub.sessions?.length === 1 && pub.sessions[0].left === WANT);
 const plain = approvalLines(pub, formats.plain).join('\n');
-check('plain (email, webhook, decision page): the session line', plain.includes(`Session for this merchant: ${s.id}: ${WANT}, max $0.10 per payment`), plain.split('\n').find((l) => l.startsWith('Session')));
+const sline = (t) => t.split('\n').find((l) => l.includes('for this merchant'));
+check('plain (email, webhook, decision page): the session line, saying first that it did not cover this request (I-5)', plain.includes(`Not covered by your session for this merchant (see Why): ${s.id}: ${WANT}, max $0.10 per payment`), sline(plain));
 const tg = plainOf(approvalText(pub), 'telegram');
 check('Telegram shows the same line', tg.includes(`${s.id}: ${WANT}`));
 for (const f of ['slack', 'discord']) check(`${f}: the same line`, plainOf(approvalLines(pub, formats[f]).join('\n'), f).includes(`${s.id}: ${WANT}`));
-check('parity: the session line is the same text on every channel', ['slack', 'discord', 'plain'].every((f) => plainOf(approvalLines(pub, formats[f]).join('\n'), f).split('\n').find((l) => l.startsWith('Session')) === tg.split('\n').find((l) => l.startsWith('Session'))));
+check('parity: the session line is the same text on every channel', Boolean(sline(tg)) && ['slack', 'discord', 'plain'].every((f) => sline(plainOf(approvalLines(pub, formats[f]).join('\n'), f)) === sline(tg)));
 const cd = approvalCard(pub);
 check('the MCP Apps card data carries the line', Array.isArray(cd.sessions) && cd.sessions[0] === sessionLine(pub.sessions[0]) && cd.sessions[0].includes(WANT));
 const other = createApproval({ kind: 'x402', params: { kind: 'x402', url: 'https://api.other.example/x', payTo: '0x2222222222222222222222222222222222222222', amount: '200000', network: 'base-sepolia' }, summary: 'Pay', valueUsd: 0.2, reasons: ['x'], counterparty: 'api.other.example', sessionHost: 'api.other.example' });
-check('a request for another merchant shows no session line', !getApproval(other.id).sessions && !approvalLines(getApproval(other.id)).some((l) => l.startsWith('Session')));
+check('a request for another merchant shows no session line', !getApproval(other.id).sessions && !approvalLines(getApproval(other.id)).some((l) => l.includes('for this merchant')));
 const send = createApproval({ kind: 'transfer', params: { to: '0x3333333333333333333333333333333333333333' }, summary: 'Send', valueUsd: 30, reasons: ['x'], counterparty: HOST });
 check('a request that is not x402 shows no session line', !getApproval(send.id).sessions);
 

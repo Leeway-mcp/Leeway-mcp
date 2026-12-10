@@ -66,7 +66,7 @@ export function clientSnippets({ file = DEFAULT_CONFIG_FILE, env: extra = {} } =
  * @param {(file: string, text: string) => void} [io.writeFile]
  * @param {boolean} [io.interactive]                                         true only on a terminal (wizardMain): a session may then be started
  * @param {(terms: object) => Promise<object>} [io.startSession]             starts the session (policy.js createSession), after the owner confirms
- * @param {{sessionMaxHours: number, maxUsd: number}} [io.limits]             the server's session limits, for the session questions
+ * @param {{sessionMaxHours: number, maxUsd: number, grantMaxUsdSetting?: string|null}} [io.limits]  the running server's session limits and its LEEWAY_GRANT_MAX_USD setting, for the session questions
  * @param {(token: string, chatId: string, text: string) => Promise<void>} [io.sendTelegram]
  * @param {{configured: () => boolean, publicKey: () => string|null, source?: () => string, init: () => Promise<{publicKey: string, file: string}>}} [io.ownerKey]
  * @returns {Promise<{written: boolean, file: string, values?: Record<string,string>, clientEnv?: Record<string,string>, snippets?: object}>}
@@ -200,7 +200,12 @@ export async function runWizard(io) {
   }
 
   // 6. approve once: a budget session for the x402 merchants the agent pays (the default path for payments and full)
-  const session = canSpend ? await askSession({ ask, out, choose, yes, money, retry, daily, hard, limits: io.limits }) : null;
+  // the session must fit the limits the server will run with after this wizard (red team AR-5): LEEWAY_GRANT_MAX_USD
+  // when the file or the environment sets it, else the NEW daily budget (its default), and the NEW hard cap; never above
+  // what the running process allows either (it is the one that starts the session now)
+  const grantSetting = Number(existing.LEEWAY_GRANT_MAX_USD ?? io.limits?.grantMaxUsdSetting);
+  const grantMax = Number.isFinite(grantSetting) && grantSetting > 0 ? grantSetting : daily;
+  const session = canSpend ? await askSession({ ask, out, choose, yes, money, retry, daily, hard, grantMax, limits: io.limits }) : null;
   if (!canSpend) out('\n6/7 Budget session: readonly, nothing to pay, skipped.');
 
   // 7. strict contract calls (only send_transaction can make arbitrary calls: full profile)
@@ -263,9 +268,9 @@ export const SESSION_DEFAULTS = { budgetUsd: 1, perPaymentUsd: 0.1, maxPayments:
  * maximum number of payments and the expiry, and returns the terms (or null when the owner skips it). Nothing is started
  * here: runWizard starts it at the end (startSessionStep), only on a terminal and only after the owner confirms.
  */
-async function askSession({ ask, out, yes, money, retry, daily, hard, limits = {} }) {
+async function askSession({ ask, out, yes, money, retry, daily, hard, grantMax = daily, limits = {} }) {
   const maxHours = Number(limits.sessionMaxHours) > 0 ? Number(limits.sessionMaxHours) : 24;
-  const maxUsd = Math.min(Number(limits.maxUsd) > 0 ? Number(limits.maxUsd) : 100, hard);
+  const maxUsd = Math.min(Number(limits.maxUsd) > 0 ? Number(limits.maxUsd) : Infinity, grantMax, hard);
   out('\n6/7 Approve once: a budget session for the x402 merchants your agent pays (recommended).');
   out('  Instead of approving every payment, you approve one session: a total, a cap per payment, a number of payments,');
   out('  an expiry and the exact merchant hosts. It never covers what the policy denies, a look-alike or new recipient, a');
@@ -281,7 +286,7 @@ async function askSession({ ask, out, yes, money, retry, daily, hard, limits = {
     const list = [];
     for (const raw of [...new Set(a.split(/[,\s]+/).filter(Boolean))]) {
       let m;
-      try { m = normSessionMerchant(raw); } catch { return { ok: false, why: `"${raw}" is not a host name a session can name (no scheme, path or credentials; *.example.com for subdomains)` }; }
+      try { m = normSessionMerchant(raw); } catch (e) { return { ok: false, why: `"${raw}" is not a host name a session can name: ${String(e.message).replace(/^invalid session merchant "[^"]*": /, '')} (no scheme, path or credentials; *.example.com for subdomains)` }; }
       list.push({ raw, m });
     }
     if (list.length > 20) return { ok: false, why: 'a session covers at most 20 hosts' };
@@ -294,6 +299,9 @@ async function askSession({ ask, out, yes, money, retry, daily, hard, limits = {
     if (m !== raw) out(`  ${raw} is stored as ${m}${idn ? ' (punycode: an internationalised name can imitate another one)' : ''}.`);
     if (idn && !await yes(`Is ${m} the merchant you mean?`, false)) { out(`  ${m} left out.`); continue; }
     if (m.startsWith('*.') && !await yes(`${m} covers every subdomain of ${m.slice(2)}. Keep it? (an exact host is narrower)`, false)) { out(`  ${m} left out.`); continue; }
+    // an IP address or a local name is rarely a merchant (and http works only on loopback, with LEEWAY_SESSION_HTTP_LOOPBACK)
+    const local = localHostKind(m);
+    if (local && !await yes(`${m} is ${local}, not a public merchant host name. Keep it?`, false)) { out(`  ${m} left out.`); continue; }
     if (!kept.includes(m)) kept.push(m);
   }
   if (!kept.length) { out('  No host left: no session.'); return null; }
@@ -315,6 +323,20 @@ async function askSession({ ask, out, yes, money, retry, daily, hard, limits = {
     return /^\d+(\.\d+)?$/.test(a) && Number(a) > 0 && Number(a) <= maxHours ? { ok: true, value: Number(a) } : { ok: false, why: `enter hours above 0 and at most ${maxHours} (LEEWAY_SESSION_MAX_HOURS)` };
   });
   return { merchants: kept, budgetUsd, perPaymentUsd, maxPayments, hours };
+}
+
+/** Why host `m` (normSessionMerchant output) is not a public merchant name: an IP address, a private or local name; or null. */
+export function localHostKind(m) {
+  const h = String(m).replace(/^\*\./, '').replace(/:\d+$/, '');
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+    const [a, b] = h.split('.').map(Number);
+    const priv = a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 0;
+    return priv ? 'a private or loopback IP address' : 'an IP address';
+  }
+  if (h === 'localhost' || h.endsWith('.localhost')) return 'a loopback name';
+  if (!h.includes('.')) return 'a single-label (local network) name';
+  if (/\.(local|internal|lan|home|corp|intranet|localdomain)$/.test(h)) return 'a local network name';
+  return null;
 }
 
 /** The `leeway-mcp session start` command for the wizard's session terms (what the owner runs later, or now). */
@@ -398,7 +420,7 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
       ask, askSecret: (q) => promptPassphrase(q), out: (s) => stdout.write(`${s}\n`),
       file: configFilePath() || DEFAULT_CONFIG_FILE,
       ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive() },
-      interactive: true, startSession, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd) },
+      interactive: true, startSession, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd), grantMaxUsdSetting: process.env.LEEWAY_GRANT_MAX_USD ?? null },
     });
     return 0;
   } catch (e) { console.error(e.message); return 1; }

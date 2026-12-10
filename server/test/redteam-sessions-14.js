@@ -100,7 +100,17 @@ const widen = (label, fn) => {
   check(`no owner key: ${label} in sessions.json: the session covers nothing (status ${v?.status})`, v?.status === 'altered' && !r.session && r.decision === 'needs_approval', why(r));
   put(original);
 };
-widen('the budget raised', (x) => { x.maxUsdTotal = 40; });
+widen('the budget raised', (x) => { x.maxUsdTotal = 4.5; }); // still inside the hard cap ($5): refused for the hash, not the limit
+// above today's limits (LEEWAY_HARD_CAP_USD=5): invalid whatever the ledger says (red team AR-5)
+{
+  const doc = JSON.parse(JSON.stringify(original));
+  doc.sessions.find((x) => x.id === s.id).maxUsdTotal = 40;
+  put(doc);
+  const v = P.listSessions().find((x) => x.id === s.id);
+  const r = ev(0.1);
+  check(`no owner key: a budget above the hard cap in sessions.json: the session covers nothing (status ${v?.status})`, v?.status === 'invalid' && !r.session && r.decision === 'needs_approval', why(r));
+  put(original);
+}
 widen('the per-payment cap raised', (x) => { x.maxUsdPerPayment = 1; });
 widen('the payment count removed', (x) => { x.maxPayments = null; });
 widen('the expiry pushed later', (x) => { x.expiresAt = new Date(Date.parse(x.expiresAt) + 3600_000).toISOString(); });

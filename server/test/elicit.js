@@ -433,6 +433,38 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   c.restore();
 }
 
+/* ---- red team AR-2 (1.4): one appended line cannot lock the owner's links for long, chat-client overflow stays chat ---- */
+{
+  const P = await import('../src/policy.js');
+  const log = process.env.LEEWAY_LEDGER_LOG;
+  // an agent with a shell appends one correctly chained link_auth_failed line, dated in 2099, weighing 1e9, on the owner's budget
+  const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
+  const last = JSON.parse(lines.at(-1));
+  const canon = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v));
+  const forged = { seq: last.seq + 1, at: '2099-01-01T00:00:00.000Z', day: '2099-01-01', kind: 'link_auth_failed', approval: 'DEADBEEF', by: 'passphrase', dropped: 1e9, prev: last.hash };
+  forged.hash = crypto.createHash('sha256').update(canon(forged)).digest('hex');
+  fs.appendFileSync(log, JSON.stringify(forged) + '\n');
+  const future = P.ledgerLinkFails({ since: 0, chat: false }).filter((f) => f.approval === 'DEADBEEF');
+  check('AR-2: a link_auth_failed entry dated in the future is not counted at all', future.length === 0, JSON.stringify(future));
+  const t0 = Date.now();
+  const big = { seq: forged.seq + 1, at: new Date(t0).toISOString(), day: new Date(t0).toISOString().slice(0, 10), kind: 'link_auth_failed', approval: 'DEADBEE1', by: 'passphrase', dropped: 1e9, prev: forged.hash };
+  big.hash = crypto.createHash('sha256').update(canon(big)).digest('hex');
+  fs.appendFileSync(log, JSON.stringify(big) + '\n');
+  const capped = P.ledgerLinkFails({ since: t0 - 1000, chat: false }).filter((f) => f.approval === 'DEADBEE1');
+  check('AR-2: one entry weighs at most the per-hour cap (dropped is capped)', capped.length === 1 && capped[0].n === P.EVENT_MAX_PER_HOUR + 1, JSON.stringify(capped));
+  // 620 chat-client failures in one burst: the overflow is written as a chat-client aggregate, never on the owner's budget
+  const t1 = Date.now() + 1;
+  const ownBefore = P.ledgerLinkFails({ since: t1 - 1, chat: false }).reduce((a, f) => a + f.n, 0);
+  for (let i = 0; i < 620; i++) P.recordEvent('link_auth_failed', { approval: 'ABCDEF01', by: 'passphrase:chat-link' }, t1 + i);
+  P.flushDroppedEvents(t1 + 1000);
+  const chat = P.ledgerLinkFails({ since: t1 - 1, chat: true }).reduce((a, f) => a + f.n, 0);
+  const own = P.ledgerLinkFails({ since: t1 - 1, chat: false }).reduce((a, f) => a + f.n, 0);
+  check('AR-2: chat-client overflow (aggregate entries) is counted on the chat-client budget only', chat === 620 && own === ownBefore, `chat=${chat} owner=${own - ownBefore}`);
+  const agg = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.kind === 'link_auth_failed' && e.aggregate);
+  check('AR-2: every link_auth_failed entry, aggregates included, names its budget', agg.length > 0 && agg.every((e) => e.budget === 'chat'), JSON.stringify(agg.map((e) => e.budget)));
+  check('AR-2: the ledger still verifies', P.verifyLedgerFull().ok);
+}
+
 /* ---- doctor names the preview (open question 8, 1.4) ---- */
 {
   const { doctor } = await import('../src/console.js');

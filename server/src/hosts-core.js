@@ -157,5 +157,19 @@ export function createMerchantPatterns({ domainToASCII, pslText }) {
     const suffix = p.slice(1); // ".api.example.com"
     return !key.includes(':') && key.length > suffix.length && key.endsWith(suffix);
   };
-  return { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
+  /**
+   * The registrable domain of host `h` (its public suffix plus one label, Public Suffix List): "api.stripe.com" ->
+   * "stripe.com", "a.b.github.io" -> "b.github.io". The host itself when it is an IP address or a single label, null when
+   * it is a public suffix. A port is ignored. For look-alike comparisons only (sessionsuggest.js); it decides nothing.
+   */
+  function registrableDomain(h) {
+    const host = String(h ?? '').toLowerCase().replace(/:\d+$/, '');
+    if (!host || IPV4_RE.test(host) || !host.includes('.')) return host || null;
+    const labels = host.split('.');
+    for (let k = 0; k < labels.length; k++) {
+      if (isPublicSuffix(labels.slice(k).join('.'))) return k === 0 ? null : labels.slice(k - 1).join('.');
+    }
+    return host;
+  }
+  return { normSessionMerchant, sessionMerchantMatches, publicSuffixList, registrableDomain };
 }

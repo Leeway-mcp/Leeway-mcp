@@ -422,7 +422,7 @@ function render() {
     row(dl, 'Funding', m.onchain);
     row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk', moreOf(m, 'warnings'));
     row(dl, 'Why (may quote the agent or merchant)', strings(m.reasons), null, moreOf(m, 'reasons'));
-    row(dl, 'Budget session for this merchant', strings(m.sessions).length ? strings(m.sessions) : null, 'mono');
+    row(dl, 'Budget session for this merchant (did not cover this request)', strings(m.sessions).length ? strings(m.sessions) : null, 'mono');
   }
   row(dl, 'Agent', m.agent && m.agent.id ? (m.agent.name && m.agent.name !== m.agent.id ? m.agent.name + ' (' + m.agent.id + ')' : m.agent.id) : null);
   if (m.status === 'pending') row(dl, 'Expires', when(m.expires_at));
