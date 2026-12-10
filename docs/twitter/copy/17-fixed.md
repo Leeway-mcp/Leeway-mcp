@@ -1,5 +1,7 @@
 # 17 · You flagged it. We fixed it. (public review response, Dec 3)
 
+> **Superseded (owner decision, confirmed 2026-12-09): there are no holder rewards.** Do not post the paragraphs about the holder rewards engine, its page or epochs, or the `leeway.icu/rewards.html` link; that URL is now a short noindex notice.
+
 Creative: creatives/fixed/leeway-fixed-final.png (16:9, 3200x1800, 7/7 fixed)
 Tone: corporate, measured, no arrows, no hype.
 

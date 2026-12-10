@@ -15,7 +15,7 @@ import { verifyMessage } from 'viem';
 import { checkWallet, escapeHtml as esc, isChannelMember, readJson, shortAddr } from '../contest/lib.mjs';
 import {
   DEFAULT_DATA, DEFAULT_QCONFIG, DEFAULT_SITE, DEFAULT_SURVEY, GITHUB_LOGIN, activeSeason, checkGithubProof, cleanText,
-  currentSeason, fmtUtc, holdRuleText, isBlockedError, loadQuestsConfig, loadSurvey, makeGithub, openStore, questsExcluded, retryAfterSec,
+  currentSeason, fmtUtc, isBlockedError, loadQuestsConfig, loadSurvey, makeGithub, openStore, questsExcluded, retryAfterSec,
 } from './lib.mjs';
 
 const lc = (s) => String(s).toLowerCase();
@@ -81,7 +81,7 @@ export function createQuestsModule(ctx) {
     if (!arg) {
       return u.wallet
         ? `Your linked wallet: <code>${esc(shortAddr(u.wallet.address))}</code>. To change it send <code>/link 0xNewWallet</code>.`
-        : 'Link the wallet that holds your $LEEWAY: <code>/link 0xYourWalletAddress</code>';
+        : 'Link the wallet that should receive a prize if you place: <code>/link 0xYourWalletAddress</code>';
     }
     const [rawWallet, sig] = arg.split(/\s+/);
     const chk = checkWallet(rawWallet, { token: qcfg.token }, excluded);
@@ -121,7 +121,7 @@ export function createQuestsModule(ctx) {
     delete u.walletPending;
     store.saveParticipants(p);
     store.event({ at, type: prev ? 'wallet-change' : 'wallet-link', userId: msg.from.id, wallet, ...(prev && { from: prev.address }), proof: qcfg.wallet.proof });
-    return `${prev ? 'Wallet changed' : 'Wallet linked'}: <code>${esc(shortAddr(wallet))}</code>. Hold points come from its average $LEEWAY balance over season ${esc(s.id)}. See /points.`;
+    return `${prev ? 'Wallet changed' : 'Wallet linked'}: <code>${esc(shortAddr(wallet))}</code>. Prizes for season ${esc(s.id)} go to this wallet. Its balance does not count for points. See /points.`;
   }
 
   /* ---------- /github ---------- */
@@ -273,10 +273,10 @@ export function createQuestsModule(ctx) {
     const e = snap && u.wallet ? snap.leaderboard.find((x) => lc(x.wallet) === lc(u.wallet.address)) : null;
     if (e) {
       lines.push('', `<b>Rank #${e.rank}</b> of ${snap.participants}, <b>${e.points}</b> points (${snap.status === 'closed' ? 'final' : `provisional, ${esc(fmtUtc(snap.generatedAt))}`})`,
-        `hold ${e.breakdown.hold} + telegram ${e.breakdown.telegram} + survey ${e.breakdown.survey} + github ${e.breakdown.github}`);
+        `telegram ${e.breakdown.telegram} + survey ${e.breakdown.survey} + github ${e.breakdown.github}`);
     } else if (snap) {
-      lines.push('', `Not on the published standings (${esc(fmtUtc(snap.generatedAt))}). Ranking needs a linked wallet with at least ${esc(s.minHoldTokens ?? '0')} $LEEWAY average hold.`);
-    } else lines.push('', 'Standings are published on leeway.icu during the season; hold and GitHub points are computed from public data then.');
+      lines.push('', `Not on the published standings (${esc(fmtUtc(snap.generatedAt))}). Ranking needs a linked wallet${s.minGithubPoints ? ` and at least ${s.minGithubPoints} GitHub points (send /github)` : ''}.`);
+    } else lines.push('', 'Standings are published on leeway.icu during the season; GitHub points are computed from public data then.');
     return lines.join('\n');
   }
   function cmdQuests() {
@@ -287,12 +287,11 @@ export function createQuestsModule(ctx) {
       `Prizes: ${s.prizes.map((x) => `#${x.rank} ${esc(x.tokens)} $LEEWAY`).join(', ')}`,
       '',
       '<b>Points (only verifiable actions count)</b>',
-      `• Hold: ${esc(holdRuleText(s.points.hold))}`,
       `• Telegram: ${s.points.telegram} for being in ${esc(qcfg.channel)} at season end`,
       `• Survey: ${s.points.survey} for completing the season survey once (/survey)`,
       `• GitHub (${esc(qcfg.github.repo)}): star ${g.star}, issue confirmed by maintainers ${g.confirmedIssue} (max ${g.maxConfirmedIssues}), merged PR ${g.mergedPr} (max ${g.maxMergedPrs})`,
       '',
-      `Start with <code>/link 0xYourWallet</code>, then /github and /survey. Check /points. Minimum average hold to rank: ${esc(s.minHoldTokens ?? '0')} $LEEWAY.`,
+      `Start with <code>/link 0xYourWallet</code>, then /github and /survey. Check /points.${s.minGithubPoints ? ` To rank you need at least ${s.minGithubPoints} GitHub points.` : ''} Token balances do not count.`,
       'One wallet, one Telegram account and one GitHub account per person. Team, pool and treasury wallets never rank.',
       'Ties go to the earliest qualifying action. The full rules and the method to re-check every result are public.',
       '/stop turns off announcements. The team never DMs you first and never asks for a seed phrase or key.',
