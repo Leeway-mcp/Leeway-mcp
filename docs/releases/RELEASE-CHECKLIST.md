@@ -1,6 +1,6 @@
 # Release checklist: Leeway MCP 1.2.0 (owner steps, in order)
 
-Prepared on branch `next/1.2.0`, based on `next/1.1.0` (merged last at `5da6b0a`: the lock file fix from internal review AK-1). **1.2.0 assumes 1.1.0 is published first**: run the 1.1.0 checklist (on `next/1.1.0`, `docs/releases/RELEASE-CHECKLIST.md` there) to the end of its step 4, then this one. A minor release with new features. The branch adds, merged one at a time:
+Prepared on branch `next/1.2.0`, based on `next/1.1.0` (merged last at `5da6b0a`: the lock file fix from internal review AK-1). **1.2.0 assumes 1.1.0 is published first** (and 1.1.0 assumes 1.0.4; `next/1.1.0`, with `fix/1.0.4` and `main` in it, is merged into this branch): run the 1.1.0 checklist (on `next/1.1.0`, `docs/releases/RELEASE-CHECKLIST.md` there) to the end of its step 4, then this one. A minor release with new features. The branch adds, merged one at a time:
 
 1. `feat/policy-playground`: the policy playground (`site/playground.html`), the engine moved to the isomorphic `src/policy-core.js` and copied to the site by `npm run sync-site`, "Open in playground" links (review AF fixes).
 2. `feat/try-60s`: `leeway-mcp try`, the 60-second offline demo (`src/try.js`, `src/trylaunch.js`), docs/TRY.md.

@@ -1,7 +1,7 @@
 /* =========================================================
    Leeway · Public weekly metrics (metrics.html)
    All selectors are prefixed mx- or scoped to .mx-body.
-   Same system as rewards.css (rw-) and leaderboard.css (lb-).
+   Same system as giveaway.css (rw-) and leaderboard.css (lb-).
    ========================================================= */
 .mx-body { --mx-ok: #7ff0b0; --mx-warn: #ff8a6b; }
 .mx-body [id] { scroll-margin-top: 92px; }

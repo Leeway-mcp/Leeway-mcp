@@ -1,6 +1,10 @@
-# Leeway holder rewards
+# Leeway payouts: contest, season and bounty prizes
 
-Open-source (MIT) engine that turns public chain data into a $LEEWAY reward distribution that anyone can re-run and get **byte-identical** output.
+**There are no holder rewards.** Leeway does not pay anyone for holding $LEEWAY: no epochs paid out, no staking, no payouts and no points for holding (owner decision, confirmed 9 December 2026). The token is used for access (Leeway Crew Pass, coming soon), burns and bounty prizes. See the [roadmap](../../docs/ROADMAP.md#leeway-token-track).
+
+This folder is used for **prize payouts**: `pay.mjs` is the hardened payout runner for giveaway winners (`community/contest`), season prizes (`community/quests`), bounties and Break Leeway prizes (`community/bounties`, `community/bounty`).
+
+The epoch engine described below (`compute.mjs`, `verify.mjs`) stays in the repository as open code and as the reference for the time-weighted math, but it is **not used to pay anyone**: no epoch is scheduled and no epoch result will be paid. It turns public chain data into a distribution file that anyone can re-run and get **byte-identical** output.
 
 - Token: `0x5be29ba60b02e87e50c50b7a75b28cba204ab986` (LEEWAY, 18 decimals) on Robinhood Chain (chain ID 4663)
 - Input: only the token's `Transfer` logs, block timestamps and `eth_getCode`, all from a public RPC
@@ -19,7 +23,7 @@ community/rewards/
 
 Requires Node 18+. `cd community && npm install` (only dependency: `viem`).
 
-## How an epoch is computed
+## How an epoch is computed (reference only, not paid)
 
 **1. Balances.** Every `Transfer(from, to, value)` from `deployBlock` to the epoch's end block is replayed in order (block, then log index). The zero address is the mint source and burn sink, so it never holds a balance: the sum of all balances always equals `totalSupply()` (the live test checks this against the real chain).
 
@@ -104,7 +108,7 @@ node rewards/verify.mjs rewards/out/epoch-2/rewards.json --recompute   # + re-de
 
 ## Paying out (owner only)
 
-`pay.mjs` works with **any** file in the shared schema (`kind: "rewards"`, `"contest"`, `"quests"` or `"bounty"`). It treats the file as untrusted input.
+`pay.mjs` works with **any** file in the shared schema (`kind: "contest"`, `"quests"` or `"bounty"`; `"rewards"` is still accepted by the code, but no holder-rewards file will be paid). It treats the file as untrusted input. The examples below use an epoch file because that is what the tests exercise; for a real payout, use the contest, season or bounty file and the steps in that tool's README.
 
 ```bash
 # 1. get the manifest from your own independent recompute
@@ -159,8 +163,8 @@ Safe procedure:
 
 Everything in `config.json` marked PLACEHOLDER is an example, not a commitment:
 
-- **Epochs**: start and end (UTC, whole seconds), cadence, and `poolTokens` per epoch.
-- **`treasury`**: the wallet that pays. It is always excluded from rewards, pay only signs as this address, and compute and pay refuse while it is a `TODO` placeholder.
+- **Epochs**: the epoch entries in `config.json` are examples for the reference engine and its tests. No epoch is scheduled and none will be paid: there are no holder rewards.
+- **`treasury`**: the wallet that pays contest, season and bounty prizes. It is always excluded, pay only signs as this address, and compute and pay refuse while it is a `TODO` placeholder.
 - **`minTwabTokens`** (dust threshold) and **`maxShareBps`** (per-wallet cap).
 - **Exclusions**:
   - confirm the auto-detected Pons curve/pool `0x8366a39cc670b4001a1121b8f6a443a643e40951` (see below);

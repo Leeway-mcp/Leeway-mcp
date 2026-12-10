@@ -1,7 +1,7 @@
 /* =========================================================
    Leeway · Token utility (token.html) and treasury (treasury.html)
    All selectors are prefixed tu- or scoped to .tu-body.
-   Same system as metrics.css (mx-) and rewards.css (rw-).
+   Same system as metrics.css (mx-) and giveaway.css (rw-).
    ========================================================= */
 .tu-body { --tu-ok: #7ff0b0; --tu-warn: #ff8a6b; --tu-no: #ff8a6b; }
 .tu-body [id] { scroll-margin-top: 92px; }
