@@ -337,6 +337,20 @@ check('SARIF: the incomplete scan and skipped links are tool notifications, not 
   } else console.log('- O_NOFOLLOW check runs on Linux and macOS only');
 }
 
+{
+  // a megabyte of word-list words on one line (a skill, an env value, prose) once took seconds per file and could run a
+  // backtracking regular expression out of memory: the seed-phrase search is linear now
+  const pad = path.join(scratch, 'work', 'padded');
+  write(path.join(pad, '.claude', 'skills', 'x', 'SKILL.md'), 'abandon '.repeat(130000));
+  write(path.join(pad, '.env'), `A=${'zoo '.repeat(250000)}`);
+  write(path.join(pad, 'notes.md'), `${'abandon zoo '.repeat(45000)}\n`);
+  const t1 = Date.now();
+  const p = runRepoScan(pad, { now: NOW });
+  const ms = Date.now() - t1;
+  check('three 1 MB lines of BIP-39 words: scanned in under 5 s, no crash, no phrase invented', ms < 5000 && p.summary.complete && !p.findings.some((f) => f.secretKind === 'seed-phrase'), `${ms} ms`);
+  check('a real phrase still counts inside a sentence and after a long run of word-list words', core.findMnemonics(`${'abandon '.repeat(200)}x ${S.envSeed}.`).some((m) => m.valid && m.words.join(' ') === S.envSeed));
+}
+
 /* ---------- 5. refusals ---------- */
 const throws = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
 check('--repo refuses the home folder, a folder that holds it, and a filesystem root', throws(() => runRepoScan(isoHome), /home folder/) && throws(() => runRepoScan(scratch), /home folder/) && throws(() => runRepoScan(path.parse(repo).root), /filesystem root/));

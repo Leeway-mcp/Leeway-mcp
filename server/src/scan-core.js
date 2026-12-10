@@ -356,29 +356,49 @@ export function bip39Valid(words) {
   return (bits & ((1n << BigInt(cs)) - 1n)) === want;
 }
 
-// runs of 12+ BIP-39 words in a text; each { words, valid } where valid = a window of 12-24 words with a good checksum
-const MNEMONIC_RUN = /[a-z]+(?:[ \t,;]+[a-z]+){11,}/i;
+// runs of 12+ BIP-39 words in a text, separated by spaces, tabs, commas or semicolons; each { words, valid } where
+// valid = a window of 12-24 words with a good checksum. A linear scan (no regular expression over a whole run: a
+// megabyte of word-list words would make a backtracking regex run out of memory).
+const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isSep = (c) => c === 32 || c === 9 || c === 44 || c === 59;
 export function findMnemonics(text) {
   const out = [];
-  if (!MNEMONIC_RUN.test(text)) return out; // fast path: most lines have no run of 12 words
-  const re = new RegExp(MNEMONIC_RUN.source, 'gi');
-  for (const m of String(text).matchAll(re)) {
-    const tokens = m[0].toLowerCase().split(/[ \t,;]+/);
-    let run = [];
-    const flush = () => {
-      if (run.length >= 12) {
-        let found = null;
+  const s = String(text);
+  if (s.length < 47) return out; // 12 words of at least 3 letters and 11 separators
+  let run = [];
+  const flush = () => {
+    if (run.length >= 12) {
+      let found = null;
+      // a phrase is at most 24 words: in a longer run only its first and last 48 words are searched, so a file of
+      // nothing but word-list words costs linear time, not a checksum per window
+      const parts = run.length > 96 ? [run.slice(0, 48), run.slice(-48)] : [run];
+      for (const part of parts) {
         for (const size of [24, 21, 18, 15, 12]) {
-          for (let k = 0; k + size <= run.length && !found; k++) if (bip39Valid(run.slice(k, k + size))) found = run.slice(k, k + size);
+          for (let k = 0; k + size <= part.length && !found; k++) if (bip39Valid(part.slice(k, k + size))) found = part.slice(k, k + size);
           if (found) break;
         }
-        out.push({ words: found ?? run, valid: Boolean(found) });
+        if (found) break;
       }
-      run = [];
-    };
-    for (const t of tokens) { if (WORDS.has(t)) run.push(t); else flush(); }
-    flush();
+      out.push({ words: found ?? (run.length > 96 ? [...run.slice(0, 48), ...run.slice(-48)] : run), valid: Boolean(found) });
+    }
+    run = [];
+  };
+  const n = s.length;
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j < n && isLetter(s.charCodeAt(j))) j++;
+    if (j > i) {
+      const w = s.slice(i, j).toLowerCase();
+      if (WORDS.has(w)) run.push(w); else flush();
+      i = j;
+    }
+    let k = i;
+    while (k < n && isSep(s.charCodeAt(k))) k++;
+    if (k > i) i = k;
+    else if (i < n && !isLetter(s.charCodeAt(i))) { flush(); i++; } // any other character ends a run
   }
+  flush();
   return out;
 }
 
