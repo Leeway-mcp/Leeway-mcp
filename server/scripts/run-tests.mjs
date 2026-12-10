@@ -127,6 +127,7 @@ export const STEPS = [
   "node test/image-claims.js",
   "node test/try.js",
   "node test/new.js",
+  "node test/template-x402-agent.js",
   "node test/early-dispatch.js",
   "node test/try-page.js",
   "node bench/run.mjs --quick --check",

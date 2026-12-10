@@ -128,7 +128,8 @@
     "try-transcript": "node scripts/try-transcript.mjs",
     "test:container-smoke": "node scripts/container-smoke.mjs",
     "test:scan": "node test/scan.js",
-    "test:new": "node test/new.js && node test/early-dispatch.js"
+    "test:new": "node test/new.js && node test/early-dispatch.js",
+    "test:templates": "node test/template-x402-agent.js"
   },
   "keywords": [
     "mcp",

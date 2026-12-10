@@ -28,7 +28,13 @@ export const TEMPLATES_DIR = path.join(HERE, '..', 'templates');
  * The templates this version ships. A name is looked up here, never on disk, so an unknown name is refused before any
  * path is built from it. `next`: the commands printed after the copy ({dir} = the folder as given); `note`: one line.
  */
-export const TEMPLATES = Object.freeze({});
+export const TEMPLATES = Object.freeze({
+  'x402-agent': Object.freeze({
+    description: 'TypeScript agent on the Vercel AI SDK paying x402 on Base Sepolia, with a budget session',
+    next: ['cd {dir}', 'npm install', 'npm start'],
+    note: 'Testnet only (Base Sepolia); a local merchant stub; a throwaway wallet that holds nothing. Tutorial: docs/tutorials/x402-agent.md',
+  }),
+});
 
 /** Template names: lower-case letters, digits and single dashes. Anything else is refused before the lookup. */
 export const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

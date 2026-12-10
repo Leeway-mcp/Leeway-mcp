@@ -1,0 +1,24 @@
+{
+  "name": "leeway-x402-agent",
+  "private": true,
+  "type": "module",
+  "description": "An x402 agent on the Vercel AI SDK with Leeway in front of its wallet: Base Sepolia testnet, a local merchant stub, one budget session, one owner approval",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning agent.ts",
+    "offline": "node --disable-warning=ExperimentalWarning agent.ts --offline",
+    "owner": "node --disable-warning=ExperimentalWarning owner.ts",
+    "test": "node --disable-warning=ExperimentalWarning test/run.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "ai": "7.1.1",
+    "leeway-mcp": "0.0.0-set-by-leeway-mcp-new"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3"
+  }
+}

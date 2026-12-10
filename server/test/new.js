@@ -221,9 +221,10 @@ for (const [o, ks] of [[net, ['connect', 'createConnection']], [net.Socket.proto
 globalThis.fetch = () => deny('network fetch');
 const allow = process.env.GUARD_ALLOW ? path.resolve(process.env.GUARD_ALLOW) : null;
 const ok = (p) => { if (!allow) return false; const r = path.relative(allow.toLowerCase(), path.resolve(String(p)).toLowerCase()); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
-for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'rmSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'createWriteStream', 'writeFile', 'appendFile', 'mkdir', 'rm', 'unlink', 'rename', 'cpSync']) { const orig = fs[k]; fs[k] = (p, ...r) => (ok(p) ? orig(p, ...r) : deny('write ' + k + ' ' + p)); }
+let inAllowed = 0; // a guarded call whose path was allowed: its own writeSync calls go through
+for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'rmSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'createWriteStream', 'writeFile', 'appendFile', 'mkdir', 'rm', 'unlink', 'rename', 'cpSync']) { const orig = fs[k]; fs[k] = (p, ...r) => { if (!ok(p)) return deny('write ' + k + ' ' + p); inAllowed++; try { return orig(p, ...r); } finally { inAllowed--; } }; }
 const open = fs.openSync; fs.openSync = (p, f = 'r', ...r) => (typeof f === 'string' && /^rs?$/.test(f) ? open(p, f, ...r) : ok(p) ? open(p, f, ...r) : deny('open ' + f + ' ' + p));
-const ws = fs.writeSync; fs.writeSync = (fd, ...r) => (fd === 1 || fd === 2 ? ws(fd, ...r) : deny('writeSync fd ' + fd));
+const ws = fs.writeSync; fs.writeSync = (fd, ...r) => (fd === 1 || fd === 2 || inAllowed ? ws(fd, ...r) : deny('writeSync fd ' + fd));
 mod.syncBuiltinESMExports();
 if (process.env.GUARD_SELFTEST) require('net').connect(9, '127.0.0.1');
 if (process.env.GUARD_SELFTEST_WRITE) fs.writeFileSync(process.env.GUARD_SELFTEST_WRITE, 'x');
@@ -253,13 +254,28 @@ const snap = (d) => tree(d).map((r) => { const a = path.join(d, ...r.replace(/\/
     const r = cli(args);
     check(`CLI \`${args.join(' ')}\`: exit 2, nothing written`, r.status === 2 && re.test(r.stderr) && !/GUARD/.test(r.stderr) && tree(cliWork).length === 0, `${r.status} ${r.stderr}`);
   }
+  // the shipped template, through the CLI: no socket, writes only in the new folder
+  const demo = path.join(cliWork, 'demo');
+  const made = cli(['new', 'x402-agent', 'demo'], { allow: demo });
+  check('CLI `new x402-agent demo`: exit 0, no socket, writes only inside demo/', made.status === 0 && !/GUARD/.test(made.stderr) && JSON.stringify(fs.readdirSync(cliWork)) === '["demo"]', `${made.status} ${made.stderr}`);
+  check('...prints the folder, the pinned version and the next three commands', made.stdout.includes(`Created x402-agent in ${demo}`) && made.stdout.includes(`leeway-mcp pinned to ${VERSION}`) && made.stdout.replace(/\r/g, '').includes('Next:\n  cd demo\n  npm install\n  npm start\n'), made.stdout);
+  const shipped = tree(path.join(N.TEMPLATES_DIR, 'x402-agent')).map((r) => r.replace(/(^|\/)_gitignore$/, '$1.gitignore')).sort();
+  check('...every template file, nothing else', JSON.stringify(tree(demo).sort()) === JSON.stringify(shipped), tree(demo).join(' '));
+  check('...package.json: leeway-mcp pinned exactly', JSON.parse(fs.readFileSync(path.join(demo, 'package.json'), 'utf8')).dependencies['leeway-mcp'] === VERSION);
+  const before = snap(demo);
+  const again = cli(['new', 'x402-agent', 'demo'], { allow: demo });
+  check('CLI: a second `new x402-agent demo` is refused (exit 1) and changes nothing', again.status === 1 && /is not empty/.test(again.stderr) && snap(demo) === before, `${again.status} ${again.stderr}`);
+  const elsewhere2 = path.join(scratch, 'cli-outside');
+  const denied = cli(['new', 'x402-agent', elsewhere2], { allow: demo });
+  check('CLI: the write guard really stops a copy outside the allowed folder (exit 99)', denied.status === 99 && /GUARD: write/.test(denied.stderr));
   const n2 = cli(['new', 'nope', 'x'], { home: cliHome2 });
   check('CLI: nothing written under the scratch HOME (.leeway-mcp kept as it was, and not created in a fresh HOME)', snap(cliHome) === beforeHome && !fs.existsSync(path.join(cliHome2, '.leeway-mcp')) && n2.status === 2);
 }
 
 /* ---------- 7. shipped templates: registry, folders, size budget, package.json ---------- */
-const TEMPLATES_BUDGET_BYTES = 96 * 1024; // all of server/templates together, as packed
-const TEMPLATE_BUDGET_BYTES = 48 * 1024; // any one template
+// Package-size budget: at most four templates are planned (PLAN-1.4.0, item 2); the first one is about 44 KB unpacked
+const TEMPLATES_BUDGET_BYTES = 160 * 1024; // all of server/templates together (unpacked bytes, as npm pack lists them)
+const TEMPLATE_BUDGET_BYTES = 56 * 1024; // any one template
 {
   const pkg = JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8'));
   check('package.json "files" ships templates/', pkg.files.includes('templates'));
@@ -280,6 +296,16 @@ const TEMPLATE_BUDGET_BYTES = 48 * 1024; // any one template
     check(`template ${name}: every other dependency pinned to an exact version`, exact);
     const hasDot = tree(path.join(dir, name)).some((r) => r.split('/').some((p) => p.startsWith('.')));
     check(`template ${name}: no dot-file (npm pack drops .gitignore and .npmrc; ship _gitignore)`, !hasDot);
+    // no secret and no mainnet setting ships: no 32-byte hex value, no key or token assignment, no seed phrase
+    // placeholder, no LEEWAY_AGENT_KEY / LEEWAY_EXECUTION_CHAINS value, no mainnet in an execution-chain setting
+    const texts = tree(path.join(dir, name)).filter((r) => !r.endsWith('/')).map((r) => [r, fs.readFileSync(path.join(dir, name, ...r.split('/')), 'utf8')]);
+    const secretish = texts.filter(([, t]) => /0x[0-9a-fA-F]{64}/.test(t) || /(PRIVATE_KEY|SECRET|TOKEN|MNEMONIC|SEED_PHRASE)\s*[=:]\s*['"]?[A-Za-z0-9+/_-]{16,}/i.test(t) || /sk_(live|test)_[A-Za-z0-9]{8,}/.test(t) || /LEEWAY_AGENT_KEY\s*[=:]\s*['"]?0x/i.test(t)).map(([r]) => r);
+    check(`template ${name}: no key, token or seed phrase in any file`, secretish.length === 0, secretish.join(','));
+    const MAINNETS = ['base', 'ethereum', 'polygon', 'arbitrum', 'avalanche', 'optimism', 'bsc', 'gnosis', 'celo', 'mode', 'robinhood'];
+    // (test/ files are left out: they hold mainnet values on purpose, to show they are refused)
+    const chainSettings = texts.filter(([r]) => !r.startsWith('test/')).flatMap(([r, t]) => [...t.matchAll(/LEEWAY_EXECUTION_CHAINS\s*(?:=\s*|:\s*['"])([a-z0-9,-]+)/gi), ...t.matchAll(/export const CHAIN(?::\s*\w+)?\s*=\s*['"]([^'"]+)['"]/g)].map((m) => [r, m[1]]));
+    check(`template ${name}: every chain it sets is a testnet`, chainSettings.every(([, v]) => v.split(',').every((c) => !MAINNETS.includes(c.trim()))), JSON.stringify(chainSettings));
+    check(`template ${name}: no mainnet switch turned on (ALLOW_MAINNET stays false)`, texts.every(([, t]) => !/export const ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!\s|false;)/.test(t)));
   }
   check(`server/templates: ${total} bytes in all, within the ${TEMPLATES_BUDGET_BYTES}-byte package budget`, total <= TEMPLATES_BUDGET_BYTES);
   check('runningVersion() is the version index.js reports', N.runningVersion() === /const VERSION = '([^']+)'/.exec(fs.readFileSync(INDEX, 'utf8'))[1]);
