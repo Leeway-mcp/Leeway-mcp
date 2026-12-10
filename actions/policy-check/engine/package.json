@@ -1,0 +1,8 @@
+{
+  "name": "policy-check-engine",
+  "private": true,
+  "description": "The leeway-mcp engine of the policy check action, locked (scripts/action-engine-lock.mjs)",
+  "dependencies": {
+    "leeway-mcp": "1.3.0"
+  }
+}

@@ -14,12 +14,17 @@
 //                       and `node actions/<name>/...` becomes `node ...`
 //   LICENSE             the monorepo's LICENSE (MIT)
 //   src/, test/         the action's own files (test/export.test.mjs stays behind: it tests this script)
+//   engine/             package.json + package-lock.json: the action's default leeway-mcp with every dependency locked
+//                       (scripts/action-engine-lock.mjs); the action installs its default engine from it with `npm ci`
 //   package.json        private, no dependencies; devDependency leeway-mcp at exactly the action's default version,
 //                       for `npm ci --ignore-scripts && npm test` (the tests find the engine in node_modules)
+//   package-lock.json   the engine lock as dev dependencies of package.json, so `npm ci` installs exactly that tree
 //   EXPORT.json         where it came from: the monorepo commit, the action folder, and the sha256 of every file
 //   .gitignore          node_modules/ (from `npm ci` for the tests)
 // No .github folder, no workflow, no other YAML file. A symlink, or any file type other than a regular file, stops the
-// export. <out-dir> must be empty or missing; --force replaces only a previous export (one with EXPORT.json).
+// export. <out-dir> must be empty or missing; --force replaces only a previous export of this action: its EXPORT.json
+// must name this monorepo and actions/<name>, the folder may hold only the files EXPORT.json lists (plus .git and
+// node_modules, which are kept), and only those files are deleted.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -33,7 +38,11 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const REF_RE = /^v\d+(\.\d+){0,2}$|^[0-9a-f]{40}$/;
 // the action's own files that are exported; everything else in the folder is refused (so nothing slips out unseen)
-const ALLOWED = [/^action\.yml$/, /^README\.md$/, /^src\/[A-Za-z0-9._-]+\.mjs$/, /^test\/[A-Za-z0-9._-]+\.mjs$/, /^test\/fixtures\/[A-Za-z0-9._/-]+\.(json|jsonl|md|txt)$/];
+const ALLOWED = [/^action\.yml$/, /^README\.md$/, /^src\/[A-Za-z0-9._-]+\.mjs$/, /^test\/[A-Za-z0-9._-]+\.mjs$/, /^test\/fixtures\/[A-Za-z0-9._/-]+\.(json|jsonl|md|txt)$/, /^engine\/package(-lock)?\.json$/];
+// files the export writes itself, besides the action's own
+const GENERATED = ['LICENSE', '.gitignore', 'package.json', 'package-lock.json'];
+// entries of a previous export that --force keeps without looking inside
+const KEEP_ON_FORCE = new Set(['.git', 'node_modules']);
 const STAY_BEHIND = new Set(['test/export.test.mjs']);
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -86,11 +95,18 @@ export function rewriteReadme(md, { name, repo, ref, branch = 'main' }) {
   let t = md.replace(/\r\n/g, '\n');
   const web = (p) => `https://github.com/${MONOREPO}/blob/${branch}/${p}`;
   // relative links that leave the action folder: ../../docs/X.md#y → https://github.com/<monorepo>/blob/main/docs/X.md#y
-  t = t.replace(/\]\((\.\.\/\.\.\/)([^)\s]+)\)/g, (_, _up, p) => `](${web(p)})`);
-  t = t.replace(new RegExp(`uses: ${MONOREPO.replace('/', '\\/')}\\/actions\\/${name}@[^\\s]+`, 'g'), `uses: ${repo}@${ref}`);
-  t = t.replace(new RegExp(`\\bactions\\/${name}\\/`, 'g'), '');
+  // as inline links and images, <angle-bracket> link targets, reference definitions and HTML href / src attributes
+  t = t.replace(/\]\(<?(\.\.\/\.\.\/)([^)\s>]+)>?\)/g, (_, _up, p) => `](${web(p)})`);
+  t = t.replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)<?\.\.\/\.\.\/([^\s>]+)>?/gm, (_, lead, p) => `${lead}${web(p)}`);
+  t = t.replace(/\b(href|src)=(["'])\.\.\/\.\.\/([^"']+)\2/g, (_, attr, q, p) => `${attr}=${q}${web(p)}${q}`);
+  t = t.replace(new RegExp(`uses:(\\s*)(["']?)${MONOREPO.replace('/', '\\/')}\\/actions\\/${name}@[^\\s"']+\\2`, 'g'), (_, sp, q) => `uses:${sp}${q}${repo}@${ref}${q}`);
+  // a monorepo path to the action's files (not inside a URL, where it is the right path)
+  t = t.replace(new RegExp(`(?<![\\w/.-])actions\\/${name}\\/`, 'g'), '');
   const header = `> Standalone copy of [\`actions/${name}\`](https://github.com/${MONOREPO}/tree/${branch}/actions/${name}) from the Leeway monorepo, exported by \`scripts/export-action-repo.mjs\` (see \`EXPORT.json\`). Changes and issues go to [${MONOREPO}](https://github.com/${MONOREPO}).\n\n`;
   t = t.replace(/^(# [^\n]*\n\n)/, `$1${header}`);
+  // anything relative that still leaves the folder, or a monorepo path left over, stops the export (no broken README)
+  const left = [/\]\(<?\.\.\//, /^\s{0,3}\[[^\]\n]+\]:\s*<?\.\.\//m, /\b(href|src)=["']\.\.\//, new RegExp(`(?<![\\w/.-])actions\\/${name}\\b(?!-)`), new RegExp(`${MONOREPO.replace('/', '\\/')}\\/actions\\/${name}@`)].filter((re) => re.test(t.replace(header, '')));
+  if (left.length) throw new Error(`README.md still has a monorepo-relative link or path after the rewrite (${left.map(String).join(', ')}): make it absolute in actions/${name}/README.md`);
   return crlf ? t.replace(/\n/g, '\r\n') : t;
 }
 
@@ -100,16 +116,65 @@ function gitHead() {
   return { commit: r.status === 0 ? r.stdout.trim() : null, dirty: dirty.status === 0 ? dirty.stdout.trim().length > 0 : null };
 }
 
-function prepareOut(outDir, force) {
+/** Whether `rel` may be a file of an export of action `name` (its own files, the generated ones, EXPORT.json). */
+export function exportablePath(rel) {
+  return typeof rel === 'string' && !rel.includes('\\') && !rel.split('/').some((p) => !p || p === '.' || p === '..') && (GENERATED.includes(rel) || ALLOWED.some((re) => re.test(rel)));
+}
+
+/**
+ * What --force would delete in `outDir`: the files its EXPORT.json lists, after checking that EXPORT.json is a previous
+ * export of actions/<name> of this monorepo and that the folder holds nothing else (besides .git and node_modules).
+ * Throws, deleting nothing, otherwise.
+ */
+export function previousExport(outDir, name) {
+  const mf = path.join(outDir, 'EXPORT.json');
+  if (!fs.existsSync(mf)) throw new Error(`${outDir} is not empty and holds no EXPORT.json: --force only replaces a previous export`);
+  if (!fs.lstatSync(mf).isFile()) throw new Error(`${outDir}/EXPORT.json is not a regular file`);
+  let m;
+  try { m = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch (e) { throw new Error(`${outDir}/EXPORT.json is not JSON (${e.message}): --force only replaces a previous export`); }
+  if (m?.from !== MONOREPO || m?.path !== `actions/${name}`) throw new Error(`${outDir}/EXPORT.json is not an export of ${MONOREPO} actions/${name} (from ${JSON.stringify(m?.from)}, path ${JSON.stringify(m?.path)}): nothing deleted`);
+  const listed = m.files && typeof m.files === 'object' && !Array.isArray(m.files) ? Object.keys(m.files) : null;
+  if (!listed) throw new Error(`${outDir}/EXPORT.json lists no files: nothing deleted`);
+  const odd = listed.filter((f) => !exportablePath(f) || f === 'EXPORT.json');
+  if (odd.length) throw new Error(`${outDir}/EXPORT.json lists paths an export never writes (${odd.slice(0, 5).join(', ')}): nothing deleted`);
+  const present = [];
+  const extra = [];
+  const walk = (rel) => {
+    for (const e of fs.readdirSync(path.join(outDir, rel)).sort()) {
+      const r = rel ? `${rel}/${e}` : e;
+      if (!rel && (KEEP_ON_FORCE.has(e) || e === 'EXPORT.json')) continue;
+      const st = fs.lstatSync(path.join(outDir, r));
+      if (st.isDirectory() && !st.isSymbolicLink()) walk(r);
+      else if (listed.includes(r) && st.isFile()) present.push(r);
+      else extra.push(r);
+    }
+  };
+  walk('');
+  if (extra.length) throw new Error(`${outDir} holds files the previous export did not write (${extra.slice(0, 5).join(', ')}${extra.length > 5 ? ', ...' : ''}): move them away first; nothing deleted`);
+  return present;
+}
+
+function prepareOut(outDir, force, name) {
   if (!fs.existsSync(outDir)) { fs.mkdirSync(outDir, { recursive: true }); return; }
   const st = fs.lstatSync(outDir);
   if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${outDir} is not a folder`);
   const entries = fs.readdirSync(outDir);
   if (!entries.length) return;
   if (!force) throw new Error(`${outDir} is not empty (use --force to replace a previous export)`);
-  if (!fs.existsSync(path.join(outDir, 'EXPORT.json'))) throw new Error(`${outDir} is not empty and holds no EXPORT.json: --force only replaces a previous export`);
-  // keep a .git folder, so an export can be re-run inside a clone of the action repository
-  for (const e of entries) if (e !== '.git') fs.rmSync(path.join(outDir, e), { recursive: true, force: true });
+  const files = previousExport(outDir, name);
+  // only the files the previous export listed, then EXPORT.json, then the folders they leave empty; .git and
+  // node_modules stay (an export can be re-run inside a clone of the action repository)
+  for (const f of files) fs.unlinkSync(path.join(outDir, ...f.split('/')));
+  fs.unlinkSync(path.join(outDir, 'EXPORT.json'));
+  const dirs = [...new Set(files.flatMap((f) => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))))].sort((a, b) => b.length - a.length);
+  for (const d of dirs) { try { fs.rmdirSync(path.join(outDir, ...d.split('/'))); } catch { /* not empty: kept */ } }
+}
+
+/** package-lock.json of the standalone repository: the engine lock, its packages as dev dependencies of package.json. */
+export function exportLock(engineLock, { pkgName, version }) {
+  const packages = { '': { name: pkgName, license: 'MIT', devDependencies: { 'leeway-mcp': version }, engines: { node: '>=18.17' } } };
+  for (const [k, v] of Object.entries(engineLock.packages ?? {})) if (k) packages[k] = { ...v, dev: true };
+  return { name: pkgName, lockfileVersion: 3, requires: true, packages };
 }
 
 /**
@@ -136,7 +201,16 @@ export function exportActionRepo({ outDir, name = 'policy-check', repo = `Leeway
   const licenseText = fs.readFileSync(license, 'utf8');
   if (!/^MIT License/.test(licenseText)) throw new Error('LICENSE is not the MIT license text');
 
-  prepareOut(out, force);
+  // the locked engine must pin exactly the default version (scripts/action-engine-lock.mjs writes it)
+  let engineLock = null;
+  if (leewayVersion) {
+    if (!files.includes('engine/package.json') || !files.includes('engine/package-lock.json')) throw new Error(`actions/${name}/engine/ (package.json, package-lock.json) is missing: run node scripts/action-engine-lock.mjs`);
+    const ep = JSON.parse(fs.readFileSync(path.join(src, 'engine', 'package.json'), 'utf8'));
+    engineLock = JSON.parse(fs.readFileSync(path.join(src, 'engine', 'package-lock.json'), 'utf8'));
+    if (ep.dependencies?.['leeway-mcp'] !== leewayVersion || engineLock.packages?.['node_modules/leeway-mcp']?.version !== leewayVersion) throw new Error(`engine/ pins leeway-mcp ${ep.dependencies?.['leeway-mcp']}, the action defaults to ${leewayVersion}: run node scripts/action-engine-lock.mjs`);
+  }
+
+  prepareOut(out, force, name);
   const written = {};
   const put = (relPath, data) => {
     const dest = path.join(out, ...relPath.split('/'));
@@ -163,6 +237,7 @@ export function exportActionRepo({ outDir, name = 'policy-check', repo = `Leeway
     ...(leewayVersion ? { devDependencies: { 'leeway-mcp': leewayVersion } } : {}),
   };
   put('package.json', `${JSON.stringify(pkg, null, 2)}\n`);
+  if (engineLock) put('package-lock.json', `${JSON.stringify(exportLock(engineLock, { pkgName: pkg.name, version: leewayVersion }), null, 2)}\n`);
   const head = gitHead();
   const manifest = { from: MONOREPO, path: `actions/${name}`, commit: head.commit, uncommittedChanges: head.dirty, repository: repo, ref, leewayVersion, files: { ...written } };
   put('EXPORT.json', `${JSON.stringify(manifest, null, 2)}\n`);

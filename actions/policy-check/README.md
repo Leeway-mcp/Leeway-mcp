@@ -64,7 +64,7 @@ re-runs the check (`labeled` in the trigger) and the comment changes to "passed,
 | `fail-on-loosen` | `true` | `false`: report a loosening, never fail on it |
 | `comment` | `true` | Post and update the comment |
 | `comment-key` | `default` | Keeps two uses of the action in one pull request in separate comments |
-| `leeway-version` | `1.3.0` | The leeway-mcp that checks the files: an exact version (the default is the release this action is tested with; `latest` and `next` work but let a new npm release change your check). Installed with `npm install --ignore-scripts --omit=dev` into the runner's temp folder |
+| `leeway-version` | `1.3.0` | The leeway-mcp that checks the files: an exact version (the default is the release this action is tested with; `latest` and `next` work but let a new npm release change your check). The default is installed with `npm ci --ignore-scripts --omit=dev` from the action's `engine/package-lock.json` (leeway-mcp and every dependency locked, with integrity) into the runner's temp folder; another version with `npm install --ignore-scripts --omit=dev` (only leeway-mcp itself pinned) |
 | `leeway-command` | none | Advanced: run this CLI instead (`node server/src/index.js`, or a JSON array for paths with spaces) |
 | `base-ref` | the pull request's base | The commit to compare with. With the default checkout (the merge commit) it is the merge commit's first parent, so the diff is exactly what merging changes |
 | `node-version` | runner's node | Run `actions/setup-node` first. leeway-mcp needs Node 18.17 or later |
@@ -129,9 +129,16 @@ node actions/policy-check/src/main.mjs --dry-run --base main     # installs leew
 
 - The policy, case and ledger files of the pull request are only read as data: parsed by the engine's strict JSON
   parser, never executed. leeway-mcp is installed from npm with `--ignore-scripts`, at an exact version by default
-  (`leeway-version`), so a new or compromised `latest` on npm is not picked up by an unchanged workflow.
-- The CLI runs with its own `HOME`, state paths and `LEEWAY_CONFIG=none`, and without the runner's `LEEWAY_*`
-  variables.
+  (`leeway-version`), and the default version with every dependency locked (`engine/package-lock.json`), so neither a
+  new or compromised `latest` of leeway-mcp nor a new release of one of its dependencies is picked up by an unchanged
+  workflow.
+- The CLI runs with its own `HOME`, state paths and `LEEWAY_CONFIG=none`. From the runner's environment it gets only
+  what a process needs to start (`PATH`, the temp folders, locale and a few Windows variables): no `github-token`
+  (`INPUT_GITHUB_TOKEN`), no `GITHUB_*`, `ACTIONS_*`, `RUNNER_*` or `NODE_OPTIONS`, no `LEEWAY_*`. npm, which installs
+  it, gets the same plus its own settings (`npm_config_*`, proxies, CA certificates).
+- File and folder names from the pull request never start a workflow command: they are shown on one line with control
+  characters replaced, error messages are encoded as GitHub decodes them, and a policy file whose name holds a control
+  character is refused.
 - Everything the pull request controls (paths, rule names, hosts, case names, CLI output) is escaped in the comment
   (no mentions, no HTML, nothing that breaks out of a table or code block) and logged with workflow commands switched
   off.

@@ -21,6 +21,16 @@ import { github } from './github.mjs';
 import { isolatedEnv, installLeeway, leewayRunner, DEFAULT_LEEWAY_VERSION } from './leeway.mjs';
 
 const DEFAULT_LABEL = 'policy-loosen-approved';
+
+// Names from the pull request (file and folder names, API messages) reach the log. A log line is parsed by the runner
+// for workflow commands (::error::, ::add-mask::, ::stop-commands:: ...), so: a plain line gets its control characters
+// replaced (no new line can start inside it), and the message of a command is encoded the way GitHub decodes it.
+/** One log line holding untrusted text: control characters (CR and LF among them) replaced with "?". */
+export const oneLine = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
+/** The message of a workflow command (::error::<message>): %, CR and LF encoded, other control characters replaced. */
+export const cmdData = (s) => oneLine(String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A'));
+/** True when a path from the repository holds a control character (refused: it cannot be shown safely). */
+const hasControl = (p) => /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(p);
 const MAX_EXAMPLES = 15;
 
 /* ---------------- inputs ---------------- */
@@ -97,7 +107,7 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 function resolveCommit(repoDir, ref, { log }) {
   let sha = git(repoDir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowFail: true })?.trim();
   if (!sha && SHA_RE.test(ref)) {
-    log(`fetching base commit ${ref}`);
+    log(`fetching base commit ${oneLine(ref)}`);
     git(repoDir, ['fetch', '--no-tags', '--depth=1', 'origin', ref], { allowFail: true });
     sha = git(repoDir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowFail: true })?.trim();
   }
@@ -153,7 +163,9 @@ export async function run({ env = process.env, argv = process.argv.slice(2), log
       return { dirs: [...new Set(out)], listed: listed.length > 0 };
     };
     const touches = (p) => changed.has(p) || testDirsFor(p).dirs.some((d) => [...changed].some((f) => f.startsWith(`${d}/`))) || ledgers.for(p).some((l) => changed.has(l));
-    const selected = all.filter(touches);
+    // a policy file whose name holds a control character is not checked: it is a failure, named safely
+    const badNames = all.filter(hasControl);
+    const selected = all.filter((p) => !hasControl(p)).filter(touches);
     log(`base ${baseSha.slice(0, 12)} · head ${inp.head ? headSha.slice(0, 12) : 'working tree'} · ${selected.length} of ${all.length} policy file(s) affected`);
 
     // the CLI
@@ -184,7 +196,7 @@ export async function run({ env = process.env, argv = process.argv.slice(2), log
       // policy test
       if (head?.ok) {
         const { dirs, listed } = testDirsFor(p);
-        for (const d of dirs) { log(`policy test ${d}`); entry.tests.push({ dir: d, ...(await cli.test(path.join(repo, d), headFile, p)) }); }
+        for (const d of dirs) { log(`policy test ${oneLine(d)}`); entry.tests.push({ dir: d, ...(await cli.test(path.join(repo, d), headFile, p)) }); }
         if (!dirs.length) entry.testsNote = listed ? `none of the case directories set for this file exist or hold *.json cases (${tests.for(p).join(', ')})` : `no case files found (looked in ${path.posix.dirname(p) === '.' ? '' : `${path.posix.dirname(p)}/`}policy-tests/); set the tests input to run policy test`;
       }
       // policy replay, before and after
@@ -199,19 +211,19 @@ export async function run({ env = process.env, argv = process.argv.slice(2), log
     const gh = inp.token && repoName && pr && !inp.dryRun ? github({ token: inp.token, api: env.GITHUB_API_URL || 'https://api.github.com', repo: repoName, fetchImpl }) : null;
     if (!inp.labels && pr) {
       labels = (pr.labels ?? []).map((l) => l.name);
-      if (gh) { try { labels = await gh.labels(pr.number); } catch (e) { log(`::warning::could not read the pull request's labels (${e.message.split('\n')[0]}); using the event's`); } }
+      if (gh) { try { labels = await gh.labels(pr.number); } catch (e) { log(`::warning::${cmdData(`could not read the pull request's labels (${e.message.split('\n')[0]}); using the event's`)}`); } }
     }
     const labelled = labels.includes(inp.label);
 
     // the verdict
-    const failures = [];
+    const failures = badNames.map((p) => `a policy file name holds a control character, not checked: ${JSON.stringify(p)}`);
     for (const p of policies) {
       if (p.head && !p.head.ok) failures.push(`${p.path}: policy check failed`);
       for (const t of p.tests) if (t.status !== 0) failures.push(`${p.path}: policy test ${t.dir} ${t.status === 1 ? `has ${t.failed} mismatch(es)` : 'has invalid cases or policy'}`);
       if (inp.requireTests && p.head?.ok && !p.tests.length) failures.push(`${p.path}: no policy test cases (require-tests is on)`);
     }
     const loosens = policies.some((p) => p.diff?.loosens), tightens = policies.some((p) => p.diff?.tightens);
-    const result = !policies.length ? 'no-change' : failures.length ? 'failed' : loosens && !labelled && inp.failOnLoosen && (pr || inp.dryRun) ? 'blocked' : loosens && labelled ? 'approved' : 'pass';
+    const result = !policies.length && !failures.length ? 'no-change' : failures.length ? 'failed' : loosens && !labelled && inp.failOnLoosen && (pr || inp.dryRun) ? 'blocked' : loosens && labelled ? 'approved' : 'pass';
     const notes = [];
     if (loosens && !labelled && !inp.failOnLoosen) notes.push(`fail-on-loosen is off: this check reports the loosening but does not fail.`);
     if (!pr && !inp.dryRun && loosens) notes.push('not a pull request: the loosening is reported, the label is not checked.');
@@ -222,20 +234,20 @@ export async function run({ env = process.env, argv = process.argv.slice(2), log
     let commentUrl = '';
     if (inp.dryRun) {
       if (inp.out) fs.writeFileSync(inp.out, body);
-      log(body);
+      if (env.GITHUB_ACTIONS === 'true') logUntrusted(log, body); else log(body);
     } else {
       if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `${body}\n`);
       if (gh && inp.comment) {
         // no comment for a pull request that never touched a policy file, unless one exists from an earlier run
         try {
-          if (policies.length || (await gh.findComment(pr.number, report.marker))) { const c = await gh.upsertComment(pr.number, report.marker, body); commentUrl = c.url; log(`${c.updated ? 'updated' : 'posted'} ${c.url}`); }
-        } catch (e) { log(`::warning::could not post the pull request comment (${e.status === 403 ? 'the token cannot write: a pull request from a fork gets a read-only GITHUB_TOKEN; the report is in the job summary' : e.message.split('\n')[0]})`); }
+          if (policies.length || (await gh.findComment(pr.number, report.marker))) { const c = await gh.upsertComment(pr.number, report.marker, body); commentUrl = c.url; log(`${c.updated ? 'updated' : 'posted'} ${oneLine(c.url)}`); }
+        } catch (e) { log(`::warning::${cmdData(`could not post the pull request comment (${e.status === 403 ? 'the token cannot write: a pull request from a fork gets a read-only GITHUB_TOKEN; the report is in the job summary' : e.message.split('\n')[0]})`)}`); }
       }
       logUntrusted(log, body);
     }
     setOutputs(env, { result, loosens: String(loosens), tightens: String(tightens), 'comment-url': commentUrl, 'policy-files': selected.join('\n') });
-    if (result === 'failed') log(`::error::Leeway policy check failed: ${failures.join('; ').replace(/[\r\n]/g, ' ')}`);
-    if (result === 'blocked') log(`::error::This change loosens spending in ${policies.filter((p) => p.diff?.loosens).map((p) => p.path).join(', ')}. Add the "${inp.label}" label once a reviewer accepts it.`);
+    if (result === 'failed') log(`::error::${cmdData(`Leeway policy check failed: ${failures.join('; ')}`)}`);
+    if (result === 'blocked') log(`::error::${cmdData(`This change loosens spending in ${policies.filter((p) => p.diff?.loosens).map((p) => p.path).join(', ')}. Add the "${inp.label}" label once a reviewer accepts it.`)}`);
     return { code: result === 'failed' || result === 'blocked' ? 1 : 0, result, body, report };
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -288,5 +300,5 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major < 18 || (major === 18 && minor < 17)) { console.log(`::error::Leeway policy check needs Node 18.17 or later (found ${process.versions.node}); set the node-version input`); process.exit(1); }
-  run().then((r) => { process.exitCode = r.code; }, (e) => { console.log(`::error::Leeway policy check: ${String(e.message).replace(/[\r\n]+/g, ' ')}`); process.exitCode = 1; });
+  run().then((r) => { process.exitCode = r.code; }, (e) => { console.log(`::error::${cmdData(`Leeway policy check: ${e.message}`)}`); process.exitCode = 1; });
 }
