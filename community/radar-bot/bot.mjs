@@ -15,6 +15,8 @@
 // Env: RADAR_BOT_TOKEN (required, never logged), RADAR_BOT_FEED_KEY (required, 64 hex), RADAR_BOT_PUBLIC_URL
 // (e.g. https://radar.leeway.icu), RADAR_BOT_PORT (8787), RADAR_BOT_HOST (127.0.0.1), RADAR_BOT_OWNER_ID,
 // RADAR_BOT_DATA_DIR (community/radar-bot/data), RADAR_BOT_RPC_URL, RADAR_BOT_TRUST_PROXY=1 (behind Caddy).
+// plans.json is re-read when it changes; this bot sells only while "launched" is true and "hostedBy" is "radar-bot"
+// (the shipped file names "crew": the hosted relay is @LeewayProBot /alerts, community/crew).
 //
 // Data (gitignored, local only): state.json (polling offset), codes.json (payment codes), feeds.json (feed id, salt,
 // chat: no secret), subscriptions.jsonl (append-only, hash-chained), used-txs.jsonl (append-only), outbox.json (alert
@@ -27,7 +29,9 @@ import { fileURLToPath } from 'node:url';
 import { appendEvent, escapeHtml as esc, makeTelegram, readJson, verifyEvents, writeJsonAtomic } from '../contest/lib.mjs';
 import { DEAD, TOKEN } from '../burns/snapshot.mjs';
 import { CODE_DIGITS, amountForCode, formatCode, formatTokens, openUsedTxStore, parseTokens, verifyBurn } from '../payments/verify-burn.mjs';
-import { DAY, FEED_ID_RE, HERE, MAX_BODY, RETENTION_MS, checkSignature, feedSecret, loadPlans, newFeedId, newSalt, onSale, parseFeedKey, renderWebhook } from './lib.mjs';
+import { limiter as netLimiter } from '../ops/lib/net.mjs';
+import { truncateIp } from '../ops/lib/ip.mjs';
+import { DAY, DEFAULT_PLANS, FEED_ID_RE, HERE, MAX_BODY, NOT_AN_INVESTMENT, RETENTION_MS, checkSignature, feedSecret, newFeedId, newSalt, onSale, parseFeedKey, planOnSale, renderWebhook, saleState, watchPlans } from './lib.mjs';
 
 export const DEFAULT_DATA_DIR = path.join(HERE, 'data');
 export const LIMITS = Object.freeze({
@@ -35,9 +39,16 @@ export const LIMITS = Object.freeze({
   verify: { max: 6, windowMs: 10 * 60_000 }, // per user: each /verify costs RPC calls
   maxOpenCodes: 3, // claimable unused codes per user
   hookPerFeedMinute: 10, hookPerFeedHour: 60, // per feed, after the signature check
-  hookPerIpMinute: 120, hookGlobalMinute: 1200, // before the signature check (cheap flood guard)
+  // Before the signature: per network (IPv4 /24, IPv6 /64), checked on the headers before the body is read, never
+  // global, so junk from a few networks cannot block every subscriber's alerts (red team L, F3 and F8). Bad signatures
+  // are counted per network; a global count of them only lowers the per-network threshold during a flood.
+  hookPerNetworkMinute: 120,
+  badSignaturesPerNetworkMinute: 30, badSignaturesPerNetworkDuringFlood: 3, badSignaturesGlobalMinute: 1200,
+  maxConnections: 256, // open HTTP connections to the webhook listener
   outboxPerFeed: 50, // queued undelivered messages per feed
 });
+/** The service name in plans.json "hostedBy": this standalone bot sells only when the file names it. */
+export const SERVICE = 'radar-bot';
 const EXPLORER = 'https://robinhoodchain.blockscout.com';
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const iso = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
@@ -73,7 +84,8 @@ export function createRadarBot(o) {
   const now = o.now || Date.now;
   const log = o.log || console.log;
   const masterKey = Buffer.isBuffer(o.feedKey) ? o.feedKey : parseFeedKey(o.feedKey);
-  const cfg = o.plans || loadPlans();
+  // plans.json is re-read when it changes (launch switch, prices): no restart needed. Tests pass a fixed config.
+  const plansOf = o.plans ? () => o.plans : watchPlans(o.plansFile || DEFAULT_PLANS, { log });
   const dataDir = o.dataDir || DEFAULT_DATA_DIR;
   const publicUrl = (o.publicUrl || '').replace(/\/+$/, '');
   const owner = o.ownerId ? String(o.ownerId) : '';
@@ -121,12 +133,30 @@ export function createRadarBot(o) {
   const verifyLimit = limiter(LIMITS.verify.max, LIMITS.verify.windowMs, now);
   const feedMin = limiter(LIMITS.hookPerFeedMinute, 60_000, now);
   const feedHour = limiter(LIMITS.hookPerFeedHour, 3600_000, now);
-  const ipMin = limiter(LIMITS.hookPerIpMinute, 60_000, now);
-  const globalMin = limiter(LIMITS.hookGlobalMinute, 60_000, now);
+  const netAll = netLimiter(LIMITS.hookPerNetworkMinute, 60_000, now);
+  const failNet = netLimiter(LIMITS.badSignaturesPerNetworkMinute, 60_000, now);
+  const failNetStrict = netLimiter(LIMITS.badSignaturesPerNetworkDuringFlood, 60_000, now);
+  const failGlobal = netLimiter(LIMITS.badSignaturesGlobalMinute, 60_000, now);
+  let floodLogged = 0;
 
   const reply = (chatId, html) => api('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
-  const planById = (id) => cfg.plans.find((p) => p.id === id) || null;
+  const planById = (id) => plansOf().plans.find((p) => p.id === id) || null;
   const openCodes = (uid) => codes.filter((c) => c.userId === String(uid) && !c.usedTx && now() <= c.claimUntil);
+  /**
+   * The price a payment code was issued at. A code carries its own quote (price, period, max periods), so a price
+   * change or a plan taken off sale never turns a burn made for a code into an underpayment or a refusal. Codes issued
+   * before quotes existed fall back to the plan as it is now (and nothing when it is no longer on sale).
+   */
+  const quoteOf = (c) => {
+    if (typeof c.priceWei === 'string' && /^[1-9]\d{0,40}$/.test(c.priceWei)) {
+      const okInt = (n) => Number.isInteger(n) && n >= 1;
+      return okInt(c.periodDays) && okInt(c.maxPeriods) ? { priceWei: BigInt(c.priceWei), periodDays: c.periodDays, maxPeriods: c.maxPeriods } : null;
+    }
+    const p = planById(c.plan);
+    return planOnSale(plansOf(), SERVICE, p) ? { priceWei: p.priceWei, periodDays: p.periodDays, maxPeriods: p.maxPeriodsPerPayment } : null;
+  };
+  const randomCode = o.randomCode || (() => randomInt(1, 10 ** CODE_DIGITS));
+  const SOLD_ELSEWHERE = 'The hosted relay is sold in @LeewayProBot (/alerts plans), not in this bot: this copy takes no payment. Please do not burn anything for it here.';
   const feedOf = (uid) => Object.entries(feeds).find(([, f]) => f.userId === String(uid)) || null;
 
   /* ---------- commands ---------- */
@@ -137,36 +167,44 @@ export function createRadarBot(o) {
     'Your own leeway-mcp server watches its ledger and posts alerts here through a signed webhook. This bot relays the text to you. It holds no keys, no wallet access and no copy of your ledger, and it keeps alert text at most 7 days (deleted as soon as it reaches you).',
     '',
     'Paid by burning $LEEWAY: every purchase is a transfer to 0x…dEaD, visible on the public burn ledger. No refunds (v1). Paying in USDC is planned.',
+    NOT_AN_INVESTMENT,
     'The server and this bot are open source (MIT): you can run your own for free.',
     '',
     `Commands: ${HELP}`,
   ].join('\n');
 
   function cmdPlans() {
+    const cfg = plansOf(); const state = saleState(cfg, SERVICE);
+    if (state === 'elsewhere') return SOLD_ELSEWHERE;
     const L = ['<b>Leeway Radar plans</b>'];
-    for (const p of cfg.plans) L.push(`• <b>${esc(p.name)}</b> (<code>${esc(p.id)}</code>): ${p.priceWei === null ? 'launching soon' : `${esc(formatTokens(p.priceWei))} $LEEWAY burned per ${esc(p.periodDays)} days`}`);
+    for (const p of cfg.plans) L.push(`• <b>${esc(p.name)}</b> (<code>${esc(p.id)}</code>): ${planOnSale(cfg, SERVICE, p) ? `${esc(formatTokens(p.priceWei))} $LEEWAY burned per ${esc(p.periodDays)} days` : 'launching soon'}`);
     L.push('');
-    if (!onSale(cfg).length) L.push('Prices are not set yet: the hosted bot is launching soon. Nothing can be paid now.');
+    if (state) L.push('Not on sale yet: the hosted bot is launching soon. Nothing can be paid now.');
     else L.push('Pay with /pay &lt;plan&gt;. The price is in $LEEWAY only; no USD estimate is shown (no reliable on-chain price on Robinhood Chain yet).');
     L.push('Paying in USDC is planned (not available yet). No refunds in v1.');
+    L.push(NOT_AN_INVESTMENT);
     return L.join('\n');
   }
 
   function cmdPay(msg, arg) {
-    const uid = String(msg.from.id); const sale = onSale(cfg);
-    if (!sale.length) return 'The hosted Radar bot is launching soon: prices are not set yet, so no payment is accepted. Please do not burn anything for it now.';
+    const uid = String(msg.from.id); const cfg = plansOf(); const sale = onSale(cfg, SERVICE);
+    if (!sale.length) return saleState(cfg, SERVICE) === 'elsewhere' ? SOLD_ELSEWHERE : 'The hosted Radar bot is launching soon: it is not on sale yet, so no payment is accepted. Please do not burn anything for it now.';
     const plan = arg ? planById(arg.toLowerCase()) : sale[0];
     if (!plan) return `Unknown plan. Plans: ${cfg.plans.map((p) => `<code>${esc(p.id)}</code>`).join(', ')}`;
-    if (plan.priceWei === null) return `<b>${esc(plan.name)}</b> is launching soon: not on sale yet.`;
+    if (!planOnSale(cfg, SERVICE, plan)) return `<b>${esc(plan.name)}</b> is launching soon: not on sale yet.`;
     const t = now();
-    let c = openCodes(uid).find((x) => x.plan === plan.id && t < x.expiresAt);
+    // re-show an open code only while it was issued at today's price (after a price change the old code stays claimable
+    // at its own price for a burn already made, and a new code shows the new price)
+    let c = openCodes(uid).find((x) => x.plan === plan.id && t < x.expiresAt && quoteOf(x)?.priceWei === plan.priceWei);
     if (!c) {
       if (openCodes(uid).length >= LIMITS.maxOpenCodes) return 'You already have several open payment codes. Use /verify &lt;tx&gt; for a burn you made, or wait for a code to expire (/status).';
-      const reserved = new Set(codes.filter((x) => !x.usedTx && t <= x.claimUntil).map((x) => x.code));
+      // a code stays reserved until its claim window ends, used or not: a second burn made with a used code (a repeat
+      // or a wallet retry) can then never be claimed by someone who is given the same digits later
+      const reserved = new Set(codes.filter((x) => t <= x.claimUntil).map((x) => x.code));
       let code = null;
-      for (let i = 0; i < 100 && code === null; i++) { const k = randomInt(1, 10 ** CODE_DIGITS); if (!reserved.has(k)) code = k; }
+      for (let i = 0; i < 100 && code === null; i++) { const k = randomCode(); if (!reserved.has(k)) code = k; }
       if (code === null) return 'No payment code is free right now. Please try again later.';
-      c = { code, userId: uid, chatId: msg.chat.id, plan: plan.id, issuedAt: t, expiresAt: t + cfg.payment.codeTtlHours * 3600_000, claimUntil: t + cfg.payment.codeTtlHours * 3600_000 + cfg.payment.claimGraceDays * DAY, usedTx: null };
+      c = { code, userId: uid, chatId: msg.chat.id, plan: plan.id, priceWei: plan.priceWei.toString(), periodDays: plan.periodDays, maxPeriods: plan.maxPeriodsPerPayment, issuedAt: t, expiresAt: t + cfg.payment.codeTtlHours * 3600_000, claimUntil: t + cfg.payment.codeTtlHours * 3600_000 + cfg.payment.claimGraceDays * DAY, usedTx: null };
       codes = codes.filter((x) => t <= x.claimUntil); // drop codes past their claim window (used txs live in used-txs.jsonl)
       codes.push(c); saveCodes();
     }
@@ -187,25 +225,30 @@ export function createRadarBot(o) {
       'Then send /verify &lt;transaction hash&gt;.',
       '',
       'Burned tokens are gone for good: no refunds, and a wrong amount or address cannot be undone. Never send to any other address. The team never DMs first and never asks for a key or seed phrase.',
+      NOT_AN_INVESTMENT,
     ].join('\n');
   }
 
   async function cmdVerify(msg, arg) {
     const uid = String(msg.from.id);
     if (!TX_RE.test(arg)) return 'Send /verify followed by the transaction hash (0x + 64 hex characters).';
-    if (!onSale(cfg).length) return 'The hosted Radar bot is launching soon: no payment is accepted yet.';
+    // only codes with a price can be paid: while no price was ever set, /pay issues no code, so nothing is accepted
+    const mine = openCodes(uid).filter((c) => quoteOf(c));
+    if (!mine.length) {
+      const st = saleState(plansOf(), SERVICE);
+      if (st === 'elsewhere') return SOLD_ELSEWHERE;
+      if (st) return 'The hosted Radar bot is launching soon: no payment is accepted yet.';
+      return openCodes(uid).length ? 'Your payment code is for a plan that is no longer on sale. Send /pay again.' : 'You have no open payment code. Send /pay first, then burn the amount it shows.';
+    }
     if (verifyLimit.hit(uid)) return 'Too many checks. Please wait a few minutes.';
-    const mine = openCodes(uid);
-    if (!mine.length) return 'You have no open payment code. Send /pay first, then burn the amount it shows.';
-    const minAmount = mine.reduce((m, c) => { const p = planById(c.plan); return p?.priceWei != null && (m === null || p.priceWei < m) ? p.priceWei : m; }, null);
-    if (minAmount === null) return 'Your payment code is for a plan that is no longer on sale. Send /pay again.';
+    const minAmount = mine.reduce((m, c) => { const q = quoteOf(c).priceWei; return m === null || q < m ? q : m; }, null);
     let r;
     try {
       r = await verifyBurn({
         tx: arg, minAmount, used, now, rpcUrl: o.rpcUrl, ...(o.rpcFetch && { fetchImpl: o.rpcFetch }),
-        minConfirmations: cfg.payment.minConfirmations, maxAgeSec: cfg.payment.maxTxAgeDays * 86400,
-        codes: mine.filter((c) => planById(c.plan)?.priceWei != null).map((c) => ({ code: c.code, notBefore: c.issuedAt - 60_000, notAfter: c.expiresAt, minAmount: planById(c.plan).priceWei, rec: c })),
-        meta: (res) => { const p = planById(res.matched.rec.plan); const periods = Math.min(p.maxPeriodsPerPayment, Number(res.amount / p.priceWei)); return { userId: uid, chatId: msg.chat.id, plan: p.id, periods, days: periods * p.periodDays }; },
+        minConfirmations: plansOf().payment.minConfirmations, maxAgeSec: plansOf().payment.maxTxAgeDays * 86400,
+        codes: mine.map((c) => ({ code: c.code, notBefore: c.issuedAt - 60_000, notAfter: c.expiresAt, minAmount: quoteOf(c).priceWei, rec: c })),
+        meta: (res) => { const q = quoteOf(res.matched.rec); const periods = Math.min(q.maxPeriods, Number(res.amount / q.priceWei)); return { userId: uid, chatId: msg.chat.id, plan: res.matched.rec.plan, priceWei: q.priceWei.toString(), periods, days: periods * q.periodDays }; },
       });
     } catch (e) { log(`verify failed: ${String(e.message).slice(0, 160)}`); return 'I could not read Robinhood Chain right now. Please try again in a few minutes.'; }
     if (!r.ok) return `Not accepted: ${esc(r.message)}`;
@@ -215,7 +258,7 @@ export function createRadarBot(o) {
     const e = extend(uid, u.days, { type: 'extend', chatId: msg.chat.id, plan: u.plan, periods: u.periods, tx: r.tx, amount: r.amount.toString(), payer: r.from });
     return [
       '<b>Payment accepted</b>',
-      `Burned ${esc(formatTokens(r.amount))} $LEEWAY (block ${esc(r.blockNumber)}): ${esc(`${EXPLORER}/tx/${r.tx}`)}`,
+      `Burned ${esc(formatTokens(r.amount))} $LEEWAY from <code>${esc(r.payers.join(', '))}</code> (block ${esc(r.blockNumber)}): ${esc(`${EXPLORER}/tx/${r.tx}`)}`,
       `Radar is active until <b>${esc(iso(Date.parse(e.until)))}</b> (+${esc(u.days)} days).`,
       feedOf(uid) ? 'Your alert feed is connected.' : 'Next: /connect to get the webhook for your server.',
     ].join('\n');
@@ -227,7 +270,7 @@ export function createRadarBot(o) {
     L.push(f ? `Alert feed: connected (id <code>${esc(f[0].slice(0, 8))}…</code>, since ${esc(iso(f[1].createdAt))}).` : 'Alert feed: not connected (/connect).');
     const q = outbox.items.filter((x) => f && x.feedId === f[0]).length;
     if (q) L.push(`${esc(q)} alert(s) waiting to be delivered.`);
-    for (const c of openCodes(uid)) L.push(`Open payment code <code>${esc(formatCode(c.code))}</code> (${esc(c.plan)}): burn by ${esc(iso(c.expiresAt))}, verify by ${esc(iso(c.claimUntil))}.`);
+    for (const c of openCodes(uid)) L.push(`Open payment code <code>${esc(formatCode(c.code))}</code> (${esc(c.plan)}${quoteOf(c) ? `, ${esc(formatTokens(quoteOf(c).priceWei))} $LEEWAY per period` : ''}): burn by ${esc(iso(c.expiresAt))}, verify by ${esc(iso(c.claimUntil))}.`);
     return L.join('\n');
   }
 
@@ -293,23 +336,50 @@ export function createRadarBot(o) {
   }
   function dropFeedOutbox(feedId) { outbox.items = outbox.items.filter((x) => x.feedId !== feedId); saveOutbox(); }
 
+  const res = (status, b) => ({ status, body: b });
+  const UNAUTH = { ok: false, error: 'unknown feed or bad signature' };
+  const netOf = (ip) => truncateIp(ip, 64) ?? 'unknown';
+  /** A failed signature (or an unknown feed) counts against its network and the global junk bucket, never a valid feed. */
+  function failed(net) {
+    failNet.hit(net); failNetStrict.hit(net);
+    if (failGlobal.hit('all') && now() - floodLogged > 60_000) { floodLogged = now(); log('many webhook requests with bad signatures; networks that send them are refused sooner'); }
+    return res(401, UNAUTH);
+  }
+  /** Is this network refused for sending bad signatures? Under a global junk flood the threshold drops to a few. */
+  const netBlocked = (net) => failNet.retryMs(net) > 0 || (failGlobal.retryMs('all') > 0 && failNetStrict.retryMs(net) > 0);
+
   /**
-   * One webhook request. Never throws. Order: cheap flood guards, feed lookup + HMAC (401 for both, so feed ids
-   * cannot be probed), per-feed limits, subscription, body checks, replay refusal, then queue.
+   * The checks that need only the request line and headers, run before the body is read (listen): health, path,
+   * method, the per-network limiters (a network that sent bad signatures is refused first), the feed lookup (401 for
+   * an unknown feed, the same answer as a bad signature, so feed ids cannot be probed).
+   * @returns {{ok:true, feedId:string, net:string} | {ok:false, status:number, body:object}}
+   */
+  function preCheck({ method, url, ip = '' }) {
+    if (method === 'GET' && url === '/health') return { ok: false, ...res(200, { ok: true }) };
+    const m = /^\/hook\/([^/?#]+)$/.exec(String(url || '').split('?')[0]);
+    if (!m) return { ok: false, ...res(404, { ok: false, error: 'not found' }) };
+    if (method !== 'POST') return { ok: false, ...res(405, { ok: false, error: 'POST only' }) };
+    const net = netOf(ip);
+    if (netBlocked(net) || netAll.hit(net)) return { ok: false, ...res(429, { ok: false, error: 'rate limited' }) };
+    const feedId = m[1];
+    if (!FEED_ID_RE.test(feedId) || !feeds[feedId]) return { ok: false, ...failed(net) };
+    return { ok: true, feedId, net };
+  }
+
+  /**
+   * One webhook request. Never throws. Order: the header checks (preCheck, unless the caller ran them), size, the HMAC
+   * (a failure counts only against the sender's network and the junk buckets, so junk can never block a valid feed),
+   * per-feed limits, subscription, body checks, replay refusal, then queue.
    * @returns {{status:number, body:object}}
    */
-  function handleWebhook({ method, url, headers = {}, body, ip = '' }) {
-    const res = (status, b) => ({ status, body: b });
-    const m = /^\/hook\/([^/?#]+)$/.exec(String(url || '').split('?')[0]);
-    if (method === 'GET' && url === '/health') return res(200, { ok: true });
-    if (!m) return res(404, { ok: false, error: 'not found' });
-    if (method !== 'POST') return res(405, { ok: false, error: 'POST only' });
-    if (globalMin.hit('all') || ipMin.hit(ip)) return res(429, { ok: false, error: 'rate limited' });
+  function handleWebhook({ method, url, headers = {}, body, ip = '', prechecked = null }) {
+    const pre = prechecked || preCheck({ method, url, ip });
+    if (!pre.ok) return res(pre.status, pre.body);
+    const { feedId, net } = pre;
     const raw = Buffer.isBuffer(body) ? body : Buffer.from(String(body ?? ''));
     if (raw.length > MAX_BODY) return res(413, { ok: false, error: 'body too large' });
-    const feedId = m[1]; const f = FEED_ID_RE.test(feedId) ? feeds[feedId] : null;
-    const sig = headers['x-leeway-signature'];
-    if (!f || !checkSignature(feedSecret(masterKey, feedId, f.salt), raw, sig)) return res(401, { ok: false, error: 'unknown feed or bad signature' });
+    const f = feeds[feedId];
+    if (!f || !checkSignature(feedSecret(masterKey, feedId, f.salt), raw, headers['x-leeway-signature'])) return failed(net);
     if (feedMin.hit(feedId) || feedHour.hit(feedId)) return res(429, { ok: false, error: 'rate limited' });
     if (!activeUntil(f.userId)) return res(402, { ok: false, error: 'subscription not active' });
     let parsed;
@@ -366,25 +436,32 @@ export function createRadarBot(o) {
   function listen({ port = 8787, host = '127.0.0.1', trustProxy = false } = {}) {
     const server = http.createServer((req, resp) => {
       const chunks = []; let size = 0; let done = false;
-      const end = (status, b) => { if (done) return; done = true; resp.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); resp.end(JSON.stringify(b)); };
+      const end = (status, b) => { if (done) return; done = true; resp.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...(status >= 400 && { connection: 'close' }) }); resp.end(JSON.stringify(b)); };
+      const ip = trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : req.socket.remoteAddress || '';
+      // the header checks run before a single body byte is read: junk is answered and dropped at once
+      const pre = preCheck({ method: req.method, url: req.url, ip });
+      const declared = Number(req.headers['content-length']);
+      if (!pre.ok || (Number.isFinite(declared) && declared > MAX_BODY)) {
+        if (pre.ok) end(413, { ok: false, error: 'body too large' }); else end(pre.status, pre.body);
+        req.resume(); return;
+      }
       req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { end(413, { ok: false, error: 'body too large' }); req.destroy(); } else chunks.push(c); });
       req.on('end', () => {
         if (done) return;
-        const ip = trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : req.socket.remoteAddress || '';
-        const r = handleWebhook({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks), ip });
+        const r = handleWebhook({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks), ip, prechecked: pre });
         end(r.status, r.body);
         if (r.status === 202) flushOutbox().catch(() => {});
       });
       req.on('error', () => end(400, { ok: false, error: 'bad request' }));
     });
-    server.requestTimeout = 10_000; server.headersTimeout = 10_000;
+    server.requestTimeout = 10_000; server.headersTimeout = 10_000; server.maxConnections = LIMITS.maxConnections;
     return new Promise((ok) => server.listen(port, host, () => ok(server)));
   }
 
   async function run({ signal, port, host, trustProxy } = {}) {
     const me = await api('getMe', {});
     const server = await listen({ port, host, trustProxy });
-    log(`radar bot @${me.username} running; webhook on ${host || '127.0.0.1'}:${server.address().port}; plans on sale: ${onSale(cfg).map((p) => p.id).join(', ') || 'none (launching soon)'}`);
+    log(`radar bot @${me.username} running; webhook on ${host || '127.0.0.1'}:${server.address().port}; plans on sale: ${onSale(plansOf(), SERVICE).map((p) => p.id).join(', ') || `none (${saleState(plansOf(), SERVICE)})`}`);
     const timer = setInterval(() => flushOutbox().catch(() => {}), 30_000);
     let backoff = 1000;
     try {
@@ -397,7 +474,7 @@ export function createRadarBot(o) {
     } finally { clearInterval(timer); server.close(); }
   }
 
-  return { handleUpdate, handleWebhook, flushOutbox, pollOnce, listen, run, files, activeUntil, feedSecretFor: (id) => feeds[id] && feedSecret(masterKey, id, feeds[id].salt), get outbox() { return outbox; }, get feeds() { return feeds; }, get codes() { return codes; } };
+  return { handleUpdate, preCheck, handleWebhook, flushOutbox, pollOnce, listen, run, files, activeUntil, feedSecretFor: (id) => feeds[id] && feedSecret(masterKey, id, feeds[id].salt), get outbox() { return outbox; }, get feeds() { return feeds; }, get codes() { return codes; } };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

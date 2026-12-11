@@ -1,0 +1,57 @@
+# Leeway Ops on the shared VPS (recommended): one small Node container on the existing `edge` docker network, so the
+# shared edge Caddy (itself a container) can reach it as leeway-ops:8790. No host port is published, so nothing
+# outside docker can connect to it. It is NOT as closed as a 127.0.0.1 service: every container on the shared `edge`
+# network (other projects too) can reach leeway-ops:8790. That is why the service believes X-Forwarded-For only when
+# the request carries OPS_PROXY_SECRET in X-Leeway-Proxy, which only the edge Caddy sets (docs/OPS-DEPLOY.md);
+# from anyone else the TCP peer address counts. The dashboard needs password + TOTP either way.
+#
+#   live copy: /opt/leeway/ops/docker-compose.yml   secrets: /opt/leeway/ops/ops.env (chmod 600, never in git)
+#   data:      /var/lib/leeway-ops (ops.db, geo.db)   backups: /var/backups/leeway-ops (scripts/backup.mjs, no full IPs)
+#   code:      /opt/leeway/repo (read-only, auto-pulled from main)
+name: leeway-ops
+
+services:
+  ops:
+    image: node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c # pinned by digest: the image of server/Dockerfile (docs/OPS-DEPLOY.md, "Node image")
+    container_name: leeway-ops
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /repo/community
+    command: ["node", "ops/server.mjs"]
+    env_file: ./ops.env # OPS_ADMIN_HASH, OPS_TOTP_SECRET, OPS_PROXY_SECRET, optional Telegram
+    environment:
+      OPS_HOST: 0.0.0.0 # inside the container only; the port is not published on the host
+      OPS_PORT: "8790"
+      OPS_DATA_DIR: /data
+      OPS_SITE_DIR: /repo/site
+      OPS_TRUST_PROXY: "1" # with OPS_PROXY_SECRET (ops.env): X-Forwarded-For only from the edge Caddy
+      OPS_ALLOWED_ORIGINS: https://leeway.icu
+      OPS_PUBLIC_URL: https://ops.leeway.icu
+      OPS_MAX_DB_MB: "1024"
+      SQLITE_TMPDIR: /data # the daily VACUUM needs temp space the size of ops.db; /tmp below is only 16 MB
+      TZ: UTC
+    volumes:
+      - /opt/leeway/repo:/repo:ro
+      - /var/lib/leeway-ops:/data
+      - /var/backups/leeway-ops:/backups
+    read_only: true
+    tmpfs: [/tmp:size=16m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 160m
+    memswap_limit: 160m
+    cpus: 0.25
+    pids_limit: 64
+    networks: [edge]
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8790/api/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+networks:
+  edge:
+    external: true

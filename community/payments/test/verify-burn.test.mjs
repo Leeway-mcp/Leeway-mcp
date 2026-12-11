@@ -137,6 +137,67 @@ check('payment code: per-code minimum (plan price) enforced', !r.ok && r.reason 
 r = await verifyBurn({ ...base, tx: H('6'), codes: [code(1234), code(4217)], used, meta: (x) => ({ code: x.code }) });
 check('payment code: matching code accepted; meta computed from the result', r.ok && r.code === 4217 && used.get(H('6')).code === 4217, r.reason);
 
+/* ---------- log shape, sender record, meta cannot forge the record ---------- */
+const TXN = (n) => '0x' + n.toString(16).padStart(64, '7');
+addTx(TXN(1), { logs: [{ ...log({ amount: 5000n * E18 }), topics: [...log({ amount: 1n }).topics, word('1')] }] });
+r = await verifyBurn({ ...base, tx: TXN(1), used });
+check('a Transfer-signature log with 4 topics (not an ERC-20 transfer) is not counted as a burn', !r.ok && r.reason === 'no_burn' && !used.has(TXN(1)), r.reason);
+addTx(TXN(2), { logs: [{ ...log({ amount: 1n }), data: word((1000n * E18).toString(16)) + '00'.repeat(32) }] });
+r = await verifyBurn({ ...base, tx: TXN(2), used });
+check('a burn log whose data is not exactly 32 bytes is refused as unreadable', !r.ok && r.reason === 'no_burn' && /Unreadable/.test(r.message), r.reason);
+addTx(TXN(3), { logs: [log({ amount: 600n * E18 }), log({ from: SOMEONE, amount: 400n * E18 })] });
+r = await verifyBurn({ ...base, tx: TXN(3), used, meta: { tx: TXN(9), amount: '1', from: SOMEONE, userId: '42' } });
+const rec3 = used.get(TXN(3));
+check('two payers in one tx: both are returned and recorded; the sum is the amount', r.ok && r.payers.join() === [PAYER, SOMEONE].join() && rec3.payers.join() === [PAYER, SOMEONE].join(), JSON.stringify(rec3));
+check('meta cannot overwrite the recorded tx, amount or payer (the record is the chain\'s)', rec3.tx === TXN(3) && rec3.amount === (1000n * E18).toString() && rec3.from === PAYER && rec3.userId === '42' && !used.has(TXN(9)));
+r = await verifyBurn({ ...base, tx: TXN(3), from: PAYER, consume: false });
+check('expected payer with two payers in the tx: refused (one burn came from someone else)', !r.ok && r.reason === 'payer_mismatch', r.reason);
+
+/* ---------- red team AP ---------- */
+{
+  const HX = (c) => '0x' + c.repeat(32);
+  const { rpc } = await import('../../burns/snapshot.mjs');
+  const { usedTxMac } = await import('../verify-burn.mjs');
+  // AP-1: every RPC attempt is bounded; a 429 is retried only as often as asked
+  const hang = async () => new Promise(() => {});
+  const t0 = Date.now();
+  const e1 = await rpc('eth_blockNumber', [], 'https://rpc.test', hang, { timeoutMs: 150 }).catch((e) => e);
+  check('AP-1: an RPC that never answers times out (no hang)', /timed out/.test(e1?.message || '') && Date.now() - t0 < 2000, e1?.message);
+  let n429 = 0;
+  const e2 = await rpc('eth_blockNumber', [], 'https://rpc.test', async () => { n429++; return { status: 429, json: async () => ({}) }; }, { retries429: 1 }).catch((e) => e);
+  check('AP-1: an interactive call retries a 429 once, then gives up', /rate limited/.test(e2?.message || '') && n429 === 2, String(n429));
+  // I-1: a mint straight to dEaD is not a burn
+  addTx(HX('a1'), { logs: [log({ from: '0x0000000000000000000000000000000000000000', amount: 1000n * E18 })] });
+  r = await verifyBurn({ ...base, tx: HX('a1'), consume: false });
+  check('AP I-1: a Transfer from 0x0 to dEaD (a mint) is refused', !r.ok && r.reason === 'mint', r.reason);
+  // AP-9: the "safe" block, and the receipt's block still at its height
+  const chainSafe = async (_u, init) => { const { method, params } = JSON.parse(init.body); if (method === 'eth_getBlockByNumber' && params[0] === 'safe') return { status: 200, json: async () => ({ result: { number: '0x' + (950).toString(16) } }) }; return rpcFetch(_u, init); };
+  addTx(HX('a2'), { block: 960, logs: [log({ amount: 1000n * E18 })] });
+  r = await verifyBurn({ ...base, tx: HX('a2'), consume: false, fetchImpl: chainSafe });
+  check('AP-9: a block above the chain\'s "safe" block is not final yet (retry later)', !r.ok && r.reason === 'confirmations' && /safe/.test(r.message), r.reason);
+  addTx(HX('a3'), { block: 901, logs: [log({ amount: 1000n * E18 })] });
+  chain.txs.get(HX('a3')).blockHash = '0x' + 'aa'.repeat(32);
+  const reorg = async (_u, init) => { const { method, params } = JSON.parse(init.body); if (method === 'eth_getBlockByNumber' && params[0] === '0x385') return { status: 200, json: async () => ({ result: { timestamp: '0x' + chain.times.get('0x385').toString(16), hash: '0x' + 'bb'.repeat(32) } }) }; return rpcFetch(_u, init); };
+  r = await verifyBurn({ ...base, tx: HX('a3'), consume: false, fetchImpl: reorg });
+  check('AP-9: a receipt whose block is no longer the block at that height is refused (reorg)', !r.ok && r.reason === 'reorged', r.reason);
+  // AP-8: a code carries its own maximum age
+  addTx(HX('a4'), { time: NOW - 20 * 86400_000, logs: [log({ amount: amountForCode(1000n * E18, 4217) })] });
+  r = await verifyBurn({ ...base, tx: HX('a4'), consume: false, codes: [{ code: 4217, notBefore: 0, notAfter: Infinity }] });
+  const r2 = await verifyBurn({ ...base, tx: HX('a4'), consume: false, codes: [{ code: 4217, notBefore: 0, notAfter: Infinity, maxAgeSec: 30 * 86400 }] });
+  check('AP-8: a burn older than maxAgeSec is accepted while its code\'s own window covers it', !r.ok && r.reason === 'too_old' && r2.ok, `${r.reason} / ${r2.reason}`);
+  // AP-2: used-tx records carry a MAC; a line written without the key never counts as authentic
+  const key = Buffer.alloc(32, 7);
+  const mf = path.join(tmp, 'used-mac.jsonl');
+  const um = openUsedTxStore(mf, { key });
+  um.add(HX('a5'), { userId: '9', days: 30 });
+  fs.appendFileSync(mf, JSON.stringify({ tx: HX('a6'), userId: '666', days: 36500, at: new Date(NOW).toISOString() }) + '\n');
+  const lines = fs.readFileSync(mf, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  fs.appendFileSync(mf, JSON.stringify({ ...lines[0], tx: HX('a7'), days: 3650 }) + '\n'); // a copied MAC on edited fields
+  const um2 = openUsedTxStore(mf, { key });
+  check('AP-2: a record written with the key is authentic after a restart', um2.get(HX('a5')).authentic === true && /^[0-9a-f]{64}$/.test(lines[0].mac) && lines[0].mac === usedTxMac(key, lines[0]));
+  check('AP-2: lines written without the key (or with a copied MAC) still block their tx but are not authentic', um2.has(HX('a6')) && um2.has(HX('a7')) && !um2.get(HX('a6')).authentic && !um2.get(HX('a7')).authentic && um2.unauthentic().length === 2);
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall verify-burn checks passed');
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

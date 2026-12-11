@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign or Don't? A daily wallet-signature quiz | Leeway Guard</title>
+  <meta name="description" content="One wallet request at a time: guess Sign or Don't sign, then see what Leeway Guard's own decoder says about it. Permit2, Universal Router drainer bundles, EIP-7702 delegations, look-alike addresses. Guard's checks run in your browser with no network requests." />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#07070b" />
+  <!-- static page: scripts, styles and fonts only from this site, and no requests to anyone else (connect-src 'self').
+       Guard's checks make no requests; the only same-site ones are the opt-in pageview (consent.js/analytics.js, only after
+       you accept analytics) and a feedback form you send yourself (feedback.js), both to /api on this site.
+       Guard's decoder runs here with recorded simulation answers; the streak stays in this browser's localStorage. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <link rel="canonical" href="https://leeway.icu/sign-or-dont.html" />
+  <meta property="og:title" content="Sign or Don't? A daily wallet-signature quiz" />
+  <meta property="og:description" content="Guess, then see what Leeway Guard's own decoder says. Test requests built from real patterns: Permit2, Universal Router bundles, EIP-7702, look-alike addresses." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/sign-or-dont.html" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-sign-or-dont.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Sign or Don't? A daily wallet-signature quiz on Leeway Guard 0.4.2's decoder, live in Chrome and Firefox." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-sign-or-dont.png" />
+  <meta name="twitter:image:alt" content="Sign or Don't? A daily wallet-signature quiz on Leeway Guard 0.4.2's decoder, live in Chrome and Firefox." />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="sign-or-dont.css" />
+  <link rel="stylesheet" href="ops.css" />
+</head>
+<body class="legal-body sod-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="sod-skip" href="#game">Skip to the quiz</a>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <div class="nav__cta">
+        <a href="index.html#guard" class="legal-back">Leeway Guard</a>
+        <a href="docs.html#guard" class="legal-back">How it works</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="sod container" id="top">
+    <section class="sod-hero" aria-labelledby="sod-title">
+      <div class="sod-hero__copy">
+        <p class="label">[ Daily quiz · Leeway Guard ]</p>
+        <h1 id="sod-title">Sign or <span class="sod-gold">Don't?</span></h1>
+        <p class="sod-lede">One wallet request at a time. Decide whether you would sign it, then see what Leeway Guard's own decoder says, and why.</p>
+      </div>
+      <dl class="sod-stats" aria-label="Your stats">
+        <div><dt>Day</dt><dd id="statDay">1</dd></div>
+        <div><dt>Streak</dt><dd id="statStreak">0</dd></div>
+        <div><dt>Best</dt><dd id="statBest">0</dd></div>
+      </dl>
+    </section>
+
+    <section class="sod-game" id="game" aria-labelledby="roundTitle">
+      <div class="sod-bar">
+        <h2 class="sod-round" id="roundTitle" tabindex="-1">Round 1 of 5</h2>
+        <ol class="sod-dots" id="dots" aria-label="Today's rounds"></ol>
+      </div>
+
+      <div class="sod-grid">
+        <section class="sod-wallet" id="wallet" aria-labelledby="walletTitle">
+          <p class="sod-chip"><span aria-hidden="true">◆</span> Test request built from a real pattern</p>
+          <div class="wl" id="wl">
+            <div class="wl__top">
+              <span class="wl__site"><i class="wl__fav" aria-hidden="true"></i><span id="wlOrigin">swap.example</span></span>
+              <span class="wl__net">Base</span>
+            </div>
+            <h3 class="wl__title" id="walletTitle">Signature request</h3>
+            <p class="wl__ask" id="wlAsk"></p>
+            <div class="wl__acct"><span>Account</span><code id="wlFrom"></code></div>
+            <div class="wl__body" id="wlBody"></div>
+            <details class="wl__raw"><summary>Raw request (EIP-1193)</summary><pre id="wlRaw"></pre></details>
+          </div>
+        </section>
+
+        <section class="sod-side" aria-label="Your answer and Guard's verdict">
+          <div class="sod-ask" id="ask">
+            <p class="sod-q">Would you sign this?</p>
+            <p class="sod-case" id="caseTitle"></p>
+            <div class="sod-choices">
+              <button type="button" class="sod-btn sod-btn--sign" id="btnSign" aria-describedby="choiceHint"><span aria-hidden="true">✓</span> Sign</button>
+              <button type="button" class="sod-btn sod-btn--dont" id="btnDont" aria-describedby="choiceHint"><span aria-hidden="true">✕</span> Don't sign</button>
+            </div>
+            <p class="sod-hint" id="choiceHint">"Sign" wins only when Guard would say <b>Looks safe</b>. Anything else (Review carefully, Do not sign, Will fail) means don't sign it as it is.</p>
+          </div>
+
+          <div class="sod-reveal" id="reveal" hidden>
+            <h3 class="sod-result" id="result" tabindex="-1"></h3>
+            <div class="gc" id="guardCard" aria-label="Leeway Guard's verdict"></div>
+            <div class="sod-why">
+              <h4>Why</h4>
+              <p id="why"></p>
+              <p class="sod-tell"><b>The tell:</b> <span id="tell"></span></p>
+              <p class="sod-src">Test request built from a real pattern (<span id="pattern"></span>). Fixture from Guard 0.4.2's offline tests: <code id="source"></code>. Addresses are invented, domains are reserved <code>.example</code> names, and the simulation answers are the recorded ones that test uses.</p>
+            </div>
+            <button type="button" class="btn btn--gold sod-next" id="btnNext">Next round <i aria-hidden="true">→</i></button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="sod-done" id="done" hidden aria-labelledby="doneTitle">
+      <h2 id="doneTitle" tabindex="-1">Day 1: 0/5</h2>
+      <p class="sod-done__marks" id="doneMarks" aria-hidden="true"></p>
+      <p class="sod-done__line" id="doneLine"></p>
+      <label class="sod-share" for="shareText"><span>Share your result (plain text, no links that track you)</span>
+        <textarea id="shareText" rows="3" readonly></textarea>
+      </label>
+      <div class="sod-done__actions">
+        <button type="button" class="btn btn--gold" id="btnCopy">Copy result</button>
+        <button type="button" class="btn btn--ghost" id="btnMore">Play more</button>
+      </div>
+      <p class="sod-status" id="copyStatus" role="status" aria-live="polite"></p>
+      <p class="sod-note">A new set of five comes every day at 00:00 UTC. "Play more" rounds are practice: they do not change today's score.</p>
+    </section>
+
+    <p class="sod-sr" id="announce" role="status" aria-live="polite"></p>
+
+    <section class="sod-how" aria-labelledby="howTitle">
+      <h2 id="howTitle">What runs on this page</h2>
+      <div class="sod-how__grid">
+        <div>
+          <h3>Guard's own code</h3>
+          <p>The verdicts come from Leeway Guard's <code>background.js</code> and its <code>lib/</code> modules (Guard 0.4.2 · live in Chrome and Firefox), copied byte for byte from the 0.4.2 store package into <code>site/js/guard/</code>. The page sends them the same request the extension's overlay sends.</p>
+        </div>
+        <div>
+          <h3>Recorded answers, no network</h3>
+          <p>Guard normally simulates on live chain state. Here every case carries the recorded answers its source test uses (which addresses are contracts, what the simulation logged), so Guard's checks make no network requests. Your streak stays in this browser.</p>
+        </div>
+        <div>
+          <h3>Real patterns, test requests</h3>
+          <p>Each case is built from a fixture in Guard 0.4.2's offline tests: drainer bundles, Permit2 grants, EIP-7702 delegations, look-alike recipients and their normal counterparts. Nothing is scored by hand: your answer is judged against the verdict Guard's code returns.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sod-cta" aria-labelledby="ctaTitle">
+      <div>
+        <h2 id="ctaTitle">Get this check before every signature</h2>
+        <p>Leeway Guard reads each transaction and signature request on any dApp before your wallet opens. Free, open source, no account, no telemetry.</p>
+        <p class="sod-roll"><b>Guard 0.4.2 · live in Chrome and Firefox.</b> The cases here run 0.4.2's code (Universal Router steps, Permit2 in plain words, EIP-7702), the same version the Chrome Web Store and Firefox Add-ons serve today, so the extension you install gets every check on this page.</p>
+      </div>
+      <div class="sod-cta__btns">
+        <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener" class="btn btn--gold">Add to Chrome <i aria-hidden="true">↗</i></a>
+        <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener" class="btn btn--ghost">Add to Firefox <i aria-hidden="true">↗</i></a>
+      </div>
+    </section>
+
+    <noscript><p class="sod-note">This quiz needs JavaScript: Guard's decoder runs in your browser.</p></noscript>
+  </main>
+
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice. Guard's verdict is a second opinion, not a guarantee.</span><a href="index.html">Home</a><a href="index.html#guard">Leeway Guard</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/site/js/guard" target="_blank" rel="noopener">Guard code on this page</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/site/js/sign-or-dont.js" target="_blank" rel="noopener">Page source</a><a href="privacy.html">Privacy policy</a><a href="feedback.html" data-feedback>Feedback</a><a href="privacy.html#cookies" data-consent-open>Cookie settings</a></footer>
+  <script type="module" src="js/sign-or-dont.js"></script>
+  <script type="module" src="js/consent.js"></script>
+  <script type="module" src="js/analytics.js"></script>
+  <script type="module" src="js/feedback.js"></script>
+</body>
+</html>

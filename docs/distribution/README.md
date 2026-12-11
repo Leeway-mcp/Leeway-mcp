@@ -6,7 +6,7 @@ Order matters: the official registry first (PulseMCP picks servers up from it on
 
 | # | Where | Automatic or owner step | State on 2026-12-06 | Owner action |
 |---|---|---|---|---|
-| 1 | Official MCP Registry | **Owner step** (CLI publish with a PAT) | Not listed (`count: 0`). npm 1.0.3 carries `mcpName: io.github.Leeway-mcp/leeway-mcp`; `server/server.json` is valid against the `2025-12-11` schema | [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio) |
+| 1 | Official MCP Registry | **Owner step** (CLI publish with a PAT) | Not listed (`count: 0`). npm 1.0.4 carries `mcpName: io.github.Leeway-mcp/leeway-mcp`; `server/server.json` is valid against the `2025-12-11` schema | [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio) |
 | 2 | Glama | **Owner step** (its registry import covers hosted Streamable HTTP connectors only, not npm stdio servers) | No listing (`glama.ai/mcp/servers/Leeway-mcp/Leeway-mcp` returns 404) | Add MCP Server, claim with `glama.json`, add the badge ([LISTINGS §2](LISTINGS.md#2-glama-glamaaimcpservers--add-mcp-server)) |
 | 3 | PulseMCP | **Automatic from the registry**, once PulseMCP reopens | Submissions paused; the page says it will pick registry servers up "automatically once we are back" | Nothing beyond step 1. If the form reopens: [LISTINGS §3](LISTINGS.md#3-pulsemcp-pulsemcpcomsubmit) |
 | 4 | mcp.so | **Owner step** (web form) | Form open: type, Repository URL (required), Name; free review, or a paid instant listing (not needed) | Submit the free form ([LISTINGS §4](LISTINGS.md#4-mcpso-mcpsosubmit)) |

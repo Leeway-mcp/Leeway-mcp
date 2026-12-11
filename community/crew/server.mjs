@@ -1,0 +1,465 @@
+#!/usr/bin/env node
+// Leeway Crew Pass service: the HTTP API on 127.0.0.1 behind the edge Caddy at leeway.icu/api/crew, plus (when
+// CREW_BOT_TOKEN is set) the Telegram bot @LeewayProBot, Wallet Watch (alerts through the same bot) and the hourly
+// re-check, in one process with one SQLite file and one store object.
+// Node built-ins plus viem (node:sqlite needs Node >= 22.13). Design: docs/design/crew-pass.md. Runbook: README.md.
+//
+// API (contract shared with site/crew/join.js):
+//   POST /api/crew/nonce   {code, address?}                       -> SIWE parameters (+ message when address given)
+//   POST /api/crew/link    {code, address, message, signature}    -> {ok, wallet, kind, pass}
+//   GET  /api/crew/status?code=                                   -> {linked, wallets (masked), pass, account, code}
+//        (no balances: whoever holds a forwarded link sees no amounts)
+//   GET  /api/crew/health                                         -> {ok, version, open, alerts}
+//   POST /api/crew/hook/<feed id>  signed body from a member's leeway-mcp server (agent alerts, M4, lib/alerts.mjs):
+//        X-Leeway-Signature: sha256=<hex HMAC>; no Origin needed (server to server), no CORS headers
+//   Errors: {error: <machine code>, message: <for people>}; 429 adds {scope: "network"|"global"} and Retry-After.
+// CORS: only https://leeway.icu (plus http://localhost / 127.0.0.1 with CREW_ALLOW_LOCALHOST=1, tests only). POSTs
+// must carry an allowed Origin.
+//
+// Env: CREW_BOT_TOKEN (optional here, never logged), CREW_BOT_USERNAME (LeewayProBot), CREW_PORT (8791),
+// CREW_HOST (127.0.0.1), CREW_DATA_DIR (community/crew/data), CREW_CONFIG (community/crew/config.json), CREW_RPC_URL,
+// CREW_TRUST_PROXY=1 + CREW_PROXY_SECRET (header X-Leeway-Proxy) + CREW_TRUSTED_PROXIES, CREW_ALLOWED_ORIGINS
+// (default https://leeway.icu), CREW_ALLOW_LOCALHOST=1, CREW_OWNER_ID (Telegram id allowed to /crewstats).
+// Wallet Watch (lib/watch, WATCH.md): CREW_WATCH_RPC_BASE (optional paid RPC for full coverage on Base),
+// CREW_WATCH_RPC_ROBINHOOD, CREW_WATCH_CHAINS (default: config launchChains), CREW_OPS_CHAT_ID (owner chat for chain
+// failure notices; default CREW_OWNER_ID), CREW_WATCH_BLOCKLIST. CREW_MEM_ALARM_MB (owner alarm above this resident
+// memory, default 400 with the compose limit of 512 MB).
+// Agent alerts (M4): CREW_ALERTS_FEED_KEY (64+ hex, required to switch them on; never logged), CREW_LEDGER_KEY (64+
+// hex: keys the burn payment ledger chain; unset = plain hashes, with a warning), CREW_PUBLIC_URL
+// (https://leeway.icu: the webhook URL shown to members). Agent profiles (M5): CREW_PROFILES_DIR (the directory served
+// as leeway.icu/agent/ for <slug>.json and badge/<slug>.svg; default <CREW_DATA_DIR>/public/agent), CREW_OWNER_ID
+// (moderation: /queue /approve /reject /takedown).
+// The $LEEWAY buy feed of the bot-only service (createCrewBuyFeed, probot/buys.mjs): PROBOT_BUY_CHATS (off when empty),
+// PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM, PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other
+// PROBOT_BUY_* lines, read under the same names as leeway-probot; its state in CREW_DATA_DIR/buys.json and buys-media.json.
+// The chat guard of the bot-only service (probot/chatguard.mjs): PROBOT_GUARD_CHATS (off when empty), PROBOT_GUARD_STAFF,
+// PROBOT_GUARD_RESTRICT, PROBOT_GUARD_LINKS and the other PROBOT_GUARD_* lines, read under the same names; state in
+// CREW_DATA_DIR/chatguard.json.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { makeTelegram } from '../contest/lib.mjs';
+import { ALERT_LIMITS, HOOK_PATH, createAlerts } from './lib/alerts.mjs';
+import { createAlertsBilling } from './lib/alerts-billing.mjs';
+import { createProfiles } from './lib/profiles.mjs';
+import { DEFAULT_CONFIG, DEFAULT_DATA_DIR, isOpen, lc, loadCrewConfig, makeExclusions, maskAddr } from './lib/config.mjs';
+import { createHolding, httpRpc } from './lib/holding.mjs';
+import { LinkError, createLinker, isUsernameLabel, makeSignatureVerifier } from './lib/link.mjs';
+import { rateKey } from '../ops/lib/ip.mjs';
+import { limiter, makeClientIp } from '../ops/lib/net.mjs';
+import { DUE_SWEEP_MS, RECHECK_EVERY_MS, RECHECK_RETRY_MS, createRecheckMonitor, createRecheckWatchdog, evaluateMember, fmtDuration, moveMessage, passView, runDue, runRecheck } from './lib/recheck.mjs';
+import { RETENTION_EVERY_MS, openStore } from './lib/store.mjs';
+import { createWatchEngine } from './lib/watch/engine.mjs';
+import { makeNotifier } from './lib/watch/notifier.mjs';
+
+export const VERSION = '1.2.0';
+export const MAX_CONNECTIONS = 256;
+export const LIMITS = Object.freeze({
+  noncePerNetworkMinute: 20, nonceGlobalMinute: 600,
+  linkPerNetworkMinute: 10, linkGlobalMinute: 300,
+  statusPerNetworkMinute: 30, statusGlobalMinute: 1200,
+  maxBody: 16 * 1024,
+});
+const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'x-robots-tag': 'noindex' };
+class HttpError extends Error { constructor(status, code, msg) { super(msg); this.status = status; this.code = code; } }
+
+function readBody(req, max) {
+  return new Promise((resolve, reject) => {
+    const len = Number(req.headers['content-length'] || 0);
+    if (len > max) { reject(new HttpError(413, 'too_large', 'Request too large.')); req.resume(); return; }
+    const chunks = []; let n = 0; let done = false;
+    req.on('data', (c) => { n += c.length; if (n > max) { if (!done) { done = true; reject(new HttpError(413, 'too_large', 'Request too large.')); } req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { if (!done) { done = true; resolve(Buffer.concat(chunks).toString('utf8')); } });
+    req.on('error', (e) => { if (!done) { done = true; reject(e); } });
+  });
+}
+
+/** The raw body (bytes: the webhook signature covers them exactly), at most max bytes. */
+function readRaw(req, max) {
+  return new Promise((resolve, reject) => {
+    const len = Number(req.headers['content-length'] || 0);
+    if (len > max) { reject(new HttpError(413, 'too_large', 'body too large')); req.resume(); return; }
+    const chunks = []; let n = 0; let done = false;
+    req.on('data', (c) => { n += c.length; if (n > max) { if (!done) { done = true; reject(new HttpError(413, 'too_large', 'body too large')); } req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { if (!done) { done = true; resolve(Buffer.concat(chunks)); } });
+    req.on('error', (e) => { if (!done) { done = true; reject(e); } });
+  });
+}
+
+/**
+ * API answer for a member: masked wallets and the pass view without balances (the bot's /status has those). Never the
+ * Telegram id, never full addresses, never an amount: a join link can be forwarded.
+ */
+export function memberView(store, cfg, member, now) {
+  const wallets = member ? store.walletsOf(member.id).map((w) => ({ wallet: maskAddr(w.address), kind: w.kind })) : [];
+  const pass = { ...passView(member, cfg, now), current: null, windowMin: null };
+  return { linked: wallets.length > 0, wallets, pass };
+}
+
+/**
+ * @param {object} o
+ * @param {object} o.store, o.cfg, o.linker
+ * @param {Function} o.evaluate     (memberId, reason) -> evaluateMember result (link: immediate pass check)
+ * @param {Function} [o.notify]     (chatId, html) -> Promise: Telegram notices (the bot); optional
+ * @param {object} [o.alerts]       agent alerts (lib/alerts.mjs): POST /api/crew/hook/<feed id>; null = 404
+ */
+export function createCrewApi(o) {
+  const { store, cfg, linker } = o;
+  const now = o.now || Date.now;
+  const log = o.log || ((m) => console.log(`[crew] ${m}`));
+  const origins = new Set((o.allowedOrigins || ['https://leeway.icu']).map((x) => x.replace(/\/+$/, '')));
+  const localhostOk = !!o.allowLocalhost;
+  const allowedOrigin = (origin) => !!origin && (origins.has(origin) || (localhostOk && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(origin)));
+  const corsHeaders = (origin) => (allowedOrigin(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : { vary: 'Origin' });
+  const ipOf = makeClientIp({ trustProxy: !!o.trustProxy, proxySecret: o.proxySecret || '', trustedProxies: o.trustedProxies || [] });
+  const pending = new Set();
+  const track = (p) => { const pr = Promise.resolve(p).catch((e) => log(`notice failed: ${String(e.message).slice(0, 120)}`)).finally(() => pending.delete(pr)); pending.add(pr); };
+  const lim = {
+    nonce: [limiter(LIMITS.noncePerNetworkMinute, 60_000, now), limiter(LIMITS.nonceGlobalMinute, 60_000, now)],
+    link: [limiter(LIMITS.linkPerNetworkMinute, 60_000, now), limiter(LIMITS.linkGlobalMinute, 60_000, now)],
+    status: [limiter(LIMITS.statusPerNetworkMinute, 60_000, now), limiter(LIMITS.statusGlobalMinute, 60_000, now)],
+  };
+  const send = (res, status, body, headers = {}) => { res.writeHead(status, { ...JSON_HEADERS, ...headers }); res.end(body === null ? undefined : JSON.stringify(body)); };
+  /** Per network first (IPv4 /24, IPv6 /40), then global. -> null or a 429 sender */
+  function limited(kind, req) {
+    const key = rateKey(ipOf.clientIp(req)) ?? 'unknown'; const [net, all] = lim[kind];
+    if (net.hit(key)) return { scope: 'network', retry: net.retryMs(key), message: 'Too many attempts from your network. Please wait a minute.' };
+    if (all.hit('g')) return { scope: 'global', retry: all.retryMs('g'), message: 'The service is busy. Please try again in a minute.' };
+    return null;
+  }
+  async function jsonBody(req) {
+    const ct = String(req.headers['content-type'] || '');
+    if (!/^(application\/json|text\/plain)\b/i.test(ct)) throw new HttpError(415, 'bad_content_type', 'Send JSON.');
+    let v;
+    try { v = JSON.parse(await readBody(req, LIMITS.maxBody)); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'bad_json', 'Invalid JSON.'); }
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'bad_json', 'Send a JSON object.');
+    return v;
+  }
+  const pick = (b, keys) => { for (const k of Object.keys(b)) if (!keys.includes(k)) throw new HttpError(400, 'bad_field', `Unknown field "${String(k).slice(0, 30)}".`); return b; };
+
+  async function onLinked(r) {
+    const ev = await Promise.race([o.evaluate(r.memberId, 'link'), new Promise((ok) => setTimeout(() => ok({ ok: false, error: 'timeout' }), 8000).unref?.())]);
+    if (r.pendingMove && !r.already && o.notify) {
+      // the member who holds the wallet is told at once and can keep it during the notice period (/keep)
+      const holder = store.getMember(r.pendingMove.from);
+      if (holder) track(o.notify(holder.chatId, moveMessage('notice', { address: r.address, effectiveAt: r.pendingMove.effectiveAt, label: r.label, signToKeep: !!r.pendingMove.signToKeep })));
+    }
+    if (r.keptFrom && o.notify) { const other = store.getMember(r.keptFrom); if (other) track(o.notify(other.chatId, moveMessage('cancelled', { address: r.address }))); }
+    const member = store.getMember(r.memberId);
+    const view = memberView(store, cfg, member, now());
+    const chainUnavailable = ev?.ok === false;
+    if (o.notify) {
+      const p = view.pass;
+      const st = r.pendingMove ? moveMessage('incoming', { address: r.address, effectiveAt: r.pendingMove.effectiveAt })
+        : p.state === 'active' ? "<b>You're crew.</b> Crew perks are on: /watch to add wallets."
+          : p.state === 'grace' ? 'Your pass is in its grace period: /status for details.'
+            : chainUnavailable ? 'Robinhood Chain could not be read just now, so your holding is not checked yet. It is checked again within the hour, and /status shows it.'
+              : p.countdownMs !== null ? `Your pass becomes active in about <b>${fmtDuration(p.countdownMs)}</b> if your linked wallets keep holding at least ${p.threshold} $LEEWAY.`
+                : `To become crew, your linked wallets need at least ${p.threshold} $LEEWAY together for ${p.windowHours} hours in a row. /status shows where you are.`;
+      track(o.notify(member.chatId, `${r.already ? 'Wallet already linked' : 'Wallet linked'}: <code>${maskAddr(r.address)}</code> (${r.kind === 'erc1271' ? 'contract wallet' : 'wallet'}).\n${st}`));
+    }
+    return {
+      ok: true, wallet: maskAddr(r.address), kind: r.kind, already: r.already, pass: view.pass, wallets: view.wallets,
+      chain: chainUnavailable ? 'unavailable' : 'ok', ...(r.pendingMove && { pendingMove: { effectiveAt: r.pendingMove.effectiveAt } }),
+    };
+  }
+
+  async function handle(req, res) {
+    let url;
+    try { url = new URL(req.url, 'http://local'); } catch { return send(res, 400, { error: 'bad_url', message: 'Bad URL.' }); }
+    const origin = req.headers.origin || '';
+    const cors = corsHeaders(origin);
+    try {
+      if (!url.pathname.startsWith('/api/crew/')) return send(res, 404, { error: 'not_found', message: 'Not found.' });
+      if (req.method === 'OPTIONS') {
+        if (!allowedOrigin(origin)) return send(res, 403, null, { vary: 'Origin' });
+        return send(res, 204, null, { ...cors, 'access-control-allow-methods': 'POST, GET', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' });
+      }
+      const p = url.pathname;
+      if (p === '/api/crew/health' && req.method === 'GET') return send(res, 200, { ok: true, version: VERSION, open: isOpen(cfg), alerts: !!o.alerts }, cors);
+      // Agent alerts: server to server (a member's leeway-mcp), so no Origin and no CORS. The signature is the auth.
+      if (p.startsWith(HOOK_PATH)) {
+        if (!o.alerts) return send(res, 404, { ok: false, error: 'not found' });
+        // headers first: path, method, per-network limits and the feed lookup, before any of the body is read
+        const ip = ipOf.clientIp(req);
+        const pre = o.alerts.preCheck({ method: req.method, url: p, ip });
+        if (!pre.ok) { req.resume(); return send(res, pre.status, pre.body, { connection: 'close' }); }
+        let raw;
+        try { raw = await readRaw(req, ALERT_LIMITS.maxBody + 1); } catch (e) { if (e instanceof HttpError) return send(res, 413, { ok: false, error: 'body too large' }); throw e; }
+        const r = o.alerts.handleWebhook({ method: req.method, url: p, headers: req.headers, body: raw, ip, prechecked: pre });
+        if (r.notice) track(r.notice);
+        if (r.queued) track(o.alerts.flush());
+        return send(res, r.status, r.body);
+      }
+      if (origin && !allowedOrigin(origin)) return send(res, 403, { error: 'origin', message: 'Origin not allowed.' }, cors);
+      const tooMany = (l) => send(res, 429, { error: 'rate_limited', scope: l.scope, message: l.message }, { ...cors, 'retry-after': String(Math.max(1, Math.ceil(l.retry / 1000))) });
+      if (p === '/api/crew/nonce' && req.method === 'POST') {
+        if (!origin) return send(res, 403, { error: 'origin', message: 'Origin required.' }, cors);
+        const l = limited('nonce', req); if (l) return tooMany(l);
+        const b = pick(await jsonBody(req), ['code', 'address']);
+        return send(res, 200, { ok: true, ...linker.nonce({ code: b.code, address: b.address }) }, cors);
+      }
+      if (p === '/api/crew/link' && req.method === 'POST') {
+        if (!origin) return send(res, 403, { error: 'origin', message: 'Origin required.' }, cors);
+        const l = limited('link', req); if (l) return tooMany(l);
+        const b = pick(await jsonBody(req), ['code', 'address', 'message', 'signature']);
+        const r = await linker.link(b);
+        return send(res, 200, await onLinked(r), cors);
+      }
+      if (p === '/api/crew/status' && req.method === 'GET') {
+        const l = limited('status', req); if (l) return tooMany(l);
+        const { code, member } = linker.memberForCode(url.searchParams.get('code') || '');
+        // the account the wallet would join: its @username, or (no username) its numeric id and first name, never as a
+        // @username (red team AO P2-3: the join page then points to /myid)
+        const username = isUsernameLabel(code.label);
+        return send(res, 200, { ok: true, ...memberView(store, cfg, member, now()), account: { label: code.label ?? null, username, ...(!username && !code.usedAt && { id: String(code.tgUserId) }) }, code: { used: !!code.usedAt, expiresAt: code.expiresAt }, now: now() }, cors);
+      }
+      if (['/api/crew/nonce', '/api/crew/link', '/api/crew/status', '/api/crew/health'].includes(p)) return send(res, 405, { error: 'method', message: 'Method not allowed.' }, cors);
+      return send(res, 404, { error: 'not_found', message: 'Not found.' }, cors);
+    } catch (e) {
+      if (e instanceof LinkError || e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message }, cors);
+      log(`error ${req.method} ${url.pathname}: ${String(e.message).slice(0, 200)}`);
+      if (!res.headersSent) send(res, 500, { error: 'internal', message: 'Something went wrong. Please try again.' }, cors);
+    }
+  }
+  return { handle, ready: ipOf.ready, flush: () => Promise.all([...pending]), close: () => ipOf.close() };
+}
+
+/** CREW_OWNER_ID: a numeric Telegram user id (trimmed), or '' when unset or not one (the start-up log warns). */
+/**
+ * The launch switch, read live from config.json "launched" on every call (the last good value while the file does not
+ * parse). The API (join codes), the bot's gate and the public front door (/start, /help, the ⛵ button) all use this one
+ * reader, so /help and /crew always agree (launch review: two switch readers). Every other config.json value is read at
+ * start only. everyMs > 0 caches a value for that long (not used by the service).
+ */
+export function makeLaunchSwitch(file, fallback = false, { now = Date.now, everyMs = 0 } = {}) {
+  let memo = { at: -Infinity, v: fallback === true };
+  return () => {
+    if (everyMs > 0 && now() - memo.at < everyMs) return memo.v;
+    let v = memo.v;
+    try { v = JSON.parse(fs.readFileSync(file, 'utf8')).launched === true; } catch { /* keep the last value */ }
+    memo = { at: now(), v };
+    return v;
+  };
+}
+/** The bot-only service's polling offset (its state.json, copied into the data dir at the hand-over), or null. */
+export function handoverOffset(file) {
+  try { const n = Number(JSON.parse(fs.readFileSync(file, 'utf8')).offset); return Number.isSafeInteger(n) && n > 0 ? n : null; } catch { return null; }
+}
+export const ownerIdOf = (v) => { const s = String(v ?? '').trim(); return /^\d{1,15}$/.test(s) ? s : ''; };
+
+export function configFromEnv(env = process.env) {
+  const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return {
+    port: Number(env.CREW_PORT || 8791), host: env.CREW_HOST || '127.0.0.1', dataDir: env.CREW_DATA_DIR || DEFAULT_DATA_DIR,
+    configFile: env.CREW_CONFIG || DEFAULT_CONFIG, rpcUrl: env.CREW_RPC_URL || '', botToken: env.CREW_BOT_TOKEN || '', ownerId: ownerIdOf(env.CREW_OWNER_ID), ownerIdRaw: String(env.CREW_OWNER_ID ?? '').trim(),
+    trustProxy: env.CREW_TRUST_PROXY === '1', proxySecret: env.CREW_PROXY_SECRET || '', trustedProxies: list(env.CREW_TRUSTED_PROXIES),
+    allowedOrigins: list(env.CREW_ALLOWED_ORIGINS).length ? list(env.CREW_ALLOWED_ORIGINS) : ['https://leeway.icu'],
+    allowLocalhost: env.CREW_ALLOW_LOCALHOST === '1',
+    watchChains: list(env.CREW_WATCH_CHAINS), opsChatId: String(env.CREW_OPS_CHAT_ID || '').trim() || ownerIdOf(env.CREW_OWNER_ID),
+    alertsFeedKey: env.CREW_ALERTS_FEED_KEY || '', publicUrl: env.CREW_PUBLIC_URL || 'https://leeway.icu',
+    profilesDir: env.CREW_PROFILES_DIR || path.join(env.CREW_DATA_DIR || DEFAULT_DATA_DIR, 'public', 'agent'),
+  };
+}
+
+/**
+ * Wallet Watch inside the Crew process, on the same store object: it polls store.listActiveWatches() (the allowance
+ * and paused members are the store's call), records every alert through store.recordAlert() (dedup, 7-day text),
+ * keeps its poller state in crew.db (store.watchState, so /delete's VACUUM covers it) and sends alerts through
+ * @LeewayProBot. A member whose chat answers 403 gets their watches paused (store.setBotBlocked). Not started here:
+ * call .start(). o.notifier / o.fetchImpl / anything else is passed to createWatchEngine (tests).
+ */
+export function createCrewWatch({ store, token, log = (m) => console.log(`[crew] ${m}`), notifier, telegramFetch, ...rest }) {
+  const onBlocked = (memberIds) => {
+    let n = 0;
+    for (const id of memberIds) if (store.setBotBlocked(id, true)) n++;
+    if (n) log(`Wallet Watch: ${n} member(s) blocked the bot; their watches are paused until they message it again`);
+  };
+  // a watch with far too many events (an exchange or router address): paused in crew.db, the member is told by the engine
+  const onBusy = (watchId) => store.pauseBusyWatch(watchId);
+  return createWatchEngine({
+    store, stateStore: store.watchState, onBlocked, onBusy, log,
+    notifier: notifier || makeNotifier({ token, ...(telegramFetch ? { fetchImpl: telegramFetch } : {}), log: (m) => log(`[watch] ${m}`) }),
+    ...rest,
+  });
+}
+
+/**
+ * The live $LEEWAY buy feed of the bot-only service (probot/buys.mjs + probot/animations.mjs), wired exactly as
+ * probot/bot.mjs wires it, so the group keeps its feed when this service takes the token over:
+ * - the same env, read under the same names (PROBOT_BUY_CHATS, PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM,
+ *   PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other PROBOT_BUY_* lines; parseBuyConfig is shared). Mapped to
+ *   Crew names, because this service already has them: the data dir (PROBOT_DATA_DIR -> CREW_DATA_DIR), the chain RPC
+ *   (PROBOT_RPC_URL -> CREW_RPC_URL, default config.json rpc) and the token (PROBOT_TOKEN -> CREW_BOT_TOKEN);
+ * - the same state files under the same names in the data dir: buys.json (block cursor, queue, posted keys, the
+ *   backfill record) and buys-media.json (the cached animation file_ids). Copied from /var/lib/leeway-probot at the
+ *   hand-over, they carry on where the bot-only service stopped: nothing posted twice, no animation uploaded twice;
+ * - the same way out (probot/bot.mjs post()): only a group chat listed in PROBOT_BUY_CHATS (checked again here, never a
+ *   user), the animation with the text as its caption, the plain text message when that is not possible;
+ * - canPost: no post while this process does not hold the token (its polling failed with 409 or has not worked yet).
+ * -> { buys, post, animations } or null when PROBOT_BUY_CHATS is empty (the feed is off). Token-free logs.
+ */
+export async function createCrewBuyFeed({ env = process.env, token, dataDir = null, rpcUrl, canPost, telegramFetch, rpcFetch, fetchImpl, now, log = (m) => console.log(`[crew] buys: ${m}`) }) {
+  const [{ createBuyFeedFromEnv }, { createAnimationSender, makeTelegramUpload }, { redact }] = await Promise.all([import('../probot/buys.mjs'), import('../probot/animations.mjs'), import('../probot/lib.mjs')]);
+  const say = (m) => log(redact(String(m), String(token || '')));
+  const api = makeTelegram(token, telegramFetch || globalThis.fetch);
+  let buys = null; let animations = null;
+  async function post(chatId, html, opts = {}) {
+    if (!buys || !buys.isBuyChat(chatId) || !/^-\d+$/.test(String(chatId))) throw new Error('refused: not a configured buy chat');
+    if (opts?.animation && animations && (await animations.send(String(chatId), html, opts.animation))) return;
+    await api('sendMessage', { chat_id: String(chatId), text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  }
+  buys = createBuyFeedFromEnv({ env, dataDir, rpcUrl, rpcFetch, fetchImpl, canPost, now, log: say, send: post });
+  if (!buys) return null;
+  animations = createAnimationSender({ api, upload: makeTelegramUpload(token, telegramFetch || globalThis.fetch), cacheFile: dataDir ? path.join(dataDir, 'buys-media.json') : null, log: say });
+  return { buys, post, animations };
+}
+
+/** Bot tokens of the other Leeway bots: the Crew bot must be a different bot (its numeric id is the part before ':'). */
+export function reusedBotToken(token, env = process.env) {
+  const id = String(token).split(':')[0];
+  return ['RADAR_BOT_TOKEN', 'CONTEST_BOT_TOKEN', 'HOLDERS_BOT_TOKEN', 'OPS_TELEGRAM_BOT_TOKEN'].find((k) => env[k] && String(env[k]).split(':')[0] === id) || null;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const env = configFromEnv();
+  const log = (m) => console.log(`[crew] ${m}`);
+  let cfg;
+  try { cfg = loadCrewConfig(env.configFile, process.env); } catch (e) { console.error(`[crew] ${e.message}`); process.exit(1); }
+  if (env.proxySecret && env.proxySecret.length < 24) { console.error('[crew] CREW_PROXY_SECRET is too short: use at least 24 random characters (openssl rand -hex 24)'); process.exit(1); }
+  if (env.botToken && reusedBotToken(env.botToken)) { console.error(`[crew] CREW_BOT_TOKEN is the same bot as ${reusedBotToken(env.botToken)}: the Crew Pass runs on its own bot (@LeewayProBot)`); process.exit(1); }
+  const fileCfg = loadCrewConfig(env.configFile, {});
+  if (process.env.CREW_BOT_USERNAME && fileCfg.botUsername && lc(fileCfg.botUsername) !== lc(cfg.botUsername)) console.warn(`[crew] CREW_BOT_USERNAME (@${cfg.botUsername}) differs from config.json (@${fileCfg.botUsername}), which the site shows`);
+  const store = openStore(path.join(env.dataDir, 'crew.db'), { cfg });
+  const exclusions = makeExclusions(cfg);
+  try { exclusions(); } catch (e) { console.warn(`[crew] ${e.message}`); }
+  const rpcUrl = env.rpcUrl || cfg.rpc;
+  // owner alarms (holding cache, memory, re-checks, VACUUM): the owner's Telegram chat once the bot runs, the log always
+  // alarms raised before the bot runs (a broken plans.json, used-tx records without a MAC) are sent once it does
+  const earlyAlarms = [];
+  let ownerAlert = (text) => { log(`alarm: ${text}`); if (earlyAlarms.length < 20) earlyAlarms.push(text); };
+  const alarm = (text) => ownerAlert(text);
+  // The holding cache lives in crew.db (per-wallet Transfer logs of linked wallets only), so /delete and VACUUM cover it.
+  // The old full-history cache (data/cache/<chain>-<token>/logs.json, before this version) is no longer read.
+  const holding = createHolding({ rpc: httpRpc(rpcUrl), cfg, db: store.db, log, alarm });
+  const launched = makeLaunchSwitch(env.configFile, cfg.launched);
+  const linker = createLinker({ store, cfg, verifier: makeSignatureVerifier({ rpcUrl }), exclusions, log, launched, ownerId: env.ownerId });
+  let bot = null; let watch = null; let alerts = null; let profiles = null; let buys = null;
+  if (env.botToken) {
+    const { createCrewBot } = await import('./bot.mjs');
+    const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
+    try { watch = createCrewWatch({ store, token: env.botToken, chains, opsChatId: env.opsChatId || null, log }); } catch (e) { console.error(`[crew] Wallet Watch: ${e.message}`); process.exit(1); }
+    const tg = makeTelegram(env.botToken);
+    const send = (chatId, html) => tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
+    let billing = null;
+    // paid agent alerts: a broken plans.json closes sales (never stops the service, red team AP-7); a payment ledger
+    // that fails verification turns the paid relay off (alarm) while Crew Pass, Wallet Watch and the front door run on
+    try { billing = createAlertsBilling({ store, dataDir: env.dataDir, rpcUrl, log, ledgerKey: process.env.CREW_LEDGER_KEY || null, send, alarm }); } catch (e) {
+      billing = null;
+      console.error(`[crew] agent alerts billing: ${e.message}`);
+      alarm(`Leeway Crew: paid agent alerts are off: ${String(e.message).slice(0, 200)}. Crew Pass and the rest run on (docs/OPS-DEPLOY.md, "Crew alarms").`);
+    }
+    if (env.alertsFeedKey) {
+      try { alerts = createAlerts({ store, feedKey: env.alertsFeedKey, billing, send, publicUrl: env.publicUrl, log }); } catch (e) { console.error(`[crew] agent alerts: ${e.message}`); process.exit(1); }
+    } else log('CREW_ALERTS_FEED_KEY not set: agent alerts are off (/alerts says so)');
+    profiles = createProfiles({ store, dir: env.profilesDir, publicUrl: env.publicUrl, log });
+    if (env.ownerIdRaw && !env.ownerId) console.warn('[crew] CREW_OWNER_ID is not a numeric Telegram user id (1 to 15 digits): ignored, so owner commands and profile moderation are off');
+    if (!env.ownerId) log('CREW_OWNER_ID not set: agent profiles can be submitted but nobody can approve them');
+    // The public front door of @LeewayProBot (community/probot): the same /start, /burns, /bounty, /release, /guard and /faq
+    // as the bot-only service (docs/OPS-DEPLOY.md 2a), so nothing changes for users when this service takes the token over.
+    // The live $LEEWAY buy feed of the bot-only service comes along (createCrewBuyFeed above): off unless PROBOT_BUY_CHATS
+    // is set, posts only to those group chats while this process holds the token, state in CREW_DATA_DIR/buys.json and
+    // buys-media.json; /buys, /chatid and the bare "ca" ride on the front door (groups go through its handler).
+    try {
+      const feed = await createCrewBuyFeed({ env: process.env, token: env.botToken, dataDir: env.dataDir, rpcUrl, canPost: () => !!bot && bot.pollHealthy(), log: (m) => log(`buys: ${m}`) });
+      buys = feed ? feed.buys : null;
+    } catch (e) { log(`buys: buy feed not loaded (${String(e.message).slice(0, 120)})`); }
+    // The chat guard of the bot-only service (probot/chatguard.mjs) comes along the same way: off unless PROBOT_GUARD_CHATS
+    // is set, read under the same PROBOT_GUARD_* names, impersonation notices to CREW_OWNER_ID; it rides on the front door
+    // (front.chatGuard), so the community group sees no change when this service takes the token over. Its state file
+    // (join times, mutes, pending warnings: keyed hashes only) is CREW_DATA_DIR/chatguard.json.
+    let guard = null;
+    try {
+      const { createChatGuardFromEnv } = await import('../probot/chatguard.mjs');
+      guard = createChatGuardFromEnv({ env: process.env, dataDir: env.dataDir, log: (m) => log(m) });
+    } catch (e) { log(`chat guard not loaded (${String(e.message).slice(0, 120)})`); }
+    let front = null;
+    try {
+      const [{ createPublicCommands }, { createSources }] = await Promise.all([import('../probot/commands.mjs'), import('../probot/sources.mjs')]);
+      front = createPublicCommands({ sources: createSources({ log: (m) => log(`front: ${m}`), rpcUrl, crewLaunched: launched }), buys, chatGuard: guard });
+    } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
+    // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
+    const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));
+    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset });
+    if (env.ownerId || env.opsChatId) { ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); }; for (const t of earlyAlarms.splice(0)) bot.notifyOwner(t); }
+  } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
+  const notify = bot ? bot.notify : null;
+  const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, notify: reason === 'link' ? null : notify, log });
+  const { allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies } = env;
+  const api = createCrewApi({ store, cfg, linker, evaluate, notify, log, allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, alerts });
+  if (env.trustProxy && !env.proxySecret && !env.trustedProxies.length) console.warn('[crew] CREW_TRUST_PROXY=1 without CREW_PROXY_SECRET or CREW_TRUSTED_PROXIES: X-Forwarded-For is believed only from 127.0.0.1 and ::1');
+  const server = http.createServer((req, res) => { api.handle(req, res); });
+  server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
+  server.maxConnections = MAX_CONNECTIONS; // slow or idle clients cannot pile up (the edge Caddy also caps bodies and times)
+  server.listen(env.port, env.host, () => log(`Leeway Crew ${VERSION} on http://${env.host}:${env.port} · ${isOpen(cfg) ? `threshold ${cfg.thresholdTokens} $LEEWAY, window ${cfg.windowHours} h, grace ${cfg.graceHours} h` : 'not open yet (thresholdTokens is null)'}`));
+  // hourly re-check; after a failure the next try comes in 10 minutes, and the owner hears about failures over an hour
+  const monitor = createRecheckMonitor({ notifyOwner: alarm, log });
+  // a run longer than 20 minutes alarms the owner (red team AO P1-1)
+  const watchdog = createRecheckWatchdog({ alarm, log });
+  let recheckTimer = null;
+  const recheck = async () => {
+    clearTimeout(recheckTimer);
+    let r = null;
+    watchdog.start();
+    try { r = await runRecheck({ store, holding, cfg, exclusions, notify, log }); log(`re-check ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] re-check failed: ${e.message}`); } finally { watchdog.stop(); }
+    const { failingSince } = monitor.record(r);
+    recheckTimer = setTimeout(recheck, failingSince !== null ? RECHECK_RETRY_MS : RECHECK_EVERY_MS);
+    recheckTimer.unref();
+  };
+  // the due sweep: countdowns that ran out, grace that ended and wallet moves whose notice is over, within a minute
+  let sweeping = false;
+  const sweep = async () => {
+    try { bot?.checkLaunch(); } catch (e) { log(`launch check failed: ${String(e.message).slice(0, 120)}`); }
+    if (sweeping || monitor.failing()) return;
+    sweeping = true;
+    try { const r = await runDue({ store, holding, cfg, exclusions, notify, log }); if (r.moved || r.evaluated) log(`due ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] due sweep failed: ${e.message}`); } finally { sweeping = false; }
+  };
+  const retention = () => {
+    try {
+      const r = store.runRetention();
+      log(`retention ${JSON.stringify(r)}`);
+      if (typeof r.vacuum === 'string') alarm(`Leeway Crew: the daily VACUUM of crew.db failed (${r.vacuum}). Deleted rows are zeroed (secure_delete), but free pages stay until a VACUUM works: docs/OPS-DEPLOY.md, "Crew alarms".`);
+    } catch (e) { console.error(`[crew] retention failed: ${e.message}`); }
+  };
+  // memory alarm: the compose limit is 512 MB; tell the owner well before the container is killed
+  const memLimitMb = Number(process.env.CREW_MEM_ALARM_MB || 400);
+  let memAlarmAt = -Infinity;
+  const memCheck = () => {
+    const rss = Math.round(process.memoryUsage().rss / 1048576);
+    if (rss > memLimitMb && Date.now() - memAlarmAt > 6 * 3600_000) { memAlarmAt = Date.now(); const c = holding.cacheStats(); alarm(`Leeway Crew: memory ${rss} MB (alarm above ${memLimitMb} MB, container limit 512 MB). Holding cache: ${c.rows} Transfer logs for ${c.wallets} wallets. docs/OPS-DEPLOY.md, "Crew alarms".`); }
+  };
+  setTimeout(recheck, 30_000).unref();
+  setInterval(sweep, DUE_SWEEP_MS).unref();
+  setInterval(memCheck, 5 * 60_000).unref();
+  retention(); setInterval(retention, RETENTION_EVERY_MS).unref();
+  if (alerts) setInterval(() => alerts.flush().catch((e) => console.error(`[crew] alert delivery: ${e.message}`)), 30_000).unref();
+  const refreshProfiles = async () => {
+    if (!profiles) return;
+    try {
+      const r = await profiles.refresh();
+      for (const x of r.expiredPending) { const m = store.getMember(x.memberId); if (m && notify) notify(m.chatId, `Your agent profile ${x.kind === 'new' ? 'submission' : 'update'} <b>${x.slug}</b> expired before review (its statement ran out). Issue a fresh statement and send it again (/profile).`); }
+      if (r.rewritten || r.strays || r.expiredPending.length) log(`profiles refresh ${JSON.stringify({ rewritten: r.rewritten, strays: r.strays, expiredInReview: r.expiredPending.length })}`);
+    } catch (e) { console.error(`[crew] profiles refresh failed: ${e.message}`); }
+  };
+  refreshProfiles(); setInterval(refreshProfiles, RETENTION_EVERY_MS).unref();
+  const ac = new AbortController();
+  if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
+  if (bot && buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[crew] buy feed stopped: ${e.message}`));
+  if (watch) {
+    watch.start();
+    log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
+  }
+  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+  process.on('SIGTERM', stop); process.on('SIGINT', stop);
+}

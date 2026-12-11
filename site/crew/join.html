@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Link your wallet: Leeway Crew Pass | Leeway</title>
+  <meta name="description" content="Link a wallet to your Leeway Crew Pass with one free sign-in message. No transaction, no gas." />
+  <meta name="theme-color" content="#06060a" />
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
+  <!-- no web fonts on the join page: nothing is loaded from another site while a join code is in the page -->
+  <link rel="stylesheet" href="../styles.css" />
+  <link rel="stylesheet" href="../crew.css" />
+</head>
+<body class="legal-body cw-body">
+  <div class="noise" aria-hidden="true"></div>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="../index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <div class="nav__cta">
+        <a href="../crew.html" class="legal-back">← Crew Pass</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="legal container cw-join" id="main" data-api="/api/crew">
+    <p class="label">[ Crew Pass ]</p>
+    <h1>Link your wallet</h1>
+    <p class="legal-meta">One free sign-in message proves the wallet is yours. No transaction, no gas, nothing leaves your wallet.</p>
+
+    <div class="cw-anti corners">
+      <span class="cw-anti__mark" aria-hidden="true">!</span>
+      <div>
+        <p class="cw-anti__lead"><b>Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.</b></p>
+        <p>Check the address bar: this page is only on <code>leeway.icu</code>. If your wallet asks for anything other than a message signature, reject it.</p>
+      </div>
+    </div>
+
+    <div id="account" class="cw-account" hidden>
+      <p class="cw-account__lead">This links a wallet to the Telegram account <b id="accountLabel"></b>.</p>
+      <p id="accountId" hidden></p>
+      <p>If that is not your account, close this page and do not sign: someone forwarded you their join link. <span id="timeLeft"></span></p>
+    </div>
+
+    <section id="stepWallet">
+      <h2>1. Choose your wallet</h2>
+      <p id="walletHint">Looking for wallets in this browser…</p>
+      <div id="walletList" class="cw-wallets"></div>
+      <div id="phone" class="cw-phone">
+        <p>On a phone, open this page inside your wallet app's browser (MetaMask, Coinbase Wallet, Rabby…): copy the link, open the wallet app, and paste it into its browser.</p>
+        <button class="btn btn--ghost btn--sm" id="copyBtn" type="button">Copy join link</button>
+        <input id="copyField" class="cw-copy" type="text" readonly aria-label="Your join link" hidden />
+      </div>
+    </section>
+
+    <section id="stepSign" hidden>
+      <h2>2. Sign the sign-in message</h2>
+      <p>Connected: <span id="addr" class="cw-addr"></span>. Your wallet will show exactly this message. It names leeway.icu and the Telegram account above, and says it cannot move funds.</p>
+      <pre id="msg" class="cw-msg"></pre>
+      <button class="btn btn--gold" id="signBtn" type="button">Sign in with this wallet</button>
+    </section>
+
+    <div id="result" class="cw-result" role="status" aria-live="polite" hidden>
+      <p class="cw-result__title" id="resultTitle"></p>
+      <p id="resultText"></p>
+      <p id="resultNext"></p>
+    </div>
+
+    <noscript><p>This page needs JavaScript to talk to your wallet.</p></noscript>
+    <p class="legal-meta cw-foot">Questions? Send <code>/help</code> to <a data-crew="bot" href="https://t.me/LeewayProBot" target="_blank" rel="noopener">@LeewayProBot</a>. How the pass works: <a href="../crew.html#how">Crew Pass</a>. What is stored: <a href="../privacy.html#crew">privacy</a>.</p>
+  </main>
+
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="../index.html">Home</a><a href="../crew.html">Crew Pass</a><a href="../token.html">Token utility</a><a href="../privacy.html">Privacy</a><a href="../feedback.html" data-feedback>Feedback</a><a href="../privacy.html#cookies" data-consent-open>Cookie settings</a></footer>
+  <script type="module" src="join.js"></script>
+</body>
+</html>

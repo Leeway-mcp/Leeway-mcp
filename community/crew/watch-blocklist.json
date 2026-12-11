@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "description": "Leeway blocklist for Wallet Watch: addresses whose transfers and approvals always alert. Add an entry only with a public source for the evidence (an incident write-up, an explorer label, a security firm's report). It ships empty on purpose: no guessed entries. GoPlus is checked for spenders separately.",
+  "addresses": []
+}

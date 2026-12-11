@@ -27,7 +27,7 @@ Community tools (payout runner for contest, season and bounty prizes, contest dr
 ```bash
 cd community
 npm ci
-LEEWAY_SKIP_LIVE=1 npm test               # payout runner (+ the reference epoch engine), offline
+LEEWAY_SKIP_LIVE=1 npm test               # payout runner (+ the time-weighted balance code), offline
 LEEWAY_SKIP_LIVE=1 npm run test:contest   # contest bot + draw, offline
 ```
 
