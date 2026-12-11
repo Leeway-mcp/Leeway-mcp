@@ -29,12 +29,21 @@ export function burnSummary(d) {
   return { tokens: group((burned / 10n ** 18n).toString()), pct: `${bps / 100n}.${String(bps % 100n).padStart(2, '0')}%`, count: d.count, updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null };
 }
 
-/** JSON-RPC call with retry on HTTP 429. Also used by payments/verify-burn.mjs. */
-export async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.fetch) {
-  for (let i = 0; i < 5; i++) {
-    const r = await fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-    if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 800 * (i + 1))); continue; }
-    const j = await r.json();
+/**
+ * JSON-RPC call with retry on HTTP 429. Also used by payments/verify-burn.mjs. Every attempt is bounded by timeoutMs
+ * (an RPC that never answers cannot hang the caller; red team AP-1); retries429 sets how often a 429 is retried (an
+ * interactive check uses 1).
+ */
+export async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.fetch, { timeoutMs = 30_000, retries429 = 4 } = {}) {
+  for (let i = 0; i <= retries429; i++) {
+    let timer;
+    const timeout = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`${method}: timed out after ${Math.round(timeoutMs / 1000)} s`)), timeoutMs); });
+    let r; let j;
+    try {
+      r = await Promise.race([fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) }), timeout]);
+      if (r.status === 429) { clearTimeout(timer); if (i < retries429) await new Promise((ok) => setTimeout(ok, 800 * (i + 1))); continue; }
+      j = await Promise.race([r.json(), timeout]);
+    } finally { clearTimeout(timer); }
     if (j.error) throw new Error(`${method}: ${j.error.message}`);
     return j.result;
   }

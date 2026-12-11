@@ -8,6 +8,8 @@
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 //   6. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
+//   6b. the Radar bot item on token.html says "takes no payment" exactly while community/radar-bot/plans.json has no
+//      price, and shows every price once one is set (offline, radar-claims.mjs).
 //   7. every tool count the site states (index.html, docs.html, developers.html, js/main.js) is the count of src/profiles.js,
 //      and the homepage catalog lists exactly the tools of the default `full` profile (offline check).
 //   8. no site page, README, isolation guide, roadmap, release notes, changelog section or compose comment claims a
@@ -17,9 +19,16 @@
 //      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
 //      date they were checked (offline, except the npm lookup).
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
-//  11. no site page, site script, season text or leaderboard file says points come from holding $LEEWAY, and the season
+//  11. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
+//      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
+//  12. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
+//      community/crew/config.json says (no threshold number while it is null), and the crew pages carry no
+//      yield/earn/returns wording, no chat or polls, and the anti-phishing line (offline, crew-claims.mjs).
+//  13. Agent profiles: site/agent/ is CSP-strict, verifies statements in the browser with verified-core, has no
+//      yield words, and any committed profile file is built from a verified statement (offline, agent-claims.mjs).
+//  14. no site page, site script, season text or leaderboard file says points come from holding $LEEWAY, and the season
 //      config has no hold source (owner rule: no hold-to-earn; offline, no-hold-points-claims.mjs).
-//  12. no site page, site script, llms.txt, README, roadmap or threat model claims holder rewards (holder rewards, epoch
+//  15. no site page, site script, llms.txt, README, roadmap or threat model claims holder rewards (holder rewards, epoch
 //      payouts, hold to earn, staking yield, ...); nothing links rewards.html, the sitemap does not list it, and
 //      rewards.html stays a noindex notice that holder rewards were dropped (offline, no-hold-points-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
@@ -30,7 +39,11 @@ import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
+import { checkRadarClaims, readRadarFiles } from './radar-claims.mjs';
 import { checkImageClaims } from './image-claims.mjs';
+import { checkSiteOps, readSiteOpsFiles } from './site-claims-ops.mjs';
+import { checkCrew, readCrewFiles } from './crew-claims.mjs';
+import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
 import { checkNoHoldPoints, readNoHoldFiles, checkNoHolderRewards, readNoHolderRewardsFiles } from './no-hold-points-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 
@@ -104,6 +117,9 @@ const devPages = pages.slice(2);
   check(`compare.html: every comparison row has a source and a checked date (${rows.length} rows)`, rows.length > 0 && bad.length === 0, bad.map((r) => r[1].replace(/<[^>]+>/g, '').slice(0, 40)).join('; '));
 }
 
+// Radar bot: "takes no payment" only while no price is set; every price on the page once one is.
+for (const [name, ok, extra] of checkRadarClaims(readRadarFiles(root))) check(name, ok, ok ? '' : extra);
+
 // Bug bounty page: amounts only from community/bounties/program.json, never invented.
 for (const c of checkBreakLeewayFiles(root)) check(c.name, c.ok, c.ok ? '' : c.extra);
 // the signed round files may only move forward relative to the base revision (CI passes the target branch; default origin/main)
@@ -114,6 +130,14 @@ for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(na
 
 // Docker image: never "published" before a published image exists (the 1.0.0 one was not pushed).
 for (const [name, ok, extra] of checkImageClaims(root)) check(name, ok, ok ? '' : extra);
+// Consent and analytics: first-party, opt-in, consent.js always before analytics.js, no third-party trackers.
+for (const [name, ok, extra] of checkSiteOps(readSiteOpsFiles(root))) check(name, ok, extra);
+
+// Crew Pass: the page shows only what community/crew/config.json says.
+for (const [name, ok, extra] of checkCrew(readCrewFiles(root))) check(name, ok, ok ? '' : extra);
+
+// Agent profiles (Crew Pass M5): strict page, verified in the browser, no yield words, profiles only from verified statements.
+for (const [name, ok, extra] of await checkAgentPages(readAgentFiles(root))) check(name, ok, ok ? '' : extra);
 
 // No points for holding: season points come only from verifiable actions (owner rule: no hold-to-earn).
 for (const [name, ok, extra] of checkNoHoldPoints(readNoHoldFiles(root))) check(name, ok, ok ? '' : extra);

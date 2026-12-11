@@ -1,6 +1,9 @@
 {
   "_comment": "Radar bot plans. priceTokens is a whole number of $LEEWAY per period, burned to 0x...dEaD. null = not on sale yet: the bot says 'launching soon' and accepts no payment. Only the owner sets prices. See docs/RADAR_BOT.md.",
   "currency": "LEEWAY",
+  "_launch": "The launch switch. Nothing is sold while launched is false, even with prices set. hostedBy names the one service that sells from this file: crew = @LeewayProBot /alerts (community/crew), radar-bot = the standalone bot (self-hosted copies). See docs/RADAR_BOT-PRICING.md.",
+  "launched": false,
+  "hostedBy": "crew",
   "plans": [
     { "id": "month", "name": "Radar, 30 days", "periodDays": 30, "priceTokens": null, "maxPeriodsPerPayment": 12 },
     { "id": "year", "name": "Radar, 365 days", "periodDays": 365, "priceTokens": null, "maxPeriodsPerPayment": 2 }
@@ -16,6 +19,6 @@
     "codeTtlHours": 24,
     "claimGraceDays": 7,
     "minConfirmations": 20,
-    "maxTxAgeDays": 7
+    "maxTxAgeDays": 8
   }
 }

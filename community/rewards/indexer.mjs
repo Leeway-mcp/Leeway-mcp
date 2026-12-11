@@ -4,6 +4,11 @@
 // will not be reorganised away. Every cached value is a pure function of the chain, so two people
 // with two different caches still compute byte-identical epochs.
 //
+// Spam: anyone can make the token emit zero-value Transfer logs (and transfers to oneself) for gas
+// alone. They cannot change any balance, so they are dropped at ingest and pruned from a cache
+// written by an older version (cache format 2). A sync that fetched nothing new does not rewrite
+// logs.json: only the small cursor file (the block indexed to) is written.
+//
 // CLI:  node rewards/indexer.mjs [--config path] [--to <block>]     (syncs logs and prints a summary)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,6 +52,10 @@ async function pool(items, n, fn) {
 }
 
 const readJson = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return dflt; } };
+/** Cache format: 2 = no-op transfers (zero value, or from == to) are never stored. */
+export const CACHE_FORMAT = 2;
+/** A transfer that can change a balance (decoded log, value as bigint or decimal string). */
+export const movesTokens = (l) => BigInt(l.value) !== 0n && lc(l.from) !== lc(l.to);
 
 /**
  * @param {object} o
@@ -56,15 +65,31 @@ const readJson = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8
  */
 export function createIndexer({ rpc, config, cacheDir = DEFAULT_CACHE, log = () => {}, concurrency = 4, maxChunk = 5_000_000 }) {
   const dir = cacheDir ? path.join(cacheDir, `${config.chainId}-${lc(config.token)}`) : null;
-  const files = dir && { logs: path.join(dir, 'logs.json'), blocks: path.join(dir, 'blocks.json'), code: path.join(dir, 'code.json') };
+  const files = dir && { logs: path.join(dir, 'logs.json'), cursor: path.join(dir, 'cursor.json'), blocks: path.join(dir, 'blocks.json'), code: path.join(dir, 'code.json') };
   const call = (method, params = [], what = method) => withRetry(() => rpc.request({ method, params }), { log, what });
 
   let logsState = (files && readJson(files.logs, null)) || null;
   if (logsState && (logsState.token !== lc(config.token) || logsState.chainId !== config.chainId || logsState.deployBlock !== config.deployBlock)) logsState = null;
+  let logsDirty = false;
+  if (logsState && logsState.format !== CACHE_FORMAT) {
+    // an older cache may hold spam: prune it once, then it is format 2
+    const before = logsState.logs.length;
+    logsState.logs = logsState.logs.filter(movesTokens);
+    logsState.format = CACHE_FORMAT;
+    logsDirty = true;
+    if (logsState.logs.length !== before) log(`  logs: pruned ${before - logsState.logs.length} no-op transfers from the cache`);
+  }
+  let savedLogsTo = logsState?.toBlock ?? null; // the toBlock logs.json holds
+  if (logsState && files) {
+    // the cursor may be ahead of logs.json: blocks after logsToBlock were indexed and held no transfer
+    const cur = readJson(files.cursor, null);
+    if (cur && cur.logsToBlock === logsState.toBlock && Number.isSafeInteger(cur.toBlock) && cur.toBlock > logsState.toBlock) logsState.toBlock = cur.toBlock;
+  }
   const blocks = new Map(Object.entries((files && readJson(files.blocks, {})) || {}).map(([k, v]) => [Number(k), v]));
   const code = new Map(Object.entries((files && readJson(files.code, {})) || {}));
   const save = {
-    logs: () => files && writeFileAtomic(files.logs, JSON.stringify(logsState)),
+    logs: () => { if (!files) return; writeFileAtomic(files.logs, JSON.stringify(logsState)); savedLogsTo = logsState.toBlock; },
+    cursor: () => files && writeFileAtomic(files.cursor, JSON.stringify({ logsToBlock: savedLogsTo, toBlock: logsState.toBlock })),
     blocks: () => files && writeFileAtomic(files.blocks, JSON.stringify(Object.fromEntries([...blocks].sort((a, b) => a[0] - b[0])))),
     code: () => files && writeFileAtomic(files.code, JSON.stringify(Object.fromEntries([...code].sort()))),
   };
@@ -79,10 +104,11 @@ export function createIndexer({ rpc, config, cacheDir = DEFAULT_CACHE, log = () 
     async syncLogs(target) {
       const safe = await api.safeHead();
       const to = Math.min(target ?? safe, safe);
-      if (!logsState) logsState = { token: lc(config.token), chainId: config.chainId, deployBlock: config.deployBlock, toBlock: config.deployBlock - 1, logs: [] };
+      if (!logsState) { logsState = { format: CACHE_FORMAT, token: lc(config.token), chainId: config.chainId, deployBlock: config.deployBlock, toBlock: config.deployBlock - 1, logs: [] }; logsDirty = true; }
+      const startTo = logsState.toBlock;
       let from = logsState.toBlock + 1;
       let chunk = maxChunk;
-      let fetched = 0;
+      let fetched = 0; let dropped = 0;
       while (from <= to) {
         const end = Math.min(from + chunk - 1, to);
         let raw;
@@ -92,19 +118,23 @@ export function createIndexer({ rpc, config, cacheDir = DEFAULT_CACHE, log = () 
           if (chunk > 1) { chunk = Math.max(1, Math.floor(chunk / 2)); log(`  getLogs ${from}-${end} failed (${short(e)}), chunk -> ${chunk}`); await sleep(250); continue; }
           raw = await withRetry(() => rpc.request({ method: 'eth_getLogs', params: [{ address: config.token, topics: [TRANSFER_TOPIC], fromBlock: hex(from), toBlock: hex(end) }] }), { log, what: 'getLogs' });
         }
-        const decoded = raw.filter((l) => !l.removed && lc(l.address) === lc(config.token)).map(decodeTransfer)
-          .map((l) => ({ ...l, value: l.value.toString() }));
-        logsState.logs.push(...decoded);
+        const all = raw.filter((l) => !l.removed && lc(l.address) === lc(config.token)).map(decodeTransfer);
+        const decoded = all.filter(movesTokens).map((l) => ({ ...l, value: l.value.toString() }));
+        dropped += all.length - decoded.length;
+        for (const l of decoded) logsState.logs.push(l);
         logsState.toBlock = end;
         fetched += decoded.length;
         from = end + 1;
         if (chunk < maxChunk) chunk = Math.min(maxChunk, chunk * 2);
       }
-      // de-duplicate defensively (block, logIndex is unique) and keep canonical order
-      const seen = new Set();
-      logsState.logs = sortLogs(logsState.logs).filter((l) => { const k = `${l.block}:${l.logIndex}`; if (seen.has(k)) return false; seen.add(k); return true; });
-      save.logs();
-      log(`  logs: ${logsState.logs.length} transfers indexed to block ${logsState.toBlock} (+${fetched} new)`);
+      if (fetched) {
+        // de-duplicate defensively (block, logIndex is unique) and keep canonical order
+        const seen = new Set();
+        logsState.logs = sortLogs(logsState.logs).filter((l) => { const k = `${l.block}:${l.logIndex}`; if (seen.has(k)) return false; seen.add(k); return true; });
+      }
+      // never rewrite the whole cache when nothing new was fetched: only the cursor moves
+      if (fetched || logsDirty) { save.logs(); logsDirty = false; } else if (logsState.toBlock !== startTo) save.cursor();
+      log(`  logs: ${logsState.logs.length} transfers indexed to block ${logsState.toBlock} (+${fetched} new${dropped ? `, ${dropped} no-op transfers dropped` : ''})`);
       return api.logs();
     },
     logs() { return (logsState?.logs || []).map((l) => ({ ...l, value: BigInt(l.value) })); },
@@ -165,7 +195,7 @@ export function createIndexer({ rpc, config, cacheDir = DEFAULT_CACHE, log = () 
 }
 
 /* ---------- CLI ---------- */
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/').replace(/^\/?/, '/')}` || process.argv[1]?.endsWith('indexer.mjs')) {
+if (isMain(import.meta.url)) {
   const args = parseArgs(process.argv.slice(2));
   const config = loadConfig(args.config);
   const rpc = httpRpc(args.rpc || config.rpc);

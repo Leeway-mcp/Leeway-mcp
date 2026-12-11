@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- Source of assets/og-sign-or-dont.png (1200x630). Render: open at 1200x630, screenshot. Not linked from the site.
+     The card on the right shows what the page shows for the case "Claim your Base airdrop" (router-drainer). -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="robots" content="noindex" />
+<title>OG card: Sign or Don't?</title>
+<style>
+  @font-face { font-family: "Instrument Sans"; font-weight: 400 700; src: url("../fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); }
+  @font-face { font-family: "JetBrains Mono"; font-weight: 400 700; src: url("../fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
+  :root { --bg: #07070b; --g1: #fff2c4; --g2: #e7b94f; --g3: #8a5a17; --text: #f3f3f6; --muted: #9a9aa8; --bad: #ff8f8f; --good: #3ee08a; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 630px; background: var(--bg); overflow: hidden; }
+  body { position: relative; font-family: 'Instrument Sans', sans-serif; color: var(--text); }
+  .grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(231,185,79,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(231,185,79,.05) 1px, transparent 1px); background-size: 50px 50px; }
+  .glow { position: absolute; border-radius: 50%; filter: blur(70px); }
+  .glow--gold { width: 560px; height: 420px; right: -80px; top: 60px; background: radial-gradient(closest-side, rgba(231,185,79,.2), transparent); }
+  .glow--navy { width: 520px; height: 420px; left: -180px; bottom: -200px; background: radial-gradient(closest-side, rgba(16,26,58,.9), transparent); }
+  .frame { position: absolute; inset: 18px; border: 1px solid rgba(231,185,79,.12); }
+  .frame::before, .frame::after { content: ''; position: absolute; width: 14px; height: 14px; border-color: var(--g2); border-style: solid; }
+  .frame::before { left: -1px; top: -1px; border-width: 1px 0 0 1px; }
+  .frame::after { right: -1px; bottom: -1px; border-width: 0 1px 1px 0; }
+  .copy { position: absolute; left: 84px; top: 92px; width: 560px; }
+  .logo { display: flex; align-items: center; gap: 16px; font-weight: 600; font-size: 25px; letter-spacing: .32em; }
+  .logo svg { width: 34px; height: 34px; }
+  .kicker { margin-top: 50px; font-family: 'JetBrains Mono', monospace; font-size: 15px; letter-spacing: .2em; color: var(--g2); }
+  h1 { margin-top: 16px; font-weight: 600; font-size: 74px; line-height: 1; letter-spacing: -.03em; white-space: nowrap; }
+  h1 em { font-style: normal; background: linear-gradient(100deg, var(--g1), var(--g2) 55%, var(--g3)); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: 4px; }
+  .lede { margin-top: 22px; font-size: 23px; line-height: 1.4; color: var(--muted); }
+  .lede b { color: var(--text); font-weight: 600; }
+  .chips { display: flex; gap: 10px; margin-top: 34px; }
+  .chip { display: flex; align-items: center; gap: 9px; padding: 9px 15px; border: 1px solid rgba(231,185,79,.28); border-radius: 999px; background: rgba(231,185,79,.04); font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: .12em; color: #ece6d4; }
+  .chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--g2); }
+  .foot { position: absolute; left: 84px; bottom: 56px; font-family: 'JetBrains Mono', monospace; font-size: 17px; color: #b8913e; letter-spacing: .02em; }
+  /* the wallet request and Guard's verdict, as the page shows them */
+  .stack { position: absolute; right: 78px; top: 96px; width: 410px; }
+  .wl { padding: 20px 22px; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; background: linear-gradient(180deg, rgba(24,24,32,.95), rgba(13,13,18,.95)); box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .wl__top { display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--muted); }
+  .wl__top b { color: #d8d8e2; font-weight: 500; }
+  .wl h2 { margin-top: 12px; font-size: 21px; font-weight: 600; }
+  .wl p { margin-top: 6px; font-size: 14.5px; color: var(--muted); }
+  .wl code { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: #e8e2cf; }
+  .q { display: flex; gap: 10px; margin-top: 16px; }
+  .q span { flex: 1; padding: 10px 0; text-align: center; border-radius: 9px; font-weight: 600; font-size: 15px; }
+  .q .s { border: 1px solid rgba(33,211,107,.42); color: var(--good); background: rgba(33,211,107,.07); }
+  .q .d { border: 1px solid rgba(255,90,90,.48); color: var(--bad); background: rgba(255,59,59,.08); }
+  .gc { margin: -8px 18px 0; padding: 18px 20px 16px; border: 1px solid rgba(255,90,90,.5); border-radius: 0 0 14px 14px; background: linear-gradient(180deg, rgba(48,14,16,.96), rgba(20,10,12,.96)); }
+  .gc__head { display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; letter-spacing: .1em; color: #c9a0a0; }
+  .gc__v { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 22px; font-weight: 600; color: var(--bad); }
+  .gc__v i { width: 11px; height: 11px; border-radius: 50%; background: #ff5a5a; box-shadow: 0 0 12px rgba(255,90,90,.8); }
+  .gc ul { margin-top: 10px; padding-left: 18px; font-size: 13.5px; line-height: 1.5; color: #ecd6d6; }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="glow glow--gold"></div>
+  <div class="glow glow--navy"></div>
+  <div class="frame"></div>
+
+  <div class="copy">
+    <div class="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#g)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>LEEWAY</div>
+    <p class="kicker">[ DAILY QUIZ · LEEWAY GUARD ]</p>
+    <h1>Sign or <em>Don't?</em></h1>
+    <p class="lede">One wallet request at a time. <b>Guess first,</b> then see what Guard's own decoder says.</p>
+    <div class="chips">
+      <span class="chip"><i></i>PERMIT2</span>
+      <span class="chip"><i></i>UNIVERSAL ROUTER</span>
+      <span class="chip"><i></i>EIP-7702</span>
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="wl">
+      <div class="wl__top"><b>base-airdrop.example</b><span>Base</span></div>
+      <h2>Claim your Base airdrop</h2>
+      <p>Transaction to <code>0x6fF5…9b43</code> Uniswap Universal Router</p>
+      <div class="q"><span class="s">✓ Sign</span><span class="d">✕ Don't sign</span></div>
+    </div>
+    <div class="gc">
+      <div class="gc__head"><span>LEEWAY GUARD 0.4.2</span><span>LIVE · CHROME &amp; FIREFOX</span></div>
+      <div class="gc__v"><i></i>Do not sign</div>
+      <ul>
+        <li>Step 2 moves 25,000 USDC to a plain wallet</li>
+        <li>Step 3 sends WETH to a look-alike address</li>
+      </ul>
+    </div>
+  </div>
+
+  <p class="foot">leeway.icu/sign-or-dont.html · runs in your browser</p>
+</body>
+</html>

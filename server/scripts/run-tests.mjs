@@ -56,6 +56,7 @@ export const STEPS = [
   "node test/break-leeway-claims.js",
   "node test/break-leeway-history.js",
   "node test/site-claims-treasury.js",
+  "node test/radar-claims.js",
   "node test/onchainLimits.js",
   "node test/onchainExec.js",
   "node test/policy-file.js",
@@ -100,7 +101,10 @@ export const STEPS = [
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
   "node test/no-hold-points-claims.js",
-  "node scripts/container-smoke.mjs"
+  "node scripts/container-smoke.mjs",
+  "node test/site-claims-ops.js",
+  "node test/crew-claims.js",
+  "node test/agent-claims.js"
 ];
 
 const args = process.argv.slice(2);
