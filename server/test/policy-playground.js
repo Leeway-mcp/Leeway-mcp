@@ -305,7 +305,8 @@ for (const rel of ['docs/POLICY.md', 'examples/policies/templates/README.md']) {
 group('7. the page in a browser');
 const html = fs.readFileSync(path.join(siteDir, 'playground.html'), 'utf8');
 const pageJs = fs.readFileSync(path.join(siteDir, 'js', 'policy-playground.js'), 'utf8');
-check('playground.html: CSP allows scripts from self only and no network (connect-src \'none\')', /script-src 'self';/.test(html) && /connect-src 'none'/.test(html));
+// connect-src 'self': the engine makes no requests; the opt-in pageview and the feedback form (site ops) go to /api on this site
+check('playground.html: CSP allows scripts from self only and no other origin (connect-src \'self\')', /script-src 'self';/.test(html) && /connect-src 'self';/.test(html));
 // red team AK-4: the page claims no outside request: nothing loaded from another origin (fonts are self-hosted, as on
 // try.html), and the CSP allows fonts and styles from this site only
 const ppCss = fs.readFileSync(path.join(siteDir, 'playground.css'), 'utf8');

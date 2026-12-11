@@ -7,9 +7,10 @@
 //      copy gives the same result, field for field
 //   4. the daily rotation: the same five for a UTC day, at least two "Sign" and two "Don't sign", no repeated title,
 //      every case in rotation over a year
-//   5. the page: CSP (scripts, styles and fonts from this site only, connect-src 'none'), no third-party URL, text set
+//   5. the page: CSP (scripts, styles and fonts from this site only, connect-src 'self' for the opt-in pageview and the
+//      feedback form only), no third-party URL, text set
 //      with textContent only, every element the script uses exists, the overlay's verdict labels, the Guard version,
-//      "rolling out" while the stores update, the links from index.html and the sitemap entry
+//      "live in Chrome and Firefox", the links from index.html and the sitemap entry
 // The browser smoke test with screenshots is server/test/sign-or-dont-page.js.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -157,7 +158,7 @@ const html = fs.readFileSync(path.join(siteDir, 'sign-or-dont.html'), 'utf8');
 const js = fs.readFileSync(path.join(siteDir, 'js', 'sign-or-dont.js'), 'utf8');
 const css = fs.readFileSync(path.join(siteDir, 'sign-or-dont.css'), 'utf8');
 const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1] ?? '';
-check('CSP: default-src \'none\', scripts, styles and fonts from this site only, connect-src \'none\', no inline script or style', /default-src 'none'/.test(csp) && /script-src 'self';/.test(csp) && /style-src 'self';/.test(csp) && /font-src 'self';/.test(csp) && /connect-src 'none'/.test(csp) && !/unsafe-inline|unsafe-eval|https?:/.test(csp), csp);
+check('CSP: default-src \'none\', scripts, styles and fonts from this site only, connect-src \'self\' (Guard makes no requests; the opt-in pageview and feedback go to /api here), no inline script or style', /default-src 'none'/.test(csp) && /script-src 'self';/.test(csp) && /style-src 'self';/.test(csp) && /font-src 'self';/.test(csp) && /connect-src 'self';/.test(csp) && !/unsafe-inline|unsafe-eval|https?:/.test(csp), csp);
 const loaded = [...html.matchAll(/<(?:script|link|img)\b[^>]*(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !/^https:\/\/leeway\.icu\//.test(u) || true);
 const thirdParty = [...html.matchAll(/<(?:script|img)\b[^>]*src="([^"]+)"|<link\b[^>]*rel="(?:stylesheet|preconnect|preload|icon)"[^>]*href="([^"]+)"/g)].map((m) => m[1] || m[2]).filter((u) => /^(https?:)?\/\//.test(u));
 check('no script, stylesheet, font or icon from another origin', thirdParty.length === 0 && loaded.length > 0 && !/url\(\s*["']?(https?:)?\/\//.test(css), thirdParty.join(', '));
@@ -176,7 +177,7 @@ check('storage: every localStorage access is inside try/catch', (() => { const u
   check('verdict labels and lines are the overlay\'s (extension/content.js VERDICT)', canon(labels(js)) === canon(labels(content)) && Object.keys(labels(js)).length === 5, canon(labels(js)));
 }
 const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'));
-check(`the Guard version the page names is the extension's (${manifest.version})`, js.includes(`GUARD_VERSION = '${manifest.version}'`) && html.includes(`Guard ${manifest.version} rolling out`));
+check(`the Guard version the page names is the extension's (${manifest.version})`, js.includes(`GUARD_VERSION = '${manifest.version}'`) && html.includes(`Guard ${manifest.version} · live in Chrome and Firefox`));
 check('every case card says "Test request built from a real pattern"', /Test request built from a real pattern<\/p>/.test(html) && /Test request built from a real pattern \(/.test(html));
 check('no "audited", "independent", prize or token wording on the page', !/audit|independent|prize|reward points|airdrop for|\$LEEWAY|token holders/i.test(html.replace(/base-airdrop/g, '')));
 check('the share text is plain: "Sign or Don\'t? Day N: S/5 ✅", the marks and the page address, no query string', /`Sign or Don't\? Day \$\{dayNo\}: \$\{score\}\/\$\{ROUNDS\} ✅\\n\$\{rec\.right\.map\(\(x\) => \(x \? '✅' : '❌'\)\)\.join\(''\)\}\\nleeway\.icu\/sign-or-dont\.html`/.test(js));
