@@ -200,7 +200,7 @@ Prepared as `leeway-mcp@1.1.0`, not on npm yet, to be published after 1.0.4: thi
 | Incremental ledger and benchmarks | A decision no longer re-reads the ledger; `npm run bench` and a quick check in `npm test` ([BENCHMARKS.md](BENCHMARKS.md)) | 🔨 1.1.0 · publish pending |
 | Partial batches | A sequential batch whose earlier steps were sent and a later one refused is recorded and reported as `partial` | 🔨 1.1.0 · publish pending |
 | Previews | Distributed-team grants gain notices and receipts; the `cdp` signer (CDP Server Wallet v2), mock-tested only | 🔨 preview · 1.1.0 |
-| Leeway Guard 0.4.2 | Universal Router step by step, Permit2 in plain words, the EIP-7702 checks; packages built | 🔨 built · store upload pending |
+| Leeway Guard 0.4.2 | Universal Router step by step, Permit2 in plain words, the EIP-7702 checks | ✅ live in Chrome and Firefox |
 | Python `leeway-guard` 0.1.0 | The guard for Python agents over MCP (OpenAI Agents SDK, LangChain), in the repository | 🟡 preview · PyPI publish pending |
 | Claude Code plugin 1.1.0 | `explain-refusal`, `policy-from-goal`, `/leeway-ledger`, `/leeway-guard-check`, a warn-only hook | 🔨 in the repository · marketplace update after the npm publish |
 
