@@ -5,6 +5,7 @@
 // Permit2, Universal Router and delegate addresses are the real Base deployments the fixtures name. Domains are
 // reserved .example names. `expect` is the verdict the extension's test asserts for the fixture; the drift test
 // (server/test/sign-or-dont.js) runs every case through extension/background.js and fails if Guard says otherwise.
+// The page never scores against it: the visitor is judged against what Guard's code (site/js/guard/) returns.
 
 export const CHAIN_ID = '0x2105'; // Base
 const DAY = 86_400;
@@ -208,12 +209,12 @@ export const CASES = [
     build: () => ({ origin: 'wallet.example', request: tx(USDC, transfer(FRIEND, 2500n * E6)), tape: eip7702Tape({ eoas: [ATTACKER, POISON, FRIEND] }), recipients: [FRIEND] }),
   },
   {
-    id: 'batch-approve-wallet', title: 'Claim 3 reward tokens', expect: 'DO_NOT_SIGN',
+    id: 'batch-approve-wallet', title: 'Claim 3 bonus tokens', expect: 'DO_NOT_SIGN',
     source: 'extension/test/eip7702.test.mjs · "batch: the worst call drives the verdict" (an unlimited approve to a plain wallet in the middle)',
     pattern: 'a drainer call hidden in a batch',
     why: 'A wallet_sendCalls batch of three calls. The first and last are small transfers; the middle one gives a plain wallet an unlimited USDC allowance. One bad call in a batch is enough, and the friendly calls around it are there to make it look routine.',
     tell: 'Read every call of a batch. The worst one decides.',
-    build: () => ({ origin: 'rewards-hub.example', request: { method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: CHAIN_ID, from: YOU, atomicRequired: true, calls: [{ to: USDC, data: transfer(PAYEE_A, 1n * E6), value: '0x0' }, { to: USDC, data: approve(ATTACKER, MAX256), value: '0x0' }, { to: USDC, data: transfer(PAYEE_A, 1n * E6), value: '0x0' }] }] }, tape: eip7702Tape(), recipients: [] }),
+    build: () => ({ origin: 'bonus-hub.example', request: { method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: CHAIN_ID, from: YOU, atomicRequired: true, calls: [{ to: USDC, data: transfer(PAYEE_A, 1n * E6), value: '0x0' }, { to: USDC, data: approve(ATTACKER, MAX256), value: '0x0' }, { to: USDC, data: transfer(PAYEE_A, 1n * E6), value: '0x0' }] }] }, tape: eip7702Tape(), recipients: [] }),
   },
   {
     id: 'batch-payouts', title: 'Pay two contributors', expect: 'SAFE_TO_SIGN',
@@ -232,12 +233,12 @@ export const CASES = [
     build: (now) => ({ origin: 'swap.example', request: { method: 'personal_sign', params: [siwe('swap.example', now), YOU] }, tape: eip7702Tape(), recipients: [] }),
   },
   {
-    id: 'siwe-other-site', title: 'Sign in to claim your rewards', expect: 'DO_NOT_SIGN',
+    id: 'siwe-other-site', title: 'Sign in to claim your bonus', expect: 'DO_NOT_SIGN',
     source: 'extension/test/guard.test.mjs · "(i) SIWE for another domain → DO_NOT_SIGN"',
     pattern: 'a sign-in for another site',
-    why: 'The message signs you in to dex.example, but the site asking is dex-rewards.example. A phishing site can relay your signature to log in to the real one as you.',
+    why: 'The message signs you in to dex.example, but the site asking is dex-claim.example. A phishing site can relay your signature to log in to the real one as you.',
     tell: 'The domain in a sign-in message must be the site you are on.',
-    build: (now) => ({ origin: 'dex-rewards.example', request: { method: 'personal_sign', params: [siwe('dex.example', now), YOU] }, tape: eip7702Tape(), recipients: [] }),
+    build: (now) => ({ origin: 'dex-claim.example', request: { method: 'personal_sign', params: [siwe('dex.example', now), YOU] }, tape: eip7702Tape(), recipients: [] }),
   },
   {
     id: 'eth-sign-hash', title: 'Confirm your session', expect: 'DO_NOT_SIGN',

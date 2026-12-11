@@ -4,24 +4,32 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Sign or Don't? A daily wallet-signature quiz | Leeway Guard</title>
-  <meta name="description" content="One wallet request at a time: guess Sign or Don't sign, then see what Leeway Guard's own decoder says about it. Permit2, Universal Router drainer bundles, EIP-7702 delegations, look-alike addresses. Runs in your browser, no network requests." />
+  <meta name="description" content="One wallet request at a time: guess Sign or Don't sign, then see what Leeway Guard's own decoder says about it. Permit2, Universal Router drainer bundles, EIP-7702 delegations, look-alike addresses. Guard's checks run in your browser with no network requests." />
   <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#07070b" />
-  <!-- static page: scripts, styles and fonts only from this site, and no network requests at all (connect-src 'none').
+  <!-- static page: scripts, styles and fonts only from this site, and no requests to anyone else (connect-src 'self').
+       Guard's checks make no requests; the only same-site ones are the opt-in pageview (consent.js/analytics.js, only after
+       you accept analytics) and a feedback form you send yourself (feedback.js), both to /api on this site.
        Guard's decoder runs here with recorded simulation answers; the streak stays in this browser's localStorage. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <link rel="canonical" href="https://leeway.icu/sign-or-dont.html" />
   <meta property="og:title" content="Sign or Don't? A daily wallet-signature quiz" />
   <meta property="og:description" content="Guess, then see what Leeway Guard's own decoder says. Test requests built from real patterns: Permit2, Universal Router bundles, EIP-7702, look-alike addresses." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Leeway" />
   <meta property="og:url" content="https://leeway.icu/sign-or-dont.html" />
-  <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-sign-or-dont.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Sign or Don't? A daily wallet-signature quiz on Leeway Guard 0.4.2's decoder, live in Chrome and Firefox." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-sign-or-dont.png" />
+  <meta name="twitter:image:alt" content="Sign or Don't? A daily wallet-signature quiz on Leeway Guard 0.4.2's decoder, live in Chrome and Firefox." />
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="sign-or-dont.css" />
+  <link rel="stylesheet" href="ops.css" />
 </head>
 <body class="legal-body sod-body">
   <div class="noise" aria-hidden="true"></div>
@@ -126,15 +134,15 @@
       <div class="sod-how__grid">
         <div>
           <h3>Guard's own code</h3>
-          <p>The verdicts come from Leeway Guard's <code>background.js</code> and its <code>lib/</code> modules, copied byte for byte from the extension into <code>site/js/guard/</code> and checked in CI. The page sends them the same request the extension's overlay sends.</p>
+          <p>The verdicts come from Leeway Guard's <code>background.js</code> and its <code>lib/</code> modules copied byte for byte from the extension into <code>site/js/guard/</code> and checked in CI. The page sends them the same request the extension's overlay sends.</p>
         </div>
         <div>
           <h3>Recorded answers, no network</h3>
-          <p>Guard normally simulates on live chain state. Here every case carries the recorded answers its source test uses (which addresses are contracts, what the simulation logged), so the page makes no requests at all. Your streak stays in this browser.</p>
+          <p>Guard normally simulates on live chain state. Here every case carries the recorded answers its source test uses (which addresses are contracts, what the simulation logged), so Guard's checks make no network requests. Your streak stays in this browser.</p>
         </div>
         <div>
           <h3>Real patterns, test requests</h3>
-          <p>Each case is built from a fixture in <code>extension/test/</code>: drainer bundles, Permit2 grants, EIP-7702 delegations, look-alike recipients and their normal counterparts. A test checks that every verdict here equals the extension's.</p>
+          <p>Each case is built from a fixture in <code>extension/test/</code>: drainer bundles, Permit2 grants, EIP-7702 delegations, look-alike recipients and their normal counterparts. A test checks that every verdict here equals the extension's, and your answer is judged against the verdict Guard's code returns.</p>
         </div>
       </div>
     </section>
@@ -143,7 +151,7 @@
       <div>
         <h2 id="ctaTitle">Get this check before every signature</h2>
         <p>Leeway Guard reads each transaction and signature request on any dApp before your wallet opens. Free, open source, no account, no telemetry.</p>
-        <p class="sod-roll"><b>Guard 0.4.2 rolling out.</b> The cases here run 0.4.2's code (Universal Router steps, Permit2 in plain words, EIP-7702). The stores may serve an earlier version until the update is approved.</p>
+        <p class="sod-roll"><b>Guard 0.4.2 · live in Chrome and Firefox.</b> The cases here run 0.4.2's code (Universal Router steps, Permit2 in plain words, EIP-7702), the same version the Chrome Web Store and Firefox Add-ons serve today, so the extension you install gets every check on this page.</p>
       </div>
       <div class="sod-cta__btns">
         <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener" class="btn btn--gold">Add to Chrome <i aria-hidden="true">↗</i></a>
@@ -154,7 +162,10 @@
     <noscript><p class="sod-note">This quiz needs JavaScript: Guard's decoder runs in your browser.</p></noscript>
   </main>
 
-  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice. Guard's verdict is a second opinion, not a guarantee.</span><a href="index.html">Home</a><a href="index.html#guard">Leeway Guard</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/extension/test" target="_blank" rel="noopener">Fixtures</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/site/js/sign-or-dont.js" target="_blank" rel="noopener">Page source</a></footer>
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice. Guard's verdict is a second opinion, not a guarantee.</span><a href="index.html">Home</a><a href="index.html#guard">Leeway Guard</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/site/js/guard" target="_blank" rel="noopener">Guard code on this page</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/site/js/sign-or-dont.js" target="_blank" rel="noopener">Page source</a><a href="privacy.html">Privacy policy</a><a href="feedback.html" data-feedback>Feedback</a><a href="privacy.html#cookies" data-consent-open>Cookie settings</a></footer>
   <script type="module" src="js/sign-or-dont.js"></script>
+  <script type="module" src="js/consent.js"></script>
+  <script type="module" src="js/analytics.js"></script>
+  <script type="module" src="js/feedback.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // Sign or Don't? (site/sign-or-dont.html): a daily quiz on wallet requests. The visitor guesses, then Leeway Guard's own
 // background.js (site/js/guard/, copied from extension/ by `npm run sync-site`) analyses the same request with the case's
 // recorded network answers (sod-replay.js), and the page shows Guard's verdict and lines the way its overlay does.
-// No verdict is written by hand: the score is judged against what Guard returns. No network requests; the streak is in
+// No verdict is written by hand: the score is judged against what Guard returns. The game makes no network requests; the streak is in
 // localStorage (every access wrapped: the game works with storage blocked). Text is set with textContent only.
 import { CASES, buildCase, dailyCases, dayKey, dayNumber, answerOf, ROUNDS, YOU } from './sod-cases.js';
 
@@ -178,7 +178,7 @@ function guardCard(r, origin) {
     h('p', { class: 'gc__meta', text: [r.method, r.chain].filter(Boolean).join(' · ') }),
     rows.length ? h('div', { class: 'gc__rows' }, rows) : null,
     warns.length ? h('ul', { class: 'gc__warns' }, warns.map((w) => h('li', { class: w.severity === 'high' ? 'hi' : w.severity === 'info' ? 'ok' : 'md', text: w.message }))) : null,
-    h('small', { class: 'gc__foot', text: `Leeway Guard ${GUARD_VERSION} · its own code, run in this page with recorded simulation answers` }),
+    h('small', { class: 'gc__foot', text: `Leeway Guard ${GUARD_VERSION} · live in Chrome and Firefox · its own code, run in this page with recorded simulation answers` }),
   );
 }
 const GUARD_VERSION = '0.4.2';
