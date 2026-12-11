@@ -25,7 +25,7 @@
 //                  chat guard, which acts only in the group chats of PROBOT_GUARD_CHATS (and may notify CREW_OWNER_ID).
 //   chat guard:    in PROBOT_GUARD_CHATS only (probot/chatguard.mjs): every group message is checked first (seed phrases
 //                  and keys deleted, fake contract addresses answered with /ca, scam links of new members deleted, staff-
-//                  like names of new members flagged, a batched welcome); /guard status|on|off and /warn for group admins.
+//                  like names of new members flagged, a batched welcome); /guard status|muted|on|off and /warn for group admins.
 //   rate limits:   per user, per group, per group and command (a repeat within 30 s is dropped), and overall.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -210,8 +210,8 @@ export function createProBot(o) {
     if (!guard || !isGroup(msg?.chat) || !guard.active(msg.chat.id)) return null;
     try { return await guard.onMessage(msg, guardIo, opts); } catch (e) { log(`chat guard failed: ${String(e.message).slice(0, 160)}`); return null; }
   }
-  /** /guard status|on|off and /warn in a group: group admins only (anyone else: /warn is silence, /guard is the extension info). */
-  const guardCommand = (group, cmd, arg) => !!guard && group && (cmd === '/warn' || (cmd === '/guard' && /^(status|on|off)$/i.test(String(arg || '').trim())));
+  /** /guard status|muted|on|off and /warn in a group: group admins only (anyone else: /warn is silence, /guard is the extension info). */
+  const guardCommand = (group, cmd, arg) => !!guard && group && (cmd === '/warn' || (cmd === '/guard' && /^(status|muted|on|off)$/i.test(String(arg || '').trim())));
 
   async function onMessage(msg, { edited = false } = {}) {
     const g = await guardMessage(msg, { edited });
@@ -234,7 +234,7 @@ export function createProBot(o) {
         if (await isGroupAdmin(msg)) {
           let r = null;
           try { r = await guard.command(msg, cmd, String(m[3] || '').slice(0, 64), guardIo); } catch (e) { log(`chat guard command failed: ${String(e.message).slice(0, 160)}`); }
-          return r?.text ? answer(chat, msg.message_id, r.text) : null;
+          return r?.text ? answer(chat, msg.message_id, r.buttons?.length ? { text: r.text, buttons: r.buttons } : r.text) : null;
         }
         if (cmd === '/warn') { stats.ignored++; return null; } // not an admin: silence
       }
@@ -401,7 +401,7 @@ if (isMain(import.meta.url)) {
     log: (m) => console.log(`[probot] buys: ${redact(m, token)}`),
   });
   // the chat guard (off unless PROBOT_GUARD_CHATS is set): acts only in those group chats
-  const guard = createChatGuardFromEnv({ env, log: (m) => console.log(`[probot] ${redact(m, token)}`) });
+  const guard = createChatGuardFromEnv({ env, dataDir, log: (m) => console.log(`[probot] ${redact(m, token)}`) });
   bot = createProBot({
     token, username: env.PROBOT_USERNAME || BOT_USERNAME, chatGuard: guard, stateFile: dataDir ? path.join(dataDir, 'state.json') : null, heartbeatFile,
     animationCacheFile: dataDir ? path.join(dataDir, 'buys-media.json') : null,

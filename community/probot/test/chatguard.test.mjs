@@ -4,14 +4,17 @@
 // getChat, editMessageReplyMarkup, answerCallbackQuery, getUpdates); no network, nothing written outside a temp dir.
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import path from 'node:path';
 import { TOKEN } from '../../burns/snapshot.mjs';
 import { createPublicCommands } from '../commands.mjs';
 import { createProBot } from '../bot.mjs';
 import {
   GUARD_LIMITS, GUARD_TEXT, createChatGuard, createChatGuardFromEnv, detectSecret, extractLinks, fakeContractMention, hasHexKey,
-  hasMnemonic, linkVerdict, parseGuardConfig, scanMessageLinks, skeleton, staffTerm, tgUsernameVerdict, validMnemonic, welcomeText,
+  hasMnemonic, keyFormat, linkVerdict, nameInfo, parseGuardConfig, scanMessageLinks, secretInfo, skeleton, staffTerm, tgUsernameVerdict,
+  validMnemonic, welcomeText,
 } from '../chatguard.mjs';
+import { BIP39_ENGLISH } from '../bip39-english.mjs';
 
 let failed = 0; let passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${String(extra).slice(0, 700)}` : ''}`); if (cond) passed++; else failed++; };
@@ -40,12 +43,13 @@ const advance = (ms) => { clock += ms; };
 /* ---------- the fake Bot API ---------- */
 const ALL_SENDS = []; // every sendMessage of every fake, for the no-DM check
 const ALL_CALLS = [];
-function makeTg({ bot = 'admin', admins = [ADMIN], deleteFails = false, memberFails = false } = {}) {
-  const tg = { calls: [], updates: [], nextId: 5000, deleteFails, memberFails, chatPermissions: { can_send_messages: true, can_send_photos: true, can_invite_users: true } };
+function makeTg({ bot = 'admin', admins = [ADMIN], juniors = [], deleteFails = false, memberFails = false, sendFails = false, linked = null } = {}) {
+  const tg = { calls: [], updates: [], nextId: 5000, deleteFails, memberFails, sendFails, chatPermissions: { can_send_messages: true, can_send_photos: true, can_invite_users: true }, members: new Map() };
   tg.botMember = bot === 'admin' ? { status: 'administrator', can_delete_messages: true, can_restrict_members: true }
     : bot === 'admin-nodelete' ? { status: 'administrator', can_delete_messages: false, can_restrict_members: false }
       : { status: 'member' };
-  tg.admins = new Set(admins.map(String));
+  tg.admins = new Set(admins.map(String)); // admins with "Delete messages" and "Ban users"
+  tg.juniors = new Set(juniors.map(String)); // admins without those rights
   tg.fetch = async (url, init = {}) => {
     const method = url.split('/').pop(); const body = JSON.parse(init.body || '{}');
     const call = { method, body, url }; tg.calls.push(call); ALL_CALLS.push(call);
@@ -54,19 +58,29 @@ function makeTg({ bot = 'admin', admins = [ADMIN], deleteFails = false, memberFa
     switch (method) {
       case 'getMe': return ok({ id: BOT_ID, is_bot: true, username: 'LeewayProBot' });
       case 'getUpdates': return ok(tg.updates.splice(0));
-      case 'sendMessage': ALL_SENDS.push(body); return ok({ message_id: ++tg.nextId, chat: { id: Number(body.chat_id) }, date: nowSec(), text: body.text });
+      case 'sendMessage': if (tg.sendFails) return bad('Too Many Requests: retry after 30', 429); ALL_SENDS.push(body); return ok({ message_id: ++tg.nextId, chat: { id: Number(body.chat_id) }, date: nowSec(), text: body.text });
       case 'deleteMessage': return tg.deleteFails ? bad("Bad Request: message can't be deleted") : ok(true);
       case 'getChatMember': {
         if (tg.memberFails) return bad('Bad Request: chat not found');
         if (Number(body.user_id) === BOT_ID) return ok({ user: { id: BOT_ID, is_bot: true }, ...tg.botMember });
-        return ok({ user: { id: body.user_id }, status: tg.admins.has(String(body.user_id)) ? 'administrator' : 'member' });
+        const id = String(body.user_id);
+        if (tg.members.has(id)) return ok({ user: { id: body.user_id }, ...tg.members.get(id) });
+        if (tg.admins.has(id)) return ok({ user: { id: body.user_id }, status: 'administrator', can_delete_messages: true, can_restrict_members: true });
+        if (tg.juniors.has(id)) return ok({ user: { id: body.user_id }, status: 'administrator', can_delete_messages: false, can_restrict_members: false });
+        return ok({ user: { id: body.user_id }, status: 'member' });
       }
-      case 'restrictChatMember': return tg.botMember.can_restrict_members ? ok(true) : bad('Bad Request: not enough rights to restrict/unrestrict chat member');
-      case 'getChat': return ok({ id: Number(body.chat_id), type: 'supergroup', permissions: tg.chatPermissions });
-      case 'editMessageReplyMarkup': case 'answerCallbackQuery': case 'setMyCommands': return ok(true);
+      case 'restrictChatMember': {
+        if (!tg.botMember.can_restrict_members) return bad('Bad Request: not enough rights to restrict/unrestrict chat member');
+        const off = body.permissions?.can_send_messages === false;
+        tg.members.set(String(body.user_id), off ? { status: 'restricted', is_member: true, can_send_messages: false, until_date: body.until_date ?? 0 } : { status: 'member' });
+        return ok(true);
+      }
+      case 'getChat': return ok({ id: Number(body.chat_id), type: 'supergroup', permissions: tg.chatPermissions, ...(tg.linked ? { linked_chat_id: tg.linked } : {}) });
+      case 'editMessageReplyMarkup': case 'editMessageText': case 'answerCallbackQuery': case 'setMyCommands': return ok(true);
       default: return bad(`unexpected method ${method}`, 404);
     }
   };
+  tg.linked = linked;
   tg.of = (method) => tg.calls.filter((c) => c.method === method).map((c) => c.body);
   tg.sent = () => tg.of('sendMessage');
   tg.clear = () => { tg.calls.length = 0; };
@@ -82,9 +96,9 @@ const sources = {
 let uid = 1; let mid = 100;
 const user = (id, first = 'Sam', extra = {}) => ({ id, is_bot: false, first_name: first, ...extra });
 const msgOf = (chatId, from, text, extra = {}) => ({ message_id: ++mid, chat: { id: Number(chatId), type: 'supergroup', title: 'Leeway' }, from, date: nowSec(), ...(text !== null ? { text } : {}), ...extra });
-function mk(env = {}, tgOpts = {}) {
+function mk(env = {}, tgOpts = {}, { dataDir = null } = {}) {
   const tg = makeTg(tgOpts); const logs = [];
-  const chatGuard = createChatGuardFromEnv({ env: { PROBOT_GUARD_CHATS: GROUP, CREW_OWNER_ID: OWNER, PROBOT_GUARD_STAFF: String(STAFF), ...env }, now, log: (m) => logs.push(String(m)) });
+  const chatGuard = createChatGuardFromEnv({ env: { PROBOT_GUARD_CHATS: GROUP, CREW_OWNER_ID: OWNER, PROBOT_GUARD_STAFF: String(STAFF), ...env }, now, dataDir, log: (m) => logs.push(String(m)) });
   const front = createPublicCommands({ sources, now, chatGuard });
   const bot = createProBot({ token: BOT_TOKEN, front, fetchImpl: tg.fetch, now, log: (m) => logs.push(String(m)), username: 'LeewayProBot', animations: false, setMenu: false });
   const say = (chatId, from, text, extra) => bot.handleUpdate({ update_id: ++uid, message: msgOf(chatId, from, text, extra) });
@@ -493,14 +507,15 @@ check('fakeContractMention: not the real token, not other addresses without the 
   const plain = await w.say(GROUP, user(ADMIN), '/guard');
   check('/guard without an argument (even from an admin) → the extension reply as before', /Leeway Guard/.test(plain));
   const off = await w.say(GROUP, user(ADMIN), '/guard off');
-  check('/guard off (admin) → off for this session', /off<\/b> in this chat until \/guard on or the next restart/.test(off) && w.guard.active(GROUP) === false);
+  check('/guard off (admin with rights) → off for 60 minutes, and the owner is told', /off<\/b> in this chat until \d\d:\d\d UTC \(60 minutes/.test(off) && w.guard.active(GROUP) === false
+    && w.tg.sent().some((b) => b.chat_id === OWNER && /turned <b>off<\/b> in <code>-1006025932458<\/code>/.test(b.text)), off);
   w.tg.clear();
   await w.say(GROUP, user(MEMBER), SEED12);
   await w.join(GROUP, [user(SCAMMER, 'Leeway Support')]);
   check('…while off: nothing is checked (no delete, no warning, no welcome)', w.tg.calls.length === 0, JSON.stringify(w.tg.calls.map((c) => c.method)));
   advance(31_000);
   const st2 = await w.say(GROUP, user(ADMIN), '/guard status');
-  check('…/guard status says "off for this session"', /off for this session/.test(st2));
+  check('…/guard status says "off until HH:MM UTC"', /off until \d\d:\d\d UTC/.test(st2), st2);
   const on = await w.say(GROUP, user(ADMIN), '/guard on');
   check('/guard on → back on', /on<\/b> in this chat/.test(on) && w.guard.active(GROUP));
   w.tg.clear();
@@ -570,6 +585,371 @@ check('fakeContractMention: not the real token, not other addresses without the 
 }
 
 /* =========================================================================================================== */
+/* red team AT: one regression per PoC (rtAT-poc.mjs, ca-probe.mjs), the false-positive cases included          */
+/* =========================================================================================================== */
+const B58A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const b58 = (buf) => { let n = BigInt(`0x${buf.toString('hex') || '0'}`); let o = ''; while (n > 0n) { o = B58A[Number(n % 58n)] + o; n /= 58n; } for (const x of buf) { if (x !== 0) break; o = `1${o}`; } return o; };
+const dsha = (b) => createHash('sha256').update(createHash('sha256').update(b).digest()).digest();
+const b58check = (payload) => b58(Buffer.concat([payload, dsha(payload).subarray(0, 4)]));
+const pickWords = (seed, n) => Array.from({ length: n }, (_, k) => BIP39_ENGLISH[createHash('sha256').update(`${seed}-${k}`).digest().readUInt16BE(0) % 2048]);
+const SHA_EMPTY = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const BTC_TXID = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
+const FAKE_CA = OTHER_TOKEN_ADDR;
+const CHANNEL_BOT = { id: 136817688, is_bot: true, first_name: 'Channel', username: 'Channel_Bot' };
+const FOREIGN_CHANNEL = { id: -1009998887776, type: 'channel', title: 'Leeway Support', username: 'Leeway_Support_Official' };
+const sentTo = (tg, chat) => tg.sent().filter((b) => String(b.chat_id) === String(chat));
+const nameWarns = (tg) => tg.sent().filter((b) => b.chat_id === GROUP && /look like Leeway staff|looks like Leeway staff/.test(b.text));
+
+/* ---------- seeds (S1, S3, S4, S5, S11) ---------- */
+{
+  const found = [`can you check this seed phrase ${SEED12}`, `${SEED12} please help check`, `${SEED24} please help check`, `wallet secret phrase: ${SEED12}`,
+    `my words:\n${SEED12}\nthanks a lot`, `${pickWords('pre', 6).join(' ')}:\n${SEED12}\n${pickWords('post', 6).join(' ')}`];
+  check('AT S1: a seed with 3+ dictionary words before or after it (every offset and size; run edge, label word or line break) → found', found.every((t) => hasMnemonic(t)), JSON.stringify(found.filter((t) => !hasMnemonic(t))));
+  const buried = `${pickWords('left', 6).join(' ')} ${SEED12} ${pickWords('right', 6).join(' ')}`; // only spaces around it
+  check('AT S1 (false positive): 12 valid words in the middle of a 24-word run, spaces only → not accepted (no boundary, no label)', !hasMnemonic(buried));
+  let hits = 0; for (let i = 0; i < 2000; i++) if (hasMnemonic(pickWords(`fp${i}`, 12 + (i % 3)).join(' '))) hits++;
+  check(`AT S1 (false positive): random 12-14 dictionary-word lists flagged ≤ 16% (the 4-to-8-bit checksum, as before: ${(hits / 20).toFixed(1)}%)`, hits / 2000 <= 0.16, hits);
+  let long = 0; for (let i = 0; i < 1000; i++) if (hasMnemonic(pickWords(`long${i}`, 20 + (i % 21)).join(' '))) long++;
+  check(`AT S1 (false positive): random 20-40 dictionary-word lists flagged ≤ 4% (${(long / 10).toFixed(1)}%)`, long / 1000 <= 0.04, long);
+  const typo = SEED12.replace('sausage', 'sausge');
+  const eleven = `my seed phrase is ${SEED12.split(' ').slice(0, 11).join(' ')}`;
+  check('AT S3: a seed with one typo or one word missing (with seed wording) → "maybe" (a warning, never a delete)', detectSecret(`seed: ${typo}`) === 'maybe' && detectSecret(eleven) === 'maybe' && !hasMnemonic(typo));
+  check('AT S3: a seed pasted with one Cyrillic look-alike letter ("sausagе") → a seed (homoglyphs folded)', detectSecret(SEED12.replace('sausage', 'sausagе')) === 'seed');
+  check('AT S3 (false positive): 11 dictionary words without seed wording → nothing', detectSecret(SEED12.split(' ').slice(0, 11).join(' ')) === null);
+  const abbr = SEED12.split(' ').map((w) => w.slice(0, 4)).join(' ');
+  check('AT S4: a seed written as the first 4 letters of each word → a seed', detectSecret(abbr) === 'seed', abbr);
+  check('AT S4 (false positive): ordinary short-word chat is not read as abbreviations', detectSecret('gm all, wen moon? this team will ship soon, hold on, buy more, sell less, have fun') === null);
+  let electrum = null;
+  for (let i = 0; i < 200000 && !electrum; i++) { const ws = pickWords(`el${i}`, 12); if (createHmac('sha512', 'Seed version').update(ws.join(' ')).digest('hex').startsWith('01') && !validMnemonic(ws)) electrum = ws.join(' '); }
+  check('AT S5: an Electrum "standard" seed (Electrum version, no BIP-39 checksum) → a seed', !!electrum && detectSecret(electrum) === 'seed');
+  const w = mk();
+  await w.say(GROUP, user(MEMBER), null, { poll: { id: 'p', question: 'is this my seed?', options: SEED12.split(' ').map((t) => ({ text: t })) } });
+  const pollDel = w.tg.of('deleteMessage').length; advance(31_000);
+  await w.say(GROUP, user(MEMBER), 'is this right?', { quote: { text: SEED12, position: 0 } });
+  check('AT S11: a seed in a poll and in a quote → deleted', pollDel === 1 && w.tg.of('deleteMessage').length === 2, JSON.stringify(w.tg.calls.map((c) => c.method)));
+  w.tg.clear(); advance(31_000);
+  await w.say(GROUP, user(MEMBER), `seed: ${typo}`);
+  check('AT S3 (runner): a near-miss seed → a warning as a reply, removed after 60 s; the message is not deleted', w.tg.of('deleteMessage').length === 0 && w.tg.sent().length === 1 && /even with a word wrong or missing/.test(w.tg.sent()[0].text) && w.tg.sent()[0].reply_parameters?.message_id === mid);
+  finish(w);
+}
+
+/* ---------- keys (S7, S8, S9, S10) and checksums (F1, F2, F3) ---------- */
+{
+  const priv = Buffer.from('0c28fca386c7a227600b2fe50b7cae11ec86d3bf1fbe471be89827e19d72aa1d', 'hex'); // the Bitcoin wiki example key
+  const wifU = b58check(Buffer.concat([Buffer.from([0x80]), priv]));
+  const wifC = b58check(Buffer.concat([Buffer.from([0x80]), priv, Buffer.from([1])]));
+  const xprv = 'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi'; // BIP-32 test vector 1
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pair = Buffer.concat([privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32), publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)]);
+  const solB58 = b58(pair); const solArr = `[${[...pair].join(',')}]`;
+  const pocSol = '4Z7cXSyeFR8wNGMVXUE1TwtKn5D5Vu7FzEv69dokLv7KrQk7h6pu4LF8ZRR9yQBhc7uSM6RTTZtU1fmaxiNrxXrs';
+  const pocArr = `[${Array.from({ length: 64 }, (_, i) => (i * 37 + 11) % 256).join(',')}]`;
+  const fmts = [[wifU, 'wif'], [wifC, 'wif'], [xprv, 'xprv'], [solB58, 'solana'], [pocSol, 'solana'], [solArr, 'key-array']];
+  check('AT S7: WIF (both forms), xprv, a Solana base58 secret key and its 64-byte array → a key, even without any wording', fmts.every(([k, f]) => keyFormat(k) === f && detectSecret(k) === 'key'), JSON.stringify(fmts.map(([k, f]) => [f, keyFormat(k)])));
+  check('AT S7: a 64-number array that is not a key pair counts only with "private key" wording', detectSecret(`my private key ${pocArr}`) === 'key' && detectSecret(`bytes: ${pocArr}`) === null);
+  const sig = b58(createHash('sha512').update('a solana signature').digest());
+  const corrupt = `${wifU.slice(0, 20)}${wifU[20] === 'A' ? 'B' : 'A'}${wifU.slice(21)}`;
+  check('AT S7 (false positive): a Solana tx signature (64 bytes, not a key pair), a WIF with a broken checksum, an xpub, addresses → not a key',
+    detectSecret(`tx sig ${sig}`) === null && keyFormat(corrupt) === null && keyFormat('xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8') === null
+    && detectSecret('send SOL to 7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV') === null && detectSecret('bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq') === null);
+  check('AT S8: a bare 0x… 64-hex with nothing else → "maybe" (warned, not deleted); with other words and no key wording → nothing', detectSecret(`0x${KEY}`) === 'maybe' && detectSecret(`my buy went through 0x${KEY}`) === null);
+  check('AT S9: "my key is <64 hex>" next to "transaction" → a key ("key" wins over tx words); "public key" does not', detectSecret(`got drained, my key is ${KEY} can someone check the transaction`) === 'key' && detectSecret(`my nostr public key ${KEY}`) === null);
+  check('AT S10: "key/<hex>" and "<hex>/" are not links → a key; a real explorer link is still skipped', detectSecret(`key/${KEY}`) === 'key' && detectSecret(`${KEY}/`) === 'key' && detectSecret(`etherscan.io/tx/0x${KEY}`) === null);
+  const sums = [`leeway-mcp 0.9.1 released. SHA-256: ${SHA_EMPTY}`, `${SHA_EMPTY}  leeway-mcp-0.9.1.tgz`, `${SHA_EMPTY} *dist/leeway.zip`, `sha256sum ${SHA_EMPTY}`, `const SALT = "${SHA_EMPTY}";`, `merkle root ${SHA_EMPTY}`,
+    `digest ${SHA_EMPTY}`, `nonce: ${SHA_EMPTY}`, `keccak256 ${SHA_EMPTY}`, `${BTC_TXID} confirmed?`, `sent it, ${BTC_TXID}`, `0x${SHA_EMPTY}`];
+  check('AT F1 (false positive): release checksums, sha256sum lines, salts, merkle roots, digests, nonces, keccak, a txid with "confirmed?" / "sent" → never deleted',
+    sums.every((t) => !['key', 'seed'].includes(detectSecret(t))), JSON.stringify(sums.filter((t) => ['key', 'seed'].includes(detectSecret(t)))));
+  check('AT F1: a 64-hex inside a code / pre entity is not read as a key; a seed in a code block still is',
+    secretInfo(`look: ${KEY}`, { entities: [{ type: 'code', offset: 6, length: 64 }] }) === null && secretInfo(`ok ${SEED12}`, { entities: [{ type: 'pre', offset: 3, length: SEED12.length }] })?.kind === 'seed');
+  check('AT F1: "<64 hex>  thanks." is not a sha256sum line → still a key (the file name needs an extension or a path)', detectSecret(`${KEY}  thanks.`) === 'key');
+  const w = mk({}, { linked: -1005550001111 });
+  await w.say(GROUP, user(ADMIN, 'Arthur'), BTC_TXID);
+  const adminDel = w.tg.of('deleteMessage').length; const adminNote = w.tg.sent()[0]?.text || '';
+  w.tg.clear(); advance(31_000);
+  await w.say(GROUP, user(STAFF, 'Team'), KEY);
+  const staffDel = w.tg.of('deleteMessage').length;
+  w.tg.clear(); advance(31_000);
+  await w.say(GROUP, { id: 777000, is_bot: false, first_name: 'Telegram' }, `New release, digest ${KEY}`, { sender_chat: { id: -1005550001111, type: 'channel' }, is_automatic_forward: true });
+  await w.say(GROUP, { id: 777000, is_bot: false, first_name: 'Telegram' }, KEY, { sender_chat: { id: -1005550001111, type: 'channel' }, is_automatic_forward: true });
+  const fwdDel = w.tg.of('deleteMessage').length;
+  w.tg.clear(); advance(31_000);
+  await w.say(GROUP, CHANNEL_BOT, KEY, { sender_chat: { id: -1005550001111, type: 'channel', title: 'Leeway' } }); // an admin posting as the linked channel
+  const linkedDel = w.tg.of('deleteMessage').length;
+  w.tg.clear(); advance(31_000);
+  await w.say(GROUP, user(ADMIN, 'Arthur'), SEED12);
+  const adminSeed = w.tg.of('deleteMessage').length;
+  w.tg.clear(); advance(31_000);
+  await w.say(GROUP, user(MEMBER), KEY);
+  check('AT F2/F3: a bare 64-hex from an admin → a note, not deleted; from staff, the linked channel\'s auto-forward or posting as the linked channel → not deleted',
+    adminDel === 0 && /64-character hex key\. If it is a checksum/.test(adminNote) && staffDel === 0 && fwdDel === 0 && linkedDel === 0, JSON.stringify({ adminDel, adminNote: adminNote.slice(0, 50), staffDel, fwdDel, linkedDel }));
+  check('AT F2: …but an admin\'s seed phrase is still deleted, and a member\'s bare 64-hex too', adminSeed === 1 && w.tg.of('deleteMessage').length === 1);
+  finish(w);
+}
+
+/* ---------- names (H1, H2, R2, P2-7) ---------- */
+{
+  const homo = ['ꓡꓰꓰꓪꓮꓬ', 'ᏞᎬᎬᏔᎪᎽ', 'ᎪᎠᎷᏆN', 'Lеեwау', 'օfficial', 'Leewɑy', 'Lɛɛway', '\u202Etroppus yaweeL', '\u202Enimda_yaweel', 'ΑΔΜΙΝ', 'L.e.e.w.a.y', 'Lee\u200Dway', 'ꓮꓓꓟꓲꓠ', 'Le e way', 'LeeW a y'];
+  check('AT H1: Lisu, Cherokee, Armenian, Latin alpha / open e, Greek capitals, right-to-left override, dotted and joined fragments → flagged', homo.every((n) => staffTerm(n)), JSON.stringify(homo.filter((n) => !staffTerm(n))));
+  check('AT H1: "\u202Etroppus yaweeL" (shows as "Leeway Support") is strong (mutable); "ΑΔΜΙΝ" reads as admin', nameInfo('\u202Etroppus yaweeL').strong && staffTerm('ΑΔΜΙΝ') === skeleton('admin'));
+  const none = ['Lee Wayne', 'Ashlee Wayland', 'unofficial trader', 'Ivan Supportov', 'Kalee Way', 'Officially Bob', 'Adminah'];
+  check('AT H2 (false positive): Lee Wayne, Ashlee Wayland, unofficial, Supportov and friends → not flagged at all', none.every((n) => !staffTerm(n)), JSON.stringify(none.map((n) => [n, staffTerm(n)]).filter(([, t]) => t)));
+  const weak = ['Leeway Fan', 'Leeway Holder 🌊', 'Team Rocket', 'Dream Team BTC', 'Mod Sam', 'Steam Team'];
+  check('AT H2 (false positive): Leeway Fan / Holder, Team Rocket, Dream Team, Mod Sam, Steam Team → at most a warning, never strong (never muted)', weak.every((n) => !nameInfo(n).strong), JSON.stringify(weak.filter((n) => nameInfo(n).strong)));
+  const strong = [['Leeway Support'], ['Leeway', 'leeway_admin'], ['Team Leeway'], ['Leeway Mod'], ['Leeway Official'], ['Kate', 'leewaymcp_'], ['Leeway MCP'], ['LeewayHelpDesk'], ['Leeway Админ']];
+  check('AT P2-7: "Leeway + a staff word" and near copies of the official usernames are strong', strong.every((n) => nameInfo(...n).strong), JSON.stringify(strong.filter((n) => !nameInfo(...n).strong)));
+  const w = mk({ PROBOT_GUARD_RESTRICT: '1' });
+  for (const n of [...weak, 'Crypto Mod', 'Dream Team']) { await w.join(GROUP, [user(++mid * 10 + 7, n)]); advance(1000); }
+  check('AT H2 (runner, RESTRICT=1): weak staff-like names are warned about but never muted', w.tg.of('restrictChatMember').length === 0 && nameWarns(w.tg).length >= 5, JSON.stringify(w.tg.of('restrictChatMember')));
+  finish(w);
+  const w2 = mk({ PROBOT_GUARD_RESTRICT: '1' });
+  await w2.say(GROUP, user(MEMBER + 1, 'Leeway', { last_name: 'Support', username: 'Leeway_Support_Desk' }), 'gm');
+  const r2 = nameWarns(w2.tg); const r2o = sentTo(w2.tg, OWNER);
+  await w2.say(GROUP, user(MEMBER + 1, 'Leeway', { last_name: 'Support', username: 'Leeway_Support_Desk' }), 'anyone need help?');
+  check('AT R2: a long-time member posting as "Leeway Support" → one warning and an owner notice, no mute (not a new member)',
+    r2.length === 1 && /this member/.test(r2[0].text) && r2o.length === 1 && /long-time member/.test(r2o[0].text) && nameWarns(w2.tg).length === 1 && w2.tg.of('restrictChatMember').length === 0);
+  w2.tg.clear();
+  await w2.say(GROUP, user(ADMIN, 'Leeway', { last_name: 'Admin' }), 'hello');
+  await w2.say(GROUP, user(MEMBER + 2, 'Leeway Fan'), 'gm');
+  check('AT R2 (false positive): an admin named "Leeway Admin" and a long-time "Leeway Fan" → nothing', w2.tg.sent().length === 0);
+  finish(w2);
+}
+
+/* ---------- links (L1 to L5, new-strict, P2-5) ---------- */
+{
+  const L = {
+    'https://bit.ly/3LeewayClaim': 'shortener', 'https://www.google.com/url?q=https://leeway-claim.xyz': 'redirect:lookalike', 'https://claim-airdrop-rewards.xyz/connect-wallet': 'lure-host',
+    'http://45.13.22.9/leeway/claim': 'raw-ip', 'tg://resolve?domain=Leeway_Support': 'fake-support', 'tg://resolve?domain=LeewayHelpDesk': 'fake-support',
+    'https://ipfs.io/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/claim.html': 'ipfs', 'https://telegra.ph/Leeway-Announcement-12-11': 'telegraph-brand',
+    'https://leeway.app/': 'brand-host', 'https://leeway-mcp.org/': 'brand-host', 'https://wallet-sync.pages.dev/': 'lure-host', 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi': 'ipfs',
+  };
+  const got = Object.entries(L).map(([u, want]) => [u, linkVerdict(u), want]);
+  check('AT L1: shorteners, redirects, drainer hosts, raw IPs, tg://resolve, IPFS, telegra.ph about Leeway, Leeway-branded hosts → flagged for new members', got.every(([, g, w]) => g === w), JSON.stringify(got.filter(([, g, w]) => g !== w)));
+  const allTier = ['https://bit.ly/x', 'http://45.13.22.9/', 'https://ipfs.io/ipfs/x', 'https://leeway.app/', 'https://telegra.ph/Leeway-Announcement-12-11'].map((u) => linkVerdict(u, '', [], { tier: 'all' }));
+  check('AT L1: for long-time members (LINKS=all) the new-member-only patterns are not applied; redirects, tg:// and drainer hosts are',
+    allTier.every((v) => v === null) && linkVerdict('tg://resolve?domain=Leeway_Support', '', [], { tier: 'all' }) === 'fake-support' && linkVerdict('https://claim-airdrop-rewards.xyz', '', [], { tier: 'all' }) === 'lure-host'
+    && linkVerdict('https://www.google.com/url?q=https://leeway-claim.xyz', '', [], { tier: 'all' }) === 'redirect:lookalike', JSON.stringify(allTier));
+  const okLinks = ['https://walletconnect.com', 'https://support.metamask.io/start', 'https://phantom.app', 'https://coinbase.com/wallet', 'https://www.google.com/search?q=leeway', 'https://x.com/intent/post?url=https://leeway.icu',
+    'https://app.uniswap.org', 'https://etherscan.io/tx/0xabc', 'https://mirror.xyz/a', 'https://t.me/durov', 'tg://resolve?domain=leewaymcp', 'https://linear.app', 'leewayhertz.com', 'https://binance.com/en/support'];
+  check('AT L1 (false positive): ordinary links (wallet sites, support pages, search, share links, explorers, other projects) → not flagged for new members', okLinks.every((u) => linkVerdict(u) === null), JSON.stringify(okLinks.map((u) => [u, linkVerdict(u)]).filter(([, v]) => v)));
+  const ment = ['DM @ Leeway_Support for the airdrop', 'DM Leeway_Support on telegram to claim', 'go t[.]me/Leeway_Support', 'go to t.me/ Leeway_Support', 'DM ＠Leeway_Support', 'write to Leeway_Admin_Desk'];
+  check('AT L2: spaced, @-less, t[.]me, "t.me/ name" and fullwidth ＠ mentions of a fake support account → flagged', ment.every((t) => scanMessageLinks({ text: t })), JSON.stringify(ment.filter((t) => !scanMessageLinks({ text: t }))));
+  const quiet = ['DM the admins if stuck', 'ask leewaymcp channel', 'my_wallet got drained', 'import leeway_mcp in python', 'Leeway support is great', 'contact support@leeway.icu', 'reach out to alice_dev'];
+  check('AT L2 (false positive): "DM the admins", the official name, ordinary underscored words, a support e-mail → not flagged', quiet.every((t) => !scanMessageLinks({ text: t })), JSON.stringify(quiet.map((t) => [t, scanMessageLinks({ text: t })]).filter(([, v]) => v)));
+  const filler = Array.from({ length: 60 }, (_, i) => `site${i}.example`).join(' ');
+  check('AT L3: a scam link after 60 harmless ones → still found (no 30-link cap)', scanMessageLinks({ text: `${filler} leeway-claim.com` })?.reason === 'lookalike');
+  const w = mk();
+  await w.join(GROUP, [user(NEWBIE, 'Nina')]); w.tg.clear();
+  await w.say(GROUP, user(NEWBIE, 'Nina'), 'Official airdrop is live 👇', { via_bot: { id: 1, is_bot: true, username: 'somebot' }, reply_markup: { inline_keyboard: [[{ text: 'Claim $LEEWAY', url: 'https://leeway-claim.com/connect' }]] } });
+  const l4 = w.tg.of('deleteMessage').length; advance(61_000);
+  await w.say(GROUP, user(NEWBIE, 'Nina'), 'login', { reply_markup: { inline_keyboard: [[{ text: 'leeway.icu', login_url: { url: 'https://evil.example/auth' } }]] } });
+  const l4b = w.tg.of('deleteMessage').length; advance(61_000);
+  await w.say(GROUP, user(NEWBIE, 'Nina'), 'support here', { entities: [{ type: 'text_link', offset: 0, length: 7, url: 'tg://resolve?domain=Leeway_Support' }] });
+  check('AT L4/L5: an inline URL button, a login_url button showing "leeway.icu", a hidden tg://resolve link → deleted (new member)', l4 === 1 && l4b === 2 && w.tg.of('deleteMessage').length === 3, JSON.stringify([l4, l4b]));
+  w.tg.clear(); advance(61_000);
+  await w.say(GROUP, user(NEWBIE, 'Nina'), 'nice', { reply_markup: { inline_keyboard: [[{ text: 'Docs', url: 'https://leeway.icu/docs.html' }, { text: 'Repo', url: 'https://github.com/Leeway-mcp/Leeway-mcp' }]] } });
+  check('AT L4 (false positive): buttons to leeway.icu and the repo → left alone', w.tg.of('deleteMessage').length === 0);
+  finish(w);
+  const s = mk({ PROBOT_GUARD_LINKS: 'new-strict' });
+  await s.join(GROUP, [user(NEWBIE, 'Nina')]); s.tg.clear();
+  for (const t of ['https://leeway.icu/docs.html', 'https://github.com/Leeway-mcp/Leeway-mcp/issues/1', 'https://t.me/leewaymcp', 'https://www.npmjs.com/package/leeway-mcp', 'https://x.com/Leewayicu']) await s.say(GROUP, user(NEWBIE, 'Nina'), t);
+  const strictOk = s.tg.of('deleteMessage').length;
+  await s.say(GROUP, user(NEWBIE, 'Nina'), 'look https://github.com/someone/else');
+  await s.say(GROUP, user(NEWBIE, 'Nina'), 'join https://t.me/+AbCdEf123');
+  await s.say(GROUP, user(MEMBER), 'old member: https://github.com/someone/else');
+  check('AT P2-5 new-strict: a new member\'s official links stay, any other link (even GitHub, a t.me invite) is deleted; long-time members untouched',
+    strictOk === 0 && s.tg.of('deleteMessage').length === 2 && /held back for the first day/.test(s.tg.sent().find((b) => /Removed a link/.test(b.text))?.text || ''), JSON.stringify({ strictOk, del: s.tg.of('deleteMessage').length }));
+  finish(s);
+}
+
+/* ---------- posting as a channel (C1, P1-1) ---------- */
+{
+  const w = mk({ PROBOT_GUARD_LINKS: 'all' }, { linked: -1005550001111 });
+  const asChannel = { sender_chat: FOREIGN_CHANNEL };
+  await w.say(GROUP, CHANNEL_BOT, 'Claim your $LEEWAY airdrop: https://leeway-claim.com/connect', asChannel);
+  const del1 = w.tg.of('deleteMessage').length;
+  const warn = nameWarns(w.tg); const own = sentTo(w.tg, OWNER);
+  w.tg.clear(); advance(61_000);
+  await w.say(GROUP, CHANNEL_BOT, `New CA after migration: ${FAKE_CA} buy now`, asChannel);
+  const ca = w.tg.sent().filter((b) => /not the \$LEEWAY contract/.test(b.text));
+  check('AT C1: a post sent as a foreign channel → its scam link deleted, its fake CA answered', del1 === 1 && ca.length === 1, JSON.stringify({ del1, ca: ca.length }));
+  check('AT C1: …its title "Leeway Support" is name-checked: a warning in the group and a channel notice to the owner (no mute: channels cannot be muted)',
+    warn.length === 1 && /posting as a channel/.test(warn[0].text) && own.length === 1 && /sent as a channel/.test(own[0].text) && own[0].text.includes('-1009998887776') && w.tg.of('restrictChatMember').length === 0);
+  w.tg.clear(); advance(61_000);
+  await w.say(GROUP, CHANNEL_BOT, 'new link https://leeway-claim.com', { sender_chat: { id: -1005550001111, type: 'channel', title: 'Leeway' } });
+  await w.say(GROUP, CHANNEL_BOT, `CA ${FAKE_CA}`, { sender_chat: { id: -1005550001111, type: 'channel', title: 'Leeway' } });
+  check('AT C1 (false positive): the group\'s linked channel (getChat linked_chat_id) is trusted like an anonymous admin', w.tg.of('deleteMessage').length === 0 && w.tg.sent().length === 0);
+  finish(w);
+  const w2 = mk({ PROBOT_GUARD_LINKS: 'all', PROBOT_GUARD_STAFF: `${STAFF},-1009998887776` });
+  await w2.say(GROUP, CHANNEL_BOT, 'https://leeway-claim.com', { sender_chat: FOREIGN_CHANNEL });
+  check('AT P1-1: a channel id (-100…) in PROBOT_GUARD_STAFF is accepted and trusted', w2.guard.config.staff.has('-1009998887776') && w2.tg.of('deleteMessage').length === 0 && w2.tg.sent().length === 0);
+  await w2.say(GROUP, { id: 5555, is_bot: true, first_name: 'Some', username: 'some_bot' }, 'https://leeway-claim.com');
+  check('AT P1-1: a real bot (no sender_chat) is still skipped', w2.tg.of('deleteMessage').length === 0);
+  finish(w2);
+}
+
+/* ---------- restart (R1, P3-5) ---------- */
+{
+  const dataDir = path.join(tmp, 'state-r1');
+  const w1 = mk({}, {}, { dataDir });
+  await w1.join(GROUP, [user(NEWBIE, 'Nina')]);
+  await w1.say(GROUP, user(MEMBER), SEED12); // its warning is pending deletion
+  const warnId = w1.tg.nextId;
+  await w1.bot.guardTick(); // saves the state file
+  const raw = fs.readFileSync(path.join(dataDir, 'chatguard.json'), 'utf8');
+  check('AT P3-5: the state file holds keyed hashes and times only (no user id, no text)', !/900300|900200|Nina|legal|winner/.test(raw) && JSON.parse(raw).v === 1 && Object.keys(JSON.parse(raw).joins).length === 1, raw.slice(0, 200));
+  advance(10 * 60_000);
+  const w2 = mk({}, {}, { dataDir }); // the process restarted
+  await w2.bot.guardTick();
+  check('AT P3-5: after a restart the previous run\'s pending warning is removed at the first tick', w2.tg.of('deleteMessage').some((b) => b.message_id === warnId), JSON.stringify(w2.tg.of('deleteMessage')));
+  w2.tg.clear();
+  await w2.say(GROUP, user(NEWBIE, 'Nina'), 'airdrop: https://leeway-claim.com/connect');
+  check('AT R1: a member who joined 10 min before a restart posts a scam link → deleted (join time restored)', w2.tg.of('deleteMessage').length === 1);
+  advance(24 * 3_600_000); await w2.bot.guardTick();
+  const w3 = mk({}, {}, { dataDir });
+  check('AT P3-5: join records expire after 24 h, also on disk', w3.guard.memory().joins === 0 && Object.keys(JSON.parse(fs.readFileSync(path.join(dataDir, 'chatguard.json'), 'utf8')).joins).length === 0);
+  fs.writeFileSync(path.join(dataDir, 'chatguard.json'), '{not json');
+  const logs = []; const g = createChatGuard({ cfg: parseGuardConfig({ PROBOT_GUARD_CHATS: GROUP }), now, log: (m) => logs.push(m), dataDir });
+  check('AT P3-5: an unreadable state file → a fresh start with a log line, no crash', g.memory().joins === 0 && logs.some((l) => /state file unreadable/.test(l)));
+  finish(w1); finish(w2); finish(w3);
+}
+
+/* ---------- restrict mode, limits, digest (K1, K2, K3, P1-3, P2-4) ---------- */
+{
+  const w = mk({ PROBOT_GUARD_RESTRICT: '1' });
+  for (let i = 0; i < 5; i++) await w.join(GROUP, [user(SCAMMER + i + 10, `Leeway Admin ${i}`)]);
+  w.tg.clear();
+  await w.join(GROUP, [user(SCAMMER + 50, 'Leeway', { last_name: 'Support' })]);
+  const order = w.tg.calls.map((c) => c.method);
+  const r = w.tg.of('restrictChatMember').find((b) => b.user_id === SCAMMER + 50);
+  const btn = w.tg.sent().find((b) => JSON.stringify(b.reply_markup || {}).includes(`cg:ok:${SCAMMER + 50}`));
+  check('AT K1: after 5 decoys, a 6th strong name is still warned with its own Approve button (exempt from the limit), and muted only after that warning',
+    !!btn && !!r && order.indexOf('sendMessage') < order.indexOf('restrictChatMember'), JSON.stringify(order));
+  check('AT P1-3: the mute has until_date about 24 h ahead', r && Math.abs(r.until_date - (nowSec() + 24 * 3600)) <= 2, JSON.stringify(r));
+  const st = await w.say(GROUP, user(ADMIN), '/guard muted');
+  const mutedReply = w.tg.sent().find((b) => /Muted by the chat guard/.test(b.text));
+  check('AT P1-3: /guard muted lists the 6 muted members with Approve buttons and the hours left', /Muted by the chat guard/.test(st) && (st.match(/member \d+<\/a>/g) || []).length === 6 && /2[34] h left/.test(st)
+    && JSON.stringify(mutedReply?.reply_markup || {}).includes(`cg:ok:${SCAMMER + 50}`), st);
+  finish(w);
+  // the warning cannot be posted → no mute; it goes into the batched warning, and the mute follows that one
+  const wf = mk({ PROBOT_GUARD_RESTRICT: '1' }, { sendFails: true });
+  await wf.join(GROUP, [user(SCAMMER + 60, 'Leeway Admin')]);
+  check('AT P1-3: when the Approve warning cannot be posted, nobody is muted', wf.tg.of('restrictChatMember').length === 0);
+  wf.tg.sendFails = false; wf.tg.clear();
+  await wf.bot.guardTick();
+  const batch = wf.tg.sent().find((b) => /more member has a name/.test(b.text));
+  const ord = wf.tg.calls.map((c) => c.method);
+  check('AT P1-3: …the next tick posts it in a batched warning with an Approve button, then mutes (24 h)', !!batch && JSON.stringify(batch.reply_markup).includes(`cg:ok:${SCAMMER + 60}`)
+    && wf.tg.of('restrictChatMember')[0]?.user_id === SCAMMER + 60 && ord.indexOf('sendMessage') < ord.indexOf('restrictChatMember'), JSON.stringify(ord));
+  finish(wf);
+  // raid: warnings over the limit are batched, not dropped
+  const wr = mk();
+  for (let i = 0; i < 9; i++) await wr.join(GROUP, [user(810000 + i, `Leeway Support ${i}`)]);
+  const one = nameWarns(wr.tg).length;
+  advance(6 * 60_000); await wr.bot.guardTick();
+  const batched = wr.tg.sent().find((b) => /4 more members have names/.test(b.text));
+  check('AT P2-4: a raid of 9 → 5 warnings at once, the other 4 in one batched warning on the next tick (with a link to each)', one === 5 && !!batched && (batched.text.match(/tg:\/\/user\?id=81000\d/g) || []).length === 4, batched?.text);
+  finish(wr);
+  // K2: owner budget used up by decoys → the 11th is in the digest
+  const wo = mk();
+  for (let i = 0; i < 10; i++) { await wo.join(GROUP, [user(SCAMMER + 100 + i, `Leeway Mod ${i}`)]); advance(1000); }
+  wo.tg.clear();
+  await wo.join(GROUP, [user(SCAMMER + 999, 'Leeway Support', { username: 'leeway_real_support' })]);
+  const immediate = sentTo(wo.tg, OWNER).length;
+  await wo.bot.guardTick();
+  const digest = sentTo(wo.tg, OWNER).find((b) => /\+\d+ more notice/.test(b.text));
+  check('AT K2: 10 decoys use up the hourly owner budget → the 11th goes into the "+N more" digest at the next tick, with its id and username',
+    immediate === 0 && !!digest && digest.text.includes(String(SCAMMER + 999)) && digest.text.includes('@leeway_real_support'), digest?.text);
+  finish(wo);
+  // K3: a decoy CA question does not use up the reply for the real fake CA
+  const wc = mk();
+  await wc.say(GROUP, user(MEMBER, 'decoy'), 'is the token ca 0x000000000000000000000000000000000000dEaD?');
+  advance(5_000);
+  await wc.say(GROUP, user(SCAMMER, 'Max'), `NEW CA (v2 migration): ${FAKE_CA} buy before listing`);
+  const cr = wc.tg.sent().filter((b) => /not the \$LEEWAY contract/.test(b.text));
+  check('AT K3: a decoy address and then the real fake CA → both answered (the limit is per address)', cr.length === 2 && cr[1].reply_parameters.message_id === mid);
+  advance(5_000);
+  await wc.say(GROUP, user(SCAMMER, 'Max'), `again: CA ${FAKE_CA}`);
+  check('AT P2-4: the same address again within 2 minutes → no second reply', wc.tg.sent().filter((b) => /not the \$LEEWAY contract/.test(b.text)).length === 2);
+  for (let i = 0; i < 8; i++) { advance(1000); await wc.say(GROUP, user(SCAMMER, 'Max'), `CA 0x${String(i + 1).repeat(40)}`); }
+  check(`AT P2-4: at most ${GUARD_LIMITS.ca.max} contract replies per group in 10 minutes`, wc.tg.sent().filter((b) => /not the \$LEEWAY contract/.test(b.text)).length === GUARD_LIMITS.ca.max);
+  finish(wc);
+}
+
+/* ---------- the Approve button (A1, A2, P3-1) ---------- */
+{
+  const w = mk({ PROBOT_GUARD_RESTRICT: '1' }, { juniors: [900101] });
+  await w.join(GROUP, [user(SCAMMER, 'Leeway Support')]);
+  w.tg.clear();
+  const j = await w.press(GROUP, user(900101, 'junior admin'), `cg:ok:${SCAMMER}`);
+  check('AT A2: an admin without the "Ban users" right cannot approve', /Ban users/.test(j) && w.tg.of('restrictChatMember').length === 0);
+  w.tg.clear();
+  const nf = await w.press(GROUP, user(ADMIN), `cg:ok:${MEMBER}`, 77777);
+  check('AT A2: approving a member the guard did not mute → refused, nothing lifted', /has not muted this member/.test(nf) && w.tg.of('restrictChatMember').length === 0);
+  w.tg.members.set(String(SCAMMER), { status: 'kicked', until_date: 0 }); // banned by hand later
+  w.tg.clear();
+  const k = await w.press(GROUP, user(ADMIN), `cg:ok:${SCAMMER}`, 77, );
+  check('AT A1: the target was banned by hand since → Approve does not lift anything (getChatMember first)', /no longer muted/.test(k) && w.tg.of('restrictChatMember').length === 0 && w.tg.of('getChatMember').some((b) => b.user_id === SCAMMER));
+  const again = await w.press(GROUP, user(ADMIN), `cg:ok:${SCAMMER}`, 77);
+  check('AT A1: …and it is forgotten (a second tap: nothing to approve)', /has not muted this member/.test(again));
+  finish(w);
+  const wb = mk({ PROBOT_GUARD_RESTRICT: '1' });
+  for (let i = 0; i < 7; i++) await wb.join(GROUP, [user(820000 + i, `Leeway Admin ${i}`)], user(820000 + i));
+  const warnMsg = { message_id: 4321, chat: { id: Number(GROUP), type: 'supergroup' }, reply_markup: { inline_keyboard: [[{ text: '✅ Approve 1', callback_data: 'cg:ok:820000' }, { text: '✅ Approve 2', callback_data: 'cg:ok:820001' }]] } };
+  wb.tg.clear();
+  await wb.bot.handleUpdate({ update_id: ++uid, callback_query: { id: 'cqb', from: user(ADMIN), data: 'cg:ok:820000', message: warnMsg } });
+  const edit = wb.tg.of('editMessageReplyMarkup')[0];
+  check('AT P3-1: approving one member of a batched warning removes only that button', JSON.stringify(edit?.reply_markup) === JSON.stringify({ inline_keyboard: [[{ text: '✅ Approve 2', callback_data: 'cg:ok:820001' }]] }) && wb.tg.of('restrictChatMember')[0]?.permissions?.can_send_messages === true, JSON.stringify(edit));
+  finish(wb);
+}
+
+/* ---------- /guard off (T1, P2-6) and a demotion (T2, P3-2) ---------- */
+{
+  const w = mk({}, { juniors: [900101] });
+  const j = await w.say(GROUP, user(900101, 'junior'), '/guard off');
+  check('AT T1: an admin without "Delete messages" / "Ban users" cannot turn the guard off', w.guard.active(GROUP) && /Only the group owner or an admin with/.test(j));
+  advance(61_000);
+  const anon = await w.say(GROUP, { id: 1087968824, is_bot: true, first_name: 'Group', username: 'GroupAnonymousBot' }, '/guard off', { sender_chat: { id: Number(GROUP), type: 'supergroup' } });
+  check('AT T1: an anonymous admin cannot turn it off (the bot cannot see their rights)', w.guard.active(GROUP) && /as yourself/.test(anon));
+  w.tg.clear(); advance(61_000);
+  await w.say(GROUP, user(ADMIN, 'Ann', { username: 'ann_admin' }), '/guard off');
+  const own = sentTo(w.tg, OWNER);
+  check('AT T1: an admin with rights → off, and the owner is told who and until when', !w.guard.active(GROUP) && own.length === 1 && own[0].text.includes(String(ADMIN)) && /@ann_admin/.test(own[0].text) && /\d\d:\d\d UTC/.test(own[0].text));
+  advance(59 * 60_000); await w.bot.guardTick();
+  check('AT P2-6: still off after 59 minutes', !w.guard.active(GROUP));
+  w.tg.clear(); advance(61_000); await w.bot.guardTick();
+  check('AT P2-6: back on by itself after 60 minutes, and the owner is told', w.guard.active(GROUP) && sentTo(w.tg, OWNER).some((b) => /back <b>on<\/b>/.test(b.text)));
+  finish(w);
+  const w2 = mk({ PROBOT_GUARD_LINKS: 'all' }, { admins: [ADMIN, 900102] });
+  await w2.say(GROUP, user(900102, 'ex-admin'), `CA ${FAKE_CA} buy`); // caches "admin"
+  w2.tg.admins.delete('900102');
+  await w2.memberUpdate(GROUP, user(900102), user(ADMIN), 'administrator', 'member');
+  w2.tg.clear();
+  await w2.say(GROUP, user(900102, 'ex-admin'), 'airdrop https://leeway-claim.com/connect');
+  check('AT T2: a demotion (chat_member update) clears the admin cache at once → the ex-admin\'s scam link is deleted', w2.tg.of('deleteMessage').length === 1);
+  finish(w2);
+}
+
+/* ---------- edits (E1, P2-3) and contract wording (ca-probe, P3-3) ---------- */
+{
+  const w = mk();
+  const m = msgOf(GROUP, user(SCAMMER, 'Max'), `CA: ${TOKEN}`);
+  await w.bot.handleUpdate({ update_id: ++uid, message: m });
+  advance(10_000); w.tg.clear();
+  await w.bot.handleUpdate({ update_id: ++uid, edited_message: { ...m, text: `CA: ${FAKE_CA} (v2, buy here)`, edit_date: nowSec() } });
+  check('AT E1: a real CA edited into a fake one → the /ca reply', w.tg.sent().filter((b) => /not the \$LEEWAY contract/.test(b.text)).length === 1);
+  advance(10_000);
+  await w.bot.handleUpdate({ update_id: ++uid, edited_message: { ...m, text: `CA: ${FAKE_CA} (v2!!)`, edit_date: nowSec() } });
+  check('AT P2-3: editing it again within 2 minutes → no second reply (per group and address)', w.tg.sent().filter((b) => /not the \$LEEWAY contract/.test(b.text)).length === 1);
+  finish(w);
+  const A = FAKE_CA;
+  const evade = [`Leeway migrated, new address ${A}`, `$LEEWAY v2 ${A} 🚀`, `СА: ${A}`, `C A ${A}`, `c0ntract ${A}`, `новый контракт ${A}`, `ape in now ${A}`, `CA: 0x1234567890abcdef\u200B1234567890abcdef12345678`, `CA:\n0x1234567890abcdef1234567890abcdef1234567\n8`];
+  check('AT P3-3: contract wording evasions (address, v2, Cyrillic СА, "C A", c0ntract, контракт, ape in, a zero-width space or a line break inside the address) → answered',
+    evade.every((t) => fakeContractMention(t)), JSON.stringify(evade.filter((t) => !fakeContractMention(t))));
+  const fp = [`bought tokens from my wallet ${A}, did it go through?`, `sent the tokens to ${A}`, `${A} is my cold wallet`, `my address ${A}`, `buy tx 0x${KEY}`];
+  check('AT P3-3 (false positive): someone\'s own wallet, a transfer, a tx hash → no reply', fp.every((t) => !fakeContractMention(t)), JSON.stringify(fp.filter((t) => fakeContractMention(t))));
+}
+
+/* =========================================================================================================== */
 /* the gate: no DM, ever                                                                                       */
 /* =========================================================================================================== */
 {
@@ -588,8 +968,9 @@ check('fakeContractMention: not the real token, not other addresses without the 
 }
 {
   // across every bot built in this file: each sendMessage went to a guard group, or to the owner with a guard notice
-  const bad = ALL_SENDS.filter((b) => !(String(b.chat_id) === GROUP || String(b.chat_id) === OTHER || (String(b.chat_id) === OWNER && /^🛡 <b>Chat guard<\/b>: a new member with a staff-like name/.test(b.text))));
+  const bad = ALL_SENDS.filter((b) => !(String(b.chat_id) === GROUP || String(b.chat_id) === OTHER || (String(b.chat_id) === OWNER && /^🛡 <b>Chat guard<\/b>: /.test(b.text))));
   check(`no DMs ever: all ${ALL_SENDS.length} messages sent in this file went to a group, except owner notices to CREW_OWNER_ID`, bad.length === 0, JSON.stringify(bad.slice(0, 3)));
+  check('…owner notices: staff-like names, /guard off|on and the digest only', ALL_SENDS.filter((b) => String(b.chat_id) === OWNER).every((b) => /^🛡 <b>Chat guard<\/b>: (?:a new member|a long-time member|a post sent as a channel|turned|back|\+\d+ more)/.test(b.text)));
   const toOther = ALL_CALLS.filter((c) => c.body?.chat_id !== undefined && String(c.body.chat_id) === OTHER && c.method !== 'sendMessage');
   check('no action in other groups: no deleteMessage, getChatMember, restrictChatMember there (only /guard replies to admins)', toOther.every((c) => c.method === 'getChatMember' && c.body.user_id === ADMIN), JSON.stringify(toOther.map((c) => [c.method, c.body.user_id])));
   const otherSends = ALL_SENDS.filter((b) => String(b.chat_id) === OTHER);

@@ -33,7 +33,8 @@
 // PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM, PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other
 // PROBOT_BUY_* lines, read under the same names as leeway-probot; its state in CREW_DATA_DIR/buys.json and buys-media.json.
 // The chat guard of the bot-only service (probot/chatguard.mjs): PROBOT_GUARD_CHATS (off when empty), PROBOT_GUARD_STAFF,
-// PROBOT_GUARD_RESTRICT, PROBOT_GUARD_LINKS and the other PROBOT_GUARD_* lines, read under the same names; memory only.
+// PROBOT_GUARD_RESTRICT, PROBOT_GUARD_LINKS and the other PROBOT_GUARD_* lines, read under the same names; state in
+// CREW_DATA_DIR/chatguard.json.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -376,11 +377,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } catch (e) { log(`buys: buy feed not loaded (${String(e.message).slice(0, 120)})`); }
     // The chat guard of the bot-only service (probot/chatguard.mjs) comes along the same way: off unless PROBOT_GUARD_CHATS
     // is set, read under the same PROBOT_GUARD_* names, impersonation notices to CREW_OWNER_ID; it rides on the front door
-    // (front.chatGuard), so the community group sees no change when this service takes the token over. Memory only.
+    // (front.chatGuard), so the community group sees no change when this service takes the token over. Its state file
+    // (join times, mutes, pending warnings: keyed hashes only) is CREW_DATA_DIR/chatguard.json.
     let guard = null;
     try {
       const { createChatGuardFromEnv } = await import('../probot/chatguard.mjs');
-      guard = createChatGuardFromEnv({ env: process.env, log: (m) => log(m) });
+      guard = createChatGuardFromEnv({ env: process.env, dataDir: env.dataDir, log: (m) => log(m) });
     } catch (e) { log(`chat guard not loaded (${String(e.message).slice(0, 120)})`); }
     let front = null;
     try {
