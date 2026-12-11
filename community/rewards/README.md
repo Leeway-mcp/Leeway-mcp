@@ -1,6 +1,6 @@
 # Leeway payouts: contest, season and bounty prizes
 
-**There are no holder rewards.** Leeway does not pay anyone for holding $LEEWAY: no epochs paid out, no staking, no payouts and no points for holding (owner decision, confirmed 9 December 2026). The token is used for access (Leeway Crew Pass, coming soon), burns and bounty prizes. See the [roadmap](../../docs/ROADMAP.md#leeway-token-track).
+**There are no holder rewards.** Leeway does not pay anyone for holding $LEEWAY: no epochs paid out, no staking, no payouts and no points for holding (owner decision, confirmed 9 December 2026). The token is used for access (Leeway Crew Pass, live in beta), burns and bounty prizes. See the [roadmap](../../docs/ROADMAP.md#leeway-token-track).
 
 This folder is used for **prize payouts**: `pay.mjs` is the hardened payout runner for giveaway winners (`community/contest`), season prizes (`community/quests`), bounties and Break Leeway prizes (`community/bounties`, `community/bounty`).
 
@@ -108,7 +108,7 @@ node rewards/verify.mjs rewards/out/epoch-2/rewards.json --recompute   # + re-de
 
 ## Paying out (owner only)
 
-`pay.mjs` works with **any** file in the shared schema (`kind: "contest"`, `"quests"` or `"bounty"`; `"rewards"` is still accepted by the code, but no holder-rewards file will be paid). It treats the file as untrusted input. The examples below use an epoch file because that is what the tests exercise; for a real payout, use the contest, season or bounty file and the steps in that tool's README.
+`pay.mjs` works with **any** file in the shared schema (`kind: "contest"`, `"quests"` or `"bounty"`; a holder epoch file, `"rewards"`, is refused by the runner: no holder payouts). It treats the file as untrusted input. The examples below show the command shape with an epoch file name from the old tests; such a file is refused. For a real payout, use the contest, season, bounty or security-round file and the steps in that tool's README.
 
 ```bash
 # 1. get the manifest from your own independent recompute

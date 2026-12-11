@@ -45,7 +45,7 @@ dependencies (`@modelcontextprotocol/sdk`, `viem` pinned to an exact version, `z
 | **Payments** | x402 v1/v2 (`exact`, `upto`) in Circle USDC, MPP `charge` (preview), idempotency keys on every signing path | `server/src/execute.js`, `mpp.js`, `idempotency.js` |
 | **Leeway Verified** | Owner-signed statements of the spending policy and per-payment attestations built from the ledger, with an open spec and a verifier | `server/src/verified*.js` |
 | **Leeway Guard** | A browser extension (Chrome, Firefox, Edge) that wraps the page's EIP-1193 providers and shows what a transaction or signature really does before the wallet popup. It runs the server's simulation and screening code | `extension/` |
-| **Community payout tooling** | Owner-run scripts that pay $LEEWAY contest, season or bounty prizes from a treasury key (there are no holder rewards), and the signed Break Leeway round files | `community/rewards/`, `community/bounty/` |
+| **Community payout tooling** | Owner-run scripts that pay $LEEWAY contest, season, bounty and Break Leeway prizes from a treasury key (holder epoch files are refused: no holder payouts), and the signed Break Leeway round files | `community/rewards/`, `community/bounty/` |
 
 ## 2. Trust boundaries
 
@@ -361,7 +361,7 @@ node test/boot.js                     # boot test, run separately in CI
 
 cd ../community
 npm ci
-npm test                              # payout runner + reference epoch engine
+npm test                              # payout runner and time-weighted balance code (holder epoch files are refused)
 npm run test:bounty-round             # Break Leeway round tooling
 ```
 
