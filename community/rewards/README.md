@@ -1,6 +1,6 @@
 # Leeway payouts: contest, season and bounty prizes
 
-**There are no holder rewards.** Leeway does not pay anyone for holding $LEEWAY: no epochs paid out, no staking, no payouts and no points for holding (owner decision, confirmed 9 December 2026). The token is used for access (Leeway Crew Pass, coming soon), burns and bounty prizes. See the [roadmap](../../docs/ROADMAP.md#leeway-token-track).
+**There are no holder rewards.** Leeway does not pay anyone for holding $LEEWAY: no epochs paid out, no staking, no payouts and no points for holding (owner decision, confirmed 9 December 2026). The token is used for access (Leeway Crew Pass, live in beta), burns and bounty prizes. See the [roadmap](../../docs/ROADMAP.md#leeway-token-track).
 
 This folder is used for **prize payouts**: `pay.mjs` is the hardened payout runner for giveaway winners (`community/contest`), season prizes (`community/quests`), bounties and Break Leeway prizes (`community/bounties`, `community/bounty`).
 

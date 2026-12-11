@@ -906,7 +906,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
 
 /* ================= the launch switch in the bot: "coming soon" until launched (owner and members excepted) ================= */
 {
-  check('config.json ships with the launch switch off (launched: false)', loadCrewConfig(path.join(HERE, 'config.json'), {}).launched === false);
+  check('config.json: the launch switch is on (launched: true, Crew Pass launch)', loadCrewConfig(path.join(HERE, 'config.json'), {}).launched === true);
   check('config: launched must be a boolean', (() => { try { mkCfg({ launched: 'yes' }); return false; } catch { return true; } })() && mkCfg({ launched: true }).launched === true);
   let on = false;
   const g = world({ launched: () => on });
