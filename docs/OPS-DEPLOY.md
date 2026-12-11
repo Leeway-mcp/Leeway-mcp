@@ -444,23 +444,40 @@ Protection for the community group (@leewaymcpchat, chat id `-1006025932458`) ag
 addresses, fake admins and scam links. Code, rules and tests: `community/probot/chatguard.mjs` (README, "Chat guard"). It
 acts **only** in the group ids of `PROBOT_GUARD_CHATS`; without that line nothing changes. In those groups:
 
-- a pasted **seed phrase or private key** (strict: a 12/15/18/21/24-word BIP-39 run with a valid checksum, or a 64-hex key)
-  is deleted, and "Never share a seed phrase or private key. Admins never DM first." is posted and removed after ~60 s;
-- a **0x address that is not $LEEWAY** with CA / contract / token / buy in the message gets a reply with the real contract
-  (the `/ca` text) and "Only trust the address from /ca or leeway.icu" (never deleted; once per 2 minutes per group);
-- a **new member with a staff-like name** (Leeway, admin, support, mod, team, official; homoglyphs folded) who is not in
-  `PROBOT_GUARD_STAFF` gets a warning in the group, and the owner (`CREW_OWNER_ID`) a private notice. No ban.
-  `PROBOT_GUARD_RESTRICT=1` also mutes them until an admin taps "✅ Approve" under the warning;
-- **links of members who joined less than 24 h ago** are deleted only when they match a small built-in pattern set
-  (telegra.ph wallet lures, claim/airdrop and punycode look-alikes of leeway.icu, fake Leeway support accounts on t.me)
-  or `PROBOT_GUARD_DENY`; everything else stays;
+- a pasted **seed phrase or private key** (a 12-24-word BIP-39 or Electrum seed with a valid checksum, also abbreviated
+  or with look-alike letters, in text, captions, edits, polls and quotes; a WIF / xprv / Solana key that passes its own
+  check; a 64-hex key) is deleted from anyone, and "Never share a seed phrase or private key. Admins never DM first." is
+  posted and removed after ~60 s. A 64-hex from an admin, staff or the linked channel (release checksums), a bare
+  `0x…` 64-hex and a seed with one word wrong get a short note instead; checksums, digests, salts and `sha256sum` lines
+  are not keys;
+- a **0x address that is not $LEEWAY** with contract wording (CA, contract, migration, v2, token, buy, …; Cyrillic and
+  digit look-alikes folded) gets a reply with the real contract (the `/ca` text), also when a message is edited into one
+  (never deleted; once per address per 2 minutes, 6 per 10 minutes per group);
+- a **new member, or a channel posting, with a staff-like name** (Leeway, admin, support, mod, team, official;
+  look-alike letters from other scripts and right-to-left tricks folded) who is not in `PROBOT_GUARD_STAFF` gets a warning
+  in the group, and the owner (`CREW_OWNER_ID`) a private notice; a long-time member posting as "Leeway + a staff word"
+  too. No ban. `PROBOT_GUARD_RESTRICT=1` also mutes "Leeway + a staff word" names (not "Leeway Fan" or "Team Rocket"),
+  only after the warning with its "✅ Approve" button is in the chat, for 24 h at most; `/guard muted` lists them. Over
+  the limits, warnings are batched and owner notices go into a "+N more" digest, never dropped;
+- **links of members who joined less than 24 h ago, and of channels**, are deleted when they match the built-in patterns
+  (look-alikes of leeway.icu, drainer hosts, fake Leeway support on t.me / `tg://`, wallet lures on telegra.ph,
+  redirects to any of these; for new members also shorteners, raw IPs, IPFS gateways and Leeway-branded hosts) or
+  `PROBOT_GUARD_DENY`; inline buttons count; `PROBOT_GUARD_LINKS=new-strict` deletes every link of a new member but the
+  official ones;
 - one short **welcome** per 5 minutes at most (/ca, leeway.icu, docs, "Admins never DM first. Leeway will never ask for
   your seed phrase.");
-- group admins get `/guard status`, `/guard on` / `/guard off` (until the next restart; the env decides again then) and
-  `/warn` (as a reply).
+- group admins get `/guard status`, `/guard muted`, `/guard on`, `/guard off` and `/warn` (as a reply). `/guard off` needs
+  the owner or an admin with "Delete messages" or "Ban users", lasts 60 minutes (then the guard turns itself back on), and
+  the owner gets a notice.
 
-It never DMs a member (the only private message is the owner notice), never bans, never logs message text (a keyed hash
-only) and writes nothing to disk. No new outbound host, no new dependency.
+It never DMs a member (the only private messages are the notices to the owner), never bans, and never logs message text
+(a keyed hash only). It keeps `chatguard.json` in the data dir (`/data` in the container: keyed hashes of join times and
+mutes for 24 h, and the ids of its own warnings still to delete), so a restart does not forget who is new. No new
+outbound host, no new dependency.
+
+**Start in warn-only mode for the first week.** Do not add `PROBOT_GUARD_RESTRICT=1` or `PROBOT_GUARD_LINKS=new-strict` at
+first: watch `/guard status` and the owner notices for a week, add missing team ids (and the linked channel, if any
+channel posts get flagged) to `PROBOT_GUARD_STAFF`, then decide on restrict mode.
 
 **What the owner provides:** the go to fast-forward `feat/bot-polish` to `feat/chat-guard` and push (it is a fast-forward:
 `feat/chat-guard` is `radar/launch-ready` plus the guard, and `radar/launch-ready` already contains `feat/bot-polish`); the
@@ -486,47 +503,54 @@ test -f /opt/leeway/probot-src/community/probot/chatguard.mjs && echo "chat guar
 ```sh
 CHAT='-1006025932458'                                     # the community group (or the id /chatid@LeewayProBot shows)
 printf '%s\n' "$CHAT" | grep -qE '^-[0-9]{5,16}$' && printf 'PROBOT_GUARD_CHATS=%s\n' "$CHAT" | sudo tee -a /opt/leeway/probot/probot.env >/dev/null
-STAFF='111111111,222222222'                               # the team's numeric Telegram ids, comma-separated (may stay empty)
-printf '%s\n' "$STAFF" | grep -qE '^[0-9]{1,15}(,[0-9]{1,15})*$' && printf 'PROBOT_GUARD_STAFF=%s\n' "$STAFF" | sudo tee -a /opt/leeway/probot/probot.env >/dev/null
+STAFF='111111111,222222222'                               # the team's numeric Telegram ids (channels as -100…), comma-separated (may stay empty)
+printf '%s\n' "$STAFF" | grep -qE '^([0-9]{1,15}|-100[0-9]{6,13})(,([0-9]{1,15}|-100[0-9]{6,13}))*$' && printf 'PROBOT_GUARD_STAFF=%s\n' "$STAFF" | sudo tee -a /opt/leeway/probot/probot.env >/dev/null
 ID='123456789'                                            # the owner's numeric Telegram id: impersonation notices
 printf '%s\n' "$ID" | grep -qE '^[0-9]{1,15}$' && ! sudo grep -q '^CREW_OWNER_ID=' /opt/leeway/probot/probot.env && printf 'CREW_OWNER_ID=%s\n' "$ID" | sudo tee -a /opt/leeway/probot/probot.env >/dev/null
 sudo grep -cE '^(PROBOT_GUARD_CHATS|PROBOT_GUARD_STAFF|CREW_OWNER_ID)=' /opt/leeway/probot/probot.env   # 3 (2 without staff)
 sudo stat -c '%U %a' /opt/leeway/probot/probot.env       # root 600
 ```
 
-Optional lines in the same file (defaults in brackets): `PROBOT_GUARD_RESTRICT=1` [warn only], `PROBOT_GUARD_LINKS=all|off`
-[new: members who joined < 24 h ago], `PROBOT_GUARD_NEW_HOURS` [24], `PROBOT_GUARD_DENY=bad.example,other.example` [none],
-`PROBOT_GUARD_WELCOME=0`, `PROBOT_GUARD_CA=0`, `PROBOT_GUARD_NAMES=0` [each on].
+Optional lines in the same file (defaults in brackets; leave the first two out for the warn-only first week):
+`PROBOT_GUARD_RESTRICT=1` [warn only], `PROBOT_GUARD_LINKS=new-strict|all|off` [new: members who joined < 24 h ago, and
+channels], `PROBOT_GUARD_NEW_HOURS` [24], `PROBOT_GUARD_DENY=bad.example,other.example` [none], `PROBOT_GUARD_WELCOME=0`,
+`PROBOT_GUARD_CA=0`, `PROBOT_GUARD_NAMES=0` [each on].
 
 **4. [server] Recreate** (`restart` keeps the old environment):
 
 ```sh
 cd /opt/leeway/probot && sudo docker compose up -d --force-recreate && sleep 10 && sudo docker compose logs --tail=10 probot
-#   [probot] chat guard on: 1 chat(s), 2 staff id(s), links new, restrict off, welcome on, owner notices on
+#   [probot] chat guard on: 1 chat(s), 2 staff id(s), links new, restrict off, welcome on, owner notices on, state kept in the data dir
 #   [probot] bot @LeewayProBot polling (bot-only mode: public commands; Crew Pass not served here)
 sudo docker exec leeway-probot node probot/bot.mjs --health                 # ok
 sudo docker compose logs probot | grep -cE '[0-9]{8,}:[A-Za-z0-9_-]{30,}'   # 0
 ```
 
+After the first join or warning: `sudo docker exec leeway-probot stat -c '%a' /data/chatguard.json` prints `600`.
+
 **5. [Telegram] Check in the group**, as an admin: `/guard status@LeewayProBot` shows `State: on` and `Bot rights: admin ·
 delete messages ✅`. From a second, ordinary account: send `CA 0x1111111111111111111111111111111111111111` (a reply with
 the real contract), then the BIP-39 test phrase `legal winner thank year wave sausage worth useful legal winner thank yellow`
 (a public test vector, never a real wallet: it is deleted and the warning disappears after a minute). As a reply to any
-message, an admin's `/warn` posts a warning.
+message, an admin's `/warn` posts a warning. `/guard muted@LeewayProBot` says "Nobody is muted by the guard right now"
+in warn-only mode.
 
 What the log may say: `chat guard: no "Delete messages" right in -100…` (step 1; once an hour), `chat guard: PROBOT_GUARD_RESTRICT=1
 but no "Ban users" (restrict) right` (step 1), `chat guard: owner notice failed` (the owner has not pressed Start in the
-bot), `PROBOT_GUARD_CHATS: "…" is not a group chat id` (fix the line, recreate). Action lines name the chat and carry only
-`msg#…` / `user#…` hashes.
+bot), `PROBOT_GUARD_CHATS: "…" is not a group chat id` (fix the line, recreate), `chat guard: state restored (…)` (after a
+restart), `chat guard: could not save its state` (the data dir is not writable), `chat guard: /guard off refused` (an
+admin without the rights tried). Action lines name the chat and carry only `msg#…` / `user#…` / `channel#…` hashes.
 
-**Pause for a moment:** an admin sends `/guard off` in the group (until `/guard on` or the next restart). **Off for good:**
+**Pause for a moment:** the owner or an admin with "Delete messages" or "Ban users" sends `/guard off` in the group: off for
+60 minutes (then it turns itself back on; `/guard on` sooner), and the owner gets a notice. **Off for good:**
 `sudo sed -i '/^PROBOT_GUARD_/d' /opt/leeway/probot/probot.env` and recreate as in step 4 (keep `CREW_OWNER_ID`, the Crew
-Pass service uses it too).
+Pass service uses it too); `sudo docker exec leeway-probot rm -f /data/chatguard.json` removes its state.
 
 **Crew Pass service** (after the hand-over, or if it already holds the token): the same lines go into
 `/opt/leeway/crew/crew.env` (`CREW_OWNER_ID` is already there from C3; the 2a.7 hand-over copies the `PROBOT_GUARD_*` lines),
 the crew checkout must contain `community/probot/chatguard.mjs`, and `cd /opt/leeway/crew && sudo docker compose up -d
---force-recreate crew` applies them. Its log says `[crew] chat guard on: …`.
+--force-recreate crew` applies them. Its log says `[crew] chat guard on: …`; its state is `/data/chatguard.json` of the crew
+container (a new file: members who joined in the minutes around the hand-over count as long-time members once).
 
 ## 2. Crew Pass launch checklist
 
