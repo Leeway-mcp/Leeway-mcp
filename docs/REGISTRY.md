@@ -9,7 +9,7 @@ Everything below is prepared in the repo; nothing has been submitted. These are 
 | Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` | none |
 | Claude Code (plugin) | `claude-plugin/` and the repo-root `.claude-plugin/marketplace.json` ([design notes](design/claude-plugin.md)) | none (on `main` since 1.0.0); nothing to submit |
 | Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/npm-publish.yml` | attach the bundle to a server release, then switch the site button on (section 3) |
-| Official MCP Registry | `server/server.json`, valid against the `2025-12-11` schema (ajv, 2026-12-06); npm `leeway-mcp@1.0.2` (the current `latest`) carries `mcpName: io.github.Leeway-mcp/leeway-mcp` | section 1 (not listed yet) |
+| Official MCP Registry | `server/server.json`, valid against the `2025-12-11` schema (ajv, 2026-12-06); npm `leeway-mcp@1.0.4` (the current `latest`) carries `mcpName: io.github.Leeway-mcp/leeway-mcp` | section 1 (not listed yet) |
 | Smithery | nothing: no submission path since 2026-10-31 | section 2 |
 
 ## 0. What the registry checks, and when to publish
