@@ -42,7 +42,7 @@
     "x402-index": "node x402-index/crawl.mjs && node x402-index/probe.mjs && node x402-index/chain.mjs && node x402-index/build.mjs"
   },
   "dependencies": {
-    "viem": "2.57.17"
+    "viem": "2.58.8"
   },
   "overrides": {
     "ws": "8.23.0"
