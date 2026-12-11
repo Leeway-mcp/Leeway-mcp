@@ -37,8 +37,10 @@ export const CA_ALIASES = Object.freeze(['/ca', '/contract']);
  * @param {Function} [o.now]
  * @param {object}   [o.buys]      the buy feed (probot/buys.mjs createBuyFeed) or null (off). Carried on the returned object
  *                                (front.buys) so every runner that shares this front door also serves /buys in the feed's chats
+ * @param {object}   [o.chatGuard] the chat guard (probot/chatguard.mjs createChatGuard) or null (off). Carried the same way
+ *                                (front.chatGuard; front.guard is the /guard command): every runner whose groups go through this front door runs the same guard
  */
-export function createPublicCommands({ sources, now = Date.now, buys = null }) {
+export function createPublicCommands({ sources, now = Date.now, buys = null, chatGuard = null }) {
   const crewLine = () => (sources.crewLaunched()
     ? `⛵ Crew Pass is live: ${LINKS.crew}`
     : '⛵ Crew Pass: coming soon.');
@@ -271,5 +273,5 @@ export function createPublicCommands({ sources, now = Date.now, buys = null }) {
   /** "/start burns" (a deep link t.me/LeewayProBot?start=burns) opens that command. */
   const startPayload = (arg) => (/^(burns|bounty|release|guard|faq|help|ca)$/.test(String(arg || '').trim()) ? commands[`/${arg.trim()}`] : null);
 
-  return { commands, start, help, burns, bounty, release, guard, faq, contract, crewSoon, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched(), buys };
+  return { commands, start, help, burns, bounty, release, guard, faq, contract, crewSoon, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched(), buys, chatGuard };
 }

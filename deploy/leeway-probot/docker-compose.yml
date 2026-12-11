@@ -18,7 +18,7 @@ services:
     user: "1000:1000"
     working_dir: /repo/community
     command: ["node", "probot/bot.mjs"]
-    env_file: ./probot.env # PROBOT_TOKEN, and PROBOT_BUY_* when the buy feed is on (2a.8; recreate after a change)
+    env_file: ./probot.env # PROBOT_TOKEN, and PROBOT_BUY_* / PROBOT_GUARD_* when the buy feed / chat guard is on (2a.8, 2a.9; recreate after a change)
     environment:
       PROBOT_USERNAME: LeewayProBot # refuses to run with a token of any other bot
       PROBOT_DATA_DIR: /data
