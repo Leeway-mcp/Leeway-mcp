@@ -40,7 +40,7 @@ These entry kinds carry no `valueUsd` (their amount is `usd`), so they never cou
 |---|---|
 | `policy_denied` | an execution tool was refused by the policy (denylist, hard cap, allowlist, flagged counterparty, equity guardrails) |
 | `x402_unsupported` | `x402_pay` refused an x402 option Leeway does not pay (a scheme other than `exact` / `upto`), before signing (since 1.0.3). Recorded for the ledger and its export; `denial_burst` does not count it, because the merchant chooses what its 402 offers |
-| `approval_requested` | an action was parked for the owner (with the approval id and its expiry) |
+| `approval_requested` | an action was parked for the owner (with the approval id, its expiry and, since 1.5.0, its first three reasons) |
 | `approval_decided` | the owner approved or denied a request (with the use-by time of an approval) |
 
 `approval_used` (since 0.7.4) completes the picture. Each kind (`policy_denied`, `approval_requested`) has its own cap of

@@ -528,6 +528,14 @@ section('every use is in the decision reasons and the ledger');
   check('the approval request\'s reasons name the rule and the fact', (a1?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false/.test(r)), JSON.stringify(a1?.reasons));
   const req1 = ledgerEvents('approval_requested').at(-1);
   check('the ledger\'s approval_requested event records the facts', req1?.approval === unseen.approval_id && req1?.x402Index?.pay_to_seen_for_endpoint === false && req1.x402Index.status === 'ok', JSON.stringify(req1));
+  // review 1.5.0 P3: the parking reason is recorded too, so the export's policy_rules column is filled for parked rows
+  check('the approval_requested event records why it was parked (the rule\'s reason)', (req1?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false/.test(r)) && req1.reasons.length <= 3 && req1.reasons.every((r) => r.length <= 160), JSON.stringify(req1?.reasons));
+  {
+    const { ledgerSnapshot, verifyLedger } = await import('../src/policy.js');
+    const LX = await import('../src/ledgerexport.js');
+    const row = LX.buildExport({ snapshot: ledgerSnapshot() }).rows.find((r) => r.seq === req1?.seq);
+    check('the ledger still verifies, and the export\'s policy_rules column of the parked row names the rule', verifyLedger().ok && row?.decision === 'needs approval' && /park-unseen-pay-to/.test(row?.policy_rules ?? ''), JSON.stringify(row));
+  }
 
   const jump = await pay('https://shop.example/data', { amount: '13000' });
   const a2 = jump.approval_id ? getApproval(jump.approval_id) : null;

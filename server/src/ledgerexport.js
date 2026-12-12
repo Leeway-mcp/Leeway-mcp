@@ -225,7 +225,8 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
       case 'policy_denied': return { approved_by: 'denied', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'x402_mcp_refused': return { approved_by: 'refused (paid MCP server answer)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'x402_unsupported': return { approved_by: 'refused (x402 option not supported)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
-      case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim() };
+      // why it was parked: recorded since 1.5.0 (an older entry has no reasons, and its column stays empty)
+      case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim(), ...(Array.isArray(e.reasons) && e.reasons.length && { policy_rules: e.reasons.map((r) => clean(r, 160)).join(' | ') }) };
       case 'approval_decided': return { approved_by: `${e.decision === 'approve' ? 'approved' : 'denied'} ${e.approval} by ${clean(e.by || 'owner', 40)}`, approval_method: methodOf(e) };
       case 'approval_used': return { approved_by: `used ${e.approval}` };
       case 'approval_vote': return { approved_by: `${e.decision} ${e.subject}:${e.target} by ${clean(e.approver, 40)} (${e.via === 'telegram' ? 'telegram' : 'key'})`, approval_method: e.via === 'telegram' ? 'telegram' : 'approver key' };

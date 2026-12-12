@@ -125,6 +125,15 @@ xc.totals.usd_exact = '1.005'; xc.totals.by_day[0].usd_exact = '2.675'; xc.total
 const pc = pdfText(E.toPdf(xc, { now: NOW }));
 check('PDF: the total, the per-day table and a row value come from the exact decimals, rounded half-up ($1.01, $2.68, 1.01)', /total \$1\.01/.test(pc) && /\$2\.68/.test(pc) && !/\$2\.67/.test(pc) && /\b1\.01\b/.test(pc) && !/total \$1\.00/.test(pc));
 
+/* ---------------- parked requests: the recorded reason fills policy_rules (review 1.5.0 P3) ---------------- */
+{
+  const [withWhy, without] = E.exportRows([
+    { seq: 1, at: at(13, 9), kind: 'approval_requested', approval: 'E1B2C3D4E5F60718', usd: 3, counterparty: R1, reasons: ['policy rule "park-new": needs_approval', 'above the per-tx limit'] },
+    { seq: 2, at: at(13, 10), kind: 'approval_requested', approval: 'F1B2C3D4E5F60718', usd: 3, counterparty: R1 },
+  ]).map((x) => x.row);
+  check('export: a parked request\'s recorded reasons fill policy_rules; an entry written before 1.5.0 (no reasons) keeps it empty', withWhy.policy_rules === 'policy rule "park-new": needs_approval | above the per-tx limit' && withWhy.decision === 'needs approval' && without.policy_rules === '' && without.approved_by === 'requested F1B2C3D4E5F60718', JSON.stringify([withWhy.policy_rules, without.policy_rules]));
+}
+
 /* ---------------- NDJSON ---------------- */
 const nd = E.exportLedger({ format: 'ndjson', now: NOW }).data.trimEnd().split('\n').map((l) => JSON.parse(l));
 check('NDJSON: header (with columns), one row per entry (columns in order), totals, footer', nd[0].type === 'header' && nd[0].format === 'leeway-ledger-export/v2' && nd[0].columns.join(',') === E.COLUMNS.join(',') && nd.filter((o) => o.type === 'row').length === entries.length && nd.at(-2).type === 'totals' && nd.at(-1).type === 'footer' && nd.at(-1).head_hash === HEAD && JSON.stringify(Object.keys(nd[1])) === JSON.stringify(['type', ...E.COLUMNS]));
