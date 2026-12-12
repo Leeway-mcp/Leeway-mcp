@@ -1,0 +1,12 @@
+# npm pack: only the tracked template files ship (scripts/check-templates.mjs refuses the pack otherwise). These never do,
+# even when a demo run or an install left them here.
+.*
+node_modules/
+state/
+*.log
+package-lock.json
+npm-shrinkwrap.json
+yarn.lock
+pnpm-lock.yaml
+bun.lock
+bun.lockb

@@ -15,3 +15,4 @@ extension/*.css text eol=lf
 extension/*.json text eol=lf
 extension/LICENSE text eol=lf
 extension/icons/* -text
+server/templates/** text eol=lf

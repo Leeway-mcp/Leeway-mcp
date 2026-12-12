@@ -216,7 +216,56 @@ async function mcpParked() {
   return { agent: { out: agent, status: 0 }, owner };
 }
 
+// The x402-agent template (`leeway-mcp new x402-agent`): copied by this checkout's CLI, run offline (its own offline.mjs
+// in the Leeway server), the owner approving from "another terminal" with the printed owner.ts command. The full run
+// needs the AI SDK: with LEEWAY_TUTORIAL_EXAMPLES=1, from examples/adapters/vercel-ai/node_modules (after `npm ci`
+// there; the same ai version as the template). The fallback sends the same four payments straight through the
+// template's own leeway.ts (no AI SDK) and prints Leeway's answers the way agent.ts does. Both need Node 22.18+ (the
+// template's .ts files run with Node's type stripping).
+const TYPE_STRIPPING = (() => { const [a, b] = process.versions.node.split('.').map(Number); return a > 22 || (a === 22 && b >= 18); })();
+function templateProject(name) {
+  const dir = fs.mkdtempSync(path.join(ROOT, `tpl-${name}-`));
+  const r = runSync(process.execPath, [SERVER, 'new', 'x402-agent', 'demo'], { cwd: dir, env: baseEnv(dir) });
+  if (r.status !== 0) throw new Error(`leeway-mcp new x402-agent failed: ${r.out}`);
+  return path.join(dir, 'demo');
+}
+async function templateRun() {
+  const modules = path.join(ADAPTERS, 'vercel-ai', 'node_modules');
+  if (!RUN_EXAMPLES || !TYPE_STRIPPING || !fs.existsSync(path.join(modules, 'ai', 'package.json'))) return null;
+  const demo = templateProject('run');
+  fs.symlinkSync(modules, path.join(demo, 'node_modules'), 'junction');
+  LINKS.push(path.join(demo, 'node_modules'));
+  const env = baseEnv(path.dirname(demo), { LEEWAY_DEMO_STATE: path.join(path.dirname(demo), 'state') });
+  const owner = ownerApproves(/node owner\.ts approve ([0-9A-F]{16}) --state "(.+)"/, (id, st) => spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'owner.ts', 'approve', id, '--state', st], { cwd: demo, env, windowsHide: true }));
+  const r = await runUntil(process.execPath, ['--disable-warning=ExperimentalWarning', 'agent.ts', '--offline', '--no-prompt'], { cwd: demo, env, timeout: 240_000, onLine: owner.onLine });
+  return { out: r.out() + String.fromCharCode(10) + (await owner.output()), status: r.status };
+}
+async function templateFallback() {
+  if (!TYPE_STRIPPING) return { out: '', status: 0, skip: true };
+  const demo = templateProject('fb');
+  linkModules(demo);
+  fs.writeFileSync(path.join(demo, 'fb.ts'), `
+import { outcomeForModel } from 'leeway-mcp/adapters';
+import { startMerchant } from './merchant.ts';
+import { startLeeway, prepareState, owner } from './leeway.ts';
+const show = (o: any) => { const v = JSON.parse(outcomeForModel(o)); let body = v.body; try { body = JSON.parse(v.body); } catch {} const pick = { status: v.status, amount_usd: v.amount_usd, approved_by: v.approved_by, session: v.session, approval_id: v.approval_id, reason: v.reason, content: body }; console.log(JSON.stringify(Object.fromEntries(Object.entries(pick).filter(([, x]) => x !== undefined)), null, 2)); };
+const m = await startMerchant();
+const state = prepareState();
+const l = await startLeeway({ state, offline: true });
+try {
+  console.log(owner(state, ['session', 'start', '--budget', '0.50', '--per-payment', '0.10', '--merchant', m.host, '--hours', '1', '--max-payments', '5']).out);
+  for (const [k, p] of [['call-1', '/forecast'], ['call-2', '/tides'], ['call-3', '/air']]) show(await l.guard.run('x402_pay', { url: m.url + p }, { key: k }));
+  const parked: any = await l.guard.run('x402_pay', { url: m.url + '/report' }, { key: 'call-4' });
+  console.log(owner(state, ['approve', parked.approvalId]).out);
+  show(await l.guard.run('x402_pay', { url: m.url + '/report' }, { key: 'call-4' }));
+} finally { await l.close(); await m.close(); }
+`);
+  return runSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'fb.ts'], { cwd: demo, env: baseEnv(path.dirname(demo), { LEEWAY_DEMO_STATE: path.join(path.dirname(demo), 'state') }) });
+}
+
 const SCENARIOS = {
+  'template-x402-agent': templateRun,
+  'template-x402-agent-fallback': templateFallback,
   'mcp-parked-agent': async () => (await scenario('mcp-parked')).agent,
   'mcp-parked-owner': async () => (await scenario('mcp-parked')).owner,
   'mcp-parked': mcpParked,
@@ -238,6 +287,7 @@ async function scenario(id) {
 }
 // an example scenario that is not run here falls back to Leeway's answers alone
 function fallbackFor(id) {
+  if (id === 'template-x402-agent') return 'template-x402-agent-fallback';
   const m = /^example-([a-z-]+?)(-wait)?$/.exec(id);
   if (m && !m[2]) return `example-${m[1]}-fallback`;
   if (/^python-[a-z-]+$/.test(id) && !/-(spend|wait)$/.test(id)) return 'python-fallback';
@@ -339,6 +389,7 @@ async function runTutorial(file) {
             const fb = fallbackFor(id);
             if (!fb) { skipped++; console.log(`- ${where(b)}: ${id} not run (set ${id.startsWith('python') ? 'LEEWAY_PYTHON_EXAMPLES' : 'LEEWAY_TUTORIAL_EXAMPLES=1'})`); continue; }
             res = await scenario(fb); only = jsonLine; label = `${id}: Leeway's answers only (${fb})`;
+            if (res.skip) { skipped++; console.log(`- ${where(b)}: ${id} not run (needs Node 22.18+ for the template's .ts files)`); continue; }
           }
           const m = match(b.body, res.out, { only });
           check(`${where(b)}: expected output of ${label}`, m.ok, m.ok ? '' : `missing: ${m.missing}\n--- output near there:\n${m.near}\n---`);
