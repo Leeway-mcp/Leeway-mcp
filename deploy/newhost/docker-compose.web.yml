@@ -1,0 +1,112 @@
+# leeway.icu on a dedicated host: the web project. Live copy: /opt/leeway/docker-compose.yml (installed by
+# deploy/newhost/bootstrap.sh; runbook deploy/newhost/RUNBOOK.md). Same project name and service names as on the
+# shared VPS (deploy/leeway-web/docker-compose.yml), so the commands in docs/OPS-DEPLOY.md that use
+# `docker compose -f /opt/leeway/docker-compose.yml exec web ...` keep working.
+#
+# Differences from the shared VPS: `web` is now the only Caddy. It publishes 80/443 itself, terminates TLS, and carries
+# the routes that used to sit in the edge site file (/api/crew). Certificates persist in the caddy-data volume.
+name: leeway
+
+services:
+  web:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+      - "127.0.0.1:8081:8081" # local test listener (smoke-check.sh --local), never public
+    env_file: ./caddy.env # CREW_PROXY_SECRET, OPS_PROXY_SECRET (root, 600; written by bootstrap.sh from crew.env / ops.env)
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy.d:/etc/caddy/caddy.d:ro # optional routes: stats, Leeway Ops
+      - ./repo/site:/srv:ro
+      - caddy-data:/data # certificates and ACME account: keep this volume
+      - caddy-config:/config
+      - caddy-logs:/var/log/caddy # access log (masked IPs, 30 days)
+      - stats-report:/stats:ro # GoAccess HTML, served at /_stats/ when routes-stats.caddy exists
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    networks:
+      edge:
+        aliases: [leeway-web]
+    mem_limit: 256m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  # Crew Pass agent profiles (<name>.json, badge/<name>.svg) written by the crew service. Served by this separate,
+  # minimal container, which mounts only that directory (docs/OPS-DEPLOY.md C6b). Unchanged from the shared VPS.
+  agent-files:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    command: ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]
+    volumes:
+      - /var/lib/leeway-crew-public/agent:/srv:ro
+    tmpfs: ["/data:mode=1777", "/config:mode=1777", "/tmp:mode=1777"]
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      edge:
+        aliases: [leeway-agent-files]
+    mem_limit: 32m
+    cpus: 0.1
+
+  # Rebuilds a static HTML report from the access log every 10 minutes. No network, read-only log mount.
+  goaccess:
+    image: allinurl/goaccess:1.12
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - caddy-logs:/logs:ro
+      - stats-report:/report
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    environment:
+      TZ: UTC
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if ls /logs/access*.log >/dev/null 2>&1; then
+            cat /logs/access*.log | grep -v '"uri":"/_stats' | nice -n 19 goaccess - \
+              --log-format=CADDY \
+              --anonymize-ip \
+              --ignore-crawlers \
+              --no-query-string \
+              --keep-last=30 \
+              --http-protocol=no \
+              --ignore-panel=KEYPHRASES \
+              --ignore-panel=GEO_LOCATION \
+              --ignore-panel=REMOTE_USER \
+              --ignore-panel=CACHE_STATUS \
+              --html-report-title='leeway.icu traffic (last 30 days)' \
+              --no-progress \
+              -o /report/.next.html \
+              && mv -f /report/.next.html /report/index.html
+          else
+            echo '<!doctype html><title>Stats</title><p>No traffic logged yet. The report refreshes every 10 minutes.</p>' > /report/index.html
+          fi
+          sleep 600
+        done
+
+volumes:
+  caddy-data:
+  caddy-config:
+  caddy-logs:
+  stats-report:
+
+networks:
+  # The network the crew (and Ops) containers join; bootstrap.sh creates it. The name `edge` is kept from the shared
+  # VPS so deploy/leeway-crew and deploy/leeway-ops compose files run here unchanged.
+  edge:
+    external: true

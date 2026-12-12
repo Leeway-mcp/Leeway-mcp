@@ -1,0 +1,11 @@
+# Leeway Ops, same-origin API for the site (docs/OPS-DEPLOY.md part 3, step 7). Installed into /opt/leeway/caddy.d by
+# bootstrap.sh --with-ops and imported inside the leeway.icu routes. The dashboard itself is NOT on leeway.icu: it lives
+# on ops.leeway.icu (site-ops.caddy), so its session cookie is never sent to the public site.
+@opsapi path /api/t/event /api/tickets /api/health
+handle @opsapi {
+	log_skip
+	reverse_proxy leeway-ops:8790 {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Leeway-Proxy "{$OPS_PROXY_SECRET}"
+	}
+}

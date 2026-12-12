@@ -1,0 +1,9 @@
+# Dedicated host: installed as /opt/leeway/crew/docker-compose.override.yml next to the unchanged
+# deploy/leeway-crew/docker-compose.yml (docker compose reads both from that directory). The only change: the bot token
+# lives in its own file, bot.env (root, 600), so the owner can write it with one `install -m 600 /dev/stdin` line
+# (RUNBOOK.md, step 4) and the rest of crew.env never has to be opened. The later file wins, so bot.env is listed last.
+services:
+  crew:
+    env_file:
+      - ./crew.env
+      - ./bot.env

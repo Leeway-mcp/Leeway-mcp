@@ -1,0 +1,144 @@
+# leeway.icu on a dedicated host: ONE Caddy that terminates TLS and serves everything the shared VPS split between the
+# edge Caddy (/opt/edge/sites/leeway.caddy: TLS, /api/crew) and the site container (/opt/leeway/Caddyfile: the site,
+# the access log, /_stats, /agent). Live copy: /opt/leeway/Caddyfile, installed by deploy/newhost/bootstrap.sh.
+# Runbook: deploy/newhost/RUNBOOK.md.
+#
+# Secrets never live in this file. {$CREW_PROXY_SECRET} and {$OPS_PROXY_SECRET} come from /opt/leeway/caddy.env (root,
+# 600, the container's environment), which bootstrap.sh fills from crew.env / ops.env. A change there needs a recreate
+# (docker compose up -d --force-recreate web), not a reload.
+#
+# Optional parts are files in /opt/leeway/caddy.d (mounted at /etc/caddy/caddy.d), imported by glob, so a missing file
+# is simply skipped:
+#   routes-stats.caddy  /_stats/ with basic auth (stats-password.sh, or restore.sh takes the old hash)
+#   routes-ops.caddy    /api/t/event, /api/tickets, /api/health -> leeway-ops (bootstrap.sh --with-ops)
+#   site-ops.caddy      ops.leeway.icu, the Ops dashboard (bootstrap.sh --with-ops)
+{
+	# Caddy obtains and renews the certificates itself (Let's Encrypt, ZeroSSL as fallback); they live in the
+	# caddy-data volume. Before DNS points here the attempts fail and back off; restart the container after the switch.
+	servers {
+		# Visitors reach this Caddy directly: no proxy in front, so X-Forwarded-For from a client is never trusted.
+		protocols h1 h2 h3
+	}
+}
+
+(leeway_site) {
+	root * /srv
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+
+	@assets path *.png *.jpg *.jpeg *.webp *.svg *.ico *.woff *.woff2
+	header @assets Cache-Control "public, max-age=2592000"
+	@code path *.css *.js *.mjs
+	header @code Cache-Control "public, max-age=3600"
+
+	# Leeway Crew Pass API, same origin as the site (was the @crewapi handle of the edge site file, OPS-DEPLOY C5).
+	# log_skip: privacy.html says Crew API requests are not written to access logs. X-Forwarded-For is overwritten
+	# with the real peer, and X-Leeway-Proxy proves to the service that the request came through this Caddy.
+	@crewapi path /api/crew/*
+	handle @crewapi {
+		log_skip
+		request_body {
+			max_size 32KB
+		}
+		reverse_proxy leeway-crew:8791 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Leeway-Proxy "{$CREW_PROXY_SECRET}"
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 20s
+			}
+		}
+	}
+
+	# Crew Pass agent profiles (OPS-DEPLOY C6b): <name>.json and badge/<name>.svg come from the separate agent-files
+	# container (it mounts only the crew service's public directory); the page itself (site/agent/) is in git.
+	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$
+	handle @agentdata {
+		uri strip_prefix /agent
+		reverse_proxy leeway-agent-files:8080 {
+			header_down Cache-Control "public, max-age=300"
+			header_down Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+			header_down X-Content-Type-Options nosniff
+			header_down -Server
+		}
+	}
+	# Pretty profile URLs: /agent/<name> -> the static page, which reads the name from the path
+	@agentpage path_regexp agentpage ^/agent/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]/?$
+	rewrite @agentpage /agent/index.html
+
+	# Optional routes (stats, Leeway Ops): each file holds its own handle block, placed before the static catch-all.
+	import /etc/caddy/caddy.d/routes-*.caddy
+
+	handle {
+		file_server
+	}
+
+	handle_errors 404 {
+		root * /srv
+		rewrite * /404.html
+		file_server
+	}
+}
+
+leeway.icu {
+	import leeway_site
+
+	# Access log for the private GoAccess dashboard, as on the shared VPS (deploy/leeway-web/README.md). Privacy:
+	#  - IPs are truncated before writing (IPv4 /24, IPv6 /48), including a client-sent X-Forwarded-For
+	#  - cookies / auth headers / Accept-Language are dropped; the Crew Pass join code (?c=) never reaches the log
+	#  - one file per day, deleted after 30 days
+	log {
+		output file /var/log/caddy/access.log {
+			mode 0644
+			roll_interval 24h
+			roll_size 50MiB
+			roll_uncompressed
+			roll_keep 40
+			roll_keep_for 720h
+		}
+		format filter {
+			fields {
+				request>remote_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>client_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>headers>X-Forwarded-For ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>Accept-Language delete
+				resp_headers>Set-Cookie delete
+				request>uri query {
+					delete c
+				}
+			}
+			wrap json
+		}
+	}
+}
+
+www.leeway.icu {
+	log_skip
+	redir https://leeway.icu{uri} permanent
+}
+
+# Local test listener, published on the host as 127.0.0.1:8081 only (never reachable from outside): the same routes
+# without TLS and without an access log, so smoke-check.sh --local can test the host before DNS points here.
+http://:8081 {
+	import leeway_site
+}
+
+# Optional extra sites (ops.leeway.icu with --with-ops).
+import /etc/caddy/caddy.d/site-*.caddy
