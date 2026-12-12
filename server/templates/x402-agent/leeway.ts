@@ -13,13 +13,14 @@
 //   Leeway reads it as its config file. Leeway treats that file as untrusted: it can only make the defaults stricter.
 // - The wallet: `leeway-mcp init-wallet` makes a throwaway key in the state folder (file mode 600). It holds nothing,
 //   it is never printed, and it never enters this process: only the Leeway server reads it.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { connectLeeway, createLeewayGuard, SERVER_ENTRY, type LeewayGuard } from 'leeway-mcp/adapters';
-import { CHAIN, ALLOW_MAINNET } from './settings.ts';
+import { CHAIN, ALLOW_MAINNET, OWNER_PUBKEY } from './settings.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Testnets Leeway knows. Any other chain name counts as a mainnet. */
@@ -33,6 +34,21 @@ export function assertChain(chain: unknown = CHAIN, allowMainnet: unknown = ALLO
   throw new Error(`settings.ts: CHAIN is "${chain}", which is not a testnet (${TESTNETS.join(', ')}). This project is testnet only: nothing was started. To sign on a mainnet, set ALLOW_MAINNET = true in settings.ts after reading "Before mainnet" in the tutorial.`);
 }
 
+/** OWNER_PUBKEY if it is an Ed25519 key as `leeway-mcp owner-key show` prints it, else null. */
+export function validOwnerPubkey(v: unknown): string | null {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || Buffer.from(s, 'base64').toString('base64') !== s) return null;
+  try { return crypto.createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ed25519' ? s : null; } catch { return null; }
+}
+
+/** Testnet: the opt-out, so owner steps need no passphrase (throwaway state only). Mainnet: OWNER_PUBKEY pinned, or nothing starts. */
+export function ownerKeySettings(chain: string, ownerPubkey: unknown = OWNER_PUBKEY, home: string = os.homedir()): Record<string, string> {
+  if (TESTNETS.includes(chain)) return { LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
+  const pub = validOwnerPubkey(ownerPubkey);
+  if (!pub) throw new Error(`settings.ts: CHAIN "${chain}" is not a testnet and OWNER_PUBKEY ${ownerPubkey ? 'is not a valid owner key' : 'is empty'}: nothing was started. The demo's opt-out from the owner key (LEEWAY_UNKEYED_OWNER=agent-can-approve) is for testnets only. Do "Before mainnet" in the tutorial: 1. \`npx leeway-mcp owner-key init\` in your own terminal, then OWNER_PUBKEY = what \`owner-key show\` prints; 2. your own wallet or signer, a lasting state folder; 3. remove LEEWAY_SESSION_HTTP_LOOPBACK and the stub; 4. then CHAIN and ALLOW_MAINNET.`);
+  return { LEEWAY_OWNER_PUBKEY: pub, LEEWAY_OWNER_KEY_FILE: path.join(home, '.leeway-mcp', 'owner-key.json') };
+}
+
 // what a Node process and a terminal need, from your environment; nothing else of it reaches the Leeway CLI
 const PASS = ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'NO_COLOR'];
 
@@ -43,9 +59,7 @@ export function leewaySettings(state: string): Record<string, string> {
     HOME: state, USERPROFILE: state, // ~/.leeway-mcp is <state>/.leeway-mcp
     LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: chain,
     LEEWAY_SESSION_HTTP_LOOPBACK: 'on', // sessions may name the local stub (http on 127.0.0.1); off by default in Leeway
-    // throwaway demo state, no owner key: Leeway's explicit opt-out from the owner-key rule (1.3.0), for the server and
-    // the owner's CLI, so the owner's steps need no passphrase. Leeway warns each time. Never for real use: see the README.
-    LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
+    ...ownerKeySettings(chain),
   };
 }
 

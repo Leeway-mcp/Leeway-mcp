@@ -350,11 +350,11 @@ const TEMPLATE_BUDGET_BYTES = 56 * 1024; // any one template
 const WORDS = await CT.loadWordlist();
 const TESTNETS = Object.entries(D.CHAINS).filter(([, c]) => c.testnet === true).map(([k]) => k).sort();
 const MAINNETS = Object.keys(D.CHAINS).filter((k) => !TESTNETS.includes(k));
-// the settings file of each template that signs, pinned: CHAIN base-sepolia, ALLOW_MAINNET false. Changing one needs this test changed too.
+// the settings file of each template that signs, pinned: CHAIN base-sepolia, ALLOW_MAINNET false, OWNER_PUBKEY empty. Changing one needs this test changed too.
 const SETTINGS_SHA256 = {
-  'x402-agent': ['settings.ts', 'ef9487ed82840a6e83ec4355bfae9ca297eae2ac93afd3268211364b28f28435'],
-  'cloudflare-agent': ['settings.ts', '499a1948d536a22bf148538852d8c8e76a346c1f7ed0e8a3fdc41e848651842c'],
-  'pydantic-ai': ['settings.py', '4f705c19f0d7dc061c787ef92797d7b3771789383f4b628a0d4df08709f4e3f3'],
+  'x402-agent': ['settings.ts', '948d641cb457d208f632620cb9ee5766c7a5953b1b50b6a289c236a032743c97'],
+  'cloudflare-agent': ['settings.ts', '709ab5dde2fc24e9ac2b8e942fe5ac4ae1e7ea2025283830f9b9ddd76545478c'],
+  'pydantic-ai': ['settings.py', '6b0c71f223a3282ebe81810399561062338eca1ab202363cffdc85a4d3d77955'],
 };
 const SETTINGS_FILES = new Set(['settings.ts', 'settings.py']);
 {
@@ -371,12 +371,14 @@ const SETTINGS_FILES = new Set(['settings.ts', 'settings.py']);
     const tn = /export const TESTNETS: readonly string\[\] = Object\.freeze\((\[[^\]]*\])\)/.exec(leewayTs);
     check(`${tpl} leeway.ts TESTNETS is exactly the testnets of data.js`, Boolean(tn) && JSON.stringify(JSON.parse(tn[1].replace(/'/g, '"')).sort()) === JSON.stringify(TESTNETS), tn?.[1]);
     check(`${tpl} leeway.ts passes the checked chain only (LEEWAY_EXECUTION_CHAINS: assertChain())`, /const chain = assertChain\(\);/.test(leewayTs) && /LEEWAY_EXECUTION_CHAINS: chain,/.test(leewayTs) && (leewayTs.match(/LEEWAY_EXECUTION_CHAINS:/g) ?? []).length === 1);
+    check(`${tpl} leeway.ts sets the owner-key opt-out for testnets only (ownerKeySettings); a mainnet needs OWNER_PUBKEY`, (leewayTs.match(/LEEWAY_UNKEYED_OWNER: 'agent-can-approve'/g) ?? []).length === 1 && /if \(TESTNETS\.includes\(chain\)\) return \{ LEEWAY_UNKEYED_OWNER: 'agent-can-approve' \};\n  const pub = validOwnerPubkey\(ownerPubkey\);\n  if \(!pub\) throw new Error\(/.test(leewayTs) && /\n    \.\.\.ownerKeySettings\(chain\),\n  \};/.test(leewayTs) && (leewayTs.match(/ownerKeySettings\(/g) ?? []).length === 2);
     check(`${tpl} leeway.ts never connects to LEEWAY_MCP_URL (url and token given as empty strings)`, /connectLeeway\(\{ url: '', token: '',/.test(leewayTs) && (leewayTs.match(/connectLeeway\(/g) ?? []).length === 1);
   }
   const setupPy = fs.readFileSync(path.join(N.TEMPLATES_DIR, 'pydantic-ai', 'leeway_setup.py'), 'utf8');
   const tnPy = /^TESTNETS: tuple\[str, \.\.\.\] = \(([^)]*)\)$/m.exec(setupPy);
   check('pydantic-ai leeway_setup.py TESTNETS is exactly the testnets of data.js', Boolean(tnPy) && JSON.stringify(JSON.parse(`[${tnPy[1]}]`).sort()) === JSON.stringify(TESTNETS), tnPy?.[1]);
   check('pydantic-ai leeway_setup.py passes the checked chain only (LEEWAY_EXECUTION_CHAINS: assert_chain())', /chain = assert_chain\(\)/.test(setupPy) && /"LEEWAY_EXECUTION_CHAINS": chain,/.test(setupPy) && (setupPy.match(/LEEWAY_EXECUTION_CHAINS"/g) ?? []).length === 1);
+  check('pydantic-ai leeway_setup.py sets the owner-key opt-out for testnets only (owner_key_settings); a mainnet needs OWNER_PUBKEY', (setupPy.match(/"LEEWAY_UNKEYED_OWNER": "agent-can-approve"/g) ?? []).length === 1 && /    if chain in TESTNETS:\n        return \{"LEEWAY_UNKEYED_OWNER": "agent-can-approve"\}\n    pub = valid_owner_pubkey\(owner_pubkey\)\n    if pub is None:\n/.test(setupPy) && /\n        \*\*owner_key_settings\(chain\),\n    \}/.test(setupPy) && (setupPy.match(/owner_key_settings\(/g) ?? []).length === 2);
   check('pydantic-ai leeway_setup.py never connects to LEEWAY_MCP_URL (url given as an empty string: stdio)', /LeewayGuard\.connect\(\s*url="",/.test(setupPy) && (setupPy.match(/LeewayGuard\.connect\(/g) ?? []).length === 1);
   for (const [name, [file, pin]] of Object.entries(SETTINGS_SHA256)) {
     const got = createHash('sha256').update(fs.readFileSync(path.join(N.TEMPLATES_DIR, name, file))).digest('hex');

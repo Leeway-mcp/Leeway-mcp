@@ -65,7 +65,7 @@ The template runs in Node.js. Inside a Cloudflare Worker, the agent would reach 
 
 This project is a testnet starter, not a production setup. Before it moves real money:
 
-1. Set an owner key (`leeway-mcp owner-key init`) and remove `LEEWAY_UNKEYED_OWNER` from `leewaySettings` in `leeway.ts`.
+1. Set an owner key (`leeway-mcp owner-key init`, in your own terminal) and put what `leeway-mcp owner-key show` prints in `OWNER_PUBKEY` in `settings.ts`. The demo's opt-out from the owner-key rule (`LEEWAY_UNKEYED_OWNER=agent-can-approve`, `ownerKeySettings` in `leeway.ts`) is set for testnets only: `leeway.ts` refuses a mainnet `CHAIN` without a valid `OWNER_PUBKEY`, and with it every owner step asks for your passphrase.
 2. Replace the per-run throwaway key with your own setup (a funded key with small limits, or a signer: docs/SIGNERS.md) and a state folder that lasts.
 3. Remove `LEEWAY_PAID_MCP_LOCAL` from `leeway.ts`: real paid servers use `https`.
 4. Only then set `CHAIN` to the mainnet and `ALLOW_MAINNET = true` in `settings.ts`.

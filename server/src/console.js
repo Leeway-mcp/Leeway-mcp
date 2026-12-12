@@ -576,11 +576,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
 
   // who can approve: without an owner key, anything running as this OS user can
   const keyErrors = configErrors.filter(ownerKeyError);
+  // every name in LEEWAY_EXECUTION_CHAINS that is not a known testnet (an unknown name counts too: fail closed)
+  const optOutMainnets = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => CHAINS[c]?.testnet !== true);
   if (keyErrors.length) for (const e of keyErrors) bad('owner key', e, 'the server and every command refuse to start until the owner key is valid again (it is never ignored)');
   else if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
   else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
-  // a warning, not a failure: in a container or as a separate OS user the opt-out can be a deliberate choice (isolation is
-  // then the boundary), and doctor --health must not fail a container over it; the text says plainly what it means
+  // the opt-out with a chain that is not a testnet in LEEWAY_EXECUTION_CHAINS is a problem: anything running as this OS
+  // user, including the agent, can then approve its own spends on a chain where real funds move
+  else if (unkeyedOwnerActions() && optOutMainnets.length) bad('owner key', `NONE, ${UNKEYED_ENV}=${UNKEYED_VALUE} is set and LEEWAY_EXECUTION_CHAINS names a chain that is not a testnet (${optOutMainnets.join(', ')}): ${NO_OWNER_KEY_WARNING}, on a chain where real funds move`, `run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or keep LEEWAY_EXECUTION_CHAINS to testnets (the opt-out is for throwaway testnet demos only)`);
+  // otherwise a warning, not a failure: in a container or as a separate OS user the opt-out can be a deliberate choice
+  // (isolation is then the boundary), and doctor --health must not fail a container over it; the text says plainly what it means
   else if (unkeyedOwnerActions()) warn('owner key', `NONE, and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: ${NO_OWNER_KEY_WARNING}, with nothing more than the CLI, the admin endpoint, a decision link or an edit of approvals.json / grants.json`, `run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or run the agent in the Docker-isolated mode (docs/ISOLATION.md)`);
   else warn('owner key', `NONE: ${NO_OWNER_KEY_WARNING} by changing Leeway's settings and files (threat model L2). Since 1.3.0 approve, grant and session start are refused without one and unsigned approvals and grants count for nothing; Telegram approvals still work`, 'run `leeway-mcp owner-key init` in your own terminal, then set LEEWAY_OWNER_PUBKEY to the printed key; or run the agent in the Docker-isolated mode (docs/ISOLATION.md)');
   if (ownerKeyConfigured() && unkeyedOptOutSet()) warn('owner key', `${UNKEYED_ENV} is set but changes nothing while an owner key is configured`, `remove ${UNKEYED_ENV} from the environment`);

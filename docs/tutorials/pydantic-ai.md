@@ -150,6 +150,17 @@ npm run offline                              # no network at all; npm start read
 
 `npm test` runs the project's pytest suite (the testnet check, the environment the Leeway processes get, the stub, and the offline run end to end). The project's README lists every file and its safety rules.
 
+### Before mainnet
+
+The project is a testnet starter, not a production setup. Before it moves real money:
+
+1. Set an owner key (`npx leeway-mcp owner-key init`, in your own terminal) and put what `npx leeway-mcp owner-key show` prints in `OWNER_PUBKEY` in `settings.py`. The demo's opt-out from the owner-key rule (`LEEWAY_UNKEYED_OWNER=agent-can-approve`, `owner_key_settings` in `leeway_setup.py`) is set for testnets only: a mainnet `CHAIN` without a valid `OWNER_PUBKEY` is refused before anything starts, and with it every owner step asks for your passphrase.
+2. Replace the per-run throwaway key with your own setup (a funded key with small limits, or a signer: [SIGNERS.md](../SIGNERS.md)) and a state folder that lasts.
+3. Remove `LEEWAY_SESSION_HTTP_LOOPBACK` from `leeway_setup.py` and the stub from the task.
+4. Only then set `CHAIN` to the mainnet and `ALLOW_MAINNET = True` in `settings.py`.
+
+Read the [threat model](../THREAT_MODEL.md) first.
+
 ## Next
 
 - The same in CrewAI, which has no tool-call interrupt: [5 minutes: guard your CrewAI crew](crewai.md).
