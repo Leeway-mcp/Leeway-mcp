@@ -419,7 +419,7 @@ check('card data: bidi controls and zero-width characters are removed; markup st
     const wl = WPORT ? await at(W) : { why: `no decisions process: ${wlog.slice(0, 200)}`, page: null };
     wild.kill();
     check('a decision listener bound to a wildcard address (0.0.0.0) answers no challenge (403) and gets no link; `leeway-mcp decisions` warns at start-up that loopback chat links are off', WPORT && wa.status === 403 && wl.page === null && /proved/.test(String(wl.why)) && /not a loopback address/.test(wlog), `${wa.status} ${wl.why}`);
-    check('decisionHostWarning: none for 127.0.0.1 or ::1, a warning for 0.0.0.0, :: and a LAN address', decisions.decisionHostWarning('127.0.0.1') === null && decisions.decisionHostWarning('::1') === null && ['0.0.0.0', '::', '192.168.1.5'].every((h) => /not a loopback address/.test(String(decisions.decisionHostWarning(h)))));
+    check('decisionHostWarning: none for 127.0.0.1, ::1 or localhost (it binds to a loopback address), a warning for 0.0.0.0, :: and a LAN address', ['127.0.0.1', '::1', 'localhost', 'LOCALHOST', 'localhost.'].every((h) => decisions.decisionHostWarning(h) === null) && ['0.0.0.0', '::', '192.168.1.5'].every((h) => /not a loopback address/.test(String(decisions.decisionHostWarning(h)))));
   }
   // a container or a remote session: the challenge would run in another network namespace or on another machine
   {

@@ -559,11 +559,12 @@ export function remoteSession(env = process.env, io = { platform: process.platfo
 
 /**
  * The start-up warning for a decision listener bound to a host that is not a loopback address (LEEWAY_DECISION_HOST or
- * --host): it answers no challenge, so chat-client links on a loopback base URL are off. Null for a loopback host.
+ * --host): it answers no challenge, so chat-client links on a loopback base URL are off. Null for a loopback host,
+ * localhost included (it binds to a loopback address).
  */
 export function decisionHostWarning(host) {
-  const h = normAddr(host);
-  if (loopbackIp(h)) return null;
+  const h = normAddr(host).replace(/\.$/, '');
+  if (loopbackIp(h) || h === 'localhost') return null;
   return `warning: the decision listener is bound to ${String(host).slice(0, 64)}, not a loopback address: it answers no decision-page challenge, so chat-client links on a loopback LEEWAY_DECISION_BASE_URL (the MCP Apps card button, elicitation prompts) are off; bind to 127.0.0.1, or use an https base URL`;
 }
 const normAddr = (a) => String(a ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:(?=\d{1,3}(\.\d{1,3}){3}$)/, '');
