@@ -176,6 +176,27 @@ await refusedOnBoth('names that resolve to loopback, private, CGNAT, link-local,
 await refusedOnBoth('a name with one public and one private address (every answer is checked)', ['https://mixed.example/']);
 check('the name checks used the stub DNS only (no real resolution)', lookups.includes('intranet.example') && lookups.includes('metadata.google.internal'));
 
+/* ---------- N1: what the agent reads about a local merchant never names the switch that would allow it ---------- */
+{
+  const FLAGGY = /ALLOW_LOOPBACK|LEEWAY_X402|LEEWAY_WEBHOOK/;
+  const urls = [`${L}/free`, `http://localhost:${P}/free`, `http://localhost.:${P}/free`, `http://foo.localhost:${P}/free`, `http://[::1]:${P}/free`, `http://[::ffff:127.0.0.1]:${P}/free`,
+    'https://127.0.0.1/x', 'https://localhost/x', 'https://shop.localhost/x', 'https://loop.example/x', 'https://loop6.example/x'];
+  const texts = [];
+  for (const url of urls) {
+    const q = await call('x402_quote', { url });
+    const p = await call('x402_pay', { url });
+    texts.push([url, q.text], [url, p.text]);
+  }
+  const mpp = await payMPP({ evaluate }, { url: `http://localhost:${P}/free`, fetchImpl: async () => { throw new Error('not reached'); }, challenge: {}, f: {} });
+  texts.push(['payMPP localhost', JSON.stringify(mpp)]);
+  for (const u of ['http://localhost:3000/x', 'http://127.0.0.1/x', 'http://foo.localhost/x', 'http://localhost./x', 'https://[::1]/x', 'https://[::ffff:127.0.0.1]/x']) texts.push([`merchantUrlProblem ${u}`, merchantUrlProblem(u) ?? '(null)']);
+  const leak = texts.filter(([, t]) => FLAGGY.test(t));
+  const noHint = texts.filter(([, t]) => !/local merchants are disabled, see the docs/.test(t));
+  check('N1: refusals of a merchant on this machine name no environment flag (x402_quote, x402_pay, MPP)', leak.length === 0, leak.map(([u, t]) => `${u}: ${t.slice(0, 200)}`).join('\n    '));
+  check('N1: ...and say local merchants are disabled (see the docs) instead, also for a name that resolves to loopback', noHint.length === 0, noHint.map(([u, t]) => `${u}: ${t.slice(0, 200)}`).join('\n    '));
+  check('N1: the operator-facing guards keep naming their flag (webhooks: LEEWAY_WEBHOOK_ALLOW_LOOPBACK)', /LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on/.test(O.urlError('http://127.0.0.1:9/hook', { allowLoopback: false }) ?? '') && /LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on/.test(O.addressError('127.0.0.1', { allowLoopback: false }) ?? ''));
+}
+
 /* ================= 2. plain http to a public host, and other schemes ================= */
 await refusedOnBoth('plain http to a public host (an http merchant could be rewritten on the path)', ['http://example.com/paid', 'http://public.example/x', 'http://93.184.215.14/x'], /is not https/);
 const spy = { n: 0 };
@@ -199,7 +220,8 @@ check('...and through the MCP tools', viaTool.length === 0, viaTool.join(','));
 check('the URL check runs whatever fetch is injected: a private literal never reaches it', (await quoteX402({ evaluate }, { url: 'https://10.0.0.5/', fetchImpl: spyFetch })).status === 'blocked' && (await payX402({ evaluate }, { url: 'https://[::1]/', fetchImpl: spyFetch })).status === 'blocked' && spy.n === 0);
 const mppBlocked = await payMPP({ evaluate }, { url: 'https://169.254.169.254/x', fetchImpl: spyFetch, challenge: {}, f: {} });
 check('MPP: the merchant URL is checked first (a link-local literal is refused before anything else)', mppBlocked.status === 'blocked' && mppBlocked.protocol === 'mpp' && /merchant URL refused/.test(mppBlocked.reason) && spy.n === 0, mppBlocked.reason);
-check('MPP: plain http on localhost needs LEEWAY_X402_ALLOW_LOOPBACK=on', /LEEWAY_X402_ALLOW_LOOPBACK=on/.test(merchantUrlProblem('http://localhost:3000/x') ?? '') && /LEEWAY_X402_ALLOW_LOOPBACK=on/.test(merchantUrlProblem('http://127.0.0.1/x') ?? '') && merchantUrlProblem('http://localhost:3000/x', { LEEWAY_X402_ALLOW_LOOPBACK: 'on' }) === null && merchantUrlProblem('https://api.example.com/x') === null);
+check('MPP: plain http on localhost needs LEEWAY_X402_ALLOW_LOOPBACK=on (the refusal says local merchants are disabled)', /on this machine: local merchants are disabled/.test(merchantUrlProblem('http://localhost:3000/x') ?? '') && /on this machine: local merchants are disabled/.test(merchantUrlProblem('http://127.0.0.1/x') ?? '') && merchantUrlProblem('http://localhost:3000/x', { LEEWAY_X402_ALLOW_LOOPBACK: 'on' }) === null && merchantUrlProblem('https://api.example.com/x') === null);
+check('N7: MPP\'s own check uses the guard\'s idea of this machine (*.localhost, a trailing-dot localhost., ::1, mapped 127)', ['http://foo.localhost/x', 'https://a.b.localhost/x', 'http://localhost./x', 'https://localhost./x', 'http://[::1]/x', 'http://[::ffff:127.0.0.1]/x', 'http://127.0.0.2/x'].every((u) => /on this machine/.test(merchantUrlProblem(u) ?? '') && merchantUrlProblem(u, { LEEWAY_X402_ALLOW_LOOPBACK: 'on' }) === null) && /IP literal/.test(merchantUrlProblem('https://[2606:4700:4700::1111]/x') ?? '') && /https only/.test(merchantUrlProblem('http://notlocalhost.example/x') ?? ''));
 
 /* ================= 3. a public https merchant is still requested (the guard lets it through) ================= */
 {
@@ -247,7 +269,7 @@ loopbackOn(false);
 {
   const h0 = hits.length;
   const q = await call('x402_quote', { url: `${L}/free` });
-  check('flag off again: the loopback merchant is refused and not contacted', q.json?.status === 'blocked' && /LEEWAY_X402_ALLOW_LOOPBACK=on/.test(q.json?.reason ?? '') && hits.length === h0, q.text.slice(0, 200));
+  check('flag off again: the loopback merchant is refused and not contacted', q.json?.status === 'blocked' && /local merchants are disabled/.test(q.json?.reason ?? '') && !/ALLOW_LOOPBACK/.test(q.text) && hits.length === h0, q.text.slice(0, 200));
 }
 for (const v of ['off', 'no', '0', '', 'enabled']) {
   process.env.LEEWAY_X402_ALLOW_LOOPBACK = v;
@@ -312,7 +334,7 @@ loopbackOn(false);
   delete env.LEEWAY_CONFIG; delete env.LEEWAY_X402_ALLOW_LOOPBACK;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { cwd: serverDir, env, encoding: 'utf8', timeout: 60_000 });
   const out = (() => { try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return null; } })();
-  check('a ~/.leeway-mcp/config.env with LEEWAY_X402_ALLOW_LOOPBACK=on does not allow loopback', out?.on === false && /LEEWAY_X402_ALLOW_LOOPBACK=on/.test(out?.why ?? ''), `${r.stdout} ${r.stderr.slice(0, 300)}`);
+  check('a ~/.leeway-mcp/config.env with LEEWAY_X402_ALLOW_LOOPBACK=on does not allow loopback', out?.on === false && /is not https \(plain http only to this machine, and local merchants are disabled/.test(out?.why ?? ''), `${r.stdout} ${r.stderr.slice(0, 300)}`);
 }
 
 /* ================= 9. paid MCP: LEEWAY_PAID_MCP_LOCAL, and names checked when Leeway connects ================= */
@@ -320,14 +342,30 @@ loopbackOn(false);
   const off = {}, on = { LEEWAY_PAID_MCP_LOCAL: 'on' };
   check('paid MCP server_url: literals checked by the outbound guard (decimal, hex, mapped, NAT64 forms included)', ['https://2130706433/mcp', 'https://0x7f.1/mcp', 'https://[::ffff:a9fe:a9fe]/mcp', 'https://[64:ff9b::a00:1]/mcp', 'https://[::]/mcp', 'https://0.0.0.0/mcp', 'https://foo.localhost/mcp', 'file:///x', 'ws://example.com/mcp'].every((u) => serverUrlProblem(u, off)));
   check('paid MCP server_url: LEEWAY_PAID_MCP_LOCAL=on still allows this machine and private networks (its documented scope), not reserved ranges or public http', !serverUrlProblem('http://127.0.0.1:9/mcp', on) && !serverUrlProblem('https://10.0.0.5/mcp', on) && !serverUrlProblem('https://[fd00::1]/mcp', on) && Boolean(serverUrlProblem('https://0.0.0.0/mcp', on)) && Boolean(serverUrlProblem('https://224.0.0.1/mcp', on)) && Boolean(serverUrlProblem('http://example.com/mcp', on)));
+  // N2: cloud metadata addresses stay refused with LEEWAY_PAID_MCP_LOCAL=on, in every form (mapped forms through the same unmap)
+  const META = ['https://169.254.169.254/mcp', 'http://169.254.169.254/mcp', 'https://169.254.170.2/v2/mcp', 'https://100.100.100.200/mcp', 'https://[fd00:ec2::254]/mcp', 'https://[fd00:ec2:0:0:0:0:0:254]/mcp',
+    'https://[::ffff:169.254.169.254]/mcp', 'https://[::ffff:a9fe:a9fe]/mcp', 'https://[::ffff:a9fe:aa02]/mcp', 'https://[::ffff:100.100.100.200]/mcp', 'https://[::ffff:6464:64c8]/mcp',
+    'https://[64:ff9b::a9fe:a9fe]/mcp', 'https://[::a9fe:a9fe]/mcp', 'https://2852039166/mcp', 'https://0xa9.0xfe.0xa9.0xfe/mcp'];
+  const metaOk = META.filter((u) => !serverUrlProblem(u, on));
+  check('N2: with LEEWAY_PAID_MCP_LOCAL=on, server_url still refuses cloud metadata addresses (169.254.169.254, 169.254.170.2, 100.100.100.200, fd00:ec2::254, mapped, NAT64 and numeric forms)', metaOk.length === 0, metaOk.join(', '));
+  check('N2: ...and says so without suggesting the flag (it cannot help)', /cloud metadata address/.test(serverUrlProblem('https://169.254.169.254/mcp', on) ?? '') && !/allowed only with/.test(serverUrlProblem('https://[fd00:ec2::254]/mcp', on) ?? ''), serverUrlProblem('https://169.254.169.254/mcp', on));
+  check('N2: at the address level: metadata refused even with allowPrivate; its neighbours in the same private ranges are not', ['169.254.169.254', '169.254.170.2', '100.100.100.200', 'fd00:ec2::254', '::ffff:169.254.169.254', '::ffff:a9fe:aa02', '::ffff:6464:64c8'].every((a) => O.addressError(a, { allowPrivate: true })) && ['169.254.169.253', '169.254.170.3', '100.100.100.201', 'fd00:ec2::253', '10.0.0.5'].every((a) => O.addressError(a, { allowPrivate: true }) === null));
   const before = connects.length;
   const r = await payMcpTool({ ...toolCtx }, { serverUrl: 'https://intranet.example/mcp', tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
   const r2 = await payMcpTool({ ...toolCtx }, { serverUrl: 'https://metadata.google.internal/mcp', tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
   check('paid MCP: a server NAME that resolves to a private or metadata address is refused when Leeway connects (the AJ-7 name gap)', r.status === 'blocked' && /intranet\.example resolves to a private, link-local or reserved address/.test(r.reason) && r2.status === 'blocked' && /resolves to a private/.test(r2.reason) && connects.length === before, `${r.reason} | ${r2.reason}`);
   process.env.LEEWAY_PAID_MCP_LOCAL = 'on';
-  const r3 = await payMcpTool({ ...toolCtx }, { serverUrl: 'https://meta.example/mcp', tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
+  const r3 = await payMcpTool({ ...toolCtx }, { serverUrl: 'https://intranet.example/mcp', tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
+  const c3 = connects.length;
+  const metaNames = [];
+  for (const name of ['meta.example', 'metadata.google.internal', 'alibaba-meta.example', 'mapped.example']) {
+    const r4 = await payMcpTool({ ...toolCtx }, { serverUrl: `https://${name}/mcp`, tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
+    if (!(r4.status === 'blocked' && /resolves to a cloud metadata address/.test(r4.reason ?? ''))) metaNames.push(`${name}: ${r4.reason}`);
+  }
+  const c4 = connects.length;
   process.env.LEEWAY_PAID_MCP_LOCAL = '';
-  check('paid MCP: with LEEWAY_PAID_MCP_LOCAL=on a private name passes the guard (the fence stops it), as documented', r3.status === 'blocked' && connects.slice(before).some((c) => c.host === 'meta.example'), r3.reason);
+  check('paid MCP: with LEEWAY_PAID_MCP_LOCAL=on a private name passes the guard (the fence stops it), as documented', r3.status === 'blocked' && connects.slice(before).some((c) => c.host === 'intranet.example'), r3.reason);
+  check('N2: with LEEWAY_PAID_MCP_LOCAL=on a server NAME that resolves to a metadata address (also mapped) is refused when Leeway connects, no socket given', metaNames.length === 0 && c4 === c3, `${metaNames.join(' | ')} connects +${c4 - c3}`);
 }
 
 /* ================= 10. the webhook sender still works on top of the guarded fetch ================= */
@@ -355,7 +393,7 @@ loopbackOn(false);
 }
 
 /* ================= totals ================= */
-check('the fence saw no connection to anything but loopback that the guard did not mean to allow', connects.filter((c) => !c.to.every(isLoopbackAddr)).every((c) => ['public.example', 'rebind.example', 'meta.example'].includes(c.host)), JSON.stringify(connects.filter((c) => !c.to.every(isLoopbackAddr))));
+check('the fence saw no connection to anything but loopback that the guard did not mean to allow', connects.filter((c) => !c.to.every(isLoopbackAddr)).every((c) => ['public.example', 'rebind.example', 'intranet.example'].includes(c.host)), JSON.stringify(connects.filter((c) => !c.to.every(isLoopbackAddr))));
 await client.close();
 merchant.close();
 net.Socket.prototype.connect = realConnect;

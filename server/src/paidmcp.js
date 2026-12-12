@@ -68,7 +68,7 @@ export const MAX_CHALLENGE_CHARS = 65536;
  * Why `serverUrl` cannot be a paid MCP server Leeway talks to, or null. Streamable HTTP only (a stdio server has no
  * host the policy could name); https; no credentials in the URL, no fragment. Checked by the outbound guard (urlError,
  * outbound.js): this machine and private networks (plain http on loopback; loopback, private and link-local IP
- * literals on https) only with LEEWAY_PAID_MCP_LOCAL=on. A host NAME is checked again when Leeway connects (S49): the
+ * literals on https) only with LEEWAY_PAID_MCP_LOCAL=on, and cloud metadata addresses never. A host NAME is checked again when Leeway connects (S49): the
  * probe goes through the guarded fetch, whose lookup refuses a name with any loopback, private, link-local or reserved
  * address (unless LEEWAY_PAID_MCP_LOCAL=on) and connects to the address it checked.
  */
@@ -85,7 +85,8 @@ export function serverUrlProblem(serverUrl, e = process.env) {
   }
   if (u.username || u.password) return 'server_url must not carry credentials';
   const why = urlError(u.href, { allowLoopback: local, allowPrivate: local, flag: FLAG });
-  if (why) return `server_url names this machine or a private network (${u.hostname}: ${why}): allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env`;
+  // with LEEWAY_PAID_MCP_LOCAL=on the guard still refuses cloud metadata addresses (and reserved ranges): the flag cannot help
+  if (why) return local ? `server_url is refused (${u.hostname}: ${why})` : `server_url names this machine or a private network (${u.hostname}: ${why}): allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env`;
   if (u.hash) return 'server_url must not carry a fragment';
   if (/^0x[0-9a-f]{40}$/i.test(u.hostname)) return 'server_url host looks like an address: paid MCP servers are identified by their host';
   return null;
