@@ -25,6 +25,19 @@
 
 <br />
 
+## Give your agent a wallet with limits in 5 minutes
+
+```bash
+npx -y leeway-mcp new x402-agent my-agent
+cd my-agent && npm install && npm start
+```
+
+A TypeScript agent on the Vercel AI SDK that pays for data over x402, with Leeway in front of its wallet. One budget session covers the small payments, a larger payment waits until you approve it in the terminal, and the hash-chained ledger verifies at the end. Testnet only (Base Sepolia), a throwaway key that holds nothing, no API key needed; Node.js 22.18 or later. Walk-through: [docs/tutorials/x402-agent.md](docs/tutorials/x402-agent.md).
+
+**`leeway-mcp new` is available from 1.4.0.** On an earlier version, [try Leeway in 60 seconds](#try-it-in-60-seconds) from a clone instead.
+
+Other starters (`npx -y leeway-mcp new` lists them): `cloudflare-agent` (Cloudflare Agents' `withX402Client` with Leeway deciding each payment, preview), `pydantic-ai` (Python, a parked payment becomes a deferred tool call) and `mcp-budget` (Claude Code, Cursor and VS Code configs with testnet limits and one budget session).
+
 **Leeway** is open-source guardrails for AI agents that touch money. Agents can read markets, check risk, swap, pay for APIs and trade tokenized stocks, but every spend is **simulated first**, checked by **limits enforced in code**, and sent to **a human in Telegram** when it matters. The model never sees a private key.
 
 <p align="center">
