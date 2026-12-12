@@ -143,7 +143,8 @@ const SHAPE_TOKEN = `${'A'.repeat(300)}.${'A'.repeat(43)}`;
 /**
  * Why a chat-client link cannot be minted right now, or null when it can: decision links on, an owner key whose
  * encrypted file is on this server, a base URL the passphrase may travel to, with no user name or password, on which
- * a link fits DECIDE_PAGE_RE (so doctor, the start-up log and the card agree), and no team setting. The messages never
+ * a link fits DECIDE_PAGE_RE (so doctor, the start-up log and the card agree), written in canonical form (it equals its
+ * parsed origin plus path), and no team setting. The messages never
  * repeat the base URL (it may carry credentials).
  */
 export function elicitationLinkProblem() {
@@ -157,6 +158,9 @@ export function elicitationLinkProblem() {
   if (u.username || u.password) return 'LEEWAY_DECISION_BASE_URL carries a user name or password: a link handed to the MCP client would carry them too (remove them from the base URL)';
   if (!(base.startsWith('https://') || (base.startsWith('http://') && loopbackHost(u.hostname)))) return 'LEEWAY_DECISION_BASE_URL is plain http on a non-loopback host: the page would refuse the passphrase';
   if (!DECIDE_PAGE_RE.test(`${base}/decide?t=${SHAPE_TOKEN}`)) return 'LEEWAY_DECISION_BASE_URL does not have the shape a chat-client link needs: https on a plain DNS name or IPv4 address, or http on 127.x.x.x, localhost or [::1]; an optional port; a path of plain segments (letters, digits, . _ ~ -); no query or fragment';
+  // one spelling only: what the URL parser prints (lowercase scheme and host, no default port, no leading zeros or other
+  // alternative address forms), so the host the card and the page name is the one the browser reaches
+  if (base !== u.origin + (u.pathname === '/' ? '' : u.pathname)) return 'LEEWAY_DECISION_BASE_URL is not in canonical form: write it as a URL parser prints it (lowercase scheme and host, no default port, no leading zeros or other alternative spellings of the address)';
   return null;
 }
 

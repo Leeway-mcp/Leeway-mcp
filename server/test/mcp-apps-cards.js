@@ -309,6 +309,10 @@ check('card data: bidi controls and zero-width characters are removed; markup st
     ['https://leeway.example.com/a b', /shape/],
     ['https://leeway.example.com/x?y=1', /shape/],
     ['https://leeway.example.com/x#y', /shape/],
+    [`http://127.0.0.010:${port}`, /canonical/],
+    ['https://LEEWAY.example.com', /canonical/],
+    ['https://leeway.example.com:443', /canonical/],
+    [`http://127.1:${port}`, /shape|canonical/],
   ];
   const results = [];
   for (const [b, why] of bases) {
@@ -316,7 +320,7 @@ check('card data: bidi controls and zero-width characters are removed; markup st
     const problem = decisions.elicitationLinkProblem();
     results.push({ b, ok: why.test(String(problem)) && decidePageFor(id) === null && elicitationParams(id) === null && !String(problem).includes('hunter2pw') && !String(problem).includes(b) });
   }
-  check(`elicitationLinkProblem refuses a base URL with a user name or password and ${bases.length - 3} that do not fit the link pattern; no card link and no elicitation for any of them`, results.every((r) => r.ok), results.filter((r) => !r.ok).map((r) => r.b).join(' | '));
+  check(`elicitationLinkProblem refuses ${bases.length} base URLs (a user name or password, outside the link pattern, or not in canonical form such as a leading-zero address, an uppercase host or a default port); no card link and no elicitation for any of them`, results.every((r) => r.ok), results.filter((r) => !r.ok).map((r) => r.b).join(' | '));
   const doctorRows = [];
   for (const b of [bases[0][0], bases[3][0], bases[4][0]]) { process.env.LEEWAY_DECISION_BASE_URL = b; doctorRows.push(await row()); }
   check('doctor agrees with the card for those base URLs (no decision-page button) and never prints the credentials', doctorRows.every((r) => /no decision-page button/.test(r) && !/✓/.test(r)) && doctorRows.every((r) => !r.includes('hunter2pw')), doctorRows.join(' || ').slice(0, 400));
