@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "leeway": {
+      "command": "npx",
+      "args": ["-y", "leeway-mcp"],
+      "env": {
+        "LEEWAY_PROFILE": "payments",
+        "LEEWAY_EXECUTION": "on",
+        "LEEWAY_EXECUTION_CHAINS": "base-sepolia",
+        "LEEWAY_DAILY_LIMIT_USD": "5",
+        "LEEWAY_PER_TX_LIMIT_USD": "1",
+        "LEEWAY_HARD_CAP_USD": "2",
+        "LEEWAY_MICRO_ALLOWANCE_USD": "0",
+        "LEEWAY_REQUIRE_APPROVAL": "true"
+      }
+    }
+  }
+}

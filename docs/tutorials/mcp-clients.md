@@ -134,6 +134,19 @@ C62FB7006ACBD4F0  pending   $0.8      Pay $0.8 USDC to 127.0.0.1 for http://127.
 
 Approve with the Telegram button or `npx -y leeway-mcp approve <approval_id>`, which needs your owner key: without one it is refused, and the agent's hint above says to create it first (`npx -y leeway-mcp owner-key init`, in your own terminal). The approval is bound to that exact payment, expires after 15 minutes and works once; the agent then calls `x402_pay` again with the `approval_id`.
 
+## The same as a folder: `leeway-mcp new mcp-budget`
+
+From 1.4.0, one command writes the `payments` setup above for all three clients at once, plus a budget session you start as the owner. Configuration only: no code, no key, signing on Base Sepolia only.
+
+```bash
+npx leeway-mcp new mcp-budget my-agent-budget
+cd my-agent-budget
+npm install
+npm run check
+```
+
+You get `.mcp.json` (Claude Code, project scope), `.cursor/mcp.json` and `.vscode/mcp.json`, all starting the same server entry as the install links (`npx -y leeway-mcp`) with `LEEWAY_PROFILE=payments`, `LEEWAY_EXECUTION_CHAINS=base-sepolia`, $5 a day, $1 per payment, a $2 hard cap and `LEEWAY_MICRO_ALLOWANCE_USD=0` (no payment passes on its own), and `budget.json`. `npm run check` refuses a mainnet chain, an auto-approve setting, a key or token in a config, approvals turned off, clients that disagree and a session above the limits, then prints your next commands: `owner-key init`, `init-wallet` and the exact `session start` for `budget.json`. None of the configs tells a client to run `x402_pay` without asking: the budget session is the "approve once", and it lives in Leeway, where the agent cannot widen it. `server/test/template-mcp-budget.js` checks all of this.
+
 ## What just happened
 
 The client starts `npx -y leeway-mcp` as a local process; the profile in its `env` decides which tools the agent sees, and the limits live in the server, not in the conversation, so no prompt can change them. With `readonly`, nothing can sign. With `payments` on testnet, anything above your limits waits for you.
