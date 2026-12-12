@@ -129,6 +129,19 @@ check('CLI sanctions status: a pinned list is marked pinned', cPinned.status ===
 const cStart = cli(['ledger', 'verify'], { LEEWAY_SANCTIONS_FILE: SWAP, LEEWAY_SANCTIONS_FILE_SHA256: SHA });
 check('closed: other commands refuse to start on a pin mismatch', cStart.status === 1 && /refusing to start: invalid configuration/.test(cStart.stderr) && /LEEWAY_SANCTIONS_FILE_SHA256/.test(cStart.stderr), cStart.stderr.slice(0, 300));
 
+// review 1.5.0 P3: the whole pin-mismatch error in the refusal, a hint to pin an unpinned list, the doctor fix line
+const SWAP_SHA = createHash('sha256').update(fs.readFileSync(SWAP)).digest('hex');
+check('brokenReason keeps the whole pin-mismatch error (the file\'s hash and the pinned one), not the first 160 characters', S.screenReasons(['0x' + '12'.repeat(20)], swapped)[0].includes(`pins ${SHA}`) && S.screenReasons(['0x' + '12'.repeat(20)], swapped)[0].includes(SWAP_SHA), S.screenReasons(['0x' + '12'.repeat(20)], swapped)[0]);
+const cUnpinned = cli(['sanctions', 'status'], { LEEWAY_SANCTIONS_FILE: LIST });
+check('CLI sanctions status: an unpinned extra list gets the hint with its own hash; a pinned one and the bundled list do not', cUnpinned.status === 0 && cUnpinned.stdout.includes(`not pinned: set LEEWAY_SANCTIONS_FILE_SHA256=${SHA}`) && (cUnpinned.stdout.match(/not pinned:/g) ?? []).length === 1 && !/not pinned:/.test(cPinned.stdout), cUnpinned.stdout);
+const doctor = (env) => { const r = spawnSync(process.execPath, [SERVER, 'doctor'], { env: { ...BASE, ...env }, encoding: 'utf8', timeout: 60000 }); return r.stdout + r.stderr; };
+const dUnpinned = doctor({ LEEWAY_SANCTIONS_FILE: LIST });
+check('doctor: an unpinned extra list says how to pin it (its own hash)', dUnpinned.includes(`not pinned: set LEEWAY_SANCTIONS_FILE_SHA256=${SHA}`) && !doctor({ LEEWAY_SANCTIONS_FILE: LIST, LEEWAY_SANCTIONS_FILE_SHA256: SHA }).includes('not pinned:'), dUnpinned.split('\n').filter((l) => /screening/.test(l)).join(' | '));
+const dOpen = doctor(OPEN), dClosed = doctor({ LEEWAY_SANCTIONS_FILE: SWAP, LEEWAY_SANCTIONS_FILE_SHA256: SHA });
+const fixOf = (out) => { const ls = out.split('\n'), i = ls.findIndex((l) => /recipient screening/.test(l)); return ls.slice(i, i + 3).join(' | '); };
+check('doctor, open mode with a pin mismatch: the fix names the file\'s new hash to pin after checking it, or restoring the pinned file', fixOf(dOpen).includes(`LEEWAY_SANCTIONS_FILE_SHA256=${SWAP_SHA}`) && /put the pinned file back/.test(fixOf(dOpen)) && /unset LEEWAY_SANCTIONS_ON_ERROR/.test(fixOf(dOpen)), fixOf(dOpen));
+check('doctor, closed mode with a pin mismatch: the same fix, not "reinstall leeway-mcp"', fixOf(dClosed).includes(`LEEWAY_SANCTIONS_FILE_SHA256=${SWAP_SHA}`) && !/reinstall/.test(fixOf(dClosed)), fixOf(dClosed));
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${passed + failed} screening pin checks FAILED` : `\nall ${passed} screening pin checks passed`);
 process.exit(failed ? 1 : 0);

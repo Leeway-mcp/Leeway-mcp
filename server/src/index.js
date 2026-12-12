@@ -740,7 +740,7 @@ switch (cmd) {
         const st = S.sanctionsStatus();
         if (argv.includes('--json')) { console.log(JSON.stringify(st, null, 2)); break; }
         console.log(`recipient screening: ${st.enabled ? (st.broken ? 'ON, FAILING CLOSED (every spend is refused)' : 'on') : 'off'} (${st.why})`);
-        for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}\n    file sha256 ${l.file_sha256}${l.pinned ? ' (pinned by LEEWAY_SANCTIONS_FILE_SHA256)' : ''} · addresses sha256 ${l.addresses_sha256}`);
+        for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}\n    file sha256 ${l.file_sha256}${l.pinned ? ' (pinned by LEEWAY_SANCTIONS_FILE_SHA256)' : ''} · addresses sha256 ${l.addresses_sha256}${!l.pinned && l.label === 'LEEWAY_SANCTIONS_FILE' ? `\n    not pinned: set LEEWAY_SANCTIONS_FILE_SHA256=${l.file_sha256} in the MCP client config env (environment only), so another file at that path is refused` : ''}`);
         if (st.enabled) console.log(`  if the extra list cannot be used: ${st.onError === 'open' ? 'OPEN (LEEWAY_SANCTIONS_ON_ERROR=open: skipped, screening with the bundled list only)' : 'closed (the server refuses to start)'}; the bundled list always fails closed`);
         for (const x of st.skipped) console.log(`  SKIPPED: ${x.label} ${x.file}: ${S.skippedWhy(x)}`);
         for (const e of st.errors) console.log(`  error: ${e}`);

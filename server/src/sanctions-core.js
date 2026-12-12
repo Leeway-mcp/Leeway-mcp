@@ -12,8 +12,8 @@ const lc = (s) => String(s ?? '').toLowerCase();
 
 /** Why a spend is refused for a listed address: names the list and its date (the text every channel and the agent see). */
 export const sanctionsReason = (h) => `sanctioned address (${h.list}, list dated ${h.list_date}): ${h.address} is on the list; hard deny: no approval, grant, session or mandate covers it`;
-/** Why everything is refused while the list cannot be used. */
-export const brokenReason = (s) => `recipient screening is on but its list cannot be used (${(s.errors?.[0] ?? 'unknown error').slice(0, 160)}): every spend is refused until the list is fixed or refreshed (fail closed)`;
+/** Why everything is refused while the list cannot be used (the first error, up to 400 characters: a pin mismatch names a path and two hashes). */
+export const brokenReason = (s) => `recipient screening is on but its list cannot be used (${(s.errors?.[0] ?? 'unknown error').slice(0, 400)}): every spend is refused until the list is fixed or refreshed (fail closed)`;
 /** The structured record of the hits a refusal carries (ledger `sanctioned`, radar): [{address, list, list_date}]. */
 export const hitList = (hits, s) => [...hits].map((a) => { const h = s.map.get(a); return { address: a, list: h.list, list_date: h.list_date }; });
 

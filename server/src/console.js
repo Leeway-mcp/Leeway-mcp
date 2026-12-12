@@ -172,6 +172,18 @@ function channelChecks(env, { ok, warn, bad }, { cardPage = null } = {}) {
 }
 
 /**
+ * The fix for a pinned extra list whose bytes changed (sanctions.js readListFile): check the new file, then pin its hash,
+ * or put the pinned file back. Null when no error is a pin mismatch.
+ */
+function pinMismatchFix(errors) {
+  for (const e of errors ?? []) {
+    const m = /has SHA-256 ([0-9a-f]{64}), LEEWAY_SANCTIONS_FILE_SHA256 pins/.exec(String(e));
+    if (m) return `LEEWAY_SANCTIONS_FILE is not the file you pinned. If you replaced it on purpose (a refresh with \`leeway-mcp sanctions update\`), check it, then pin it in the MCP client config env: LEEWAY_SANCTIONS_FILE_SHA256=${m[1]} (and restart); if you did not, put the pinned file back`;
+  }
+  return null;
+}
+
+/**
  * The decision-page button on the MCP Apps card (unreleased preview, card.js). No row unless LEEWAY_MCP_APPS=preview.
  * `problem`: decisions.js checkDecisionPage, run by doctor (the card's own check; on a loopback base URL, the challenge
  * to whatever listens there now).
@@ -363,11 +375,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // custom list never hides a stale OFAC list)
   const sx = sanctionsStatus();
   if (!sx.enabled) warn('recipient screening', `off (${sx.why})`, 'unset LEEWAY_SANCTIONS to screen recipients against the bundled OFAC SDN list (docs/SCREENING.md)');
-  else if (sx.broken) bad('recipient screening', `on, but the list cannot be used: ${sx.errors[0]} (every spend is refused and the server refuses to start)`, 'reinstall or update leeway-mcp, fix LEEWAY_SANCTIONS_FILE, or refresh it with `leeway-mcp sanctions update --out <file>`; LEEWAY_SANCTIONS=off turns screening off');
+  else if (sx.broken) bad('recipient screening', `on, but the list cannot be used: ${sx.errors[0]} (every spend is refused and the server refuses to start)`, pinMismatchFix(sx.errors) ?? 'reinstall or update leeway-mcp, fix LEEWAY_SANCTIONS_FILE, or refresh it with `leeway-mcp sanctions update --out <file>`; LEEWAY_SANCTIONS=off turns screening off');
   else {
-    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses, ${l.ageDays} day${l.ageDays === 1 ? '' : 's'} old${l.pinned ? ', pinned' : ''})`).join(' + ');
+    // an extra list without LEEWAY_SANCTIONS_FILE_SHA256: say how to pin it (another file at that path would be used as it is)
+    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses, ${l.ageDays} day${l.ageDays === 1 ? '' : 's'} old${l.pinned ? ', pinned' : l.label === 'LEEWAY_SANCTIONS_FILE' ? `, not pinned: set LEEWAY_SANCTIONS_FILE_SHA256=${l.file_sha256} so another file is refused` : ''})`).join(' + ');
     // LEEWAY_SANCTIONS_ON_ERROR=open skipped the extra list: screening runs on the bundled list alone, and doctor says so
-    if (sx.skipped.length) warn('recipient screening', `on · ${lists} · SKIPPED (LEEWAY_SANCTIONS_ON_ERROR=open): ${sx.skipped.map((x) => x.error).join('; ')}`, 'fix or re-pin LEEWAY_SANCTIONS_FILE (LEEWAY_SANCTIONS_FILE_SHA256), or unset LEEWAY_SANCTIONS_ON_ERROR to fail closed; every spend records the skipped list in its ledger entry');
+    if (sx.skipped.length) warn('recipient screening', `on · ${lists} · SKIPPED (LEEWAY_SANCTIONS_ON_ERROR=open): ${sx.skipped.map((x) => x.error).join('; ')}`, `${pinMismatchFix(sx.skipped.map((x) => x.error)) ?? 'fix LEEWAY_SANCTIONS_FILE, or refresh it with `leeway-mcp sanctions update --out <file>`'}; or unset LEEWAY_SANCTIONS_ON_ERROR to fail closed. Until then every spend records the skipped list in its ledger entry`);
     else if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
     else ok('recipient screening', `on · ${lists} · a listed counterparty or recipient is a hard deny`);
   }
