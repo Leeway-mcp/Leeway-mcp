@@ -950,6 +950,26 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   check('NF-2: the counter noted only in the ledger still sets the floor', !p3.ok && /counter went backwards/.test(p3.error), p3.error || '');
 }
 {
+  // re-check NF-3: the passkeys.json lock held elsewhere when a revocation is recorded: the ledger revocation stands and the
+  // result says passkeys.json is pending (no error for a revocation that was recorded); the next write adds the copy
+  const pkLock = `${passkeys.passkeysFile}.lock`;
+  const K3 = new SoftAuth(-7);
+  const en3 = await enroll(K3, 'nf3');
+  const e3 = passkeys.confirmEnrollment(en3.token, { code: en3.code, signer });
+  const { LOCK } = await import('../src/lockfile.js');
+  fs.writeFileSync(pkLock, JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'someone-else', started: new Date().toISOString() }));
+  const wait = LOCK.waitMs;
+  LOCK.waitMs = 300;
+  let res = null, err = '';
+  try { res = passkeys.revokePasskey(e3.cred, { signer }); } catch (e) { err = e.message; } finally { LOCK.waitMs = wait; fs.rmSync(pkLock, { force: true }); }
+  const rec3 = revOf(e3.cred);
+  check('NF-3: with the passkeys.json lock held, a revocation recorded in the ledger is reported as revoked, passkeys.json pending', !err && res?.cred === e3.cred && res.signed === true && /passkeys\.json is locked/.test(res.storePending ?? '') && rec3.some((x) => x.source === 'ledger' && x.status === 'signed') && !rec3.some((x) => x.source === 'store'), err || JSON.stringify(res));
+  check('NF-3: ... and the passkey approves nothing from then on', !passkeys.activeCredentials().some((x) => x.cred === e3.cred));
+  const K4 = new SoftAuth(-7), en4 = await enroll(K4, 'nf3-next');
+  passkeys.confirmEnrollment(en4.token, { code: en4.code, signer });
+  check('NF-3: the next write to passkeys.json adds the copy of that signed revocation', revOf(e3.cred).some((x) => x.source === 'store' && x.status === 'signed'));
+}
+{
   // F4: decide() refuses an approval when the ledger already holds a decision for that id; a deny is still recorded
   const P4 = new SoftAuth(-8, { counter: false });
   const en = await enroll(P4, 'f4');

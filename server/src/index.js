@@ -1079,7 +1079,10 @@ switch (cmd) {
         const ref = resign ? opt('resign', null) : argv.slice(2).find((a) => !a.startsWith('--') && a !== opt('reason', null));
         const signer = ownerKeyConfigured() && !unsigned ? unlockOwnerKey(await promptPassphrase(`Owner passphrase (signs the revocation${resign ? '' : '; Ctrl+C and add --unsigned to revoke without it'}): `)) : null;
         const r = revokePasskey(ref, { reason: opt('reason', null), signer, unsigned, resign });
-        if (resign) console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''}: its revocation is now signed with the owner key.`);
+        // the ledger entry is the revocation; passkeys.json not updated (its lock held elsewhere) is reported, exit 0 (NF-3)
+        if (r.storePending) console.error(`Note: passkeys.json was not updated (${r.storePending}). ${r.signed ? 'Its copy of the revocation will be added on the next write to it' : 'It still lists the passkey until the next passkey change'}; the ledger entry already counts.`);
+        if (resign) console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''}: its revocation is now signed with the owner key${r.storePending ? ' (ledger); the passkeys.json copy will be added on the next write' : ''}.`);
+        else if (r.storePending) console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''} revoked (ledger)${r.signed ? ', signed with the owner key' : ''}: it approves nothing from now on.${r.signed ? ' The passkeys.json copy will be added on the next write.' : ''}${ownerKeyConfigured() && !r.signed ? ' The revocation is unsigned: sign it later with `leeway-mcp passkey revoke --resign ' + r.cred + '` (owner passphrase).' : ''}`);
         else console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''} revoked${r.signed ? ', signed with the owner key' : ''}: recorded in the ledger, it approves nothing from now on (approved requests it signed and not used yet are void too, with an owner key).${ownerKeyConfigured() && !r.signed ? ' The revocation is unsigned: sign it later with `leeway-mcp passkey revoke --resign ' + r.cred + '` (owner passphrase).' : ''}`);
         break;
       }

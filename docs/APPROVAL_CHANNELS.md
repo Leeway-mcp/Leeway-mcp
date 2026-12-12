@@ -142,6 +142,7 @@ npx leeway-mcp passkey revoke --resign <id>         # signs that revocation late
 - **Without an owner key** passkeys cannot approve and `passkey add` is refused (since 1.3.0): an unsigned enrollment proves nothing. Run `leeway-mcp owner-key init` first.
 - **Team mode**: unchanged. A link only denies, so there is no passkey button.
 - **Synced passkeys** (iCloud Keychain, Google Password Manager, most password managers) are copied to every device of that account: whoever controls the account can approve. A security key or a device-bound passkey is stronger. `passkey list` shows which is which.
+- `passkey revoke` records the revocation in the ledger first; that entry is what counts. If `passkeys.json` cannot be updated right then (another process holds its lock), it prints `revoked (ledger)` with a note that the `passkeys.json` copy will be added on the next write, and exits 0.
 - A refused assertion counts as a wrong attempt (`link_auth_failed`, `by: passkey`). The ledger records which passkey approved (a hash of its credential id, never the id) and its signature counter.
 ## Approvals opened from the chat client (preview)
 

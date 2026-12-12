@@ -685,10 +685,16 @@ export function revokePasskey(ref, { reason = null, signer = null, unsigned = fa
   const sign = sig ? (body) => ({ via: 'owner', sig: signAsOwner(signer, revokePayload(body)) }) : null;
   const entry = recordPasskeyEvent('passkey_revoked', { cred: e.cred, label, reason, ...(sign && { sign }) }, now);
   if (entry?.proof) revokedSeen.add(entry.cred);
-  updateStore((d) => {
-    d.credentials = d.credentials.filter((x) => x.cred !== e.cred);
-    delete d.counters[e.cred];
-    if (entry?.proof && !(d.revocations ?? []).some((x) => x.proof?.sig === entry.proof.sig)) d.revocations = [...(d.revocations ?? []), { cred: entry.cred, label: entry.label ?? '', reason: entry.reason ?? null, at: entry.at, anchor: entry.anchor, proof: entry.proof }];
-  });
-  return { cred: e.cred, label, signed: Boolean(entry?.proof) };
+  // the ledger entry is the revocation: from here on it is in force whatever happens to passkeys.json. When that file cannot
+  // be changed now (its lock is held, or the write fails), say so instead of failing a revocation that was recorded
+  // (re-check NF-3): the owner-signed copy is added by the next write (keepSignedCopies)
+  let storePending = null;
+  try {
+    updateStore((d) => {
+      d.credentials = d.credentials.filter((x) => x.cred !== e.cred);
+      delete d.counters[e.cred];
+      if (entry?.proof && !(d.revocations ?? []).some((x) => x.proof?.sig === entry.proof.sig)) d.revocations = [...(d.revocations ?? []), { cred: entry.cred, label: entry.label ?? '', reason: entry.reason ?? null, at: entry.at, anchor: entry.anchor, proof: entry.proof }];
+    });
+  } catch (err) { storePending = String(err?.message ?? err); }
+  return { cred: e.cred, label, signed: Boolean(entry?.proof), ...(storePending && { storePending }) };
 }
