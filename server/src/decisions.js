@@ -6,7 +6,8 @@
 //   {v: 2, id, h: the approval's paramsHash, a: the agent that asked (multi-agent mode) or null, c: a digest of what
 //    the owner is shown (summary, value, reasons, counterparty, agent, expiry), d: approve | deny, iat, exp}
 // A token is valid for that one approval, those exact parameters, that agent, that text, that one decision, and only
-// until exp = min(the approval's expiry, issued + LEEWAY_DECISION_LINK_TTL_MIN, default 15 min, at most 60). All of it
+// until exp = min(the approval's expiry, issued + LEEWAY_DECISION_LINK_TTL_MIN, default 15 min, at most 60;
+// a chat-client link on a plain-http loopback base URL: at most LOOPBACK_CHAT_TTL_MIN). All of it
 // is checked again against the stored request, and once more under the approvals lock when the decision is written.
 // Tokens are derived, never stored: approvals.json holds nothing that mints a link, and no tool returns one.
 //
@@ -75,6 +76,8 @@ export const decisionSecretFile = env.LEEWAY_DECISION_SECRET_FILE || path.join(o
 // how long a link works at most (it never outlives its approval). Lower is stricter: a config file may only lower it.
 const LINK_TTL_MIN = numEnv('LEEWAY_DECISION_LINK_TTL_MIN', 15, { min: 0, max: 60, minExclusive: true, failClosed: 0 });
 const MAX_TTL_MS = 60 * 60_000;
+// a chat-client link on a plain-http loopback base URL (MCP Apps card, elicitation) lives at most this long
+export const LOOPBACK_CHAT_TTL_MIN = 5;
 const SKEW_MS = 2 * 60_000;
 const MAX_PASS_TRIES = 5; // wrong passphrases or codes per request
 const GLOBAL_FAILS = 10, GLOBAL_WINDOW_MS = 60 * 60_000, LOCK_MS = 15 * 60_000; // across requests (counted from the ledger too)
@@ -118,11 +121,11 @@ export const contentDigest = (r) => crypto.createHash('sha256').update(stable({ 
  * Mints the token for one decision on one stored approval record. `channel: 'elicit'` (approve only) marks a chat-client
  * link (see the header); without it the token is exactly what it always was.
  */
-export function mintToken(record, decision, now = Date.now(), { channel = null } = {}) {
+export function mintToken(record, decision, now = Date.now(), { channel = null, maxMin = LINK_TTL_MIN } = {}) {
   const k = macKey();
   if (!k) throw new Error('no decision-link secret');
   if (channel != null && !(channel === ELICIT_CHANNEL && decision === 'approve')) throw new Error('a chat-client link can only be an approve link');
-  const exp = Math.min(Date.parse(record.expiresAt), now + LINK_TTL_MIN * 60_000);
+  const exp = Math.min(Date.parse(record.expiresAt), now + Math.min(LINK_TTL_MIN, maxMin) * 60_000);
   const body = b64u(stable({ v: 2, id: record.id, h: record.paramsHash, a: record.agentId ?? null, c: contentDigest(record), d: decision, iat: now, exp, ...(channel && { ch: channel }) }));
   return `${body}.${b64u(hmac(k, body))}`;
 }
@@ -172,7 +175,9 @@ export function elicitationLink(id, now = Date.now()) {
   if (elicitationLinkProblem()) return null;
   const r = getApprovalRecord(id);
   if (!r || r.status !== 'pending' || LEGACY_ID.test(r.id)) return null;
-  const t = mintToken(r, 'approve', now, { channel: ELICIT_CHANNEL });
+  // on a plain-http loopback base URL the check that the page is Leeway's ran when the link was minted: keep the gap
+  // between that check and the link's use short (LOOPBACK_CHAT_TTL_MIN)
+  const t = mintToken(r, 'approve', now, { channel: ELICIT_CHANNEL, ...(decisionBaseUrl().startsWith('http://') && { maxMin: LOOPBACK_CHAT_TTL_MIN }) });
   return { url: `${decisionBaseUrl()}/decide?t=${t}`, expiresAt: new Date(JSON.parse(Buffer.from(t.split('.')[0], 'base64url')).exp).toISOString() };
 }
 

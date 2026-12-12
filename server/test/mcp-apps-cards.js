@@ -129,7 +129,13 @@ check('preview: a parked send_transaction card carries decide.page', page1 && ty
 check('the link is the owner\'s own decision page: the base URL, /decide, one token', page1.url.startsWith(`${BASE}/decide?t=`) && [...new URL(page1.url).searchParams.keys()].join() === 't');
 const pl = payloadOf(page1.url);
 check('the token is a chat-client approve token bound to this request, its parameters and agent (ch: elicit, no deny twin)', pl.v === 2 && pl.d === 'approve' && pl.ch === decisions.ELICIT_CHANNEL && pl.id === rec1.id && pl.h === rec1.paramsHash && pl.a === null && pl.c === decisions.contentDigest(rec1));
-check('the token checks out against the store and expires with the link (at most 15 minutes, never after the request)', decisions.checkToken(new URL(page1.url).searchParams.get('t')).ok && Date.parse(page1.expires_at) <= Date.parse(rec1.expiresAt) && Date.parse(page1.expires_at) - Date.now() <= 15 * 60_000 + 1000);
+check('the token checks out against the store and expires with the link (on a plain-http loopback base at most 5 minutes, never after the request)', decisions.LOOPBACK_CHAT_TTL_MIN === 5 && decisions.checkToken(new URL(page1.url).searchParams.get('t')).ok && Date.parse(page1.expires_at) <= Date.parse(rec1.expiresAt) && Date.parse(page1.expires_at) - Date.now() <= 5 * 60_000 + 1000);
+{
+  process.env.LEEWAY_DECISION_BASE_URL = 'https://leeway.example.com';
+  const l = decisions.elicitationLink(rec1.id);
+  process.env.LEEWAY_DECISION_BASE_URL = BASE;
+  check('an https base URL keeps the usual link lifetime (LEEWAY_DECISION_LINK_TTL_MIN, 15 here)', l && Math.abs(Date.parse(l.expiresAt) - Math.min(Date.parse(rec1.expiresAt), Date.now() + 15 * 60_000)) < 2000, l?.expiresAt);
+}
 process.env.LEEWAY_MCP_APPS = 'preview';
 const offPark2 = await park(off); // the card-off server, now with the owner key too
 check('the result text (what the model and text-only hosts read) is the same as with the card off; only _meta differs', offPark2.r._meta === undefined && same(normalize(p1.out), normalize(offPark2.out)) && !/decide\?t=/.test(textOf(p1.r)));
@@ -483,7 +489,7 @@ const walk = (e, f) => { f(e); e.children.forEach((c) => walk(c, f)); };
 const flush = () => new Promise((r) => setImmediate(r));
 const ALLOWED_TAGS = new Set(['MAIN', 'DIV', 'SPAN', 'P', 'H1', 'H2', 'DL', 'DT', 'DD', 'UL', 'LI', 'CODE', 'BUTTON']);
 const sentMethods = new Set();
-async function loadCard({ openai = null } = {}) {
+async function loadCard({ openai = null, caps = { serverTools: {}, openLinks: {} } } = {}) {
   const outbox = [], timers = [], listeners = {};
   const parent = { postMessage: (msg) => { const m = JSON.parse(JSON.stringify(msg)); outbox.push(m); if (m.method) sentMethods.add(m.method === 'tools/call' ? `tools/call:${m.params?.name}` : m.method); } };
   const root = new El('main');
@@ -502,11 +508,24 @@ async function loadCard({ openai = null } = {}) {
   const deliver = async (data) => { listeners.message({ source: parent, data }); await flush(); await flush(); };
   const reqs = (method) => outbox.filter((m) => m.method === method && m.id !== undefined);
   const answer = async (msg, result) => deliver({ jsonrpc: '2.0', id: msg.id, result });
-  await answer(outbox.find((m) => m.method === 'ui/initialize'), { protocolVersion: '2026-01-26', hostCapabilities: { serverTools: {}, openLinks: {} }, hostInfo: { name: 'test-host', version: '1' } });
+  await answer(outbox.find((m) => m.method === 'ui/initialize'), { protocolVersion: '2026-01-26', hostCapabilities: caps, hostInfo: { name: 'test-host', version: '1' } });
   const fireTimers = (ms) => { for (const t of timers) if (t.live && t.ms === ms) { t.live = false; t.fn(); } };
-  return { outbox, root, deliver, reqs, answer, fireTimers, html: () => serialize(root), text: () => root.textContent, buttons: () => { const b = []; walk(root, (e) => { if (e.tagName === 'BUTTON') b.push(e); }); return b; } };
+  const buttons = () => { const b = []; walk(root, (e) => { if (e.tagName === 'BUTTON') b.push(e); }); return b; };
+  // a click on "Open decision page": the card first asks approval_status; answer that call with `fresh` (a result
+  // object, or { error } for a JSON-RPC error); returns the status request the click sent
+  const clickPage = async (fresh) => {
+    const before = reqs('tools/call').length;
+    buttons().find((b) => b.textContent === 'Open decision page').click();
+    await flush();
+    const st = reqs('tools/call').slice(before).find((m) => m.params?.name === 'approval_status');
+    if (st && fresh && fresh.error) await deliver({ jsonrpc: '2.0', id: st.id, error: fresh.error });
+    else if (st && fresh !== undefined) await answer(st, fresh);
+    return st;
+  };
+  return { outbox, root, deliver, reqs, answer, fireTimers, clickPage, html: () => serialize(root), text: () => root.textContent, buttons };
 }
-const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: m } } });
+const statusResult = (m) => ({ content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: m } });
+const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: statusResult(m) });
 {
   const v = await loadCard();
   await v.deliver(toolResult(m1));
@@ -515,10 +534,11 @@ const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-resu
   check('card shows the payment: amount, recipient, chain, reason, and the decision host', /\$30\.00/.test(v.text()) && v.text().includes(p1.to) && /base-sepolia/.test(v.text()) && /per-transaction limit/.test(v.text()) && v.text().includes(host));
   check('card shows an "Open decision page" button that names the host, and says opening it approves nothing', Boolean(pageBtn) && pageBtn.attrs.title === `Opens ${host}` && /Opening it approves nothing/.test(v.text()) && /owner passphrase/.test(v.text()));
   check('no request to open anything before a click', v.reqs('ui/open-link').length === 0);
-  pageBtn.click();
-  await flush();
+  const st = await v.clickPage();
+  check('a click first asks approval_status for this request, and opens nothing before the answer', st && same(st.params, { name: 'approval_status', arguments: { approval_id: m1.id } }) && v.reqs('ui/open-link').length === 0);
+  if (st) await v.answer(st, statusResult(m1));
   const open = v.reqs('ui/open-link');
-  check('a click sends exactly one ui/open-link with exactly the decision-page URL', open.length === 1 && same(open[0].params, { url: page1.url }));
+  check('after a pending answer with a page, exactly one ui/open-link with exactly that decision-page URL', open.length === 1 && same(open[0].params, { url: page1.url }));
   check('no button approves, denies or confirms; the card still says it cannot approve', v.buttons().every((b) => !/approve|deny|confirm|sign/i.test(b.textContent)) && /cannot approve or deny/.test(v.text()));
   let tags = true, attrs = true;
   walk(v.root, (e) => { if (!ALLOWED_TAGS.has(e.tagName)) tags = false; if (Object.keys(e.attrs).some((k) => !['type', 'title', 'dir'].includes(k))) attrs = false; });
@@ -562,8 +582,7 @@ const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-resu
   const opened2 = [];
   const vf = await loadCard({ openai: { openExternal: (x) => opened2.push(x) } });
   await vf.deliver(toolResult(m1));
-  vf.buttons().find((b) => b.textContent === 'Open decision page').click();
-  await flush();
+  await vf.clickPage(statusResult(m1));
   await vf.deliver({ jsonrpc: '2.0', id: vf.reqs('ui/open-link')[0].id, error: { code: -32601, message: 'no' } });
   check('without ui/open-link the card falls back to openExternal with the same URL', same(opened2, [{ href: page1.url }]));
   // a refusal or any other error: no fallback opener, and the token URL is never shown
@@ -579,8 +598,7 @@ const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-resu
     const calls = [];
     const v = await loadCard({ openai: { openExternal: (h) => calls.push(h) } });
     await v.deliver(toolResult(m1));
-    v.buttons().find((b) => b.textContent === 'Open decision page').click();
-    await flush();
+    await v.clickPage(statusResult(m1));
     const req = v.reqs('ui/open-link')[0];
     if (answer) await v.deliver({ jsonrpc: '2.0', id: req.id, ...answer });
     else { v.fireTimers(20000); await flush(); await flush(); }
@@ -589,10 +607,47 @@ const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-resu
   check('a refused or failed ui/open-link (user refusal, host policy, other errors, an error result, a timeout): no openExternal fallback and the token URL is never printed', outcomes.every((o) => o.ok), outcomes.filter((o) => !o.ok).map((o) => o.label).join(', '));
   const vn = await loadCard();
   await vn.deliver(toolResult(m1));
-  vn.buttons().find((b) => b.textContent === 'Open decision page').click();
-  await flush();
+  await vn.clickPage(statusResult(m1));
   await vn.deliver({ jsonrpc: '2.0', id: vn.reqs('ui/open-link')[0].id, error: { code: -32601, message: 'Method not found' } });
   check('only a host without ui/open-link and without an opener (method not found) gets the URL as text, to open by hand', vn.text().includes(page1.url) && /cannot open links/.test(vn.text()));
+  // the page comes only from the fresh answer to the click
+  const tokOf = (u) => new URL(u).searchParams.get('t');
+  const url2 = page1.url.slice(0, -1) + (page1.url.endsWith('A') ? 'B' : 'A');
+  const fresh = [];
+  for (const [label, answerWith, want] of [
+    ['a newer page', statusResult({ ...m1, decide: { tg_url: null, page: { url: url2, expires_at: page1.expires_at } } }), url2],
+    ['no page in the answer', statusResult({ ...m1, decide: { tg_url: null } }), null],
+    ['no decide at all', statusResult({ ...m1, decide: undefined }), null],
+    ['decided meanwhile', statusResult({ ...m1, status: 'approved' }), null],
+    ['an expired page', statusResult({ ...m1, decide: { tg_url: null, page: { url: url2, expires_at: new Date(Date.now() - 1000).toISOString() } } }), null],
+    ['a malformed page', statusResult({ ...m1, decide: { tg_url: null, page: { url: 'https://user:pass@leeway.example.com/decide?t=' + tokOf(page1.url), expires_at: page1.expires_at } } }), null],
+    ['another request', statusResult({ ...m1, id: '0123456789ABCDEF' }), null],
+    ['an error result', { isError: true, content: [{ type: 'text', text: 'x' }] }, null],
+    ['a JSON-RPC error', { error: { code: -32000, message: 'no' } }, null],
+  ]) {
+    const v = await loadCard();
+    await v.deliver(toolResult(m1));
+    await v.clickPage(answerWith);
+    const open = v.reqs('ui/open-link');
+    const ok = want ? open.length === 1 && same(open[0].params, { url: want }) : open.length === 0 && /nothing was opened/.test(v.text()) && !v.text().includes('/decide?t=');
+    fresh.push({ label, ok });
+  }
+  check('a click opens only the page in the fresh approval_status answer: a newer page is opened instead of the shown one; no page, decided, expired, malformed, another request or an error opens nothing', fresh.every((x) => x.ok), fresh.filter((x) => !x.ok).map((x) => x.label).join(', '));
+  {
+    const v = await loadCard();
+    await v.deliver(toolResult({ ...m1, decide: { tg_url: 'https://t.me/LeewayTestBot', page: page1 } }));
+    const had = v.buttons().some((b) => b.textContent === 'Open decision page');
+    v.fireTimers(5000);
+    await flush();
+    const rq = v.reqs('tools/call').find((m) => m.params?.name === 'approval_status');
+    if (rq) await v.answer(rq, statusResult({ ...m1, decide: undefined }));
+    check('a refresh whose answer has no decision page drops the page shown before (the Telegram link stays)', had && Boolean(rq) && !v.buttons().some((b) => b.textContent === 'Open decision page') && v.buttons().some((b) => b.textContent === 'Open Telegram'));
+  }
+  {
+    const v = await loadCard({ caps: { openLinks: {} } });
+    await v.deliver(toolResult(m1));
+    check('a host that cannot call server tools (no way to check first) shows no decision-page button', !v.buttons().some((b) => b.textContent === 'Open decision page') && /cannot check the request before opening/.test(v.text()) && !v.text().includes('/decide?t='));
+  }
   const allowed = new Set(['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'ui/open-link', 'tools/call:approval_status', 'tools/call:intent_status']);
   check('across every scenario the card sent only initialize, initialized, size-changed, open-link and the read-only status calls (never ui/message or ui/update-model-context)', [...sentMethods].every((x) => allowed.has(x)), [...sentMethods].join(', '));
 }

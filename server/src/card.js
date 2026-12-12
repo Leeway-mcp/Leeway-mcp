@@ -339,7 +339,8 @@ function onResult(result, fromRefresh) {
   var next = modelOf(result);
   if (!next) return;
   if (fromRefresh && (!model || next.id !== model.id || next.type !== model.type)) { schedule(); return; } // never switch to another request
-  if (fromRefresh && next.type === model.type && !next.decide && model.decide) next.decide = model.decide;
+  // a refresh that lacks decide keeps only the public Telegram link, never the decision page (that comes from fresh data only)
+  if (fromRefresh && next.type === model.type && !next.decide && model.decide && typeof model.decide.tg_url === 'string') next.decide = { tg_url: model.decide.tg_url };
   model = next;
   render();
   if (!fromRefresh && model.refresh && !model.decide) refresh(); // stub from the text: fetch the full record once
@@ -393,6 +394,25 @@ function pageOf(m) {
   var exp = Date.parse(p.expires_at || '');
   return { url: p.url, host: g[1].replace(/^https?:\/\//, ''), expired: isFinite(exp) && Date.now() > exp };
 }
+// The decision-page button: on a click the card first asks approval_status for the request on screen and opens only the
+// page in that fresh answer (pending, same id, a valid unexpired URL), never a URL from older data. Without serverTools
+// (no way to check first) the card shows no button.
+function canCheck() { return Boolean(host && host.hostCapabilities && host.hostCapabilities.serverTools); }
+function openFresh() {
+  if (!model || model.type !== 'approval' || !ID_RE.approval_status.test(String(model.id)) || !canCheck()) return;
+  var id = model.id;
+  setStatus('Checking the request before opening the page...');
+  request('tools/call', { name: 'approval_status', arguments: { approval_id: id } }).then(function (res) {
+    var next = res && !res.isError ? modelOf(res) : null;
+    if (!next || next.type !== 'approval' || next.id !== id || !model || model.id !== id) { setStatus('Could not check the request, so nothing was opened.'); return; }
+    onResult(res, true); // the same path as a refresh: the page can come only from this answer
+    var pg = model.status === 'pending' ? pageOf(model) : null;
+    if (!pg || pg.expired) { setStatus(model.status === 'pending' ? 'No decision page is available for this request right now, so nothing was opened.' : 'This request is ' + String(model.status) + ' now; nothing was opened.'); return; }
+    setStatus('');
+    openPage(pg.url);
+  }, function () { setStatus('Could not check the request, so nothing was opened.'); });
+}
+
 // A refusal (the user said no, a host policy) or any other error ends here: no fallback opener and the URL is never
 // shown. Only a host without ui/open-link at all (-32601 method not found) gets the ChatGPT opener, and the URL as text
 // only when there is no opener either.
@@ -518,14 +538,15 @@ function render() {
   if (m.status === 'pending' && (m.type === 'approval' || m.type === 'intent') && ID_RE[m.type === 'intent' ? 'intent_status' : 'approval_status'].test(String(m.id))) {
     var sec = el('div', 'decide');
     sec.appendChild(el('h2', null, 'How the owner decides'));
-    if (pg && !pg.expired) {
+    if (pg && !pg.expired && canCheck()) {
       line(sec, 'Decision page (preview): opens your own Leeway page on ' + pg.host + ' in your browser. Opening it approves nothing; approving there needs your owner passphrase.');
       var pb = el('button', 'primary', 'Open decision page');
       pb.setAttribute('type', 'button');
       pb.setAttribute('title', 'Opens ' + pg.host);
-      pb.addEventListener('click', function () { openPage(pg.url); });
+      pb.addEventListener('click', function () { openFresh(); });
       actions.appendChild(pb);
-    } else if (pg) line(sec, 'Decision page (preview): this link expired. Press Refresh status for a new one.');
+    } else if (pg && !pg.expired) line(sec, 'Decision page (preview): this chat app cannot check the request before opening the page; decide in Telegram, from the links Leeway sent you, or in a terminal.');
+    else if (pg) line(sec, 'Decision page (preview): this link expired. Press Refresh status for a new one.');
     line(sec, bot ? 'Telegram: tap Approve or Deny in your chat with ' + bot + '.' : 'Telegram: tap Approve or Deny in the chat or group with your Leeway bot.');
     if (m.type === 'approval') line(sec, 'Slack, Discord or email: use the links in the message Leeway sent you.');
     line(sec, 'Terminal (team approvers add --as <approver>):', (m.type === 'intent' ? 'leeway-mcp intent approve ' : 'leeway-mcp approve ') + String(m.id));
