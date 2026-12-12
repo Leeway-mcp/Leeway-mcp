@@ -1,7 +1,7 @@
 // Leeway · try.html: replays a recorded `leeway-mcp try` run (site/try/transcript.json, written by
 // server/scripts/try-transcript.mjs from two real runs, --yes and --no). This file writes none of Leeway's lines:
 // every line in the terminal is a string of that JSON (a step title, an event's text, a line of a tool answer, the
-// approval text) or is put together from its fields the way src/try.js prints them ("-> tool {args}", "1/7  Title",
+// approval text) or is put together from its fields the way src/try.js prints them ("-> tool {args}", "1/8  Title",
 // short "key: value" lines joined with " · ", "approve (--yes)"). test/try-page.js checks both.
 //
 // The two runs are the same up to the owner's decision except for ids, times and hashes. The page plays the approve

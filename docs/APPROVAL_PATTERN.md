@@ -56,6 +56,8 @@ Each template made by `npx -y leeway-mcp new <template>` follows this pattern on
 
 In the `x402-agent` run that is four payments and two owner decisions: starting the session, and the report.
 
+The 60-second demo shows the same at a larger count. In `leeway-mcp try` (step 7 since 1.4.0, [docs/TRY.md](TRY.md)), ten $0.25 calls to one merchant are covered by one owner decision, the session; the call before the session started and the eleventh call, after its ten payments were used, both wait for the owner.
+
 ## 4. Check it now and then
 
 - `npx -y leeway-mcp session list` shows what each session has left, in the same words as `my_budget`, the owner console and every approval request for that merchant: `$0.40 of $0.50 left (2 of 5 payments left)`.

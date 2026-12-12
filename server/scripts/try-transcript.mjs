@@ -65,7 +65,7 @@ export function buildDoc(runs) {
 export const recordDoc = () => buildDoc({ approve: record('approve'), deny: record('deny') });
 
 // What changes on every run, replaced by placeholders numbered in order of appearance (per run, so the two runs and a
-// fresh recording line up): approval ids, 64-hex hashes and their 16-hex prefixes, ISO times, dates, "HH:MM UTC",
+// fresh recording line up): approval and session ids, 64-hex hashes and their 16-hex prefixes, ISO times, dates, "HH:MM UTC",
 // the agent address (a key made for each run), temp folder names and elapsed_ms.
 export function normalise(doc) {
   const out = structuredClone(doc);
@@ -79,6 +79,7 @@ export function normalise(doc) {
       for (const p of payers) x = x.split(p).join(tok('addr', p));
       x = x.replace(/\b[0-9a-f]{64}\b/g, (h) => tok('hash', h));
       x = x.replace(/\b[0-9a-f]{16}\b/g, (h) => { for (const full of maps.hash.keys()) if (full.startsWith(h)) return `${tok('hash', full)}:16`; return tok('hex', h); });
+      x = x.replace(/\bS([0-9A-F]{16})\b/g, (_, h) => `S${tok('id', h)}`); // budget session ids
       x = x.replace(/\b[0-9A-F]{16}\b/g, (h) => tok('id', h));
       x = x.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, '<time>').replace(/\b\d{4}-\d\d-\d\d\b/g, '<date>').replace(/\b\d\d:\d\d UTC\b/g, '<hh:mm> UTC');
       return x.replace(/leeway-try-[A-Za-z0-9]{6}/g, 'leeway-try-<tmp>');
