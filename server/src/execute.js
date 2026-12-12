@@ -278,7 +278,7 @@ export function assertAgentChain(ctx, chain) {
 // `intent`: what the executor verified about this action (intents.js txFact, or the swap / x402 facts), so an intent
 // mandate the owner approved can stand in for the approval when it covers the action exactly. Never with on-chain
 // limits routing (a spend the on-chain permission does not cover goes to the owner, as for grants and sessions).
-export async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, meta = {}, intent = null, agent = null, next = null }) {
+export async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, meta = {}, intent = null, agent = null, next = null, displayChain = undefined }) {
   // multi-agent mode: the agent is part of the approved parameters (the owner's signature covers it), so an approval
   // is only ever usable by the agent that asked for it. agent.id labels ledger entries (radar events included);
   // agent.bindId binds approvals, grants, sessions and intent mandates to that one agent.
@@ -338,7 +338,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // records the address as confirmed, so a later spend to it is no longer a look-alike). The owner's channels get both
   // full addresses and the source; the agent's answer below keeps the shortened reasons
   const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
-  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
+  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)

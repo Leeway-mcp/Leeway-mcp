@@ -289,6 +289,24 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   check('the decision page escapes the merchant, summary and reason (no element, attribute or form injected)', g.r.status === 200 && !/<img|<script>alert|<svg|<form action=\/\/evil|<\/pre><form/.test(g.html) && g.html.includes('&lt;script&gt;alert(2)&lt;/script&gt;') && g.html.includes('&lt;svg onload=alert(3)&gt;') && (g.html.match(/<form /g) || []).length === 1);
 }
 
+/* ================= the chain where the passphrase is typed ================= */
+{
+  const { approvalLines, formats, plainOf } = await import('../src/content.js');
+  const { approvalText } = await import('../src/telegram.js');
+  const g = await pageGet(decidePageFor(p1.out.approval_id).url);
+  const gx = await pageGet(decidePageFor(x.id).url);
+  check('the decision page names the chain and whether it is a testnet (tx on base-sepolia, x402 on base)', /Chain: base-sepolia \(testnet\)/.test(g.html) && /Chain: base \(mainnet\)/.test(gx.html));
+  const ax = getApproval(x.id);
+  check('approvalLines (Slack, Discord, email, webhook, the terminal) and Telegram show the same Chain line', ax.chain === 'base' && approvalLines(ax).includes('Chain: base (mainnet)') && approvalText(ax).includes('Chain: <code>base</code> (mainnet)') && plainOf(approvalLines(ax, formats.plain).join('\n'), 'plain') === plainOf(approvalText(ax), 'telegram'));
+  // a firewall signature: the proxied chain in its parameters is not the chain the signature is for
+  const sigParams = { kind: 'proxy_sign', chain: 'base-sepolia', method: 'eth_signTypedData_v4', from: '0x' + '8'.repeat(40), payload: 'ab'.repeat(32) };
+  const s0 = createApproval({ kind: 'proxy_sign', params: sigParams, summary: 'Firewall: sign Permit', valueUsd: 0, reasons: ['signature'] });
+  const s1 = createApproval({ kind: 'proxy_sign', params: { ...sigParams, payload: 'cd'.repeat(32) }, summary: 'Firewall: sign Permit', valueUsd: 0, reasons: ['signature'], chain: 'ethereum' });
+  const c0 = cardOf(await pv.callTool({ name: 'approval_status', arguments: { approval_id: s0.id } }));
+  const c1 = cardOf(await pv.callTool({ name: 'approval_status', arguments: { approval_id: s1.id } }));
+  check('proxy_sign: no chain label from the proxied chain in its parameters; the typed-data domain chain when the firewall passes it', !getApprovalRecord(s0.id).chain && c0.chain === null && !approvalLines(getApproval(s0.id)).some((l) => /^Chain:/.test(l)) && getApprovalRecord(s1.id).chain === 'ethereum' && c1.chain === 'ethereum' && approvalLines(getApproval(s1.id)).includes('Chain: ethereum (mainnet)'));
+}
+
 /* ================= the card in a fake DOM ================= */
 class El {
   constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this._text = ''; this.className = ''; this.attrs = {}; this.listeners = {}; }

@@ -12,6 +12,7 @@
 // the quorum line (quorumLine), Telegram included.
 import { formatRule } from './team.js';
 import { sessionLine } from './sessiontext.js';
+import { CHAINS } from './data.js';
 
 const htmlEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 // A zero-width space after a scheme ("https:​//") and before every dot that starts a label ("www​.host​.example/path",
@@ -50,7 +51,8 @@ export function approvalLines(a, f = formats.plain) {
     agentLine(a, f),
     f.esc(cut(a.summary, 400)),
     '',
-    `Value: ${f.bold(`$${cut(a.value_usd ?? '?', 24)}`)}${a.counterparty ? `  ·  to ${f.code(cut(a.counterparty, 100))}` : ''}`,
+    `Value: ${f.bold(`${cut(a.value_usd ?? '?', 24)}`)}${a.counterparty ? `  ·  to ${f.code(cut(a.counterparty, 100))}` : ''}`,
+    chainLine(a, f),
     d.out?.length ? `Out: ${asset(d.out, 300, d.out_total)}` : null,
     d.in?.length ? `In: ${asset(d.in, 300, d.in_total)}` : null,
     d.approvals?.length ? `Allowances: ${f.esc(cut(cutList(d.approvals, 160, 10, d.approvals_total), 500))}` : null,
@@ -74,6 +76,19 @@ export function sessionsLine(a, f = formats.plain) {
   const ss = Array.isArray(a?.sessions) ? a.sessions.filter((s) => s && typeof s === 'object').slice(0, 3) : [];
   if (!ss.length) return null;
   return `Not covered by your ${ss.length > 1 ? 'sessions' : 'session'} for this merchant (see Why): ${f.esc(cut(ss.map(sessionLine).join('; '), 600))}`;
+}
+
+/**
+ * The chain or network of the request (approvals.js `chain`: the tx or swap chain, the x402 network, the chain a
+ * firewall signature's typed-data domain names) and whether it is a testnet, the same line on every channel (Telegram
+ * renders it too) and on the decision page, so the owner sees mainnet or testnet where the passphrase is typed. Null
+ * when the request names none.
+ */
+export function chainLine(a, f = formats.plain) {
+  const c = typeof a?.chain === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(a.chain) ? a.chain : null;
+  if (!c) return null;
+  const known = Object.hasOwn(CHAINS, c) ? CHAINS[c] : null;
+  return `Chain: ${f.code(c)} (${known ? (known.testnet ? 'testnet' : 'mainnet') : 'not a chain Leeway knows'})`;
 }
 
 /**

@@ -316,8 +316,8 @@ function readForm(req, limit = 8192) {
   });
 }
 
-// what the page shows: the same lines as the notifications (content.js), details included
-const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, ...(r.agentLabel != null && { agent_label: r.agentLabel }), summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt, ...(r.details && { details: r.details }) });
+// what the page shows: the same lines as the notifications (content.js), details and the chain (mainnet or testnet) included
+const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, ...(r.agentLabel != null && { agent_label: r.agentLabel }), ...(r.chain != null && { chain: r.chain }), summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt, ...(r.details && { details: r.details }) });
 
 function confirmPage(req, res, token, record, decision, payload) {
   const approving = decision === 'approve';
