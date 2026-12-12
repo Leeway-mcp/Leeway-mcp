@@ -37,6 +37,8 @@ For a repository and CI (pull request checks, SARIF for GitHub code scanning, a 
 | `--home <dir>` | scan another home folder (a test fixture) instead of yours; system-wide files are skipped |
 | `--platform win32\|darwin\|linux` | with `--home`: the folder layout to expect |
 | `--system-root <dir>` | with `--home`: stand-in for `/` (or `C:\`) for `managed-mcp.json` and admin skill folders |
+| `--suggest` | print the config change that puts Leeway in front, as a diff, instead of the report ([below](#suggest-the-change-scan---suggest)); never writes |
+| `--profile readonly\|payments` | with `--suggest`: the profile of the suggested Leeway entry (default `readonly`) |
 
 Without `--home` the scanner follows `APPDATA` (Windows), `XDG_CONFIG_HOME` (Linux), `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` and `CLINE_MCP_SETTINGS_PATH`, like the clients do. With `--home` it ignores them.
 
@@ -101,6 +103,21 @@ The servers the scan flags give the agent a key or a payment API directly, so th
 4. Remove the money servers the agent should no longer call directly, or keep them read-only.
 5. Run Leeway where the agent's OS user cannot read its files ([docs/ISOLATION.md](ISOLATION.md)): limits hold against the agent's MCP calls, not against a program running as the same user.
 6. Run `leeway-mcp scan` again, then `leeway-mcp doctor`.
+
+## Suggest the change: `scan --suggest`
+
+```
+npx -y leeway-mcp scan --suggest                      # a Leeway entry with the readonly profile
+npx -y leeway-mcp scan --suggest --profile payments   # an entry that can pay x402 APIs
+```
+
+The same scan, but instead of the report it prints the change for steps 1 and 4 above as a unified diff per config file, for you to review. It never writes a file: make the change by hand, or apply it with a patch tool. Every line that is not part of a diff starts with `#`. Exit code 0 (2 on an error).
+
+- **What the diff does:** adds a Leeway entry (`npx -y leeway-mcp` with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, the entry the README's one-click installs use; or `LEEWAY_PROFILE=payments` with signing on; both with `LEEWAY_DAILY_LIMIT_USD=50` and `LEEWAY_PER_TX_LIMIT_USD=25`) and removes each enabled server the scan says can move money (it holds a key, or it is a known payment server). A server flagged only by its name is left to you. Leeway is added once per client, and not to a client that already runs it.
+- **Which files:** the `mcpServers` JSON files (Claude Desktop, Cursor, Windsurf, Cline, GitHub Copilot, Devin Desktop, a project `.mcp.json`), VS Code's `mcp.json` and Codex's `config.toml`. Comments, indentation and line endings stay as they are. For `~/.claude.json` it prints `claude mcp add` and `claude mcp remove` commands; for Zed, VS Code `settings.json` and a managed file it prints the steps as comments.
+- **No secret in it:** a server whose entry holds a plain-text key, seed phrase or other secret is never part of a diff, and its lines are not shown as context (a line that is only its name or a closing brace excepted): remove it by hand and treat the secret as leaked. Every line the output would show is checked again, and a change that cannot be shown without a line that looks like a secret is left to you as a step.
+- **Checked before it is printed:** each changed file is parsed again in memory and must keep every other server and setting exactly, run Leeway with the chosen profile, and stay strict JSON where it was; otherwise that file gets steps instead of a diff.
+- **Before signing works** (`payments`): run `npx -y leeway-mcp owner-key init` in your own terminal and pin the printed key as `LEEWAY_OWNER_PUBKEY` in the entry's env, then `npx -y leeway-mcp init-wallet`.
 
 ## Skills
 

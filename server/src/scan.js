@@ -10,9 +10,11 @@
 //   leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on <severity>]
 //                   [--max-files <n>] [--max-seconds <n>] [--allow-incomplete]   (scan-repo.js: one repository folder, for CI)
 //
+//   leeway-mcp scan --suggest [--profile readonly|payments] [...]   (scan-suggest.js: a config diff, printed only)
+//
 // Exit code: 1 when a plain-text key, seed phrase or other secret was found (with --repo or --fail-on: a finding at or
 // above the --fail-on severity), 2 on an error, 3 (--repo) when the scan is incomplete and nothing else failed (unless
-// --allow-incomplete), 0 otherwise. `--sarif <file>` is the only option that writes a file.
+// --allow-incomplete), 0 otherwise (`--suggest`: 0, or 2 on an error). `--sarif <file>` is the only option that writes a file.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -21,6 +23,7 @@ import { clientLocations, redact, makeRedactor, redactDeep, MAX_CONFIG_BYTES, MA
 import { DOCS, FRONT_FIX, FRONT_TEXT, ORDER, SKILL_EXT, analyzeConfig, analyzeSkill, skillUnit, summarize } from './scan-analyze.js';
 import { runRepoScan, REPO_DEFAULTS } from './scan-repo.js';
 import { renderSarif } from './scan-sarif.js';
+import { DIFF_KINDS, SUGGEST_PROFILES, renderSuggest } from './scan-suggest.js';
 
 export { FRONT_FIX, FRONT_TEXT };
 export const SCAN_VERSION = 1;
@@ -72,8 +75,9 @@ function listSkillFiles(root, budget) {
 
 /* ------------------------------------------------------------------ the scan */
 /**
- * @param {{home?: string, platform?: string, project?: string|null, systemRoot?: string|null, env?: object, fixture?: boolean, now?: Date}} o
- * @returns {object} the report (no secret values in it; `_secrets` is a non-enumerable list used only for redaction)
+ * @param {{home?: string, platform?: string, project?: string|null, systemRoot?: string|null, env?: object, fixture?: boolean, now?: Date, keepText?: boolean}} o
+ * @returns {object} the report (no secret values in it; `_secrets` is a non-enumerable list used only for redaction; with
+ *   keepText, `_texts` is a non-enumerable map of config path to text, for `--suggest`)
  */
 export function runScan(o = {}) {
   const fixture = Boolean(o.fixture ?? o.home);
@@ -90,6 +94,7 @@ export function runScan(o = {}) {
   const skillsOut = [];
   const add = (f) => findings.push(f);
   const notRead = []; // config and skill files found and not read: the report says it is incomplete
+  const texts = new Map(); // with keepText: the text of the configs `--suggest` can change, for the diff it prints
 
   for (const c of loc.configs) {
     const r = readText(c.path, c.kind === 'claude-json' ? MAX_CLAUDE_JSON_BYTES : MAX_CONFIG_BYTES);
@@ -99,6 +104,7 @@ export function runScan(o = {}) {
     if (r.status === 'missing') continue;
     if (r.status !== 'read') { file.error = r.error; notRead.push(c.path); add({ severity: 'info', kind: 'unreadable', client: c.client, file: c.path, line: null, title: 'Config file not read', what: `${r.error}: this file was skipped, so anything in it is not covered by this report.`, fix: 'Check the file by hand.' }); continue; }
     analyzeConfig(c, r.text, { secrets, seen, add, servers, file });
+    if (o.keepText && DIFF_KINDS.has(c.kind)) texts.set(c.path, r.text);
   }
 
   const budget = { left: MAX_SKILL_FILES, truncated: false };
@@ -128,6 +134,7 @@ export function runScan(o = {}) {
     note: 'Heuristic: it reads what configs say, not what servers do. Nothing was sent over the network and no file was changed.',
   };
   Object.defineProperty(report, '_secrets', { value: secrets, enumerable: false });
+  if (o.keepText) Object.defineProperty(report, '_texts', { value: texts, enumerable: false });
   return report;
 }
 
@@ -207,7 +214,7 @@ export function toolVersion() {
 }
 
 /* ------------------------------------------------------------------ CLI */
-export const SCAN_USAGE = 'usage: leeway-mcp scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--system-root <dir>] [--verbose]\n       leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] [--max-files <n>] [--max-seconds <n>] [--allow-incomplete] [--verbose]';
+export const SCAN_USAGE = 'usage: leeway-mcp scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--system-root <dir>] [--verbose]\n       leeway-mcp scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] [--max-files <n>] [--max-seconds <n>] [--allow-incomplete] [--verbose]\n       leeway-mcp scan --suggest [--profile readonly|payments] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--system-root <dir>]';
 const SCAN_HELP = `${SCAN_USAGE}
 
 Which of your AI tools can spend your money? Reads the MCP configs and skill folders of Claude Desktop, Claude Code,
@@ -223,6 +230,14 @@ Offline and read-only: no network connection, no file written, known config path
   --platform <os>     with --home: the folder layout to expect (win32, darwin, linux; default: this machine)
   --system-root <dir> with --home: stand-in for / (or C:\\) holding managed-mcp.json and admin skill folders
   --verbose           also list every path checked and informational notes
+
+Suggest a change: --suggest prints, and never writes, a unified diff per config file that adds Leeway (profile
+readonly, or --profile payments) and removes the servers that can move money. A server whose entry holds a plain-text
+secret is never part of the diff (remove it by hand; the secret is never printed). Files it cannot change as text
+(~/.claude.json, Zed, VS Code settings.json, a managed file) get the steps as comments. Exit code 0, 2 on an error.
+
+  --suggest           print the config diff instead of the report
+  --profile <p>       with --suggest: readonly (default: checks only, signing off) or payments
 
 Repository mode (for pull request checks and CI): --repo <dir> reads that folder only, never the home folder or a
 system path: MCP client configs committed to it, payment servers without Leeway in front, plain-text keys and seed
@@ -278,8 +293,8 @@ const FAIL_LEVELS = ['critical', 'high', 'medium', 'low', 'none'];
 /** Runs `leeway-mcp scan <args>`; returns the exit code. */
 export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
   if (args.includes('--help') || args.includes('-h')) { writeOut(stdout, SCAN_HELP); return 0; }
-  const valued = ['--project', '--home', '--platform', '--system-root', '--repo', '--format', '--sarif', '--fail-on', '--max-files', '--max-seconds'];
-  const known = ['--json', '--no-project', '--verbose', '--force', '--allow-incomplete', ...valued];
+  const valued = ['--project', '--home', '--platform', '--system-root', '--repo', '--format', '--sarif', '--fail-on', '--max-files', '--max-seconds', '--profile'];
+  const known = ['--json', '--no-project', '--verbose', '--force', '--allow-incomplete', '--suggest', ...valued];
   const val = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
   const usage = (msg) => { writeOut(stderr, `${msg}\n${SCAN_USAGE}\n`); return 2; };
   const seen = new Set();
@@ -300,6 +315,12 @@ export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
   if (Number.isNaN(maxFiles) || (maxFiles !== undefined && !Number.isInteger(maxFiles))) return usage('--max-files must be a whole number above 0');
   if (Number.isNaN(maxSeconds)) return usage('--max-seconds must be a number above 0');
   if (args.includes('--force') && !val('--sarif')) return usage('--force goes with --sarif');
+  const suggest = args.includes('--suggest');
+  if (val('--profile') && !suggest) return usage('--profile goes with --suggest');
+  if (suggest) {
+    for (const o of ['--repo', '--json', '--format', '--verbose', '--fail-on', '--sarif', '--max-files', '--max-seconds', '--allow-incomplete']) if (args.includes(o)) return usage(`${o} does not go with --suggest (it prints a config diff for this machine's clients)`);
+    if (val('--profile') && !SUGGEST_PROFILES.includes(val('--profile'))) return usage(`--profile must be ${SUGGEST_PROFILES.join(' or ')}`);
+  }
   let report;
   if (repoDir) {
     for (const o of ['--project', '--no-project', '--home', '--platform', '--system-root']) if (args.includes(o)) return usage(`${o} does not go with --repo (it scans the repository folder only)`);
@@ -315,10 +336,11 @@ export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
   try {
     report = repoDir
       ? runRepoScan(repoDir, { maxFiles, maxSeconds })
-      : runScan({ home: val('--home'), platform: val('--platform') ?? process.platform, project: args.includes('--no-project') ? null : val('--project'), systemRoot: val('--system-root') ?? null });
+      : runScan({ home: val('--home'), platform: val('--platform') ?? process.platform, project: args.includes('--no-project') ? null : val('--project'), systemRoot: val('--system-root') ?? null, keepText: suggest });
     if (repoDir && (format === 'sarif' || val('--sarif'))) sarif = renderSarif(report, { toolVersion: toolVersion() });
     if (val('--sarif')) writeSarifFile(val('--sarif'), sarif, { force: args.includes('--force') });
   } catch (e) { writeOut(stderr, `leeway-mcp scan: ${defuseCommands(oneLine(redact(e.message, report?._secrets ?? [])))}\n`); return 2; }
+  if (suggest) { writeOut(stdout, renderSuggest(report, { profile: val('--profile') ?? 'readonly' })); return 0; }
   writeOut(stdout, format === 'sarif' ? sarif : format === 'json' ? renderJson(report) : renderText(report, { verbose: args.includes('--verbose') }));
   const level = failOn ?? (repoDir ? 'high' : null);
   const fails = level === 'none' ? false
