@@ -290,7 +290,9 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // and spend radar counts approvals, denials and approvals expiring unused from the same entry.
     // an approval also carries its proof (owner signature or Telegram attestation) and what it was for, so `session suggest`
     // counts only approvals it can check were the owner's (red team AR-1)
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null }, now);
+    // an approval is refused when the ledger already holds a decision for this id (red team AH-1.5 F4: the first
+    // approval_decided is the record later checks read); a deny is always recorded (it only takes permission away)
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
     write(db);
     if (pk && a.status === 'approved') notePasskeyUse(pk.proof.cred, pk.signCount);
     return pub(a);

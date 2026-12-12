@@ -398,6 +398,9 @@ export function verifyPasskeyProof(payload, proof, { atUse = false } = {}) {
       rec = led.decided.get(String(payload.id));
       if (!rec || rec.decision !== 'approve' || !rec.passkey || rec.passkey.cred !== proof.cred) return false;
       if (rec.passkey.n != null && !(typeof rec.passkey.n === 'string' && same(rec.passkey.n, proof.n))) return false;
+      // once the ledger holds a passkey approval that records its nonce, every later one must record it too (red team
+      // AH-1.5 F4): an entry without one there was not written by a 1.5.0 server
+      if (rec.passkey.n == null && led.nonceSince != null && rec.seq > led.nonceSince) return false;
     }
     const floor = counterFloor(proof.cred, e, led, store, rec ? rec.seq : null);
     const r = verifyAssertion({ authenticatorData: fromB64u(proof.ad, 'authenticator data', 2048), clientDataJSON: fromB64u(proof.cdj, 'client data', 2800), signature: fromB64u(proof.sig, 'signature', 200), challenge: approvalChallenge(payload, proof.c, proof.exp, proof.n), rpId: rp.rpId, origin: rp.origin, publicKey: e.publicKey, alg: e.alg, storedSignCount: floor });

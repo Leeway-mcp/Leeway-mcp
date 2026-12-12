@@ -234,6 +234,17 @@ check('enrollment: a link is refused after 10 minutes (410) and with a wrong tok
 fs.rmSync(passkeys.enrollFile, { force: true });
 check('enrollment: an IP-address or plain-http non-local base URL cannot use passkeys', /IP address/.test(passkeys.passkeyRp('http://127.0.0.1:3334').error) && /plain http/.test(passkeys.passkeyRp('http://leeway.example:3334').error) && passkeys.passkeyRp('https://leeway.example').rpId === 'leeway.example');
 
+// a pre-1.5.0 approval_decided (no nonce) in a ledger that holds no entry with a nonce yet: checked at use as before
+{
+  const rL = newReq(9), recL = getApprovalRecord(rL.id);
+  const useBy = new Date(Date.now() + 10 * 60_000).toISOString(), exp = Date.now() + 4 * 60_000, n = b64u(crypto.randomBytes(18)), c = 'page-digest';
+  const payload = decisionPayload(recL.id, recL.paramsHash, useBy);
+  const a = A1.assert({ challenge: b64u(passkeys.approvalChallenge(payload, c, exp, n)), rpId: 'localhost', origin: D });
+  const proof = { via: 'passkey', v: 1, cred: e1.cred, ad: a.ad, cdj: a.cdj, sig: a.sig, c, exp, n };
+  policy.recordApprovalDecision({ approval: recL.id, paramsHash: recL.paramsHash, decision: 'approve', by: 'decision-link', useBy, passkey: { cred: e1.cred, signCount: A1.count, be: false, bs: false } });
+  check('NEW-3: a pre-1.5.0 approval_decided without a nonce, before any entry that records one, verifies at use as before', !ledger().some((x) => x.passkey?.n) && passkeys.verifyPasskeyProof(payload, proof, { atUse: true }));
+}
+
 /* ---------- approving with a passkey (no owner key) ---------- */
 const r2 = newReq(2);
 const g2 = await openApprove(r2);
@@ -684,10 +695,10 @@ const e8 = passkeys.confirmEnrollment(en8.token, { code: en8.code, signer });
   const r62 = newReq(62);
   craftApproval(r62, A8, { count: 0 });
   check('NEW-3 control: the same hand-written approval with the recorded nonce is usable', consume(r62.id, params(62)) === null);
-  // an approval_decided written before 1.5.0 has no nonce: checked as before on that point
+  // an approval_decided without a nonce, after the ledger holds entries that record one (red team AH-1.5 F4): refused
   const r63 = newReq(63);
   craftApproval(r63, A8, { count: 0, recordN: null });
-  check('NEW-3: an older approval_decided without a nonce still verifies as before', !('n' in (ledger().find((x) => x.kind === 'approval_decided' && x.approval === r63.id)?.passkey ?? { n: 1 })) && consume(r63.id, params(63)) === null);
+  check('AH-1.5 F4: an approval_decided without a nonce, recorded after entries that carry one, is refused at use', !('n' in (ledger().find((x) => x.kind === 'approval_decided' && x.approval === r63.id)?.passkey ?? { n: 1 })) && /no valid owner signature/.test(consume(r63.id, params(63)) || ''));
   // no ledger record of the decision, or one by another passkey: refused
   const r64 = newReq(64);
   craftApproval(r64, A8, { count: 0, decided: false });
@@ -876,6 +887,26 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   const unchanged = fs.readFileSync(passkeys.passkeysFile, 'utf8') === held;
   fs.rmSync(lockFile, { force: true });
   check('F3: while another writer holds the passkeys.json lock nothing is written (best effort; the ledger keeps the counter)', unchanged);
+}
+
+{
+  // F4: decide() refuses an approval when the ledger already holds a decision for that id; a deny is still recorded
+  const P4 = new SoftAuth(-8, { counter: false });
+  const en = await enroll(P4, 'f4');
+  const e = passkeys.confirmEnrollment(en.token, { code: en.code, signer });
+  const r = newReq(180), rec = getApprovalRecord(r.id), session = 'f4-session';
+  const ch = passkeys.mintApprovalChallenge({ record: rec, contentDigest: decisions.contentDigest(rec), payloadFor: (u) => decisionPayload(rec.id, rec.paramsHash, u), useMin: 10, linkExp: Date.now() + 10 * 60_000, session });
+  const v = direct({ nonce: ch?.nonce, session }, r, P4.assert({ challenge: ch?.challenge, rpId: 'localhost', origin: D }));
+  appendRaw({ kind: 'approval_decided', approval: r.id, paramsHash: rec.paramsHash, decision: 'approve', by: 'decision-link', useBy: v.signer?.useBy, passkey: { cred: e.cred, signCount: 0, be: false, bs: false } });
+  const n0 = ledger().filter((x) => x.kind === 'approval_decided' && x.approval === r.id).length;
+  const refusedPk = msgOf(() => decide(r.id, 'approve', 'decision-link', { signer: v.signer }));
+  const refusedOwner = msgOf(() => decide(r.id, 'approve', 'cli', { signer }));
+  check('F4: with an approval_decided for the id already in the ledger, decide() approves nothing (passkey or owner key) and writes nothing', v.ok && /already has a decision recorded in the ledger/.test(refusedPk) && /already has a decision recorded in the ledger/.test(refusedOwner) && getApproval(r.id).status === 'pending' && ledger().filter((x) => x.kind === 'approval_decided' && x.approval === r.id).length === n0, refusedPk);
+  const denied = msgOf(() => decide(r.id, 'deny', 'cli'));
+  check('F4: ... a deny is still recorded', denied === '' && getApproval(r.id).status === 'denied' && ledger().filter((x) => x.kind === 'approval_decided' && x.approval === r.id).at(-1)?.decision === 'deny');
+  const r2 = newReq(181), g2 = await openApprove(r2);
+  const p2 = await postPk(g2, P4.assert({ challenge: g2.challenge, rpId: 'localhost', origin: D }));
+  check('F4 control: a passkey approval with no earlier decision is recorded once and usable once', p2.status === 200 && ledger().filter((x) => x.kind === 'approval_decided' && x.approval === r2.id).length === 1 && consume(r2.id, params(181)) === null, String(p2.status));
 }
 
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */

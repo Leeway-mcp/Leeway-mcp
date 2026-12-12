@@ -1394,9 +1394,12 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
  * approvals therefore always has entries and a head marker, so emptying it and removing the marker while
  * approvals.json still lists a usable approval counts as a rewind. Not a spend.
  */
-export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null, passkey = null, proof = null, counterparty = null, sessionHost = null } = {}, now = Date.now()) {
+export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null, passkey = null, proof = null, counterparty = null, sessionHost = null, first = false } = {}, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
+    // `first` (an owner approval, approvals.js decide; red team AH-1.5 F4): refused when the ledger already holds a decision
+    // for this approval id, checked under the ledger lock. The first approval_decided of an id is the one later checks read
+    if (first && sync().decided.has(String(approval))) throw new Error(`approval ${approval} already has a decision recorded in the ledger: nothing was decided (deny it, and ask the agent to request it again)`);
     const at = new Date(now).toISOString();
     const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
     const ok = decision === 'approve';
@@ -1462,11 +1465,13 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
  *   revokedAny   Set(cred) with any passkey_revoked entry, valid or not (a credential in it is never enrolled again)
  *   counters     Map(cred -> highest signCount an approval recorded); counterLog Map(cred -> [{seq, signCount}])
  *   decided      Map(approval id -> its first approval_decided: {seq, decision, passkey})
+ *   nonceSince   seq of the first passkey approval_decided that records the challenge nonce (`passkey.n`), or null
  */
 export function ledgerPasskeys() {
   const snap = ledgerSnapshot();
   if (!snap.ok || snap.rewind?.rewound) return null;
   const enrolled = new Map(), revocations = [], revokedAny = new Set(), counters = new Map(), counterLog = new Map(), flags = new Map(), decided = new Map();
+  let nonceSince = null;
   // fields are passed on only with the type Leeway writes (red team AH-1.5 F1): a hand-appended entry with an object where a
   // string belongs must not make every reader of passkey state throw. This shapes what is read; it changes no entry
   const str = (v) => (typeof v === 'string' ? v : undefined);
@@ -1482,6 +1487,7 @@ export function ledgerPasskeys() {
       const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? e.passkey : null;
       if (typeof e.approval === 'string' && !decided.has(e.approval)) decided.set(e.approval, { seq: e.seq, decision: e.decision, passkey: pk });
       if (pk) {
+        if (nonceSince == null && typeof pk.n === 'string') nonceSince = e.seq;
         counters.set(pk.cred, Math.max(counters.get(pk.cred) ?? 0, pk.signCount));
         if (!counterLog.has(pk.cred)) counterLog.set(pk.cred, []);
         counterLog.get(pk.cred).push({ seq: e.seq, signCount: pk.signCount });
@@ -1489,7 +1495,7 @@ export function ledgerPasskeys() {
       }
     }
   }
-  return { enrolled, revocations, revokedAny, counters, counterLog, flags, decided };
+  return { enrolled, revocations, revokedAny, counters, counterLog, flags, decided, nonceSince };
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 
