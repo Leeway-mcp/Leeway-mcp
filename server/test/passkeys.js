@@ -830,6 +830,54 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   check('F7: --resign by the full id signs the label from the enrollment, not one from an invalid or copied record', s?.signed === true && s.label === 'q-real' && ent?.label === 'q-real' && revOf(eQ.cred).some((x) => x.status === 'signed' && x.source === 'ledger' && x.label === 'q-real'), JSON.stringify(s));
 }
 
+{
+  // F3: every read-modify-write of passkeys.json holds its lock and reads the store again inside it; the counter update
+  // after an approval changes only the counter; a store write puts back a missing owner-signed revocation copy
+  const lockFile = `${passkeys.passkeysFile}.lock`;
+  const writes = [];
+  const ren = fs.renameSync;
+  fs.renameSync = function (from, to) { if (to === passkeys.passkeysFile) writes.push(fs.existsSync(lockFile)); return ren.apply(this, arguments); };
+  let W, eW, pW;
+  try {
+    W = new SoftAuth(-7);
+    const enW = await enroll(W, 'locked');
+    eW = passkeys.confirmEnrollment(enW.token, { code: enW.code, signer });
+    const rW = newReq(170), gW = await openApprove(rW);
+    pW = await postPk(gW, W.assert({ challenge: gW.challenge, rpId: 'localhost', origin: D }));
+  } finally { fs.renameSync = ren; }
+  check('F3: enrollment and the counter update after an approval write passkeys.json only while holding its lock', pW.status === 200 && writes.length >= 2 && writes.every(Boolean), JSON.stringify(writes));
+  const before = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  passkeys.notePasskeyUse(eW.cred, W.count + 50);
+  const after = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  const strip = (d) => JSON.stringify({ ...d, counters: null });
+  check('F3: the counter update changes the counter and nothing else', after.counters[eW.cred] === W.count + 50 && strip(after) === strip(before));
+  // a store that lost its signed revocation copies (as an unlocked write used to drop them): the next store write restores them
+  const lost = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  const copies = (lost.revocations ?? []).length;
+  delete lost.revocations;
+  fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(lost));
+  check('F3 setup: the copy of e2\'s signed revocation is gone from passkeys.json', !revOf(e2.cred).some((x) => x.source === 'store'));
+  writes.length = 0;
+  fs.renameSync = function (from, to) { if (to === passkeys.passkeysFile) writes.push(fs.existsSync(lockFile)); return ren.apply(this, arguments); };
+  try { passkeys.revokePasskey(eW.cred, { signer }); } finally { fs.renameSync = ren; }
+  const back = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8')).revocations ?? [];
+  const all = passkeys.passkeyRevocations();
+  const signedInLedger = [...new Set(all.filter((x) => x.source === 'ledger' && x.status === 'signed').map((x) => x.cred))];
+  const signedCopies = new Set(all.filter((x) => x.source === 'store' && x.status === 'signed' && x.inLedger).map((x) => x.cred));
+  check('F3: a revocation writes passkeys.json under its lock and puts back the copy of every owner-signed ledger revocation (and no other)', writes.length === 1 && writes[0] && signedInLedger.length >= 10 && signedInLedger.every((c) => signedCopies.has(c)) && back.length === signedInLedger.length && signedCopies.has(eW.cred), `${back.length} copies now, ${copies} before (one of them not owner-signed), ${signedInLedger.length} signed in the ledger`);
+  check('F3: no copy is written twice', new Set(back.map((x) => x.proof?.sig)).size === back.length);
+  // another holder of the lock (a live process with a fresh heartbeat): the counter update waits, then writes nothing
+  const { LOCK } = await import('../src/lockfile.js');
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'someone-else', started: new Date().toISOString() }));
+  const wait = LOCK.waitMs;
+  LOCK.waitMs = 300;
+  const held = fs.readFileSync(passkeys.passkeysFile, 'utf8');
+  try { passkeys.notePasskeyUse(eW.cred, W.count + 500); } finally { LOCK.waitMs = wait; }
+  const unchanged = fs.readFileSync(passkeys.passkeysFile, 'utf8') === held;
+  fs.rmSync(lockFile, { force: true });
+  check('F3: while another writer holds the passkeys.json lock nothing is written (best effort; the ledger keeps the counter)', unchanged);
+}
+
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */
 const childEnv = { ...startEnv }; delete childEnv.LEEWAY_UNKEYED_OWNER;
 const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--no-opt-out'], { env: childEnv, encoding: 'utf8', timeout: 120_000 });

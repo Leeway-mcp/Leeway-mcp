@@ -39,6 +39,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, signAsOwner, verifyProof } from './owner.js';
 import { recordPasskeyEvent, ledgerPasskeys } from './policy.js';
+import { withFileLock } from './lockfile.js';
 import { verifyRegistration, verifyAssertion, fromB64u, b64u, spkiToKey, ALGS } from './webauthn.js';
 
 const env = process.env;
@@ -110,6 +111,36 @@ function writeJson(file, d) {
   fs.renameSync(tmp, file);
 }
 const writeStore = (d) => writeJson(passkeysFile, d);
+/**
+ * Every read-modify-write of passkeys.json (red team AH-1.5 F3): under its own lock file, reading the store again inside
+ * it, so a write never puts back a credential or drops a revocation copy that another writer changed in between. `fn`
+ * changes the store it is given (returning false writes nothing). With `keepCopies`, an owner-signed ledger revocation
+ * whose copy is missing from passkeys.json gets its copy back (signed by the owner: it can only revoke more).
+ * Never called under the ledger lock (and the ledger lock is never taken under this one, except to read).
+ */
+function updateStore(fn, { keepCopies = true } = {}) {
+  fs.mkdirSync(path.dirname(passkeysFile), { recursive: true, mode: 0o700 });
+  return withFileLock(() => {
+    const d = readStore();
+    if (fn(d) === false) return false;
+    if (keepCopies) keepSignedCopies(d);
+    writeStore(d);
+    return true;
+  }, `${passkeysFile}.lock`);
+}
+function keepSignedCopies(d) {
+  if (!ownerKeyConfigured()) return;
+  let led = null;
+  try { led = ledgerPasskeys(); } catch { return; }
+  if (!led) return;
+  const have = new Set((d.revocations ?? []).map((x) => x.proof?.sig).filter((x) => typeof x === 'string'));
+  const { records } = revocationState(led, { credentials: [], counters: {} });
+  led.revocations.forEach((r, i) => {
+    if (records[i]?.status !== 'signed' || records[i].source !== 'ledger' || have.has(r.proof.sig)) return;
+    have.add(r.proof.sig);
+    d.revocations = [...(d.revocations ?? []), { cred: r.cred, label: r.label ?? '', reason: r.reason ?? null, at: r.at, anchor: r.anchor, proof: r.proof }];
+  });
+}
 
 /** What the owner key signs when a passkey is enrolled (owner key configured). */
 export const enrollPayload = (e) => ({ t: 'leeway-passkey', v: 2, cred: e.cred, credId: e.credId, publicKey: e.publicKey, alg: e.alg, rpId: e.rpId, origin: e.origin, label: e.label, createdAt: e.createdAt, signCount: e.signCount ?? 0, be: !!e.be, bs: !!e.bs });
@@ -375,13 +406,17 @@ export function verifyPasskeyProof(payload, proof, { atUse = false } = {}) {
   } catch { return false; }
 }
 
-/** After an approval: remembers the highest counter seen (the ledger's approval_decided entry is the durable copy). */
+/**
+ * After an approval: remembers the highest counter seen (the ledger's approval_decided entry is the durable copy). It only
+ * raises that counter, on the store read under the lock (red team AH-1.5 F3): it never writes back anything else.
+ */
 export function notePasskeyUse(cred, signCount) {
   try {
-    const d = readStore();
-    if (!(signCount > (Number(d.counters[cred]) || 0))) return;
-    d.counters[cred] = signCount;
-    writeStore(d);
+    updateStore((d) => {
+      if (!(signCount > (Number(d.counters[cred]) || 0))) return false;
+      d.counters[cred] = signCount;
+      return true;
+    }, { keepCopies: false });
   } catch { /* best effort: the ledger holds the counter too */ }
 }
 
@@ -491,8 +526,7 @@ export function confirmEnrollment(token, { code, signer = null, now = Date.now()
   if (store.credentials.some((x) => x.cred === e.cred) || led.enrolled.has(e.cred)) throw new Error('this passkey is already enrolled');
   if (ownerKeyConfigured()) e.proof = { via: 'owner', sig: signAsOwner(signer, enrollPayload(e)) };
   recordPasskeyEvent('passkey_enrolled', { cred: e.cred, keyHash: keyHash(e.publicKey), alg: e.alg, label: e.label, be: e.be, bs: e.bs, signCount: e.signCount }, now);
-  store.credentials.push(e);
-  writeStore(store);
+  updateStore((d) => { if (!d.credentials.some((x) => x.cred === e.cred)) d.credentials.push(e); });
   try { fs.rmSync(enrollFile, { force: true }); } catch { /* best effort */ }
   return e;
 }
@@ -556,10 +590,11 @@ export function revokePasskey(ref, { reason = null, signer = null, unsigned = fa
   const label = e.label;
   const sign = sig ? (body) => ({ via: 'owner', sig: signAsOwner(signer, revokePayload(body)) }) : null;
   const entry = recordPasskeyEvent('passkey_revoked', { cred: e.cred, label, reason, ...(sign && { sign }) }, now);
-  store.credentials = store.credentials.filter((x) => x.cred !== e.cred);
-  delete store.counters[e.cred];
-  if (entry?.proof) store.revocations = [...(store.revocations ?? []), { cred: entry.cred, label: entry.label ?? '', reason: entry.reason ?? null, at: entry.at, anchor: entry.anchor, proof: entry.proof }];
-  writeStore(store);
   if (entry?.proof) revokedSeen.add(entry.cred);
+  updateStore((d) => {
+    d.credentials = d.credentials.filter((x) => x.cred !== e.cred);
+    delete d.counters[e.cred];
+    if (entry?.proof && !(d.revocations ?? []).some((x) => x.proof?.sig === entry.proof.sig)) d.revocations = [...(d.revocations ?? []), { cred: entry.cred, label: entry.label ?? '', reason: entry.reason ?? null, at: entry.at, anchor: entry.anchor, proof: entry.proof }];
+  });
   return { cred: e.cred, label, signed: Boolean(entry?.proof) };
 }
