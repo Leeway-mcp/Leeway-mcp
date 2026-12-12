@@ -355,6 +355,24 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   c.restore();
 }
 
+{
+  // another process on the base port, without the decision secret: the same gate as the MCP Apps card (decisions.js
+  // decisionPageProblem) sends nothing to it
+  elicit._resetElicitState();
+  const http = await import('node:http');
+  const seen = [];
+  const sq = await new Promise((ok) => { const s = http.createServer((req, res) => { seen.push(req.url); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('ok'); }); s.listen(0, '127.0.0.1', () => ok(s)); });
+  process.env.LEEWAY_DECISION_BASE_URL = `http://127.0.0.1:${sq.address().port}`;
+  const c = await connect({ preview: true });
+  const { out } = await park(c);
+  await sleep(50);
+  const why = await decisions.checkDecisionPage();
+  check('a squatter on the loopback base port (it cannot answer the challenge): no elicitation is sent and it never receives a token', out.status === 'pending_approval' && elicitationsIn(c.sent).length === 0 && /proved it is this Leeway's decision server/.test(String(why)) && seen.some((u) => u.startsWith('/attest?n=')) && seen.every((u) => !/[?&]t=|decide/.test(u)), String(why));
+  process.env.LEEWAY_DECISION_BASE_URL = D;
+  c.restore();
+  sq.close();
+}
+
 /* ---- rate limits ---- */
 {
   elicit._resetElicitState();

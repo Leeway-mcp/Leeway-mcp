@@ -1039,7 +1039,7 @@ switch (cmd) {
     await startStdioDecisions();
     banner('stdio', agent);
     if (elicitSetting().on) {
-      const why = elicitStartupProblem();
+      const why = await elicitStartupProblem();
       log(why ? `LEEWAY_ELICIT=preview: no chat-client approval prompts will be sent: ${why}` : 'LEEWAY_ELICIT=preview: parked spends ask the MCP client (if it declares URL elicitation) to open your decision page; approving there needs your owner passphrase. Preview: not red-teamed yet.');
     }
   }

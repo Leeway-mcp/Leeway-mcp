@@ -16,10 +16,13 @@
 //     does not see client capabilities after the first request anyway;
 //   - one elicitation per request per process, and at most ELICIT_MAX_PER_WINDOW in ELICIT_WINDOW_MS, so an agent that
 //     parks many requests cannot flood the owner with prompts until one gets accepted out of habit;
-//   - off unless LEEWAY_ELICIT=preview in the environment (config.env cannot set it), and with it off nothing here runs.
+//   - off unless LEEWAY_ELICIT=preview in the environment (config.env cannot set it), and with it off nothing here runs;
+//   - the same gate as the MCP Apps card's decision page (decisions.js decisionPageProblem): on a plain-http loopback
+//     base URL the link goes out only after the listener there proved it is this Leeway's decision server
+//     (checkDecisionPage, run by prepareElicit before maybeElicit).
 import crypto from 'node:crypto';
 import { configErrors, elicitSetting } from './config.js';
-import { elicitationLink, elicitationLinkProblem, decisionBaseUrl } from './decisions.js';
+import { elicitationLink, decisionPageProblem, checkDecisionPage, decisionBaseUrl } from './decisions.js';
 import { APPROVAL_ID_RE } from './approvals.js';
 
 export { elicitSetting };
@@ -56,12 +59,14 @@ const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 
 /**
  * The `elicitation/create` params for a pending approval, or null when no chat-client link can be minted (see
- * decisions.js elicitationLinkProblem). Fixed message text: the request id and the decision host, nothing else.
+ * decisions.js decisionPageProblem, shared with the MCP Apps card). Fixed message text: the request id and the decision
+ * host, nothing else.
  */
 export function elicitationParams(approvalId, now = Date.now()) {
   return build(approvalId, now)?.params ?? null;
 }
 function build(approvalId, now) {
+  if (decisionPageProblem()) return null;
   const link = elicitationLink(approvalId, now);
   if (!link) return null;
   const host = hostOf(decisionBaseUrl());
@@ -96,7 +101,7 @@ export function maybeElicit(server, result, { relatedRequestId, log = () => {}, 
     const id = parkedApprovalId(result);
     if (!id) return { sent: false, reason: 'not parked' };
     if (!clientSupportsUrlElicitation(server?.getClientCapabilities?.())) return { sent: false, reason: 'client did not declare URL elicitation' };
-    const problem = elicitationLinkProblem();
+    const problem = decisionPageProblem();
     if (problem) return { sent: false, reason: problem };
     const built = build(id, now);
     if (!built) return { sent: false, reason: 'request not pending' };
@@ -114,10 +119,19 @@ export function maybeElicit(server, result, { relatedRequestId, log = () => {}, 
   }
 }
 
-/** Why the preview will send nothing at all on this server (startup log), or null when it can. */
-export function elicitStartupProblem() {
+/**
+ * Runs the decision-page check maybeElicit reads (decisions.js checkDecisionPage: on a loopback base URL, the challenge
+ * to the listener there, cached briefly). Never throws; with the preview off it does nothing.
+ */
+export async function prepareElicit() {
+  if (!elicitSetting().on) return;
+  try { await checkDecisionPage(); } catch { /* no prompt then: maybeElicit reads the problem */ }
+}
+
+/** Why the preview will send nothing at all on this server (startup log), or null when it can: the card's own check. */
+export async function elicitStartupProblem() {
   if (!elicitSetting().on) return null;
-  return elicitationLinkProblem();
+  try { return await checkDecisionPage(); } catch { return 'the check failed'; }
 }
 
 /** Test hook: forget what was sent (rate limits). */

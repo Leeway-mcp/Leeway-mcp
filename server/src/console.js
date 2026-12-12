@@ -18,7 +18,7 @@ import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls } from './data.j
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint, unkeyedOwnerActions, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { configErrors, elicitSetting, mcpAppsSetting } from './config.js';
-import { elicitationLinkProblem, checkDecisionPage } from './decisions.js';
+import { checkDecisionPage } from './decisions.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
@@ -166,7 +166,7 @@ function channelChecks(env, { ok, warn, bad }, { cardPage = null } = {}) {
     }
   }
   passkeyChecks(env, { ok, warn, bad });
-  elicitChecks(env, { ok, warn });
+  elicitChecks(env, { ok, warn }, cardPage);
   cardPageChecks(env, { ok, warn }, cardPage);
   return on;
 }
@@ -183,10 +183,9 @@ function cardPageChecks(env, { ok, warn }, problem) {
 }
 
 /** Approvals opened from the chat client (preview, elicit.js). No row at all while LEEWAY_ELICIT is unset or off. */
-function elicitChecks(env, { ok, warn }) {
+function elicitChecks(env, { ok, warn }, problem) {
   const s = elicitSetting(env);
   if (!s.on) return; // an invalid value is a configuration error, listed with the others
-  const problem = elicitationLinkProblem();
   if (problem) warn('chat-client approvals (preview)', `on, but no prompt will be sent: ${problem}`, 'see docs/design/elicitation-approvals.md (settings); the other approval channels work as before');
   else ok('chat-client approvals (preview)', `stdio only: a parked request opens your decision page in a client that supports URL elicitation; accepting the prompt approves nothing, only your owner passphrase on the page does · guess budgets counted from the ledger too, so a restart resets nothing · preview: real-client run pending`);
 }
@@ -518,9 +517,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (env.LEEWAY_APPROVAL_WEBHOOK_SECRET.length < 16) warn('approval webhook', `${shown} · secret shorter than 16 chars`, 'use a long random secret: LEEWAY_APPROVAL_WEBHOOK_SECRET=$(openssl rand -hex 32)');
     else ok('approval webhook', `${shown} · HMAC-signed with timestamp (X-Leeway-Signature-256) · notifies only, cannot decide`);
   }
-  // the MCP Apps card's decision page (preview): the card's own check, the loopback challenge included
+  // the decision page of chat-client links (the MCP Apps card preview and the elicitation preview): their own shared
+  // check, the loopback challenge included
   let cardPage = null;
-  if (mcpAppsSetting(env).preview) { try { cardPage = await checkDecisionPage(); } catch { cardPage = 'the check failed'; } }
+  if (mcpAppsSetting(env).preview || elicitSetting(env).on) { try { cardPage = await checkDecisionPage(); } catch { cardPage = 'the check failed'; } }
   const linkChannels = channelChecks(env, { ok, warn, bad }, { cardPage });
   if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', 'CLI only: `leeway-mcp approve <id>` on this machine', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links');
 

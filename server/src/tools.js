@@ -21,7 +21,7 @@ import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 import { currentStatement, attestForTool } from './verified.js';
 import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, prepareCard, registerCardResource } from './card.js';
-import { elicitSetting, ELICIT_TOOLS, maybeElicit } from './elicit.js';
+import { elicitSetting, ELICIT_TOOLS, maybeElicit, prepareElicit } from './elicit.js';
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
@@ -98,6 +98,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   const elicitOn = elicit === true && elicitSetting().on;
   const elicitAfter = (name, cb) => (elicitOn && ELICIT_TOOLS.includes(name) ? async (args, extra) => {
     const r = await cb(args, extra);
+    await prepareElicit(); // the loopback decision-page check (cached briefly), the same gate as the card's
     maybeElicit(server.server, r, { relatedRequestId: extra?.requestId, log });
     return r;
   } : cb);

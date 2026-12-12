@@ -506,9 +506,10 @@ export async function handlePasskeyEnroll(req, res, url) {
   return reply(res, 200, 'Leeway passkey', `<h1>Passkey created: one more step</h1><p>Type this code in the terminal where <code>leeway-mcp passkey add</code> is waiting:</p><p class="code">${esc(r.code)}</p><p class="muted">The passkey approves nothing until you do. If no terminal is waiting for it, close this page: nothing is enrolled.</p>`);
 }
 
-/* ---------------- who answers at a loopback base URL (the MCP Apps card's decision page, card.js) ---------------- */
+/* ---------------- who answers at a loopback base URL (chat-client links: card.js and elicit.js) ---------------- */
 // A loopback base URL is an address, not an identity: the process listening on that port may not be this Leeway. So
-// the card offers a decision page on a plain-http loopback base URL only when
+// a chat-client link (the MCP Apps card's decision page, the elicitation prompt) goes out on a plain-http loopback base
+// URL only when
 //   - this process's own decision listener (startDecisionServer) is bound to exactly that address and port, or
 //   - the process listening there proves it holds the decision-link secret: GET /attest?n=<fresh nonce> must answer
 //     HMAC(attest key, nonce, the local address and port the request arrived on). The attest key is derived from the
@@ -574,7 +575,8 @@ function attest(addr, port) {
 }
 
 /**
- * Why the MCP Apps card may not offer the decision page right now, or null when it may (see above): elicitationLinkProblem
+ * Why no chat-client link may be handed out right now (the MCP Apps card's decision page, the elicitation prompt), or
+ * null when one may (see above): elicitationLinkProblem
  * first, then the transport and, on a plain-http loopback base URL, who answers there. Synchronous: for a listener that
  * is not this process's own it reads the last challenge result, which checkDecisionPage refreshes. The messages name
  * the loopback address and port only (never the base URL).
