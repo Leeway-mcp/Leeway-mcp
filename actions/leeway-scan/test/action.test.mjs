@@ -21,7 +21,7 @@ fs.mkdirSync(isoHome, { recursive: true });
 Object.assign(process.env, { HOME: isoHome, USERPROFILE: isoHome, APPDATA: path.join(isoHome, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(isoHome, 'AppData', 'Local') });
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
-const { run, checkInputs, readInputs, childEnv, rebaseSarif, escapeData, logUntrusted, parseCommand, installLeeway, extractTarball, integrityOf, DEFAULT_VERSION, INTEGRITY } = await import('../src/main.mjs');
+const { run, checkInputs, readInputs, realLocation, childEnv, rebaseSarif, escapeData, logUntrusted, parseCommand, installLeeway, extractTarball, integrityOf, DEFAULT_VERSION, INTEGRITY } = await import('../src/main.mjs');
 const ENGINE = path.resolve(here, '..', '..', '..', 'server', 'src', 'index.js');
 const ACTION_YML = fs.readFileSync(path.join(here, '..', 'action.yml'), 'utf8');
 
@@ -255,6 +255,26 @@ test('AS P3-5 (p16b): a path that is a link or junction to a folder outside the 
   assert.equal(r.outputs.result, 'error');
   assert.match(r.log, /link to a folder outside it/);
   assert.ok(!r.log.includes(`Repository ${outside}`), 'the outside folder was not scanned');
+});
+
+test('leeway-command naming anything inside the workspace is refused on every event, by path or by real location', () => {
+  const ws = newRepo({ 'tools/leeway/server/src/index.js': 'process.exit(0)', 'a.md': 'x' });
+  const inside = path.join(ws, 'tools', 'leeway', 'server', 'src', 'index.js');
+  // a link outside the workspace that leads into it (a junction on Windows: no admin rights needed)
+  const link = path.join(scratch, `link${++n}`);
+  fs.symlinkSync(path.join(ws, 'tools'), link, process.platform === 'win32' ? 'junction' : 'dir');
+  const viaLink = path.join(link, 'leeway', 'server', 'src', 'index.js');
+  assert.equal(realLocation(viaLink).toLowerCase(), fs.realpathSync.native(inside).toLowerCase());
+  for (const event of ['push', 'issue_comment', 'workflow_run', 'workflow_dispatch', 'schedule', '']) {
+    for (const cmd of [[process.execPath, inside], ['node', viaLink], ['node', path.join(ws, 'not-there-yet.js')], ['node', ENGINE, path.join(ws, 'a.md')]]) {
+      const r = step(ws, { 'leeway-command': JSON.stringify(cmd) }, { GITHUB_EVENT_NAME: event });
+      assert.equal(r.code, 2, `${event} ${cmd.join(' ')}`);
+      assert.match(r.log, /leeway-command must not name anything inside the workspace/);
+      assert.ok(!r.log.includes(ws), 'the message names no path');
+    }
+  }
+  // the engine outside the workspace still runs
+  assert.equal(step(ws, { 'leeway-command': JSON.stringify(['node', ENGINE]) }, { GITHUB_EVENT_NAME: 'issue_comment' }).outputs.result, 'pass');
 });
 
 test('AS P2-2 (p10): leeway-command is a JSON array of absolute paths, never resolved against the workspace, and refused on pull request events', () => {

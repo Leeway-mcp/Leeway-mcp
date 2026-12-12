@@ -2,7 +2,8 @@
 // Leeway scan: a GitHub Action (composite, action.yml) that runs `leeway-mcp scan --repo` on the checkout and hands
 // the SARIF to the upload step. This script:
 //   1. checks the inputs (an exact leeway-mcp version with a pinned tarball integrity, a fail-on level, a path whose
-//      real location is inside the workspace, leeway-command only as absolute paths and never on a pull request event);
+//      real location is inside the workspace, leeway-command only as absolute paths outside the workspace by their real
+//      location, whatever the event, and never on a pull request event);
 //   2. fetches the leeway-mcp@<version> tarball with `npm pack` (explicit --registry, empty global and user npmrc, an
 //      allowlisted environment), checks its sha512 against the integrity pinned here, and unpacks it itself (regular
 //      files under package/ only). Nothing is installed: the scan is dependency-free (Node built-ins only) and runs
@@ -67,6 +68,19 @@ export const integrityFor = (inp) => (Object.prototype.hasOwnProperty.call(INTEG
 const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const within = (child, parent) => { const rel = path.relative(parent, child); return norm(child) === norm(parent) || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)); };
 
+/** The real location of p: the real path of its deepest existing folder or file, plus the rest of p. */
+export function realLocation(p) {
+  let cur = path.resolve(p);
+  const rest = [];
+  for (;;) {
+    try { return path.join(fs.realpathSync.native(cur), ...[...rest].reverse()); } catch { /* not there: try the parent */ }
+    const up = path.dirname(cur);
+    if (up === cur) return path.resolve(p);
+    rest.push(path.basename(cur));
+    cur = up;
+  }
+}
+
 /** Checks the inputs; returns a list of problems (empty when fine). */
 export function checkInputs(inp) {
   const errors = [];
@@ -78,7 +92,13 @@ export function checkInputs(inp) {
   if (inp.leewayCommand) {
     // the CLI that scans must not come from the code under review: a pull request can change any file of the checkout
     if (/^pull_request/.test(inp.event)) errors.push(`leeway-command is refused on ${inp.event} events: on a pull request the checkout is the pull request's code, which would then replace the scanner. Use leeway-version`);
-    try { parseCommand(inp.leewayCommand); } catch (e) { errors.push(e.message); }
+    let words = null;
+    try { words = parseCommand(inp.leewayCommand); } catch (e) { errors.push(e.message); }
+    // whatever the event: the checkout can hold code under review (an issue_comment or workflow_run job may check out a
+    // pull request), so no item may lie inside the workspace, by its path or by its real location (a link into it)
+    const realWs = realLocation(inp.workspace);
+    const inWs = (words ?? []).map((w, i) => (within(path.resolve(w), inp.workspace) || within(realLocation(w), realWs) ? i + 1 : 0)).filter(Boolean);
+    if (inWs.length) errors.push(`leeway-command must not name anything inside the workspace (the checkout), by its path or its real location (item ${inWs.join(', ')}): the checkout may hold the code under review. Put the CLI outside it (for example under RUNNER_TEMP) or use leeway-version`);
   } else {
     if (inp.leewayIntegrity && !INTEGRITY_RE.test(inp.leewayIntegrity)) errors.push('leeway-integrity must be a sha512 integrity as npm prints it (sha512-<88 base64 characters>)');
     else if (VERSION_RE.test(inp.leewayVersion) && !integrityFor(inp)) errors.push(`leeway-mcp ${inp.leewayVersion} has no pinned tarball integrity in this release of the action${Object.keys(INTEGRITY).length ? ` (it pins ${Object.keys(INTEGRITY).join(', ')})` : ''}: set leeway-integrity to \`npm view leeway-mcp@${inp.leewayVersion} dist.integrity\`, or use a version it pins`);

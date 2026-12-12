@@ -73,7 +73,7 @@ read the report in the log.
 | `max-files` | (20000) | Read at most this many files |
 | `max-seconds` | (120) | Stop the scan after this many seconds |
 | `node-version` | (runner's) | Set up this Node.js version first; 18.17 or later is needed |
-| `leeway-command` | | Advanced: run this leeway-mcp CLI instead of fetching one, as a JSON array of absolute paths (`["node", "/home/runner/leeway/server/src/index.js"]`). Nothing in it is resolved against the checkout, and it is refused on `pull_request` and `pull_request_target` events, where the checkout is the code under review |
+| `leeway-command` | | Advanced: run this leeway-mcp CLI instead of fetching one, as a JSON array of absolute paths (`["node", "/home/runner/leeway/server/src/index.js"]`). Nothing in it is resolved against the checkout, no item may lie inside the workspace by its path or its real location (a link into it), whatever the event (an `issue_comment` or `workflow_run` job may check out a pull request), and it is refused on `pull_request` and `pull_request_target` events |
 | `token` | `${{ github.token }}` | Used only by the SARIF upload step. The scan never sees it |
 
 ## Outputs
@@ -119,7 +119,7 @@ node --test actions/leeway-scan/test/action.test.mjs
 Throwaway repositories (clean, a planted key and seed phrase, an auto-approved payment tool, a subfolder, injection
 through server names, an incomplete scan, oversize configs, a path that links out of the checkout) with this checkout's
 engine as the CLI, a fake CLI that records the environment it receives, input validation (`leeway-command` rules and
-its refusal on pull request events), the fetch path with a tarball built from this checkout's scan files (integrity
+its refusal on pull request events and inside the workspace on any event), the fetch path with a tarball built from this checkout's scan files (integrity
 match and mismatch, unpacking rules, a run with no `node_modules` anywhere above it) and checks on `action.yml`
 itself. Offline: `npm pack` itself is replaced by a local tarball in these tests, and the integrity of the default
 version is a pending test until that version is on npm.

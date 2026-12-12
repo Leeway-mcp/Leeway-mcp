@@ -71,6 +71,7 @@ npm publish --access public       # prepack copies the CHANGELOG
 
 - [ ] Wait for the registry. `npm view leeway-mcp version` prints `1.3.0`, `npm view leeway-mcp@1.3.0 mcpName` prints `io.github.Leeway-mcp/leeway-mcp`, `npx -y leeway-mcp@latest --version` prints `1.3.0`, `npx -y leeway-mcp@latest scan --json` runs offline and writes nothing, and `npx -y leeway-mcp@latest replay --list` lists the three incidents, and, from a scratch `HOME` with no owner key, `npx -y leeway-mcp@latest grant uniswap 50 2` refuses with the owner-key line.
 - [ ] `node server/scripts/check-site-claims.mjs` now passes.
+- [ ] **From 1.4.0 on (the Leeway scan action), before tagging:** commit the published tarball's sha512 into `INTEGRITY` in `actions/leeway-scan/src/main.mjs` (`'1.4.0': '<npm view leeway-mcp@1.4.0 dist.integrity>'`, the value npm prints, `sha512-` and 88 base64 characters), then run `node --test actions/leeway-scan/test/action.test.mjs` (the default-version test is no longer a todo). Until that commit is in the tagged release, the action refuses to run its default version (it fails closed).
 - [ ] In one follow-up commit, apply the "npm publish pending" flips above and set the distribution kit's version fields to 1.3.0.
 - [ ] Then the pin moves the owner decided on (plugin, `leeway-guard`), as in the 1.2.0 checklist's step 1: `node server/test/claude-plugin.js` and `node server/test/python-guard.js` pass.
 
