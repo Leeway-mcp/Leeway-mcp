@@ -176,6 +176,7 @@ const revokedSeen = new Set();
 // holds for; a passkeys.json copy's by its payload and signature, least recently used first out (at most
 // MAX_STORE_REVOCATIONS copies are read per call, far fewer than the cache holds)
 const ledgerVerdicts = new Map(), copyVerdicts = new Map();
+let ledgerVerdictsPub = null;
 const COPY_VERDICTS_MAX = 20_000;
 const verdictBySeq = (map, seq, k, compute) => {
   const hit = map.get(seq);
@@ -217,7 +218,8 @@ export function revocationState(led, store = readStore(), { only = null } = {}) 
     if (r.proof == null) return 'unsigned';
     if (!keyed) return 'unchecked';
     const verify = () => (r.proof?.via === 'owner' && typeof r.cred === 'string' && verifyProof(revokePayload(r), r.proof) ? 'signed' : 'invalid');
-    if (at) return verdictBySeq(ledgerVerdicts, at.seq, `${pub}\0${at.hash}`, verify);
+    // ledger verdicts hold for one owner key: another key starts them over (the entry's own hash string is the key, no copy)
+    if (at) { if (ledgerVerdictsPub !== pub) { ledgerVerdicts.clear(); ledgerVerdictsPub = pub; } return verdictBySeq(ledgerVerdicts, at.seq, at.hash, verify); }
     return verdictLru(copyVerdicts, `${pub}\0${r.proof.via}\0${r.proof.sig}\0${canonical(revokePayload(r))}`, verify, COPY_VERDICTS_MAX);
   };
   // total (red team AH-1.5 F1): a record that cannot be read is listed as invalid (it revokes nothing) with `unreadable`;

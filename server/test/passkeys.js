@@ -1112,18 +1112,20 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   const [warm, g1] = await time(() => openApprove(newReq(221)));
   const [warm2, g2] = await time(() => openApprove(newReq(222)));
   const [warm3] = await time(() => openApprove(newReq(223)));
-  check('NF-4: with 60,000 forged revocations of a passkey that can approve, page loads after the first stay well under 1 s', g0.status === 200 && g1.status === 200 && g2.nonce !== null && warm < 500 && warm2 < 500 && warm3 < 500, `first ${cold.toFixed(0)} ms, then ${warm.toFixed(0)}, ${warm2.toFixed(0)} and ${warm3.toFixed(0)} ms`);
+  const heapMb = Math.round(process.memoryUsage().heapUsed / 1048576);
+  check('NF-4: with 60,000 forged revocations of a passkey that can approve, page loads after the first stay well under 1 s', g0.status === 200 && g1.status === 200 && g2.nonce !== null && warm < 500 && warm2 < 500 && warm3 < 500, `first ${cold.toFixed(0)} ms, then ${warm.toFixed(0)}, ${warm2.toFixed(0)} and ${warm3.toFixed(0)} ms; heap ${heapMb} MB`);
   const r6 = newReq(224), g6 = await openApprove(r6);
   const [post, p6] = await time(() => postPk(g6, K6.assert({ challenge: g6.challenge, rpId: 'localhost', origin: D })));
   check('NF-4: the forged entries revoke nothing: that passkey still approves, at once', p6.status === 200 && post < 1000, `${p6.status} in ${post.toFixed(0)} ms`);
   // what is kept between reads never vouches for a changed line: an earlier line edited in place fails verification
   const whole = fs.readFileSync(ledgerFile, 'utf8'), ls = whole.split('\n');
   const mid = Math.floor(ls.length / 2);
-  ls[mid] = ls[mid].replace('"kind":"passkey_revoked"', '"kind":"passkey_revokeD"');
+  const was = ls[mid];
+  ls[mid] = ls[mid].replace('"kind":"passkey_revoked"', '"kind":"passkey_revokeD"'); // the same length, an earlier line
   fs.writeFileSync(ledgerFile, ls.join('\n'));
   const broken = passkeys.passkeyRevocations();
   fs.writeFileSync(ledgerFile, whole);
-  check('NF-4: a ledger line changed after a read is verified again: passkey state fails closed, and reads again once restored', broken === null && Array.isArray(passkeys.passkeyRevocations()) && passkeys.activeCredentials().length >= 1);
+  check('NF-4: a ledger line changed after a read (same length, earlier in the file) is verified again: passkey state fails closed, and reads again once restored', ls[mid].length === was.length && ls[mid] !== was && broken === null && Array.isArray(passkeys.passkeyRevocations()) && passkeys.activeCredentials().length >= 1);
 }
 
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */

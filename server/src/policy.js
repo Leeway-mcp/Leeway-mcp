@@ -1246,21 +1246,15 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
  * went backwards (see ledgerRewind): the chain itself still verifies, so it is shown as a warning, not a refusal.
  * @returns {{ok: boolean, entries: object[], count: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, detail?: string}}}
  */
-// the last verified snapshot taken with `memo` (passkey state, read on every decision page: re-check NF-4): its lines, entries
-// and head. A later read whose first lines are those same lines, byte for byte, verifies only the lines after them (the same
-// lines verify the same way); anything else is verified from the start
-let snapMemo = null;
-export function ledgerSnapshot({ readOnly = false, memo = false } = {}) {
+export function ledgerSnapshot({ readOnly = false } = {}) {
   let lines;
   try { lines = readLines(); } catch (e) { return { ...unreadable(e), entries: [], count: 0, unreadable: true, rewind: { rewound: false } }; }
   // read-only callers (`session suggest`): an empty log next to a pre-0.6 ledger.json is reported, never imported (the
   // import is a write), and the rewind check reads the cache as it is (readLog would import it too)
   if (readOnly && !lines.length && legacyEntries().length) return { ok: false, legacyOnly: true, entries: [], count: 0, head: GENESIS, file: logFile, error: 'only a pre-0.6 ledger.json', rewind: { rewound: false } };
-  let out = [], prev = GENESIS, from = 0;
-  if (memo && snapMemo?.file === logFile && lines.length >= snapMemo.lines.length && snapMemo.lines.every((l, i) => l === lines[i])) {
-    out = snapMemo.entries.slice(); prev = snapMemo.head; from = snapMemo.lines.length;
-  }
-  for (let i = from; i < lines.length; i++) {
+  const out = [];
+  let prev = GENESIS;
+  for (let i = 0; i < lines.length; i++) {
     let e = null;
     try { if (!overlong(lines[i])) e = JSON.parse(lines[i]); } catch { /* reported below */ } // MAX_LINE as in ingest (red team AE)
     const why = lineProblem(e, lines[i], i + 1, prev);
@@ -1268,7 +1262,6 @@ export function ledgerSnapshot({ readOnly = false, memo = false } = {}) {
     prev = e.hash;
     out.push(e);
   }
-  if (memo) snapMemo = { file: logFile, lines, entries: out.slice(), head: prev };
   let rewind = { rewound: false };
   try { rewind = readOnly ? rewindOf(sync(), readMark()) : ledgerRewind(); } catch { /* best effort */ }
   return { ok: true, entries: out, count: lines.length, head: prev, file: logFile, rewind };
@@ -1468,6 +1461,39 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
     return appendEntry(body);
   });
 }
+// Passkey state is read on every decision page (red team AH-1.5 re-check NF-4). What the last read verified is kept as a
+// SHA-256 over the verified part of the file (whole lines), its length, its line count and last hash, and the passkey state
+// folded from it, never the ledger text or its entries (round 2: memory). A later read whose first bytes hash to that
+// digest verifies and folds only the lines after them; any other file is verified from the start. The digest covers the
+// whole verified part, so an edit of an earlier line, of any length, is verified again.
+let pkMemo = null;
+const pkEmpty = () => ({ enrolled: new Map(), revocations: [], revokedAny: new Set(), counters: new Map(), counterLog: new Map(), flags: new Map(), decided: new Map(), nonceSince: null, proofSince: null });
+const pkCopy = (s) => ({ enrolled: new Map(s.enrolled), revocations: s.revocations.slice(), revokedAny: new Set(s.revokedAny), counters: new Map(s.counters), counterLog: new Map([...s.counterLog].map(([k, v]) => [k, v.slice()])), flags: new Map(s.flags), decided: new Map(s.decided), nonceSince: s.nonceSince, proofSince: s.proofSince });
+// fields are passed on only with the type Leeway writes (red team AH-1.5 F1): a hand-appended entry with an object where a
+// string belongs must not make every reader of passkey state throw. This shapes what is read; it changes no entry
+const pkStr = (v) => (typeof v === 'string' ? v : undefined);
+const pkObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const pkAnchor = (a) => (a == null ? undefined : pkObj(a) ? { seq: Number.isSafeInteger(a.seq) ? a.seq : null, hash: pkStr(a.hash) ?? null } : { seq: null, hash: null });
+const pkProof = (p) => (p == null ? undefined : pkObj(p) && typeof p.via === 'string' && typeof p.sig === 'string' ? { via: p.via, sig: p.sig } : { via: null, sig: null });
+function pkFold(st, e) {
+  if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !st.enrolled.has(e.cred)) st.enrolled.set(e.cred, { keyHash: pkStr(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: pkStr(e.label) ?? '', v: Number.isSafeInteger(e.v) ? e.v : 1 });
+  else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') {
+    st.revokedAny.add(e.cred);
+    st.revocations.push({ seq: e.seq, prev: e.prev, hash: e.hash, at: pkStr(e.at), cred: e.cred, label: pkStr(e.label), reason: pkStr(e.reason), anchor: pkAnchor(e.anchor), proof: pkProof(e.proof) });
+  } else if (e.kind === 'approval_decided') {
+    const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? e.passkey : null;
+    if (typeof e.approval === 'string' && !st.decided.has(e.approval)) st.decided.set(e.approval, { seq: e.seq, decision: e.decision, passkey: pk });
+    if (pk) {
+      if (st.nonceSince == null && typeof pk.n === 'string') st.nonceSince = e.seq;
+      const withAssertion = typeof pk.ad === 'string' && typeof pk.sig === 'string' && typeof pk.cdjHash === 'string';
+      if (st.proofSince == null && withAssertion) st.proofSince = e.seq;
+      st.counters.set(pk.cred, Math.max(st.counters.get(pk.cred) ?? 0, pk.signCount));
+      if (!st.counterLog.has(pk.cred)) st.counterLog.set(pk.cred, []);
+      st.counterLog.get(pk.cred).push({ seq: e.seq, hash: e.hash, signCount: pk.signCount, ...(withAssertion && { ad: pk.ad, sig: pk.sig, cdjHash: pk.cdjHash }) });
+      if (typeof pk.bs === 'boolean') st.flags.set(pk.cred, { be: !!pk.be, bs: pk.bs }); // the latest approval's
+    }
+  }
+}
 /**
  * Passkey state from the VERIFIED ledger, or null when the ledger fails verification or went backwards (then no passkey
  * approves anything: fail closed):
@@ -1484,36 +1510,28 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
  *   proofSince   seq of the first passkey approval_decided that records its assertion (`passkey.ad`, `sig`, `cdjHash`), or null
  */
 export function ledgerPasskeys() {
-  const snap = ledgerSnapshot({ memo: true });
-  if (!snap.ok || snap.rewind?.rewound) return null;
-  const enrolled = new Map(), revocations = [], revokedAny = new Set(), counters = new Map(), counterLog = new Map(), flags = new Map(), decided = new Map();
-  let nonceSince = null, proofSince = null;
-  // fields are passed on only with the type Leeway writes (red team AH-1.5 F1): a hand-appended entry with an object where a
-  // string belongs must not make every reader of passkey state throw. This shapes what is read; it changes no entry
-  const str = (v) => (typeof v === 'string' ? v : undefined);
-  const obj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-  const anchorOf = (a) => (a == null ? undefined : obj(a) ? { seq: Number.isSafeInteger(a.seq) ? a.seq : null, hash: str(a.hash) ?? null } : { seq: null, hash: null });
-  const proofOf = (p) => (p == null ? undefined : obj(p) && typeof p.via === 'string' && typeof p.sig === 'string' ? { via: p.via, sig: p.sig } : { via: null, sig: null });
-  for (const e of snap.entries) {
-    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: str(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: str(e.label) ?? '', v: Number.isSafeInteger(e.v) ? e.v : 1 });
-    else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') {
-      revokedAny.add(e.cred);
-      revocations.push({ seq: e.seq, prev: e.prev, hash: e.hash, at: str(e.at), cred: e.cred, label: str(e.label), reason: str(e.reason), anchor: anchorOf(e.anchor), proof: proofOf(e.proof) });
-    } else if (e.kind === 'approval_decided') {
-      const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? e.passkey : null;
-      if (typeof e.approval === 'string' && !decided.has(e.approval)) decided.set(e.approval, { seq: e.seq, decision: e.decision, passkey: pk });
-      if (pk) {
-        if (nonceSince == null && typeof pk.n === 'string') nonceSince = e.seq;
-        const withAssertion = typeof pk.ad === 'string' && typeof pk.sig === 'string' && typeof pk.cdjHash === 'string';
-        if (proofSince == null && withAssertion) proofSince = e.seq;
-        counters.set(pk.cred, Math.max(counters.get(pk.cred) ?? 0, pk.signCount));
-        if (!counterLog.has(pk.cred)) counterLog.set(pk.cred, []);
-        counterLog.get(pk.cred).push({ seq: e.seq, hash: e.hash, signCount: pk.signCount, ...(withAssertion && { ad: pk.ad, sig: pk.sig, cdjHash: pk.cdjHash }) });
-        if (typeof pk.bs === 'boolean') flags.set(pk.cred, { be: !!pk.be, bs: pk.bs }); // the latest approval's
-      }
-    }
+  // the same reading and per-line checks as ledgerSnapshot (readLines, lineProblem): a ledger that fails verification or
+  // went backwards gives null (fail closed)
+  let buf;
+  try { buf = fs.readFileSync(logFile); } catch (e) { if (e.code !== 'ENOENT') return null; buf = Buffer.alloc(0); }
+  if (buf.length) crossCheck(buf);
+  const digestOf = (b) => createHash('sha256').update(b).digest('hex');
+  const m = pkMemo;
+  const reuse = m && m.file === logFile && buf.length >= m.bytes && digestOf(buf.subarray(0, m.bytes)) === m.digest;
+  let count = reuse ? m.count : 0, prev = reuse ? m.head : GENESIS;
+  const lines = buf.subarray(reuse ? m.bytes : 0).toString('utf8').split('\n').filter((x) => x.trim());
+  const st = !reuse ? pkEmpty() : lines.length ? pkCopy(m.state) : m.state;
+  for (const line of lines) {
+    let e = null;
+    try { if (!overlong(line)) e = JSON.parse(line); } catch { /* reported below */ }
+    if (lineProblem(e, line, ++count, prev)) return null;
+    prev = e.hash;
+    pkFold(st, e);
   }
-  return { enrolled, revocations, revokedAny, counters, counterLog, flags, decided, nonceSince, proofSince };
+  // kept only for whole lines (a file that ends in a line break): a last line still being written is read again
+  if (!buf.length || buf[buf.length - 1] === 0x0a) pkMemo = { file: logFile, bytes: buf.length, digest: reuse && !lines.length ? m.digest : digestOf(buf), count, head: prev, state: st };
+  try { if (ledgerRewind().rewound) return null; } catch { /* best effort, as ledgerSnapshot */ }
+  return { ...st };
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 
