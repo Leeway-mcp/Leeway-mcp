@@ -39,7 +39,6 @@ const DAY = 24 * 60 * 60 * 1000;
 const INFER_MS = 15 * 60 * 1000;
 /** The MCP tool's rate limit: at most `max` calls per `windowMs` per agent (the export re-reads nothing, but it renders). */
 export const RATE = { max: 6, windowMs: 60_000 };
-const round2 = (n) => Math.round(n * 100) / 100;
 const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const PRIVACY = 'contains counterparties and amounts: share it like a bank statement';
 /**
@@ -84,6 +83,21 @@ export function sumDecimal(values) {
   if (out.includes('.')) out = out.replace(/0+$/, '').replace(/\.$/, '');
   return (neg && out !== '0' ? '-' : '') + out;
 }
+/**
+ * A decimal (string, or a number read as decimalString writes it) rounded half-up (half away from zero) to cents, with
+ * two places: "1.005" is "1.01", "2.675" is "2.68" (float rounding gives 1.00 and 2.67). No floating-point step. '0.00'
+ * for anything that is not a decimal.
+ */
+export function centsHalfUp(v) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(typeof v === 'number' ? decimalString(v) : String(v ?? ''));
+  if (!m) return '0.00';
+  const [, sign, int, frac = ''] = m;
+  let cents = BigInt(int + frac.padEnd(2, '0').slice(0, 2));
+  if (frac.length > 2 && frac[2] >= '5') cents += 1n;
+  const d = cents.toString().padStart(3, '0');
+  return `${sign && cents !== 0n ? '-' : ''}${d.slice(0, -2)}.${d.slice(-2)}`;
+}
+const negDecimal = (s) => (String(s).startsWith('-') ? String(s).slice(1) : `-${s}`);
 const isoOf = (v) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? new Date(t).toISOString() : ''; };
 
 /**
@@ -259,18 +273,19 @@ function totals(rows) {
     const m = new Map();
     for (const r of rows) {
       const k = key(r) || '(none)';
-      const g = m.get(k) ?? { key: k, spends: 0, usd: 0, values: [] };
-      g.spends++; g.usd += Number(r.usd_value) || 0; g.values.push(r.usd_value);
+      const g = m.get(k) ?? { key: k, spends: 0, values: [] };
+      g.spends++; g.values.push(r.usd_value);
       m.set(k, g);
     }
-    // usd: rounded to cents (as before); usd_exact: the exact decimal sum of the usd_value cells, no float steps
-    return [...m.values()].map(({ values, ...g }) => ({ ...g, usd: round2(g.usd), usd_exact: sumDecimal(values) }));
+    // usd_exact: the exact decimal sum of the usd_value cells; usd: that sum rounded half-up to cents (no float steps)
+    return [...m.values()].map(({ values, ...g }) => { const usd_exact = sumDecimal(values); return { ...g, usd: Number(centsHalfUp(usd_exact)), usd_exact }; });
   };
   const byDay = by((r) => r.time_utc.slice(0, 10)).sort((a, b) => a.key.localeCompare(b.key));
   const sorted = (xs) => xs.sort((a, b) => b.usd - a.usd || b.spends - a.spends || a.key.localeCompare(b.key));
   // rows whose chain status is not "verified" (--allow-broken) are counted on their own too
   const unverified = rows.filter((r) => r.chain_status && r.chain_status !== 'verified');
-  return { spends: rows.length, usd: round2(rows.reduce((a, r) => a + (Number(r.usd_value) || 0), 0)), usd_exact: sumDecimal(rows.map((r) => r.usd_value)), ...(unverified.length && { unverified: { spends: unverified.length, usd_exact: sumDecimal(unverified.map((r) => r.usd_value)) } }), by_day: byDay, by_counterparty: sorted(by((r) => r.counterparty)), by_agent: sorted(by((r) => r.agent)) };
+  const usdExact = sumDecimal(rows.map((r) => r.usd_value));
+  return { spends: rows.length, usd: Number(centsHalfUp(usdExact)), usd_exact: usdExact, ...(unverified.length && { unverified: { spends: unverified.length, usd_exact: sumDecimal(unverified.map((r) => r.usd_value)) } }), by_day: byDay, by_counterparty: sorted(by((r) => r.counterparty)), by_agent: sorted(by((r) => r.agent)) };
 }
 
 /* ---------------- the verified snapshot, cached ---------------- */
@@ -428,7 +443,8 @@ export function toNdjson(x) {
 
 /* ---------------- PDF ---------------- */
 const fit = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}~` : t.padEnd(n); };
-const money = (n) => `$${Number(n || 0).toFixed(2)}`;
+// amounts in the PDF: from the exact decimal (usd_exact, usd_value), rounded half-up to cents, never through a float
+const money = (exact) => `$${centsHalfUp(exact)}`;
 export function toPdf(x, { now = Date.now() } = {}) {
   const W = 842, H = 595, M = 36;
   const doc = createPdf({ title: 'Leeway ledger export', width: W, height: H, now: new Date(now) });
@@ -447,7 +463,13 @@ export function toPdf(x, { now = Date.now() } = {}) {
   if (h.ledger.warning) for (const part of wrap(`Warning: ${h.ledger.warning}`, W - 2 * M, 9)) write(part, { font: 'bold' });
   write(`Range (UTC): ${h.range.since ?? 'start of the ledger'} to ${h.range.until}`);
   write(`Filter: agent ${h.filter.agent ?? 'all'} | ${h.filter.spends_only ? 'spends only' : 'every entry kind'} | ${h.rows} rows`);
-  write(`Spends: ${x.totals.spends} | total ${money(x.totals.usd)}`, { font: 'bold', size: 11, gap: 6 });
+  write(`Spends: ${x.totals.spends} | total ${money(x.totals.usd_exact)}`, { font: 'bold', size: 11, gap: 6 });
+  // --allow-broken: the spends on rows that do not verify, on their own, and what is left
+  const u = x.totals.unverified;
+  if (u) {
+    write(`  of them NOT verified (chain status BROKEN or unanchored): ${u.spends} spends | ${money(u.usd_exact)}`, { font: 'bold', size: 10 });
+    write(`  verified: ${x.totals.spends - u.spends} spends | ${money(sumDecimal([x.totals.usd_exact, negDecimal(u.usd_exact)]))}`, { size: 10, gap: 6 });
+  }
   write(`Privacy: this export ${h.privacy}.`, { gray: 0.35, gap: 10 });
 
   const table = (title, rows, keyLabel) => {
@@ -456,7 +478,7 @@ export function toPdf(x, { now = Date.now() } = {}) {
     const head = () => { doc.text(M, y - 8, `${fit(keyLabel, 66)} ${'spends'.padStart(8)} ${'USD'.padStart(14)}`, { font: 'monobold', size: 8 }); y -= 12; doc.line(M, y + 2, M + 470, y + 2); };
     head();
     if (!rows.length) { write('(none)', { font: 'mono', size: 8 }); }
-    for (const r of rows) { need(11, () => { write(`${title} (continued)`, { font: 'bold', size: 10 }); head(); }); doc.text(M, y - 8, `${fit(r.key, 66)} ${String(r.spends).padStart(8)} ${money(r.usd).padStart(14)}`, { font: 'mono', size: 8 }); y -= 11; }
+    for (const r of rows) { need(11, () => { write(`${title} (continued)`, { font: 'bold', size: 10 }); head(); }); doc.text(M, y - 8, `${fit(r.key, 66)} ${String(r.spends).padStart(8)} ${money(r.usd_exact).padStart(14)}`, { font: 'mono', size: 8 }); y -= 11; }
     y -= 10;
   };
   table('Totals per day (UTC)', x.totals.by_day, 'day');
@@ -466,7 +488,7 @@ export function toPdf(x, { now = Date.now() } = {}) {
   // the entry table: three lines per entry (counterparty and the full approved-by on the second, the long hashes on the third)
   const S = 6.4;
   const C1 = [['time_utc', 20], ['seq', 7], ['kind', 18], ['agent', 12], ['chain', 13], ['action', 13], ['asset', 10], ['amount', 18], ['usd_value', 12], ['policy_rules', 66]];
-  const cellOf = (r, k) => (k === 'usd_value' && r[k] !== '' ? Number(r[k]).toFixed(2) : k === 'time_utc' ? String(r[k]).slice(0, 19).replace('T', ' ') : r[k]);
+  const cellOf = (r, k) => (k === 'usd_value' && r[k] !== '' ? centsHalfUp(r[k]) : k === 'time_utc' ? String(r[k]).slice(0, 19).replace('T', ' ') : r[k]);
   const line1 = (r) => C1.map(([k, n]) => fit(cellOf(r, k), n)).join(' ');
   const line2 = (r) => `  cp ${fit(r.counterparty, 42)}  approved by ${String(r.approved_by ?? '')}${r.approval_method ? ` [${r.approval_method}]` : ''}${r.screening ? ` | screening ${r.screening}` : ''}${r.chain_status && r.chain_status !== 'verified' ? ` | CHAIN ${r.chain_status}` : ''}`;
   const line3 = (r) => `  tx ${fit(r.tx_hash, 66)}  hash ${r.entry_hash}`;

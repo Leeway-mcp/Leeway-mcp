@@ -74,6 +74,9 @@ check('fixture ledger verifies', P.verifyLedger().ok && P.verifyLedger().head ==
 check('decimalString: plain decimals, never an exponent', E.decimalString(1e-7) === '0.0000001' && E.decimalString(1.5e21) === '1500000000000000000000' && E.decimalString(0.1) === '0.1' && E.decimalString(123) === '123' && E.decimalString(-0) === '0' && E.decimalString(2.5e-10) === '0.00000000025' && E.decimalString(-1e-7) === '-0.0000001' && E.decimalString(NaN) === '' && E.decimalString('1') === '');
 check('sumDecimal: exact (0.1 + 0.2 is 0.3, not 0.30000000000000004)', E.sumDecimal([0.1, 0.2]) === '0.3' && E.sumDecimal(['1.25', '2.75', 1e-7]) === '4.0000001' && E.sumDecimal([]) === '0' && E.sumDecimal([0.3, -0.1]) === '0.2' && 0.1 + 0.2 !== 0.3);
 
+// cents for the PDF and the rounded totals: half-up from the exact decimal, never a float step (RT-15 B-P3-2)
+check('centsHalfUp: decimal half-up to cents (1.005 is 1.01 and 2.675 is 2.68, where float rounding gives 1.00 and 2.67)', E.centsHalfUp('1.005') === '1.01' && E.centsHalfUp('2.675') === '2.68' && E.centsHalfUp(1.005) === '1.01' && (1.005).toFixed(2) === '1.00' && (2.675).toFixed(2) === '2.67' && E.centsHalfUp('0.0049999') === '0.00' && E.centsHalfUp('0.005') === '0.01' && E.centsHalfUp('-0.005') === '-0.01' && E.centsHalfUp('-0.004') === '0.00' && E.centsHalfUp('38.5000001') === '38.50' && E.centsHalfUp('0') === '0.00' && E.centsHalfUp(1e-7) === '0.00' && E.centsHalfUp('12') === '12.00' && E.centsHalfUp('999999999999999999.995') === '1000000000000000000.00' && E.centsHalfUp('x') === '0.00');
+
 /* ---------------- v2 columns ---------------- */
 const x = E.buildExport({ now: NOW });
 const row = (e) => x.rows.find((r) => r.seq === e.seq);
@@ -113,6 +116,14 @@ check('CSV injection: text that does not start a formula (after whitespace) is l
 const mg = E.toCsv(E.buildExport({ agent: '\u3000\uff1d1', now: NOW })).split('\r\n').find((l) => l.startsWith('# filter:'));
 check('CSV: a # line value gets the same guard (whitespace, then a fullwidth =)', mg === "# filter: agent '\u3000\uff1d1 | every entry kind", JSON.stringify(mg));
 check('CSV: dates are ISO 8601 UTC', table.slice(1).every((l) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(parse(l)[0])));
+
+/* ---------------- PDF amounts from the exact decimals (RT-15 B-P3-2) ---------------- */
+check('totals: usd is usd_exact rounded half-up to cents, per day, counterparty and agent too', x.totals.usd === Number(E.centsHalfUp(x.totals.usd_exact)) && [...x.totals.by_day, ...x.totals.by_counterparty, ...x.totals.by_agent].every((g) => g.usd === Number(E.centsHalfUp(g.usd_exact))));
+const pdfText = (buf) => Buffer.from(buf).toString('latin1');
+const xc = structuredClone(x);
+xc.totals.usd_exact = '1.005'; xc.totals.by_day[0].usd_exact = '2.675'; xc.totals.by_day[0].usd = 2.67; xc.rows[3].usd_value = 1.005;
+const pc = pdfText(E.toPdf(xc, { now: NOW }));
+check('PDF: the total, the per-day table and a row value come from the exact decimals, rounded half-up ($1.01, $2.68, 1.01)', /total \$1\.01/.test(pc) && /\$2\.68/.test(pc) && !/\$2\.67/.test(pc) && /\b1\.01\b/.test(pc) && !/total \$1\.00/.test(pc));
 
 /* ---------------- NDJSON ---------------- */
 const nd = E.exportLedger({ format: 'ndjson', now: NOW }).data.trimEnd().split('\n').map((l) => JSON.parse(l));
@@ -303,6 +314,10 @@ check('--allow-broken: rows before the first break are verified, the edited one 
 check('--allow-broken: an unreadable line is an "unreadable" row marked BROKEN, and the line after it (no prev to check) too', bx.rows.find((r) => r.seq === 12).kind === 'unreadable' && /^BROKEN: line is not valid JSON/.test(st(12)) && /^BROKEN: prev does not match/.test(st(13)), [st(12), st(13)].join(' | '));
 check('--allow-broken: the header says the chain is broken, where, and what still verifies', bx.header.ledger.verified === false && bx.header.ledger.broken.first_bad_seq === 6 && bx.header.ledger.broken.verified_through_seq === 5 && bx.header.ledger.broken.verified_through_hash === entries[4].hash && bx.header.ledger.broken.bad_line_count === 4 && /NOT evidence/.test(bx.header.ledger.warning), JSON.stringify(bx.header.ledger.broken));
 check('--allow-broken: the totals count the unverified spends on their own', bx.totals.unverified?.spends >= 1 && E.sumDecimal([bx.totals.usd_exact]) === bx.totals.usd_exact);
+const bpdf = pdfText(E.toPdf(bx, { now: NOW }));
+const bu = bx.totals.unverified;
+check('--allow-broken PDF: the cover shows the NOT verified subtotal and the verified rest on their own', bpdf.includes('of them NOT verified') &&bpdf.includes(`${bu.spends} spends | $${E.centsHalfUp(bu.usd_exact)}`) && bpdf.includes(`verified: ${bx.totals.spends - bu.spends} spends | $${E.centsHalfUp(E.sumDecimal([bx.totals.usd_exact, `-${bu.usd_exact}`]))}`), bpdf.match(/of them NOT verified[^)]*\)[^)]*/)?.[0]);
+check('PDF of a verified ledger: no NOT verified line', !/NOT verified/.test(pdfText(E.toPdf(x, { now: NOW }))));
 const bcsv = E.toCsv(bx);
 const btable = bcsv.split('\r\n').filter((l) => l && !l.startsWith('#'));
 const seq14 = btable.map(parse).find((c) => c[1] === '14');
