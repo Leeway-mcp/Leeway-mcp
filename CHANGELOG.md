@@ -2,7 +2,15 @@
 
 ## Server
 
-### Unreleased (1.4.0)
+### 1.4.0 (unreleased)
+
+Not on npm yet: everything below is on the `next/1.4.0` branch. What is in:
+
+- **Distribution as code:** MCP Registry publish from the release workflow over GitHub OIDC (task 1.1), one-job listing copy (1.2), a listings and assets report after a release (1.3), the policy check action exported as its own repository for GitHub Marketplace (1.5).
+- **Starters from npm:** `leeway-mcp new` with four testnet templates: `x402-agent` (TypeScript, Vercel AI SDK), `pydantic-ai` (Python), `cloudflare-agent` (Cloudflare Agents `withX402Client`, preview: paid MCP tools) and `mcp-budget` (Claude Code, Cursor and VS Code configs) (tasks 2.1 to 2.5); the README's first screen is about that one job (2.6).
+- **Approve once:** budget sessions offered by `init`, `session suggest`, and what a session has left shown everywhere (tasks 4.1 to 4.3), ledger-backed guess budgets for chat-client approvals (the AI-2 part of 4.4).
+- **`scan` for repositories and CI:** `scan --repo` with SARIF output and the "Leeway scan" GitHub Action (tasks 5.1, 5.3).
+- Not in yet: the Docker image and PyPI wording (1.4, after the owner publishes), the nightly template run (2.7), the CDP live run and what follows from it (3.x, the owner runs 3.1), the rest of 4.4, 4.5, 4.6 and `scan --suggest` (5.2).
 
 One owner decision can cover many small x402 payments within the caps you set: `leeway-mcp init` now offers a budget session, `leeway-mcp session suggest` proposes one from the payments you approved, and what a session has left is shown wherever you or the agent look. Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); tool descriptions unchanged. No new dependency.
 
