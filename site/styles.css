@@ -1510,6 +1510,9 @@ a.gd-store--live:hover { border-color: rgba(33, 211, 107, 0.8); background: rgba
 .install__lbl em { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--muted); margin-left: 8px; }
 .install__lbl em a { color: var(--gold-2); text-decoration: underline; text-underline-offset: 2px; }
 .install__lbl + .install__cmd { margin-top: 10px; }
+.hero__cmd { margin-top: 22px; max-width: 460px; }
+.hero__note { margin-top: 10px; max-width: 560px; font-size: 13px; color: var(--dim); }
+.hero__note a { color: var(--gold-1); }
 .install__cmd--src { max-width: 560px; }
 .install__cmd--src code { font-size: 12.5px; line-height: 1.6; word-break: break-word; overflow-wrap: anywhere; }
 .code-card__note { margin: 0; padding: 12px 24px 16px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.6; color: var(--muted); }

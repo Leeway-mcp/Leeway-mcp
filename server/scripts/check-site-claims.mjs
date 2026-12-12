@@ -23,6 +23,8 @@
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
 //  11. `leeway-mcp try` (1.2.0): while no published leeway-mcp version has it, every site page that offers
 //      `npx -y leeway-mcp try` also says "available from 1.2.0" (try.html does).
+//  11b. `leeway-mcp new` (1.4.0): the same for the starter projects: while no published leeway-mcp version has it,
+//      every site page that offers `npx -y leeway-mcp new` also says "available from 1.4.0".
 //  12. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
 //      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
 //  13. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
@@ -185,10 +187,13 @@ for (const n of names) {
 const main = registry['leeway-mcp'];
 {
   // the try command ships in 1.2.0: until npm has a version at or above it, an npx snippet for it must say so
-  const tryOut = Object.keys(main?.versions ?? {}).some((v) => { const [a, b] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (a > 1 || (a === 1 && b >= 2)); });
+  const atLeast = (minor) => Object.keys(main?.versions ?? {}).some((v) => { const [a, b] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (a > 1 || (a === 1 && b >= minor)); });
+  const tryOut = atLeast(2);
+  const newOut = atLeast(4); // the new command and its starter projects ship in 1.4.0
   for (const f of fs.readdirSync(path.join(root, 'site')).filter((x) => x.endsWith('.html'))) {
     const html = fs.readFileSync(path.join(root, 'site', f), 'utf8');
     if (/npx\s+(?:-y\s+)?leeway-mcp\s+try\b/.test(html)) check(`${f}: npx -y leeway-mcp try is marked "available from 1.2.0" until it is on npm`, tryOut || html.includes('available from 1.2.0'), tryOut ? 'published' : 'not on npm yet');
+    if (/npx\s+(?:-y\s+)?leeway-mcp\s+new\b/.test(html)) check(`${f}: npx -y leeway-mcp new is marked "available from 1.4.0" until it is on npm`, newOut || html.includes('available from 1.4.0'), newOut ? 'published' : 'not on npm yet');
   }
 }
 check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
