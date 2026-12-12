@@ -20,10 +20,13 @@
 // verify. The parsed index is cached in memory for an hour (a failure for five minutes). An index whose generated_at
 // is older than 8 days is stale: its facts are shown, but the policy sees them as unknown.
 //
-// x402 Trust Index (preview, method 2.1.0 observations): three more facts, each from what the probes observed and each
+// x402 Trust Index (preview, method 2.1.0 observations): four more facts, each from what the probes observed and each
 // unknown (fail closed) when the index does not have it:
-//   pay_to_seen_for_host  the pay-to the live 402 advertises is one the index observed on any endpoint of this origin,
-//                         on the same network
+//   pay_to_seen_for_endpoint  the pay-to the live 402 advertises is one the index observed on this exact endpoint (same
+//                         endpoint key), on the same network; unknown when the endpoint is not listed under its key
+//   pay_to_seen_for_host  the same on any endpoint of this origin. Origin-wide: on a multi-tenant origin (a gateway or
+//                         marketplace serving many payees) it is true for any tenant's pay-to, so it does not tie the
+//                         pay-to to this endpoint; use pay_to_seen_for_endpoint for that
 //   price_over_max_pct    how far the live amount is above the highest amount observed for this exact endpoint, scheme,
 //                         network and asset, in percent rounded up to 0.0001 (0 only when at or below it)
 //   pay_to_changed_days   days since the index last observed a pay-to change on this origin; false when it observed
@@ -43,7 +46,7 @@ export const STALE_MS = 8 * 86_400_000;
 const TTL_OK_MS = 3_600_000, TTL_FAIL_MS = 300_000, FETCH_TIMEOUT_MS = 10_000, FUTURE_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 /** The facts the policy file can test (`when.x402_index`). */
-export const FACT_KEYS = ['listed', 'uptime_7d', 'returned_402_7d', 'price_changes_30d', 'flags', 'pay_to_matches', 'age_days', 'payers_24h', 'pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days'];
+export const FACT_KEYS = ['listed', 'uptime_7d', 'returned_402_7d', 'price_changes_30d', 'flags', 'pay_to_matches', 'age_days', 'payers_24h', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days'];
 export const NOTE = 'Facts from public data (community/x402-index), not ratings or endorsements. A missing pattern flag says nothing. Whoever serves this index controls what it says; a fact it does not have is unknown, and a policy-file rule that tests an unknown fact still applies (fail closed).';
 const OFF = ['', 'off', 'none', 'false', '0', 'no'];
 const FLAG_RE = /^pattern-[a-z0-9-]{1,40}$/;
@@ -351,7 +354,7 @@ function endpointView(ep, facts) {
     url: cleanText(endpointKey(ep.url) ?? '', 300), sources: sourcesView(ep),
     uptime_7d: num(ep.uptime_7d, { max: 1 }), returned_402_7d: num(ep.returned_402_7d, { max: 1 }), probes_7d: num(ep.probes_7d, { int: true }),
     price_changes_30d: num(ep.price_changes_30d, { int: true }), pay_to_changes_30d: num(ep.pay_to_changes_30d, { int: true }),
-    last_probe_at: isoOk(ep.last_probe?.at), flags: flagView(ep), ...(facts && { pay_to_matches: facts.pay_to_matches }),
+    last_probe_at: isoOk(ep.last_probe?.at), flags: flagView(ep), ...(facts && { pay_to_matches: facts.pay_to_matches, pay_to_seen_for_endpoint: facts.pay_to_seen_for_endpoint }),
   };
 }
 
@@ -375,6 +378,8 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   // pay-to facts compare (network, pay-to): the live option's network and the observation's must be the same chain
   const liveId = payToId(network, payTo);
   const advertised = ep && Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20).map((o) => payToId(o?.network, o?.pay_to)).filter(Boolean) : [];
+  // this exact endpoint's observations (method 2.1.0 pay_to_seen, and its current accepts)
+  const epSeen = ep ? new Set([...advertised, ...(Array.isArray(ep.pay_to_seen) ? ep.pay_to_seen.slice(0, 50).map((x) => payToId(x?.network, x?.pay_to)).filter(Boolean) : [])]) : null;
   let age = null, lower = null;
   if (p) {
     const first = isoOk(p.first_seen_at), older = isoOk(p.older_than_at);
@@ -395,6 +400,7 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     pay_to_matches: ep && advertised.length && liveId ? advertised.includes(liveId) : null,
     age_days: age,
     payers_24h: p ? num(p.payers_24h, { int: true }) : null,
+    pay_to_seen_for_endpoint: epSeen && epSeen.size && liveId ? epSeen.has(liveId) : null,
     pay_to_seen_for_host: host && host.payTo.size && liveId ? host.payTo.has(liveId) : null,
     price_over_max_pct: overMaxPct(amount, range),
     pay_to_changed_days: changedDays,
@@ -430,6 +436,7 @@ export function factsLine(display) {
   const ids = [...new Set(e.flags.map((f) => f.id).filter((id) => FLAG_RE.test(id)))];
   if (ids.length) parts.push(`pattern flags: ${ids.join(', ')}`);
   if (e.pay_to_matches === false) parts.push('pay-to differs from the one the index last saw');
+  if (e.pay_to_seen_for_endpoint === false) parts.push('pay-to not among those observed on this endpoint');
   if (priceBit) parts.push(priceBit);
   parts.push(...hostBits, payTo);
   return `x402 index${st === 'stale' ? ' (stale)' : ''}: ${parts.join(' · ')}`;

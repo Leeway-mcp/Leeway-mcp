@@ -45,11 +45,13 @@ const APPLIES = {
 // Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
 // are the index's pattern ids (community/x402-index/lib.mjs HEURISTICS); an unknown id is an error, not a silent no-op.
 // An allow rule with a budget cannot test index facts: it matches strictly, so an unknown fact would skip its budget.
-// x402 Trust Index (preview): pay_to_seen_for_host (the live pay-to is one the index observed on this origin),
+// x402 Trust Index (preview): pay_to_seen_for_endpoint (the live pay-to, on its network, is one the index observed on
+// this exact endpoint), pay_to_seen_for_host (the same on any endpoint of this origin: on a multi-tenant origin it is
+// true for any tenant's pay-to),
 // price_over_max_pct (percent above the highest amount observed for this endpoint and option, 0 at or below it) and
 // pay_to_changed_days (days since the index last observed a pay-to change on this origin; `false`: it observed pay-to
 // addresses there and never a change, which no range matches and which is not unknown).
-export const X402_INDEX_BOOL = ['listed', 'pay_to_matches', 'pay_to_seen_for_host'];
+export const X402_INDEX_BOOL = ['listed', 'pay_to_matches', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host'];
 export const X402_INDEX_RANGE = { uptime_7d: { max: 1 }, returned_402_7d: { max: 1 }, age_days: {}, price_changes_30d: { int: true }, payers_24h: { int: true }, price_over_max_pct: {}, pay_to_changed_days: {} };
 // range facts that may also be `false` ("observed, never happened"): known, matched by no range
 const X402_INDEX_FALSE_OK = ['pay_to_changed_days'];

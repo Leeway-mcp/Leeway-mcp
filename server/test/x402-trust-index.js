@@ -1,5 +1,5 @@
-// x402 Trust Index (preview): the method 2.1.0 observations as policy facts (pay_to_seen_for_host, price_over_max_pct,
-// pay_to_changed_days). Covers the signed index and the pinned key, tampering, a stale index, each rule, off by default,
+// x402 Trust Index (preview): the method 2.1.0 observations as policy facts (pay_to_seen_for_endpoint,
+// pay_to_seen_for_host, price_over_max_pct, pay_to_changed_days). Covers the signed index and the pinned key, tampering, a stale index, each rule, off by default,
 // that the index never makes a decision looser (property), and that every use is in the decision reasons and the
 // ledger (spend entries, policy_denied and approval_requested events). Offline: the merchant is an in-process fetch and
 // test/fixtures/chain-stub.mjs answers the token reads.
@@ -22,7 +22,7 @@ const USDC_SEPOLIA = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 
 // the three example rules of docs/X402_TRUST_INDEX.md
 const RULES = [
-  { name: 'park-unseen-pay-to', description: 'a pay-to the index never saw on this host asks first', when: { action: 'x402', x402_index: { pay_to_seen_for_host: false } }, effect: 'needs_approval' },
+  { name: 'park-unseen-pay-to', description: 'a pay-to the index never saw on this endpoint asks first', when: { action: 'x402', x402_index: { pay_to_seen_for_endpoint: false } }, effect: 'needs_approval' },
   { name: 'park-price-jump', when: { action: 'x402', x402_index: { price_over_max_pct: { min: 25 } } }, effect: 'needs_approval' },
   { name: 'deny-recent-pay-to-change', when: { action: 'x402', x402_index: { pay_to_changed_days: { max: 14 } } }, effect: 'deny' },
 ];
@@ -111,6 +111,25 @@ section('facts from the observations');
   check('no live pay-to: unknown', IX.factsFor(idx, { url: 'https://shop.example/data', now: NOW }).policy.pay_to_seen_for_host === null);
   check('a host with no observed pay-to: unknown', facts(idx, 'https://quiet.example/x').policy.pay_to_seen_for_host === null);
 
+  // endpoint scope: only this exact endpoint's observations count
+  check('pay-to observed on this endpoint: pay_to_seen_for_endpoint true', a.policy.pay_to_seen_for_endpoint === true);
+  check('another pay-to on a listed endpoint: pay_to_seen_for_endpoint false', facts(idx, 'https://shop.example/data', { payTo: OTHER }).policy.pay_to_seen_for_endpoint === false);
+  check('a path the index does not list on a known host: endpoint fact unknown (not true from the host)', facts(idx, 'https://shop.example/new-path').policy.pay_to_seen_for_endpoint === null && facts(idx, 'https://shop.example/new-path').policy.pay_to_seen_for_host === true);
+  check('another query on a listed path is another endpoint: unknown', facts(idx, 'https://shop.example/data?tenant=2').policy.pay_to_seen_for_endpoint === null);
+  check('an endpoint with no observed pay-to: unknown', facts(idx, 'https://quiet.example/x').policy.pay_to_seen_for_endpoint === null);
+  check('an old pay-to from pay_to_seen still counts for its endpoint', facts(idx, 'https://moved.example/data', { payTo: OLD_PAY_TO }).policy.pay_to_seen_for_endpoint === true);
+  // a multi-tenant origin: one tenant's pay-to observed on its own path
+  const TENANT_A = '0x6666666666666666666666666666666666666666', TENANT_B = '0x7777777777777777777777777777777777777777';
+  const gw = parsedOf(indexDoc({ endpoints: [obs('https://gw.example/a/data', { payTo: [TENANT_A] }), obs('https://gw.example/b/data', { payTo: [TENANT_B] })] }));
+  const crossT = facts(gw, 'https://gw.example/b/data', { payTo: TENANT_A });
+  check('multi-tenant origin: tenant A\'s pay-to on tenant B\'s endpoint is seen for the host but NOT for the endpoint', crossT.policy.pay_to_seen_for_host === true && crossT.policy.pay_to_seen_for_endpoint === false, JSON.stringify(crossT.policy));
+  const unlistedT = facts(gw, 'https://gw.example/c/data', { payTo: TENANT_A });
+  check('multi-tenant origin: an unlisted path with a listed tenant\'s pay-to is unknown for the endpoint', unlistedT.policy.pay_to_seen_for_host === true && unlistedT.policy.pay_to_seen_for_endpoint === null);
+  const docDoc = PF.validatePolicy({ version: 1, rules: RULES }).doc;
+  const xs = (f) => ({ type: 'x402', chain: 'base-sepolia', counterparty: 'gw.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(f.policy) });
+  check('the documented example rule parks both multi-tenant cases', PF.applyRules(docDoc, xs(crossT)).decision !== 'allow' && PF.applyRules(docDoc, xs(unlistedT)).decision !== 'allow' && PF.applyRules(docDoc, xs(crossT)).reasons.some((r) => /park-unseen-pay-to".*pay_to_seen_for_endpoint=false/.test(r)));
+  check('the approval line names an endpoint pay-to not observed', /pay-to not among those observed on this endpoint/.test(IX.factsLine(crossT.display)), IX.factsLine(crossT.display));
+
   // network-aware: a pay-to is (network, address); the same address observed on another network is another pay-to
   const mainnet = facts(idx, 'https://shop.example/data', { network: 'base' });
   check('the observed address on another network (Base mainnet, observed on Base Sepolia): not seen, not matching', mainnet.policy.pay_to_seen_for_host === false && mainnet.policy.pay_to_matches === false, JSON.stringify(mainnet.policy));
@@ -164,7 +183,7 @@ section('signed index, pinned publisher key, tampering');
   const ok = await IX.loadIndex({ env, now: NOW });
   check('signed with the pinned key: ok and marked signed', ok.status === 'ok' && ok.signed === true, JSON.stringify({ s: ok.status, e: ok.error }));
   const f = await IX.x402IndexFacts({ url: 'https://shop.example/data', payTo: PAY_TO, network: 'base-sepolia', amount: '10000', asset: USDC_SEPOLIA, scheme: 'exact', env, now: NOW });
-  check('the new facts are known from a signed index', f.policy.status === 'ok' && f.policy.pay_to_seen_for_host === true && f.policy.price_over_max_pct === 0 && f.policy.pay_to_changed_days === false && f.display.signed === true);
+  check('the new facts are known from a signed index', f.policy.status === 'ok' && f.policy.pay_to_seen_for_endpoint === true && f.policy.pay_to_seen_for_host === true && f.policy.price_over_max_pct === 0 && f.policy.pay_to_changed_days === false && f.display.signed === true);
 
   // tampering: one changed pay-to observation, signature left as it was
   const bytes = fs.readFileSync(goodIndex);
@@ -231,11 +250,12 @@ section('each rule');
 {
   const doc = activePolicyFile().doc;
   const x = (f) => ({ type: 'x402', chain: 'base-sepolia', assets: ['usdc'], counterparty: 'shop.example', parties: [], valueUsd: 0.01, at: NOW, ...(f !== undefined && { x402Index: PF.normIndexFacts(f) }) });
-  const good = { status: 'ok', pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false };
+  const good = { status: 'ok', pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false };
   const r0 = PF.applyRules(doc, x(good));
   check('pay-to seen, price within range, no change observed: no rule matches (the environment decides)', r0.decision === 'allow' && r0.matched.length === 0, JSON.stringify(r0));
-  const r1 = PF.applyRules(doc, x({ ...good, pay_to_seen_for_host: false }));
-  check('pay-to not seen for this host: park (needs_approval), the reason names the fact', r1.decision === 'needs_approval' && r1.reasons.some((s) => /^policy rule "park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_host=false \(a pay-to/.test(s)), JSON.stringify(r1.reasons));
+  const r1 = PF.applyRules(doc, x({ ...good, pay_to_seen_for_endpoint: false }));
+  check('pay-to not seen for this endpoint: park (needs_approval), the reason names the fact', r1.decision === 'needs_approval' && r1.reasons.some((s) => /^policy rule "park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false \(a pay-to/.test(s)), JSON.stringify(r1.reasons));
+  check('seen for the host but not for the endpoint: still parked', PF.applyRules(doc, x({ ...good, pay_to_seen_for_endpoint: false, pay_to_seen_for_host: true })).decision === 'needs_approval');
   const r2 = PF.applyRules(doc, x({ ...good, price_over_max_pct: 30 }));
   check('price 30% above the observed max (rule: at least 25%): park', r2.decision === 'needs_approval' && r2.reasons.some((s) => /park-price-jump.*price_over_max_pct=30/.test(s)));
   check('price 24.99% above: no park', PF.applyRules(doc, x({ ...good, price_over_max_pct: 24.99 })).decision === 'allow');
@@ -246,7 +266,7 @@ section('each rule');
   check('changed 40 days ago: no rule', PF.applyRules(doc, x({ ...good, pay_to_changed_days: 40 })).decision === 'allow');
   check('"false" is a value only pay_to_changed_days takes; elsewhere it is unknown', PF.normIndexFacts({ status: 'ok', price_over_max_pct: false, pay_to_changed_days: false }).price_over_max_pct === null && PF.normIndexFacts({ status: 'ok', pay_to_changed_days: false }).pay_to_changed_days === false);
   const r4 = PF.applyRules(doc, x(undefined));
-  check('index off: every rule applies (fail closed), the reason says off', r4.decision === 'deny' && r4.reasons.some((s) => /x402 index off: pay_to_seen_for_host unknown \(unknown: fail closed\)/.test(s)), JSON.stringify(r4.reasons));
+  check('index off: every rule applies (fail closed), the reason says off', r4.decision === 'deny' && r4.reasons.some((s) => /x402 index off: pay_to_seen_for_endpoint unknown \(unknown: fail closed\)/.test(s)), JSON.stringify(r4.reasons));
   const r5 = PF.applyRules(doc, x({ status: 'unavailable', error: 'HTTP 503' }));
   check('index unavailable: every rule applies, the reason says unavailable', r5.decision === 'deny' && r5.reasons.every((s) => /x402 index unavailable/.test(s)));
   // the rule name and the index facts come first: they fit in the 160 characters a ledger event keeps (a long owner
@@ -256,7 +276,7 @@ section('each rule');
   check('a swap is never touched by index rules', PF.applyRules(doc, { type: 'swap', chain: 'base', counterparty: 'kyberswap', valueUsd: 5, at: NOW }).decision === 'allow');
   // validation
   const bad = (when, re) => { const v = PF.validatePolicy({ version: 1, rules: [{ name: 'r', when: { action: 'x402', x402_index: when }, effect: 'deny' }] }); return !v.doc && re.test(v.errors.join('; ')); };
-  check('pay_to_seen_for_host must be true or false', bad({ pay_to_seen_for_host: 'no' }, /expected true or false/));
+  check('pay_to_seen_for_host and pay_to_seen_for_endpoint must be true or false', bad({ pay_to_seen_for_host: 'no' }, /expected true or false/) && bad({ pay_to_seen_for_endpoint: 1 }, /expected true or false/));
   check('price_over_max_pct and pay_to_changed_days take a range', bad({ price_over_max_pct: 25 }, /price_over_max_pct/) && bad({ pay_to_changed_days: { max: -1 } }, /pay_to_changed_days/));
   check('the docs examples validate', Boolean(PF.validatePolicy({ version: 1, rules: RULES }).doc));
   const budget = PF.validatePolicy({ version: 1, rules: [{ name: 'b', when: { action: 'x402', x402_index: { pay_to_seen_for_host: true } }, effect: 'allow', budget: { per_tx_usd: 1, over: 'deny' } }] });
@@ -273,7 +293,7 @@ section('off by default');
   })());
   // without a rule on x402_index, the index never changes a decision, whatever it says or whether it can be read
   const plain = PF.validatePolicy(JSON.parse(fs.readFileSync(plainPolicy, 'utf8'))).doc;
-  const states = [undefined, { status: 'ok', pay_to_seen_for_host: false, price_over_max_pct: 900, pay_to_changed_days: 0 }, { status: 'ok', pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false }, { status: 'unavailable', error: 'x' }, { status: 'unverified' }, { status: 'stale' }];
+  const states = [undefined, { status: 'ok', pay_to_seen_for_endpoint: false, pay_to_seen_for_host: false, price_over_max_pct: 900, pay_to_changed_days: 0 }, { status: 'ok', pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false }, { status: 'unavailable', error: 'x' }, { status: 'unverified' }, { status: 'stale' }];
   let same = true;
   for (const base of ['allow', 'needs_approval', 'deny']) {
     const want = PF.applyRules(plain, { type: 'x402', chain: 'base', counterparty: 'shop.example', valueUsd: 0.5, at: NOW }, { base });
@@ -304,19 +324,19 @@ section('the index never makes a decision looser');
   let seed = 11;
   const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
   const pick = (a) => a[Math.floor(rnd() * a.length)];
-  const NEW = ['pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days'];
+  const NEW = ['pay_to_seen_for_endpoint', 'pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days'];
   const cond = () => {
     const c = {};
     for (const k of NEW) {
       if (rnd() < 0.5) continue;
-      if (k === 'pay_to_seen_for_host') c[k] = rnd() < 0.7 ? false : true;
+      if (k === 'pay_to_seen_for_host' || k === 'pay_to_seen_for_endpoint') c[k] = rnd() < 0.7 ? false : true;
       else c[k] = rnd() < 0.5 ? { max: Math.floor(rnd() * 60) } : { min: Math.floor(rnd() * 60) };
     }
-    if (!Object.keys(c).length) c.pay_to_seen_for_host = false;
+    if (!Object.keys(c).length) c.pay_to_seen_for_endpoint = false;
     if (rnd() < 0.3) c.listed = rnd() < 0.5;
     return c;
   };
-  const knownFacts = () => ({ status: 'ok', listed: rnd() < 0.8, pay_to_seen_for_host: rnd() < 0.5, price_over_max_pct: pick([0, 0, 5, 24.99, 25, 80, 1_000_000]), pay_to_changed_days: pick([false, false, 0, 3, 14, 40]) });
+  const knownFacts = () => ({ status: 'ok', listed: rnd() < 0.8, pay_to_seen_for_endpoint: rnd() < 0.5, pay_to_seen_for_host: rnd() < 0.5, price_over_max_pct: pick([0, 0, 5, 24.99, 25, 80, 1_000_000]), pay_to_changed_days: pick([false, false, 0, 3, 14, 40]) });
   let cases = 0, worst = null;
   for (let i = 0; i < 500; i++) {
     const rules = Array.from({ length: 1 + Math.floor(rnd() * 3) }, (_, j) => ({ name: `r${j}`, when: { action: 'x402', x402_index: cond() }, effect: pick(['needs_approval', 'deny', 'allow']) }));
@@ -339,7 +359,7 @@ section('the index never makes a decision looser');
   }
   check(`property (${cases} cases): never looser than the environment, and an unknown, unsigned, stale or partial index never looser than a known one`, worst === null, JSON.stringify(worst));
   // the most favourable facts the index can give leave the environment's decision exactly as it was
-  const best = { status: 'ok', listed: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false };
+  const best = { status: 'ok', listed: true, pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false };
   check('the most favourable facts never lift a decision: needs_approval and deny stay', ['needs_approval', 'deny'].every((base) => PF.applyRules(activePolicyFile().doc, { type: 'x402', chain: 'base', counterparty: 'shop.example', valueUsd: 0.2, at: NOW, x402Index: PF.normIndexFacts(best) }, { base }).decision === base));
 }
 
@@ -359,14 +379,14 @@ section('every use is in the decision reasons and the ledger');
   const ok = await pay('https://shop.example/data');
   check('seen pay-to, observed price, no change: paid inside the micro-allowance', ok.status === 'paid' && paid.length === 1, JSON.stringify(ok).slice(0, 400));
   const entry = readLedgerSpends().entries.at(-1);
-  check('the spend entry records the facts the decision used (status, the three facts)', entry?.action?.x402Index?.status === 'ok' && entry.action.x402Index.pay_to_seen_for_host === true && entry.action.x402Index.price_over_max_pct === 0 && entry.action.x402Index.pay_to_changed_days === false, JSON.stringify(entry?.action));
+  check('the spend entry records the facts the decision used (status, the new facts)', entry?.action?.x402Index?.status === 'ok' && entry.action.x402Index.pay_to_seen_for_endpoint === true && entry.action.x402Index.pay_to_seen_for_host === true && entry.action.x402Index.price_over_max_pct === 0 && entry.action.x402Index.pay_to_changed_days === false, JSON.stringify(entry?.action));
 
   const unseen = await pay('https://shop.example/data', { payTo: OTHER });
   const a1 = unseen.approval_id ? getApproval(unseen.approval_id) : null;
   check('an unseen pay-to: parked, nothing signed', unseen.status === 'pending_approval' && paid.length === 1, JSON.stringify(unseen).slice(0, 400));
-  check('the approval request\'s reasons name the rule and the fact', (a1?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_host=false/.test(r)), JSON.stringify(a1?.reasons));
+  check('the approval request\'s reasons name the rule and the fact', (a1?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false/.test(r)), JSON.stringify(a1?.reasons));
   const req1 = ledgerEvents('approval_requested').at(-1);
-  check('the ledger\'s approval_requested event records the facts', req1?.approval === unseen.approval_id && req1?.x402Index?.pay_to_seen_for_host === false && req1.x402Index.status === 'ok', JSON.stringify(req1));
+  check('the ledger\'s approval_requested event records the facts', req1?.approval === unseen.approval_id && req1?.x402Index?.pay_to_seen_for_endpoint === false && req1.x402Index.status === 'ok', JSON.stringify(req1));
 
   const jump = await pay('https://shop.example/data', { amount: '13000' });
   const a2 = jump.approval_id ? getApproval(jump.approval_id) : null;
