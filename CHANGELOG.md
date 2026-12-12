@@ -99,6 +99,32 @@ Preview, off by default (`LEEWAY_PASSKEY=preview`). The two code gaps the AH re-
 
 Tests: `server/test/passkeys.js` (forged, moved, replayed, unsigned and legacy revocations, the `passkeys.json` copy, doctor rows, the `--unsigned` emergency revoke blocking use and `--resign` clearing the warning; the recorded nonce, a nonce mismatch, the counter floor and counter at use).
 
+#### Ledger cache memory (red team round: +50 MB retained at 60k forged lines)
+
+No ledger format change, no change to Leeway Verified. Every check stays as it was: the first load chain-checks every
+line, the prefix digest still decides whether ingested bytes are unchanged, any mismatch fails closed, and no cached
+verdict outlives a rewrite or an owner key change.
+
+**Changed**
+- The ledger cache keeps, per verified entry, its chain hash and line offset (40 bytes) instead of the parsed entry, and no
+  longer keeps the decoded text of the last chunk it read (a string slice of it did). The first decision per approval id
+  is a small frozen record. Spends stay whole (the policy-file rules and the report read any field).
+- `ledgerLive()` gives `n` and `entriesFrom(i)` instead of the cache's own array: entries are read again from the file.
+  From the start the bytes must hash to the running digest; from a later entry each line must be the canonical JSON of an
+  entry with the recorded seq and chain hash. Anything else throws, the cache starts over at once, and the radar reports
+  `ledger_unverified`. The radar's pass after an append reads only the new lines back; its first pass after a start
+  reads the whole file once.
+- The passkey memo keeps each revocation as its seq, credential and byte range; records are built per read from the
+  bytes that read verified, and on the approval path only for the credentials passkeys.json lists or the ledger
+  enrolled. A read hashes the ledger once instead of twice (the cache's cross-check digest is reused).
+- Measured (60k forged passkey revocations, Windows, Node 24): retained after every read path 103 MB before, 21 MB after
+  (cold load: 99 MB to 10 MB); a decision page 190-220 ms before, 90-110 ms after. A ledger of 60k spends: 71 MB to
+  47 MB.
+
+Tests: `server/test/ledger-memory.js` (new, a `--expose-gc` child with a bound); `server/test/incremental-ledger.js`
+(scenarios `same-length-earlier-line`, `radar-reread-same-tick`; the radar read-count check first brings the radar's
+index to the head, as the server does).
+
 ### 1.4.0 · Starter projects, approve once with budget sessions, scan for repositories and CI (2026-12-12)
 
 - **Distribution as code:** MCP Registry publish from the release workflow over GitHub OIDC (task 1.1), one-job listing copy (1.2), a listings and assets report after a release (1.3), the policy check action exported as its own repository for GitHub Marketplace (1.5).

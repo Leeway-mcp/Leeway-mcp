@@ -4,7 +4,8 @@
 //     ledger go backwards remembers it for life): truncate, rewrite an old entry (same length, different length, with
 //     the chain recomputed), same-tick edits (in and beyond the last 64 KiB: background re-hash), swap the file, rewind
 //     the head marker, appends by other processes (concurrent, under the lock), a partly written line, mtime tricks,
-//     an old-byte edit plus an append, and the background re-hash scheduled after a burst of writes;
+//     an old-byte edit plus an append, and the background re-hash scheduled after a burst of writes; (1.5.0) a same-length
+//     edit to an earlier line read back through the compact cache (hashes and offsets), the passkey memo and the radar;
 //   - equivalence: the incremental day totals (stateAt) and the radar's incremental pass (detectLive) against a full
 //     recompute (the pre-change stateAt; detect over ledgerSnapshot) over random ledgers, fresh and appended to;
 //   - the idempotency expiry pass stays within its budget and still expires everything, a chunk per pass.
@@ -316,13 +317,73 @@ async function scenario(name) {
       check('once readable again, a completed re-hash lifts it', r2.ok === true && evalNow().decision === 'allow' && R.detectLive().length === 0, JSON.stringify(r2));
       break;
     }
+    case 'same-length-earlier-line': {
+      // 1.5.0 memory round: the cache keeps chain hashes and line offsets instead of entries, the passkey memo keeps byte
+      // ranges instead of records. A same-length edit to an earlier line, made within one file-clock tick (so the request
+      // path's time and tail checks cannot see it), must still be caught wherever entries are read back
+      const at = new Date(Date.now() - DAY).toISOString(), day = at.slice(0, 10), sig = Buffer.alloc(64, 7).toString('base64');
+      const extra = chain([
+        { at, day, kind: 'approval_decided', approval: 'A1B2C3', paramsHash: 'f'.repeat(64), decision: 'approve', by: 'owner', proof: { via: 'owner', sig } },
+        { at, day, kind: 'passkey_revoked', cred: 'ab'.repeat(16), label: 'first', anchor: { seq: N + 1, hash: 'x' }, proof: { via: 'owner', sig } },
+        { at, day, kind: 'passkey_revoked', cred: 'cd'.repeat(16), label: 'second' },
+      ], lastOf(lines).hash, N);
+      const all = [...lines, ...extra];
+      fs.appendFileSync(log, text(extra));
+      fs.writeFileSync(head, JSON.stringify({ seq: all.length, hash: lastOf(all).hash, at }));
+      const s1 = state();
+      const pk1 = P.ledgerPasskeys(), dec1 = P.ledgerDecisionsOf(['A1B2C3']);
+      const live1 = P.ledgerLive();
+      check('control: the verified entries read back from the file equal the ledger (from the start and from a later entry)', s1.chainOk && live1.n === all.length && JSON.stringify(live1.entries) === JSON.stringify(all.map((l) => JSON.parse(l))) && JSON.stringify(live1.entriesFrom(N - 2)) === JSON.stringify(all.slice(N - 2).map((l) => JSON.parse(l))) && live1.entriesFrom(all.length).length === 0);
+      check('control: a spend read back is the object the day totals hold (one copy)', live1.entriesFrom(N - 1)[0] === P.ledgerLive().entriesFrom(N - 1)[0]);
+      check('control: passkey state and the first decision come from the compact records', pk1 && pk1.revocations.length === 2 && pk1.revocations[0].label === 'first' && pk1.revocations[0].proof.sig === sig && pk1.revocations[1].proof === undefined && P.ledgerPasskeys({ only: new Set(['cd'.repeat(16)]) }).revocations.map((r) => r.label).join() === 'second' && dec1.get('A1B2C3')?.decision === 'approve' && dec1.get('A1B2C3')?.proof?.sig === sig && dec1.get('A1B2C3').seq === N + 1, JSON.stringify({ pk: pk1?.revocations, dec: [...dec1] }));
+      // the head marker check reads the marked entry's hash from the cache's verified hashes
+      const markAt = (seq, hash) => fs.writeFileSync(head, JSON.stringify({ seq, hash, at }));
+      markAt(10, JSON.parse(all[9]).hash);
+      const okMark = P.ledgerRewind();
+      markAt(10, JSON.parse(all[10]).hash);
+      const badMark = P.ledgerRewind();
+      markAt(-1, '');
+      const negMark = P.ledgerRewind();
+      markAt(all.length, lastOf(all).hash);
+      check('the head marker check uses the verified hash of the marked entry (an earlier seq: right hash passes, wrong hash and a bogus seq are a rewind)', !okMark.rewound && badMark.rewound && badMark.kind === 'different' && negMark.rewound, JSON.stringify({ okMark, badMark, negMark }));
+      const liveA = P.ledgerLive(), liveB = P.ledgerLive(), size0 = fs.statSync(log).size;
+      fs.writeFileSync(log, text(edited(all, 4, (e) => ({ ...e, memo: flipDigit(e.memo) }))));
+      P._assumeSameTickForTest(); // as if the edit kept every file time
+      check('the edit keeps the length and the request path does not see it (documented gap)', fs.statSync(log).size === size0 && P.ledgerChainState().chainOk);
+      let errA = null; try { liveA.entriesFrom(2); } catch (e) { errA = e; }
+      const after = P.ledgerLive();
+      check('re-reading from a later entry checks each line against its verified chain hash: it throws and the cache starts over at once', errA?.code === 'ELEDGERCHANGED' && !after.ok && after.firstBadSeq === 5, JSON.stringify({ err: errA?.message, ok: after.ok, bad: after.firstBadSeq }));
+      let errB = null; try { void liveB.entries; } catch (e) { errB = e; }
+      check('re-reading from the start checks the bytes against the running digest: it throws too', errB?.code === 'ELEDGERCHANGED', String(errB?.message));
+      check('the radar pass reports ledger_unverified at that entry', (() => { const a = R.detectLive(); return a.length === 1 && a[0].rule === 'ledger_unverified' && a[0].seqs[0] === 5; })());
+      check('passkey state fails closed (the memo prefix digest no longer matches; the full check fails at entry 5)', P.ledgerPasskeys() === null && P.ledgerPasskeys({ only: new Set() }) === null);
+      check('no decision is read from the ledger, verify_ledger fails at entry 5, and spending is refused', P.ledgerDecisionsOf(['A1B2C3']).size === 0 && P.verifyLedger().firstBadSeq === 5 && evalNow().decision === 'deny');
+      break;
+    }
+    case 'radar-reread-same-tick': {
+      // the radar's incremental pass reads the entries appended since its last pass again: a same-tick, same-length edit to
+      // one of them that the request path cannot see (more than 64 KiB before the end, file times kept) never reaches its index
+      R.detectLive(); // the index is at the head
+      const more = chain(baseBodies(300, Date.now() - HOUR), lastOf(lines).hash, N);
+      const all = [...lines, ...more];
+      fs.appendFileSync(log, text(more));
+      fs.writeFileSync(head, JSON.stringify({ seq: all.length, hash: lastOf(all).hash, at: lastOf(all).at }));
+      P.ledgerChainState(); // ingested and verified, the radar not run yet
+      fs.writeFileSync(log, text(edited(all, N, (e) => ({ ...e, memo: flipDigit(e.memo) })))); // the first new line
+      P._assumeSameTickForTest();
+      check('the request path does not see it (more than 64 KiB before the end, file times kept)', Buffer.byteLength(text(more.slice(1))) > 64 * 1024 && P.ledgerChainState().chainOk && P.ledgerLive().ok);
+      const a = R.detectLive();
+      check('the radar pass reads the new entries back, finds the edit, and reports ledger_unverified at it', a.length === 1 && a[0].rule === 'ledger_unverified' && a[0].seqs[0] === N + 1, JSON.stringify(a.map((x) => [x.rule, x.seqs])));
+      check('the cache started over: spending is refused', !P.ledgerChainState().chainOk && evalNow().decision === 'deny');
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['truncate', 'rewrite-same-length', 'same-tick-deep', 'same-tick-tail', 'rewrite-shorter', 'rewrite-longer', 'recompute-chain', 'swap-file', 'rewind-head', 'other-process', 'partial-line', 'mtime-tricks', 'old-edit-plus-append', 'background-after-burst', 'times-restored-rechain', 'times-restored-deep', 'times-restored-snapshot', 'unterminated-tail', 'torn-line-append', 'unreadable'];
+const SCENARIOS = ['truncate', 'rewrite-same-length', 'same-tick-deep', 'same-tick-tail', 'rewrite-shorter', 'rewrite-longer', 'recompute-chain', 'swap-file', 'rewind-head', 'other-process', 'partial-line', 'mtime-tricks', 'old-edit-plus-append', 'background-after-burst', 'times-restored-rechain', 'times-restored-deep', 'times-restored-snapshot', 'unterminated-tail', 'torn-line-append', 'unreadable', 'same-length-earlier-line', 'radar-reread-same-tick'];
 
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
@@ -478,7 +539,10 @@ const norm = (s) => JSON.stringify({ day: s.day, spentUsd: s.spentUsd, lastHour:
   const expected = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'link_guessing', 'sanctioned_address', 're_signed_nonce'];
   check(`radar: detectLive == detect over the full verified snapshot (${compared} comparisons, 10 random ledgers, 4 appends each, 3 configs, 3 windows; ${fallback * 9} with future-dated entries)`, mismatches.length === 0, JSON.stringify(mismatches));
   check('radar: the random ledgers exercise every rule', expected.every((r) => rules.has(r)), `missing: ${expected.filter((r) => !rules.has(r)).join(', ')}`);
-  // the server pass reads the cache: no ledger bytes re-read beyond the appended ones
+  // the server pass reads the cache: no ledger bytes re-read beyond the appended ones (the cache keeps no entries, so the
+  // pass reads the entries appended since its last pass once more, checked against their chain hashes; the server runs a
+  // pass after every append, so first a pass brings the radar's index up to the head, as in the server)
+  R.detectLive();
   const orig = fs.readSync;
   let bytes = 0;
   fs.readSync = function (...a) { const n = orig.apply(this, a); bytes += n; return n; };

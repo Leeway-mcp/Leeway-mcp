@@ -205,12 +205,16 @@ function readLines() {
   crossCheck(buf);
   return buf.toString('utf8').split('\n').filter((s) => s.trim());
 }
+// Returns the digest it computed ({ bytes, hex }: SHA-256 of buf's first `bytes` bytes, whether they matched or not) or
+// null, so a caller that needs the same digest of the same buffer (ledgerPasskeys) does not hash those bytes twice.
 function crossCheck(buf) {
   const c = cache;
-  if (!c || !c.size || c.invalid) return;
-  if (buf.length >= c.size && createHash('sha256').update(buf.subarray(0, c.size)).digest('hex') === c.digest.copy().digest('hex')) return;
+  if (!c || !c.size || c.invalid) return null;
+  const bytes = c.size, hex = buf.length >= bytes ? createHash('sha256').update(buf.subarray(0, bytes)).digest('hex') : null;
+  if (hex !== null && hex === c.digest.copy().digest('hex')) return { bytes, hex };
   c.invalid = true;
   try { sync(); } catch { /* the next call re-reads */ }
+  return hex === null ? null : { bytes, hex };
 }
 // verify_ledger / the snapshot on a ledger that cannot be read: a failure, never an empty ledger
 const unreadable = (e) => ({ ok: false, entries: 0, firstBadSeq: 1, error: `the ledger cannot be read (${e.code ?? e.message})`, head: GENESIS, file: logFile });
@@ -236,7 +240,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -487,18 +491,44 @@ export const recipientRuleActive = () => policy.newRecipient !== 'off' || docUse
 // (too long, not JSON, no seq or hash) takes the next seq and keeps the hash before it, so an append after a bad line
 // still works (the chain stays broken at that line) and the owner's commands that append keep working.
 const tipAfter = (c, e) => (e && typeof e === 'object' && Number.isSafeInteger(e.seq) && typeof e.hash === 'string' && /^[0-9a-f]{64}$/.test(e.hash) ? { seq: e.seq, hash: e.hash } : { seq: c.tip.seq + 1, hash: c.tip.hash });
-function ingest(c, line) {
-  c.lines++; c.lastLine = line;
+// The verified entries are not kept (red team round on memory: +50 MB at 60k entries). Per verified entry the cache keeps
+// its chain hash (32 bytes, vHash) and the byte offset of its line (vOff); vEnd is the offset just after the last verified
+// line. The read paths keep their own small typed records (below); the rare ones that need whole entries (the radar's
+// first pass, its fallback, ledgerLive().entries) read them again from the file and check every line read against what
+// was verified (liveEntries). Nothing holds the ledger's text either: a line is decoded on its own (a slice of the
+// decoded chunk would keep the whole chunk alive).
+function pushVerified(c, hash, off) {
+  const i = c.vN;
+  if ((i + 1) * 32 > c.vHash.length) {
+    const cap = Math.max(256, Math.ceil(i * 1.5));
+    const h = Buffer.alloc(cap * 32); c.vHash.copy(h, 0, 0, i * 32); c.vHash = h;
+    const o = new Float64Array(cap); o.set(c.vOff.subarray(0, i)); c.vOff = o;
+  }
+  c.vHash.write(hash, i * 32, 32, 'hex');
+  c.vOff[i] = off;
+  c.vN = i + 1;
+}
+const verifiedHash = (c, i) => c.vHash.toString('hex', i * 32, i * 32 + 32);
+// the first verified approval_decided of an id, as ledgerDecisionsOf returns it (frozen; callers get copies)
+const str0 = (v) => (typeof v === 'string' ? v : null);
+const decisionRecord = (e) => Object.freeze({
+  seq: e.seq, hash: e.hash, decision: e.decision === 'approve' ? 'approve' : e.decision === 'deny' ? 'deny' : null, paramsHash: str0(e.paramsHash), useBy: str0(e.useBy), by: str0(e.by), at: str0(e.at),
+  proof: e.proof && typeof e.proof === 'object' && typeof e.proof.via === 'string' && typeof e.proof.sig === 'string' ? Object.freeze({ via: e.proof.via, sig: e.proof.sig }) : null, passkey: Boolean(e.passkey),
+});
+function ingest(c, line, off = 0, end = 0) {
+  c.lines++;
   let e = null;
-  if (overlong(line)) { brokenAt(c, c.lines, OVERLONG); c.lastLine = ''; c.tip = tipAfter(c, null); return; } // never parsed (red team AB-4)
+  c.lastHash = undefined; // the last line's own `hash` (rewindOf), never its text
+  if (overlong(line)) { brokenAt(c, c.lines, OVERLONG); c.tip = tipAfter(c, null); return; } // never parsed (red team AB-4)
   try { e = JSON.parse(line); } catch { if (c.chainOk) c.bad = { seq: c.lines, error: 'line is not valid JSON' }; c.chainOk = false; c.tip = tipAfter(c, null); return; }
+  if (e && typeof e === 'object') c.lastHash = e.hash;
   c.tip = tipAfter(c, e);
   if (c.chainOk) {
     if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
     else {
-      c.prevHash = e.hash; c.entries.push(e);
-      // the first verified approval_decided of each id (ledgerDecisionsOf), a reference to the entry kept above
-      if (e.kind === 'approval_decided' && typeof e.approval === 'string' && !c.decidedFirst.has(e.approval)) c.decidedFirst.set(e.approval, e);
+      c.prevHash = e.hash; pushVerified(c, e.hash, off); c.vEnd = end;
+      // the first verified approval_decided of each id (ledgerDecisionsOf)
+      if (e.kind === 'approval_decided' && typeof e.approval === 'string' && !c.decidedFirst.has(e.approval)) c.decidedFirst.set(e.approval, decisionRecord(e));
     }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -630,7 +660,14 @@ function sync() {
         const buf = cache.pend ? readAt(open(), cache.size, size - cache.size) : more;
         const end = buf.lastIndexOf(0x0a) + 1; // complete lines only
         const chunk = buf.subarray(0, end);
-        for (const s of chunk.toString('utf8').split('\n')) if (s.trim()) ingest(cache, s);
+        // line by line, each decoded on its own with its byte offsets (pushVerified); a line feed byte never occurs inside a
+        // UTF-8 sequence, so these are the lines a decode of the whole chunk split at '\n' gives
+        for (let p = 0; p < end;) {
+          const q = chunk.indexOf(0x0a, p);
+          const s = chunk.toString('utf8', p, q);
+          if (s.trim()) ingest(cache, s, cache.size + p, cache.size + q + 1);
+          p = q + 1;
+        }
         cache.digest.update(chunk);
         cache.size += end;
         cache.pend = buf.length - end;
@@ -918,10 +955,13 @@ function rewindOf(c, m = readMark()) {
     return { rewound: false };
   }
   if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
-  // the marked entry: from the verified entries in the cache when it is among them, else read from the file
-  let e = m.seq <= c.entries.length ? c.entries[m.seq - 1] : null;
-  if (!e) { try { e = JSON.parse(c.lines === m.seq ? c.lastLine : readLines()[m.seq - 1]); } catch { /* reported below */ } }
-  return e?.hash === m.hash ? { rewound: false } : rewound('different', `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)`);
+  // the marked entry's hash: from the verified chain hashes in the cache when it is among them, the last line's own hash
+  // when it is the last line, else read from the file
+  let h;
+  if (m.seq >= 1 && m.seq <= c.vN) h = verifiedHash(c, m.seq - 1);
+  else if (c.lines === m.seq) h = c.lastHash;
+  else { try { h = JSON.parse(readLines()[m.seq - 1])?.hash; } catch { /* reported below */ } }
+  return h !== undefined && h === m.hash ? { rewound: false } : rewound('different', `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)`);
 }
 /** The head marker as stored (ledger.head.json), or null. For doctor. */
 export const ledgerHead = () => readMark();
@@ -1301,8 +1341,10 @@ export function ledgerAudit() {
 /**
  * The ledger as the cache has verified it (the incremental verifier: every line chain-checked once when ingested,
  * rewrites caught by identity, tail and background re-hash; docs/design/incremental-ledger.md), in the shape of
- * ledgerSnapshot() plus `gen` (changes whenever the cache starts over) and `live` (the cache's own entry array: read
- * only, it grows). No file re-read: the spend radar's pass after every append uses this.
+ * ledgerSnapshot() plus `gen` (changes whenever the cache starts over), `n` (the verified entries) and `entriesFrom(i)`:
+ * the verified entries from index i to n. The cache keeps no entries (pushVerified): they are read again from the file
+ * when asked for, the new ones only on the spend radar's pass after an append (its index keeps what its rules need).
+ * Reading throws when the file no longer holds what was verified (liveEntries); the cache then starts over.
  */
 export function ledgerLive() {
   const c = readLog();
@@ -1310,9 +1352,63 @@ export function ledgerLive() {
   if (!c.chainOk) return { ok: false, gen: c.gen, entries: [], count: c.lines, firstBadSeq: c.bad?.seq ?? c.lines, error: c.bad?.error ?? 'line is not valid JSON', head: c.prevHash, file: logFile, rewind: { rewound: false } };
   let rewind = { rewound: false };
   try { rewind = rewindNow(c); } catch { /* best effort */ }
-  const live = c.entries, n = live.length;
+  // what was verified as of this call: n entries ending at byte `end`, and the digest of the `size` bytes ingested
+  const n = c.vN, end = c.vEnd, size = c.size, digest = c.digest.copy().digest('hex');
+  const from = (i) => liveEntries(c, Math.max(0, Math.min(n, i | 0)), n, end, size, digest);
   let copy = null;
-  return { ok: true, gen: c.gen, live, n, count: n, head: c.prevHash, file: logFile, rewind, get entries() { return (copy ??= live.slice(0, n)); } };
+  return { ok: true, gen: c.gen, n, count: n, head: c.prevHash, file: logFile, rewind, entriesFrom: from, get entries() { return (copy ??= from(0)); } };
+}
+// The verified entries [from, n) of cache `c`, read again from the file (ledgerLive). What is read must be what was verified,
+// or it is not used: from the start, the `size` bytes read must hash to the cache's running digest (then they are the bytes
+// that were ingested and chain-checked); from a later entry, each line must be the canonical JSON of an entry with the seq
+// and the chain hash the cache recorded for it (hashOf over the entry read). Fail closed: any other content, a short read
+// or a different line count throws, and the cache starts over at once (the next sync() re-reads and re-verifies the file,
+// and the background re-hash listeners, the radar, are told). A spend comes back as the object the day totals hold.
+function liveEntries(c, from, n, end, size, digest) {
+  if (from >= n) return [];
+  const fail = (why) => {
+    if (cache === c) {
+      c.invalid = true;
+      try { sync(); } catch { /* the next call re-reads */ }
+      for (const fn of rv.listeners) { try { fn(); } catch { /* never breaks the check */ } }
+    }
+    throw Object.assign(new Error(`the ledger changed after it was verified (${why}): it is read and verified again`), { code: 'ELEDGERCHANGED' });
+  };
+  const start = from === 0 ? 0 : c.vOff[from], stop = from === 0 ? size : end;
+  let buf;
+  try {
+    const fd = fs.openSync(logFile, 'r');
+    try { buf = readAt(fd, start, stop - start); } finally { fs.closeSync(fd); }
+  } catch (e) { return fail(`read failed: ${e?.code ?? e?.message}`); }
+  if (buf.length !== stop - start) return fail('shorter than what was verified');
+  const whole = from === 0;
+  if (whole && createHash('sha256').update(buf).digest('hex') !== digest) return fail('bytes differ from the ones verified');
+  const out = [], limit = end - start;
+  for (let p = 0, k = from; p < limit;) {
+    const q = buf.indexOf(0x0a, p);
+    if (q < 0 || q >= limit) return fail('a verified line is not where it was');
+    const line = buf.toString('utf8', p, q);
+    p = q + 1;
+    if (!line.trim()) continue;
+    if (k >= n) return fail('more lines than were verified');
+    let e = null;
+    try { if (!overlong(line)) e = JSON.parse(line); } catch { /* below */ }
+    // the whole-prefix digest matched: these are the verified lines themselves; otherwise each is checked against its hash
+    if (!e || typeof e !== 'object' || e.seq !== k + 1 || e.hash !== verifiedHash(c, k) || (!whole && (e.hash !== hashOf(e) || !canonicalLine(e, line)))) return fail(`entry ${k + 1}`);
+    out.push(spendObject(c, e) ?? e);
+    k++;
+  }
+  if (from + out.length !== n) return fail('fewer lines than were verified');
+  return out;
+}
+// the object the day totals hold for verified spend `e` (same seq), so the radar's index and the cache share it, or null
+function spendObject(c, e) {
+  if (typeof e.valueUsd !== 'number') return null;
+  const list = c.byDay.get(e.day);
+  if (!list) return null;
+  let a = 0, b = list.length;
+  while (a < b) { const m = (a + b) >> 1; if (list[m].seq < e.seq) a = m + 1; else b = m; }
+  return list[a]?.seq === e.seq && list[a].hash === e.hash ? list[a] : null;
 }
 
 /* ---------------- radar pause (LEEWAY_RADAR_PAUSE_ON) ---------------- */
@@ -1470,9 +1566,17 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
 // folded from it, never the ledger text or its entries (round 2: memory). A later read whose first bytes hash to that
 // digest verifies and folds only the lines after them; any other file is verified from the start. The digest covers the
 // whole verified part, so an edit of an earlier line, of any length, is verified again.
+// A revocation is kept as its seq, credential and the byte range of its line (`revs`), not as a record (memory: a forged
+// line costs a few numbers, not its fields): the records are built when read, from the bytes this read verified (the
+// memo's digest matched them, or they were checked line by line here), and only for the credentials asked for. The
+// approval path asks for the credentials that can approve (passkeys.json and the ledger's enrollments): their records
+// are kept with the memo once built (`revRec`, by index: the memo's bytes never change under it; a memo that starts over
+// starts a new one), so revocations aimed at a real passkey cost a parse once, as before; others are never kept.
 let pkMemo = null;
-const pkEmpty = () => ({ enrolled: new Map(), revocations: [], revokedAny: new Set(), counters: new Map(), counterLog: new Map(), flags: new Map(), decided: new Map(), nonceSince: null, proofSince: null });
-const pkCopy = (s) => ({ enrolled: new Map(s.enrolled), revocations: s.revocations.slice(), revokedAny: new Set(s.revokedAny), counters: new Map(s.counters), counterLog: new Map([...s.counterLog].map(([k, v]) => [k, v.slice()])), flags: new Map(s.flags), decided: new Map(s.decided), nonceSince: s.nonceSince, proofSince: s.proofSince });
+const pkEmpty = () => ({ enrolled: new Map(), revs: { seq: [], off: [], len: [], cred: [] }, revRec: new Map(), revokedAny: new Set(), counters: new Map(), counterLog: new Map(), flags: new Map(), decided: new Map(), nonceSince: null, proofSince: null });
+const pkCopy = (s) => ({ enrolled: new Map(s.enrolled), revs: { seq: s.revs.seq.slice(), off: s.revs.off.slice(), len: s.revs.len.slice(), cred: s.revs.cred.slice() }, revRec: s.revRec, revokedAny: new Set(s.revokedAny), counters: new Map(s.counters), counterLog: new Map([...s.counterLog].map(([k, v]) => [k, v.slice()])), flags: new Map(s.flags), decided: new Map(s.decided), nonceSince: s.nonceSince, proofSince: s.proofSince });
+// what a read returns: its own Maps, Sets and arrays (round 3), with the revocation records built for it
+const pkView = (s, revocations) => ({ enrolled: new Map(s.enrolled), revocations, revokedAny: new Set(s.revokedAny), counters: new Map(s.counters), counterLog: new Map([...s.counterLog].map(([k, v]) => [k, v.slice()])), flags: new Map(s.flags), decided: new Map(s.decided), nonceSince: s.nonceSince, proofSince: s.proofSince });
 // fields are passed on only with the type Leeway writes (red team AH-1.5 F1): a hand-appended entry with an object where a
 // string belongs must not make every reader of passkey state throw. This shapes what is read; it changes no entry
 const pkStr = (v) => (typeof v === 'string' ? v : undefined);
@@ -1482,11 +1586,12 @@ const pkProof = (p) => (p == null ? undefined : pkObj(p) && typeof p.via === 'st
 // the records it folds are frozen, and every read returns its own Maps, Sets and arrays (round 3: a caller cannot change
 // what the next read returns)
 const frz = (o) => (o && typeof o === 'object' ? Object.freeze(o) : o);
-function pkFold(st, e) {
+const pkRevocation = (e) => frz({ seq: e.seq, prev: e.prev, hash: e.hash, at: pkStr(e.at), cred: e.cred, label: pkStr(e.label), reason: pkStr(e.reason), anchor: frz(pkAnchor(e.anchor)), proof: frz(pkProof(e.proof)) });
+function pkFold(st, e, off, len) {
   if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !st.enrolled.has(e.cred)) st.enrolled.set(e.cred, frz({ keyHash: pkStr(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: pkStr(e.label) ?? '', v: Number.isSafeInteger(e.v) ? e.v : 1 }));
   else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') {
     st.revokedAny.add(e.cred);
-    st.revocations.push(frz({ seq: e.seq, prev: e.prev, hash: e.hash, at: pkStr(e.at), cred: e.cred, label: pkStr(e.label), reason: pkStr(e.reason), anchor: frz(pkAnchor(e.anchor)), proof: frz(pkProof(e.proof)) }));
+    st.revs.seq.push(e.seq); st.revs.off.push(off); st.revs.len.push(len); st.revs.cred.push(e.cred);
   } else if (e.kind === 'approval_decided') {
     const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? frz({ ...e.passkey }) : null;
     if (typeof e.approval === 'string' && !st.decided.has(e.approval)) st.decided.set(e.approval, frz({ seq: e.seq, decision: e.decision, passkey: pk }));
@@ -1506,9 +1611,11 @@ function pkFold(st, e) {
  * approves anything: fail closed):
  *   enrolled     Map(cred -> {keyHash, seq, signCount, label, v}), the first passkey_enrolled of each credential (v: 2 when
  *                written since 1.5.0, else 1)
- *   revocations  every passkey_revoked entry ({seq, prev, hash, at, cred, label, reason, anchor, proof}, each field with the
- *                type Leeway writes, else left out or null: anchor {seq, hash}, proof {via, sig}); which of
- *                them count is decided in passkeys.js (revocationState: the owner signature, legacy unsigned entries)
+ *   revocations  the passkey_revoked entries ({seq, prev, hash, at, cred, label, reason, anchor, proof}, each field with the
+ *                type Leeway writes, else left out or null: anchor {seq, hash}, proof {via, sig}), in ledger order; which of
+ *                them count is decided in passkeys.js (revocationState: the owner signature, legacy unsigned entries).
+ *                Every one, or with `only` (a Set of credential id hashes) those of the credentials in it or enrolled in
+ *                the ledger (the approval path: records of other credentials cannot change what can approve)
  *   revokedAny   Set(cred) with any passkey_revoked entry, valid or not (a credential in it is never enrolled again)
  *   counters     Map(cred -> highest signCount an approval recorded, unchecked); counterLog Map(cred -> [{seq, hash, signCount,
  *                and ad, sig, cdjHash when the entry records its assertion}])
@@ -1516,29 +1623,53 @@ function pkFold(st, e) {
  *   nonceSince   seq of the first passkey approval_decided that records the challenge nonce (`passkey.n`), or null
  *   proofSince   seq of the first passkey approval_decided that records its assertion (`passkey.ad`, `sig`, `cdjHash`), or null
  */
-export function ledgerPasskeys() {
+export function ledgerPasskeys({ only = null } = {}) {
   // the same reading and per-line checks as ledgerSnapshot (readLines, lineProblem): a ledger that fails verification or
   // went backwards gives null (fail closed)
   let buf;
   try { buf = fs.readFileSync(logFile); } catch (e) { if (e.code !== 'ENOENT') return null; buf = Buffer.alloc(0); }
-  if (buf.length) crossCheck(buf);
-  const digestOf = (b) => createHash('sha256').update(b).digest('hex');
+  // the cache's cross-check hashes the bytes it ingested; when that is the length needed here, its digest is reused
+  const known = buf.length ? crossCheck(buf) : null;
+  const digestOf = (n) => (known && known.bytes === n ? known.hex : createHash('sha256').update(buf.subarray(0, n)).digest('hex'));
   const m = pkMemo;
-  const reuse = m && m.file === logFile && buf.length >= m.bytes && digestOf(buf.subarray(0, m.bytes)) === m.digest;
+  const reuse = m && m.file === logFile && buf.length >= m.bytes && digestOf(m.bytes) === m.digest;
   let count = reuse ? m.count : 0, prev = reuse ? m.head : GENESIS;
-  const lines = buf.subarray(reuse ? m.bytes : 0).toString('utf8').split('\n').filter((x) => x.trim());
-  const st = !reuse ? pkEmpty() : lines.length ? pkCopy(m.state) : m.state;
-  for (const line of lines) {
+  const st = !reuse ? pkEmpty() : buf.length > m.bytes ? pkCopy(m.state) : m.state;
+  // line by line from the first byte not verified yet (each decoded on its own, with its byte range); a last line without
+  // a line break is checked too (a line still being written fails until it is whole, as before)
+  for (let p = reuse ? m.bytes : 0; p < buf.length;) {
+    let q = buf.indexOf(0x0a, p);
+    if (q < 0) q = buf.length;
+    const line = buf.toString('utf8', p, q);
+    const off = p;
+    p = q + 1;
+    if (!line.trim()) continue;
     let e = null;
     try { if (!overlong(line)) e = JSON.parse(line); } catch { /* reported below */ }
     if (lineProblem(e, line, ++count, prev)) return null;
     prev = e.hash;
-    pkFold(st, e);
+    pkFold(st, e, off, q - off);
   }
   // kept only for whole lines (a file that ends in a line break): a last line still being written is read again
-  if (!buf.length || buf[buf.length - 1] === 0x0a) pkMemo = { file: logFile, bytes: buf.length, digest: reuse && !lines.length ? m.digest : digestOf(buf), count, head: prev, state: st };
+  const keep = !buf.length || buf[buf.length - 1] === 0x0a;
+  if (keep) pkMemo = { file: logFile, bytes: buf.length, digest: reuse && buf.length === m.bytes ? m.digest : digestOf(buf.length), count, head: prev, state: st };
   try { if (ledgerRewind().rewound) return null; } catch { /* best effort, as ledgerSnapshot */ }
-  return pkCopy(st);
+  // the revocation records asked for, built from `buf` (verified above: the memo's digest or the line checks)
+  const want = only instanceof Set ? (c) => only.has(c) || st.enrolled.has(c) : null;
+  const r = st.revs, revocations = [];
+  for (let i = 0; i < r.seq.length; i++) {
+    if (want && !want(r.cred[i])) continue;
+    let rec = want ? st.revRec.get(i) : undefined;
+    if (!rec) {
+      let e = null;
+      try { e = JSON.parse(buf.toString('utf8', r.off[i], r.off[i] + r.len[i])); } catch { return null; }
+      if (!e || e.seq !== r.seq[i] || e.cred !== r.cred[i] || e.kind !== 'passkey_revoked') return null; // never: fail closed
+      rec = pkRevocation(e);
+      if (want && keep) st.revRec.set(i, rec); // st is the memo's state now: index i stands for these verified bytes
+    }
+    revocations.push(rec);
+  }
+  return pkView(st, revocations);
 }
 /**
  * The first approval_decided of each of the approval `ids` the verified ledger holds one for, from the incremental cache:
@@ -1551,12 +1682,8 @@ export function ledgerDecisionsOf(ids) {
   const want = [...ids].map(String).filter((id) => c.decidedFirst.has(id));
   if (!want.length || !c.chainOk) return out;
   try { if (ledgerRewind().rewound) return out; } catch { return out; }
-  const str = (v) => (typeof v === 'string' ? v : null);
-  for (const id of want) {
-    const e = c.decidedFirst.get(id);
-    const proof = e.proof && typeof e.proof === 'object' && typeof e.proof.via === 'string' && typeof e.proof.sig === 'string' ? { via: e.proof.via, sig: e.proof.sig } : null;
-    out.set(id, { seq: e.seq, hash: e.hash, decision: e.decision === 'approve' ? 'approve' : e.decision === 'deny' ? 'deny' : null, paramsHash: str(e.paramsHash), useBy: str(e.useBy), by: str(e.by), at: str(e.at), proof, passkey: Boolean(e.passkey) });
-  }
+  // the cache keeps a small frozen record per id (decisionRecord), never the entry: each caller gets its own copy
+  for (const id of want) { const r = c.decidedFirst.get(id); out.set(id, { ...r, proof: r.proof ? { ...r.proof } : null }); }
   return out;
 }
 const CTRL_RE = /[\u0000-\u001f]/g;

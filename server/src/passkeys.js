@@ -269,9 +269,11 @@ export function revocationState(led, store = readStore(), { only = null } = {}) 
  * are checked (red team AH-1.5 F6), and `revocationRecords` holds only those; `full` checks and lists every record.
  */
 function passkeyLedger(store = readStore(), { full = false } = {}) {
-  const led = ledgerPasskeys();
+  // the approval path asks the ledger only for the revocation records of these credentials and the ones it enrolled
+  const stored = store.credentials.map((x) => x.cred).filter((c) => typeof c === 'string');
+  const led = ledgerPasskeys(full ? {} : { only: new Set(stored) });
   if (!led) return null;
-  const only = full ? null : new Set([...store.credentials.map((x) => x.cred).filter((c) => typeof c === 'string'), ...led.enrolled.keys()]);
+  const only = full ? null : new Set([...stored, ...led.enrolled.keys()]);
   const rs = revocationState(led, store, { only });
   return { ...led, revoked: rs.revoked, revokedAny: rs.unreadable.size ? new Set([...led.revokedAny, ...rs.unreadable]) : led.revokedAny, revocationRecords: rs.records };
 }
