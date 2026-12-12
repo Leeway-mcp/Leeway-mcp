@@ -11,6 +11,7 @@
 // scan found, the line-by-line secret detector, any 64-hex run, control and bidi characters, a CI command marker); a
 // hunk that would need such a line is not printed. Each changed file is parsed again in memory and must keep every
 // other server and setting exactly, or its diff is not printed either.
+import path from 'node:path';
 import { parseJsonc, parseTomlLite, normalizeServers, analyzeServer, scanLine, makeRedactor } from './scan-core.js';
 import { DOCS } from './scan-analyze.js';
 
@@ -186,7 +187,7 @@ const stable = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' &&
  * The change for one config file.
  * @returns {{diff: string|null, adds: string|null, removes: string[], notes: string[]}}
  */
-export function suggestFile({ file, text, servers, findings, secrets, profile, leewayInClient }) {
+export function suggestFile({ file, text, servers, findings, secrets, profile, leewayInClient, rel = path.basename(file.path) }) {
   const notes = [];
   const R = makeRedactor(secrets);
   const L = splitLines(text);
@@ -362,7 +363,8 @@ export function suggestFile({ file, text, servers, findings, secrets, profile, l
       const last = hunks[hunks.length - 1];
       if (last && h.start <= last.end) { last.end = Math.max(last.end, h.end); last.edits.push(e); } else hunks.push(h);
     }
-    const out = [`--- ${show(file.path)}`, `+++ ${show(file.path)}`];
+    // git-style headers relative to the folder the caller names in its "apply in" line (git apply strips a/ and b/)
+    const out = [`--- a/${show(rel)}`, `+++ b/${show(rel)}`];
     const mark = (n) => (n === L.lines.length - 1 && !L.eolAtEnd ? ['\\ No newline at end of file'] : []);
     let delta = 0;
     for (const h of hunks) {
@@ -391,6 +393,20 @@ export function suggestFile({ file, text, servers, findings, secrets, profile, l
 }
 
 /* ------------------------------------------------------------------ the whole suggestion */
+/**
+ * Where a diff is applied: the project folder for a file inside it, else the home folder, else the file's own folder;
+ * `rel` is the file's path from there, with forward slashes (the a/ and b/ headers).
+ * @returns {{dir: string, rel: string}}
+ */
+export function diffBase(report, p) {
+  for (const d of [report.project, report.home]) {
+    if (!d) continue;
+    const r = path.relative(d, p);
+    if (r && r !== '..' && !r.startsWith(`..${path.sep}`) && !path.isAbsolute(r)) return { dir: d, rel: r.split(path.sep).join('/') };
+  }
+  return { dir: path.dirname(p), rel: path.basename(p) };
+}
+
 /**
  * The text `scan --suggest` prints. Every line that is not part of a diff starts with "#".
  * @param {object} report runScan's report, run with keepText (report._texts: path -> text)
@@ -422,11 +438,12 @@ export function renderSuggest(report, { profile = 'readonly' } = {}) {
     if (file.scope === 'managed') {
       section.push(head, `# Managed by your administrator: ask them to put Leeway in front of ${movers.map((v) => q(v.name)).join(', ')}.`);
     } else if (DIFF_KINDS.has(file.kind) && texts.has(file.path)) {
-      const r = suggestFile({ file, text: texts.get(file.path), servers, findings: report.findings, secrets, profile, leewayInClient });
+      const base = diffBase(report, file.path);
+      const r = suggestFile({ file, text: texts.get(file.path), servers, findings: report.findings, secrets, profile, leewayInClient, rel: base.rel });
       const what = [r.adds ? `adds Leeway ("${r.adds}", profile ${profile})` : null, r.removes.length ? `removes ${r.removes.map(q).join(', ')}` : null].filter(Boolean).join(' and ');
       section.push(`${head}${what ? `: ${what}` : ''}`);
       for (const n of r.notes) section.push(`# ${n}`);
-      if (r.diff) section.push(r.diff);
+      if (r.diff) section.push(`# apply in ${show(base.dir)}: git apply <file>`, r.diff);
       if (r.adds) added.add(file.client);
     } else if (file.kind === 'claude-json') {
       section.push(head);
@@ -451,7 +468,7 @@ export function renderSuggest(report, { profile = 'readonly' } = {}) {
   }
   if (!shown) out.push('', '# Nothing to suggest: no config file has an enabled server that can move money without Leeway in front.');
   else {
-    out.push('', '# Review each change before you make it, by hand or with a patch tool (each diff names the file it changes).');
+    out.push('', '# Review each change before you make it, by hand or with git: save a diff as <file> and, in the folder its "apply in" line names (its paths are relative to that folder), run git apply --check <file>, then git apply <file>.');
     out.push(`# Then move the money to Leeway's wallet, delete the plain-text keys the scan found and move their funds, and run \`leeway-mcp scan\` again: ${DOCS}#put-leeway-in-front`);
   }
   return R(out.join('\n')) + '\n';

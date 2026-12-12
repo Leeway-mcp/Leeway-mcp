@@ -425,13 +425,19 @@ check('CLI: help lists scan', (() => { const h = spawnSync(process.execPath, [pa
 {
   const { renderSuggest, suggestFile } = await import('../src/scan-suggest.js');
   // an independent, strict reader of the unified diffs it prints: every hunk must match the file at the line it names
+  // each diff follows a "# apply in <dir>: git apply <file>" line; its headers are a/<path> and b/<path> from <dir>
   const sections = (out) => {
     const lines = out.split('\n');
     const files = [];
+    let dir = null;
     for (let n = 0; n < lines.length; n++) {
+      const m0 = /^# apply in (.+): git apply <file>$/.exec(lines[n]);
+      if (m0) { dir = m0[1]; continue; }
       if (!lines[n].startsWith('--- ')) continue;
-      const f = { path: lines[n].slice(4), hunks: [] };
-      if (lines[n + 1] !== `+++ ${f.path}`) throw new Error(`no +++ line for ${f.path}`);
+      if (!lines[n].startsWith('--- a/') || lines[n - 1] !== `# apply in ${dir}: git apply <file>`) throw new Error(`a diff without a/ headers or an "apply in" line right above it: ${lines[n]}`);
+      const rel = lines[n].slice(6);
+      const f = { dir, rel, path: path.join(dir, ...rel.split('/')), hunks: [] };
+      if (lines[n + 1] !== `+++ b/${rel}`) throw new Error(`no +++ b/ line for ${rel}`);
       n += 2;
       while (n < lines.length && lines[n].startsWith('@@ ')) {
         const m = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/.exec(lines[n]);
@@ -535,13 +541,25 @@ check('CLI: help lists scan', (() => { const h = spawnSync(process.execPath, [pa
     const keptAfter = inChanged.filter((v) => !(v.leeway?.match === 'package' && v.name === 'leeway')).map((v) => `${v.file}|${v.name}`).sort();
     check(`suggest [${platform}]: every other server in a changed file is still there`, JSON.stringify(keptBefore) === JSON.stringify(keptAfter), `${keptBefore} vs ${keptAfter}`);
     check(`suggest [${platform}]: run again on the changed copy, it has no diff left to suggest`, sections(renderSuggest(again)).length === 0);
-    // the same diffs through git apply --check, where git is installed (no repository above: GIT_CEILING_DIRECTORIES)
-    const rel = o.readonly.split('\n').map((x) => (x.startsWith('--- ') ? `--- a/${path.relative(root, x.slice(4)).replace(/\\/g, '/')}` : x.startsWith('+++ ') ? `+++ b/${path.relative(root, x.slice(4)).replace(/\\/g, '/')}` : x)).join('\n');
-    const patchFile = path.join(scratch, `suggest-${platform}.diff`);
-    fs.writeFileSync(patchFile, rel);
-    const g = spawnSync('git', ['apply', '--check', patchFile], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(root) } });
+    // the printed output, unmodified, through git apply --check in the folder each "apply in" line names, where git is
+    // installed (no repository above: GIT_CEILING_DIRECTORIES). Each chunk is the "apply in" line and the diff below it,
+    // cut from the output as printed, to the next comment or blank line.
+    const chunks = [];
+    { const ls = o.readonly.split('\n'); for (let n = 0; n < ls.length; n++) { const m = /^# apply in (.+): git apply <file>$/.exec(ls[n]); if (!m) continue; let e = n + 1; while (e < ls.length && ls[e] !== '' && !ls[e].startsWith('#')) e++; chunks.push({ dir: m[1], text: `${ls.slice(n, e).join('\n')}\n` }); } }
+    const dirs = new Set(chunks.map((c) => c.dir));
+    check(`suggest [${platform}]: one "apply in" line per diff, naming the project folder or the home folder`, chunks.length === files.length && [...dirs].every((d) => d === l.home || d === l.project), [...dirs].join(', '));
+    const gitProblems = [];
+    let gitMissing = false;
+    chunks.forEach((c, i) => {
+      const patchFile = path.join(scratch, `suggest-${platform}-${i}.diff`);
+      fs.writeFileSync(patchFile, c.text);
+      const g = spawnSync('git', ['apply', '--check', patchFile], { cwd: c.dir, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(root) } });
+      if (g.error) gitMissing = true;
+      else if (g.status !== 0) gitProblems.push(`${c.dir}: ${g.stderr.slice(0, 200)}`);
+    });
+    const g = { error: gitMissing };
     if (g.error) console.log(`- suggest [${platform}]: git not found, git apply --check skipped`);
-    else check(`suggest [${platform}]: git apply --check accepts the diffs`, g.status === 0, g.stderr.slice(0, 300));
+    else check(`suggest [${platform}]: git apply --check, run in the "apply in" folder, accepts each diff exactly as printed`, chunks.length >= 4 && gitProblems.length === 0, gitProblems.join('; '));
   }
 
   // hard cases: a 64-byte keypair array over 64 lines next to the change, CRLF, no line break at the end, the last

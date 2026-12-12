@@ -112,7 +112,18 @@ npx -y leeway-mcp scan --suggest                      # a Leeway entry with the 
 npx -y leeway-mcp scan --suggest --profile payments   # an entry that can pay x402 APIs
 ```
 
-The same scan, but instead of the report it prints the change for steps 1 and 4 above as a unified diff per config file, for you to review. It never writes a file: make the change by hand, or apply it with a patch tool. Every line that is not part of a diff starts with `#`. Exit code 0 (2 on an error).
+The same scan, but instead of the report it prints the change for steps 1 and 4 above as a unified diff per config file, for you to review. It never writes a file: make the change by hand, or apply it with `git apply`. Every line that is not part of a diff starts with `#`. Exit code 0 (2 on an error).
+
+Each diff has git-style headers relative to a folder, `--- a/<path>` and `+++ b/<path>`, and the line above it names that folder: the project folder for a file inside the project, otherwise your home folder.
+
+```
+# apply in /home/you: git apply <file>
+--- a/.config/Claude/claude_desktop_config.json
++++ b/.config/Claude/claude_desktop_config.json
+@@ -3,10 +3,15 @@
+```
+
+To apply one, save the diff (from its `---` line to the end of its last hunk, or the "apply in" line and the diff together: `git apply` skips the comment) as a file, then in the folder the "apply in" line names run `git apply --check <file>` and, if it reports nothing, `git apply <file>`. If that folder is inside a git repository but is not its top folder, `git apply` reads the paths from the top folder: run it with `--directory=<the folder's path from the top>` or apply the change by hand.
 
 - **What the diff does:** adds a Leeway entry (`npx -y leeway-mcp` with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, the entry the README's one-click installs use; or `LEEWAY_PROFILE=payments` with signing on; both with `LEEWAY_DAILY_LIMIT_USD=50` and `LEEWAY_PER_TX_LIMIT_USD=25`) and removes each enabled server the scan says can move money (it holds a key, or it is a known payment server). A server flagged only by its name is left to you. Leeway is added once per client, and not to a client that already runs it.
 - **Which files:** the `mcpServers` JSON files (Claude Desktop, Cursor, Windsurf, Cline, GitHub Copilot, Devin Desktop, a project `.mcp.json`), VS Code's `mcp.json` and Codex's `config.toml`. Comments, indentation and line endings stay as they are. For `~/.claude.json` it prints `claude mcp add` and `claude mcp remove` commands; for Zed, VS Code `settings.json` and a managed file it prints the steps as comments.
