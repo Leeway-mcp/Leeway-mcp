@@ -398,7 +398,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const sigName = ixs.kind === 'file' ? `${path.basename(ixs.where)}.sig` : `${ixs.where}.sig`;
     const ageDays = li.status === 'ok' ? Math.floor((Date.now() - Date.parse(li.generated_at)) / 86_400_000) : 0;
     if (li.status === 'ok' && Date.now() - Date.parse(li.generated_at) > STALE_MS) warn('x402 index', `stale: generated_at ${li.generated_at} (${ageDays} days ago, limit ${STALE_MS / 86_400_000}): every fact is unknown`, 'rebuild or refresh the index (community/x402-index) and sign it again if a key is pinned');
-    else if (li.status === 'unverified' && /^no signature/.test(li.error ?? '')) warn('x402 index', `signature required (LEEWAY_X402_INDEX_PUBKEY) but ${sigName} is missing: every fact is unknown`, 'sign the index with community/x402-index/sign.mjs and publish the .sig next to it');
+    else if (li.status === 'unverified' && li.error_code === 'no_signature') warn('x402 index', `signature required (LEEWAY_X402_INDEX_PUBKEY) but ${sigName} is missing: every fact is unknown`, 'sign the index with community/x402-index/sign.mjs and publish the .sig next to it');
     else if (li.status !== 'ok') warn('x402 index', `${li.status}: ${li.error ?? 'cannot be read'}: every fact is unknown`, 'fix the source, or unset LEEWAY_X402_INDEX if no policy rule uses x402_index');
     else ok('x402 index', `read: ${li.count} endpoints, generated_at ${li.generated_at} (${ageDays} days ago)${li.signed ? ', signature verified' : ''}`);
   }

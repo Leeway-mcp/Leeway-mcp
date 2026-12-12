@@ -57,6 +57,8 @@ export const X402_INDEX_KEYS = [...X402_INDEX_BOOL, ...Object.keys(X402_INDEX_RA
 const FLAG_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const X402_INDEX_FLAGS = ['pattern-instruction-override', 'pattern-role-reassignment', 'pattern-chat-markup', 'pattern-user-concealment', 'pattern-approval-bypass', 'pattern-secret-phrase', 'pattern-tool-name', 'pattern-invisible-characters'];
 const INDEX_STATUSES = ['ok', 'unavailable', 'invalid', 'unverified', 'stale'];
+// why an index could not answer (x402index.js INDEX_ERRORS): a fixed category, never text from the index or a parser
+export const X402_INDEX_ERRORS = ['setting', 'pubkey', 'fetch', 'http', 'too_large', 'read', 'no_signature', 'bad_signature', 'not_json', 'not_object', 'schema', 'method_version', 'generated_at', 'future', 'endpoints', 'too_old', 'rollback', 'rollback_state', 'error'];
 export const EFFECTS = ['allow', 'needs_approval', 'deny'];
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const RANK = { allow: 0, needs_approval: 1, deny: 2 };
@@ -287,8 +289,9 @@ export function normIndexFacts(f) {
   for (const [k, o] of Object.entries(X402_INDEX_RANGE)) out[k] = typeof f[k] === 'number' && Number.isFinite(f[k]) && f[k] >= 0 && (o.max == null || f[k] <= o.max) && (!o.int || Number.isInteger(f[k])) ? f[k] : f[k] === false && X402_INDEX_FALSE_OK.includes(k) ? false : null;
   out.flags = Array.isArray(f.flags) ? [...new Set(f.flags.filter((x) => typeof x === 'string' && FLAG_ID_RE.test(x)))].slice(0, 20) : null;
   if (out.status !== 'ok') for (const k of X402_INDEX_KEYS) out[k] = null; // an index that cannot answer knows nothing
-  // why the index could not answer (x402index.js unknownFacts): kept for the decision reasons and the ledger entry
-  if (out.status !== 'ok' && typeof f.error === 'string' && f.error) out.error = f.error.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').slice(0, 120);
+  // why the index could not answer (x402index.js unknownFacts): a category only, kept for the ledger entry; any other
+  // value (free text) is recorded as "error", so nothing the index server sent reaches the ledger through it
+  if (out.status !== 'ok' && typeof f.error === 'string' && f.error) out.error = X402_INDEX_ERRORS.includes(f.error) ? f.error : 'error';
   return out;
 }
 /**

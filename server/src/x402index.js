@@ -32,6 +32,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readConfigFile } from './configfile.js';
+import { X402_INDEX_ERRORS } from './policy-core.js';
 
 export const INDEX_SCHEMA = 'leeway-x402-index';
 export const INDEX_MAJOR = 2;
@@ -51,6 +52,39 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const BASE_NETWORKS = ['eip155:8453', 'base'];
 // ISO 8601 with an explicit zone (Z or +hh:mm): a time without one would be read as local time
 const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Why an index could not be used: a fixed category (policy-core.js X402_INDEX_ERRORS) and a fixed message. The policy
+ * facts and the ledger keep the category only. Nothing the index server sent (its body, a parser's message quoting it)
+ * ever goes into either; the message shown to the owner adds only local details (an HTTP status, a file problem).
+ */
+export const INDEX_ERRORS = {
+  setting: 'LEEWAY_X402_INDEX is not a usable source',
+  pubkey: 'LEEWAY_X402_INDEX_PUBKEY is not a usable Ed25519 public key',
+  fetch: 'the index could not be fetched',
+  http: 'the index server answered with an HTTP error',
+  too_large: `the index is larger than ${MAX_INDEX_BYTES / 1048576} MB`,
+  read: 'the index file could not be read',
+  no_signature: 'no signature: <index>.sig could not be read',
+  bad_signature: 'the signature does not verify with LEEWAY_X402_INDEX_PUBKEY',
+  not_json: 'the index is not JSON',
+  not_object: 'the index is not a JSON object',
+  schema: `schema is not "${INDEX_SCHEMA}"`,
+  method_version: `method_version is not ${INDEX_MAJOR}.x`,
+  generated_at: 'generated_at is not an ISO time with a zone (Z or +hh:mm)',
+  future: 'generated_at is in the future',
+  endpoints: 'endpoints is not a list',
+  too_old: 'generated_at is older than 8 days',
+  rollback: 'generated_at is older than an index already accepted from this source and key (an older index served again)',
+  rollback_state: 'the record of the newest index accepted from this source cannot be read',
+  error: 'the index could not be used',
+};
+for (const k of Object.keys(INDEX_ERRORS)) if (!X402_INDEX_ERRORS.includes(k)) throw new Error(`x402index: error category ${k} is not in policy-core X402_INDEX_ERRORS`);
+class IndexError extends Error {
+  constructor(code, { detail = null, status = 'unavailable' } = {}) { super(INDEX_ERRORS[code] ?? INDEX_ERRORS.error); this.code = code; this.detail = detail; this.status = status; }
+}
+/** The owner-facing message for a category, with an optional local detail (never text the index server sent). */
+const errorText = (code, detail = null) => cleanText(`${INDEX_ERRORS[code] ?? INDEX_ERRORS.error}${detail ? ` (${detail})` : ''}`, 200);
 
 /**
  * Where the index comes from: null (off), { kind: 'url' | 'file', where }, or { error }.
@@ -123,7 +157,7 @@ export const cleanText = (v, max = 200) => (typeof v === 'string' ? v.replace(CL
 
 async function readCapped(res, max) {
   const len = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(len) && len > max) throw new Error(`the index is larger than ${max / 1048576} MB`);
+  if (Number.isFinite(len) && len > max) throw new IndexError('too_large');
   if (res.body && typeof res.body.getReader === 'function') {
     const reader = res.body.getReader();
     const chunks = [];
@@ -132,26 +166,27 @@ async function readCapped(res, max) {
       const { done, value } = await reader.read();
       if (done) break;
       n += value.length;
-      if (n > max) { try { await reader.cancel(); } catch { /* ignore */ } throw new Error(`the index is larger than ${max / 1048576} MB`); }
+      if (n > max) { try { await reader.cancel(); } catch { /* ignore */ } throw new IndexError('too_large'); }
       chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks);
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > max) throw new Error(`the index is larger than ${max / 1048576} MB`);
+  if (buf.length > max) throw new IndexError('too_large');
   return buf;
 }
 
 async function fetchBytes(url, fetchImpl, max) {
-  const res = await fetchImpl(url, { headers: { accept: 'application/json', 'user-agent': 'leeway-mcp' }, redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return readCapped(res, max);
+  let res;
+  try { res = await fetchImpl(url, { headers: { accept: 'application/json', 'user-agent': 'leeway-mcp' }, redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }); } catch { throw new IndexError('fetch'); }
+  if (!res.ok) throw new IndexError('http', { detail: Number.isInteger(res.status) ? `HTTP ${res.status}` : null });
+  try { return await readCapped(res, max); } catch (e) { throw e instanceof IndexError ? e : new IndexError('fetch'); }
 }
 
 function readIndexFile(file, max = MAX_INDEX_BYTES) {
   const r = readConfigFile(file, { what: 'x402 index', maxBytes: max });
-  if (!r.exists) throw new Error(`${file} does not exist`);
-  if (r.errors.length) throw new Error(r.errors.join('; '));
+  if (!r.exists) throw new IndexError('read', { detail: `${file} does not exist` });
+  if (r.errors.length) throw new IndexError(r.errors.some((x) => / is larger than /.test(x)) ? 'too_large' : 'read', { detail: r.errors.join('; ') });
   return Buffer.from(r.text, 'utf8');
 }
 
@@ -165,14 +200,16 @@ const isoOk = (v) => (typeof v === 'string' && ISO_ZONED.test(v) && Number.isFin
  */
 export function parseIndex(text, { now = Date.now() } = {}) {
   let doc;
-  try { doc = JSON.parse(String(text).replace(/^\ufeff/, '')); } catch (e) { return { status: 'invalid', error: `not JSON (${e.message.slice(0, 80)})` }; }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { status: 'invalid', error: 'not a JSON object' };
-  if (doc.schema !== INDEX_SCHEMA) return { status: 'invalid', error: `schema is not "${INDEX_SCHEMA}"` };
+  // a refusal names a fixed category only: a parser's message quotes the input, and the input is the index server's
+  const invalid = (code) => ({ status: 'invalid', error_code: code, error: errorText(code) });
+  try { doc = JSON.parse(String(text).replace(/^\ufeff/, '')); } catch { return invalid('not_json'); }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return invalid('not_object');
+  if (doc.schema !== INDEX_SCHEMA) return invalid('schema');
   const major = Number(String(doc.method_version ?? '').split('.')[0]);
-  if (major !== INDEX_MAJOR) return { status: 'invalid', error: `method_version ${cleanText(String(doc.method_version), 20)} is not ${INDEX_MAJOR}.x` };
-  if (!isoOk(doc.generated_at)) return { status: 'invalid', error: 'generated_at is not an ISO time with a zone (Z or +hh:mm)' };
-  if (Date.parse(doc.generated_at) > now + FUTURE_MS) return { status: 'invalid', error: 'generated_at is in the future' };
-  if (!Array.isArray(doc.endpoints)) return { status: 'invalid', error: 'endpoints is not a list' };
+  if (major !== INDEX_MAJOR) return invalid('method_version');
+  if (!isoOk(doc.generated_at)) return invalid('generated_at');
+  if (Date.parse(doc.generated_at) > now + FUTURE_MS) return invalid('future');
+  if (!Array.isArray(doc.endpoints)) return invalid('endpoints');
   const seen = new Map(); // key -> entry, or null once a second entry has the same key
   for (const e of doc.endpoints.slice(0, 200_000)) {
     if (!e || typeof e !== 'object' || typeof e.url !== 'string') continue;
@@ -234,7 +271,7 @@ export function clearIndexCache() { cache = null; inflight = null; }
 export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetch, readFile = readIndexFile, now = Date.now() } = {}) {
   const s = indexSetting(env);
   if (!s) return { status: 'off' };
-  if (s.error) return { status: 'unavailable', source: cleanText(String(env.LEEWAY_X402_INDEX), 200), error: `LEEWAY_X402_INDEX: ${s.error}` };
+  if (s.error) return { status: 'unavailable', source: cleanText(String(env.LEEWAY_X402_INDEX), 200), error_code: 'setting', error: errorText('setting', s.error) };
   const pk = indexPubkey(env);
   const key = `${s.kind}:${s.where}:${String(env.LEEWAY_X402_INDEX_PUBKEY ?? '').trim()}`;
   if (cache && cache.key === key && now - cache.at < (cache.result.status === 'ok' ? TTL_OK_MS : TTL_FAIL_MS)) return cache.result;
@@ -242,18 +279,19 @@ export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetc
   const promise = (async () => {
     let result;
     try {
-      if (pk?.error) throw Object.assign(new Error(pk.error), { status: 'unverified' });
+      if (pk?.error) throw new IndexError('pubkey', { detail: pk.error, status: 'unverified' });
       const bytes = s.kind === 'url' ? await fetchBytes(s.where, fetchImpl, MAX_INDEX_BYTES) : readFile(s.where, MAX_INDEX_BYTES);
       if (pk) {
         let sig;
-        try { sig = (s.kind === 'url' ? await fetchBytes(`${s.where}.sig`, fetchImpl, MAX_SIG_BYTES) : readFile(`${s.where}.sig`, MAX_SIG_BYTES)).toString('utf8'); } catch (e) { throw Object.assign(new Error(`no signature (${String(e.message).slice(0, 80)})`), { status: 'unverified' }); }
-        if (!signatureOk(bytes, sig, pk.key)) throw Object.assign(new Error('the signature does not verify with LEEWAY_X402_INDEX_PUBKEY'), { status: 'unverified' });
+        try { sig = (s.kind === 'url' ? await fetchBytes(`${s.where}.sig`, fetchImpl, MAX_SIG_BYTES) : readFile(`${s.where}.sig`, MAX_SIG_BYTES)).toString('utf8'); } catch (e) { throw new IndexError('no_signature', { detail: e instanceof IndexError && ['http', 'read'].includes(e.code) ? e.detail : null, status: 'unverified' }); }
+        if (!signatureOk(bytes, sig, pk.key)) throw new IndexError('bad_signature', { status: 'unverified' });
       }
       result = parseIndex(bytes.toString('utf8'), { now });
-      if (result.status !== 'ok') result = { status: 'invalid', error: result.error };
+      if (result.status !== 'ok') result = { status: 'invalid', error_code: result.error_code, error: result.error };
       else if (pk) result.signed = true;
     } catch (e) {
-      result = { status: e?.status === 'unverified' ? 'unverified' : 'unavailable', error: cleanText(String(e?.message ?? e), 200) };
+      const code = e instanceof IndexError ? e.code : 'error';
+      result = { status: e?.status === 'unverified' ? 'unverified' : 'unavailable', error_code: code, error: errorText(code, e instanceof IndexError ? e.detail : null) };
     }
     result = { ...result, source: cleanText(s.where, 300), kind: s.kind };
     cache = { key, at: now, result };
@@ -265,9 +303,9 @@ export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetc
 
 /**
  * Unknown facts (every key null): what the policy sees when the index cannot answer. `error` (why it could not be
- * read) travels with them into the decision reasons and the ledger entry's action.
+ * used: a category of INDEX_ERRORS, never free text) travels with them into the ledger entry's action and events.
  */
-export const unknownFacts = (status, error = null) => ({ status, ...(error && { error: cleanText(String(error), 120) }), ...Object.fromEntries(FACT_KEYS.map((k) => [k, null])) });
+export const unknownFacts = (status, code = null) => ({ status, ...(code && { error: Object.hasOwn(INDEX_ERRORS, code) ? code : 'error' }), ...Object.fromEntries(FACT_KEYS.map((k) => [k, null])) });
 
 /**
  * The observed price range of `ep` for one option (scheme, network, asset): from its `prices` (method 2.1.0) and its
@@ -313,8 +351,9 @@ function endpointView(ep, facts) {
  * @returns {{policy: object, display: object}} policy: what normAction keeps (policyfile.js); display: what the tools show
  */
 export function factsFor(idx, { url, payTo = null, network = null, amount = null, asset = null, scheme = null, now = Date.now() } = {}) {
-  const base = { source: cleanText(idx.source ?? '', 300) || null, status: idx.status, ...(idx.generated_at && { generated_at: idx.generated_at }), ...(idx.method_version && { method_version: idx.method_version }), ...(idx.signed && { signed: true }), ...(idx.error && { error: cleanText(idx.error, 200) }) };
-  if (idx.status !== 'ok') return { policy: unknownFacts(idx.status, idx.error), display: { ...base, listed: null, note: NOTE } };
+  const code = idx.status !== 'ok' ? (Object.hasOwn(INDEX_ERRORS, idx.error_code ?? '') ? idx.error_code : 'error') : null;
+  const base = { source: cleanText(idx.source ?? '', 300) || null, status: idx.status, ...(idx.generated_at && { generated_at: idx.generated_at }), ...(idx.method_version && { method_version: idx.method_version }), ...(idx.signed && { signed: true }), ...(code && { error_code: code, error: cleanText(idx.error ?? errorText(code), 200) }) };
+  if (idx.status !== 'ok') return { policy: unknownFacts(idx.status, code), display: { ...base, listed: null, note: NOTE } };
   const stale = now - Date.parse(idx.generated_at) > STALE_MS;
   const ep = idx.endpoints.get(endpointKey(url)) ?? null;
   const near = ep ? null : idx.byPath.get(pathKey(url)) ?? null;
@@ -347,9 +386,9 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     price_over_max_pct: overMaxPct(amount, range),
     pay_to_changed_days: changedDays,
   };
-  const policy = stale ? unknownFacts('stale', `generated_at ${idx.generated_at} is older than 8 days`) : { status: 'ok', ...facts };
+  const policy = stale ? unknownFacts('stale', 'too_old') : { status: 'ok', ...facts };
   const display = {
-    ...base, ...(stale && { status: 'stale', stale_note: 'the index is older than 8 days: its facts are shown, but the policy treats them as unknown' }),
+    ...base, ...(stale && { status: 'stale', error_code: 'too_old', stale_note: 'the index is older than 8 days: its facts are shown, but the policy treats them as unknown' }),
     listed: facts.listed,
     ...(ep && { endpoint: endpointView(ep, facts) }),
     ...(near && { path_match: { ...endpointView(near, null), note: 'another URL on the same path (a different query): shown for information only; the policy treats this URL as not listed' } }),
@@ -393,7 +432,7 @@ export async function x402IndexFacts({ url, payTo = null, network = null, amount
     const idx = await loadIndex({ env, ...(fetchImpl && { fetchImpl }), now });
     if (idx.status === 'off') return null;
     return factsFor(idx, { url, payTo, network, amount, asset, scheme, now });
-  } catch (e) {
-    return factsFor({ status: 'unavailable', error: String(e?.message ?? e).slice(0, 200) }, { url });
+  } catch {
+    return factsFor({ status: 'unavailable', error_code: 'error' }, { url });
   }
 }
