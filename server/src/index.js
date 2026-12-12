@@ -105,7 +105,7 @@ import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey } from './passkeys.js';
-import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, handleAttest } from './decisions.js';
+import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
@@ -1141,8 +1141,6 @@ async function serveHttp() {
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
       // passkey enrollment (preview, LEEWAY_PASSKEY=preview; 404 otherwise): the one-time link from `leeway-mcp passkey add`
       if (url.pathname === '/passkey/enroll') return await handlePasskeyEnroll(req, res, url);
-      // the decision-page challenge (decisions.js handleAttest): an HMAC bound to the address and port it arrived on
-      if (url.pathname === '/attest') return handleAttest(req, res, url);
 
       // team approvals: approvers vote from their own machines with their own keys (teamhttp.js); no bearer token
       if (await handleTeamHttp(req, res, url, { send, body })) return;

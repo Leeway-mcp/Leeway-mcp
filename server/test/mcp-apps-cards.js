@@ -416,6 +416,8 @@ check('card data: bidi controls and zero-width characters are removed; markup st
     await cl.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { fetch: realFetch, requestInit: { headers: { Authorization: `Bearer ${AGENT_TOKEN}` } } }));
     const r = await cl.callTool({ name: 'approval_status', arguments: { approval_id: p.out.approval_id } });
     await cl.close();
+    const attestHttp = await realFetch(`http://127.0.0.1:${port}/attest?n=${'A'.repeat(24)}`);
+    check('HTTP mode does not route /attest (it never hands out loopback links)', attestHttp.status === 404, String(attestHttp.status));
     const m = cardOf(r);
     check('HTTP mode (leeway-mcp http) with a loopback base URL: the card of a pending approval shows no decision page, even though a genuine listener answers there', m && m.status === 'pending' && !m.decide?.page && !/decide\?t=/.test(exposed(r)) && /HTTP transport mode needs an https/.test(errText), errText.split('\n').filter((l) => /MCP_APPS/.test(l)).join(' '));
   } catch (e) { check('HTTP mode end to end', false, String(e.message).slice(0, 300)); } finally { srv.kill(); }
