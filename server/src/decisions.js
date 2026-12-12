@@ -365,7 +365,8 @@ function confirmPage(req, res, token, record, decision, payload) {
   }
   // passkey approvals (preview): a second form, posted by the page script after the passkey signed the challenge
   // no challenge for HEAD (nobody can use it; red team AH-6); bound to this page's cookie nonce (AH-3)
-  const pk = approving && !fromChat && req.method !== 'HEAD' && linkCanApprove() && !linkLock() && passkeyPreview()
+  // none without an owner key when owner proof is required: decide() refuses that passkey approval, so it is not offered
+  const pk = approving && !fromChat && req.method !== 'HEAD' && linkCanApprove() && !linkLock() && passkeyPreview() && !(ownerProofRequired() && !ownerKeyConfigured())
     ? mintApprovalChallenge({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), useMin: approvalUseMin(), linkExp: payload.exp, session: nonce })
     : null;
   const scriptNonce = pk ? b64u(crypto.randomBytes(16)) : null;
