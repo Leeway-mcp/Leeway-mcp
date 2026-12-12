@@ -331,7 +331,7 @@ Being built on their own branches. Not shipped and not on npm; each one ships on
 | Ledger export | Export of the proof ledger for audit and accounting | 🔨 in development |
 | Recipient screening | Sanctions screening of recipients as a policy rule | 🔨 in development |
 | Approval cards in Claude and ChatGPT | An approval card inside Claude or ChatGPT through MCP Apps, as a preview. The button must never be something the model can call, and approving stays bound to the owner key | 🔨 in development |
-| x402 Trust Index | Open facts about x402 endpoints, usable as an optional input to the policy. On top of x402 Endpoint Facts (1.0.0): observed price ranges, every pay-to seen and when it changed, TLS facts (index method 2.1.0), and three policy facts (`pay_to_seen_for_host`, `price_over_max_pct`, `pay_to_changed_days`), off by default, fail closed ([docs](X402_TRUST_INDEX.md)) | 🔨 in development: preview on the `feat/x402-trust-index` branch, unreleased (tests done; hands-on review, red-team pass and a refreshed published index pending) |
+| x402 Trust Index | Open facts about x402 endpoints, usable as an optional input to the policy. On top of x402 Endpoint Facts (1.0.0): observed price ranges, every pay-to seen and when it changed, TLS facts (index method 2.1.0), and four policy facts (`pay_to_seen_for_endpoint`, `pay_to_seen_for_host`, `price_over_max_pct`, `pay_to_changed_days`), off by default, fail closed, an older index served again is refused ([docs](X402_TRUST_INDEX.md)) | 🔨 in development: preview on the `feat/x402-trust-index` branch, unreleased (tests done; hands-on review, red-team pass and a refreshed published index pending) |
 
 ## Next 🧭
 

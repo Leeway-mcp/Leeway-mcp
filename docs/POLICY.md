@@ -257,14 +257,17 @@ the key holder signed counts. `doctor` warns while the index is unsigned.
 | `returned_402_7d` | range, 0-1 | Share of those probes that answered 402 |
 | `price_changes_30d` | range, whole number | Changes of the advertised options (scheme, network, asset, amount) between consecutive probes, last 30 days |
 | `flags` | list of pattern ids, or `"any"` | Text patterns found in the description fields of the 402 the endpoint itself served (never in a listing about it): `pattern-instruction-override`, `pattern-role-reassignment`, `pattern-chat-markup`, `pattern-user-concealment`, `pattern-approval-bypass`, `pattern-secret-phrase`, `pattern-tool-name`, `pattern-invisible-characters`; matches when the endpoint has any listed id. Any other id is an error |
-| `pay_to_matches` | `true` / `false` | The pay-to of this 402 is one the index saw this endpoint advertise |
+| `pay_to_matches` | `true` / `false` | The pay-to of this 402, on its network, is one the index saw this endpoint advertise (the same address on another network does not count) |
 | `age_days` | range | Base only: days since the pay-to was first seen, as far as a bounded scan can tell. A lower bound when it held USDC or had a nonce at a checkpoint (30, 7 or 1 day back); otherwise days since its earliest USDC transfer received in the last 24 hours, which is not necessarily its first ever (an address emptied through signed authorizations looks new) |
 | `payers_24h` | range, whole number | Base only: distinct senders of USDC to the pay-to in the last 24 hours. Anyone can manufacture payers (wash payments): never read it alone |
-| `pay_to_seen_for_host` | `true` / `false` | Preview, unreleased ([x402 Trust Index](X402_TRUST_INDEX.md), index method 2.1.0): the pay-to of this 402 is one the index observed on any endpoint of the same origin |
-| `price_over_max_pct` | range, from 0 | Preview, unreleased: percent the live amount is above the highest amount the index observed for this endpoint, scheme, network and asset (0 at or below it) |
-| `pay_to_changed_days` | range, from 0; or `false` | Preview, unreleased: days since the index last observed a pay-to change on this origin; `false` when it observed pay-to addresses there and never a change (no range matches it) |
+| `pay_to_seen_for_endpoint` | `true` / `false` | Preview, unreleased ([x402 Trust Index](X402_TRUST_INDEX.md), index method 2.1.0): the pay-to of this 402, on its network, is one the index observed on this exact endpoint (same endpoint key). Unknown when the endpoint is not listed under its key |
+| `pay_to_seen_for_host` | `true` / `false` | Preview, unreleased: the same on any endpoint of the same origin. Origin-wide: on a multi-tenant origin (a gateway or marketplace serving many payees) it is true for any tenant's pay-to, so prefer `pay_to_seen_for_endpoint` to park unknown pay-tos |
+| `price_over_max_pct` | range, from 0 | Preview, unreleased: percent the live amount is above the highest amount the index observed for this endpoint, scheme, network and asset, rounded up to 0.0001 (0 only at or below it) |
+| `pay_to_changed_days` | range, from 0 | Preview, unreleased: days the origin's pay-to has been unchanged as far as the index observed (since the later of the last observed change and the first observation). Without an observed change it is a lower bound, and a range it cannot decide (`{ "max": 14 }` on a host observed for 3 days) is unknown, so a restricting rule applies |
 
-Ranges take `min` and / or `max`, both inclusive, so "uptime below 90%" is `{ "max": 0.89 }`. A rule on index facts
+Ranges take `min` and / or `max`, both inclusive, so "uptime below 90%" is `{ "max": 0.89 }`. An index older than one
+already accepted from the same source and key is stale like one older than 8 days (every fact unknown), and a load
+error is recorded as a fixed category, never as text from the index ([details](X402_TRUST_INDEX.md#the-index-file)). A rule on index facts
 names the facts it used in its reason (`policy rule "x": needs_approval; x402 index ok: pay_to_seen_for_host=false`),
 and the facts, with the index's status and load error, are written to the ledger: see
 [docs/X402_TRUST_INDEX.md](X402_TRUST_INDEX.md#in-the-decision-and-the-ledger).
