@@ -658,7 +658,9 @@ switch (cmd) {
         // and a refused path (state directory, a key, the policy, config.env, the sanctions list, the x402 index) for
         // either stops the command before anything is written
         for (const f of [out, manifestOut]) if (f) X.checkExportTarget(f);
-        if (manifestOut && !argv.includes('--force') && fs.existsSync(manifestOut)) throw new Error(`${manifestOut} already exists: choose another --manifest name, or add --force to replace it`);
+        // the export itself first: "--out f" that exists is named as the export, not as its f.manifest.json
+        if (out && !argv.includes('--force') && fs.existsSync(out)) throw new Error(`${out} already exists: choose another --out name, or add --force to replace it${manifestOut ? ' and its manifest' : ''}`);
+        if (manifestOut && !argv.includes('--force') && fs.existsSync(manifestOut)) throw new Error(`${manifestOut} already exists${opt('manifest') ? '' : ` (the manifest of --out ${out})`}: choose another ${opt('manifest') ? '--manifest' : '--out (or --manifest)'} name, or add --force to replace it`);
         const manifest = manifestOut ? X.signManifest(X.buildManifest(r.export, r.data, { format, file: out ?? null }), signer, role ?? 'issuer') : null;
         // with --out the export is written first (a manifest never describes a file that is not there); to stdout, the
         // manifest is written first, so a refused --manifest path stops the command before anything is printed
@@ -670,7 +672,8 @@ switch (cmd) {
         };
         if (out) {
           const written = X.writeExportFile(out, r.data, { force: argv.includes('--force') });
-          console.error(`wrote ${written}: ${h.rows} rows (${r.export.totals.spends} spends, total USD ${r.export.totals.usd_exact}), ledger ${h.ledger.verified === false ? `BROKEN at entry ${h.ledger.broken.first_bad_seq}` : `head entry ${h.ledger.head_seq} ${h.ledger.head_hash}`}`);
+          // the exact total (what the file and the manifest carry) and, as 1.4.0 printed it, rounded to cents
+          console.error(`wrote ${written}: ${h.rows} rows (${r.export.totals.spends} spends, total USD ${r.export.totals.usd_exact} exact, $${X.centsHalfUp(r.export.totals.usd_exact)} rounded to cents), ledger ${h.ledger.verified === false ? `BROKEN at entry ${h.ledger.broken.first_bad_seq}` : `head entry ${h.ledger.head_seq} ${h.ledger.head_hash}`}`);
           console.error('the export contains counterparties and amounts: share it like a bank statement');
           if (manifest) writeManifest();
         } else {
@@ -692,7 +695,11 @@ switch (cmd) {
         const X = await import('./ledgerexport.js');
         const mf = opt('manifest') ?? X.manifestPathFor(file);
         let envelope;
-        try { envelope = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch (e) { throw new Error(`cannot read the manifest ${mf} (${e.code ?? e.message})`); }
+        try { envelope = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch (e) {
+          // no manifest at all: an export made before 1.5.0, or to stdout without --manifest, never had one
+          if (e.code === 'ENOENT') throw new Error(`there is no manifest at ${mf}. An export has one only when it was written by leeway-mcp 1.5.0 or later with --out (next to it, as <file>.manifest.json) or --manifest; an older export, or one printed to stdout without --manifest, has none and cannot be checked this way. If the manifest is elsewhere, pass --manifest <file>; otherwise ask the owner for a new export with --out (it describes the ledger as it is now)`);
+          throw new Error(`cannot read the manifest ${mf} (${e.code ?? e.message})`);
+        }
         const read = (f) => (f ? fs.readFileSync(f, 'utf8') : null);
         const allowUnpinned = argv.includes('--allow-unpinned');
         const v = await X.verifyExportManifest(envelope, fs.readFileSync(file), { key: opt('key') ?? null, keys: read(opt('keys')), ledger: read(opt('ledger')), allowUnpinned });

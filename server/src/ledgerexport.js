@@ -833,7 +833,7 @@ export async function verifyExportManifest(envelope, data, { key = null, keys = 
     return { ok: !fail, verdict: fail ? 'invalid' : warn ? 'valid-with-warnings' : 'valid', anchored: anchored && !fail, checks };
   };
   // without an anchored key a pass would only mean "someone signed this": fail, or with --allow-unpinned a warning
-  const unpinned = (detail) => (allowUnpinned ? ['warn', `UNPINNED (--allow-unpinned): ${detail}`] : ['fail', `${detail}. Pin the owner's key with --key (or the issuer key itself), with --keys for the owner's key document; --allow-unpinned accepts it with a warning only`]);
+  const unpinned = (detail, fix = 'Pin the owner\'s key with --key (or the issuer key itself), with --keys for the owner\'s key document') => (allowUnpinned ? ['warn', `UNPINNED (--allow-unpinned): ${detail}`] : ['fail', `${detail}. ${fix}; --allow-unpinned accepts it with a warning only`]);
   const p = envelope?.payload;
   const shape = [];
   if (!p || typeof p !== 'object') shape.push('no payload');
@@ -855,7 +855,8 @@ export async function verifyExportManifest(envelope, data, { key = null, keys = 
   else add('file', 'fail', `the file has SHA-256 ${fileHash} (${bytes.length} bytes), the manifest says ${p.export.sha256} (${p.export.bytes} bytes): this is not the file the manifest describes, or it was changed`);
 
   let signerOk = false;
-  if (envelope.signature == null) add('signature', ...unpinned('unsigned manifest (--sign none or no key): the file hash and ledger head are stated, but nothing shows who made the export'));
+  // no signature: a pinned key cannot help, only a signed manifest can
+  if (envelope.signature == null) add('signature', ...unpinned('unsigned manifest (--sign none or no key): the file hash and ledger head are stated, but nothing shows who made the export', 'Ask the owner to export it again with --sign owner (or --sign issuer) for a signed manifest: --key cannot anchor a manifest that has no signature'));
   else {
     try {
       const der = Buffer.from(p.signer.public_key, 'base64');
@@ -883,7 +884,8 @@ export async function verifyExportManifest(envelope, data, { key = null, keys = 
       else {
         const st = keyStatus(doc.payload, p.signer.public_key, { at: Date.parse(p.created_at) });
         const docAnchored = Boolean(pinned) && doc.checks.some((c) => c.id === 'issuer' && c.status === 'pass');
-        const inDoc = `the signing key ${fp} is a ${st.key?.role ?? 'listed'} key in force in the key document of owner ${doc.payload.owner.fingerprint}`;
+        const role = String(st.key?.role ?? 'listed');
+        const inDoc = `the signing key ${fp} is ${/^[aeiou]/i.test(role) ? 'an' : 'a'} ${role} key in force in the key document of owner ${doc.payload.owner.fingerprint}`;
         if (st.status !== 'valid') add('key', 'fail', `the signing key ${fp} is ${st.status} in the owner's key document`);
         else if (docAnchored) { anchored = true; add('key', 'pass', `${inDoc} (the pinned owner key)`); }
         else add('key', ...unpinned(`${inDoc}, but no owner key was pinned (--key), so nothing ties that document to the owner`));

@@ -155,6 +155,7 @@ check('verify --allow-unpinned: no key pinned is a warning labelled UNPINNED, no
 const unsigned = E.signManifest(E.buildManifest(ex.export, ex.data, { format: 'csv', now: NOW }), null);
 const v6 = await verify(unsigned, ex.data, {});
 check('verify: an unsigned manifest is invalid, even with a key pinned', !v6.ok && unsigned.signature === null && v6.checks.find((c) => c.id === 'signature').status === 'fail' && !(await verify(unsigned, ex.data, { key: fpOf(issuer) })).ok);
+check('verify: an unsigned manifest\'s remedy is a signed re-export (--sign owner), not pinning a key', /--sign owner/.test(v6.checks.find((c) => c.id === 'signature').detail) && !/Pin the owner's key/.test(v6.checks.find((c) => c.id === 'signature').detail), v6.checks.find((c) => c.id === 'signature').detail);
 const v6u = await verify(unsigned, ex.data, { allowUnpinned: true });
 check('verify --allow-unpinned: an unsigned manifest: the file check passes, the signature is an UNPINNED warning', v6u.ok && v6u.verdict === 'valid-with-warnings' && !v6u.anchored && v6u.checks.find((c) => c.id === 'signature').status === 'warn' && /^UNPINNED/.test(v6u.checks.find((c) => c.id === 'signature').detail));
 // the owner's key document lists the issuer key: accepted with the owner key pinned; revoked: refused
@@ -164,6 +165,7 @@ const docPayload = (revoked = []) => ({ type: 'leeway.verified.keys', version: 1
 const keysDoc = signKeyDocument(docPayload(), owner);
 const v7 = await verify(signed, ex.data, { key: fpOf(owner), keys: JSON.stringify(keysDoc), now: NOW });
 check('verify: an issuer key listed in the owner\'s key document, the owner key pinned: pass', v7.ok && v7.verdict === 'valid' && v7.checks.find((c) => c.id === 'key').status === 'pass', JSON.stringify(v7.checks.find((c) => c.id === 'key')));
+check('verify: the key line reads "an issuer key" (not "a issuer")', / is an issuer key in force/.test(v7.checks.find((c) => c.id === 'key').detail) && !/ a issuer/.test(v7.checks.find((c) => c.id === 'key').detail), v7.checks.find((c) => c.id === 'key').detail);
 const revokedDoc = signKeyDocument(docPayload([{ fingerprint: fpOf(issuer), revoked_at: '2026-11-02T00:00:00.000Z' }]), owner);
 const v8 = await verify(signed, ex.data, { key: fpOf(owner), keys: revokedDoc, now: NOW });
 check('verify: an issuer key the owner revoked fails', !v8.ok && /revoked/.test(v8.checks.find((c) => c.id === 'key').detail));
@@ -292,10 +294,19 @@ const c1 = cli(['ledger', 'export', '--format', 'csv', '--out', o1]);
 const m1 = JSON.parse(fs.readFileSync(`${o1}.manifest.json`, 'utf8'));
 fs.copyFileSync(o1, path.join(outDir, 'nov-unsigned.csv')); fs.copyFileSync(`${o1}.manifest.json`, path.join(outDir, 'nov-unsigned.csv.manifest.json'));
 check('CLI: without a key --out writes the export and an UNSIGNED manifest, and says so', c1.status === 0 && m1.signature === null && m1.payload.export.sha256 === createHash('sha256').update(fs.readFileSync(o1)).digest('hex') && /UNSIGNED/.test(c1.stderr), c1.stderr);
+check('CLI: the summary line prints the exact total and the total rounded to cents', new RegExp(`total USD ${E.exportLedger({ format: 'csv' }).export.totals.usd_exact.replace('.', '\\.')} exact, \\$\\d+\\.\\d\\d rounded to cents`).test(c1.stderr), c1.stderr);
 // an issuer key (the Leeway Verified issuer key file format): --sign auto uses it
 fs.writeFileSync(process.env.LEEWAY_VERIFIED_ISSUER_KEY_FILE, JSON.stringify({ v: 1, alg: 'ed25519', role: 'issuer', publicKey: pubOf(issuer), fingerprint: fpOf(issuer), privateKey: issuer.export({ format: 'der', type: 'pkcs8' }).toString('base64'), createdAt: '2026-01-01T00:00:00.000Z' }));
 const c2 = cli(['ledger', 'export', '--format', 'csv', '--out', o1]);
-check('CLI: an existing manifest is refused without --force before anything is written', c2.status === 1 && /already exists/.test(c2.stderr));
+check('CLI: an existing --out is refused without --force before anything is written, and the message names the export, not its manifest', c2.status === 1 && c2.stderr.includes(`${o1} already exists: choose another --out name`) && !c2.stderr.includes('manifest.json already exists'), c2.stderr);
+const o1m = path.join(outDir, 'only-manifest.csv');
+fs.writeFileSync(`${o1m}.manifest.json`, '{}');
+const c2m = cli(['ledger', 'export', '--format', 'csv', '--out', o1m]);
+check('CLI: an existing manifest next to a new --out is refused, named as the manifest of that --out, and nothing is written', c2m.status === 1 && c2m.stderr.includes(`${o1m}.manifest.json already exists (the manifest of --out ${o1m})`) && !fs.existsSync(o1m) && fs.readFileSync(`${o1m}.manifest.json`, 'utf8') === '{}', c2m.stderr);
+const noMf = path.join(outDir, 'pre-1.5.csv');
+fs.writeFileSync(noMf, ex.data);
+const cNoMf = cli(['ledger', 'verify-export', noMf, '--key', fpOf(issuer)]);
+check('CLI verify-export without a manifest explains why (pre-1.5.0 exports and stdout have none) and exits 1', cNoMf.status === 1 && /there is no manifest at .*pre-1\.5\.csv\.manifest\.json/.test(cNoMf.stderr) && /1\.5\.0 or later with --out/.test(cNoMf.stderr) && /--manifest <file>/.test(cNoMf.stderr), cNoMf.stderr);
 const c3 = cli(['ledger', 'export', '--format', 'ndjson', '--from', '2026-11-11', '--to', '2026-11-12', '--out', o1, '--force']);
 const m3 = JSON.parse(fs.readFileSync(`${o1}.manifest.json`, 'utf8'));
 check('CLI: --force replaces both; --sign auto signs with the issuer key; --from / --to bound the range', c3.status === 0 && m3.payload.signer?.role === 'issuer' && m3.payload.signer.fingerprint === fpOf(issuer) && m3.payload.export.format === 'ndjson' && m3.payload.range.since === '2026-11-11T00:00:00.000Z' && m3.payload.range.until === '2026-11-12T23:59:59.999Z' && /signed with the issuer key/.test(c3.stderr), c3.stderr);
