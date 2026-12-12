@@ -9,7 +9,8 @@
 // for the owner passphrase only, never the code; replay, rollback and expiry hold; forged channel markers are refused;
 // guesses through a chat-client link use their own budget; no owner key, team mode or a plain-http remote base URL
 // means nothing is sent; rate limits; nothing logged carries the URL or token; the chat-client page never shows the
-// owner-only look-alike text (red team AI-1).
+// owner-only look-alike text (red team AI-1); ledger-backed guess budgets (AI-2, AR-2); an owner-opted radar pause the
+// URL holder can trip fails safe (AI-3 re-check).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -315,6 +316,40 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   const og = await openLink(owners);
   const ownerOk = await post(owners, og, { passphrase: PASS });
   check('the owner\'s own link for the same request still approves (separate budget)', /type="password"/.test(og.html) && ownerOk.status === 200 && getApproval(out.approval_id).status === 'approved');
+  c.restore();
+}
+
+/* ---- red team AI-3 re-check (1.4): the chat-client guesses above trip an owner-opted radar pause, which fails safe ---- */
+{
+  const P = await import('../src/policy.js');
+  const radar = await import('../src/radar.js');
+  P._clearRadarPause();
+  check('AI-3: before, a micro-payment is allowed', P.evaluate({ valueUsd: 0.5, merchant: 'api.example.com' }).decision === 'allow');
+  const c = await connect({ preview: true });
+  const { out } = await park(c);
+  // the owner listed link_guessing in LEEWAY_RADAR_PAUSE_ON; the 5 wrong passphrases the URL holder posted above are in the ledger
+  const cfg = radar.loadRadarConfig({ LEEWAY_RADAR_PAUSE_ON: 'link_guessing', LEEWAY_RADAR_PAUSE_MIN: '30' }).cfg;
+  const told = [];
+  const res = await radar.check({ cfg, send: async (m) => { told.push(m); return ['test']; } });
+  const alert = res.fresh.find((a) => a.rule === 'link_guessing');
+  const bySeq = new Map(P.ledgerSnapshot().entries.map((e) => [e.seq, e]));
+  const evidence = (alert?.seqs ?? []).map((s) => bySeq.get(s));
+  check('AI-3: the chat-client failures alone fire link_guessing (every piece of evidence is a chat-client link_auth_failed)', evidence.length >= 5 && evidence.every((e) => e?.kind === 'link_auth_failed' && e.by === 'passphrase:chat-link'), JSON.stringify(evidence.map((e) => e?.by)));
+  const pz = P.radarPause();
+  check('AI-3: ...and start the owner-opted pause', pz?.rules.includes('link_guessing') && Date.parse(pz.until) - Date.now() > 29 * 60_000, JSON.stringify(pz));
+  check('AI-3: the owner is told, and told that it paused', told.some((m) => /Paused: every action needs your approval/.test(m.html)));
+  const parked = P.evaluate({ valueUsd: 0.5, merchant: 'api.example.com' });
+  check('AI-3: fails safe: what was allowed now needs the owner (more prompts, never an approval)', parked.decision === 'needs_approval' && /spend radar pause: rule link_guessing/.test(parked.reasons[0]), parked.reasons.join('; '));
+  check('AI-3: tighten-only: a deny stays a deny', P.evaluate({ valueUsd: 900, merchant: 'api.example.com' }).decision === 'deny');
+  check('AI-3: the request parked through the prompt is still pending', getApproval(out.approval_id).status === 'pending');
+  const owners = decisions.decisionLinks(out.approval_id).approve;
+  const og = await openLink(owners);
+  const ownerOk = await post(owners, og, { passphrase: PASS });
+  check('AI-3: during the pause the owner\'s own link still approves', ownerOk.status === 200 && getApproval(out.approval_id).status === 'approved', String(ownerOk.status));
+  check('AI-3: the pause ends after LEEWAY_RADAR_PAUSE_MIN', P.evaluate({ valueUsd: 0.5, merchant: 'api.example.com', now: Date.now() + 31 * 60_000 }).decision === 'allow');
+  const { tools } = await c.client.listTools();
+  check('AI-3: no MCP tool lifts or edits a radar pause (only the owner\'s settings and time do)', !tools.some((t) => /pause/i.test(t.name)), tools.filter((t) => /pause/i.test(t.name)).map((t) => t.name).join(', '));
+  P._clearRadarPause();
   c.restore();
 }
 
