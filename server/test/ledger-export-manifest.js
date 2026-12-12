@@ -319,6 +319,21 @@ fs.linkSync(prot.policy, hard);
 check('--out: a hard link to the policy file is refused too (same file)', /refusing to overwrite the policy file/.test(refusedWrite(hard)?.message ?? '') && fs.readFileSync(prot.policy, 'utf8') === 'original policy\n');
 const ixUrl = withEnv({ ...protEnv, LEEWAY_X402_INDEX: pathToFileURL(prot.index).href }, () => thrown(() => E.writeExportFile(prot.index, 'x', { force: true })));
 check('--out: the x402 index file named as a file: URL is refused too', /x402 index file/.test(ixUrl?.message ?? ''), ixUrl?.message);
+// the x402 index rollback record (x402-index-seen.json) sits next to LEEWAY_LEDGER, which can be outside every state
+// directory (the hash-chained log is LEEWAY_LEDGER_LOG): it is refused by name, wherever it is
+const seenEnv = { ...protEnv, LEEWAY_LEDGER: path.join(protDir, 'ledger.json') };
+const seenRec = path.join(protDir, 'x402-index-seen.json');
+const seenBytes = '{"v":1,"seen":{}}\n';
+fs.writeFileSync(seenRec, seenBytes);
+const seenWrite = (target) => withEnv(seenEnv, () => thrown(() => E.writeExportFile(target, 'replaced\n', { force: true })));
+const s1 = seenWrite(seenRec), s2 = seenWrite(path.join(viaLink, 'x402-index-seen.json')), s3 = process.platform === 'win32' ? seenWrite(seenRec.toUpperCase()) : s1;
+check(`--out / --manifest: the x402 index rollback record is refused with --force (as given, through a directory link${process.platform === 'win32' ? ', in other letter case' : ''}), and left unchanged`, [s1, s2, s3].every((e) => /refusing to overwrite the x402 index rollback record/.test(e?.message ?? '')) && fs.readFileSync(seenRec, 'utf8') === seenBytes, [s1, s2, s3].map((e) => e?.message).join(' | '));
+const seenMissing = path.join(protDir, 'other', 'x402-index-seen.json');
+fs.mkdirSync(path.dirname(seenMissing));
+const s4 = withEnv({ ...seenEnv, LEEWAY_LEDGER: path.join(protDir, 'other', 'ledger.json') }, () => thrown(() => E.checkExportTarget(seenMissing)));
+check('--out / --manifest: the rollback record is refused before it exists too', /x402 index rollback record/.test(s4?.message ?? '') && !fs.existsSync(seenMissing), s4?.message);
+const cSeen = cli(['ledger', 'export', '--format', 'csv', '--out', path.join(outDir, 'seen-not-written.csv'), '--manifest', seenRec, '--force'], { LEEWAY_LEDGER: path.join(protDir, 'ledger.json') });
+check('CLI: --manifest naming the x402 index rollback record is refused before the export is written', cSeen.status === 1 && /refusing to overwrite the x402 index rollback record/.test(cSeen.stderr) && !fs.existsSync(path.join(outDir, 'seen-not-written.csv')) && fs.readFileSync(seenRec, 'utf8') === seenBytes, cSeen.stderr);
 check('--out: an ordinary file next to them is still written', withEnv(protEnv, () => E.writeExportFile(path.join(protDir, 'november.csv'), 'ok\n')) && fs.readFileSync(path.join(protDir, 'november.csv'), 'utf8') === 'ok\n');
 const okOut = path.join(outDir, 'not-written.csv');
 const cProt = cli(['ledger', 'export', '--format', 'csv', '--out', issuerFile, '--force']);

@@ -30,7 +30,7 @@ import { approvalsFile } from './approvals.js';
 import { ownerKeyFile } from './owner.js';
 import { issuerKeyFile } from './verified.js';
 import { configFilePath } from './configfile.js';
-import { indexSetting } from './x402index.js';
+import { indexSetting, seenFile } from './x402index.js';
 import { CHAINS } from './data.js';
 import { createPdf, textWidth } from './pdf.js';
 
@@ -558,8 +558,9 @@ const realPath = (p) => { const abs = path.resolve(p); try { return fs.realpathS
 const samePath = (a, b) => (process.platform === 'win32' || process.platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b);
 /**
  * Files an export or manifest must never replace, wherever they are (read at call time): the owner key, the Leeway
- * Verified issuer key, the policy file, config.env, the custom sanctions list and a local x402 index file. Their
- * defaults inside ~/.leeway-mcp are refused as the state directory anyway; these settings can point anywhere.
+ * Verified issuer key, the policy file, config.env, the custom sanctions list, a local x402 index file and the x402 index
+ * rollback record (x402-index-seen.json, next to LEEWAY_LEDGER, which need not be in a state directory). Their defaults
+ * inside ~/.leeway-mcp are refused as the state directory anyway; these settings can point anywhere.
  */
 const protectedFiles = () => {
   const env = process.env, out = [];
@@ -571,6 +572,9 @@ const protectedFiles = () => {
   try { add(configFilePath(env), 'the config file (config.env)'); } catch { /* no path */ }
   add(env.LEEWAY_SANCTIONS_FILE, 'the custom sanctions list (LEEWAY_SANCTIONS_FILE)');
   try { const ix = indexSetting(env); if (ix?.kind === 'file') add(ix.where, 'the x402 index file (LEEWAY_X402_INDEX)'); } catch { /* not a file */ }
+  // the newest index accepted per source (x402index.js checkRollback): overwritten, the rollback check would fail closed
+  // (every index fact unknown) until it is repaired; an export never replaces it
+  try { add(seenFile(env), 'the x402 index rollback record (x402-index-seen.json)'); } catch { /* no path */ }
   return out;
 };
 /** Throws when `target` is one of the protected files: compared as given, resolved, with links resolved, and by file identity. */
@@ -604,7 +608,7 @@ export function checkExportTarget(out) {
 /**
  * Writes an export to `out`: refuses a path that resolves into a state directory or onto a state file (symlinks
  * resolved) or onto a protected file (the owner and issuer keys, the policy file, config.env, the sanctions list, the
- * x402 index file: protectedFiles), refuses to replace an existing file unless `force`, never follows a symlink at the target, and writes a
+ * x402 index file and its rollback record: protectedFiles), refuses to replace an existing file unless `force`, never follows a symlink at the target, and writes a
  * temporary file next to the target (opened exclusively) then renames it into place, so a reader never sees a partial
  * file and a crash leaves the old one. Returns the path written.
  */
