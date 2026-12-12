@@ -87,7 +87,9 @@ fs.writeFileSync(log, edited.join('\n') + '\n');
 const t1 = verifyLedger();
 check('editing one entry breaks verification at that seq', !t1.ok && t1.firstBadSeq === 3 && t1.head === JSON.parse(lines[1]).hash, `${t1.firstBadSeq}: ${t1.error}`);
 const { createHash } = await import('node:crypto');
-const canon = (o) => `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${JSON.stringify(o[k])}`).join(',')}}`;
+// the ledger's canonical form (policy.js canonical): object keys sorted at every level (a spend entry carries nested
+// objects such as `screened`), arrays as they are
+const canon = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(',')}}` : JSON.stringify(o));
 const { hash, ...rest } = e3; e3.hash = createHash('sha256').update(canon(rest)).digest('hex'); edited[2] = JSON.stringify(e3);
 fs.writeFileSync(log, edited.join('\n') + '\n');
 const t2 = verifyLedger();
