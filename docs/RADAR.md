@@ -40,6 +40,7 @@ These entry kinds carry no `valueUsd` (their amount is `usd`), so they never cou
 |---|---|
 | `policy_denied` | an execution tool was refused by the policy (denylist, hard cap, allowlist, flagged counterparty, equity guardrails) |
 | `x402_unsupported` | `x402_pay` refused an x402 option Leeway does not pay (a scheme other than `exact` / `upto`), before signing (since 1.0.3). Recorded for the ledger and its export; `denial_burst` does not count it, because the merchant chooses what its 402 offers |
+| `outbound_refused` | the outbound guard refused an x402 / MPP merchant or a paid MCP server (a private, loopback, metadata or reserved address, not https, a redirect, a host name that does not resolve to a public address), since 1.5.0. Host and class (`guard`) only; 20 per class per process and hour. `leeway-mcp radar` prints a `guard` line and the dashboard a card; no rule counts it (a redirect or a name that moves is the merchant's doing) |
 | `approval_requested` | an action was parked for the owner (with the approval id, its expiry and, since 1.5.0, its first three reasons) |
 | `approval_decided` | the owner approved or denied a request (with the use-by time of an approval) |
 
