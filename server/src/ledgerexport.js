@@ -27,6 +27,10 @@ import { ledgerSnapshot, ledgerChainState, ledgerRewind, ledgerAudit, stateFiles
 import { canonicalize, signingBytes, fingerprintFromHex, verifyLedgerExport, verifyKeyDocument, keyStatus, channelOf, EXPORT_MANIFEST_TYPE, EXPORT_MANIFEST_VERSION } from './verified-core.js';
 import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
 import { approvalsFile } from './approvals.js';
+import { ownerKeyFile } from './owner.js';
+import { issuerKeyFile } from './verified.js';
+import { configFilePath } from './configfile.js';
+import { indexSetting } from './x402index.js';
 import { CHAINS } from './data.js';
 import { createPdf, textWidth } from './pdf.js';
 
@@ -549,13 +553,44 @@ const stateDirs = () => {
 };
 const realOrSelf = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 const inside = (p, dir) => { const rel = path.relative(dir, p); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+// a path with every link resolved, also when the file itself does not exist (its directory is resolved instead)
+const realPath = (p) => { const abs = path.resolve(p); try { return fs.realpathSync.native(abs); } catch { const dir = path.dirname(abs); return dir === abs ? abs : path.join(realPath(dir), path.basename(abs)); } };
+const samePath = (a, b) => (process.platform === 'win32' || process.platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b);
 /**
- * Writes an export to `out`: refuses a path that resolves into a state directory or onto a state file (symlinks
- * resolved), refuses to replace an existing file unless `force`, never follows a symlink at the target, and writes a
- * temporary file next to the target (opened exclusively) then renames it into place, so a reader never sees a partial
- * file and a crash leaves the old one. Returns the path written.
+ * Files an export or manifest must never replace, wherever they are (read at call time): the owner key, the Leeway
+ * Verified issuer key, the policy file, config.env, the custom sanctions list and a local x402 index file. Their
+ * defaults inside ~/.leeway-mcp are refused as the state directory anyway; these settings can point anywhere.
  */
-export function writeExportFile(out, data, { force = false } = {}) {
+const protectedFiles = () => {
+  const env = process.env, out = [];
+  const add = (f, label) => { if (typeof f === 'string' && f.trim()) out.push({ file: f.trim(), label }); };
+  add(env.LEEWAY_OWNER_KEY_FILE, 'the owner key file (LEEWAY_OWNER_KEY_FILE)');
+  add(ownerKeyFile, 'the owner key file (LEEWAY_OWNER_KEY_FILE)');
+  try { add(issuerKeyFile(), 'the Leeway Verified issuer key file'); } catch { /* no path */ }
+  add(env.LEEWAY_POLICY_FILE, 'the policy file (LEEWAY_POLICY_FILE)');
+  try { add(configFilePath(env), 'the config file (config.env)'); } catch { /* no path */ }
+  add(env.LEEWAY_SANCTIONS_FILE, 'the custom sanctions list (LEEWAY_SANCTIONS_FILE)');
+  try { const ix = indexSetting(env); if (ix?.kind === 'file') add(ix.where, 'the x402 index file (LEEWAY_X402_INDEX)'); } catch { /* not a file */ }
+  return out;
+};
+/** Throws when `target` is one of the protected files: compared as given, resolved, with links resolved, and by file identity. */
+function refuseProtected(target) {
+  const forms = [path.resolve(target), realPath(target)];
+  let st = null;
+  try { st = fs.statSync(target); } catch { /* new file */ }
+  for (const { file, label } of protectedFiles()) {
+    const theirs = [path.resolve(file), realPath(file)];
+    let same = forms.some((a) => theirs.some((b) => samePath(a, b)));
+    if (!same && st?.ino) { try { const o = fs.statSync(file); same = o.ino === st.ino && o.dev === st.dev; } catch { /* missing */ } }
+    if (same) throw new Error(`refusing to overwrite ${label} (${file}): choose another file`);
+  }
+}
+/**
+ * The checks writeExportFile makes on a path before it writes anything (the CLI runs them on --out and --manifest both
+ * before either is written): not in a state directory, not a state file, not a protected file. Returns the resolved
+ * path; throws when it is refused.
+ */
+export function checkExportTarget(out) {
   if (typeof out !== 'string' || !out.trim()) throw new Error('--out needs a file path');
   const target = path.resolve(out);
   const dir = path.dirname(target);
@@ -563,6 +598,19 @@ export function writeExportFile(out, data, { force = false } = {}) {
   const realDir = realOrSelf(dir), realTarget = path.join(realDir, path.basename(target));
   for (const d of dirs) if (inside(realDir, d) || inside(dir, d)) throw new Error(`refusing to write the export into Leeway's state directory (${d}): choose a file outside it`);
   for (const f of files) if (realTarget === f || target === f || realOrSelf(target) === f) throw new Error(`refusing to overwrite a Leeway state file (${f})`);
+  refuseProtected(target);
+  return target;
+}
+/**
+ * Writes an export to `out`: refuses a path that resolves into a state directory or onto a state file (symlinks
+ * resolved) or onto a protected file (the owner and issuer keys, the policy file, config.env, the sanctions list, the
+ * x402 index file: protectedFiles), refuses to replace an existing file unless `force`, never follows a symlink at the target, and writes a
+ * temporary file next to the target (opened exclusively) then renames it into place, so a reader never sees a partial
+ * file and a crash leaves the old one. Returns the path written.
+ */
+export function writeExportFile(out, data, { force = false } = {}) {
+  const target = checkExportTarget(out);
+  const dir = path.dirname(target);
   let st = null;
   try { st = fs.lstatSync(target); } catch { /* new file */ }
   if (st?.isSymbolicLink()) throw new Error(`refusing to write through a symbolic link (${target})`);

@@ -652,7 +652,10 @@ switch (cmd) {
             role = 'owner';
           }
         }
-        // both files are checked before either is written: an existing manifest never leaves a fresh export without one
+        // both files are checked before either is written: an existing manifest never leaves a fresh export without one,
+        // and a refused path (state directory, a key, the policy, config.env, the sanctions list, the x402 index) for
+        // either stops the command before anything is written
+        for (const f of [out, manifestOut]) if (f) X.checkExportTarget(f);
         if (manifestOut && !argv.includes('--force') && fs.existsSync(manifestOut)) throw new Error(`${manifestOut} already exists: choose another --manifest name, or add --force to replace it`);
         const manifest = manifestOut ? X.signManifest(X.buildManifest(r.export, r.data, { format, file: out ?? null }), signer, role ?? 'issuer') : null;
         // with --out the export is written first (a manifest never describes a file that is not there); to stdout, the

@@ -9,7 +9,7 @@ import crypto, { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, '..', 'src', 'index.js');
@@ -297,6 +297,36 @@ const vNoCfg = cli(['ledger', 'verify-export', o1, '--key', fpOf(issuer)], { LEE
 check('CLI verify-export runs without a valid local configuration (an auditor\'s machine)', vNoCfg.status === 1 && /^INVALID:/.test(vNoCfg.stdout) && !/refusing to start/.test(vNoCfg.stderr), vNoCfg.stderr.slice(0, 200));
 const cState = cli(['ledger', 'export', '--format', 'csv', '--manifest', path.join(dir, 'm.json')]);
 check('CLI: --manifest is never written into the state directory', cState.status === 1 && /state directory/.test(cState.stderr) && !fs.existsSync(path.join(dir, 'm.json')), cState.stderr);
+
+/* ---------------- --out / --manifest never replace keys, the policy, config.env, the lists (RT-15 B-P3-3) ---------------- */
+const protDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-exportm-prot-'));
+const prot = { owner: 'owner-key.json', policy: 'leeway.policy.json', config: 'config.env', sanctions: 'extra-list.json', index: 'x402-index.json' };
+for (const k of Object.keys(prot)) { prot[k] = path.join(protDir, prot[k]); fs.writeFileSync(prot[k], `original ${k}\n`); }
+const protEnv = { LEEWAY_OWNER_KEY_FILE: prot.owner, LEEWAY_POLICY_FILE: prot.policy, LEEWAY_CONFIG: prot.config, LEEWAY_SANCTIONS_FILE: prot.sanctions, LEEWAY_X402_INDEX: prot.index };
+const withEnv = (vars, fn) => { const old = {}; for (const [k, v] of Object.entries(vars)) { old[k] = process.env[k]; process.env[k] = v; } try { return fn(); } finally { for (const [k, v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } } };
+const issuerFile = process.env.LEEWAY_VERIFIED_ISSUER_KEY_FILE, issuerBytes = fs.readFileSync(issuerFile, 'utf8');
+const refusedWrite = (target) => withEnv(protEnv, () => thrown(() => E.writeExportFile(target, 'replaced\n', { force: true })));
+const viaLink = path.join(outDir, 'via-link');
+fs.symlinkSync(protDir, viaLink, 'junction');
+for (const [name, file] of [['the owner key file (LEEWAY_OWNER_KEY_FILE)', prot.owner], ['the policy file (LEEWAY_POLICY_FILE)', prot.policy], ['config.env (LEEWAY_CONFIG)', prot.config], ['the custom sanctions list (LEEWAY_SANCTIONS_FILE)', prot.sanctions], ['the local x402 index file (LEEWAY_X402_INDEX)', prot.index], ['the Leeway Verified issuer key file', issuerFile]]) {
+  const before = fs.readFileSync(file, 'utf8');
+  const e1 = refusedWrite(file), e3 = file.startsWith(protDir) ? refusedWrite(path.join(viaLink, path.basename(file))) : e1;
+  const e4 = process.platform === 'win32' ? refusedWrite(file.toUpperCase()) : e1;
+  check(`--out / --manifest: ${name} is refused with --force (as given, through a directory link${process.platform === 'win32' ? ', in other letter case' : ''}), and left unchanged`, [e1, e3, e4].every((e) => /refusing to overwrite/.test(e?.message ?? '')) && fs.readFileSync(file, 'utf8') === before, [e1, e3, e4].map((e) => e?.message).join(' | '));
+}
+const hard = path.join(outDir, 'hard-link.json');
+fs.linkSync(prot.policy, hard);
+check('--out: a hard link to the policy file is refused too (same file)', /refusing to overwrite the policy file/.test(refusedWrite(hard)?.message ?? '') && fs.readFileSync(prot.policy, 'utf8') === 'original policy\n');
+const ixUrl = withEnv({ ...protEnv, LEEWAY_X402_INDEX: pathToFileURL(prot.index).href }, () => thrown(() => E.writeExportFile(prot.index, 'x', { force: true })));
+check('--out: the x402 index file named as a file: URL is refused too', /x402 index file/.test(ixUrl?.message ?? ''), ixUrl?.message);
+check('--out: an ordinary file next to them is still written', withEnv(protEnv, () => E.writeExportFile(path.join(protDir, 'november.csv'), 'ok\n')) && fs.readFileSync(path.join(protDir, 'november.csv'), 'utf8') === 'ok\n');
+const okOut = path.join(outDir, 'not-written.csv');
+const cProt = cli(['ledger', 'export', '--format', 'csv', '--out', issuerFile, '--force']);
+check('CLI: --out naming the issuer key file is refused (exit 1), the key unchanged', cProt.status === 1 && /refusing to overwrite the Leeway Verified issuer key file/.test(cProt.stderr) && fs.readFileSync(issuerFile, 'utf8') === issuerBytes, cProt.stderr);
+const cProtM = cli(['ledger', 'export', '--format', 'csv', '--out', okOut, '--manifest', issuerFile, '--force']);
+check('CLI: --manifest naming the issuer key file is refused before the export is written', cProtM.status === 1 && /refusing to overwrite the Leeway Verified issuer key file/.test(cProtM.stderr) && !fs.existsSync(okOut) && fs.readFileSync(issuerFile, 'utf8') === issuerBytes, cProtM.stderr);
+fs.rmSync(viaLink, { recursive: false, force: true });
+fs.rmSync(protDir, { recursive: true, force: true });
 
 /* ---------------- --allow-broken: last, it rewrites the ledger ---------------- */
 const broken = entries.map((e) => JSON.stringify(e));
