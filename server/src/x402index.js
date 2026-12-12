@@ -107,6 +107,7 @@ export const INDEX_ERRORS = {
   too_old: 'generated_at is older than 8 days',
   rollback: 'generated_at is older than an index already accepted from this source and key (an older index served again)',
   rollback_state: 'the record of the newest index accepted from this source cannot be read',
+  protocol: 'the index has no facts for this payment protocol (MPP)',
   error: 'the index could not be used',
 };
 for (const k of Object.keys(INDEX_ERRORS)) if (!X402_INDEX_ERRORS.includes(k)) throw new Error(`x402index: error category ${k} is not in policy-core X402_INDEX_ERRORS`);

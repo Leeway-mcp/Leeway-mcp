@@ -834,7 +834,9 @@ function mppOptions(res, url, now = Date.now()) {
 }
 const mppProblem = (o) => (!o.f.ok ? o.f.problem : mppOn() ? null : MPP_DISABLED);
 const mppPayable = (o) => o.f.ok && mppOn();
-const mppAction = (f) => ({ type: 'x402', chain: f.chain, assets: ['usdc', lc(f.currency)], protocol: 'mpp' });
+// MPP charges have no index facts: with an index configured they are unknown for that reason ("protocol"), so a rule
+// on them fails closed and its reason does not say that no index is set
+const mppAction = (f) => ({ type: 'x402', chain: f.chain, assets: ['usdc', lc(f.currency)], protocol: 'mpp', ...(indexSetting() && { x402Index: unknownFacts('unavailable', 'protocol') }) });
 // what the quote shows for an MPP challenge: merchant text is cut and cleaned (description 200, realm 100, the challenge id
 // as itself when short and plain, else its hash; expires normalised), and `description` is display only
 function mppRow(o) {

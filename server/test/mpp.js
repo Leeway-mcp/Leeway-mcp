@@ -583,6 +583,22 @@ check('config.env can turn the preview off', env.LEEWAY_MPP === 'off' && st.tigh
 const bad = spawnSync(process.execPath, ['-e', "process.env.LEEWAY_MPP='bogus'; import('./src/mpp.js').then(async () => console.log((await import('./src/config.js')).configErrors.join('|')))"], { cwd: path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..'), encoding: 'utf8', env: { ...process.env, LEEWAY_CONFIG: 'none' } });
 check('LEEWAY_MPP=bogus is a configuration error (the server refuses to start)', /LEEWAY_MPP="bogus" is invalid: expected off or preview/.test(bad.stdout), bad.stdout.trim() || bad.stderr.slice(0, 200));
 
+// RT-X402IDX P3-3: MPP charges have no x402 index facts. With an index configured, a rule on them fails closed and the
+// reason says why (no facts for MPP charges), never that no index is set; without one it still says no index is set
+{
+  const { validatePolicy } = await import('../src/policyfile.js');
+  const ixDoc = validatePolicy({ version: 1, rules: [{ name: 'ix-unseen', when: { action: 'x402', x402_index: { pay_to_seen_for_endpoint: false } }, effect: 'needs_approval' }] }).doc;
+  const ctxIx = { ...ctx, evaluate: (a) => evaluate({ ...a, policyDoc: ixDoc }) };
+  process.env.LEEWAY_X402_INDEX = path.join(dir, 'x402-index.json');
+  let rr = await payX402(ctxIx, { url: 'https://ix.example/usdc', fetchImpl: merchantFetch });
+  check('MPP with an index configured: the index rule fails closed and its reason says MPP has no index facts', rr.status === 'pending_approval' && rr.reasons.some((x) => /policy rule "ix-unseen": needs_approval; x402 index unavailable: pay_to_seen_for_endpoint unknown; the index has no facts for MPP charges \(fail closed\)/.test(x)) && !rr.reasons.some((x) => /no index is set/.test(x)), why(rr));
+  const evIx = fs.readFileSync(process.env.LEEWAY_LEDGER_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === 'approval_requested').at(-1);
+  check('the ledger event records status unavailable with the category "protocol"', evIx?.x402Index?.status === 'unavailable' && evIx.x402Index.error === 'protocol', JSON.stringify(evIx?.x402Index));
+  delete process.env.LEEWAY_X402_INDEX;
+  rr = await payX402(ctxIx, { url: 'https://ix.example/usdc', fetchImpl: merchantFetch });
+  check('MPP without an index: the reason still says no index is set', rr.status === 'pending_approval' && rr.reasons.some((x) => /x402 index off: pay_to_seen_for_endpoint unknown; no index is set \(fail closed\)/.test(x)), why(rr));
+}
+
 check('ledger hash chain intact after all of the above', verifyLedger().ok);
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall MPP checks passed');

@@ -65,7 +65,7 @@ const FLAG_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const X402_INDEX_FLAGS = ['pattern-instruction-override', 'pattern-role-reassignment', 'pattern-chat-markup', 'pattern-user-concealment', 'pattern-approval-bypass', 'pattern-secret-phrase', 'pattern-tool-name', 'pattern-invisible-characters'];
 const INDEX_STATUSES = ['ok', 'unavailable', 'invalid', 'unverified', 'stale'];
 // why an index could not answer (x402index.js INDEX_ERRORS): a fixed category, never text from the index or a parser
-export const X402_INDEX_ERRORS = ['setting', 'pubkey', 'fetch', 'http', 'too_large', 'read', 'no_signature', 'bad_signature', 'not_json', 'not_object', 'schema', 'method_version', 'generated_at', 'future', 'endpoints', 'too_old', 'rollback', 'rollback_state', 'error'];
+export const X402_INDEX_ERRORS = ['setting', 'pubkey', 'fetch', 'http', 'too_large', 'read', 'no_signature', 'bad_signature', 'not_json', 'not_object', 'schema', 'method_version', 'generated_at', 'future', 'endpoints', 'too_old', 'rollback', 'rollback_state', 'protocol', 'error'];
 export const EFFECTS = ['allow', 'needs_approval', 'deny'];
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const RANK = { allow: 0, needs_approval: 1, deny: 2 };
@@ -325,10 +325,14 @@ function indexReason(rule, input) {
  * short for the rule's range says how long the index observed ("observed only 3 d: too short to tell").
  */
 function unknownWhy(facts, status, k) {
+  if (status === 'unavailable' && facts?.error === 'protocol') return 'the index has no facts for MPP charges';
   if (status !== 'ok') return { off: 'no index is set', unavailable: 'the index could not be loaded', invalid: 'the index is malformed', unverified: 'its signature did not verify', stale: 'the index is too old to use' }[status] ?? 'the index cannot be used';
   if (lowerBound(facts, k)) return `observed only ${facts[k]} d: too short to tell`;
   if (k === 'pay_to_seen_for_host' || k === 'pay_to_changed_days') return 'the index has no pay-to history for this host';
   if (k === 'age_days' || k === 'payers_24h') return 'the index has no data on this pay-to';
+  // a listed endpoint: what is missing is a comparable observation (no amount for this option, or a live network or
+  // pay-to that cannot be compared), not the endpoint
+  if (facts?.listed === true) return 'no comparable observation on this endpoint';
   return 'the index has not observed this endpoint';
 }
 const lowerBound = (facts, k) => X402_INDEX_LOWER.includes(k) && facts?.[`${k}_exact`] !== true && typeof facts[k] === 'number';

@@ -281,6 +281,20 @@ section('network aliases come from the chain table (RT-X402IDX P3-6)');
   check('an alias table key cannot be an inherited property ("constructor" is just an unknown id)', NET.canonNetwork('constructor') === 'constructor');
 }
 
+section('reasons say what is missing (nits)');
+{
+  const docRules = PF.validatePolicy({ version: 1, rules: RULES }).doc;
+  const idx = parsedOf(indexDoc());
+  const noNet = IX.factsFor(idx, { url: 'https://shop.example/data', payTo: PAY_TO, network: null, now: NOW });
+  const r = PF.applyRules(docRules, { type: 'x402', chain: 'base-sepolia', counterparty: 'shop.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(noNet.policy) });
+  check('a listed endpoint with a live network that cannot be compared: the reason does not say the endpoint was not observed', r.reasons.some((x) => /pay_to_seen_for_endpoint unknown; no comparable observation on this endpoint \(fail closed\)/.test(x)) && !r.reasons.some((x) => /has not observed this endpoint/.test(x)), JSON.stringify(r.reasons));
+  const un = IX.factsFor(idx, { url: 'https://shop.example/elsewhere', payTo: PAY_TO, network: 'base-sepolia', now: NOW });
+  const r2 = PF.applyRules(docRules, { type: 'x402', chain: 'base-sepolia', counterparty: 'shop.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(un.policy) });
+  check('an endpoint the index does not list still says so', r2.reasons.some((x) => /pay_to_seen_for_endpoint unknown; the index has not observed this endpoint \(fail closed\)/.test(x)), JSON.stringify(r2.reasons));
+  const mpp = PF.applyRules(docRules, { type: 'x402', chain: 'base-sepolia', counterparty: 'm.example', valueUsd: 0.01, at: NOW, protocol: 'mpp', x402Index: PF.normIndexFacts(IX.unknownFacts('unavailable', 'protocol')) });
+  check('MPP facts with an index configured: "no facts for MPP charges", not "no index is set" (RT-X402IDX P3-3)', mpp.reasons.some((x) => /x402 index unavailable: pay_to_seen_for_endpoint unknown; the index has no facts for MPP charges \(fail closed\)/.test(x)) && !mpp.reasons.some((x) => /no index is set/.test(x)) && PF.normIndexFacts(IX.unknownFacts('unavailable', 'protocol')).error === 'protocol', JSON.stringify(mpp.reasons));
+}
+
 section('URL length cap and the secret-parameter pass (RT-X402IDX P2-2)');
 {
   const L = await import('../../community/x402-index/lib.mjs');
