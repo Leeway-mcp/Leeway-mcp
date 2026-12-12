@@ -506,20 +506,139 @@ export async function handlePasskeyEnroll(req, res, url) {
   return reply(res, 200, 'Leeway passkey', `<h1>Passkey created: one more step</h1><p>Type this code in the terminal where <code>leeway-mcp passkey add</code> is waiting:</p><p class="code">${esc(r.code)}</p><p class="muted">The passkey approves nothing until you do. If no terminal is waiting for it, close this page: nothing is enrolled.</p>`);
 }
 
-/** A listener that serves only /decide and /health. Used by `leeway-mcp decisions` and the stdio server (LEEWAY_DECISION_PORT). */
+/* ---------------- who answers at a loopback base URL (the MCP Apps card's decision page, card.js) ---------------- */
+// A loopback base URL is an address, not an identity: the process listening on that port may not be this Leeway. So
+// the card offers a decision page on a plain-http loopback base URL only when
+//   - this process's own decision listener (startDecisionServer) is bound to exactly that address and port, or
+//   - the process listening there proves it holds the decision-link secret: GET /attest?n=<fresh nonce> must answer
+//     HMAC(attest key, nonce, the local address and port the request arrived on). The attest key is derived from the
+//     secret under its own label, so the answer mints and checks nothing else. Binding it to the arrival address and
+//     port means a listener that relays the challenge to the real one elsewhere gets an answer that does not fit.
+//     The result is cached briefly (ATTEST_OK_MS, ATTEST_BAD_MS).
+// Never when this process tried to start its decision listener and could not (EADDRINUSE: something else holds the
+// port), never on `localhost` (it may resolve to 127.0.0.1 or ::1, so the browser could reach another listener than the
+// one checked), never on a loopback base URL with a path (Leeway's listener serves /decide at the root). In HTTP
+// transport mode the owner's browser may be on another machine than this server: only an https base URL is offered.
+const ATTEST_LABEL = 'leeway-decision-attest-v1';
+const ATTEST_OK_MS = 15_000, ATTEST_BAD_MS = 5_000, ATTEST_TIMEOUT_MS = 2_000;
+const attestKey = () => (secret ? hmac(secret, ATTEST_LABEL) : null);
+const attestMac = (k, nonce, addr, port) => b64u(hmac(k, `${ATTEST_LABEL}\0${nonce}\0${addr}\0${port}`));
+const normAddr = (a) => String(a ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:(?=\d{1,3}(\.\d{1,3}){3}$)/, '');
+const listenerState = { own: null /* { addr, port } */, failed: null /* code of the last failed start */, transport: null /* 'http' in HTTP transport mode */ };
+const attested = new Map(); // "addr port" -> { ok, at }
+const attesting = new Map(); // "addr port" -> Promise<boolean>
+
+/** HTTP transport mode (`leeway-mcp http`): the card's decision page then needs an https base URL. */
+export function setDecisionTransport(mode) { listenerState.transport = mode === 'http' ? 'http' : null; }
+
+/** Answers the decision-page challenge (GET /attest?n=<nonce>): an HMAC over the nonce and the address and port it arrived on. */
+export function handleAttest(req, res, url) {
+  const k = attestKey();
+  const n = url.searchParams.get('n') || '';
+  const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  if (req.method !== 'GET' || !k || !/^[A-Za-z0-9_-]{22,64}$/.test(n)) { res.writeHead(k ? 400 : 503, head); return res.end('{"ok":false}'); }
+  res.writeHead(200, head);
+  return res.end(JSON.stringify({ v: 1, mac: attestMac(k, n, normAddr(req.socket?.localAddress), req.socket?.localPort) }));
+}
+
+// the address and port of a plain-http loopback base URL, or { problem }
+function loopbackTarget(u) {
+  const addr = normAddr(u.hostname);
+  if (addr === 'localhost') return { problem: 'LEEWAY_DECISION_BASE_URL uses localhost, which may resolve to 127.0.0.1 or ::1: use the address itself (http://127.0.0.1:<port>) so the browser reaches the listener that was checked' };
+  if (u.pathname !== '/' && u.pathname !== '') return { problem: 'LEEWAY_DECISION_BASE_URL is a loopback address with a path, and Leeway\'s decision listener serves /decide at the root' };
+  return { addr, port: Number(u.port || 80) };
+}
+const ownListenerAt = (t) => Boolean(listenerState.own && listenerState.own.addr === t.addr && listenerState.own.port === t.port);
+const fresh = (c, now) => Boolean(c && now - c.at < (c.ok ? ATTEST_OK_MS : ATTEST_BAD_MS));
+
+// one challenge to addr:port: true only for the right answer, false for anything else (no answer, timeout, wrong MAC)
+function attest(addr, port) {
+  const k = attestKey();
+  if (!k) return Promise.resolve(false);
+  const nonce = b64u(crypto.randomBytes(18));
+  return new Promise((done) => {
+    let over = false, req = null;
+    const end = (v) => { if (!over) { over = true; clearTimeout(cap); try { req?.destroy(); } catch { /* closed */ } done(v); } };
+    const cap = setTimeout(() => end(false), ATTEST_TIMEOUT_MS);
+    cap.unref?.();
+    req = http.get({ host: addr, port, path: `/attest?n=${nonce}`, agent: false, timeout: ATTEST_TIMEOUT_MS, headers: { Accept: 'application/json' } }, (res) => {
+      let s = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { s += c; if (s.length > 1024) end(false); });
+      res.on('end', () => { try { const j = JSON.parse(s); end(res.statusCode === 200 && typeof j?.mac === 'string' && same(j.mac, attestMac(k, nonce, addr, port))); } catch { end(false); } });
+      res.on('error', () => end(false));
+    });
+    req.on('timeout', () => end(false));
+    req.on('error', () => end(false));
+  });
+}
+
+/**
+ * Why the MCP Apps card may not offer the decision page right now, or null when it may (see above): elicitationLinkProblem
+ * first, then the transport and, on a plain-http loopback base URL, who answers there. Synchronous: for a listener that
+ * is not this process's own it reads the last challenge result, which checkDecisionPage refreshes. The messages name
+ * the loopback address and port only (never the base URL).
+ */
+export function decisionPageProblem(now = Date.now()) {
+  const p = elicitationLinkProblem();
+  if (p) return p;
+  const u = new URL(decisionBaseUrl());
+  if (u.protocol === 'https:') return null;
+  if (listenerState.transport === 'http') return 'HTTP transport mode needs an https LEEWAY_DECISION_BASE_URL for the decision page (the owner\'s browser may be on another machine than this server)';
+  const t = loopbackTarget(u);
+  if (t.problem) return t.problem;
+  const where = `${t.addr.includes(':') ? `[${t.addr}]` : t.addr}:${t.port}`;
+  if (listenerState.failed) return `this process could not start its decision listener (${listenerState.failed}), so nothing vouches for what answers at ${where}`;
+  if (ownListenerAt(t)) return null;
+  const c = attested.get(`${t.addr} ${t.port}`);
+  if (fresh(c, now)) return c.ok ? null : `nothing at ${where} proved it is this Leeway's decision server (run \`leeway-mcp decisions\`, or set LEEWAY_DECISION_PORT on the stdio server)`;
+  return `not checked yet whether ${where} is this Leeway's decision server`;
+}
+
+/** decisionPageProblem after running the challenge when it needs one (one at a time per address, cached briefly). */
+export async function checkDecisionPage() {
+  if (decisionPageProblem() === null || elicitationLinkProblem()) return decisionPageProblem();
+  const u = new URL(decisionBaseUrl());
+  if (u.protocol !== 'http:' || listenerState.transport === 'http' || listenerState.failed) return decisionPageProblem();
+  const t = loopbackTarget(u);
+  if (t.problem || ownListenerAt(t)) return decisionPageProblem();
+  const key = `${t.addr} ${t.port}`;
+  if (!fresh(attested.get(key), Date.now())) {
+    if (!attesting.has(key)) attesting.set(key, attest(t.addr, t.port).then((ok) => { attested.set(key, { ok, at: Date.now() }); return ok; }).finally(() => attesting.delete(key)));
+    await attesting.get(key);
+  }
+  return decisionPageProblem();
+}
+
+/** Test hook: forget the challenge results and this process's listener state, as a new process would start. */
+export function _forgetDecisionPageState() { attested.clear(); listenerState.own = null; listenerState.failed = null; listenerState.transport = null; }
+
+/**
+ * A listener that serves only /decide, /attest (the decision-page challenge) and /health. Used by `leeway-mcp decisions`
+ * and the stdio server (LEEWAY_DECISION_PORT). Where it is bound, or that it could not start, is remembered for the MCP
+ * Apps card (decisionPageProblem).
+ */
 export function startDecisionServer({ port, host = '127.0.0.1', log = () => {} } = {}) {
   const srv = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
       if (url.pathname === '/passkey/enroll') return await handlePasskeyEnroll(req, res, url);
+      if (url.pathname === '/attest') return handleAttest(req, res, url);
       if (url.pathname === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"ok":true,"name":"leeway-mcp-decisions"}'); }
       res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found');
     } catch { if (!res.headersSent) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad request'); } }
   });
   srv.requestTimeout = 15_000; srv.headersTimeout = 10_000;
   return new Promise((ok, bad) => {
-    srv.once('error', bad);
-    srv.listen(Number(port), host, () => { log(`decision links served at http://${host.includes(':') ? `[${host}]` : host}:${srv.address().port}/decide`); ok(srv); });
+    srv.once('error', (e) => { listenerState.failed = e?.code || 'error'; bad(e); });
+    srv.listen(Number(port), host, () => {
+      const at = srv.address();
+      const mine = { addr: normAddr(at.address), port: at.port };
+      listenerState.own = mine; listenerState.failed = null;
+      srv.once('close', () => { if (listenerState.own === mine) listenerState.own = null; });
+      log(`decision links served at http://${host.includes(':') ? `[${host}]` : host}:${at.port}/decide`);
+      ok(srv);
+    });
   });
 }

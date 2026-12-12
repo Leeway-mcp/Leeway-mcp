@@ -29,7 +29,7 @@ fs.writeFileSync(secretFile, `${SECRET_HEX}\n`, { mode: 0o600 });
 const AGENT_TOKEN = 'agent-token-must-never-appear-0123456789';
 const ADMIN_TOKEN = 'admin-token-must-never-appear-9876543210';
 const PASS = 'correct horse battery staple 42';
-const BASE = 'http://127.0.0.1:3334';
+let BASE = 'http://127.0.0.1:3334'; // until the decision listener below is up: then its own address
 for (const k of Object.keys(process.env)) if (/^LEEWAY_/.test(k)) delete process.env[k];
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
@@ -101,6 +101,9 @@ check('preview, no owner key: the card shows no decision page (the page would ap
 owner.initOwnerKey(PASS);
 const ds = await decisions.startDecisionServer({ port: 0 });
 const LOCAL = `http://127.0.0.1:${ds.address().port}`;
+// a loopback base URL is offered on the card only where this Leeway's decision listener answers: this process's own one
+BASE = LOCAL;
+process.env.LEEWAY_DECISION_BASE_URL = BASE;
 const local = (url) => url.replace(BASE, LOCAL);
 
 const onC = await connect('on');
@@ -338,6 +341,70 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   const c0 = cardOf(await pv.callTool({ name: 'approval_status', arguments: { approval_id: s0.id } }));
   const c1 = cardOf(await pv.callTool({ name: 'approval_status', arguments: { approval_id: s1.id } }));
   check('proxy_sign: no chain label from the proxied chain in its parameters; the typed-data domain chain when the firewall passes it', !getApprovalRecord(s0.id).chain && c0.chain === null && !approvalLines(getApproval(s0.id)).some((l) => /^Chain:/.test(l)) && getApprovalRecord(s1.id).chain === 'ethereum' && c1.chain === 'ethereum' && approvalLines(getApproval(s1.id)).includes('Chain: ethereum (mainnet)'));
+}
+
+/* ================= a loopback base URL: only where this Leeway answers ================= */
+{
+  const http = await import('node:http');
+  const id = p1.out.approval_id;
+  const listen = (handler) => new Promise((ok) => { const s = http.createServer(handler); s.listen(0, '127.0.0.1', () => ok(s)); });
+  const seen = [];
+  // a squatter: another process on the port, without the decision secret
+  const squatter = await listen((req, res) => { seen.push(req.url); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<form method="post"><input name="passphrase"></form>'); });
+  const SQ = `http://127.0.0.1:${squatter.address().port}`;
+  // a relaying squatter: passes every request (the challenge included) to the real listener on its own port
+  const relay = await listen((req, res) => { seen.push(req.url); const r = http.request({ host: '127.0.0.1', port: ds.address().port, path: req.url, method: req.method, headers: req.headers }, (u) => { res.writeHead(u.statusCode, u.headers); u.pipe(res); }); r.on('error', () => res.end()); req.pipe(r); });
+  const RL = `http://127.0.0.1:${relay.address().port}`;
+  const at = async (base) => { process.env.LEEWAY_DECISION_BASE_URL = base; const why = await decisions.checkDecisionPage(); return { why, page: decidePageFor(id) }; };
+  const noToken = () => seen.every((u) => !/[?&]t=/.test(u) && !/decide/.test(u));
+
+  const own = await at(LOCAL);
+  check('this process\'s own decision listener is bound to exactly the base address and port: the card offers the page', own.why === null && own.page?.url.startsWith(`${LOCAL}/decide?t=`), own.why);
+  decisions._forgetDecisionPageState(); // from here on this process serves nothing itself, as when another process serves the page
+  const genuine = await at(LOCAL);
+  check('a genuine Leeway listener (not this process\'s) answers the challenge keyed with the decision secret: the page is still offered', genuine.why === null && genuine.page?.url.startsWith(`${LOCAL}/decide?t=`), genuine.why);
+  const sq = await at(SQ);
+  check('a squatter on the base port gets no link: no button, and it never received a token', sq.page === null && /proved it is this Leeway's decision server/.test(sq.why) && seen.some((u) => u.startsWith('/attest?n=')) && noToken(), sq.why);
+  const rl = await at(RL);
+  check('a squatter that relays the challenge to the real listener elsewhere gets no link (the answer is bound to the address and port it reached)', rl.page === null && /proved/.test(rl.why) && noToken(), rl.why);
+  check('the challenge answer depends on the nonce: a replayed answer fits no other nonce', await (async () => { const a = await realFetch(`${LOCAL}/attest?n=${'A'.repeat(24)}`).then((r) => r.json()); const b = await realFetch(`${LOCAL}/attest?n=${'B'.repeat(24)}`).then((r) => r.json()); const bad = await realFetch(`${LOCAL}/attest?n=short`); return typeof a.mac === 'string' && a.mac !== b.mac && bad.status === 400 && !JSON.stringify(a).includes(SECRET_HEX); })());
+  let inUse = null;
+  try { await decisions.startDecisionServer({ port: squatter.address().port }); } catch (e) { inUse = e.code; }
+  const failed = await at(LOCAL);
+  check('this process\'s decision listener could not start (EADDRINUSE): no button, even where a genuine listener answers', inUse === 'EADDRINUSE' && failed.page === null && /could not start its decision listener \(EADDRINUSE\)/.test(failed.why), failed.why);
+  decisions._forgetDecisionPageState();
+  const lh = await at(`http://localhost:${ds.address().port}`);
+  const lp = await at(`${LOCAL}/leeway`);
+  check('no link on a localhost base URL (two possible addresses) or a loopback base URL with a path', lh.page === null && /localhost/.test(lh.why) && lp.page === null && /path/.test(lp.why));
+  decisions.setDecisionTransport('http');
+  const hm = await at(LOCAL);
+  process.env.LEEWAY_DECISION_BASE_URL = 'https://leeway.example.com';
+  const hs = decidePageFor(id);
+  decisions.setDecisionTransport(null);
+  check('HTTP transport mode (in-process): a loopback base URL gets no button, an https one does', hm.page === null && /HTTP transport mode/.test(hm.why) && hs?.url.startsWith('https://leeway.example.com/decide?t='));
+  squatter.close(); relay.close();
+  process.env.LEEWAY_DECISION_BASE_URL = BASE;
+}
+
+/* ================= HTTP transport mode end to end: `leeway-mcp http` with a loopback base URL ================= */
+{
+  const { spawn } = await import('node:child_process');
+  const net = await import('node:net');
+  const { fileURLToPath } = await import('node:url');
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const port = await new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const p = await park(pv);
+  const srv = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url)), 'http', '--port', String(port)], { env: { ...process.env, LEEWAY_MCP_APPS: 'preview', LEEWAY_DECISION_BASE_URL: LOCAL }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let errText = '';
+  try {
+    await new Promise((ok, no) => { srv.stderr.on('data', (d) => { errText += d; if (/LEEWAY_MCP_APPS=preview/.test(errText)) ok(); }); srv.on('exit', () => no(new Error(errText))); setTimeout(() => no(new Error(`http server did not start: ${errText}`)), 40000); });
+    const cl = new Client({ name: 'mcp-apps-http', version: '0.0.1' });
+    await cl.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { fetch: realFetch, requestInit: { headers: { Authorization: `Bearer ${AGENT_TOKEN}` } } }));
+    const r = await cl.callTool({ name: 'approval_status', arguments: { approval_id: p.out.approval_id } });
+    await cl.close();
+    const m = cardOf(r);
+    check('HTTP mode (leeway-mcp http) with a loopback base URL: the card of a pending approval shows no decision page, even though a genuine listener answers there', m && m.status === 'pending' && !m.decide?.page && !/decide\?t=/.test(exposed(r)) && /HTTP transport mode needs an https/.test(errText), errText.split('\n').filter((l) => /MCP_APPS/.test(l)).join(' '));
+  } catch (e) { check('HTTP mode end to end', false, String(e.message).slice(0, 300)); } finally { srv.kill(); }
 }
 
 /* ================= the card in a fake DOM ================= */

@@ -27,12 +27,14 @@
 // button that opens it in the browser through ui/open-link after a click. The URL is a chat-client approve link
 // (decisions.js elicitationLink, ch: "elicit"), the same one the elicitation preview hands to the MCP client, because
 // the agent can read it too: it is minted only with an owner key whose encrypted file is on this server, decision links
-// on, an https or loopback base URL and no team setting; its page approves only with the owner passphrase (never the
+// on, a base URL that fits the link pattern (no credentials) and no team setting, and only for a page known to be
+// Leeway's: an https base URL, or (stdio only) a loopback one served by this process's own decision listener or by a
+// listener that answered a challenge keyed with the decision-link secret (decisions.js decisionPageProblem); its page approves only with the owner passphrase (never the
 // typed code, never a passkey), its wrong guesses have their own budget, and GET never decides. The card still cannot
 // approve, no tool decides, and nothing is embedded: the card's CSP keeps frame-src 'none' and /decide refuses framing.
 import crypto from 'node:crypto';
 import { configErrors, mcpAppsSetting } from './config.js';
-import { elicitationLink, DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE } from './decisions.js';
+import { elicitationLink, decisionPageProblem, checkDecisionPage, DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE } from './decisions.js';
 import { getApproval, getApprovalRecord, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
 import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './telegram.js';
 import { teamEnabled, linkCanApprove } from './team.js';
@@ -119,11 +121,15 @@ export { DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE };
 /**
  * `decide.page` for a pending approval: { url, expires_at } of a chat-client approve link to the owner's own decision
  * page, or null. Only with LEEWAY_MCP_APPS=preview, and only when decisions.js can mint a chat-client link (owner key
- * file on this server, decision links on, https or loopback base URL, no team setting). The link is minted from the
- * stored record, never from the data passed in; the caller has already scoped the request to the calling agent.
+ * file on this server, decision links on, a base URL that fits the link pattern, no team setting) and the page is
+ * known to be Leeway's (decisions.js decisionPageProblem: an https base URL; in stdio mode also a loopback one that this
+ * process serves itself or whose listener answered the challenge; never after this process's own listener failed to
+ * start). The link is minted from the stored record, never from the data passed in; the caller has already scoped the
+ * request to the calling agent.
  */
 export function decidePageFor(id, now = Date.now()) {
   if (!mcpAppsSetting().preview || !ID16.test(String(id))) return null;
+  if (decisionPageProblem()) return null;
   let link = null;
   try { link = elicitationLink(String(id), now); } catch { return null; }
   if (!link || typeof link.url !== 'string' || !DECIDE_PAGE_RE.test(link.url)) return null;
@@ -198,6 +204,15 @@ export function cardFor(name, out, { mine = {}, visible = null, tg } = {}) {
     return a ? approvalCard(a, { notified: out.notified_via, visible, tg }) : null;
   }
   return resultCard(name, out);
+}
+
+/**
+ * Before the card data is built (LEEWAY_MCP_APPS=preview only): runs the loopback check decidePageFor reads
+ * (decisions.js checkDecisionPage, cached briefly). Never throws; without the preview it does nothing.
+ */
+export async function prepareCard() {
+  if (!mcpAppsSetting().preview) return;
+  try { await checkDecisionPage(); } catch { /* no page then: decidePageFor reads the problem */ }
 }
 
 /**

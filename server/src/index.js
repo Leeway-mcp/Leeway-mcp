@@ -105,7 +105,7 @@ import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey } from './passkeys.js';
-import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, elicitationLinkProblem } from './decisions.js';
+import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, handleAttest } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
@@ -1066,7 +1066,8 @@ function promptLine(question) {
 }
 
 // stdio: serve decision links in-process when LEEWAY_DECISION_PORT is set. Several stdio servers can share
-// one port: the first one listens, the others skip (they all share the approvals store).
+// one port: the first one listens, the others skip (they all share the approvals store). A process whose listener did
+// not start offers no decision page on its MCP Apps cards (decisions.js decisionPageProblem).
 async function startStdioDecisions() {
   const port = process.env.LEEWAY_DECISION_PORT;
   if (!port || !decisionSecretLoaded()) return;
@@ -1097,13 +1098,15 @@ function banner(mode, agent = null) {
   log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), ...(ownerKeyConfigured() || unkeyedOwnerActions() || teamEnabled() ? ['cli'] : [])].join(' + ') || 'none (no owner key: run leeway-mcp owner-key init)'}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
   for (const l of noOwnerKeyLines()) log(l);
   if (mcpAppsSetting().preview) {
-    // MCP Apps card with the decision-page button (unreleased preview, card.js): say why no button will show, if so
-    const why = elicitationLinkProblem();
-    log(why ? `LEEWAY_MCP_APPS=preview: the approval card stays read-only (no decision-page button): ${why}` : 'LEEWAY_MCP_APPS=preview: approval cards link to your own decision page; opening it approves nothing, only your owner passphrase there does. Unreleased preview: tested against the SDK, not yet in Claude or ChatGPT.');
+    // MCP Apps card with the decision-page button (unreleased preview, card.js): say why no button will show, if so. The
+    // same check the card makes (decisions.js checkDecisionPage), including the loopback challenge
+    checkDecisionPage().catch(() => 'the check failed').then((why) => log(why ? `LEEWAY_MCP_APPS=preview: the approval card stays read-only (no decision-page button): ${why}` : 'LEEWAY_MCP_APPS=preview: approval cards link to your own decision page; opening it approves nothing, only your owner passphrase there does. Unreleased preview: tested against the SDK, not yet in Claude or ChatGPT.'));
   }
 }
 
 async function serveHttp() {
+  // the owner's browser may be on another machine: the MCP Apps card offers a decision page on an https base URL only
+  setDecisionTransport('http');
   const port = Number(opt('port', process.env.PORT || 3333));
   const host = opt('host', process.env.LEEWAY_HTTP_HOST || '127.0.0.1');
   const agentToken = process.env.LEEWAY_HTTP_TOKEN;
@@ -1138,6 +1141,8 @@ async function serveHttp() {
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
       // passkey enrollment (preview, LEEWAY_PASSKEY=preview; 404 otherwise): the one-time link from `leeway-mcp passkey add`
       if (url.pathname === '/passkey/enroll') return await handlePasskeyEnroll(req, res, url);
+      // the decision-page challenge (decisions.js handleAttest): an HMAC bound to the address and port it arrived on
+      if (url.pathname === '/attest') return handleAttest(req, res, url);
 
       // team approvals: approvers vote from their own machines with their own keys (teamhttp.js); no bearer token
       if (await handleTeamHttp(req, res, url, { send, body })) return;
