@@ -285,7 +285,7 @@ const token = JSON.parse(fx('ghcr-token.json')).token;
   const job = start < 0 ? '' : text.slice(start, after < 0 ? undefined : start + 1 + after);
   check('release.yml has a check-listings job', job.length > 0, jobKeys.join(', '));
   check('it needs mcpb and verify-mcp-registry (the last registry job) and runs even when they failed (always())', /^ {4}needs: \[mcpb, verify-mcp-registry\]$/m.test(job) && /^ {4}if: always\(\) && github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\) && !contains\(github\.ref_name, '-'\)$/m.test(job));
-  check('it is non-blocking: continue-on-error on the job and on the step', (job.match(/continue-on-error: true/g) ?? []).length === 2);
+  check('it is non-blocking without continue-on-error (none anywhere in release.yml): the script exits 0 on any result and no job needs check-listings', !/continue-on-error/.test(job.replace(/^\s*#.*$/gm, '')) && !/^\s*needs:.*check-listings/m.test(text));
   check('its permissions are exactly contents: read (no id-token, no write)', /^ {4}permissions:\n {6}contents: read\n(?! {6})/m.test(job) && !/id-token|: write/.test(job));
   check('it has a short timeout', /^ {4}timeout-minutes: ([1-9]|1[0-5])$/m.test(job));
   check('it reads no secret and no GitHub token', !/secrets\.|github\.token|GITHUB_TOKEN|GH_TOKEN/.test(job));

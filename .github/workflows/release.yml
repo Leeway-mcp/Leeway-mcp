@@ -420,11 +420,11 @@ jobs:
     name: Listings and assets report (never fails the release)
     # Last: after the bundle and the registry jobs, whatever they did. It only reports what is live (registry version,
     # Glama page, PyPI leeway-guard, anonymous GHCR pull, release assets) in the job summary; read-only, fixed public
-    # URLs, no secret, no token (server/scripts/check-listings.mjs). continue-on-error keeps it from failing the run.
+    # URLs, no secret, no token (server/scripts/check-listings.mjs). It cannot fail the run: the script exits 0 whatever
+    # it finds, and no job needs it. (No continue-on-error: release.yml has none anywhere, see test/release-workflow.js.)
     needs: [mcpb, verify-mcp-registry]
     if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 10
     permissions:
       contents: read
@@ -438,5 +438,4 @@ jobs:
         with:
           node-version: 22
       - name: Report what is live
-        continue-on-error: true
         run: node server/scripts/check-listings.mjs --version "${TAG#v}" --markdown
