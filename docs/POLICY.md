@@ -260,8 +260,14 @@ the key holder signed counts. `doctor` warns while the index is unsigned.
 | `pay_to_matches` | `true` / `false` | The pay-to of this 402 is one the index saw this endpoint advertise |
 | `age_days` | range | Base only: days since the pay-to was first seen, as far as a bounded scan can tell. A lower bound when it held USDC or had a nonce at a checkpoint (30, 7 or 1 day back); otherwise days since its earliest USDC transfer received in the last 24 hours, which is not necessarily its first ever (an address emptied through signed authorizations looks new) |
 | `payers_24h` | range, whole number | Base only: distinct senders of USDC to the pay-to in the last 24 hours. Anyone can manufacture payers (wash payments): never read it alone |
+| `pay_to_seen_for_host` | `true` / `false` | Preview, unreleased ([x402 Trust Index](X402_TRUST_INDEX.md), index method 2.1.0): the pay-to of this 402 is one the index observed on any endpoint of the same origin |
+| `price_over_max_pct` | range, from 0 | Preview, unreleased: percent the live amount is above the highest amount the index observed for this endpoint, scheme, network and asset (0 at or below it) |
+| `pay_to_changed_days` | range, from 0; or `false` | Preview, unreleased: days since the index last observed a pay-to change on this origin; `false` when it observed pay-to addresses there and never a change (no range matches it) |
 
-Ranges take `min` and / or `max`, both inclusive, so "uptime below 90%" is `{ "max": 0.89 }`.
+Ranges take `min` and / or `max`, both inclusive, so "uptime below 90%" is `{ "max": 0.89 }`. A rule on index facts
+names the facts it used in its reason (`policy rule "x": needs_approval; x402 index ok: pay_to_seen_for_host=false`),
+and the facts, with the index's status and load error, are written to the ledger: see
+[docs/X402_TRUST_INDEX.md](X402_TRUST_INDEX.md#in-the-decision-and-the-ledger).
 
 ```json
 { "name": "flaky-endpoint", "when": { "action": "x402", "x402_index": { "uptime_7d": { "max": 0.89 } } }, "effect": "needs_approval" },

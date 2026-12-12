@@ -2,6 +2,18 @@
 
 ## Server
 
+### Unreleased (branch `feat/x402-trust-index`)
+
+Not merged into a release line and not on npm. Preview, off by default.
+
+- **x402 Trust Index (preview).** Facts the x402 Endpoint Facts probes observed over time, as an optional policy input ([docs/X402_TRUST_INDEX.md](docs/X402_TRUST_INDEX.md)). Facts, not ratings: no scores, no "safe" or "trusted" labels, no endorsement.
+  - **Index method 2.1.0** (`community/x402-index/`, additive: a 1.x server reads it as before). Per endpoint: `first_seen_at` / `last_seen_at` (readable 402s), `prices[]` (lowest and highest advertised amount per scheme, network and asset, atomic units), `pay_to_seen[]` (every network and pay-to advertised, first and last observation), `pay_to_last_changed_at` (`null`: no change observed), `tls` (protocol, leaf certificate fingerprint, issuer, validity, when it was first seen and last changed; recorded by `probe.mjs`). Carried from build to build; a 2.0.0 index is seeded from its options and history. New `index.csv` columns at the end. Signed and pinned as before (`sign.mjs`, `LEEWAY_X402_INDEX_PUBKEY`)
+  - **Three policy facts** for `x402_index` rules: `pay_to_seen_for_host` (the live pay-to is one the index observed on this origin), `price_over_max_pct` (percent above the highest amount observed for this endpoint and option, 0 at or below it), `pay_to_changed_days` (days since the index observed a pay-to change on this origin; `false`: observed, never changed). Unknown facts fail closed like every index fact; a stale, unsigned (with a pinned key) or unreadable index never decides looser than a working one, and the most favourable facts never lift a decision
+  - **Every use in the reasons and the ledger:** a rule on index facts names the facts it used in its reason (`policy rule "x": needs_approval; x402 index ok: pay_to_seen_for_host=false`, or `… unknown (unknown: fail closed)`); `policy_denied` and `approval_requested` events record `x402Index` (the facts, the index's status and its load error), like a spend entry's `action.x402Index`, which now also keeps the error. The approval line shows the new facts
+  - README: a row for `LEEWAY_X402_INDEX_PUBKEY`
+  - Tests: `test/x402-trust-index.js` (84 checks, offline; in `npm test`)
+  - Limits: the published index stays at method 2.0.0 until the next refresh (with it, `pay_to_changed_days` is unknown); `policy_explain` has no atomic amount, so `price_over_max_pct` is unknown there; the policy playground has no inputs for the new facts yet
+
 ### 1.4.0 (unreleased)
 
 Not on npm yet: everything below is on the `next/1.4.0` branch. What is in:
