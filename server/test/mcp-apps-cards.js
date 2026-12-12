@@ -333,13 +333,16 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   check('doctor agrees with the card for those base URLs (no decision-page button) and never prints the credentials', doctorRows.every((r) => /no decision-page button/.test(r) && !/✓/.test(r)) && doctorRows.every((r) => !r.includes('hunter2pw')), doctorRows.join(' || ').slice(0, 400));
   const localHttps = [];
   const hn = os.hostname().toLowerCase().replace(/\.$/, '');
-  const hostNames = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(hn) ? [`https://${hn}`, `https://${hn}.local`, `https://${hn.split('.')[0]}.local:${port}`] : [];
+  const hn1 = hn.split('.')[0];
+  const hostNames = /^[a-z0-9-]+$/.test(hn1) ? [`https://${hn1}`, `https://${hn1}.local`, `https://${hn1}.local.:${port}`] : [];
   for (const b of [`https://127.0.0.1:${port}`, 'https://localhost', `https://localhost:${port}`, 'https://app.localhost', 'https://0.0.0.0', 'https://localhost.', 'https://app.localhost.', `https://localhost.:${port}`, ...hostNames]) {
     process.env.LEEWAY_DECISION_BASE_URL = b;
     const why = await decisions.checkDecisionPage();
     localHttps.push({ b, ok: /name of this machine/.test(String(why)) && decidePageFor(id) === null && elicitationParams(id) === null });
   }
-  check(`https on a loopback address, localhost, *.localhost, 0.0.0.0, with a trailing dot, or this machine's host name (${hostNames.length} forms): no card link and no elicitation (no challenge is trusted there)`, hostNames.length === 3 && localHttps.every((r) => r.ok), localHttps.filter((r) => !r.ok).map((r) => r.b).join(' | '));
+  const mn = decisions._machineNamesFor;
+  check('names of this machine: a single-label or .local host name and the .local forms; a fully qualified host name (a VPS named after its domain) stays usable', mn('DESKTOP-ABC').includes('desktop-abc') && mn('DESKTOP-ABC').includes('desktop-abc.local') && !mn('leeway.example.com').includes('leeway.example.com') && !mn('vps.example.com.').includes('vps.example.com') && mn('leeway.example.com').includes('leeway') && mn('leeway.example.com').includes('leeway.local') && mn('MacBook.local').includes('macbook.local') && mn('MacBook.local').includes('macbook') && mn('').length === 0);
+  check(`https on a loopback address, localhost, *.localhost, 0.0.0.0, with a trailing dot, or this machine's single-label or .local host name (${hostNames.length} forms): no card link and no elicitation (no challenge is trusted there)`, hostNames.length === 3 && localHttps.every((r) => r.ok), localHttps.filter((r) => !r.ok).map((r) => r.b).join(' | '));
   process.env.LEEWAY_DECISION_BASE_URL = 'https://leeway.example.com/base/path';
   check('a plain https base URL with a base path still works (the card, the elicitation preview and doctor)', decisions.elicitationLinkProblem() === null && decidePageFor(id)?.url.startsWith('https://leeway.example.com/base/path/decide?t=') && Boolean(elicitationParams(id)) && /✓/.test(await row()));
   process.env.LEEWAY_DECISION_BASE_URL = BASE;

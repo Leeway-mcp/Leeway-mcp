@@ -598,15 +598,19 @@ function loopbackTarget(u) {
   if (u.pathname !== '/' && u.pathname !== '') return { problem: 'LEEWAY_DECISION_BASE_URL is a loopback address with a path, and Leeway\'s decision listener serves /decide at the root' };
   return { addr, port: Number(u.port || 80) };
 }
-// a name of this machine: a loopback address, localhost, *.localhost, 0.0.0.0, or this machine's own host name (full or
-// its first label, with or without .local); one trailing dot is ignored (localhost. is localhost)
-function machineNames() {
+// a name of this machine: a loopback address, localhost, *.localhost, 0.0.0.0, or this machine's own host name where it
+// is a local name: a single label or a .local name (and the .local forms of it); one trailing dot is ignored (localhost.
+// is localhost). A fully qualified host name stays usable: a public name with a publicly trusted certificate (a VPS
+// named after its domain) is a real https host.
+function machineNames(name) {
   let h = '';
-  try { h = String(os.hostname() || '').toLowerCase().replace(/\.$/, ''); } catch { h = ''; }
+  try { h = String((name === undefined ? os.hostname() : name) || '').toLowerCase().replace(/\.$/, ''); } catch { h = ''; }
   if (!h) return [];
   const first = h.split('.')[0];
-  return [...new Set([h, first, `${h}.local`, `${first}.local`])].filter(Boolean);
+  return [...new Set([...(!h.includes('.') || h.endsWith('.local') ? [h] : []), first, `${first}.local`, ...(h.endsWith('.local') ? [] : [`${h}.local`])])].filter(Boolean);
 }
+/** Test hook: the names of this machine (machineNames) for a given host name. */
+export const _machineNamesFor = (name) => machineNames(name);
 const localName = (h) => { const x = normAddr(h).replace(/\.$/, ''); return x === 'localhost' || x.endsWith('.localhost') || x === '::1' || x === '0.0.0.0' || /^127(\.\d{1,3}){3}$/.test(x) || machineNames().includes(x); };
 const fresh = (c, now) => Boolean(c && now - c.at < (c.ok ? ATTEST_OK_MS : ATTEST_BAD_MS));
 
