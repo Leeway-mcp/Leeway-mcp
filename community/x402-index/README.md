@@ -107,7 +107,9 @@ options, come first.
 
 The **endpoint key** is what is published, never the raw listed URL: scheme, host (lower case, no default port), path
 and query, without the fragment, credentials, or query parameters whose name looks like a secret (`api_key`, `token`,
-`key`, `secret`, `sig`, `signature`, `password`, `session` and similar).
+`key`, `secret`, `sig`, `signature`, `password`, `session` and similar). A URL longer than 2048 characters has no key
+and is not kept. Network names are compared in CAIP-2 form (`base` and `eip155:8453` are one network) with the same
+table as the Leeway server (`lib.mjs` `NETWORK_ALIASES`, checked against `server/src/x402-networks.js`).
 
 ## Method (method version 2.1.0)
 
