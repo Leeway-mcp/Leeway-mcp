@@ -26,6 +26,7 @@ Additions to the ledger export and to recipient screening, both shipped in 1.0.0
 - CSV formula guard: the first character is checked after leading whitespace (`\s`, U+00A0, U+3000, a byte-order mark), and the fullwidth `＝ ＋ － ＠` are guarded too.
 - `ledger export --out`: the summary line on stderr prints the exact total and the total rounded half-up to cents (`total USD 6.6 exact, $6.60 rounded to cents`); 1.4.0 printed the cents only (`total USD 6.60`). Scripts that read that line should read the manifest's `totals.usd` (exact) instead.
 - CSV formula guard: only real numbers are exempt from the leading `'`. Before this change, the `seq` and `usd_value` columns were exempt whatever their content, which mattered only for a broken ledger.
+- **Bundled OFAC SDN list refreshed** with `npm run update-sanctions` to the list dated 2026-12-10 (19,635 SDN entries; SDN.XML SHA-256 `741826d2ddc3ec608c71eaa76b39031020dfd82808036b88aaff607ade464682`, equal to the Digest header of OFAC's export URL). The 0x address set is unchanged: 127 addresses, the same addresses digest. `BUNDLED_PIN` in `server/src/sanctions.js` moves with it.
 
 Tests: `server/test/ledger-export-manifest.js` and `server/test/screening-pin.js` (new); `server/test/ledger-export.js` updated for v2.
 

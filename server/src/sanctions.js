@@ -51,9 +51,9 @@ export const STALE_DAYS = 30;
  * anything else was edited, truncated or replaced, and screening fails closed.
  */
 export const BUNDLED_PIN = {
-  list_date: '2026-12-02',
+  list_date: '2026-12-10',
   count: 127,
-  sha256: '9f16afc9ae4af5bd81f984ceccc81774dbd3218def62bcd553dfd1e3aea87274',
+  sha256: '741826d2ddc3ec608c71eaa76b39031020dfd82808036b88aaff607ade464682',
   addresses_sha256: '6ec2fbc563843e93a197e132d867979385caaa29f1397fbbe534817c2964ed31',
 };
 const MAX_BYTES = 8 * 1024 * 1024;
