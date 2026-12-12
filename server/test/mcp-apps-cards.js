@@ -289,6 +289,39 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   check('the decision page escapes the merchant, summary and reason (no element, attribute or form injected)', g.r.status === 200 && !/<img|<script>alert|<svg|<form action=\/\/evil|<\/pre><form/.test(g.html) && g.html.includes('&lt;script&gt;alert(2)&lt;/script&gt;') && g.html.includes('&lt;svg onload=alert(3)&gt;') && (g.html.match(/<form /g) || []).length === 1);
 }
 
+/* ================= the base URL: no credentials, the link's shape (doctor and the card agree) ================= */
+{
+  const id = p1.out.approval_id;
+  const { elicitationParams } = await import('../src/elicit.js');
+  const { doctor } = await import('../src/console.js');
+  const row = async () => { const out = []; await doctor({ env: { ...process.env, LEEWAY_MCP_APPS: 'preview' }, out: (s) => out.push(String(s)) }); return out.join('\n').split('\n').filter((l) => /approval card decision page/.test(l)).join(' '); };
+  const port = ds.address().port;
+  const bases = [
+    ['https://owner:hunter2pw@leeway.example.com', /user name or password/],
+    ['https://owner@leeway.example.com', /user name or password/],
+    [`http://owner:hunter2pw@127.0.0.1:${port}`, /user name or password/],
+    ['https://lee_way.example.com', /shape/],
+    ['https://[2001:db8::1]', /shape/],
+    ['https://bücher.example', /shape/],
+    ['https://leeway.example.com/a b', /shape/],
+    ['https://leeway.example.com/x?y=1', /shape/],
+    ['https://leeway.example.com/x#y', /shape/],
+  ];
+  const results = [];
+  for (const [b, why] of bases) {
+    process.env.LEEWAY_DECISION_BASE_URL = b;
+    const problem = decisions.elicitationLinkProblem();
+    results.push({ b, ok: why.test(String(problem)) && decidePageFor(id) === null && elicitationParams(id) === null && !String(problem).includes('hunter2pw') && !String(problem).includes(b) });
+  }
+  check(`elicitationLinkProblem refuses a base URL with a user name or password and ${bases.length - 3} that do not fit the link pattern; no card link and no elicitation for any of them`, results.every((r) => r.ok), results.filter((r) => !r.ok).map((r) => r.b).join(' | '));
+  const doctorRows = [];
+  for (const b of [bases[0][0], bases[3][0], bases[4][0]]) { process.env.LEEWAY_DECISION_BASE_URL = b; doctorRows.push(await row()); }
+  check('doctor agrees with the card for those base URLs (no decision-page button) and never prints the credentials', doctorRows.every((r) => /no decision-page button/.test(r) && !/✓/.test(r)) && doctorRows.every((r) => !r.includes('hunter2pw')), doctorRows.join(' || ').slice(0, 400));
+  process.env.LEEWAY_DECISION_BASE_URL = 'https://leeway.example.com/base/path';
+  check('a plain https base URL with a base path still works (the card, the elicitation preview and doctor)', decisions.elicitationLinkProblem() === null && decidePageFor(id)?.url.startsWith('https://leeway.example.com/base/path/decide?t=') && Boolean(elicitationParams(id)) && /✓/.test(await row()));
+  process.env.LEEWAY_DECISION_BASE_URL = BASE;
+}
+
 /* ================= the chain where the passphrase is typed ================= */
 {
   const { approvalLines, formats, plainOf } = await import('../src/content.js');

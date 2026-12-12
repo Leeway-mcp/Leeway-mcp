@@ -32,7 +32,7 @@
 // approve, no tool decides, and nothing is embedded: the card's CSP keeps frame-src 'none' and /decide refuses framing.
 import crypto from 'node:crypto';
 import { configErrors, mcpAppsSetting } from './config.js';
-import { elicitationLink } from './decisions.js';
+import { elicitationLink, DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE } from './decisions.js';
 import { getApproval, getApprovalRecord, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
 import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './telegram.js';
 import { teamEnabled, linkCanApprove } from './team.js';
@@ -110,12 +110,11 @@ export function decideFor({ tg = { enabled: telegramEnabled, username: telegramB
 }
 
 /**
- * The decision-page URL the card's button opens (LEEWAY_MCP_APPS=preview). The same pattern is checked again inside the
- * card: https on any host, or http on a loopback address; an optional base path; then /decide?t=<one token>. No
- * credentials, no fragment, no other parameter, no other scheme.
+ * The decision-page URL the card's button opens (LEEWAY_MCP_APPS=preview): decisions.js DECIDE_PAGE_SOURCE, checked again
+ * inside the card. https on any plain host, or http on a loopback address; an optional base path; then /decide?t=<one
+ * token>. No credentials, no fragment, no other parameter, no other scheme.
  */
-export const DECIDE_PAGE_SOURCE = String.raw`^(https:\/\/[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?|http:\/\/(?:127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(?::[0-9]{1,5})?)(?:\/[A-Za-z0-9._~-]{1,64}){0,8}\/decide\?t=[A-Za-z0-9_-]{10,1200}\.[A-Za-z0-9_-]{43}$`;
-export const DECIDE_PAGE_RE = new RegExp(DECIDE_PAGE_SOURCE);
+export { DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE };
 
 /**
  * `decide.page` for a pending approval: { url, expires_at } of a chat-client approve link to the owner's own decision

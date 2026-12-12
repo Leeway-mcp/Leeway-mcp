@@ -131,8 +131,20 @@ export function mintToken(record, decision, now = Date.now(), { channel = null }
 export const ELICIT_CHANNEL = 'elicit';
 
 /**
+ * The one shape a chat-client link may have (the MCP Apps card checks it again in the view, card.js): https on a plain
+ * DNS name or IPv4 address, or http on a loopback address; an optional port and base path of plain segments; then
+ * /decide?t=<one token>. No credentials, no fragment, no other parameter, no other scheme.
+ */
+export const DECIDE_PAGE_SOURCE = String.raw`^(https:\/\/[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?|http:\/\/(?:127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(?::[0-9]{1,5})?)(?:\/[A-Za-z0-9._~-]{1,64}){0,8}\/decide\?t=[A-Za-z0-9_-]{10,1200}\.[A-Za-z0-9_-]{43}$`;
+export const DECIDE_PAGE_RE = new RegExp(DECIDE_PAGE_SOURCE);
+// a token of the right shape (never valid): a base URL is usable for chat-client links only if a link on it fits the pattern
+const SHAPE_TOKEN = `${'A'.repeat(300)}.${'A'.repeat(43)}`;
+
+/**
  * Why a chat-client link cannot be minted right now, or null when it can: decision links on, an owner key whose
- * encrypted file is on this server, a base URL the passphrase may travel to, and no team setting.
+ * encrypted file is on this server, a base URL the passphrase may travel to, with no user name or password, on which
+ * a link fits DECIDE_PAGE_RE (so doctor, the start-up log and the card agree), and no team setting. The messages never
+ * repeat the base URL (it may carry credentials).
  */
 export function elicitationLinkProblem() {
   if (!decisionLinksEnabled()) return 'decision links are off (LEEWAY_DECISION_BASE_URL and decision-secret init)';
@@ -140,9 +152,11 @@ export function elicitationLinkProblem() {
   if (!ownerKeyConfigured()) return 'no owner key: the page would approve with a code the agent could read (run leeway-mcp owner-key init)';
   if (!fs.existsSync(ownerKeyFile)) return 'the encrypted owner key file is not on this server, so the decision page cannot sign an approval';
   const base = decisionBaseUrl();
-  let host = '';
-  try { host = new URL(base).hostname; } catch { return 'LEEWAY_DECISION_BASE_URL is not a URL'; }
-  if (!(base.startsWith('https://') || (base.startsWith('http://') && loopbackHost(host)))) return 'LEEWAY_DECISION_BASE_URL is plain http on a non-loopback host: the page would refuse the passphrase';
+  let u;
+  try { u = new URL(base); } catch { return 'LEEWAY_DECISION_BASE_URL is not a URL'; }
+  if (u.username || u.password) return 'LEEWAY_DECISION_BASE_URL carries a user name or password: a link handed to the MCP client would carry them too (remove them from the base URL)';
+  if (!(base.startsWith('https://') || (base.startsWith('http://') && loopbackHost(u.hostname)))) return 'LEEWAY_DECISION_BASE_URL is plain http on a non-loopback host: the page would refuse the passphrase';
+  if (!DECIDE_PAGE_RE.test(`${base}/decide?t=${SHAPE_TOKEN}`)) return 'LEEWAY_DECISION_BASE_URL does not have the shape a chat-client link needs: https on a plain DNS name or IPv4 address, or http on 127.x.x.x, localhost or [::1]; an optional port; a path of plain segments (letters, digits, . _ ~ -); no query or fragment';
   return null;
 }
 
