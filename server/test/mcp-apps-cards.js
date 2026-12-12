@@ -359,10 +359,18 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   const noToken = () => seen.every((u) => !/[?&]t=/.test(u) && !/decide/.test(u));
 
   const own = await at(LOCAL);
-  check('this process\'s own decision listener is bound to exactly the base address and port: the card offers the page', own.why === null && own.page?.url.startsWith(`${LOCAL}/decide?t=`), own.why);
-  decisions._forgetDecisionPageState(); // from here on this process serves nothing itself, as when another process serves the page
-  const genuine = await at(LOCAL);
-  check('a genuine Leeway listener (not this process\'s) answers the challenge keyed with the decision secret: the page is still offered', genuine.why === null && genuine.page?.url.startsWith(`${LOCAL}/decide?t=`), genuine.why);
+  const later = decisions.decisionPageProblem(Date.now() + 60_000);
+  check('this process\'s own decision listener at the base address still has to answer the challenge: offered after its answer, and once that answer is stale the bind alone offers nothing', own.why === null && own.page?.url.startsWith(`${LOCAL}/decide?t=`) && /not checked yet/.test(String(later)), `${own.why} / ${later}`);
+  decisions._forgetDecisionPageState();
+  // a genuine Leeway decision server in another process (`leeway-mcp decisions`, same decision secret)
+  const { spawn } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const other = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url)), 'decisions', '--port', '0'], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let otherLog = '';
+  const OTHER = await new Promise((ok) => { other.stderr.on('data', (d) => { otherLog += d; const m = /served at (http:\/\/127\.0\.0\.1:\d+)\/decide/.exec(otherLog); if (m) ok(m[1]); }); other.on('exit', () => ok(null)); setTimeout(() => ok(null), 40000); });
+  const genuine = OTHER ? await at(OTHER) : { why: `no decisions process: ${otherLog.slice(0, 200)}`, page: null };
+  other.kill();
+  check('a genuine Leeway decision server in another process answers the challenge keyed with the decision secret: the page is offered', genuine.why === null && genuine.page?.url.startsWith(`${OTHER}/decide?t=`), genuine.why);
   const sq = await at(SQ);
   check('a squatter on the base port gets no link: no button, and it never received a token', sq.page === null && /proved it is this Leeway's decision server/.test(sq.why) && seen.some((u) => u.startsWith('/attest?n=')) && noToken(), sq.why);
   const rl = await at(RL);

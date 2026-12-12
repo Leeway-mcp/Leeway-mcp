@@ -509,13 +509,13 @@ export async function handlePasskeyEnroll(req, res, url) {
 /* ---------------- who answers at a loopback base URL (chat-client links: card.js and elicit.js) ---------------- */
 // A loopback base URL is an address, not an identity: the process listening on that port may not be this Leeway. So
 // a chat-client link (the MCP Apps card's decision page, the elicitation prompt) goes out on a plain-http loopback base
-// URL only when
-//   - this process's own decision listener (startDecisionServer) is bound to exactly that address and port, or
-//   - the process listening there proves it holds the decision-link secret: GET /attest?n=<fresh nonce> must answer
-//     HMAC(attest key, nonce, the local address and port the request arrived on). The attest key is derived from the
-//     secret under its own label, so the answer mints and checks nothing else. Binding it to the arrival address and
-//     port means a listener that relays the challenge to the real one elsewhere gets an answer that does not fit.
-//     The result is cached briefly (ATTEST_OK_MS, ATTEST_BAD_MS).
+// URL only when the process listening there proves it holds the decision-link secret: GET /attest?n=<fresh nonce>
+// must answer HMAC(attest key, nonce, the local address and port the request arrived on). The attest key is derived from
+// the secret under its own label, so the answer mints and checks nothing else. Binding it to the arrival address and port
+// means a listener that relays the challenge to the real one elsewhere gets an answer that does not fit. The challenge
+// runs even when this process's own decision listener is bound to that address and port: a bind is not proof that the
+// connection reaches it (another socket may share or take over the port on some platforms), the answer is. The result
+// is cached briefly (ATTEST_OK_MS, ATTEST_BAD_MS).
 // Never when this process tried to start its decision listener and could not (EADDRINUSE: something else holds the
 // port), never on `localhost` (it may resolve to 127.0.0.1 or ::1, so the browser could reach another listener than the
 // one checked), never on a loopback base URL with a path (Leeway's listener serves /decide at the root). In HTTP
@@ -525,7 +525,7 @@ const ATTEST_OK_MS = 15_000, ATTEST_BAD_MS = 5_000, ATTEST_TIMEOUT_MS = 2_000;
 const attestKey = () => (secret ? hmac(secret, ATTEST_LABEL) : null);
 const attestMac = (k, nonce, addr, port) => b64u(hmac(k, `${ATTEST_LABEL}\0${nonce}\0${addr}\0${port}`));
 const normAddr = (a) => String(a ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:(?=\d{1,3}(\.\d{1,3}){3}$)/, '');
-const listenerState = { own: null /* { addr, port } */, failed: null /* code of the last failed start */, transport: null /* 'http' in HTTP transport mode */ };
+const listenerState = { failed: null /* code of the last failed start of this process's decision listener */, transport: null /* 'http' in HTTP transport mode */ };
 const attested = new Map(); // "addr port" -> { ok, at }
 const attesting = new Map(); // "addr port" -> Promise<boolean>
 
@@ -549,7 +549,6 @@ function loopbackTarget(u) {
   if (u.pathname !== '/' && u.pathname !== '') return { problem: 'LEEWAY_DECISION_BASE_URL is a loopback address with a path, and Leeway\'s decision listener serves /decide at the root' };
   return { addr, port: Number(u.port || 80) };
 }
-const ownListenerAt = (t) => Boolean(listenerState.own && listenerState.own.addr === t.addr && listenerState.own.port === t.port);
 const fresh = (c, now) => Boolean(c && now - c.at < (c.ok ? ATTEST_OK_MS : ATTEST_BAD_MS));
 
 // one challenge to addr:port: true only for the right answer, false for anything else (no answer, timeout, wrong MAC)
@@ -577,9 +576,9 @@ function attest(addr, port) {
 /**
  * Why no chat-client link may be handed out right now (the MCP Apps card's decision page, the elicitation prompt), or
  * null when one may (see above): elicitationLinkProblem
- * first, then the transport and, on a plain-http loopback base URL, who answers there. Synchronous: for a listener that
- * is not this process's own it reads the last challenge result, which checkDecisionPage refreshes. The messages name
- * the loopback address and port only (never the base URL).
+ * first, then the transport and, on a plain-http loopback base URL, who answers there. Synchronous: it reads the last
+ * challenge result, which checkDecisionPage refreshes. The messages name the loopback address and port only (never the
+ * base URL).
  */
 export function decisionPageProblem(now = Date.now()) {
   const p = elicitationLinkProblem();
@@ -591,7 +590,6 @@ export function decisionPageProblem(now = Date.now()) {
   if (t.problem) return t.problem;
   const where = `${t.addr.includes(':') ? `[${t.addr}]` : t.addr}:${t.port}`;
   if (listenerState.failed) return `this process could not start its decision listener (${listenerState.failed}), so nothing vouches for what answers at ${where}`;
-  if (ownListenerAt(t)) return null;
   const c = attested.get(`${t.addr} ${t.port}`);
   if (fresh(c, now)) return c.ok ? null : `nothing at ${where} proved it is this Leeway's decision server (run \`leeway-mcp decisions\`, or set LEEWAY_DECISION_PORT on the stdio server)`;
   return `not checked yet whether ${where} is this Leeway's decision server`;
@@ -603,7 +601,7 @@ export async function checkDecisionPage() {
   const u = new URL(decisionBaseUrl());
   if (u.protocol !== 'http:' || listenerState.transport === 'http' || listenerState.failed) return decisionPageProblem();
   const t = loopbackTarget(u);
-  if (t.problem || ownListenerAt(t)) return decisionPageProblem();
+  if (t.problem) return decisionPageProblem();
   const key = `${t.addr} ${t.port}`;
   if (!fresh(attested.get(key), Date.now())) {
     if (!attesting.has(key)) attesting.set(key, attest(t.addr, t.port).then((ok) => { attested.set(key, { ok, at: Date.now() }); return ok; }).finally(() => attesting.delete(key)));
@@ -613,12 +611,12 @@ export async function checkDecisionPage() {
 }
 
 /** Test hook: forget the challenge results and this process's listener state, as a new process would start. */
-export function _forgetDecisionPageState() { attested.clear(); listenerState.own = null; listenerState.failed = null; listenerState.transport = null; }
+export function _forgetDecisionPageState() { attested.clear(); listenerState.failed = null; listenerState.transport = null; }
 
 /**
  * A listener that serves only /decide, /attest (the decision-page challenge) and /health. Used by `leeway-mcp decisions`
- * and the stdio server (LEEWAY_DECISION_PORT). Where it is bound, or that it could not start, is remembered for the MCP
- * Apps card (decisionPageProblem).
+ * and the stdio server (LEEWAY_DECISION_PORT). That it could not start is remembered: this process then hands out no
+ * chat-client link on a loopback base URL (decisionPageProblem).
  */
 export function startDecisionServer({ port, host = '127.0.0.1', log = () => {} } = {}) {
   const srv = http.createServer(async (req, res) => {
@@ -636,9 +634,7 @@ export function startDecisionServer({ port, host = '127.0.0.1', log = () => {} }
     srv.once('error', (e) => { listenerState.failed = e?.code || 'error'; bad(e); });
     srv.listen(Number(port), host, () => {
       const at = srv.address();
-      const mine = { addr: normAddr(at.address), port: at.port };
-      listenerState.own = mine; listenerState.failed = null;
-      srv.once('close', () => { if (listenerState.own === mine) listenerState.own = null; });
+      listenerState.failed = null;
       log(`decision links served at http://${host.includes(':') ? `[${host}]` : host}:${at.port}/decide`);
       ok(srv);
     });
