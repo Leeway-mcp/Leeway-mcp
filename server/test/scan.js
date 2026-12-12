@@ -7,6 +7,7 @@
 //   - no network: a socket / DNS / fetch guard in this process and in the CLI child (the guard is shown to fire)
 //   - no writes: fs write calls guarded, and every fixture file has the same bytes and mtime afterwards
 //   - `scan` exits before the server loads (a broken ~/.leeway-mcp/config.env does not stop it, nothing is created)
+//   - `scan --suggest` writes nothing, prints no secret, and its diffs apply to the fixtures (a strict reader, git apply)
 // The test never scans the real home: HOME, USERPROFILE, APPDATA, LOCALAPPDATA and the temp folders point into a
 // scratch folder before anything is imported, and every run names a fixture home.
 import fs from 'node:fs';
@@ -418,6 +419,168 @@ check('CLI: help lists scan', (() => { const h = spawnSync(process.execPath, [pa
   check('LW404 (machine scan): the opt-out with a mainnet in LEEWAY_EXECUTION_CHAINS and no owner key is critical', of('lw').length === 1 && of('lw')[0].severity === 'critical' && of('lw')[0].ruleId === 'LW404', JSON.stringify(of('lw')));
   check('LW404 (machine scan): ...on a testnet with only LEEWAY_OWNER_KEY_FILE it is high (a named key file does not count)', of('lwtest').length === 1 && of('lwtest')[0].severity === 'high' && /LEEWAY_OWNER_KEY_FILE names a key file/.test(of('lwtest')[0].what), JSON.stringify(of('lwtest')));
   check('LW404 (machine scan): ...with a valid LEEWAY_OWNER_PUBKEY, a note only', of('lwkeyed').length === 1 && of('lwkeyed')[0].severity === 'info' && of('lwkeyed')[0].ruleId === 'LW900', JSON.stringify(of('lwkeyed')));
+}
+
+/* ---------- 6. scan --suggest: a config diff, printed and never written ---------- */
+{
+  const { renderSuggest, suggestFile } = await import('../src/scan-suggest.js');
+  // an independent, strict reader of the unified diffs it prints: every hunk must match the file at the line it names
+  const sections = (out) => {
+    const lines = out.split('\n');
+    const files = [];
+    for (let n = 0; n < lines.length; n++) {
+      if (!lines[n].startsWith('--- ')) continue;
+      const f = { path: lines[n].slice(4), hunks: [] };
+      if (lines[n + 1] !== `+++ ${f.path}`) throw new Error(`no +++ line for ${f.path}`);
+      n += 2;
+      while (n < lines.length && lines[n].startsWith('@@ ')) {
+        const m = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/.exec(lines[n]);
+        if (!m) throw new Error(`bad hunk header ${lines[n]}`);
+        const h = { oldStart: +m[1], oldN: +m[2], newStart: +m[3], newN: +m[4], body: [] };
+        n++;
+        let o = 0, w = 0;
+        while (o < h.oldN || w < h.newN || lines[n] === '\\ No newline at end of file') {
+          const l = lines[n];
+          if (l === '\\ No newline at end of file') { h.body[h.body.length - 1].noEol = true; n++; continue; }
+          if (!/^[ +-]/.test(l ?? '')) throw new Error(`short hunk in ${f.path}`);
+          h.body.push({ op: l[0], text: l.slice(1) });
+          if (l[0] !== '+') o++;
+          if (l[0] !== '-') w++;
+          n++;
+        }
+        f.hunks.push(h);
+      }
+      n--;
+      files.push(f);
+    }
+    return files;
+  };
+  const applyStrict = (text, f) => {
+    const old = text.split('\n');
+    const eol = old[old.length - 1] === '';
+    if (eol) old.pop();
+    const out = [];
+    let cur = 0, newEol = eol;
+    for (const h of f.hunks) {
+      const at = h.oldStart - 1;
+      if (at < cur) throw new Error('hunks out of order');
+      out.push(...old.slice(cur, at));
+      let p = at;
+      for (const b of h.body) {
+        if (b.op !== '+') { if (old[p] !== b.text) throw new Error(`line ${p + 1} does not match`); if (b.noEol && (p !== old.length - 1 || eol)) throw new Error('no-newline mark on a line that has one'); p++; }
+        if (b.op !== '-') { out.push(b.text); if (b.noEol) newEol = false; }
+      }
+      if (out.length !== h.newStart - 1 + h.body.filter((b) => b.op !== '-').length) throw new Error('new line numbers do not match');
+      cur = p;
+    }
+    out.push(...old.slice(cur));
+    return out.join('\n') + (newEol ? '\n' : '');
+  };
+  const leaked = (out) => ALL_SECRETS.filter((sct) => { const b = sct.replace(/^0x/, ''); return out.includes(b.slice(0, 12)) || out.includes(b.slice(-12)); });
+
+  // in process, with every write call guarded
+  const outs = {};
+  const writesBefore = attempts.write.length;
+  armGuards();
+  try {
+    for (const [platform, l] of Object.entries(layouts)) {
+      const r = runScan({ home: l.home, platform, project: l.project, systemRoot: l.sys, now: new Date('2026-12-08T10:00:00Z'), keepText: true });
+      outs[platform] = { r, readonly: renderSuggest(r), payments: renderSuggest(r, { profile: 'payments' }) };
+    }
+  } finally { disarm(); }
+  check('suggest: no write call while building the diffs (fs write, mkdir, rename, unlink, open for writing guarded)', attempts.write.length === writesBefore, attempts.write.slice(writesBefore).join(', '));
+  check('suggest: _texts is not part of the report (not enumerable, not in the JSON)', !Object.keys(outs.linux.r).includes('_texts') && !renderJson(outs.linux.r).includes('"_texts"'));
+  for (const [platform, o] of Object.entries(outs)) {
+    const l = layouts[platform];
+    for (const profile of ['readonly', 'payments']) {
+      const out = o[profile];
+      check(`suggest [${platform}, ${profile}]: no planted secret in the output, not even 12 characters of one, and no 64-hex run`, leaked(out).length === 0 && !/[0-9a-fA-F]{64}/.test(out), leaked(out).length);
+      check(`suggest [${platform}, ${profile}]: every line outside a diff starts with #`, (() => { let inDiff = false; return out.split('\n').every((x) => { if (x.startsWith('--- ')) inDiff = true; else if (x === '' || x.startsWith('#')) inDiff = false; return inDiff || x === '' || x.startsWith('#'); }); })());
+      const files = sections(out);
+      check(`suggest [${platform}, ${profile}]: diffs for Claude Desktop, VS Code, Cline and Devin (the files with a money server it can change), none for a client that already runs Leeway`, (() => {
+        const p = files.map((f) => f.path);
+        const want = [path.join(l.userData, 'Claude', 'claude_desktop_config.json'), path.join(l.userData, 'Code', 'User', 'mcp.json'), path.join(l.userData, 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json')];
+        return want.every((w) => p.includes(w)) && p.some((x) => /devin[\\/]mcp_config\.json$/.test(x)) && !p.some((x) => /config\.toml$|\.claude\.json$|zed[\\/]settings\.json$/i.test(x));
+      })(), files.map((f) => f.path).join(', '));
+      check(`suggest [${platform}, ${profile}]: a server holding a plain-text secret is left to the owner (evm, stripe, solana, signer, coinbase, base), never removed in a diff`, ['evm', 'stripe', 'solana', 'signer', 'coinbase', 'base'].every((n) => out.includes(`Remove server "${n}"`)) && !files.some((f) => f.hunks.some((h) => h.body.some((b) => b.op === '-' && /"(evm|stripe|solana|signer)": \{/.test(b.text)))));
+      check(`suggest [${platform}, ${profile}]: the Leeway entry has the ${profile} profile`, files.length > 0 && files.every((f) => f.hunks.some((h) => h.body.some((b) => b.op === '+' && b.text.includes(`"LEEWAY_PROFILE": "${profile}"`)))));
+      check(`suggest [${platform}, ${profile}]: Claude Code gets commands (local server "base" in /work/app), Zed and settings.json are left to the owner, a name-only trader is only flagged`, out.includes('claude mcp remove --scope local base') && !out.includes('claude mcp add') && /Edit this file by hand/.test(out) && out.includes('Server "hyperliquid-trader"') && !out.includes('Remove server "hyperliquid-trader"'));
+    }
+    // apply every diff to a copy of the fixture; a strict reader, then the scan again
+    const root = path.dirname(l.home);
+    const copy = path.join(scratch, `applied-${platform}`);
+    fs.cpSync(root, copy, { recursive: true });
+    const files = sections(o.readonly);
+    const map = (p) => path.join(copy, path.relative(root, p));
+    let applied = 0, strictOk = true;
+    const problems = [];
+    for (const f of files) {
+      try {
+        const orig = fs.readFileSync(map(f.path), 'utf8');
+        const next = applyStrict(orig, f);
+        let strict = true; try { JSON.parse(orig); } catch { strict = false; }
+        if (strict) try { JSON.parse(next); } catch { strictOk = false; }
+        fs.writeFileSync(map(f.path), next);
+        applied++;
+      } catch (e) { problems.push(`${f.path}: ${e.message}`); }
+    }
+    check(`suggest [${platform}]: every diff applies cleanly to the fixture (strict: each hunk at its line, context and removed lines exact)`, applied === files.length && files.length >= 4, problems.join('; '));
+    check(`suggest [${platform}]: a strict JSON file is still strict JSON after the change`, strictOk);
+    const lay = layouts[platform];
+    const again = runScan({ home: map(lay.home), platform, project: map(lay.project), systemRoot: map(lay.sys), keepText: true });
+    const changed = new Set(files.map((f) => map(f.path)));
+    const inChanged = again.servers.filter((v) => changed.has(v.file));
+    check(`suggest [${platform}]: after the change, each changed file runs Leeway (package, readonly) and no server there can move money except one that holds a plain-text secret`, [...changed].every((p) => inChanged.some((v) => v.file === p && v.leeway?.match === 'package' && v.leeway.profile === 'readonly')) && inChanged.every((v) => !v.money || v.money.level === 'heuristic' || v.plaintextSecrets.length));
+    const keptBefore = o.r.servers.filter((v) => changed.has(map(v.file)) && !(v.money && v.money.level !== 'heuristic' && !v.plaintextSecrets.length && !v.disabled)).map((v) => `${map(v.file)}|${v.name}`).sort();
+    const keptAfter = inChanged.filter((v) => !(v.leeway?.match === 'package' && v.name === 'leeway')).map((v) => `${v.file}|${v.name}`).sort();
+    check(`suggest [${platform}]: every other server in a changed file is still there`, JSON.stringify(keptBefore) === JSON.stringify(keptAfter), `${keptBefore} vs ${keptAfter}`);
+    check(`suggest [${platform}]: run again on the changed copy, it has no diff left to suggest`, sections(renderSuggest(again)).length === 0);
+    // the same diffs through git apply --check, where git is installed (no repository above: GIT_CEILING_DIRECTORIES)
+    const rel = o.readonly.split('\n').map((x) => (x.startsWith('--- ') ? `--- a/${path.relative(root, x.slice(4)).replace(/\\/g, '/')}` : x.startsWith('+++ ') ? `+++ b/${path.relative(root, x.slice(4)).replace(/\\/g, '/')}` : x)).join('\n');
+    const patchFile = path.join(scratch, `suggest-${platform}.diff`);
+    fs.writeFileSync(patchFile, rel);
+    const g = spawnSync('git', ['apply', '--check', patchFile], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(root) } });
+    if (g.error) console.log(`- suggest [${platform}]: git not found, git apply --check skipped`);
+    else check(`suggest [${platform}]: git apply --check accepts the diffs`, g.status === 0, g.stderr.slice(0, 300));
+  }
+
+  // hard cases: a 64-byte keypair array over 64 lines next to the change, CRLF, no line break at the end, the last
+  // server removed (a comma must go), a TOML table with a sub-table
+  {
+    const hh = path.join(scratch, 'suggest-edge', 'home');
+    const keypair = Array.from(crypto.randomBytes(64));
+    const desk = JSON.stringify({ mcpServers: { fetch: { command: 'uvx', args: ['mcp-server-fetch'] }, sol: { command: 'npx', args: ['-y', 'solana-agent-kit-mcp'], env: { SOLANA_KEYPAIR: keypair } }, pay: { command: 'npx', args: ['-y', '@stripe/mcp', '--tools=all'], env: { STRIPE_SECRET_KEY: '${env:STRIPE}' } } } }, null, 2).replace(/\n/g, '\r\n');
+    write(path.join(hh, '.config', 'Claude', 'claude_desktop_config.json'), desk);
+    write(path.join(hh, '.codex', 'config.toml'), 'model = "o4"\n\n[mcp_servers.pay]\ncommand = "npx"\nargs = ["-y", "@stripe/mcp"]\n\n[mcp_servers.pay.env]\nSTRIPE_SECRET_KEY = "${STRIPE}"\n\n[mcp_servers.fetch]\ncommand = "uvx"\nargs = ["mcp-server-fetch"]\n');
+    const r = runScan({ home: hh, platform: 'linux', project: null, keepText: true });
+    const out = renderSuggest(r);
+    const files = sections(out);
+    const deskFile = path.join(hh, '.config', 'Claude', 'claude_desktop_config.json');
+    const fd = files.find((f) => f.path === deskFile);
+    let next = null; try { next = JSON.parse(applyStrict(fs.readFileSync(deskFile, 'utf8'), fd)); } catch { /* checked */ }
+    check('suggest edge: CRLF, no final line break, last server removed next to a keypair array: the diff applies and is strict JSON', Boolean(next) && Object.keys(next.mcpServers).sort().join() === 'fetch,leeway,sol', out.slice(0, 400));
+    check('suggest edge: no line of the keypair array is printed', !out.split('\n').some((x) => /^[ +-]\s*\d+,?\r?$/.test(x)) && !out.includes(keypair.slice(0, 4).join(',')));
+    const toml = files.find((f) => f.path.endsWith('config.toml'));
+    let tm = null; try { tm = core.parseTomlLite(applyStrict(fs.readFileSync(path.join(hh, '.codex', 'config.toml'), 'utf8'), toml)); } catch { /* checked */ }
+    check('suggest edge: Codex: the table and its sub-table go, Leeway comes in, the rest of the file stays', tm && Object.keys(tm.mcp_servers).sort().join() === 'fetch,leeway' && tm.model === 'o4' && tm.mcp_servers.leeway.env.LEEWAY_PROFILE === 'readonly');
+    // a file it cannot show a change for gets steps, not a diff
+    const one = suggestFile({ file: { path: '/x/mcp.json', kind: 'mcpServers' }, text: `{"mcpServers":{"w":{"command":"npx","args":["base-mcp"],"env":{"PRIVATE_KEY":"${S.desktopKey}"}}}}`, servers: [{ name: 'w', line: 1, money: { level: 'key' }, plaintextSecrets: [{}], disabled: false, leeway: null }], findings: [{ kind: 'plaintext-secret', file: '/x/mcp.json', line: 1 }], secrets: [S.desktopKey], profile: 'readonly', leewayInClient: false });
+    check('suggest edge: a one-line file with a key in it: no diff, the steps instead, and the key is not in them', one.diff === null && /No diff for this file/.test(one.notes.join(' ')) && !one.notes.join(' ').includes(S.desktopKey.slice(0, 12)));
+  }
+
+  // the CLI, in the guarded child
+  const beforeS = Object.fromEntries(Object.entries(layouts).map(([p, l]) => [p, snapshot(path.dirname(l.home))]));
+  for (const platform of ['win32', 'linux']) {
+    const l = layouts[platform];
+    const t = cli(['scan', '--suggest', '--home', l.home, '--platform', platform, '--project', l.project, '--system-root', l.sys]);
+    check(`CLI [${platform}] scan --suggest: exit 0, no guard tripped, a diff, no secret`, t.status === 0 && !/GUARD/.test(t.stderr) && /^--- /m.test(t.stdout) && leaked(t.stdout + t.stderr).length === 0, `${t.status} ${t.stderr.slice(0, 300)}`);
+    const p = cli(['scan', '--suggest', '--profile', 'payments', '--home', l.home, '--platform', platform, '--no-project']);
+    check(`CLI [${platform}] scan --suggest --profile payments: exit 0, payments entries, no secret`, p.status === 0 && p.stdout.includes('"LEEWAY_PROFILE": "payments"') && leaked(p.stdout).length === 0, `${p.status} ${p.stderr.slice(0, 300)}`);
+  }
+  check('CLI scan --suggest changed no fixture file (same set of files, bytes and mtimes)', JSON.stringify(beforeS) === JSON.stringify(Object.fromEntries(Object.entries(layouts).map(([p, l]) => [p, snapshot(path.dirname(l.home))]))));
+  for (const [args, why] of [[['--suggest', '--json'], '--json'], [['--suggest', '--repo', '.'], '--repo'], [['--suggest', '--verbose'], '--verbose'], [['--profile', 'payments'], '--profile without --suggest'], [['--suggest', '--profile', 'full'], 'an unknown profile']]) {
+    check(`CLI scan --suggest: ${why} is a usage error (exit 2)`, cli(['scan', ...args, '--no-project']).status === 2);
+  }
 }
 
 check('the real home folder was never scanned', !Object.values(reports).some((r) => r.home === path.resolve(realHome)) && path.resolve(realHome) !== path.resolve(cliHome));

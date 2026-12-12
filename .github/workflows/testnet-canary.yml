@@ -1,0 +1,46 @@
+name: Testnet canary (nightly)
+# The live `cdp` signer path on Base Sepolia once a night and on demand (server/scripts/testnet-canary.mjs, which runs
+# the signer E2E harness: docs/E2E-SIGNERS.md, "Nightly canary"). Testnet only: the chain and the amounts are fixed in
+# the script: a few testnet transfers of 0.001 USDC or 0.0001 ETH each, plus gas, per run.
+# The credentials are secrets of the protected `testnet-canary` environment, so only this job can read them, and only
+# on this repository's schedule or a manual run by someone with write access: no pull-request trigger of any kind,
+# and the job does not run in forks. Without them the job skips and says so in the job summary.
+# Checked by server/test/testnet-canary.js.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: testnet-canary
+  cancel-in-progress: false
+jobs:
+  canary:
+    name: cdp signer on Base Sepolia
+    if: github.repository == 'Leeway-mcp/Leeway-mcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: testnet-canary
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Install server dependencies (no install scripts)
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the canary (skips without credentials)
+        working-directory: server
+        env:
+          LEEWAY_E2E_CDP_API_KEY_ID: ${{ secrets.LEEWAY_E2E_CDP_API_KEY_ID }}
+          LEEWAY_E2E_CDP_API_KEY_SECRET: ${{ secrets.LEEWAY_E2E_CDP_API_KEY_SECRET }}
+          LEEWAY_E2E_CDP_WALLET_SECRET: ${{ secrets.LEEWAY_E2E_CDP_WALLET_SECRET }}
+          LEEWAY_E2E_KEY: ${{ secrets.LEEWAY_E2E_KEY }}
+          LEEWAY_E2E_CDP_ACCOUNT: ${{ vars.LEEWAY_E2E_CDP_ACCOUNT }}
+          LEEWAY_E2E_RECIPIENT: ${{ vars.LEEWAY_E2E_RECIPIENT }}
+        run: node scripts/testnet-canary.mjs

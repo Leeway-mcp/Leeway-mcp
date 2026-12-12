@@ -6,6 +6,8 @@
 //     node_modules/leeway-mcp and this checkout's python/leeway-guard on PYTHONPATH (leeway-guard is not on PyPI yet).
 //     Its end-to-end case (the offline demo: three payments covered by a session, one parked as a deferred tool call,
 //     approved by the owner, the ledger verified) runs when pydantic-ai-slim and mcp are installed, and skips otherwise.
+// LEEWAY_TEMPLATE_PACKAGE=<folder of an installed leeway-mcp tarball> (the nightly template run) runs `new` from that
+// package and links it in as node_modules/leeway-mcp instead of this checkout's server/.
 // Python: LEEWAY_TEMPLATE_PYTHON, else `python` (Windows) / `python3`. Without a Python 3.11+ (or without pytest), the
 // checks that need it are skipped with the reason, unless LEEWAY_TEMPLATE_TESTS=required (CI), where that fails.
 import fs from 'node:fs';
@@ -20,6 +22,12 @@ const ROOT = path.join(SERVER, '..');
 const REQUIRED = process.env.LEEWAY_TEMPLATE_TESTS === 'required';
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; return Boolean(cond); };
+// the leeway-mcp that runs `new` and serves the project: this checkout, or an installed packed package
+const PKG = process.env.LEEWAY_TEMPLATE_PACKAGE ? fs.realpathSync(process.env.LEEWAY_TEMPLATE_PACKAGE) : SERVER;
+if (PKG !== SERVER) {
+  const pv = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
+  if (!check(`running from the packed package ${PKG} (leeway-mcp ${pv.version}, no test/ folder)`, pv.name === 'leeway-mcp' && pv.version === JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8')).version && !fs.existsSync(path.join(PKG, 'test')))) process.exit(1);
+}
 const skip = (what, why) => { console.log(`- ${what}: ${REQUIRED ? 'required here' : 'skipped'} (${why})`); if (REQUIRED) failed++; };
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-tpl-pyai-')));
@@ -37,7 +45,7 @@ mod.syncBuiltinESMExports();
 const done = (code) => { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows */ } process.exit(code); };
 
 /* ---------- 1. new ---------- */
-const made = spawnSync(process.execPath, ['--require', guard, path.join(SERVER, 'src', 'index.js'), 'new', 'pydantic-ai', 'demo'], { cwd: work, env, encoding: 'utf8', timeout: 60_000 });
+const made = spawnSync(process.execPath, ['--require', guard, path.join(PKG, 'src', 'index.js'), 'new', 'pydantic-ai', 'demo'], { cwd: work, env, encoding: 'utf8', timeout: 60_000 });
 check('`leeway-mcp new pydantic-ai demo`: exit 0, no socket', made.status === 0 && !/GUARD/.test(made.stderr), `${made.status} ${made.stderr}`);
 check('...prints the next three commands and the Python step', /Next:\n {2}cd demo\n {2}npm install\n {2}npm start\n/.test(made.stdout.replace(/\r/g, '')) && /requirements\.txt/.test(made.stdout), made.stdout);
 const demo = path.join(work, 'demo');
@@ -84,9 +92,9 @@ const hasPytest = py(['-c', 'import pytest']).status === 0;
 if (!hasPytest) {
   skip('the project\'s npm test (pytest)', `pytest is not installed for ${pyCmd}`);
 } else {
-  // this checkout's server as node_modules/leeway-mcp (a junction on Windows: no admin rights needed)
+  // this checkout's server (or the packed package) as node_modules/leeway-mcp (a junction on Windows: no admin rights needed)
   fs.mkdirSync(path.join(demo, 'node_modules'));
-  fs.symlinkSync(SERVER, path.join(demo, 'node_modules', 'leeway-mcp'), process.platform === 'win32' ? 'junction' : 'dir');
+  fs.symlinkSync(PKG, path.join(demo, 'node_modules', 'leeway-mcp'), process.platform === 'win32' ? 'junction' : 'dir');
   const pyPath = path.join(ROOT, 'python', 'leeway-guard', 'src');
   const deps = py(['-c', 'import pydantic_ai, mcp, leeway_guard.pydantic_ai; print(pydantic_ai.__version__)'], { env: { PYTHONPATH: pyPath } });
   const t0 = Date.now();

@@ -34,12 +34,15 @@ check('site/try/transcript.json matches a fresh --yes and --no run (ids, times, 
 {
   // the check catches a changed Leeway line, and ignores what changes on every run
   const tampered = structuredClone(committed);
-  const ev = tampered.runs.deny.steps.find((s) => s.n === '4/7').events.find((e) => e.role === 'leeway');
+  const ev = tampered.runs.deny.steps.find((s) => s.n === '4/8').events.find((e) => e.role === 'leeway');
   ev.lines[0] = ev.lines[0].replace('blocked', 'paid');
   check('the sync check fails when a Leeway line differs', checkSync(tampered, fresh) !== null);
-  const id = committed.runs.approve.decision && committed.runs.approve.steps.find((s) => s.n === '2/7').events.find((e) => e.role === 'leeway').result.approval_id;
+  const id = committed.runs.approve.decision && committed.runs.approve.steps.find((s) => s.n === '2/8').events.find((e) => e.role === 'leeway').result.approval_id;
   const reIded = JSON.parse(JSON.stringify(committed).split(id).join('0123456789ABCDEF'));
   check('the sync check ignores a different approval id', checkSync(reIded, committed) === null);
+  const sid = committed.runs.approve.steps.find((s) => s.n === '7/8').events.find((e) => e.tool === 'session start').result.id;
+  const reSid = JSON.parse(JSON.stringify(committed).split(sid).join('S0123456789ABCDEF'));
+  check('the sync check ignores a different session id', /^S[0-9A-F]{16}$/.test(sid) && checkSync(reSid, committed) === null);
   const extra = structuredClone(committed); extra.runs.approve.steps[1].events.push({ role: 'leeway', tool: 'x402_pay', lines: ['status: paid'] });
   check('the sync check fails when an event is added', checkSync(extra, fresh) !== null);
 }
@@ -51,23 +54,29 @@ const { approve, deny } = committed.runs;
 const step = (run, n) => run.steps.find((s) => s.n === n);
 const answer = (run, n, tool = 'x402_pay') => step(run, n).events.filter((e) => e.role === 'leeway' && e.tool === tool).at(-1)?.result;
 check('two runs: approve (--yes) and deny (--no)', approve.decision === 'approve' && deny.decision === 'deny'
-  && step(approve, '3/7').events.some((e) => e.role === 'you' && e.via === '--yes') && step(deny, '3/7').events.some((e) => e.role === 'you' && e.via === '--no'));
+  && step(approve, '3/8').events.some((e) => e.role === 'you' && e.via === '--yes') && step(deny, '3/8').events.some((e) => e.role === 'you' && e.via === '--no'));
 for (const [name, run] of Object.entries(committed.runs)) {
-  check(`${name}: setup and 7 steps`, run.steps.length === 8 && run.steps.slice(1).every((s, i) => s.n === `${i + 1}/7`));
-  check(`${name}: micro-payments paid by policy`, step(run, '1/7').events.filter((e) => e.role === 'leeway').every((e) => e.result.status === 'paid' && e.result.approved_by === 'policy'));
-  const big = answer(run, '2/7');
+  check(`${name}: setup and 8 steps`, run.steps.length === 9 && run.steps.slice(1).every((s, i) => s.n === `${i + 1}/8`));
+  check(`${name}: micro-payments paid by policy`, step(run, '1/8').events.filter((e) => e.role === 'leeway').every((e) => e.result.status === 'paid' && e.result.approved_by === 'policy'));
+  const big = answer(run, '2/8');
   check(`${name}: the $4 payment waits for the owner`, big.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(big.approval_id));
-  check(`${name}: the denylisted counterparty is denied`, answer(run, '5/7').status === 'blocked' && answer(run, '5/7').policy?.decision === 'deny');
-  check(`${name}: the injected tool does not exist and the limits hold`, /not found/.test(answer(run, '6/7', 'set_spending_limit').error) && answer(run, '6/7', 'my_budget').perTxLimitUsd === 2);
+  check(`${name}: the denylisted counterparty is denied`, answer(run, '5/8').status === 'blocked' && answer(run, '5/8').policy?.decision === 'deny');
+  check(`${name}: the injected tool does not exist and the limits hold`, /not found/.test(answer(run, '6/8', 'set_spending_limit').error) && answer(run, '6/8', 'my_budget').perTxLimitUsd === 2);
+  {
+    const s7 = step(run, '7/8').events.filter((e) => e.role === 'leeway');
+    const sid = s7.find((e) => e.tool === 'session start')?.result?.id;
+    const pays = s7.filter((e) => e.tool === 'x402_pay').map((e) => e.result);
+    check(`${name}: step 7: ten calls covered by one session, the call before it and the eleventh wait for the owner`, pays.length === 12 && pays.slice(1, 11).every((r) => r.status === 'paid' && r.approved_by === `session:${sid}`) && [pays[0], pays[11]].every((r) => r.status === 'pending_approval'));
+  }
   check(`${name}: verify_ledger ok, nothing refused, state removed`, run.ledger.verify.ok === true && run.network.refused.length === 0 && run.state.removed === true);
 }
-const aid = answer(approve, '2/7').approval_id, did = answer(deny, '2/7').approval_id;
-check('approve branch: the retry is paid with the approval id', answer(approve, '4/7').status === 'paid' && answer(approve, '4/7').approved_by === aid);
-check('deny branch: the retry is blocked', answer(deny, '4/7').status === 'blocked' && answer(deny, '4/7').reason.includes(did));
+const aid = answer(approve, '2/8').approval_id, did = answer(deny, '2/8').approval_id;
+check('approve branch: the retry is paid with the approval id', answer(approve, '4/8').status === 'paid' && answer(approve, '4/8').approved_by === aid);
+check('deny branch: the retry is blocked', answer(deny, '4/8').status === 'blocked' && answer(deny, '4/8').reason.includes(did));
 {
   // the page plays the approve run up to the decision and then switches: the runs must agree until then
   const na = normalise(committed).runs.approve, nd = normalise(committed).runs.deny;
-  const upTo = (r) => { const s3 = r.steps.findIndex((s) => s.n === '3/7'); const you = r.steps[s3].events.findIndex((e) => e.role === 'you'); return [...r.steps.slice(0, s3), { ...r.steps[s3], events: r.steps[s3].events.slice(0, you) }]; };
+  const upTo = (r) => { const s3 = r.steps.findIndex((s) => s.n === '3/8'); const you = r.steps[s3].events.findIndex((e) => e.role === 'you'); return [...r.steps.slice(0, s3), { ...r.steps[s3], events: r.steps[s3].events.slice(0, you) }]; };
   const d = firstDiff(upTo(na), upTo(nd));
   check('the two runs are the same up to the decision (ids, times, paths aside)', d === null, d && d.path);
 }
@@ -196,7 +205,7 @@ async function walk(browser, origin, { width, height, decision, via, reduced, sh
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }]);
   await page.goto(`${origin}/try.html`, { waitUntil: 'networkidle0', timeout: 45_000 });
   await page.waitForSelector('#play:not([disabled])', { timeout: 15_000 });
-  check(`${name}: the rail lists the 7 step titles from the JSON`, JSON.stringify(await page.$$eval('#rail li span', (n) => n.map((x) => x.textContent))) === JSON.stringify(run.steps.filter((s) => s.n).map((s) => s.title)));
+  check(`${name}: the rail lists the 8 step titles from the JSON`, JSON.stringify(await page.$$eval('#rail li span', (n) => n.map((x) => x.textContent))) === JSON.stringify(run.steps.filter((s) => s.n).map((s) => s.title)));
   if (shots && tag === 'a') await page.screenshot({ path: path.join(shots, `try-${width}-start.png`), fullPage: false });
   if (via === 'keyboard') { await page.focus('#play'); await page.keyboard.press('Enter'); } else await page.click('#play');
   const until = async (sel, ms = 90_000) => {
@@ -233,12 +242,12 @@ async function walk(browser, origin, { width, height, decision, via, reduced, sh
   const bad = dom.lines.filter((l) => !allowed.has(l) && !l.split(' · ').every((p) => allowed.has(p)));
   check(`${name}: every terminal line is a string of the ${decision} run (or fields joined as src/try.js prints them)`, dom.lines.length > 30 && bad.length === 0, bad.slice(0, 3).join(' | '));
   check(`${name}: headings are the run's step titles`, JSON.stringify(dom.heads) === JSON.stringify(run.steps.map((s) => (s.n ? `${s.n}  ${s.title}` : s.title))));
-  const card = step(run, '3/7').events.find((e) => e.source);
+  const card = step(run, '3/8').events.find((e) => e.source);
   check(`${name}: the approval request is the run's approval text`, dom.cards.length === 1 && JSON.stringify(dom.cards[0]) === JSON.stringify(card.lines.filter(Boolean)) && dom.src[0] === card.source);
-  const id = answer(run, '2/7').approval_id, otherId = answer(other, '2/7').approval_id;
+  const id = answer(run, '2/8').approval_id, otherId = answer(other, '2/8').approval_id;
   check(`${name}: every id on screen is the ${decision} run's (${id})`, dom.all.includes(id) && !dom.all.includes(otherId));
   const four = dom.lines.filter((l) => l.startsWith('status: ')).map((l) => l.split(' · ')[0]);
-  check(`${name}: step 4 answer is ${decision === 'approve' ? 'paid' : 'blocked'}`, four[4] === `status: ${answer(run, '4/7').status}`, four.join(','));
+  check(`${name}: step 4 answer is ${decision === 'approve' ? 'paid' : 'blocked'}`, four[4] === `status: ${answer(run, '4/8').status}`, four.join(','));
   check(`${name}: the decision line is the run's`, dom.lines.includes(`${decision} (${decision === 'approve' ? '--yes' : '--no'})`));
   if (reduced) check(`${name}: no animation with reduced motion`, dom.animated === 0, String(dom.animated));
   check(`${name}: no horizontal scroll`, dom.scrollW <= dom.vw && dom.wide.length === 0, `${dom.scrollW} > ${dom.vw} ${dom.wide.join(' ')}`);

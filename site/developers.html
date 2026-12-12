@@ -279,7 +279,7 @@ npx leeway-mcp team log verify ledger.jsonl   <span class="c"># every vote, offl
           </article>
           <article class="dv-card" id="docker">
             <div class="dv-card__top"><h3>Docker</h3><span class="st st--new">1.0</span></div>
-            <p>Run Leeway isolated from the agent: non-root, read-only root filesystem, all state in the <code>/data</code> volume, no secret in the image. The image is not on GHCR yet (the v1.0.0 publish run failed). Build it from the checkout:</p>
+            <p>Run Leeway isolated from the agent: non-root, read-only root filesystem, all state in the <code>/data</code> volume, no secret in the image. No image is published yet: an anonymous pull from GHCR is not confirmed to work. Build it from the checkout:</p>
             <div class="code-card"><div class="code-card__bar"><span></span><span></span><span></span><em>deploy/docker</em></div>
 <pre><code>cp leeway.env.example leeway.env &amp;&amp; chmod 600 leeway.env
 docker compose build &amp;&amp; docker compose up -d leeway   <span class="c"># 127.0.0.1:3333</span>

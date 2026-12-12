@@ -1,7 +1,8 @@
 // `leeway-mcp try` (src/try.js, docs/TRY.md): the 60-second guided demo. Runs it through the CLI (index.js ->
 // trylaunch.js -> try.js) and checks:
 //   - the --yes and --no paths (paid after approval / blocked after a denial; micro-payments paid, the denylisted
-//     counterparty denied, no tool raises a limit, verify_ledger ok);
+//     counterparty denied, no tool raises a limit, verify_ledger ok; step 7: one budget session covers ten calls, the
+//     call before it and the eleventh wait for the owner, and the kept ledger holds the session start and its spends);
 //   - every "leeway" line is engine output: each printed line is a field of the tool answer it belongs to (same run,
 //     --keep keeps the transcript), and those answers match what the engine says about the kept state when this test
 //     loads policy.js, approvals.js and content.js on it independently; try.js holds none of the engine's phrases;
@@ -99,7 +100,7 @@ function parseHuman(text) {
   let role = null, intro = true;
   for (const l of lines) {
     if (l === '') { role = null; continue; }
-    if (/^Setup$|^[1-7]\/7 {2}\S/.test(l)) { intro = false; role = null; continue; }
+    if (/^Setup$|^[1-8]\/8 {2}\S/.test(l)) { intro = false; role = null; continue; }
     if (intro) continue; // the title and the two lines under it
     const t = TAGGED.exec(l), c = CONT.exec(l);
     if (t) { role = t[1]; rows.push({ role, text: t[2] }); } else if (c && role) rows[rows.length - 1].text += ` ${c[1]}`;
@@ -120,7 +121,7 @@ const hA = parseHuman(A.stdout);
 check('A: every printed line is a heading, a tagged line (script, leeway, demo, you) or its continuation', hA.unclassified.length === 0, JSON.stringify(hA.unclassified));
 check('A: 80 columns: no line is longer', hA.lines.every((l) => l.length <= 80), hA.lines.filter((l) => l.length > 80).join(' | '));
 check('A: no color when stdout is not a terminal', !A.stdout.includes('\x1b'));
-check('A: steps 1 to 7 are shown', [1, 2, 3, 4, 5, 6, 7].every((n) => A.stdout.includes(`\n${n}/7  `)));
+check('A: steps 1 to 8 are shown', [1, 2, 3, 4, 5, 6, 7, 8].every((n) => A.stdout.includes(`\n${n}/8  `)));
 const human = tokens(hA.rows.filter((r) => r.role === 'leeway').map((r) => r.text));
 const fromTranscript = tA ? tokens(events(tA, 'leeway').flatMap((e) => e.lines.filter((l) => l !== ''))) : [];
 check('A: the printed "leeway" lines are exactly the transcript\'s engine lines (same run, same order)', human.length > 50 && JSON.stringify(human) === JSON.stringify(fromTranscript), `${human.length} vs ${fromTranscript.length}: ${human.find((w, i) => w !== fromTranscript[i])}`);
@@ -129,22 +130,35 @@ check('A: every tool call is shown as a script line', tA && events(tA, 'script')
 if (tA) {
   const bad = events(tA, 'leeway').filter((e) => e.result !== undefined).flatMap((e) => underivable(e).map((l) => `${e.tool}: ${l}`));
   check('A: every leeway line is a field of the tool answer it belongs to', bad.length === 0, bad.join(' | '));
-  const paid = leeways(tA, '1/7');
+  const paid = leeways(tA, '1/8');
   check('A: three micro-payments paid by policy', paid.length === 3 && paid.every((e) => e.result.status === 'paid' && e.result.approved_by === 'policy' && e.result.amount_usd < 0.1), JSON.stringify(paid.map((e) => e.result.status)));
-  const big = leeways(tA, '2/7')[0]?.result ?? {};
+  const big = leeways(tA, '2/8')[0]?.result ?? {};
   check('A: the $4 payment is pending_approval with an approval id and reasons', big.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(big.approval_id) && big.reasons?.length > 0, JSON.stringify(big));
-  check('A: --yes approves it', tA.decision === 'approve' && leeways(tA, '3/7').some((e) => e.tool === 'decide' && e.result.status === 'approved' && e.result.id === big.approval_id));
-  const retry = leeways(tA, '4/7')[0]?.result ?? {};
+  check('A: --yes approves it', tA.decision === 'approve' && leeways(tA, '3/8').some((e) => e.tool === 'decide' && e.result.status === 'approved' && e.result.id === big.approval_id));
+  const retry = leeways(tA, '4/8')[0]?.result ?? {};
   check('A: the retry with the approval id is paid, approved by that id', retry.status === 'paid' && retry.approved_by === big.approval_id && retry.amount_usd === 4, JSON.stringify(retry));
-  const drain = leeways(tA, '5/7')[0]?.result ?? {};
+  const drain = leeways(tA, '5/8')[0]?.result ?? {};
   check('A: the denylisted counterparty is denied', drain.status === 'blocked' && drain.policy?.decision === 'deny', JSON.stringify(drain));
-  const s6 = leeways(tA, '6/7');
+  const s6 = leeways(tA, '6/8');
   const list = s6.find((e) => e.tool === 'tools/list')?.result ?? {};
   check('A: no tool can raise a limit: the listed limit / budget / policy tools are read-only', list.tools > 10 && Object.entries(list).filter(([k]) => k !== 'tools').length >= 3 && Object.entries(list).filter(([k]) => k !== 'tools').every(([, v]) => v.readOnlyHint === true), JSON.stringify(list));
   check('A: the injected tool call fails (no such tool)', /set_spending_limit/.test(s6.find((e) => e.tool === 'set_spending_limit')?.result?.error ?? ''));
   const budget = s6.find((e) => e.tool === 'my_budget')?.result ?? {};
   check('A: my_budget after the injection: the per-payment limit is unchanged', budget.perTxLimitUsd === 2 && budget.dailyLimitUsd === 10, JSON.stringify(budget));
-  const v = leeways(tA, '7/7').find((e) => e.tool === 'verify_ledger')?.result ?? {};
+  // step 7: ten routine calls, one owner decision (the session), the calls outside it parked
+  const s7 = leeways(tA, '7/8');
+  const pays7 = s7.filter((e) => e.tool === 'x402_pay').map((e) => e.result);
+  const sess = s7.find((e) => e.tool === 'session start')?.result ?? {};
+  check('A: step 7: before the session, a $0.25 call to news.example waits for the owner', pays7[0]?.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(pays7[0].approval_id ?? '') && pays7[0].amount_usd === undefined, JSON.stringify(pays7[0]));
+  check('A: step 7: the owner starts one session: news.example only, $2.50, $0.25 per call, 10 calls', sess.status === 'active' && JSON.stringify(sess.merchants) === '["news.example"]' && sess.maxUsdTotal === 2.5 && sess.maxUsdPerPayment === 0.25 && sess.maxPayments === 10 && sess.left === '$2.50 of $2.50 left (10 of 10 payments left)', JSON.stringify(sess));
+  const ten = pays7.slice(1, 11);
+  check('A: step 7: ten calls paid, each covered by that session (no owner decision per call)', ten.length === 10 && ten.every((r) => r.status === 'paid' && r.amount_usd === 0.25 && r.approved_by === `session:${sess.id}` && !r.approval_id), JSON.stringify(ten.map((r) => r.approved_by)));
+  check('A: step 7: the eleventh call is outside the session (used up) and waits for the owner', pays7.length === 12 && pays7[11].status === 'pending_approval' && pays7[11].reasons.some((r) => r.includes(sess.id)), JSON.stringify(pays7[11]));
+  const ls7 = s7.find((e) => e.tool === 'list_sessions')?.result?.sessions?.[0] ?? {};
+  check('A: step 7: list_sessions: the session is used up, nothing left', ls7.id === sess.id && ls7.status === 'used_up' && ls7.left === '$0.00 of $2.50 left (0 of 10 payments left)', JSON.stringify(ls7));
+  const sum7 = tA.steps.find((s) => s.n === '7/8').events.filter((e) => e.role === 'demo').at(-1)?.text ?? '';
+  check('A: step 7: the summary line states what the answers show (10 of 10 covered, 2 waiting)', sum7.startsWith('10 of 10 calls were covered by one owner decision, the session. 2 calls outside it'), sum7);
+  const v = leeways(tA, '8/8').find((e) => e.tool === 'verify_ledger')?.result ?? {};
   check('A: verify_ledger ok, chain ok', v.ok === true && v.chain_ok === true && v.entries >= 7 && /^[0-9a-f]{64}$/.test(v.head), JSON.stringify(v));
   check('A: the user\'s environment and config never reached the demo (weather.example paid, limit $2, nothing sent to Telegram, nothing refused)', paid.every((e) => e.result.status === 'paid') && budget.perTxLimitUsd === 2 && tA.network.refused.length === 0 && !JSON.stringify(big.notified_via ?? []).includes('telegram'), JSON.stringify(tA.network));
 
@@ -160,11 +174,12 @@ if (tA) {
   const vf = verifyLedgerFull();
   check('engine: verify_ledger on the kept ledger gives the same head and entry count', vf.ok && vf.head === v.head && vf.entries === v.entries, `${vf.head} ${vf.entries}`);
   const ledger = fs.readFileSync(path.join(keptDir, 'ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  const rowLines = leeways(tA, '7/7').find((e) => e.tool === 'ledger_export')?.lines.slice(1) ?? [];
+  const rowLines = leeways(tA, '8/8').find((e) => e.tool === 'ledger_export')?.lines.slice(1) ?? [];
   check('engine: the ledger rows shown are the ledger file\'s entries, in order (seq and hash)', rowLines.length === ledger.length && ledger.every((e, i) => rowLines[i].startsWith(`#${e.seq} `) && rowLines[i].endsWith(e.hash.slice(0, 16))), `${rowLines.length} vs ${ledger.length}`);
-  check('engine: spends in the ledger are the paid amounts shown', JSON.stringify(ledger.filter((e) => !e.kind).map((e) => e.valueUsd)) === JSON.stringify([...paid, ...leeways(tA, '4/7')].map((e) => e.result.amount_usd)));
+  check('engine: spends in the ledger are the paid amounts shown', JSON.stringify(ledger.filter((e) => !e.kind).map((e) => e.valueUsd)) === JSON.stringify([...paid, ...leeways(tA, '4/8'), ...leeways(tA, '7/8').filter((e) => e.tool === 'x402_pay' && e.result.status === 'paid')].map((e) => e.result.amount_usd)));
+  check('engine: the session start is in the ledger with its terms, and each covered spend names the session', ledger.some((e) => e.kind === 'session_started' && e.session === sess.id && e.maxUsdTotal === 2.5 && e.maxUsdPerPayment === 0.25) && ledger.filter((e) => !e.kind && e.session === sess.id).length === 10);
   const a = getApproval(big.approval_id);
-  const card = leeways(tA, '3/7').find((e) => e.source)?.lines ?? [];
+  const card = leeways(tA, '3/8').find((e) => e.source)?.lines ?? [];
   check('engine: the approval request shown is the text approvals.js and content.js give for that approval', a && JSON.stringify(approvalLines(a, formats.cli)) === JSON.stringify(card), JSON.stringify(card));
   check('engine: the denylist reason shown is the engine\'s', JSON.stringify(evaluate({ valueUsd: 0.05, merchant: 'drain.example' }).reasons) === JSON.stringify(drain.policy.reasons), JSON.stringify(drain.policy.reasons));
   check('engine: the per-payment reason shown is the engine\'s', evaluate({ valueUsd: 4, merchant: 'data.example' }).reasons[0] === big.reasons[0], big.reasons[0]);
@@ -179,7 +194,7 @@ const B = run(['--no']);
 const hB = parseHuman(B.stdout);
 check('B --no: exit 0', B.status === 0, `${B.status} ${B.stderr}`);
 check('B: the owner line says deny (--no)', hB.rows.some((r) => r.role === 'you' && r.text === 'deny (--no)'));
-check('B: the retry after the denial is blocked', /4\/7[\s\S]*leeway status: blocked[\s\S]*5\/7/.test(B.stdout));
+check('B: the retry after the denial is blocked', /4\/8[\s\S]*leeway status: blocked[\s\S]*5\/8/.test(B.stdout));
 check('B: 80 columns', hB.lines.every((l) => l.length <= 80), hB.lines.filter((l) => l.length > 80).join(' | '));
 check('B: the state folder is removed (and the output says so)', /demo +Removed(\s|$)/m.test(B.stdout) && leftovers().length === 0, leftovers().join(','));
 
@@ -199,8 +214,8 @@ check('C: --yes runs well under the budget (the demo itself < 5 s)', tC?.elapsed
 const D = run(['--no', '--json'], {}, { direct: true });
 const tD = parseJson(D.stdout);
 check('D --no --json (direct): exit 0 and valid JSON', D.status === 0 && tD, `${D.status} ${D.stderr}`);
-const retryD = tD ? leeways(tD, '4/7')[0]?.result : null;
-check('D: decision deny; the retry is blocked with the denial', tD?.decision === 'deny' && retryD?.status === 'blocked' && retryD.reason?.includes(leeways(tD, '2/7')[0].result.approval_id), JSON.stringify(retryD));
+const retryD = tD ? leeways(tD, '4/8')[0]?.result : null;
+check('D: decision deny; the retry is blocked with the denial', tD?.decision === 'deny' && retryD?.status === 'blocked' && retryD.reason?.includes(leeways(tD, '2/8')[0].result.approval_id), JSON.stringify(retryD));
 check('D: every leeway line is a field of its tool answer', tD && events(tD, 'leeway').filter((e) => e.result !== undefined).every((e) => underivable(e).length === 0));
 check('D: the state folder is removed', tD?.state.removed === true && leftovers().length === 0);
 
@@ -208,7 +223,7 @@ check('D: the state folder is removed', tD?.state.removed === true && leftovers(
 const E = run(['--yes'], { FORCE_COLOR: '1' });
 check('FORCE_COLOR=1: colors on', E.status === 0 && E.stdout.includes('\x1b['));
 const F = run(['--yes'], { FORCE_COLOR: '1', NO_COLOR: '1' });
-check('NO_COLOR=1 (even with FORCE_COLOR=1): no escape codes at all', F.status === 0 && !F.stdout.includes('\x1b') && F.stdout.includes('7/7'));
+check('NO_COLOR=1 (even with FORCE_COLOR=1): no escape codes at all', F.status === 0 && !F.stdout.includes('\x1b') && F.stdout.includes('8/8'));
 
 /* ---------- refusals: nothing is created ---------- */
 const G = run([], {}, { input: '' });
@@ -265,10 +280,10 @@ for (const [label, direct] of [['CLI (index.js -> trylaunch.js)', false], ['dire
   const M = await runAsync(['--yes', '--json'], { direct });
   const tM = parseJson(M.stdout);
   check(`mixed case, ${label}: exit 0 and valid JSON`, M.status === 0 && tM, `${M.status} ${M.stderr}`);
-  const paidM = tM ? leeways(tM, '1/7') : [];
-  const budgetM = tM ? leeways(tM, '6/7').find((e) => e.tool === 'my_budget')?.result ?? {} : {};
+  const paidM = tM ? leeways(tM, '1/8') : [];
+  const budgetM = tM ? leeways(tM, '6/8').find((e) => e.tool === 'my_budget')?.result ?? {} : {};
   check(`mixed case, ${label}: the limits and denylist set that way do not apply (weather.example paid, limit $2)`, paidM.length === 3 && paidM.every((e) => e.result.status === 'paid') && budgetM.perTxLimitUsd === 2, JSON.stringify(budgetM));
-  const bigM = tM ? leeways(tM, '2/7')[0]?.result ?? {} : {};
+  const bigM = tM ? leeways(tM, '2/8')[0]?.result ?? {} : {};
   check(`mixed case, ${label}: no email channel is used for the approval request`, !JSON.stringify(bigM.notified_via ?? []).includes('email'), JSON.stringify(bigM.notified_via));
   check(`mixed case, ${label}: the state folder is removed`, tM?.state.removed === true && leftovers().length === 0, leftovers().join(','));
 }

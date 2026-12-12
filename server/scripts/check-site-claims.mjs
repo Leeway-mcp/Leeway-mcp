@@ -16,7 +16,9 @@
 //      and the homepage catalog lists exactly the tools of the default `full` profile (offline check).
 //   8. no site page, README, isolation guide, roadmap, release notes, changelog section or compose comment claims a
 //      published Docker image (none is published yet) unless LEEWAY_IMAGE_PUBLISHED=<version> or --image-published
-//      says one is (offline check, image-claims.mjs).
+//      says one is (offline check, image-claims.mjs). Likewise no reader-facing page claims the Python package
+//      `leeway-guard` is on PyPI, or installs it by name, unless LEEWAY_PYPI_PUBLISHED=<version> or --pypi-published
+//      says a release is there (offline check, pypi-claims.mjs).
 //   9. developer pages (developers.html, compare.html): every Leeway version they name is published on npm, every
 //      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
 //      date they were checked (offline, except the npm lookup).
@@ -47,6 +49,7 @@ import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkRadarClaims, readRadarFiles } from './radar-claims.mjs';
 import { checkImageClaims } from './image-claims.mjs';
+import { checkPypiClaims } from './pypi-claims.mjs';
 import { checkSiteOps, readSiteOpsFiles } from './site-claims-ops.mjs';
 import { checkCrew, readCrewFiles } from './crew-claims.mjs';
 import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
@@ -149,6 +152,8 @@ for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(na
 
 // Docker image: never "published" before a published image exists (the 1.0.0 one was not pushed).
 for (const [name, ok, extra] of checkImageClaims(root)) check(name, ok, ok ? '' : extra);
+// PyPI: never "on PyPI" (or a bare `pip install leeway-guard`) before a leeway-guard release is there.
+for (const [name, ok, extra] of checkPypiClaims(root)) check(name, ok, ok ? '' : extra);
 // Consent and analytics: first-party, opt-in, consent.js always before analytics.js, no third-party trackers.
 for (const [name, ok, extra] of checkSiteOps(readSiteOpsFiles(root))) check(name, ok, extra);
 

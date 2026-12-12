@@ -102,6 +102,16 @@ Expected: every `✓`, one `→ fixtures/live/<scenario>.json` and one `→ evid
 - [ ] Rotate or delete the harness key, the Privy authorization key, the CDP API key and wallet secret, and the Safe API key if you do not keep using them.
 - [ ] CDP: once `fixtures/live/cdp-*.json` exist, the replay prefers them; the synthetic `fixtures/cdp-*.json` stay for the mock-only scenarios (policy refusal, 429, 5xx, wrong network, EIP-7702). If CDP's real answers differ from the documented shapes (the policy refusal's status, an error body), fix `cdp.js` and the mock, re-record with `--record=mock --provider cdp`, and list the differences in the design notes.
 
+### 8. Nightly canary (optional, after the first live run)
+
+`.github/workflows/testnet-canary.yml` runs the `cdp` part of this harness (`server/scripts/testnet-canary.mjs`, which starts `run.mjs --record --provider cdp`) once a night and on demand, so a change on CDP's side or in Leeway shows up as a red run. It is in the repository but does nothing until you set it up; without the credentials every run skips and says so in the job summary.
+
+- [ ] Repository settings, Environments: create `testnet-canary`. Under deployment branches and tags allow `main` only (the schedule runs on the default branch). Required reviewers would hold every nightly run until someone approves it; leave them off unless that is what you want.
+- [ ] Environment secrets (testnet-only values, never the ones of an account with mainnet funds): `LEEWAY_E2E_CDP_API_KEY_ID`, `LEEWAY_E2E_CDP_API_KEY_SECRET`, `LEEWAY_E2E_CDP_WALLET_SECRET`, `LEEWAY_E2E_KEY`. Environment variables: `LEEWAY_E2E_CDP_ACCOUNT`, `LEEWAY_E2E_RECIPIENT`.
+- [ ] Keep the account funded: each run sends a few testnet transfers of 0.001 USDC or 0.0001 ETH each, plus gas. The chain (Base Sepolia) and the amounts are fixed in the script; an environment variable cannot change them. An empty account shows up as a failed run.
+
+What it guards against: the job has no pull-request trigger and does not run in forks, so the environment's secrets reach only this job, on the schedule or a manual run by someone with write access (a re-run uses them again). The workflow token is read-only and checkout does not keep it. The script passes the harness only the canary variables, writes its output to the log with every credential value replaced by `[redacted]`, uploads nothing (cassettes and evidence stay on the runner), and puts only the date, the commit, the counts and the check names in the job summary, never a provider's answer. `server/test/testnet-canary.js` checks the workflow and the script offline. To stop it, delete the environment's secrets or disable the workflow.
+
 ## Zodiac Roles (`safe-roles`): manual testnet run
 
 Everything runs from `server/` of the branch under test, isolated from your real setup: its own state directory, `LEEWAY_CONFIG=none`, the `full` profile, strict contract calls on, no contract allowlist.
