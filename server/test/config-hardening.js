@@ -225,7 +225,9 @@ console.log('— known settings');
   // to find Leeway; the server never reads them, so they are not config keys
   const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_OTEL_', 'LEEWAY_RPC_', 'LEEWAY_DAILY_LIMT_USD', 'LEEWAY_MCP_URL', 'LEEWAY_FIREWALL_URL',
     // the ElizaOS plugin's action, provider and error-code names (src/adapters/eliza.js: the planner and the app see them), not settings
-    'LEEWAY_SPEND', 'LEEWAY_SEND_TRANSACTION', 'LEEWAY_PARTIAL', 'LEEWAY_REFUSED', 'LEEWAY_OUTCOME_UNKNOWN', 'LEEWAY_FAILED', 'LEEWAY_PARKED_SPENDS']);
+    'LEEWAY_SPEND', 'LEEWAY_SEND_TRANSACTION', 'LEEWAY_PARTIAL', 'LEEWAY_REFUSED', 'LEEWAY_OUTCOME_UNKNOWN', 'LEEWAY_FAILED', 'LEEWAY_PARKED_SPENDS',
+    // scan --repo's own identifiers (src/scan-core.js: Leeway's tool names, image and reference patterns, the limits it calls high), not settings
+    'LEEWAY_TOOL_NAMES', 'LEEWAY_IMAGE_RE', 'LEEWAY_REF', 'LEEWAY_HIGH_LIMITS']);
   // every .js file under src/, subfolders included (src/signers/)
   const jsFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? jsFiles(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
   const files = jsFiles(srcDir);
