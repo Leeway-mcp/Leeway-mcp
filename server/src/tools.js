@@ -675,7 +675,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
 
   server.registerTool('approval_status', {
     title: 'Approval status',
-    description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, a decision link from Slack / Discord / email, CLI or admin endpoint).',
+    description: 'Status of an approval request: pending, approved, used (approved and already used), denied or expired. Agents cannot approve; only the owner can (Telegram, a decision link from Slack / Discord / email, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
   }, async ({ approval_id }) => { try { const a = getApproval(approval_id, mine); return a ? ok(agentApprovalView(a)) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
