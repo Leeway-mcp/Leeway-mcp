@@ -308,5 +308,71 @@ fs.rmSync(firstDir, { recursive: true, force: true });
 
 fs.rmSync(nk, { recursive: true, force: true });
 
+/* ---------- approvals.json: shared lock with heartbeat, atomic writes, no write after a failed read (red team AH-1.5 round 2) ---------- */
+{
+  const lockUrl = JSON.stringify(pathToFileURL(path.resolve('src/lockfile.js')).href), apUrl = JSON.stringify(pathToFileURL(path.resolve('src/approvals.js')).href);
+  const ledgerLock = path.join(dir, 'ledger.jsonl.lock'), apLock = `${approvalsFile}.lock`;
+  const child = (code) => {
+    const ch = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    ch.stdout.on('data', (d) => { out += d; }); ch.stderr.on('data', (d) => { out += d; });
+    const done = new Promise((ok) => ch.on('exit', (c) => ok({ code: c, out })));
+    const ready = (word) => new Promise((ok) => { const f = () => (out.includes(word) || ch.exitCode != null ? ok() : setTimeout(f, 20)); f(); });
+    return { done, ready, out: () => out };
+  };
+  const pause = `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, `;
+  // 1. this process holds the approvals lock while decide() waits ~7 s for the ledger lock (held by B, heartbeat on): C, which
+  // asks for the approvals lock meanwhile, gets it only after this process released it (before: broken as stale after 5 s)
+  const B = child(`const L = await import(${lockUrl}); L.withFileLock(() => { console.log('held'); const end = Date.now() + 7000; while (Date.now() < end) { L.lockHeartbeat(); ${pause}50); } console.log('released ' + Date.now()); }, ${JSON.stringify(ledgerLock)});`);
+  await B.ready('held');
+  const rA = newReq(900);
+  const C = child(`const L = await import(${lockUrl}); console.log('start'); ${pause}1500); console.log('asking ' + Date.now()); L.withFileLock(() => { console.log('got ' + Date.now()); }, ${JSON.stringify(apLock)});`);
+  await C.ready('start');
+  const t0 = Date.now();
+  let dA = null, errA = '';
+  try { dA = decide(rA.id, 'deny', 'cli'); } catch (e) { errA = e.message; }
+  const tA = Date.now() - t0;
+  const b = await B.done, c = await C.done;
+  const released = Number(/released (\d+)/.exec(b.out)?.[1]), asked = Number(/asking (\d+)/.exec(c.out)?.[1]), got = Number(/got (\d+)/.exec(c.out)?.[1]);
+  check('R2-1: a holder of the approvals lock waiting over 5 s for the ledger lock is not broken: another process gets it only after the decision', dA?.status === 'denied' && tA > 5500 && asked < released && got >= released, errA || `decide ${tA} ms; C asked ${asked - t0} ms, got it ${got - t0} ms, ledger released ${released - t0} ms`);
+  check('R2-1: ... and the lock is gone afterwards', !fs.existsSync(apLock));
+
+  // 2. a writer killed half way through writing leaves approvals.json as it was
+  const before = fs.readFileSync(approvalsFile, 'utf8');
+  const K = child(`import fs from 'node:fs'; const w = fs.writeFileSync; fs.writeFileSync = function (p, d) { if (String(p).endsWith('.tmp')) { w.call(fs, p, String(d).slice(0, 40)); process.exit(9); } return w.apply(fs, arguments); }; const A = await import(${apUrl}); A.createApproval({ kind: 'x402', params: { kind: 'x402', url: 'https://shop.example/killed', payTo: '0x2222222222222222222222222222222222222222', amount: '5000000', network: 'base-sepolia' }, summary: 'killed', valueUsd: 5, reasons: ['x'], counterparty: 'shop.example' }); console.log('not killed');`);
+  const k = await K.done;
+  const after = fs.readFileSync(approvalsFile, 'utf8');
+  check('R2-1: a writer killed in the middle of a write leaves approvals.json intact (the old store, every approval in it)', k.code === 9 && after === before && JSON.parse(after).items.some((x) => x.id === rA.id), `exit ${k.code} ${k.out.slice(0, 200)}`);
+  for (const n of fs.readdirSync(dir)) if (/^approvals\.json\.\d+\.[0-9a-f]+\.tmp$/.test(n)) fs.rmSync(path.join(dir, n), { force: true });
+  check('R2-1: ... and the next write works', newReq(902).status === 'pending' && getApproval(rA.id).status === 'denied');
+
+  // 3. a reader concurrent with another process's writes never sees an empty or partial file
+  const W = child(`const A = await import(${apUrl}); console.log('writing'); const end = Date.now() + 2500; let n = 0; while (Date.now() < end) { A.createApproval({ kind: 'x402', params: { kind: 'x402', url: 'https://shop.example/w' + n, payTo: '0x2222222222222222222222222222222222222222', amount: '5000000', network: 'base-sepolia' }, summary: 'w' + n, valueUsd: 5, reasons: ['x'], counterparty: 'shop.example' }); n++; } console.log('wrote ' + n);`);
+  await W.ready('writing');
+  let reads = 0, bad = 0, openErr = 0;
+  const sizes = new Set(), end = Date.now() + 2000;
+  while (Date.now() < end) {
+    let text;
+    try { text = fs.readFileSync(approvalsFile, 'utf8'); } catch { openErr++; continue; }
+    reads++;
+    try { const d = JSON.parse(text); if (Array.isArray(d.items)) sizes.add(d.items.length); else bad++; } catch { bad++; }
+  }
+  const w = await W.done;
+  const wrote = Number(/wrote (\d+)/.exec(w.out)?.[1]);
+  check('R2-1: a reader never sees approvals.json empty or partial while another process writes it', bad === 0 && reads > 100 && sizes.size > 5 && wrote > 5, `${reads} reads, ${bad} empty or partial, ${openErr} open errors, ${sizes.size} different stores, ${wrote} writes`);
+
+  // 4. a store that cannot be read is never written over: the change is refused and the file stays as it is
+  const good = fs.readFileSync(approvalsFile, 'utf8');
+  for (const junk of ['', '{"items": [', 'null']) {
+    fs.writeFileSync(approvalsFile, junk);
+    let err = '';
+    try { newReq(903); } catch (e) { err = e.message; }
+    check(`R2-1: approvals.json ${JSON.stringify(junk)}: a new request is refused and the file is not written over`, /empty or cannot be read: nothing was changed/.test(err) && fs.readFileSync(approvalsFile, 'utf8') === junk, err);
+  }
+  fs.writeFileSync(approvalsFile, good);
+  check('R2-1: restored, the store works again with every approval in it', newReq(904).status === 'pending' && getApproval(rA.id).status === 'denied');
+}
+
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');
 process.exit(failed ? 1 : 0);

@@ -150,6 +150,7 @@ export function withFileLock(fn, file, { waitMs = null } = {}) {
       const info = inspect(file);
       if (Date.now() > deadline) throw new LockBusyError(file);
       if (abandoned(info)) { breakLock(file, info); continue; }
+      lockHeartbeat(); // locks this process already holds stay fresh while it waits for this one (approvals.js)
       sleep(LOCK.pollMs);
     }
   } finally { if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { /* swept later by a breaker */ } } }

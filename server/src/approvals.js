@@ -33,7 +33,7 @@ import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
-const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
+import { withFileLock } from './lockfile.js';
 /** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
 export const LINK_TEAM_REFUSAL = 'team approvals are on: a decision link from Slack, Discord or email can only deny. Approve with your own key (`leeway-mcp approve <id> --as <approver>` in a terminal) or your own button in the Telegram group';
 
@@ -48,28 +48,41 @@ const USE_MIN = numEnv('LEEWAY_APPROVAL_USE_MIN', 15, { min: 0, max: 60, minExcl
 // a roster change waits for approvers on several machines: a day by default (`team ... --ttl <min>`, at most 7 days)
 const ROSTER_TTL_MIN = 1440;
 
-const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { items: [] }; } };
-const write = (db) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(db, null, 2)); };
-
-// Cross-process lock around every read-modify-write, so two processes (stdio + HTTP) cannot both use
-// one approval. A stale lock (crashed writer) expires after 5 s, so nothing that can wait long runs under it (passkeys.js
-// notePasskeyUse runs after it: red team AH-1.5 re-check NF-2). The lock holds a random token, and the holder removes it
-// only while it still holds that token: a holder whose lock was broken as stale never removes the next holder's lock.
-function locked(fn, lock = file + '.lock') {
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const token = crypto.randomBytes(12).toString('hex');
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// approvals.json as it is on disk. A missing file is an empty store; a file that is empty or not a store (a write of an
+// older version caught half way, or an edit) is read again a few times and then refused: the read-modify-writes below
+// never write back a store they could not read, which would drop every approval in it (red team AH-1.5 round 2)
+const READ_TRIES = 20;
+const read = () => {
   for (let i = 0; ; i++) {
-    try { const fd = fs.openSync(lock, 'wx'); try { fs.writeSync(fd, token); } finally { fs.closeSync(fd); } break; } catch (e) {
-      if (!LOCK_BUSY.has(e.code)) throw e; // Windows reports a lock file that is being deleted as EPERM/EBUSY
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
-      if (i > 500) throw new Error(`approvals store is locked: ${lock}`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    let text = null;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { items: [] }; if (i >= READ_TRIES) throw e; }
+    if (text != null) {
+      try { const db = JSON.parse(text); if (db && typeof db === 'object' && Array.isArray(db.items)) return db; } catch { /* below */ }
+      if (i >= READ_TRIES) throw new Error(`the approvals store ${file} is empty or cannot be read: nothing was changed (restore it from a backup, or move it aside to start empty)`);
     }
+    sleep(10);
   }
-  try { return fn(); } finally {
-    try { if (fs.readFileSync(lock, 'utf8') === token) fs.rmSync(lock, { force: true }); } catch { /* gone: broken as stale */ }
-  }
-}
+};
+// written whole to a private temporary file and renamed over approvals.json, so a reader sees the old store or the new one,
+// never a partial or empty file, and a crash mid-write leaves the old store
+const RENAME_RETRY = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const write = (db) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2), { mode: 0o600 });
+    for (let i = 0; ; i++) { try { fs.renameSync(tmp, file); break; } catch (e) { if (!RENAME_RETRY.has(e.code) || i >= 5) throw e; sleep(20); } }
+  } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* not created */ } throw e; }
+};
+
+// Cross-process lock around every read-modify-write, so two processes (stdio + HTTP) cannot both use one approval: the
+// shared lock file of lockfile.js (owner, token and heartbeat; red team AH-1.5 round 2). A waiter breaks it only when its
+// holder is gone or its heartbeat is older than LOCK.staleMs, never because it is held long: a holder waiting for the
+// ledger lock (at most LOCK.waitMs, below LOCK.staleMs, refreshing its heartbeat meanwhile) keeps it. Lock order: the
+// approvals lock is taken first, then the ledger, grant or session lock inside it, never the other way round; the
+// passkeys.json lock is not taken under it (passkeys.js notePasskeyUse runs after it: re-check NF-2).
+const locked = (fn) => withFileLock(fn, `${file}.lock`);
 
 const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
