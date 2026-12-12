@@ -141,11 +141,20 @@ function keepSignedCopies(d) {
   if (!led) return;
   const have = new Set((d.revocations ?? []).map((x) => x.proof?.sig).filter((x) => typeof x === 'string'));
   const { records } = revocationState(led, { credentials: [], counters: {} });
+  const signed = new Set();
   led.revocations.forEach((r, i) => {
-    if (records[i]?.status !== 'signed' || records[i].source !== 'ledger' || have.has(r.proof.sig)) return;
+    if (records[i]?.status !== 'signed' || records[i].source !== 'ledger') return;
+    signed.add(`${r.cred}\0${r.proof.sig}`);
+    if (have.has(r.proof.sig)) return;
     have.add(r.proof.sig);
     d.revocations = [...(d.revocations ?? []), { cred: r.cred, label: r.label ?? '', reason: r.reason ?? null, at: r.at, anchor: r.anchor, proof: r.proof }];
   });
+  // the copies of owner-signed ledger revocations go first, so other records cannot push them past the ones that are read
+  // (MAX_STORE_REVOCATIONS; re-check NF-5)
+  if (d.revocations?.length) {
+    const mine = (x) => typeof x?.proof?.sig === 'string' && signed.has(`${x.cred}\0${x.proof.sig}`);
+    d.revocations = [...d.revocations.filter(mine), ...d.revocations.filter((x) => !mine(x))];
+  }
 }
 
 /** What the owner key signs when a passkey is enrolled (owner key configured). */

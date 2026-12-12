@@ -1074,6 +1074,23 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
 }
 
 {
+  // re-check NF-5: 500 well-typed records placed first in passkeys.json would push the owner's own signed copies past the
+  // ones that are read; the next write puts the copies of owner-signed ledger revocations first again
+  const st = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  const junk = Buffer.alloc(64, 5).toString('base64');
+  st.revocations = [...Array.from({ length: 500 }, () => ({ cred: hex16(), label: '', reason: null, at: new Date().toISOString(), anchor: { seq: 1, hash: 'x' }, proof: { via: 'owner', sig: junk } })), ...(st.revocations ?? [])];
+  fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st));
+  const signedLedger = () => [...new Set(passkeys.passkeyRevocations().filter((x) => x.source === 'ledger' && x.status === 'signed').map((x) => x.cred))];
+  const copied = () => new Set(passkeys.passkeyRevocations().filter((x) => x.source === 'store' && x.status === 'signed' && x.inLedger).map((x) => x.cred));
+  const before = copied();
+  const K5b = new SoftAuth(-7), en5 = await enroll(K5b, 'nf5');
+  passkeys.confirmEnrollment(en5.token, { code: en5.code, signer });
+  const after = copied(), want = signedLedger();
+  const head = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8')).revocations.slice(0, want.length);
+  check('NF-5: after a write, the copies of owner-signed ledger revocations come first in passkeys.json and are read again', before.size === 0 && want.length >= 10 && want.every((c) => after.has(c)) && head.every((x) => x.proof?.sig !== junk), `${before.size} read before, ${after.size} of ${want.length} after`);
+}
+
+{
   // re-check NF-4: 60,000 forged revocation entries aimed at a passkey that can approve (checked on the approval path, never
   // counting): each signature is verified once and kept, so after the first load every page stays well under 1 s
   const K6 = new SoftAuth(-7), en6 = await enroll(K6, 'nf4');
