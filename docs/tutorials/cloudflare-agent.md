@@ -54,6 +54,7 @@ const { result } = await paid.callTool({ name: 'get_weather', arguments: { city:
 - The confirmation callback sends the server's payment options to Leeway (`x402_mcp_pay`). Leeway asks the server for the price itself, pays only an option that is in both answers, and runs its limits, approvals, pins and ledger. A parked or refused payment makes the callback say no, and `callTool` throws `LeewayPaymentError` with the status and approval id.
 - `withX402Client` gets a stand-in account with no key. The MCP client's `callTool` is wrapped before `withX402Client` binds it, so a paid request goes out with Leeway's payment for that call or not at all: `withX402Client` used directly with auto-pay throws before anything is sent.
 - One idempotency key per call. Resume a parked payment with `callTool(params, { idempotencyKey, approvalId })`: Leeway pays it once.
+- MCP SDK v1 clients only (`@modelcontextprotocol/sdk` 1.x, the version `package.json` pins). A v2 client (one with `getProtocolEra`) can send requests through `request()` as well as `callTool`, around the wrapper, so `withLeeway` refuses it with an error.
 
 The template runs in Node.js. Inside a Cloudflare Worker, the agent would reach a Leeway server over HTTP (`connectLeeway({ url, token })`); that setup is not covered by this template.
 

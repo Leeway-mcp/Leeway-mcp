@@ -23,7 +23,7 @@ npm test             # the bridge against a fake Leeway, then the offline demo e
 
 | File | What it is |
 |---|---|
-| `leeway-x402.ts` | `withLeeway(client, { leeway, serverUrl, network, maxUsd })`: `withX402Client` with Leeway as the callback |
+| `leeway-x402.ts` | `withLeeway(client, { leeway, serverUrl, network, maxUsd })`: `withX402Client` with Leeway as the callback (MCP SDK v1 clients; v2 is refused) |
 | `agent.ts` | the demo |
 | `paid-server.ts` | the paid MCP server (`withX402`, `paidTool`) and its stub facilitator |
 | `leeway.ts` | starts Leeway: the testnet check, the Leeway processes' environment, the state folder, the owner's CLI |

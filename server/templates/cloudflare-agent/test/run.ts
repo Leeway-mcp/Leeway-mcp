@@ -100,6 +100,10 @@ check('TESTNETS: Base Sepolia, Sepolia, Polygon Amoy', JSON.stringify(TESTNETS) 
 const refused = (c: unknown, a: unknown) => { try { assertChain(c, a); return false; } catch { return true; } };
 check('a mainnet CHAIN is refused unless ALLOW_MAINNET is exactly true', refused('base', false) && refused('base', 'true') && refused('base', 1) && !refused('base', true) && !refused('base-sepolia', false) && refused('../x', true));
 
+let v2 = '';
+try { withLeeway({ callTool: () => 0, request: () => 0, getProtocolEra: () => 0 }, { leeway: { callTool: async () => ({}) } as any, serverUrl: 'http://127.0.0.1:9/mcp', network: 'base-sepolia' }); } catch (e: any) { v2 = String(e?.message); }
+check('an MCP SDK v2 client (getProtocolEra) is refused', /SDK v1 clients only/.test(v2), v2);
+
 /* ---------- 4. the owner-key opt-out: testnets only; a mainnet needs a valid OWNER_PUBKEY ---------- */
 {
   const key = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');

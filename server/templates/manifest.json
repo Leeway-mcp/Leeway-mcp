@@ -1,10 +1,10 @@
 {
   "cloudflare-agent": {
-    "README.md": "dab558092f3390cbe5ec444f2d3dd33b73831102d518fb970fdec77a340cbd87",
+    "README.md": "3069b98bdf98d423e83d633b1457b41604156928b930b59bc694f5695cbb9444",
     "_gitignore": "c10680cee39f0c950cfb92e95bf56e4ed32cf2102fd2f779970f1f0a39a99636",
     "agent.ts": "86cf479cddd371d97fd171908df65d99eb715c0574cbcbf3fd822221dc9c0efd",
     "leeway-mcp.d.ts": "be63c00245bccf0fdd718ac00c00b0b575b7a06cc7c268882cf61e5888b9ea9c",
-    "leeway-x402.ts": "21f01921e79f58f4322e21d7e1894a8a6a6787d541cfac26b57b5c160cdc1bd2",
+    "leeway-x402.ts": "db116991f4f92a70fd152fe475ffc29a34b8feb29320dcc71f7ef890c2bd2f8d",
     "leeway.config.env": "0a46d615828867a65c14fd6223f1e08e1d8c276ba4359904089eef72da4c6406",
     "leeway.ts": "61bb9ade3f3a852b87901a10d3cf366cc3ca693c13b1ab4c689e3739422c76d7",
     "offline.mjs": "bbceb1f4853c932aead6352003359e825c18106db2c4692808385337ab965f72",
@@ -12,7 +12,7 @@
     "package.json": "afb5b97067e16d198facb96d22b8938f818c314a4e87a2472bc6f1f0bbec55ca",
     "paid-server.ts": "23524618749d2a3197b30c468c64002ba2f462a7240d751f1b16a3dd166f0dc5",
     "settings.ts": "709ab5dde2fc24e9ac2b8e942fe5ac4ae1e7ea2025283830f9b9ddd76545478c",
-    "test/run.ts": "cf44ba746e6648be1b6280d81008509cdf2e024cdc262a59a44b81e846fb50d7",
+    "test/run.ts": "e7fa89d802f9f21050af5aedbac3d79e25a2af8443088a58797f22c61790ef25",
     "tsconfig.json": "7b75875c32cdd982f1cc620c4ebfa6f0c8bf551a722e8856f6470d5f6700b1b4"
   },
   "mcp-budget": {
