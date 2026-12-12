@@ -40,6 +40,11 @@ export const TEMPLATES = Object.freeze({
     next: ['cd {dir}', 'npm install', 'npm start'],
     note: 'Testnet only (Base Sepolia); a local merchant stub; a throwaway wallet that holds nothing. Tutorial: docs/tutorials/x402-agent.md',
   }),
+  'mcp-budget': Object.freeze({
+    description: 'Claude Code, Cursor and VS Code configs: the payments profile, testnet limits, one budget session',
+    next: ['cd {dir}', 'npm install', 'npm run check'],
+    note: 'Configuration only; signing on Base Sepolia only; no key or token in any file. Tutorial: docs/tutorials/mcp-clients.md',
+  }),
 });
 
 /** Template names: lower-case letters, digits and single dashes. Anything else is refused before the lookup. */
@@ -48,7 +53,8 @@ export const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const MAX_TEMPLATE_BYTES = 1024 * 1024;
 export const MAX_TEMPLATE_FILES = 200;
 /** Files a published package cannot carry under their real name (npm drops .gitignore, .npmrc): renamed on copy. */
-export const RENAMES = Object.freeze({ _gitignore: '.gitignore' });
+// (mcp-budget: the project-scope MCP configs of Claude Code, Cursor and VS Code live in dot-names too)
+export const RENAMES = Object.freeze({ _gitignore: '.gitignore', '_mcp.json': '.mcp.json', _cursor: '.cursor', _vscode: '.vscode' });
 /** Per-template list of files and their SHA-256 (written by scripts/check-templates.mjs --write). */
 export const MANIFEST_FILE = 'manifest.json';
 /** Names that never belong in a template, whatever the manifest says: dot-entries, installs, lockfiles, run state. */

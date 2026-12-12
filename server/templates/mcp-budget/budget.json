@@ -1,0 +1,7 @@
+{
+  "merchants": ["api.example.com"],
+  "budget_usd": "1",
+  "per_payment_usd": "0.1",
+  "max_payments": 10,
+  "hours": 8
+}

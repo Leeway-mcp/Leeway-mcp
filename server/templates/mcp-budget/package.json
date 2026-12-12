@@ -1,0 +1,15 @@
+{
+  "name": "leeway-mcp-budget",
+  "private": true,
+  "type": "module",
+  "description": "Leeway for Claude Code, Cursor and VS Code: the payments profile, testnet limits and one budget session (configuration only)",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "leeway-mcp": "0.0.0-set-by-leeway-mcp-new"
+  }
+}
