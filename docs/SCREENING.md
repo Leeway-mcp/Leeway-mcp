@@ -38,7 +38,7 @@ Every refusal is a `policy_denied` ledger entry with the reason and a structured
 
 ## Look-alike recipients (address poisoning)
 
-_Unreleased._ Not a list check, but it sits next to one: a **new** address that shares the first 4 and last 4 hex characters with a counterparty **known to you** (one you approved, paid under a grant, session or intent mandate, or paid $0.01 or more on two different UTC days, or one on `LEEWAY_ALLOWLIST` / in `LEEWAY_COUNTERPARTY_LIMITS`), but is a different address, needs your approval. That is the address-poisoning pattern: a vanity address planted in the wallet's history with a dust or zero-value transfer, waiting to be copied. The agent and every channel see:
+Not a list check, but it sits next to one: a **new** address that shares the first 4 and last 4 hex characters with a counterparty **known to you** (one you approved, paid under a grant, session or intent mandate, or paid $0.01 or more on two different UTC days, or one on `LEEWAY_ALLOWLIST` / in `LEEWAY_COUNTERPARTY_LIMITS`), but is a different address, needs your approval. That is the address-poisoning pattern: a vanity address planted in the wallet's history with a dust or zero-value transfer, waiting to be copied. The agent and every channel see:
 
 ```
 look-alike address: 0x1a2b…cccccc…9f0e looks like a counterparty known to the owner (0x1a2b…333333…9f0e; same first 4 and last 4 hex characters, a different address); possible address poisoning, so the owner must compare the full address (no micro-allowance, grant, session or mandate covers it)
@@ -55,7 +55,7 @@ The agent, `policy_check`, every tool result and Firewall clients see only that 
 
 ## New recipients (first payments)
 
-_Unreleased (1.3.0), preview, off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a
+_New in 1.3.0, preview, off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a
 value transfer or x402 / MPP payment to a counterparty **you never dealt with**, whatever its size: the micro-allowance,
 the per-transaction limit and the daily budget are about amounts, and an agent that is talked into paying an attacker
 small sums stays inside all of them. The look-alike check above does not help on a fresh ledger: it needs a known
@@ -153,7 +153,7 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
 
 ## Allowance pins (`LEEWAY_APPROVE_ALLOW`)
 
-_Unreleased (1.3.0), unset by default._ Every token approval needs a human (it moves nothing now, but the spender can
+_New in 1.3.0, unset by default._ Every token approval needs a human (it moves nothing now, but the spender can
 take up to the amount later). In unattended mode that refuses legitimate approve-then-deposit flows. Pins let a bounded
 ERC-20 approve to a protocol you name pass without you:
 

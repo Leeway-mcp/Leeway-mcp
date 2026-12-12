@@ -213,8 +213,13 @@ export function checkToken(token, now = Date.now()) {
 /* ---------------- HTTP: GET shows, POST decides ---------------- */
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Referrer-Policy: same-origin, not no-referrer. With no-referrer, browsers serialise the Origin of the page's own form
+// POST as "null", which the same-origin check below refuses, so no decision could be taken in a real browser. With
+// same-origin, the only request that carries a Referer (the link URL with its token) is the page's own POST to this
+// same server, which already has the token; the pages load nothing and link nowhere else (CSP default-src 'none'),
+// and any other origin gets no Referer at all.
 const HEADERS = {
-  'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+  'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
   'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };

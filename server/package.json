@@ -68,6 +68,7 @@
     "test:simulation-errors": "node test/simulation-errors.js",
     "test:channels": "node test/channels.js",
     "test:passkeys": "node test/passkeys.js",
+    "test:decision-pages-browser": "node test/decision-pages-browser.js",
     "test:robinhood": "node test/robinhood.js",
     "test:robinhood-stocks": "node test/robinhood-stocks.js",
     "test:robinhood-sim-reads": "node test/robinhood-sim-reads.js",
