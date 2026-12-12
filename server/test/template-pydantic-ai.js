@@ -57,7 +57,7 @@ check('settings.py: CHAIN "base-sepolia", ALLOW_MAINNET False', /^CHAIN: str = "
 const setup = fs.readFileSync(path.join(demo, 'leeway_setup.py'), 'utf8');
 check('leeway_setup.py: TESTNETS are exactly the testnets of data.js', /TESTNETS: tuple\[str, \.\.\.\] = \("base-sepolia", "sepolia", "polygon-amoy"\)/.test(setup));
 check('leeway_setup.py: always this project\'s server over stdio (url="" and an explicit command)', /LeewayGuard\.connect\(url="", command=\["node", \*preload, str\(node_entry\(\)\)\]/.test(setup));
-check('leeway_setup.py: the owner-key opt-out goes to the owner\'s CLI only, never to the agent\'s server', (setup.match(/LEEWAY_UNKEYED_OWNER"\] = "agent-can-approve"/g) ?? []).length === 1 && /def cli_env[\s\S]*LEEWAY_UNKEYED_OWNER"\] = "agent-can-approve"[\s\S]*def _real/.test(setup) && !/def leeway_settings[\s\S]*UNKEYED[\s\S]*def node_entry/.test(setup));
+check('leeway_setup.py: the owner-key opt-out is set once, in the project\'s own settings (never taken from the shell)', (setup.match(/"LEEWAY_UNKEYED_OWNER": "agent-can-approve"/g) ?? []).length === 1 && /def leeway_settings[\s\S]*"LEEWAY_UNKEYED_OWNER": "agent-can-approve"[\s\S]*def node_entry/.test(setup));
 check('nothing written under the scratch HOME (.leeway-mcp)', !fs.existsSync(path.join(home, '.leeway-mcp')));
 
 /* ---------- 2. Python ---------- */

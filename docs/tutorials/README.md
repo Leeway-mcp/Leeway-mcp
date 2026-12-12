@@ -9,6 +9,7 @@ Everything here runs on testnet (Base Sepolia) or signs nothing at all. None of 
 | Tutorial | You'll have… |
 |---|---|
 | [x402 agent from npm (`leeway-mcp new`)](x402-agent.md) | a TypeScript AI SDK agent created with `npx leeway-mcp new x402-agent`: one budget session covers the routine x402 payments, one larger payment is parked and approved in the terminal, the ledger verifies (testnet, no clone) |
+| [Cloudflare Agents x402 client from npm (`leeway-mcp new cloudflare-agent`, preview)](cloudflare-agent.md) | Cloudflare's `withX402Client` with Leeway as its confirmation callback: a paid MCP tool call paid under the micro-allowance, a larger one parked and paid once after the owner's approval, the ledger verifies (testnet, from 1.4.0) |
 | [Claude, Cursor or VS Code (MCP)](mcp-clients.md) | Leeway in your MCP client with a profile that cannot sign, a first `policy_check`, a look at a parked payment, and `leeway-mcp new mcp-budget`: the `payments` setup for all three clients plus one budget session (from 1.4.0) |
 | [Vercel AI SDK](vercel-ai.md) | an AI SDK agent whose parked spends arrive as AI SDK tool approval requests |
 | [OpenAI Agents SDK (JS)](openai-agents-js.md) | an Agents SDK run that stops with an interruption when Leeway parks a spend |

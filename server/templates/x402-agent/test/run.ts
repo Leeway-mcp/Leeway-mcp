@@ -62,7 +62,7 @@ check('three payments covered by the session, no prompt', (out.match(/"approved_
 check('the report was parked: above the session\'s per-payment cap', /session S[0-9A-F]{16} does not cover this payment: \$0\.4 is above the per-payment cap of \$0\.1/.test(out));
 check('the owner approved it from another process (owner.ts)', approved && /[0-9A-F]{16} approved: Pay \$0\.4 USDC/.test(ownerOut), ownerOut);
 check('the retry was paid on the owner\'s approval', /"amount_usd": 0\.4,\s+"approved_by": "[0-9A-F]{16}"/.test(out));
-check('the session shows what is left', /\$0\.4 of \$0\.5 left {2}\(max \$0\.1\/payment, 2 of 5 payments left\)/.test(out));
+check('the session shows what is left', /\$0\.40 of \$0\.50 left \(2 of 5 payments left\)/.test(out));
 check('ledger verify: OK', /ledger OK: \d+ entries, hash chain intact/.test(out));
 check('the merchant stub received the four paid requests', /received 4 paid request\(s\): \/forecast \$0\.02, \/tides \$0\.03, \/air \$0\.05, \/report \$0\.4/.test(out));
 check('LEEWAY_* in the environment changed nothing: execution base-sepolia only, the demo limits held', /execution base-sepolia ·/.test(out) && !/execution base,|ethereum/.test(out));

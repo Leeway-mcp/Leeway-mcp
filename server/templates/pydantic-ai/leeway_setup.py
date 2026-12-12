@@ -11,9 +11,11 @@
   LEEWAY_MCP_COMMAND in your shell (another Leeway server, possibly on a mainnet) are ignored.
 - Limits: leeway.config.env (the format `leeway-mcp init` writes) is copied to <state>/.leeway-mcp/config.env, where
   Leeway reads it as its config file. Leeway treats that file as untrusted: it can only make the defaults stricter.
-- No owner key: this throwaway demo sets LEEWAY_UNKEYED_OWNER=agent-can-approve for the owner's CLI only (never for the
-  agent's server), Leeway's explicit opt-out from the owner-key rule, so the demo's owner steps run without a passphrase. Leeway prints a warning for each one. Never set
-  it for real use: run `npx leeway-mcp owner-key init` instead ("Before mainnet" in the tutorial).
+- No owner key: this throwaway demo runs its Leeway (the server and the owner's CLI) with
+  LEEWAY_UNKEYED_OWNER=agent-can-approve, Leeway's explicit opt-out from the owner-key rule: the owner's CLI may
+  approve and start a session without a passphrase, and the server accepts those decisions. Leeway warns at start and
+  on each owner step. With it, the agent could approve too if it had a shell: never set it for real use; run
+  `npx leeway-mcp owner-key init` instead ("Before mainnet" in the tutorial).
 - The wallet: `leeway-mcp init-wallet` makes a throwaway key in the state folder. It holds nothing, it is never
   printed, and it never enters this process: only the Leeway server reads it.
 """
@@ -56,6 +58,7 @@ def leeway_settings(state: str) -> dict[str, str]:
         "HOME": state, "USERPROFILE": state,  # ~/.leeway-mcp is <state>/.leeway-mcp
         "LEEWAY_EXECUTION": "on", "LEEWAY_EXECUTION_CHAINS": chain,
         "LEEWAY_SESSION_HTTP_LOOPBACK": "on",  # sessions may name the local stub (http on 127.0.0.1); off by default in Leeway
+        "LEEWAY_UNKEYED_OWNER": "agent-can-approve",  # throwaway demo state only: see the module docstring
     }
 
 
@@ -73,10 +76,9 @@ def server_env(state: str) -> dict[str, str | None]:
 
 
 def cli_env(state: str) -> dict[str, str]:
-    """The owner's CLI: this project's settings, plus the demo's owner-key opt-out (the agent's server never gets it)."""
+    """The owner's CLI: what a terminal needs from your environment, then this project's settings."""
     env = {k: v for k, v in os.environ.items() if k.upper() in PASS}
     env.update(leeway_settings(state))
-    env["LEEWAY_UNKEYED_OWNER"] = "agent-can-approve"  # throwaway demo state only: see the module docstring
     return env
 
 
