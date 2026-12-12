@@ -11,6 +11,7 @@
 // Secrets (the Telegram bot token, the owner passphrase) are read without echo and never printed back.
 import fs from 'node:fs';
 import readline from 'node:readline';
+import { domainToUnicode } from 'node:url';
 import { PROFILES } from './profiles.js';
 import { CHAINS, CHAIN_NAMES } from './data.js';
 import { parseContractAllowlist } from './config.js';
@@ -295,12 +296,22 @@ async function askSession({ ask, out, yes, money, retry, daily, hard, grantMax =
     if (list.length > 20) return { ok: false, why: 'a session covers at most 20 hosts' };
     return { ok: true, value: list };
   });
+  // the Unicode form of a stored merchant (keeps a "*." prefix and a port); control and bidi characters shown as "?"
+  const unicodeHost = (m) => {
+    const wild = m.startsWith('*.') ? '*.' : '';
+    const [, host, port = ''] = /^(.*?)(:\d+)?$/.exec(wild ? m.slice(2) : m);
+    const u = domainToUnicode(host) || host;
+    return `${wild}${u}${port}`.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '?');
+  };
   const kept = [];
   for (const { raw, m } of merchants) {
     // the spelling the session stores is what it matches: say so when it differs from what was typed
     const idn = /(^|\.)xn--/.test(m);
-    if (m !== raw) out(`  ${raw} is stored as ${m}${idn ? ' (punycode: an internationalised name can imitate another one)' : ''}.`);
-    if (idn && !await yes(`Is ${m} the merchant you mean?`, false)) { out(`  ${m} left out.`); continue; }
+    // an internationalised name: the punycode the session stores, next to the Unicode form it stands for (P3-6)
+    const shown = idn ? `${m} (${unicodeHost(m)})` : m;
+    if (m !== raw) out(`  ${raw} is stored as ${m}${idn ? ` (punycode for ${unicodeHost(m)}: an internationalised name can imitate another one)` : ''}.`);
+    else if (idn) out(`  ${m} is punycode for ${unicodeHost(m)}: an internationalised name can imitate another one.`);
+    if (idn && !await yes(`Is ${shown} the merchant you mean?`, false)) { out(`  ${m} left out.`); continue; }
     if (m.startsWith('*.') && !await yes(`${m} covers every subdomain of ${m.slice(2)}. Keep it? (an exact host is narrower)`, false)) { out(`  ${m} left out.`); continue; }
     // an IP address or a local name is rarely a merchant (and http works only on loopback, with LEEWAY_SESSION_HTTP_LOOPBACK)
     const local = localHostKind(m);

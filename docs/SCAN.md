@@ -271,11 +271,11 @@ Each finding has a stable id. An id never changes meaning and is never reused. T
 
 ### LW103
 
-**No spending limit.** Medium. A server that can move money has no limit, budget or cap in its config. A limit kept elsewhere (the server's own settings, the provider's dashboard) is not seen.
+**No spending limit.** Medium. A server that can move money has no limit, budget or cap in its config: no setting named like `*LIMIT*`, `*BUDGET*`, `*SPEND*`, `*ALLOWANCE*`, `*_CAP*`, `*PER_TX*` or `MAX_SPEND`, `MAX_AMOUNT`, `MAX_USD`, `MAX_VALUE`, `MAX_TX`, `MAX_PER*`, `MAX_DAILY*`, `MAX_PAYMENT*`, and no `--max`, `--limit`, `--budget`, `--spend` or `--cap` argument. A limit kept elsewhere (the server's own settings, the provider's dashboard) is not seen.
 
 ### LW104
 
-**Payment tool runs without asking.** High. A payment, transfer, swap or signing tool is auto-approved (`autoApprove`, `alwaysAllow`, `enabled_tools`, Claude Code `permissions.allow`): the agent can pay without a prompt. In a committed config this applies to everyone who opens the repository.
+**Payment tool runs without asking.** High. A payment, transfer, swap, trade or signing tool is auto-approved (`autoApprove`, `alwaysAllow`, `enabled_tools`, Claude Code `permissions.allow`): the agent can pay without a prompt. In a committed config this applies to everyone who opens the repository.
 
 ### LW105
 

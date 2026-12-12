@@ -168,6 +168,11 @@ const hooks = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'claude-plu
 check('payment tool matcher is the same string as the Claude Code plugin hook matcher', core.PAYMENT_TOOL_MATCHER === hooks.hooks.PreToolUse[0].matcher);
 check('matcher: transfer, send_transaction, x402_pay, swap are payment tools', ['transfer', 'send_transaction', 'x402_pay', 'execute_swap', 'transfer_funds'].every(core.isPaymentTool));
 check('matcher: get_balance, search_docs, list_wallets are not', !['get_balance', 'search_docs', 'list_wallets'].some(core.isPaymentTool));
+check('matcher (LW104): trade tools are payment tools (trade, execute_trade, place_trade, tradeTokens); trade_history, list_trades, get_trade, trader_info are not', ['trade', 'execute_trade', 'place_trade', 'tradeTokens', 'TRADE'].every(core.isPaymentTool) && !['trade_history', 'list_trades', 'get_trade', 'trader_info', 'quote_trade'].some(core.isPaymentTool));
+{
+  const limitsOf = (env) => core.analyzeServer(core.normalizeServers('mcpServers', { mcpServers: { pay: { command: 'npx', args: ['-y', '@coinbase/payments-mcp'], env } } })[0]).limits;
+  check('LW103: MAX_PAYMENT_USD and MAX_PAYMENT count as a spending limit (no "no spending limit" finding); MAX_TOKENS does not', ['MAX_PAYMENT_USD', 'MAX_PAYMENT', 'X402_MAX_PAYMENT'].every((k) => limitsOf({ [k]: '1' }).includes(k)) && limitsOf({ MAX_TOKENS: '1' }).length === 0, JSON.stringify(['MAX_PAYMENT_USD', 'MAX_TOKENS'].map((k) => limitsOf({ [k]: '1' }))));
+}
 
 const jc = core.parseJsonc('{\n  // c\n  "a": {\n    "b": [1,\n 2,],\n  },\n  "__proto__": {"x": 1}\n}');
 check('JSONC: comments and trailing commas parse', jc.a.b.length === 2);

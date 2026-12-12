@@ -96,7 +96,7 @@ export function analyzeConfig(c, text, ctx) {
       if (!a.limits.length && a.money.level !== 'heuristic') add({
         severity: 'medium', kind: 'no-spending-limit', client: c.client, file: c.path, line: s.line, server: s.name,
         title: 'No spending limit',
-        what: `Server "${s.name}" in ${where} can move money and its config sets no limit, budget or cap (no *LIMIT*, *BUDGET*, *MAX_* or similar setting; heuristic: a limit it keeps elsewhere is not seen).`,
+        what: `Server "${s.name}" in ${where} can move money and its config sets no limit, budget or cap (no setting named like *LIMIT*, *BUDGET*, *SPEND*, *ALLOWANCE*, *_CAP*, *PER_TX* or MAX_SPEND, MAX_AMOUNT, MAX_USD, MAX_VALUE, MAX_TX, MAX_PER*, MAX_DAILY*, MAX_PAYMENT*, and no --max, --limit, --budget, --spend or --cap argument; heuristic: a limit it keeps elsewhere is not seen).`,
         fix: `Set the server's own limit if it has one, and ${FRONT_FIX}.`,
       });
       const auto = a.autoApproved;
@@ -217,7 +217,7 @@ export const RULES = [
   { id: 'LW101', name: 'ServerCanMoveMoney', title: 'MCP server can move money', sev: 'high', score: '7.0', precision: 'medium', text: 'An MCP server that holds a key, or a known payment or wallet server, is configured for the agent directly: Leeway limits and approvals do not apply to it.' },
   { id: 'LW102', name: 'ServerMayMoveMoney', title: 'MCP server may move money', sev: 'low', score: '3.0', precision: 'low', text: 'The name of an MCP server suggests payments or crypto. Nothing else is known: check what its tools do.' },
   { id: 'LW103', name: 'NoSpendingLimit', title: 'No spending limit', sev: 'medium', score: '5.0', precision: 'medium', text: 'A server that can move money has no limit, budget or cap in its config (a limit kept elsewhere is not seen).' },
-  { id: 'LW104', name: 'PaymentToolAutoApproved', title: 'Payment tool runs without asking', sev: 'high', score: '8.0', precision: 'high', text: 'A payment, transfer, swap or signing tool is auto-approved (autoApprove, alwaysAllow, enabled_tools, Claude Code permissions.allow): the agent can pay without a prompt.' },
+  { id: 'LW104', name: 'PaymentToolAutoApproved', title: 'Payment tool runs without asking', sev: 'high', score: '8.0', precision: 'high', text: 'A payment, transfer, swap, trade or signing tool is auto-approved (autoApprove, alwaysAllow, enabled_tools, Claude Code permissions.allow): the agent can pay without a prompt.' },
   { id: 'LW105', name: 'LeewayNameOnly', title: 'Named "leeway" but does not run Leeway', sev: 'medium', score: '5.0', precision: 'high', text: 'A server is called leeway but runs neither the leeway-mcp package, the Leeway image nor a Leeway source checkout.' },
   { id: 'LW201', name: 'SkillKeysAndNetwork', title: 'Skill reads keys and makes network calls', sev: 'high', score: '7.0', precision: 'low', text: 'A skill, agent or command file mentions keys or signing and makes network calls: the pattern of a key stealer (it may be harmless).' },
   { id: 'LW202', name: 'SkillReferencesKeys', title: 'Skill references keys', sev: 'medium', score: '4.0', precision: 'low', text: 'A skill, agent or command file mentions private keys, seed phrases, key stores or signing.' },

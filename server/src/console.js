@@ -507,7 +507,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else ok('approval webhook', `${shown} · HMAC-signed with timestamp (X-Leeway-Signature-256) · notifies only, cannot decide`);
   }
   const linkChannels = channelChecks(env, { ok, warn, bad });
-  if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', 'CLI only: `leeway-mcp approve <id>` on this machine', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links');
+  // without an owner key (and without the opt-out) the CLI refuses to approve (1.3.0): say so instead of "CLI only" alone
+  const cliNeedsKey = !ownerKeyConfigured() && !unkeyedOwnerActions();
+  if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', cliNeedsKey ? 'CLI only, and the CLI needs an owner key: `leeway-mcp approve <id>` is refused until you run `leeway-mcp owner-key init` in your own terminal, so nothing can approve a payment yet' : 'CLI only: `leeway-mcp approve <id>` on this machine', `${cliNeedsKey ? 'run `leeway-mcp owner-key init` in your own terminal (then restart your MCP client), and ' : ''}set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links`);
 
   // ledger and approvals store
   const v = verifyLedger();

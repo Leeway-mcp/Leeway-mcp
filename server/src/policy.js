@@ -1921,16 +1921,25 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   if (newRecipient) return not('a recipient the owner does not know is involved (LEEWAY_NEW_RECIPIENT), and a session or grant covers only the counterparty it names');
   if (!c.chainOk || rewoundHere || ledgerRewind().rewound) return not('the spend ledger fails verification or went backwards, so no session or grant covers anything');
   if (isX402 && !host) return not(`the URL is not a plain https URL (sessions and grants cover https only; plain http only for a loopback host with LEEWAY_SESSION_HTTP_LOOPBACK=on; no credentials in the URL)`);
-  const x = ss[0] ?? gs[0];
-  if (ss.length && host && !ss.some((s) => s.merchants.some((m) => sessionMerchantMatches(m, host)))) return not(`it names ${ss[0].merchants.join(', ')}, not ${host} (host and port must match exactly)`);
-  if (gs.length && !ss.length && isX402 && host !== who) return not(`grant ${gs[0].id} is for ${gs[0].counterparty}; an x402 payment matches a grant only for the exact https host, without another port`);
-  if (x.status !== 'active') return not(`${x === ss[0] ? 'session' : 'grant'} ${x.id} is ${x.status.replace('_', ' ')}${x.why ? ` (${x.why})` : ''}`);
-  if (ss[0] && valueUsd > ss[0].maxUsdPerPayment) return not(`$${valueUsd} is above the per-payment cap of $${ss[0].maxUsdPerPayment}`);
-  if (ss[0] && ss[0].paymentsLeft === 0) return not(`all ${ss[0].maxPayments} payments of session ${ss[0].id} are used`);
-  if (x.remainingUsd < valueUsd) return not(`only $${x.remainingUsd} of $${x.maxUsdTotal} is left`);
-  if (gs[0] && gs[0].maxUsdPerTx != null && valueUsd > gs[0].maxUsdPerTx) return not(`$${valueUsd} is above the per-transaction cap of $${gs[0].maxUsdPerTx}`);
-  if (ss[0]) return not(`the daily cap for all sessions (LEEWAY_SESSION_DAILY_CAP_USD, $${policy.sessionDailyCapUsd}) would be exceeded`);
-  return null;
+  // each session and grant that names the merchant, with its own reason (the agent sees why every one of them did not apply)
+  const statusText = (x, label) => `${label} ${x.id} is ${x.status.replace('_', ' ')}${x.why ? ` (${x.why})` : x.status === 'unsigned' && ownerKeyConfigured() ? ' (no valid owner signature)' : ''}`;
+  const sessionWhy = (s) => {
+    if (host && !s.merchants.some((m) => sessionMerchantMatches(m, host))) return `session ${s.id} names ${s.merchants.join(', ')}, not ${host} (host and port must match exactly)`;
+    if (s.status !== 'active') return statusText(s, 'session');
+    if (valueUsd > s.maxUsdPerPayment) return `$${valueUsd} is above the per-payment cap of $${s.maxUsdPerPayment} of session ${s.id}`;
+    if (s.paymentsLeft === 0) return `all ${s.maxPayments} payments of session ${s.id} are used`;
+    if (s.remainingUsd < valueUsd) return `only $${s.remainingUsd} of $${s.maxUsdTotal} of session ${s.id} is left`;
+    return `the daily cap for all sessions (LEEWAY_SESSION_DAILY_CAP_USD, $${policy.sessionDailyCapUsd}) would be exceeded`;
+  };
+  const grantWhy = (g) => {
+    if (isX402 && host !== who) return `grant ${g.id} is for ${g.counterparty}; an x402 payment matches a grant only for the exact https host, without another port`;
+    if (g.status !== 'active') return statusText(g, 'grant');
+    if (g.remainingUsd < valueUsd) return `only $${g.remainingUsd} of $${g.maxUsdTotal} of grant ${g.id} is left`;
+    if (g.maxUsdPerTx != null && valueUsd > g.maxUsdPerTx) return `$${valueUsd} is above the per-transaction cap of $${g.maxUsdPerTx} of grant ${g.id}`;
+    return null;
+  };
+  const whys = [...new Set([...ss.map(sessionWhy), ...gs.map(grantWhy)].filter(Boolean))];
+  return whys.length ? not(whys.join('; ')) : null;
 }
 
 /**
@@ -2549,7 +2558,7 @@ export function unsignedWithoutKeyCount({ now = Date.now() } = {}) {
   if (ownerKeyConfigured() || !ownerProofRequired() || teamEnabled()) return 0;
   const c = readLog(), claims = readClaims();
   return readGrants().map((g) => grantView(g, c, now, claims)).filter((g) => g.status === 'unsigned' && g.why).length
-    + readSessions().map((x) => sessionView(x, c, now, claims)).filter((x) => x.status === 'unsigned' && x.why).length;
+    + readSessions().map((x) => sessionView(x, c, now, claims)).filter((x) => x.status === 'unsigned' && x.why && x.why !== SESSION_TAMPERED).length;
 }
 /**
  * Active grants, plus those that expired, ran out or were revoked in the last `sinceHours` hours, and
@@ -2637,6 +2646,7 @@ const wellFormed = (s) => /^S[0-9A-F]{16}$/.test(s.id) && Date.parse(s.expiresAt
   && s.maxUsdTotal > 0 && s.maxUsdPerPayment > 0 && s.maxUsdPerPayment <= s.maxUsdTotal && (s.maxPayments == null || (Number.isInteger(s.maxPayments) && s.maxPayments >= 1))
   && s.maxUsdTotal <= Math.min(policy.grantMaxUsd, policy.hardCapUsd) + 1e-9 && s.maxUsdPerPayment <= policy.hardCapUsd + 1e-9;
 
+const SESSION_TAMPERED = 'terms do not match the signed session';
 function sessionView(s, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
   const used = c.bySession.get(s.id) ?? { usd: 0, n: 0 };
@@ -2655,7 +2665,10 @@ function sessionView(s, c, now, claims = readClaims()) {
     : !rec ? 'unrecorded' : rec.bound && rec.bound !== payloadHash(sessionPayload(s)) ? 'altered'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = s;
-  const why = status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
+  // terms edited after the session started (they no longer hash to the ledger entry's `bound`): whatever the status says,
+  // the terms shown are not the ones the owner signed (`session list` says so; red team P3-7)
+  const tampered = Boolean(rec?.bound) && rec.bound !== payloadHash(sessionPayload(s));
+  const why = tampered ? SESSION_TAMPERED : status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
   const view = { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: round(used.usd), payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(why && { why }), ...(proof && { signed_via: proof.via }) };
   view.left = sessionLeftText(view); // "$0.40 of $0.50 left (2 of 5 payments left)": the same words on every surface
   return view;

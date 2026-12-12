@@ -385,6 +385,17 @@ const dash = JSON.parse(dashBody);
 const ds = dash.sessions?.find((x) => x.id === tgS.id);
 check('dashboard data shows sessions with budget used / left and expiry', ds && ds.status === 'active' && ds.spentUsd === 0.06 && ds.remainingUsd === 1.94 && ds.expiresAt === tgS.expiresAt);
 
+/* ---------- two sessions name the merchant: the refusal gives each one's own reason (P3-5) ---------- */
+{
+  const capped = P.createSession({ merchants: ['multi.example'], budgetUsd: 1, perPaymentUsd: 0.1, hours: 1 });
+  const gone = P.createSession({ merchants: ['multi.example'], budgetUsd: 0.5, perPaymentUsd: 0.5, hours: 1 });
+  P.endSession(gone.id, 'cli');
+  const r = P.evaluate({ valueUsd: 0.3, merchant: 'multi.example', x402Host: 'multi.example' });
+  const why = r.reasons.find((x) => /do not cover this payment/.test(x)) ?? '';
+  check('two sessions for one merchant, neither covers: the reason names both, each with its own reason', r.decision === 'needs_approval' && why.includes(`session ${capped.id}, session ${gone.id}`) && why.includes(`$0.3 is above the per-payment cap of $0.1 of session ${capped.id}`) && why.includes(`session ${gone.id} is ended`), why || r.reasons.join(' | '));
+  P.endSession(capped.id, 'cli');
+}
+
 /* ================= owner-key mode: signatures required ================= */
 const owner = await import('../src/owner.js');
 owner.initOwnerKey('correct horse battery staple');

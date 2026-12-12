@@ -53,7 +53,11 @@ check('doctor: ledger verified with today\'s spend', /chain intact/.test(line(go
 check('doctor: approvals store with pending count', /1 pending/.test(line(good.out, '✓', 'approvals store') || ''));
 check('doctor: owner console URL with masked token', /\/dashboard\?token=<LEEWAY_ADMIN_TOKEN> · token owne…/.test(line(good.out, '✓', 'owner console') || ''));
 check('doctor: tokens masked to 4 chars', !good.out.includes(agentToken) && !good.out.includes(ownerToken) && good.out.includes('agen…'));
-check('doctor: CLI-only approvals is a warning with a fix', Boolean(line(good.out, '!', 'approval channel')) && /fix: set LEEWAY_TELEGRAM_BOT_TOKEN/.test(good.out));
+check('doctor: CLI-only approvals is a warning with a fix', Boolean(line(good.out, '!', 'approval channel')) && /fix: (?:run `leeway-mcp owner-key init`[^\n]*and )?set LEEWAY_TELEGRAM_BOT_TOKEN/.test(good.out));
+// no owner key and no opt-out: the CLI refuses to approve, so "CLI only" alone would promise a channel that does not work
+check('doctor, no owner key: the approval-channel row says the CLI needs an owner key, and the fix starts with owner-key init', /CLI only, and the CLI needs an owner key/.test(line(good.out, '!', 'approval channel') || '') && /fix: run `leeway-mcp owner-key init` in your own terminal/.test(good.out), line(good.out, '!', 'approval channel'));
+const optRow = line(doctor({ LEEWAY_HTTP_TOKEN: agentToken, LEEWAY_ADMIN_TOKEN: ownerToken, LEEWAY_UNKEYED_OWNER: 'agent-can-approve' }).out, '!', 'approval channel') || '';
+check('doctor, opt-out: the row stays "CLI only: `leeway-mcp approve <id>` on this machine"', /CLI only: `leeway-mcp approve <id>` on this machine/.test(optRow) && !/needs an owner key/.test(optRow), optRow);
 
 /* ---------- doctor: problems ---------- */
 const lines = fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').split('\n');

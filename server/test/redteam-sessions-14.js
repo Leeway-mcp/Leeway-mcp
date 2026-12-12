@@ -108,6 +108,19 @@ const widen = (label, fn) => {
   put(original);
 };
 widen('the budget raised', (x) => { x.maxUsdTotal = 4.5; }); // still inside the hard cap ($5): refused for the hash, not the limit
+// the owner sees it too: `session list` marks the edited terms instead of showing them as the session's (P3-7)
+{
+  const doc = JSON.parse(JSON.stringify(original));
+  doc.sessions.find((x) => x.id === s.id).maxUsdTotal = 4.5;
+  put(doc);
+  const { spawnSync } = await import('node:child_process');
+  const ls = spawnSync(process.execPath, ['src/index.js', 'session', 'list'], { env: { ...process.env, HOME: dir, USERPROFILE: dir }, encoding: 'utf8', timeout: 60000 });
+  const v = P.listSessions().find((x) => x.id === s.id);
+  check('a tampered session: the view and `session list` say "terms do not match the signed session"', v?.why === 'terms do not match the signed session' && new RegExp(`${s.id}\\s+altered[^\\n]*\\n\\s+terms do not match the signed session`).test(ls.stdout.replace(/\r/g, '')), ls.stdout.trim().slice(0, 300));
+  check('a tampered session: the payment reason says so too', why(ev(0.1)).includes(`session ${s.id} is altered (terms do not match the signed session)`), why(ev(0.1)));
+  put(original);
+  check('restored: no mark', !P.listSessions().find((x) => x.id === s.id)?.why);
+}
 // above today's limits (LEEWAY_HARD_CAP_USD=5): invalid whatever the ledger says (red team AR-5)
 {
   const doc = JSON.parse(JSON.stringify(original));
