@@ -12,8 +12,23 @@
 
 ## Steps
 
-```bash
+```bash tutorial-run
 npx leeway-mcp new cloudflare-agent my-agent
+```
+
+```text tutorial-expect
+Created cloudflare-agent in …my-agent
+  14 files; leeway-mcp pinned to …
+  Preview: uses Leeway's paid MCP tools (LEEWAY_PAID_MCP=preview). Node.js 22.18+. Testnet only. Tutorial: docs/tutorials/cloudflare-agent.md
+Next:
+  cd my-agent
+  npm install
+  npm start
+```
+
+Then, in the new folder:
+
+```bash
 cd my-agent
 npm install
 npm run offline

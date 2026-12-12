@@ -26,7 +26,7 @@
      "events": [
       {
        "role": "demo",
-       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-9dejgF (removed at the end)."
+       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-DQww0V (removed at the end)."
       },
       {
        "role": "demo",
@@ -72,7 +72,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0x8Deae22682d3b7EB4e87e272c846e188642F8DD9"
+         "payer": "0x5ceCd3Da06F17a4dD9383D986C41a7F4bc5Af771"
         },
         "content_type": "application/json",
         "body": "{\"forecast\":\"sunny, 21 C\"}"
@@ -109,7 +109,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0x8Deae22682d3b7EB4e87e272c846e188642F8DD9"
+         "payer": "0x5ceCd3Da06F17a4dD9383D986C41a7F4bc5Af771"
         },
         "content_type": "application/json",
         "body": "{\"high_tide\":\"14:05\"}"
@@ -146,7 +146,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0x8Deae22682d3b7EB4e87e272c846e188642F8DD9"
+         "payer": "0x5ceCd3Da06F17a4dD9383D986C41a7F4bc5Af771"
         },
         "content_type": "application/json",
         "body": "{\"air_quality\":\"good\"}"
@@ -182,22 +182,22 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "0C36EF2314F525C4",
-        "expires_at": "2026-12-08T18:30:08.089Z",
+        "approval_id": "A069C6FEA04CAF58",
+        "expires_at": "2026-12-12T01:45:55.521Z",
         "reasons": [
          "above per-transaction limit of $2"
         ],
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve 0C36EF2314F525C4`), then call this tool again with the same arguments and approval_id: \"0C36EF2314F525C4\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve A069C6FEA04CAF58`), then call this tool again with the same arguments and approval_id: \"A069C6FEA04CAF58\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: 0C36EF2314F525C4",
+        "approval_id: A069C6FEA04CAF58",
         "reasons:",
         "- above per-transaction limit of $2",
-        "expires_at: 2026-12-08T18:30:08.089Z"
+        "expires_at: 2026-12-12T01:45:55.521Z"
        ]
       }
      ]
@@ -214,14 +214,14 @@
        "role": "leeway",
        "source": "approval request (the text every approval channel shows)",
        "lines": [
-        "Leeway · approval needed  0C36EF2314F525C4",
+        "Leeway · approval needed  A069C6FEA04CAF58",
         "Pay $4 USDC to data.example for https://data.example/report",
         "",
         "Value: $4  ·  to data.example",
         "Out: 4 USDC ($4.00)",
         "Risk: x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged",
         "Why: above per-transaction limit of $2",
-        "Expires: 18:30 UTC"
+        "Expires: 01:45 UTC"
        ]
       },
       {
@@ -233,11 +233,11 @@
        "role": "leeway",
        "tool": "decide",
        "args": {
-        "id": "0C36EF2314F525C4",
+        "id": "A069C6FEA04CAF58",
         "decision": "approve"
        },
        "result": {
-        "id": "0C36EF2314F525C4",
+        "id": "A069C6FEA04CAF58",
         "status": "approved",
         "used": false,
         "kind": "x402",
@@ -263,15 +263,15 @@
          "warnings": [],
          "risk": "x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged"
         },
-        "created_at": "2026-12-08T18:15:08.089Z",
-        "expires_at": "2026-12-08T18:30:08.089Z",
-        "use_by": "2026-12-08T18:30:08.132Z",
+        "created_at": "2026-12-12T01:30:55.521Z",
+        "expires_at": "2026-12-12T01:45:55.521Z",
+        "use_by": "2026-12-12T01:45:55.529Z",
         "decided_by": "cli"
        },
        "lines": [
-        "id: 0C36EF2314F525C4",
+        "id: A069C6FEA04CAF58",
         "status: approved",
-        "use_by: 2026-12-08T18:30:08.132Z"
+        "use_by: 2026-12-12T01:45:55.529Z"
        ]
       }
      ]
@@ -282,14 +282,14 @@
      "events": [
       {
        "role": "script",
-       "text": "Calling again with approval_id 0C36EF2314F525C4."
+       "text": "Calling again with approval_id A069C6FEA04CAF58."
       },
       {
        "role": "script",
        "call": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "0C36EF2314F525C4"
+        "approval_id": "A069C6FEA04CAF58"
        }
       },
       {
@@ -297,7 +297,7 @@
        "tool": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "0C36EF2314F525C4"
+        "approval_id": "A069C6FEA04CAF58"
        },
        "result": {
         "status": "paid",
@@ -308,11 +308,11 @@
         "charged_usd": 4,
         "network": "base-sepolia",
         "pay_to": "0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81",
-        "approved_by": "0C36EF2314F525C4",
+        "approved_by": "A069C6FEA04CAF58",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0x8Deae22682d3b7EB4e87e272c846e188642F8DD9"
+         "payer": "0x5ceCd3Da06F17a4dD9383D986C41a7F4bc5Af771"
         },
         "content_type": "application/json",
         "body": "{\"report\":\"dataset, 12k rows\"}"
@@ -320,7 +320,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 4",
-        "approved_by: 0C36EF2314F525C4"
+        "approved_by: A069C6FEA04CAF58"
        ]
       }
      ]
@@ -455,7 +455,7 @@
        "args": {},
        "result": {
         "agent": null,
-        "day": "2026-12-08",
+        "day": "2026-12-12",
         "spentTodayUsd": 4.1,
         "dailyLimitUsd": 10,
         "remainingTodayUsd": 5.9,
@@ -474,7 +474,8 @@
          "remainingTodayUsd": 5.9
         },
         "effectiveRemainingUsd": 5.9,
-        "requireApproval": true
+        "requireApproval": true,
+        "sessions": []
        },
        "lines": [
         "perTxLimitUsd: 2",
@@ -505,23 +506,23 @@
        "result": {
         "ok": true,
         "entries": 8,
-        "head": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244",
-        "file": "/tmp/leeway-try-9dejgF/ledger.jsonl",
+        "head": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1",
+        "file": "/tmp/leeway-try-DQww0V/ledger.jsonl",
         "chain_ok": true,
         "rewind": {
          "rewound": false
         },
         "head_marker": {
          "seq": 8,
-         "hash": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244",
-         "at": "2026-12-08T18:15:08.145Z"
+         "hash": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1",
+         "at": "2026-12-12T01:30:55.546Z"
         }
        },
        "lines": [
         "ok: true",
         "chain_ok: true",
         "entries: 8",
-        "head: 7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244"
+        "head: d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1"
        ]
       },
       {
@@ -545,22 +546,22 @@
         "truncated": false,
         "head": {
          "seq": 8,
-         "hash": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244"
+         "hash": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1"
         },
         "privacy": "contains counterparties and amounts: share it like a bank statement",
         "json": {
          "header": {
           "format": "leeway-ledger-export/v1",
-          "generated_at": "2026-12-08T18:15:08.160Z",
+          "generated_at": "2026-12-12T01:30:55.563Z",
           "ledger": {
            "verified": true,
            "entries": 8,
            "head_seq": 8,
-           "head_hash": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244"
+           "head_hash": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1"
           },
           "range": {
            "since": null,
-           "until": "2026-12-08T18:15:08.160Z",
+           "until": "2026-12-12T01:30:55.563Z",
            "timezone": "UTC"
           },
           "filter": {
@@ -588,7 +589,7 @@
          ],
          "rows": [
           {
-           "time_utc": "2026-12-08T18:15:08.063Z",
+           "time_utc": "2026-12-12T01:30:55.485Z",
            "seq": 1,
            "kind": "spend",
            "agent": "",
@@ -601,10 +602,10 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "b965f59e18f30b4ad5e0f0f6f4aee93ce629da73f75725de53c56eedf6464902"
+           "entry_hash": "a50ab69a6922fd545a6007d28275d8544513290641db2f6a18c90ff464316909"
           },
           {
-           "time_utc": "2026-12-08T18:15:08.076Z",
+           "time_utc": "2026-12-12T01:30:55.503Z",
            "seq": 2,
            "kind": "spend",
            "agent": "",
@@ -617,10 +618,10 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "e80809cde59cf4a706ccce9857a8a8d5cf8a2db6c81dcd0fbada0d1aa75a309f"
+           "entry_hash": "92611a3d681379d8e5ec3a876f71450356e5a66450c6efc7281f40b013c8d73d"
           },
           {
-           "time_utc": "2026-12-08T18:15:08.083Z",
+           "time_utc": "2026-12-12T01:30:55.514Z",
            "seq": 3,
            "kind": "spend",
            "agent": "",
@@ -633,10 +634,10 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "a3c228207d87febcd8c76a693d5bddb991e72df92009cd5c8c25dce0b0b8f3bc"
+           "entry_hash": "5f9115ffd686151ca8bf01c2a076cebe7b3b1a807391d898afe70040f9fe7c81"
           },
           {
-           "time_utc": "2026-12-08T18:15:08.090Z",
+           "time_utc": "2026-12-12T01:30:55.524Z",
            "seq": 4,
            "kind": "approval_requested",
            "agent": "",
@@ -647,28 +648,28 @@
            "amount": "4",
            "usd_value": 4,
            "tx_hash": "",
-           "approved_by": "requested 0C36EF2314F525C4",
+           "approved_by": "requested A069C6FEA04CAF58",
            "policy_rules": "",
-           "entry_hash": "f6f2048a5a22fbd96f6ef6c80ddfd8348881933383e9c464aa54f7ce5d4f585a"
+           "entry_hash": "68bfaed5437613bafa3d3fb44aa3d4e68e7fd31a1d71717c752fcc5d662a6032"
           },
           {
-           "time_utc": "2026-12-08T18:15:08.132Z",
+           "time_utc": "2026-12-12T01:30:55.529Z",
            "seq": 5,
            "kind": "approval_decided",
            "agent": "",
            "chain": "",
            "action": "",
-           "counterparty": "",
+           "counterparty": "data.example",
            "asset": "",
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "approved 0C36EF2314F525C4 by cli",
+           "approved_by": "approved A069C6FEA04CAF58 by cli",
            "policy_rules": "",
-           "entry_hash": "723dcb5cb968207fecbd3655344c54fec61a264207f158b87d576b6cce488a0a"
+           "entry_hash": "7629bee118ce19e156d4a5800724192bde39187874d327b6c536141be3d1ead5"
           },
           {
-           "time_utc": "2026-12-08T18:15:08.136Z",
+           "time_utc": "2026-12-12T01:30:55.536Z",
            "seq": 6,
            "kind": "approval_used",
            "agent": "",
@@ -679,12 +680,12 @@
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "used 0C36EF2314F525C4",
+           "approved_by": "used A069C6FEA04CAF58",
            "policy_rules": "",
-           "entry_hash": "c02857d3933e6929582a903f42c0da7720056c8788fb461e92f1508f98cbc11e"
+           "entry_hash": "92f3c96855ff938eb8d2bea519166b1b2e9d570561dfb92f9ebdb5d40d512cd5"
           },
           {
-           "time_utc": "2026-12-08T18:15:08.141Z",
+           "time_utc": "2026-12-12T01:30:55.542Z",
            "seq": 7,
            "kind": "spend",
            "agent": "",
@@ -695,12 +696,12 @@
            "amount": "4",
            "usd_value": 4,
            "tx_hash": "",
-           "approved_by": "approval:0C36EF2314F525C4 (approved by cli)",
+           "approved_by": "approval:A069C6FEA04CAF58 (approved by cli)",
            "policy_rules": "",
-           "entry_hash": "88839f7e3e404213849eb35c1c1605af9b93adb8b7c5538638b4b0410848fb10"
+           "entry_hash": "ac68a4ac4d29d1546d528720748602f53235b8b622ca6a7d42f8a62997cae320"
           },
           {
-           "time_utc": "2026-12-08T18:15:08.145Z",
+           "time_utc": "2026-12-12T01:30:55.546Z",
            "seq": 8,
            "kind": "policy_denied",
            "agent": "",
@@ -713,7 +714,7 @@
            "tx_hash": "",
            "approved_by": "denied",
            "policy_rules": "drain.example is on the denylist",
-           "entry_hash": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244"
+           "entry_hash": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1"
           }
          ],
          "totals": {
@@ -721,7 +722,7 @@
           "usd": 4.1,
           "by_day": [
            {
-            "key": "2026-12-08",
+            "key": "2026-12-12",
             "spends": 4,
             "usd": 4.1
            }
@@ -747,21 +748,21 @@
           ]
          },
          "footer": {
-          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head 7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244 at entry 8, or a later head whose chain still holds every entry hash listed here",
-          "head_hash": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244"
+          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1 at entry 8, or a later head whose chain still holds every entry hash listed here",
+          "head_hash": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1"
          }
         }
        },
        "lines": [
         "rows: 8",
-        "#1 spend $0.02 weather.example (policy) b965f59e18f30b4a",
-        "#2 spend $0.03 weather.example (policy) e80809cde59cf4a7",
-        "#3 spend $0.05 weather.example (policy) a3c228207d87febc",
-        "#4 approval_requested $4 data.example (requested 0C36EF2314F525C4) f6f2048a5a22fbd9",
-        "#5 approval_decided (approved 0C36EF2314F525C4 by cli) 723dcb5cb968207f",
-        "#6 approval_used (used 0C36EF2314F525C4) c02857d3933e6929",
-        "#7 spend $4 data.example (approval:0C36EF2314F525C4 (approved by cli)) 88839f7e3e404213",
-        "#8 policy_denied $0.05 drain.example (denied) 7006e90c24e16307"
+        "#1 spend $0.02 weather.example (policy) a50ab69a6922fd54",
+        "#2 spend $0.03 weather.example (policy) 92611a3d681379d8",
+        "#3 spend $0.05 weather.example (policy) 5f9115ffd686151c",
+        "#4 approval_requested $4 data.example (requested A069C6FEA04CAF58) 68bfaed5437613ba",
+        "#5 approval_decided data.example (approved A069C6FEA04CAF58 by cli) 7629bee118ce19e1",
+        "#6 approval_used (used A069C6FEA04CAF58) 92f3c96855ff938e",
+        "#7 spend $4 data.example (approval:A069C6FEA04CAF58 (approved by cli)) ac68a4ac4d29d154",
+        "#8 policy_denied $0.05 drain.example (denied) d29b56e8d3c7f42c"
        ]
       },
       {
@@ -775,21 +776,21 @@
     "verify": {
      "ok": true,
      "entries": 8,
-     "head": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244",
-     "file": "/tmp/leeway-try-9dejgF/ledger.jsonl",
+     "head": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1",
+     "file": "/tmp/leeway-try-DQww0V/ledger.jsonl",
      "chain_ok": true,
      "rewind": {
       "rewound": false
      },
      "head_marker": {
       "seq": 8,
-      "hash": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244",
-      "at": "2026-12-08T18:15:08.145Z"
+      "hash": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1",
+      "at": "2026-12-12T01:30:55.546Z"
      }
     },
     "rows": [
      {
-      "time_utc": "2026-12-08T18:15:08.063Z",
+      "time_utc": "2026-12-12T01:30:55.485Z",
       "seq": 1,
       "kind": "spend",
       "agent": "",
@@ -802,10 +803,10 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "b965f59e18f30b4ad5e0f0f6f4aee93ce629da73f75725de53c56eedf6464902"
+      "entry_hash": "a50ab69a6922fd545a6007d28275d8544513290641db2f6a18c90ff464316909"
      },
      {
-      "time_utc": "2026-12-08T18:15:08.076Z",
+      "time_utc": "2026-12-12T01:30:55.503Z",
       "seq": 2,
       "kind": "spend",
       "agent": "",
@@ -818,10 +819,10 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "e80809cde59cf4a706ccce9857a8a8d5cf8a2db6c81dcd0fbada0d1aa75a309f"
+      "entry_hash": "92611a3d681379d8e5ec3a876f71450356e5a66450c6efc7281f40b013c8d73d"
      },
      {
-      "time_utc": "2026-12-08T18:15:08.083Z",
+      "time_utc": "2026-12-12T01:30:55.514Z",
       "seq": 3,
       "kind": "spend",
       "agent": "",
@@ -834,10 +835,10 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "a3c228207d87febcd8c76a693d5bddb991e72df92009cd5c8c25dce0b0b8f3bc"
+      "entry_hash": "5f9115ffd686151ca8bf01c2a076cebe7b3b1a807391d898afe70040f9fe7c81"
      },
      {
-      "time_utc": "2026-12-08T18:15:08.090Z",
+      "time_utc": "2026-12-12T01:30:55.524Z",
       "seq": 4,
       "kind": "approval_requested",
       "agent": "",
@@ -848,28 +849,28 @@
       "amount": "4",
       "usd_value": 4,
       "tx_hash": "",
-      "approved_by": "requested 0C36EF2314F525C4",
+      "approved_by": "requested A069C6FEA04CAF58",
       "policy_rules": "",
-      "entry_hash": "f6f2048a5a22fbd96f6ef6c80ddfd8348881933383e9c464aa54f7ce5d4f585a"
+      "entry_hash": "68bfaed5437613bafa3d3fb44aa3d4e68e7fd31a1d71717c752fcc5d662a6032"
      },
      {
-      "time_utc": "2026-12-08T18:15:08.132Z",
+      "time_utc": "2026-12-12T01:30:55.529Z",
       "seq": 5,
       "kind": "approval_decided",
       "agent": "",
       "chain": "",
       "action": "",
-      "counterparty": "",
+      "counterparty": "data.example",
       "asset": "",
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "approved 0C36EF2314F525C4 by cli",
+      "approved_by": "approved A069C6FEA04CAF58 by cli",
       "policy_rules": "",
-      "entry_hash": "723dcb5cb968207fecbd3655344c54fec61a264207f158b87d576b6cce488a0a"
+      "entry_hash": "7629bee118ce19e156d4a5800724192bde39187874d327b6c536141be3d1ead5"
      },
      {
-      "time_utc": "2026-12-08T18:15:08.136Z",
+      "time_utc": "2026-12-12T01:30:55.536Z",
       "seq": 6,
       "kind": "approval_used",
       "agent": "",
@@ -880,12 +881,12 @@
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "used 0C36EF2314F525C4",
+      "approved_by": "used A069C6FEA04CAF58",
       "policy_rules": "",
-      "entry_hash": "c02857d3933e6929582a903f42c0da7720056c8788fb461e92f1508f98cbc11e"
+      "entry_hash": "92f3c96855ff938eb8d2bea519166b1b2e9d570561dfb92f9ebdb5d40d512cd5"
      },
      {
-      "time_utc": "2026-12-08T18:15:08.141Z",
+      "time_utc": "2026-12-12T01:30:55.542Z",
       "seq": 7,
       "kind": "spend",
       "agent": "",
@@ -896,12 +897,12 @@
       "amount": "4",
       "usd_value": 4,
       "tx_hash": "",
-      "approved_by": "approval:0C36EF2314F525C4 (approved by cli)",
+      "approved_by": "approval:A069C6FEA04CAF58 (approved by cli)",
       "policy_rules": "",
-      "entry_hash": "88839f7e3e404213849eb35c1c1605af9b93adb8b7c5538638b4b0410848fb10"
+      "entry_hash": "ac68a4ac4d29d1546d528720748602f53235b8b622ca6a7d42f8a62997cae320"
      },
      {
-      "time_utc": "2026-12-08T18:15:08.145Z",
+      "time_utc": "2026-12-12T01:30:55.546Z",
       "seq": 8,
       "kind": "policy_denied",
       "agent": "",
@@ -914,7 +915,7 @@
       "tx_hash": "",
       "approved_by": "denied",
       "policy_rules": "drain.example is on the denylist",
-      "entry_hash": "7006e90c24e16307cd9f98f38ee529d3086516d11b302f9e8b1f3ee09d121244"
+      "entry_hash": "d29b56e8d3c7f42c5497e12237026429992db7b58c327802fd888b07913e4ff1"
      }
     ]
    },
@@ -925,11 +926,11 @@
     "refused": []
    },
    "state": {
-    "dir": "/tmp/leeway-try-9dejgF",
+    "dir": "/tmp/leeway-try-DQww0V",
     "kept": false,
     "removed": true
    },
-   "elapsed_ms": 159
+   "elapsed_ms": 166
   },
   "deny": {
    "demo": "leeway-mcp try",
@@ -948,7 +949,7 @@
      "events": [
       {
        "role": "demo",
-       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-3yQhlk (removed at the end)."
+       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-EsW24y (removed at the end)."
       },
       {
        "role": "demo",
@@ -994,7 +995,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xA1063949b2fF9242191aC2e7FB303189492bbc8C"
+         "payer": "0x41bDCbf58B200811b38E72bb2DE82606EC96c161"
         },
         "content_type": "application/json",
         "body": "{\"forecast\":\"sunny, 21 C\"}"
@@ -1031,7 +1032,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xA1063949b2fF9242191aC2e7FB303189492bbc8C"
+         "payer": "0x41bDCbf58B200811b38E72bb2DE82606EC96c161"
         },
         "content_type": "application/json",
         "body": "{\"high_tide\":\"14:05\"}"
@@ -1068,7 +1069,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xA1063949b2fF9242191aC2e7FB303189492bbc8C"
+         "payer": "0x41bDCbf58B200811b38E72bb2DE82606EC96c161"
         },
         "content_type": "application/json",
         "body": "{\"air_quality\":\"good\"}"
@@ -1104,22 +1105,22 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "D1E8728EE61B6450",
-        "expires_at": "2026-12-08T18:30:09.776Z",
+        "approval_id": "64452C75D00EBB42",
+        "expires_at": "2026-12-12T01:45:57.410Z",
         "reasons": [
          "above per-transaction limit of $2"
         ],
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve D1E8728EE61B6450`), then call this tool again with the same arguments and approval_id: \"D1E8728EE61B6450\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve 64452C75D00EBB42`), then call this tool again with the same arguments and approval_id: \"64452C75D00EBB42\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: D1E8728EE61B6450",
+        "approval_id: 64452C75D00EBB42",
         "reasons:",
         "- above per-transaction limit of $2",
-        "expires_at: 2026-12-08T18:30:09.776Z"
+        "expires_at: 2026-12-12T01:45:57.410Z"
        ]
       }
      ]
@@ -1136,14 +1137,14 @@
        "role": "leeway",
        "source": "approval request (the text every approval channel shows)",
        "lines": [
-        "Leeway · approval needed  D1E8728EE61B6450",
+        "Leeway · approval needed  64452C75D00EBB42",
         "Pay $4 USDC to data.example for https://data.example/report",
         "",
         "Value: $4  ·  to data.example",
         "Out: 4 USDC ($4.00)",
         "Risk: x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged",
         "Why: above per-transaction limit of $2",
-        "Expires: 18:30 UTC"
+        "Expires: 01:45 UTC"
        ]
       },
       {
@@ -1155,11 +1156,11 @@
        "role": "leeway",
        "tool": "decide",
        "args": {
-        "id": "D1E8728EE61B6450",
+        "id": "64452C75D00EBB42",
         "decision": "deny"
        },
        "result": {
-        "id": "D1E8728EE61B6450",
+        "id": "64452C75D00EBB42",
         "status": "denied",
         "used": false,
         "kind": "x402",
@@ -1185,12 +1186,12 @@
          "warnings": [],
          "risk": "x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged"
         },
-        "created_at": "2026-12-08T18:15:09.776Z",
-        "expires_at": "2026-12-08T18:30:09.776Z",
+        "created_at": "2026-12-12T01:30:57.410Z",
+        "expires_at": "2026-12-12T01:45:57.410Z",
         "decided_by": "cli"
        },
        "lines": [
-        "id: D1E8728EE61B6450",
+        "id: 64452C75D00EBB42",
         "status: denied"
        ]
       }
@@ -1202,14 +1203,14 @@
      "events": [
       {
        "role": "script",
-       "text": "Calling again with approval_id D1E8728EE61B6450."
+       "text": "Calling again with approval_id 64452C75D00EBB42."
       },
       {
        "role": "script",
        "call": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "D1E8728EE61B6450"
+        "approval_id": "64452C75D00EBB42"
        }
       },
       {
@@ -1217,15 +1218,15 @@
        "tool": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "D1E8728EE61B6450"
+        "approval_id": "64452C75D00EBB42"
        },
        "result": {
         "status": "blocked",
-        "reason": "approval D1E8728EE61B6450 is denied"
+        "reason": "approval 64452C75D00EBB42 is denied"
        },
        "lines": [
         "status: blocked",
-        "reason: approval D1E8728EE61B6450 is denied"
+        "reason: approval 64452C75D00EBB42 is denied"
        ]
       }
      ]
@@ -1360,7 +1361,7 @@
        "args": {},
        "result": {
         "agent": null,
-        "day": "2026-12-08",
+        "day": "2026-12-12",
         "spentTodayUsd": 0.1,
         "dailyLimitUsd": 10,
         "remainingTodayUsd": 9.9,
@@ -1379,7 +1380,8 @@
          "remainingTodayUsd": 9.9
         },
         "effectiveRemainingUsd": 9.9,
-        "requireApproval": true
+        "requireApproval": true,
+        "sessions": []
        },
        "lines": [
         "perTxLimitUsd: 2",
@@ -1410,23 +1412,23 @@
        "result": {
         "ok": true,
         "entries": 6,
-        "head": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b",
-        "file": "/tmp/leeway-try-3yQhlk/ledger.jsonl",
+        "head": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459",
+        "file": "/tmp/leeway-try-EsW24y/ledger.jsonl",
         "chain_ok": true,
         "rewind": {
          "rewound": false
         },
         "head_marker": {
          "seq": 6,
-         "hash": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b",
-         "at": "2026-12-08T18:15:09.798Z"
+         "hash": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459",
+         "at": "2026-12-12T01:30:57.424Z"
         }
        },
        "lines": [
         "ok: true",
         "chain_ok: true",
         "entries: 6",
-        "head: 0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b"
+        "head: e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459"
        ]
       },
       {
@@ -1450,22 +1452,22 @@
         "truncated": false,
         "head": {
          "seq": 6,
-         "hash": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b"
+         "hash": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459"
         },
         "privacy": "contains counterparties and amounts: share it like a bank statement",
         "json": {
          "header": {
           "format": "leeway-ledger-export/v1",
-          "generated_at": "2026-12-08T18:15:09.813Z",
+          "generated_at": "2026-12-12T01:30:57.439Z",
           "ledger": {
            "verified": true,
            "entries": 6,
            "head_seq": 6,
-           "head_hash": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b"
+           "head_hash": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459"
           },
           "range": {
            "since": null,
-           "until": "2026-12-08T18:15:09.813Z",
+           "until": "2026-12-12T01:30:57.439Z",
            "timezone": "UTC"
           },
           "filter": {
@@ -1493,7 +1495,7 @@
          ],
          "rows": [
           {
-           "time_utc": "2026-12-08T18:15:09.749Z",
+           "time_utc": "2026-12-12T01:30:57.368Z",
            "seq": 1,
            "kind": "spend",
            "agent": "",
@@ -1506,10 +1508,10 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "eaaf76d819346cd70e2a9b492e2f1250c23bc369a2b1db180f8d0ad90693ac59"
+           "entry_hash": "dd753ac1a2ca67c77cdca3bb1dd26a6de16e9a15dd02d7c3471e06f7fffcb767"
           },
           {
-           "time_utc": "2026-12-08T18:15:09.761Z",
+           "time_utc": "2026-12-12T01:30:57.394Z",
            "seq": 2,
            "kind": "spend",
            "agent": "",
@@ -1522,10 +1524,10 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "99eb2c3c3258b58c5cc5e84aa00dbc2de1f0e2c7178e2b96423e4836cdc054c2"
+           "entry_hash": "eea4da54e5c372f1c51b32ceda497d804521b446084d200e75d399f75284dcad"
           },
           {
-           "time_utc": "2026-12-08T18:15:09.768Z",
+           "time_utc": "2026-12-12T01:30:57.403Z",
            "seq": 3,
            "kind": "spend",
            "agent": "",
@@ -1538,10 +1540,10 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "1176de9c160fd28b5a1088e9b648040e3cc409e24f99549cfb1e68e089d54d60"
+           "entry_hash": "0664ef2b4f4e8281e874db988a736d104ccbd4cafba100f39a22d3963822fcbc"
           },
           {
-           "time_utc": "2026-12-08T18:15:09.778Z",
+           "time_utc": "2026-12-12T01:30:57.412Z",
            "seq": 4,
            "kind": "approval_requested",
            "agent": "",
@@ -1552,28 +1554,28 @@
            "amount": "4",
            "usd_value": 4,
            "tx_hash": "",
-           "approved_by": "requested D1E8728EE61B6450",
+           "approved_by": "requested 64452C75D00EBB42",
            "policy_rules": "",
-           "entry_hash": "eb95c4ce6d78c821869e89ebaf46e753f0fdf83dfcbfc755895a2c83dae26962"
+           "entry_hash": "111fe64f2bbf9694e54591c8b196188042850a2b3e4074030e79034ee349fdbd"
           },
           {
-           "time_utc": "2026-12-08T18:15:09.792Z",
+           "time_utc": "2026-12-12T01:30:57.416Z",
            "seq": 5,
            "kind": "approval_decided",
            "agent": "",
            "chain": "",
            "action": "",
-           "counterparty": "",
+           "counterparty": "data.example",
            "asset": "",
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "denied D1E8728EE61B6450 by cli",
+           "approved_by": "denied 64452C75D00EBB42 by cli",
            "policy_rules": "",
-           "entry_hash": "f2a57a2378265fd1c29eaf176f985f055fb3518adf68a4b735fed79ba945827a"
+           "entry_hash": "2c1cdbf7d91b3e608de7b9f6e209b958bff1413f822646ea9159667b18e19887"
           },
           {
-           "time_utc": "2026-12-08T18:15:09.798Z",
+           "time_utc": "2026-12-12T01:30:57.424Z",
            "seq": 6,
            "kind": "policy_denied",
            "agent": "",
@@ -1586,7 +1588,7 @@
            "tx_hash": "",
            "approved_by": "denied",
            "policy_rules": "drain.example is on the denylist",
-           "entry_hash": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b"
+           "entry_hash": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459"
           }
          ],
          "totals": {
@@ -1594,7 +1596,7 @@
           "usd": 0.1,
           "by_day": [
            {
-            "key": "2026-12-08",
+            "key": "2026-12-12",
             "spends": 3,
             "usd": 0.1
            }
@@ -1615,19 +1617,19 @@
           ]
          },
          "footer": {
-          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head 0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b at entry 6, or a later head whose chain still holds every entry hash listed here",
-          "head_hash": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b"
+          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459 at entry 6, or a later head whose chain still holds every entry hash listed here",
+          "head_hash": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459"
          }
         }
        },
        "lines": [
         "rows: 6",
-        "#1 spend $0.02 weather.example (policy) eaaf76d819346cd7",
-        "#2 spend $0.03 weather.example (policy) 99eb2c3c3258b58c",
-        "#3 spend $0.05 weather.example (policy) 1176de9c160fd28b",
-        "#4 approval_requested $4 data.example (requested D1E8728EE61B6450) eb95c4ce6d78c821",
-        "#5 approval_decided (denied D1E8728EE61B6450 by cli) f2a57a2378265fd1",
-        "#6 policy_denied $0.05 drain.example (denied) 0d03f4e2f5635c0f"
+        "#1 spend $0.02 weather.example (policy) dd753ac1a2ca67c7",
+        "#2 spend $0.03 weather.example (policy) eea4da54e5c372f1",
+        "#3 spend $0.05 weather.example (policy) 0664ef2b4f4e8281",
+        "#4 approval_requested $4 data.example (requested 64452C75D00EBB42) 111fe64f2bbf9694",
+        "#5 approval_decided data.example (denied 64452C75D00EBB42 by cli) 2c1cdbf7d91b3e60",
+        "#6 policy_denied $0.05 drain.example (denied) e75d1057b9752930"
        ]
       },
       {
@@ -1641,21 +1643,21 @@
     "verify": {
      "ok": true,
      "entries": 6,
-     "head": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b",
-     "file": "/tmp/leeway-try-3yQhlk/ledger.jsonl",
+     "head": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459",
+     "file": "/tmp/leeway-try-EsW24y/ledger.jsonl",
      "chain_ok": true,
      "rewind": {
       "rewound": false
      },
      "head_marker": {
       "seq": 6,
-      "hash": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b",
-      "at": "2026-12-08T18:15:09.798Z"
+      "hash": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459",
+      "at": "2026-12-12T01:30:57.424Z"
      }
     },
     "rows": [
      {
-      "time_utc": "2026-12-08T18:15:09.749Z",
+      "time_utc": "2026-12-12T01:30:57.368Z",
       "seq": 1,
       "kind": "spend",
       "agent": "",
@@ -1668,10 +1670,10 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "eaaf76d819346cd70e2a9b492e2f1250c23bc369a2b1db180f8d0ad90693ac59"
+      "entry_hash": "dd753ac1a2ca67c77cdca3bb1dd26a6de16e9a15dd02d7c3471e06f7fffcb767"
      },
      {
-      "time_utc": "2026-12-08T18:15:09.761Z",
+      "time_utc": "2026-12-12T01:30:57.394Z",
       "seq": 2,
       "kind": "spend",
       "agent": "",
@@ -1684,10 +1686,10 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "99eb2c3c3258b58c5cc5e84aa00dbc2de1f0e2c7178e2b96423e4836cdc054c2"
+      "entry_hash": "eea4da54e5c372f1c51b32ceda497d804521b446084d200e75d399f75284dcad"
      },
      {
-      "time_utc": "2026-12-08T18:15:09.768Z",
+      "time_utc": "2026-12-12T01:30:57.403Z",
       "seq": 3,
       "kind": "spend",
       "agent": "",
@@ -1700,10 +1702,10 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "1176de9c160fd28b5a1088e9b648040e3cc409e24f99549cfb1e68e089d54d60"
+      "entry_hash": "0664ef2b4f4e8281e874db988a736d104ccbd4cafba100f39a22d3963822fcbc"
      },
      {
-      "time_utc": "2026-12-08T18:15:09.778Z",
+      "time_utc": "2026-12-12T01:30:57.412Z",
       "seq": 4,
       "kind": "approval_requested",
       "agent": "",
@@ -1714,28 +1716,28 @@
       "amount": "4",
       "usd_value": 4,
       "tx_hash": "",
-      "approved_by": "requested D1E8728EE61B6450",
+      "approved_by": "requested 64452C75D00EBB42",
       "policy_rules": "",
-      "entry_hash": "eb95c4ce6d78c821869e89ebaf46e753f0fdf83dfcbfc755895a2c83dae26962"
+      "entry_hash": "111fe64f2bbf9694e54591c8b196188042850a2b3e4074030e79034ee349fdbd"
      },
      {
-      "time_utc": "2026-12-08T18:15:09.792Z",
+      "time_utc": "2026-12-12T01:30:57.416Z",
       "seq": 5,
       "kind": "approval_decided",
       "agent": "",
       "chain": "",
       "action": "",
-      "counterparty": "",
+      "counterparty": "data.example",
       "asset": "",
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "denied D1E8728EE61B6450 by cli",
+      "approved_by": "denied 64452C75D00EBB42 by cli",
       "policy_rules": "",
-      "entry_hash": "f2a57a2378265fd1c29eaf176f985f055fb3518adf68a4b735fed79ba945827a"
+      "entry_hash": "2c1cdbf7d91b3e608de7b9f6e209b958bff1413f822646ea9159667b18e19887"
      },
      {
-      "time_utc": "2026-12-08T18:15:09.798Z",
+      "time_utc": "2026-12-12T01:30:57.424Z",
       "seq": 6,
       "kind": "policy_denied",
       "agent": "",
@@ -1748,7 +1750,7 @@
       "tx_hash": "",
       "approved_by": "denied",
       "policy_rules": "drain.example is on the denylist",
-      "entry_hash": "0d03f4e2f5635c0f7a90c0d99a58cfff7d9b646958a752c79f8e808dc9bf3b8b"
+      "entry_hash": "e75d1057b9752930f52d69e2865372eb48e301cd07372cd870c27591fb975459"
      }
     ]
    },
@@ -1759,11 +1761,11 @@
     "refused": []
    },
    "state": {
-    "dir": "/tmp/leeway-try-3yQhlk",
+    "dir": "/tmp/leeway-try-EsW24y",
     "kept": false,
     "removed": true
    },
-   "elapsed_ms": 124
+   "elapsed_ms": 139
   }
  }
 }
