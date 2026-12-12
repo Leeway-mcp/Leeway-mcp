@@ -35,11 +35,17 @@
 //                         pay-to to this endpoint; use pay_to_seen_for_endpoint for that
 //   price_over_max_pct    how far the live amount is above the highest amount observed for this exact endpoint, scheme,
 //                         network and asset, in percent rounded up to 0.0001 (0 only when at or below it)
-//   pay_to_changed_days   days the origin's pay-to has been unchanged as far as the index observed: since the later of
-//                         the last observed pay-to change and the first observation (per endpoint, the most recent of
-//                         them on the origin). Exact (pay_to_changed_days_exact: true) only when that is an observed
-//                         change; otherwise a LOWER BOUND: the history is too short to say more, and a range it cannot
-//                         decide (e.g. max 14 with 3 days observed) is unknown (fail closed, policy-core.js)
+//   pay_to_changed_days   days the index observed the origin's pay-to unchanged: from the later of the last observed
+//                         pay-to change and the first observation (per endpoint, the most recent of them on the origin)
+//                         up to the newest readable observation on the origin (never up to now: days the probes did not
+//                         read the endpoint are not counted), floored to 0.1. Exact (pay_to_changed_days_exact: true)
+//                         only when the start is an observed change; otherwise a LOWER BOUND: the history is too short to
+//                         say more, and a range it cannot decide (e.g. max 14 with 3 days observed) is unknown (fail
+//                         closed, policy-core.js). It takes the live pay-to into account: one the index never observed on
+//                         the origin, or one observed but no longer in the current options (of this endpoint, or of the
+//                         origin for an unlisted path), is a change now (0, exact). Unknown when the newest observation on
+//                         the origin is more than two probe intervals older than the index, or when a live pay-to is
+//                         given but cannot be compared (no valid network)
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -58,6 +64,11 @@ export const MAX_SIG_BYTES = 1024;
 export const STALE_MS = 8 * 86_400_000;
 const TTL_OK_MS = 3_600_000, TTL_FAIL_MS = 300_000, FETCH_TIMEOUT_MS = 10_000, FUTURE_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
+// The probe runs once a day (.github/workflows/x402-index.yml, docs/X402_TRUST_INDEX.md). An origin whose newest readable
+// observation is more than two runs older than the index has stopped answering the probe with a readable 402: what it
+// advertises now is not observed, so its pay_to_changed_days is unknown (fail closed).
+export const PROBE_INTERVAL_MS = DAY_MS;
+export const OBSERVATION_FRESH_MS = 2 * PROBE_INTERVAL_MS;
 /** URLs longer than this are not keyed (endpointKey, originKey, pathKey: null, so every endpoint fact is unknown). */
 export const MAX_URL_LENGTH = 2048;
 /** The facts the policy file can test (`when.x402_index`). */
@@ -259,24 +270,26 @@ export function parseIndex(text, { now = Date.now() } = {}) {
     if (pk && !byPath.has(pk)) byPath.set(pk, e); // the smallest key with that path, deterministically
   }
   // host-level observations (method 2.1.0; a 2.0.x index has only each endpoint's current accepts): every pay-to observed
-  // on the origin, the latest observed pay-to change, and the latest first observation of an endpoint (its pay-to was
-  // unknown before it). An endpoint with observed pay-to addresses but no valid pay_to_last_changed_at, or with no
-  // change and no first observation, makes the origin's change time unknown; an endpoint with no observed pay-to says
-  // nothing.
+  // on the origin, the pay-tos in its endpoints' current options, the latest observed pay-to change, the latest first
+  // observation of an endpoint (its pay-to was unknown before it) and the newest readable observation. An endpoint with
+  // observed pay-to addresses but no valid pay_to_last_changed_at, or with no change and no first observation, makes the
+  // origin's change time unknown; an endpoint with no observed pay-to says nothing.
   const byHost = new Map();
   for (const [k, e] of endpoints) {
     const o = originKey(k);
     if (!o) continue;
-    const h = byHost.get(o) ?? { payTo: new Set(), changedAt: null, firstAt: null, changeUnknown: false, observed: false, endpoints: 0 };
+    const h = byHost.get(o) ?? { payTo: new Set(), current: new Set(), changedAt: null, firstAt: null, lastSeenAt: null, changeUnknown: false, observed: false, endpoints: 0 };
     h.endpoints++;
     const obsAll = [...(Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : []), ...(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [])].filter((x) => x && typeof x === 'object');
     // every observed pay-to counts as an observation (for the change time); only one with a valid network can match
     const seen = obsAll.map((x) => canonPayTo(x.pay_to)).filter(Boolean);
     for (const id of obsAll.map((x) => payToId(x.network, x.pay_to)).filter(Boolean)) if (h.payTo.size < 1000) h.payTo.add(id);
+    for (const x of Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : []) { const id = payToId(x?.network, x?.pay_to); if (id && h.current.size < 1000) h.current.add(id); }
     if (seen.length) {
       h.observed = true;
       const c = e.pay_to_last_changed_at;
       const timeOk = (v) => isoOk(v) && Date.parse(v) <= now + FUTURE_MS;
+      if (timeOk(e.last_seen_at)) h.lastSeenAt = Math.max(h.lastSeenAt ?? 0, Date.parse(e.last_seen_at));
       // first observation: the endpoint's first readable 402, else the earliest first observation of a pay-to it kept
       const firsts = Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50).map((x) => x?.first_seen_at).filter(timeOk).map(Date.parse) : [];
       const first = timeOk(e.first_seen_at) ? Date.parse(e.first_seen_at) : firsts.length ? Math.min(...firsts) : null;
@@ -487,12 +500,29 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   const origin = originKey(url);
   const host = origin ? idx.byHost?.get(origin) ?? null : null;
   const range = ep ? observedRange(ep, { scheme, network, asset }) : null;
-  // unchanged since the later of the last observed change and the latest first observation; exact only when that is a
-  // change (the index saw it happen), otherwise a lower bound (floored, so it stays one)
-  const since = !host || !host.observed || host.changeUnknown ? null : Math.max(host.changedAt ?? -Infinity, host.firstAt ?? -Infinity);
-  const changeLower = since != null && Number.isFinite(since) ? !(host.changedAt != null && host.changedAt >= (host.firstAt ?? -Infinity)) : null;
-  const sinceDays = since != null && Number.isFinite(since) ? Math.max(0, (now - since) / DAY_MS) : null;
-  const changedDays = sinceDays == null ? null : changeLower ? Math.floor(sinceDays * 10) / 10 : Number(sinceDays.toFixed(1));
+  // pay_to_changed_days. The live pay-to first: one the index never observed on the origin, or one it observed but that
+  // is no longer among the current options (this endpoint's, or the origin's for a path it does not list: a retired
+  // address served again), is a change now: 0, exact. A live pay-to that cannot be compared (no valid network), or an
+  // origin whose observations have no valid network, leaves the fact unknown.
+  const current = ep && advertised.length ? new Set(advertised) : host?.current ?? null;
+  const liveGiven = payTo != null && payTo !== '';
+  let liveState = null; // 'not_observed' | 'not_current' | 'unknown'
+  if (host && host.observed && liveGiven) {
+    if (!liveId || !host.payTo.size) liveState = 'unknown';
+    else if (!host.payTo.has(liveId)) liveState = 'not_observed';
+    else if (!current || !current.size) liveState = 'unknown';
+    else if (!current.has(liveId)) liveState = 'not_current';
+  }
+  // Otherwise: unchanged from the later of the last observed change and the latest first observation, up to the newest
+  // readable observation on the origin (not up to now: an endpoint that stops answering the probe with a readable 402
+  // does not keep adding unchanged days), and unknown when that observation is more than two probe intervals older than
+  // the index. Exact only when the start is a change (the index saw it happen), otherwise a lower bound; floored to 0.1
+  // either way, so the value is never more than what was observed.
+  const fresh = host && host.lastSeenAt != null && Date.parse(idx.generated_at) - host.lastSeenAt <= OBSERVATION_FRESH_MS;
+  const since = !host || !host.observed || host.changeUnknown || !fresh || liveState === 'unknown' ? null : Math.max(host.changedAt ?? -Infinity, host.firstAt ?? -Infinity);
+  const changeLower = liveState === 'not_observed' || liveState === 'not_current' ? false : since != null && Number.isFinite(since) ? !(host.changedAt != null && host.changedAt >= (host.firstAt ?? -Infinity)) : null;
+  const sinceDays = liveState === 'not_observed' || liveState === 'not_current' ? 0 : since != null && Number.isFinite(since) ? Math.max(0, (Math.min(now, host.lastSeenAt) - since) / DAY_MS) : null;
+  const changedDays = sinceDays == null ? null : Math.floor(sinceDays * 10) / 10;
   const facts = {
     listed: Boolean(ep),
     uptime_7d: ep ? num(ep.uptime_7d, { max: 1 }) : null,
@@ -514,7 +544,7 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     listed: facts.listed,
     ...(ep && { endpoint: endpointView(ep, facts) }),
     ...(near && { path_match: { ...endpointView(near, null), note: 'another URL on the same path (a different query): shown for information only; the policy treats this URL as not listed' } }),
-    host: host ? { origin: cleanText(origin, 300), endpoints: host.endpoints, pay_to_observed: host.payTo.size, pay_to_seen_for_host: facts.pay_to_seen_for_host, pay_to_changed_days: changedDays, ...(changedDays != null && { pay_to_changed_days_is_lower_bound: Boolean(changeLower) }), ...(host.changedAt != null && { pay_to_last_changed_at: new Date(host.changedAt).toISOString() }), ...(host.firstAt != null && { pay_to_first_observed_at: new Date(host.firstAt).toISOString() }) } : null,
+    host: host ? { origin: cleanText(origin, 300), endpoints: host.endpoints, pay_to_observed: host.payTo.size, pay_to_seen_for_host: facts.pay_to_seen_for_host, pay_to_changed_days: changedDays, ...(changedDays != null && { pay_to_changed_days_is_lower_bound: Boolean(changeLower) }), ...(liveState && liveState !== 'unknown' && { live_pay_to: liveState }), ...(host.changedAt != null && { pay_to_last_changed_at: new Date(host.changedAt).toISOString() }), ...(host.firstAt != null && { pay_to_first_observed_at: new Date(host.firstAt).toISOString() }), ...(host.lastSeenAt != null && { pay_to_last_observed_at: new Date(host.lastSeenAt).toISOString() }), ...(host.lastSeenAt != null && !fresh && { observations_stale: true }) } : null,
     ...(ep && { price: { observed_min: range?.min ?? null, observed_max: range?.max ?? null, live: DIGITS.test(String(amount ?? '')) ? String(amount) : null, over_max_pct: facts.price_over_max_pct, unit: 'atomic units of the asset' } }),
     pay_to: p ? { chain: 'base', address: live, age_days: age, age_is_lower_bound: lower, first_seen_at: isoOk(p.first_seen_at), older_than_at: isoOk(p.older_than_at), payers_24h: facts.payers_24h, transfers_24h: num(p.transfers_24h, { int: true }), as_of: isoOk(p.as_of) } : null,
     note: NOTE,
@@ -540,7 +570,11 @@ export function factsLine(display) {
   if (st !== 'ok' && st !== 'stale') return `x402 index: ${st} (facts unknown)`;
   const p = display.pay_to;
   const h = display.host;
-  const change = h && typeof h.pay_to_changed_days === 'number' ? (h.pay_to_changed_days_is_lower_bound ? `host pay-to unchanged for at least ${h.pay_to_changed_days} d` : `host pay-to changed ${h.pay_to_changed_days} d ago`) : null;
+  // "unchanged" is never said next to a live pay-to the index does not currently observe on the host. The value is measured
+  // up to the last observation, so an observed change happened at least that long ago
+  const change = h?.live_pay_to === 'not_observed' ? 'host pay-to changed: the live one was never observed'
+    : h?.live_pay_to === 'not_current' ? 'host pay-to changed: the live one is no longer advertised'
+      : h && typeof h.pay_to_changed_days === 'number' ? (h.pay_to_changed_days_is_lower_bound ? `host pay-to unchanged for at least ${h.pay_to_changed_days} d` : `host pay-to changed at least ${h.pay_to_changed_days} d ago`) : null;
   const hostUnseen = h?.pay_to_seen_for_host === false ? 'pay-to not seen on this host' : null;
   const staleTag = st === 'stale' ? (display.error_code === 'rollback' ? ' (stale: older than an index already accepted)' : ' (stale)') : '';
   const pr = display.price;

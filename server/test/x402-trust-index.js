@@ -161,23 +161,24 @@ section('facts from the observations');
   check('an observed max of 0 and a paid live price: capped at 1,000,000%', facts(zero, 'https://free.example/x', { amount: '1' }).policy.price_over_max_pct === 1_000_000);
   check('a 2.0.x entry: its current accepts are an observation (min = max = amount)', facts(idx, 'https://legacy.example/data', { amount: '15000' }).policy.price_over_max_pct === 50);
 
-  check('a host observed for 60 days with no change: 60, as a lower bound (no "false" any more)', a.policy.pay_to_changed_days === 60 && a.policy.pay_to_changed_days_exact === undefined, JSON.stringify(a.policy));
-  check('a host whose pay-to changed 3 days ago: 3, exact', facts(idx, 'https://moved.example/data').policy.pay_to_changed_days === 3 && facts(idx, 'https://moved.example/data').policy.pay_to_changed_days_exact === true);
-  check('a host whose pay-to changed 40 days ago: 40', facts(idx, 'https://oldmove.example/data').policy.pay_to_changed_days === 40);
+  // measured up to the newest readable observation on the origin (1 h before NOW in these fixtures), floored to 0.1
+  check('a host observed for 60 days with no change: 59.9 (60 d less the hour since the last observation), as a lower bound (no "false" any more)', a.policy.pay_to_changed_days === 59.9 && a.policy.pay_to_changed_days_exact === undefined, JSON.stringify(a.policy));
+  check('a host whose pay-to changed 3 days ago: 2.9 (up to the last observation, floored), exact', facts(idx, 'https://moved.example/data').policy.pay_to_changed_days === 2.9 && facts(idx, 'https://moved.example/data').policy.pay_to_changed_days_exact === true, JSON.stringify(facts(idx, 'https://moved.example/data').policy));
+  check('a host whose pay-to changed 40 days ago: 39.9', facts(idx, 'https://oldmove.example/data').policy.pay_to_changed_days === 39.9);
   // the first observation bounds what the index can know
   const young = parsedOf(indexDoc({ endpoints: [obs('https://new.example/x', { extra: { first_seen_at: iso(DAY), pay_to_seen: [{ network: 'eip155:84532', pay_to: PAY_TO, first_seen_at: iso(DAY), last_seen_at: iso(3600_000) }] } })] }));
   const yf = facts(young, 'https://new.example/x');
-  check('a host first observed 1 day ago with no change: 1 as a lower bound, never "no change"', yf.policy.pay_to_changed_days === 1 && yf.policy.pay_to_changed_days_exact === undefined && yf.display.host.pay_to_changed_days_is_lower_bound === true, JSON.stringify(yf.policy));
+  check('a host first observed 1 day ago with no change: 0.9 as a lower bound, never "no change"', yf.policy.pay_to_changed_days === 0.9 && yf.policy.pay_to_changed_days_exact === undefined && yf.display.host.pay_to_changed_days_is_lower_bound === true, JSON.stringify(yf.policy));
   const yd = PF.applyRules(PF.validatePolicy({ version: 1, rules: RULES }).doc, { type: 'x402', chain: 'base-sepolia', counterparty: 'new.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(yf.policy) });
-  check('the max-14 rule on that new host: unknown (the history is too short), so it applies (deny), the reason says so', yd.decision === 'deny' && yd.reasons.some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days>=1 unknown; observed only 1 d: too short to tell \(fail closed\)$/.test(r)), JSON.stringify(yd.reasons));
+  check('the max-14 rule on that new host: unknown (the history is too short), so it applies (deny), the reason says so', yd.decision === 'deny' && yd.reasons.some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days>=0.9 unknown; observed only 0.9 d: too short to tell \(fail closed\)$/.test(r)), JSON.stringify(yd.reasons));
   const late = parsedOf(indexDoc({ endpoints: [obs('https://late.example/a', { changed: iso(30 * DAY) }), obs('https://late.example/b', { extra: { first_seen_at: iso(2 * DAY) } })] }));
   const lf = facts(late, 'https://late.example/a');
-  check('a change 30 days ago, but another endpoint of the origin first observed 2 days ago: 2, a lower bound', lf.policy.pay_to_changed_days === 2 && lf.policy.pay_to_changed_days_exact === undefined, JSON.stringify(lf.policy));
+  check('a change 30 days ago, but another endpoint of the origin first observed 2 days ago: 1.9, a lower bound', lf.policy.pay_to_changed_days === 1.9 && lf.policy.pay_to_changed_days_exact === undefined, JSON.stringify(lf.policy));
   const fromSeen = parsedOf(indexDoc({ endpoints: [obs('https://fs.example/x', { extra: { first_seen_at: undefined, pay_to_seen: [{ network: 'eip155:84532', pay_to: PAY_TO, first_seen_at: iso(5 * DAY), last_seen_at: iso(DAY) }] } })] }));
-  check('no first_seen_at: the earliest pay-to observation is the first observation', facts(fromSeen, 'https://fs.example/x').policy.pay_to_changed_days === 5 && facts(fromSeen, 'https://fs.example/x').policy.pay_to_changed_days_exact === undefined);
+  check('no first_seen_at: the earliest pay-to observation is the first observation', facts(fromSeen, 'https://fs.example/x').policy.pay_to_changed_days === 4.9 && facts(fromSeen, 'https://fs.example/x').policy.pay_to_changed_days_exact === undefined);
   const noFirst = parsedOf(indexDoc({ endpoints: [obs('https://nf.example/x', { extra: { first_seen_at: undefined, pay_to_seen: [{ network: 'eip155:84532', pay_to: PAY_TO }] } })] }));
   check('no change and no first observation at all: unknown', facts(noFirst, 'https://nf.example/x').policy.pay_to_changed_days === null);
-  check('the approval line says "at least" for a lower bound', /host pay-to unchanged for at least 1 d/.test(IX.factsLine(yf.display)) && yf.display.host.pay_to_changed_days_is_lower_bound === true, IX.factsLine(yf.display));
+  check('the approval line says "at least" for a lower bound', /host pay-to unchanged for at least 0.9 d/.test(IX.factsLine(yf.display)) && yf.display.host.pay_to_changed_days_is_lower_bound === true, IX.factsLine(yf.display));
   check('a 2.0.x entry (no pay_to_last_changed_at): unknown', facts(idx, 'https://legacy.example/data').policy.pay_to_changed_days === null);
   check('one endpoint of the host without the field makes the host unknown (the latest change could be newer)', facts(idx, 'https://mixed.example/a').policy.pay_to_changed_days === null);
   check('an endpoint with no observed pay-to says nothing about its host', facts(idx, 'https://quiet.example/x').policy.pay_to_changed_days === null);
@@ -188,7 +189,8 @@ section('facts from the observations');
   const hostile = parsedOf(indexDoc({ endpoints: [obs('https://h.example/x', { extra: { pay_to_seen: [{ network: 'x', pay_to: '<script>' }, { network: 'x', pay_to: 42 }], accepts: [] } })] }));
   check('pay-to values that are not addresses are ignored (the host then has none observed: unknown)', facts(hostile, 'https://h.example/x').policy.pay_to_seen_for_host === null);
   const line = IX.factsLine(facts(idx, 'https://moved.example/data', { payTo: OTHER, amount: '20000' }).display);
-  check('the approval line names the new facts', /pay-to not seen on this host/.test(line) && /host pay-to changed 3 d ago/.test(line) && /price 100% above the highest observed/.test(line), line);
+  check('the approval line names the new facts; a live pay-to the host never showed is a change now, never "unchanged"', /pay-to not seen on this host/.test(line) && /host pay-to changed: the live one was never observed/.test(line) && !/unchanged/.test(line) && /price 100% above the highest observed/.test(line), line);
+  check('an observed change is shown with its observed age', /host pay-to changed at least 2\.9 d ago/.test(IX.factsLine(facts(idx, 'https://moved.example/data').display)), IX.factsLine(facts(idx, 'https://moved.example/data').display));
   check('the approval line puts the deciding facts before uptime and counts', line.indexOf('price 100%') < line.indexOf('uptime 7d') && line.indexOf('host pay-to changed') < line.indexOf('uptime 7d') && line.indexOf('pay-to not seen on this host') < line.indexOf('uptime 7d'), line);
 
   // review 1.5.0 P2-3: the owner's approval message keeps 250 characters of the risk text (content.js, telegram.js,
@@ -198,7 +200,7 @@ section('facts from the observations');
   const noisy = (o = {}) => ({
     status: 'ok', listed: true,
     endpoint: { uptime_7d: 0.4, probes_7d: 2016, price_changes_30d: 999, flags: [{ id: 'pattern-secret-phrase' }, { id: 'pattern-chat-markup' }, { id: 'pattern-redirect' }], pay_to_matches: o.matches ?? true, pay_to_seen_for_endpoint: o.endpoint ?? true },
-    host: { pay_to_seen_for_host: o.host ?? true, ...(o.changed != null && { pay_to_changed_days: o.changed, pay_to_changed_days_is_lower_bound: Boolean(o.lower) }) },
+    host: { pay_to_seen_for_host: o.host ?? true, ...(o.changed != null && { pay_to_changed_days: o.changed, pay_to_changed_days_is_lower_bound: Boolean(o.lower) }), ...(o.live && { live_pay_to: o.live }) },
     price: { over_max_pct: o.price ?? 0 },
     pay_to: { age_days: 1234.5, age_is_lower_bound: true, payers_24h: 99999 },
   });
@@ -206,13 +208,66 @@ section('facts from the observations');
   const EXAMPLE_FACTS = [
     ['park-unseen-pay-to', { endpoint: false, matches: false, host: false }, 'pay-to not seen on this endpoint'],
     ['park-price-jump', { price: 1_000_000 }, 'price 1000000% above the highest observed'],
-    ['deny-recent-pay-to-change', { changed: 3 }, 'host pay-to changed 3 d ago'],
-    ['deny-recent-pay-to-change (lower bound)', { changed: 3, lower: true }, 'host pay-to unchanged for at least 3 d'],
+    ['deny-recent-pay-to-change', { changed: 123.4 }, 'host pay-to changed at least 123.4 d ago'],
+    ['deny-recent-pay-to-change (lower bound)', { changed: 123.4, lower: true }, 'host pay-to unchanged for at least 123.4 d'],
+    ['deny-recent-pay-to-change (live pay-to never observed)', { changed: 0, live: 'not_observed', endpoint: false, matches: false, host: false }, 'host pay-to changed: the live one was never observed'],
+    ['deny-recent-pay-to-change (live pay-to no longer advertised)', { changed: 0, live: 'not_current', endpoint: true, matches: false }, 'host pay-to changed: the live one is no longer advertised'],
   ];
   for (const [rule, o, fact] of EXAMPLE_FACTS) check(`the approval Risk line holds the deciding fact of ${rule}, with the longest prefix and every other fact present`, riskOf(noisy(o)).includes(fact) && longest(noisy(o)).length > 250, riskOf(noisy(o)));
-  const all = riskOf(noisy({ endpoint: false, matches: false, host: false, price: 1_000_000, changed: 3 }));
+  const all = riskOf(noisy({ endpoint: false, matches: false, host: false, price: 1_000_000, changed: 123.4 }));
   check('all three example-rule facts at once fit in the Risk line', EXAMPLE_FACTS.slice(0, 3).every(([, , fact]) => all.includes(fact)), all);
+  const allLive = riskOf(noisy({ endpoint: false, matches: false, host: false, price: 1_000_000, changed: 0, live: 'not_observed' }));
+  check('all three at once with a live pay-to never observed also fit', ['pay-to not seen on this endpoint', 'price 1000000% above the highest observed', 'host pay-to changed: the live one was never observed'].every((x) => allLive.includes(x)), allLive);
   check('uptime and the counts come after the deciding facts', all.indexOf('host pay-to changed') < all.indexOf('uptime 7d') || !all.includes('uptime 7d'), all);
+}
+
+/* ================= review RT-X402IDX ================= */
+section('pay_to_changed_days and the live pay-to (RT-X402IDX P2-1)');
+{
+  const docRules = PF.validatePolicy({ version: 1, rules: RULES }).doc;
+  const denyOnly = PF.validatePolicy({ version: 1, rules: [RULES[2]] }).doc;
+  const decide = (d, f, host) => PF.applyRules(d, { type: 'x402', chain: 'base-sepolia', counterparty: host, valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(f.policy) });
+  // repro 1: a host observed for 60 days with pay-to X; the live 402 now advertises Y
+  const idx = parsedOf(indexDoc());
+  const swap = facts(idx, 'https://shop.example/data', { payTo: OTHER });
+  check('a live pay-to the host never showed: pay_to_changed_days 0, exact (a change now), not "unchanged for 60 d"', swap.policy.pay_to_seen_for_endpoint === false && swap.policy.pay_to_changed_days === 0 && swap.policy.pay_to_changed_days_exact === true && swap.display.host.live_pay_to === 'not_observed', JSON.stringify(swap.policy));
+  check('with the deny rule alone the swap is refused (was: allowed)', decide(denyOnly, swap, 'shop.example').decision === 'deny');
+  check('with the three example rules the swap is refused, and both rules say why', (() => { const r = decide(docRules, swap, 'shop.example'); return r.decision === 'deny' && r.reasons.some((x) => /pay_to_changed_days=0$/.test(x)) && r.reasons.some((x) => /pay_to_seen_for_endpoint=false/.test(x)); })());
+  check('the approval line names the change and never says "unchanged"', /host pay-to changed: the live one was never observed/.test(IX.factsLine(swap.display)) && !/unchanged/.test(IX.factsLine(swap.display)), IX.factsLine(swap.display));
+  const swapUnlisted = facts(idx, 'https://shop.example/unlisted', { payTo: OTHER });
+  check('the same swap on an unlisted path of the origin: 0, exact', swapUnlisted.policy.pay_to_changed_days === 0 && swapUnlisted.policy.pay_to_changed_days_exact === true && !/unchanged/.test(IX.factsLine(swapUnlisted.display)), IX.factsLine(swapUnlisted.display));
+  // the endpoint stopped serving the probe a readable 402 50 days ago, the index is current
+  const quiet = (lastAgo) => parsedOf(indexDoc({ endpoints: [obs('https://still.example/data', { extra: { last_seen_at: iso(lastAgo), pay_to_seen: [{ network: 'eip155:84532', pay_to: PAY_TO, first_seen_at: iso(60 * DAY), last_seen_at: iso(lastAgo) }] } })] }));
+  const q50 = quiet(50 * DAY);
+  const q50swap = facts(q50, 'https://still.example/data', { payTo: OTHER });
+  const q50same = facts(q50, 'https://still.example/data');
+  check('last readable 50 days ago, live pay-to swapped: 0, exact', q50swap.policy.pay_to_changed_days === 0 && q50swap.policy.pay_to_changed_days_exact === true);
+  check('last readable 50 days ago, the old pay-to: unknown (no recent observation), the deny rule applies (fail closed)', q50same.policy.pay_to_changed_days === null && q50same.display.host.observations_stale === true && decide(denyOnly, q50same, 'still.example').decision === 'deny' && !/unchanged/.test(IX.factsLine(q50same.display)), JSON.stringify(q50same.policy));
+  // the bound: up to the newest observation, and no more than two probe intervals before the index
+  check('the probe interval is one day; observations older than two intervals do not count', IX.PROBE_INTERVAL_MS === DAY && IX.OBSERVATION_FRESH_MS === 2 * DAY);
+  const q19 = facts(quiet(1.9 * DAY + 3600_000), 'https://still.example/data');
+  const q21 = facts(quiet(2.1 * DAY + 3600_000), 'https://still.example/data');
+  check('newest observation 1.9 d before the index: known, measured up to it (60 - 1.9 - 1 h = 58.0)', q19.policy.pay_to_changed_days === 58 && q19.policy.pay_to_changed_days_exact === undefined, JSON.stringify(q19.policy));
+  check('newest observation 2.1 d before the index: unknown', q21.policy.pay_to_changed_days === null, JSON.stringify(q21.policy));
+  const later = IX.factsFor(idx, { url: 'https://shop.example/data', payTo: PAY_TO, network: 'base-sepolia', now: NOW + 5 * DAY });
+  check('days after the last observation are not counted (the same value 5 days later)', later.policy.pay_to_changed_days === 59.9, JSON.stringify(later.policy));
+  // repro 2: the endpoint rotated X -> Y 30 days ago; a compromised 402 serves the retired X again
+  const rot = parsedOf(indexDoc({ endpoints: [obs('https://rot.example/data', { payTo: [OLD_PAY_TO, PAY_TO], changed: iso(30 * DAY) })] }));
+  const back = facts(rot, 'https://rot.example/data', { payTo: OLD_PAY_TO });
+  check('a retired pay-to served again: seen for the endpoint, does not match, pay_to_changed_days 0 (exact)', back.policy.pay_to_seen_for_endpoint === true && back.policy.pay_to_matches === false && back.policy.pay_to_changed_days === 0 && back.policy.pay_to_changed_days_exact === true && back.display.host.live_pay_to === 'not_current', JSON.stringify(back.policy));
+  check('with the three example rules it is refused (was: allowed, no rule matched)', decide(docRules, back, 'rot.example').decision === 'deny');
+  check('the approval line says the live pay-to is no longer advertised, never "unchanged"', /host pay-to changed: the live one is no longer advertised/.test(IX.factsLine(back.display)) && !/unchanged/.test(IX.factsLine(back.display)), IX.factsLine(back.display));
+  const backUnlisted = facts(rot, 'https://rot.example/other', { payTo: OLD_PAY_TO });
+  check('the retired pay-to on an unlisted path of the origin: 0 too (the origin\'s current options)', backUnlisted.policy.pay_to_changed_days === 0 && backUnlisted.display.host.live_pay_to === 'not_current');
+  const cur = facts(rot, 'https://rot.example/data');
+  check('the current pay-to on that endpoint: 29.9 d since the observed change, exact', cur.policy.pay_to_changed_days === 29.9 && cur.policy.pay_to_changed_days_exact === true, JSON.stringify(cur.policy));
+  // a live pay-to that cannot be compared leaves the fact unknown
+  check('a live pay-to with a network that is not a network id: pay_to_changed_days unknown', facts(idx, 'https://shop.example/data', { network: 'base sepolia!' }).policy.pay_to_changed_days === null);
+  check('no live pay-to (policy_explain without parties): the host value', IX.factsFor(idx, { url: 'https://shop.example/data', now: NOW }).policy.pay_to_changed_days === 59.9);
+  // nit: an exact value is floored, never rounded up past the rule's max
+  const near14 = parsedOf(indexDoc({ endpoints: [obs('https://n14.example/x', { payTo: [OLD_PAY_TO, PAY_TO], changed: iso(14.06 * DAY + 3600_000) })] }));
+  const f14 = facts(near14, 'https://n14.example/x');
+  check('an exact 14.06 d is 14 (floored, was 14.1), so a max-14 rule still applies', f14.policy.pay_to_changed_days === 14 && f14.policy.pay_to_changed_days_exact === true && decide(denyOnly, f14, 'n14.example').decision === 'deny', JSON.stringify(f14.policy));
 }
 
 section('network aliases come from the chain table (RT-X402IDX P3-6)');
@@ -277,7 +332,7 @@ section('signed index, pinned publisher key, tampering');
   const ok = await IX.loadIndex({ env, now: NOW });
   check('signed with the pinned key: ok and marked signed', ok.status === 'ok' && ok.signed === true, JSON.stringify({ s: ok.status, e: ok.error }));
   const f = await IX.x402IndexFacts({ url: 'https://shop.example/data', payTo: PAY_TO, network: 'base-sepolia', amount: '10000', asset: USDC_SEPOLIA, scheme: 'exact', env, now: NOW });
-  check('the new facts are known from a signed index', f.policy.status === 'ok' && f.policy.pay_to_seen_for_endpoint === true && f.policy.pay_to_seen_for_host === true && f.policy.price_over_max_pct === 0 && f.policy.pay_to_changed_days === 60 && f.policy.pay_to_changed_days_exact === undefined && f.display.signed === true);
+  check('the new facts are known from a signed index', f.policy.status === 'ok' && f.policy.pay_to_seen_for_endpoint === true && f.policy.pay_to_seen_for_host === true && f.policy.price_over_max_pct === 0 && f.policy.pay_to_changed_days === 59.9 && f.policy.pay_to_changed_days_exact === undefined && f.display.signed === true);
 
   // tampering: one changed pay-to observation, signature left as it was
   const bytes = fs.readFileSync(goodIndex);
@@ -324,7 +379,7 @@ section('rollback: an older signed index served again');
   const older = indexDoc({ generated_at: iso(3 * DAY), endpoints: [obs('https://moved.example/data', { payTo: [PAY_TO] })] });
   serve(newer);
   const a = await q();
-  check('the newer index: ok, pay-to changed 1 day ago', a.policy.status === 'ok' && a.policy.pay_to_changed_days === 1, JSON.stringify(a.policy));
+  check('the newer index: ok, pay-to changed 1 day ago (0.9 up to the last observation)', a.policy.status === 'ok' && a.policy.pay_to_changed_days === 0.9, JSON.stringify(a.policy));
   const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
   const k = IX.seenKey({ kind: 'file', where: env.LEEWAY_X402_INDEX }, PUB);
   check('the record keeps the newest generated_at per (source, key), hashed (no path in the file)', rec.v === 1 && rec.seen[k]?.generated_at === new Date(Date.parse(newer.generated_at)).toISOString() && !JSON.stringify(rec).includes('roll.json'), JSON.stringify(rec));
@@ -574,35 +629,43 @@ section('every use is in the decision reasons and the ledger');
   const ok = await pay('https://shop.example/data');
   check('seen pay-to, observed price, no change: paid inside the micro-allowance', ok.status === 'paid' && paid.length === 1, JSON.stringify(ok).slice(0, 400));
   const entry = readLedgerSpends().entries.at(-1);
-  check('the spend entry records the facts the decision used (status, the new facts)', entry?.action?.x402Index?.status === 'ok' && entry.action.x402Index.pay_to_seen_for_endpoint === true && entry.action.x402Index.pay_to_seen_for_host === true && entry.action.x402Index.price_over_max_pct === 0 && entry.action.x402Index.pay_to_changed_days === 60 && entry.action.x402Index.pay_to_changed_days_exact === undefined, JSON.stringify(entry?.action));
+  check('the spend entry records the facts the decision used (status, the new facts)', entry?.action?.x402Index?.status === 'ok' && entry.action.x402Index.pay_to_seen_for_endpoint === true && entry.action.x402Index.pay_to_seen_for_host === true && entry.action.x402Index.price_over_max_pct === 0 && entry.action.x402Index.pay_to_changed_days === 59.9 && entry.action.x402Index.pay_to_changed_days_exact === undefined, JSON.stringify(entry?.action));
 
+  // review RT-X402IDX P2-1: a pay-to the index never observed on the host is a change now (pay_to_changed_days 0), so
+  // the deny rule refuses it too, and the owner is never told the host is unchanged
   const unseen = await pay('https://shop.example/data', { payTo: OTHER });
-  const a1 = unseen.approval_id ? getApproval(unseen.approval_id) : null;
-  check('an unseen pay-to: parked, nothing signed', unseen.status === 'pending_approval' && paid.length === 1, JSON.stringify(unseen).slice(0, 400));
-  check('the approval request\'s reasons name the rule and the fact', (a1?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false/.test(r)), JSON.stringify(a1?.reasons));
-  const req1 = ledgerEvents('approval_requested').at(-1);
-  check('the ledger\'s approval_requested event records the facts', req1?.approval === unseen.approval_id && req1?.x402Index?.pay_to_seen_for_endpoint === false && req1.x402Index.status === 'ok', JSON.stringify(req1));
-  // review 1.5.0 P3: the parking reason is recorded too, so the export's policy_rules column is filled for parked rows
-  check('the approval_requested event records why it was parked (the rule\'s reason)', (req1?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false/.test(r)) && req1.reasons.length <= 3 && req1.reasons.every((r) => r.length <= 160), JSON.stringify(req1?.reasons));
-  {
-    const { ledgerSnapshot, verifyLedger } = await import('../src/policy.js');
-    const LX = await import('../src/ledgerexport.js');
-    const row = LX.buildExport({ snapshot: ledgerSnapshot() }).rows.find((r) => r.seq === req1?.seq);
-    check('the ledger still verifies, and the export\'s policy_rules column of the parked row names the rule', verifyLedger().ok && row?.decision === 'needs approval' && /park-unseen-pay-to/.test(row?.policy_rules ?? ''), JSON.stringify(row));
-  }
+  const den0 = ledgerEvents('policy_denied').at(-1);
+  check('an unseen pay-to (a swap the index never observed): refused by the deny rule, nothing signed', unseen.status === 'blocked' && unseen.policy?.decision === 'deny' && paid.length === 1, JSON.stringify(unseen).slice(0, 400));
+  check('the reasons name both rules and their facts (pay_to_changed_days=0)', (unseen.policy?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false/.test(r)) && unseen.policy.reasons.some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days=0$/.test(r)), JSON.stringify(unseen.policy?.reasons));
+  check('the ledger\'s policy_denied event records the facts (0, exact)', den0?.x402Index?.pay_to_changed_days === 0 && den0.x402Index.pay_to_changed_days_exact === true && den0.x402Index.pay_to_seen_for_endpoint === false, JSON.stringify(den0));
+  check('the facts line shown for it never says "unchanged"', /host pay-to changed: the live one was never observed/.test(IX.factsLine(unseen.x402_index)) && !/unchanged/.test(IX.factsLine(unseen.x402_index)), IX.factsLine(unseen.x402_index));
 
   const jump = await pay('https://shop.example/data', { amount: '13000' });
   const a2 = jump.approval_id ? getApproval(jump.approval_id) : null;
   check('30% above the observed max: parked, the reason says price_over_max_pct=30', jump.status === 'pending_approval' && (a2?.reasons ?? []).some((r) => /park-price-jump": needs_approval; x402 index ok: price_over_max_pct=30/.test(r)), JSON.stringify(a2?.reasons));
+  const req1 = ledgerEvents('approval_requested').at(-1);
+  check('the ledger\'s approval_requested event records the facts', req1?.approval === jump.approval_id && req1?.x402Index?.price_over_max_pct === 30 && req1.x402Index.status === 'ok', JSON.stringify(req1));
+  // review 1.5.0 P3: the parking reason is recorded too, so the export's policy_rules column is filled for parked rows
+  check('the approval_requested event records why it was parked (the rule\'s reason)', (req1?.reasons ?? []).some((r) => /park-price-jump": needs_approval; x402 index ok: price_over_max_pct=30/.test(r)) && req1.reasons.length <= 3 && req1.reasons.every((r) => r.length <= 160), JSON.stringify(req1?.reasons));
+  {
+    const { ledgerSnapshot, verifyLedger } = await import('../src/policy.js');
+    const LX = await import('../src/ledgerexport.js');
+    const row = LX.buildExport({ snapshot: ledgerSnapshot() }).rows.find((r) => r.seq === req1?.seq);
+    check('the ledger still verifies, and the export\'s policy_rules column of the parked row names the rule', verifyLedger().ok && row?.decision === 'needs approval' && /park-price-jump/.test(row?.policy_rules ?? ''), JSON.stringify(row));
+  }
+  // the parked request on an unlisted path of a known host (endpoint facts unknown, the live pay-to observed there)
+  const unl = await pay('https://shop.example/new-path');
+  const a1 = unl.approval_id ? getApproval(unl.approval_id) : null;
+  check('an unlisted path with the host\'s current pay-to: parked by the unseen-pay-to rule (unknown fails closed), not refused', unl.status === 'pending_approval' && (a1?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint unknown/.test(r)), JSON.stringify(a1?.reasons ?? unl).slice(0, 400));
   check('the owner sees the price fact in the approval request', /price 30% above the highest observed/.test(a2?.details?.risk ?? ''), a2?.details?.risk);
   // review 1.5.0 P2-3: what the owner reads (the approval message's Risk line, cut at 250 characters) holds the fact
   const riskLine = (ap) => approvalLines(ap).find((l) => l.startsWith('Risk: ')) ?? '';
-  check('the approval message\'s Risk line names the deciding fact of each parked request (unseen pay-to, price jump)', /pay-to not seen on this endpoint/.test(riskLine(a1)) && /price 30% above the highest observed/.test(riskLine(a2)), JSON.stringify([riskLine(a1), riskLine(a2)]));
+  check('the approval message\'s Risk line names the deciding fact of each parked request (unlisted endpoint, price jump)', /endpoint not listed/.test(riskLine(a1)) && /price 30% above the highest observed/.test(riskLine(a2)), JSON.stringify([riskLine(a1), riskLine(a2)]));
 
   const moved = await pay('https://moved.example/data');
   const den = ledgerEvents('policy_denied').at(-1);
   check('host pay-to changed 3 days ago: refused, nothing signed', moved.status === 'blocked' && moved.policy?.decision === 'deny' && paid.length === 1, JSON.stringify(moved).slice(0, 300));
-  check('the ledger\'s policy_denied event has the reason with the fact, and the facts', (den?.reasons ?? []).some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days=3/.test(r)) && den?.x402Index?.pay_to_changed_days === 3, JSON.stringify(den));
+  check('the ledger\'s policy_denied event has the reason with the fact, and the facts', (den?.reasons ?? []).some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days=2\.9$/.test(r)) && den?.x402Index?.pay_to_changed_days === 2.9, JSON.stringify(den));
 
   // a load error: recorded, and the normal policy plus the fail-closed index rules decide (never more permissive)
   process.env.LEEWAY_X402_INDEX = path.join(dir, 'gone.json');
@@ -657,7 +720,9 @@ section('builder (build.mjs) observations, offline');
   // the index the builder writes, read back by the server: the facts agree
   const idx = parsedOf(d3);
   const f = IX.factsFor(idx, { url: 'https://b.example/x', payTo: PAY_TO, network: 'base', amount: '15000', asset: '0xaa00000000000000000000000000000000000001', scheme: 'exact', now: Date.parse(t3) + 3600_000 });
-  check('the server reads the builder\'s output: old pay-to still seen, price 25% above the max, changed 0 days ago', f.policy.pay_to_seen_for_host === true && f.policy.price_over_max_pct === 25 && f.policy.pay_to_changed_days === 0, JSON.stringify(f.policy));
+  check('the server reads the builder\'s output: old pay-to still seen, price 25% above the max; the retired pay-to served again is a change now (0, exact)', f.policy.pay_to_seen_for_host === true && f.policy.pay_to_seen_for_endpoint === true && f.policy.pay_to_matches === false && f.policy.price_over_max_pct === 25 && f.policy.pay_to_changed_days === 0 && f.policy.pay_to_changed_days_exact === true, JSON.stringify(f.policy));
+  const fNow = IX.factsFor(idx, { url: 'https://b.example/x', payTo: OTHER, network: 'eip155:8453', amount: '9000', asset: '0xaa00000000000000000000000000000000000001', scheme: 'exact', now: Date.parse(t3) + 3600_000 });
+  check('the builder\'s output with the current pay-to: changed 0 d ago at the last observation (exact)', fNow.policy.pay_to_changed_days === 0 && fNow.policy.pay_to_changed_days_exact === true && fNow.display.host.live_pay_to === undefined, JSON.stringify(fNow.policy));
   // a 2.0.0 index upgrades: observations start from its accepts and history
   const legacy = JSON.parse(JSON.stringify(d2));
   legacy.method_version = '2.0.0';
