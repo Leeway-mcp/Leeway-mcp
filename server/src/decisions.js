@@ -533,8 +533,8 @@ export async function handlePasskeyEnroll(req, res, url) {
 // The listener answers only when its socket is bound to exactly the loopback address the request arrived on: a wildcard
 // bind (0.0.0.0, ::) or another address answers nothing, because a more specific bind on the same port could take the
 // browser's connections. The answer names that bound address and covers it, and the checker requires it to be the base
-// URL's host. And never from inside a container or a remote session (/.dockerenv, /run/.containerenv, WSL_DISTRO_NAME,
-// SSH_CONNECTION, REMOTE_CONTAINERS, CODESPACES): the challenge then runs in another network namespace or on another
+// URL's host. And never from inside a container or a remote session (remoteSession: /.dockerenv, /run/.containerenv,
+// a container cgroup, WSL, SSH, devcontainers, Codespaces, Gitpod, Kubernetes): the challenge then runs in another network namespace or on another
 // machine than the browser's 127.0.0.1, so it proves nothing about the port the browser opens; use an https base URL.
 const ATTEST_LABEL = 'leeway-decision-attest-v2';
 const ATTEST_OK_MS = 15_000, ATTEST_BAD_MS = 5_000, ATTEST_TIMEOUT_MS = 2_000;
@@ -542,12 +542,18 @@ const attestKey = () => (secret ? hmac(secret, ATTEST_LABEL) : null);
 // bound: the address the listening socket is bound to; addr, port: where the request arrived (equal to bound, or no answer)
 const attestMac = (k, nonce, bound, addr, port) => b64u(hmac(k, `${ATTEST_LABEL}\0${nonce}\0${bound}\0${addr}\0${port}`));
 const loopbackIp = (a) => a === '::1' || /^127(\.\d{1,3}){3}$/.test(a);
-// a container or a remote session: its 127.0.0.1 is not necessarily the browser's (env read at call time)
-const REMOTE_ENV = ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES'];
-function remoteSession(env = process.env) {
+// a container or a remote session: its 127.0.0.1 is not necessarily the browser's (env and files read at call time).
+// Each sign can only turn loopback chat links off; an unreadable file is simply not a sign.
+const REMOTE_ENV = ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES', 'KUBERNETES_SERVICE_HOST', 'container', 'GITPOD_WORKSPACE_ID'];
+const REMOTE_FILES = ['/.dockerenv', '/run/.containerenv', '/proc/sys/fs/binfmt_misc/WSLInterop'];
+const readText = (f) => fs.readFileSync(f, 'utf8').slice(0, 65536);
+export function remoteSession(env = process.env, io = { platform: process.platform, exists: fs.existsSync, read: readText }) {
   const v = REMOTE_ENV.find((k) => env[k] != null && String(env[k]) !== '');
   if (v) return v;
-  if (process.platform !== 'win32') for (const f of ['/.dockerenv', '/run/.containerenv']) { try { if (fs.existsSync(f)) return f; } catch { /* unreadable: not detected */ } }
+  if (io.platform === 'win32') return null;
+  for (const f of REMOTE_FILES) { try { if (io.exists(f)) return f; } catch { /* unreadable: not a sign */ } }
+  try { if (/docker|kubepods|containerd/i.test(String(io.read('/proc/1/cgroup')))) return '/proc/1/cgroup'; } catch { /* not a sign */ }
+  try { if (/microsoft/i.test(String(io.read('/proc/version')))) return '/proc/version (WSL)'; } catch { /* not a sign */ }
   return null;
 }
 

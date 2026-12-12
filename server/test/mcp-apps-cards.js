@@ -31,7 +31,7 @@ const ADMIN_TOKEN = 'admin-token-must-never-appear-9876543210';
 const PASS = 'correct horse battery staple 42';
 let BASE = 'http://127.0.0.1:3334'; // until the decision listener below is up: then its own address
 for (const k of Object.keys(process.env)) if (/^LEEWAY_/.test(k)) delete process.env[k];
-for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES']) delete process.env[k]; // a remote session turns loopback chat links off
+for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES', 'KUBERNETES_SERVICE_HOST', 'container', 'GITPOD_WORKSPACE_ID']) delete process.env[k]; // a remote session turns loopback chat links off
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_PASSKEYS: path.join(dir, 'passkeys.json'),
@@ -425,14 +425,38 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   {
     const { elicitationParams } = await import('../src/elicit.js');
     const results = [];
-    for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES']) {
+    for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES', 'KUBERNETES_SERVICE_HOST', 'container', 'GITPOD_WORKSPACE_ID']) {
       process.env[k] = k === 'SSH_CONNECTION' ? '10.0.0.2 50000 10.0.0.1 22' : 'true';
       const r = await at(LOCAL);
       results.push({ k, ok: r.page === null && elicitationParams(id) === null && new RegExp(`container or a remote session \\(${k}\\)`).test(String(r.why)) });
       delete process.env[k];
     }
     const back = await at(LOCAL);
-    check('in a container or remote session (WSL, SSH, devcontainer, Codespaces): no card link and no elicitation on a loopback base URL; outside one the genuine listener gets a link again', results.every((r) => r.ok) && back.page !== null, results.filter((r) => !r.ok).map((r) => r.k).join(', '));
+    {
+      // the file signs, with injected files (this machine is not checked): each one only adds a refusal
+      const io = (files, platform = 'linux') => ({ platform, exists: (f) => Object.hasOwn(files, f) && files[f] !== null, read: (f) => { if (typeof files[f] !== 'string') throw new Error('ENOENT'); return files[f]; } });
+      const host = { '/proc/1/cgroup': '0::/init.scope', '/proc/version': 'Linux version 6.8.0-45-generic (buildd@lcy02) #45-Ubuntu SMP' };
+      const rs = decisions.remoteSession;
+      const cases = [
+        ['a plain Linux host', rs({}, io(host)) === null],
+        ['nothing readable', rs({}, io({})) === null],
+        ['/.dockerenv', rs({}, io({ ...host, '/.dockerenv': '' })) === '/.dockerenv'],
+        ['/run/.containerenv', rs({}, io({ ...host, '/run/.containerenv': '' })) === '/run/.containerenv'],
+        ['WSLInterop', rs({}, io({ ...host, '/proc/sys/fs/binfmt_misc/WSLInterop': 'enabled' })) === '/proc/sys/fs/binfmt_misc/WSLInterop'],
+        ['/proc/version microsoft', /WSL/.test(String(rs({}, io({ ...host, '/proc/version': 'Linux version 5.15.167.4-microsoft-standard-WSL2' }))))],
+        ['cgroup docker', rs({}, io({ ...host, '/proc/1/cgroup': '12:pids:/docker/3f1c' })) === '/proc/1/cgroup'],
+        ['cgroup kubepods', rs({}, io({ ...host, '/proc/1/cgroup': '0::/kubepods/besteffort/pod1' })) === '/proc/1/cgroup'],
+        ['cgroup containerd', rs({}, io({ ...host, '/proc/1/cgroup': '0::/system.slice/containerd-abc.scope' })) === '/proc/1/cgroup'],
+        ['env KUBERNETES_SERVICE_HOST', rs({ KUBERNETES_SERVICE_HOST: '10.96.0.1' }, io(host)) === 'KUBERNETES_SERVICE_HOST'],
+        ['env container', rs({ container: 'podman' }, io(host)) === 'container'],
+        ['env GITPOD_WORKSPACE_ID', rs({ GITPOD_WORKSPACE_ID: 'x' }, io(host)) === 'GITPOD_WORKSPACE_ID'],
+        ['env on Windows', rs({ SSH_CONNECTION: '1 2 3 4' }, io({}, 'win32')) === 'SSH_CONNECTION'],
+        ['files ignored on Windows', rs({}, io({ '/.dockerenv': '' }, 'win32')) === null],
+        ['a throwing probe is not a sign', rs({}, { platform: 'linux', exists: () => { throw new Error('EACCES'); }, read: () => { throw new Error('EACCES'); } }) === null],
+      ];
+      check('remoteSession sees containers (Docker, Podman, Kubernetes, containerd), WSL (WSLInterop, /proc/version), Gitpod and the other env signs; a plain host or an unreadable probe adds nothing', cases.every((c) => c[1]), cases.filter((c) => !c[1]).map((c) => c[0]).join(', '));
+    }
+    check('in a container or remote session (WSL, SSH, devcontainer, Codespaces, Kubernetes, a container env, Gitpod): no card link and no elicitation on a loopback base URL; outside one the genuine listener gets a link again', results.every((r) => r.ok) && back.page !== null, results.filter((r) => !r.ok).map((r) => r.k).join(', '));
   }
   const lh = await at(`http://localhost:${ds.address().port}`);
   const lp = await at(`${LOCAL}/leeway`);
