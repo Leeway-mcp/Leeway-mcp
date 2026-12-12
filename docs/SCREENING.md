@@ -38,7 +38,7 @@ Every refusal is a `policy_denied` ledger entry with the reason and a structured
 
 ## Look-alike recipients (address poisoning)
 
-_Unreleased._ Not a list check, but it sits next to one: a **new** address that shares the first 4 and last 4 hex characters with a counterparty **known to you** (one you approved, paid under a grant, session or intent mandate, or paid $0.01 or more on two different UTC days, or one on `LEEWAY_ALLOWLIST` / in `LEEWAY_COUNTERPARTY_LIMITS`), but is a different address, needs your approval. That is the address-poisoning pattern: a vanity address planted in the wallet's history with a dust or zero-value transfer, waiting to be copied. The agent and every channel see:
+Not a list check, but it sits next to one: a **new** address that shares the first 4 and last 4 hex characters with a counterparty **known to you** (one you approved, paid under a grant, session or intent mandate, or paid $0.01 or more on two different UTC days, or one on `LEEWAY_ALLOWLIST` / in `LEEWAY_COUNTERPARTY_LIMITS`), but is a different address, needs your approval. That is the address-poisoning pattern: a vanity address planted in the wallet's history with a dust or zero-value transfer, waiting to be copied. The agent and every channel see:
 
 ```
 look-alike address: 0x1a2b…cccccc…9f0e looks like a counterparty known to the owner (0x1a2b…333333…9f0e; same first 4 and last 4 hex characters, a different address); possible address poisoning, so the owner must compare the full address (no micro-allowance, grant, session or mandate covers it)

@@ -1,6 +1,6 @@
 # Approval channels: Slack, Discord, email, webhook and decision links
 
-_Unreleased (0.9 line). Every channel is off until you configure it; with nothing set, Leeway behaves exactly as before._
+_Every channel is off until you configure it; with nothing set, Leeway behaves exactly as before._
 
 When the policy parks an action for a human, Leeway sends the approval request to every configured channel: Telegram (buttons), Slack, Discord, email, and the signed JSON webhook. Every channel shows the same facts as the Telegram message: the agent that asked (multi-agent mode), the request, value and counterparty, assets out and in, allowances, on-chain funding, risk, policy reasons and expiry, with the same length limits.
 

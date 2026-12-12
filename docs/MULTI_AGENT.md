@@ -1,7 +1,5 @@
 # Multi-agent mode
 
-_New in the next release (unreleased)._
-
 One Leeway server can guard a **team** of agents: a research bot that only reads, a buyer that pays x402 APIs, a trader that may swap. Each agent gets:
 
 - its own **identity**: an id, a display name and a bearer token. Only the SHA-256 of the token is stored.
