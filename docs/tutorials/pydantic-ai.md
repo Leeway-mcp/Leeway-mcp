@@ -136,6 +136,20 @@ The model asked again; the guard found the parked call, saw that the owner appro
 
 The agent's tools were Leeway's MCP tools, routed through `leeway-guard`. Every payment went to Leeway first: refused above the hard cap (a `ToolFailed` the model saw), parked above the per-transaction limit (Pydantic AI's deferred tool call). Approving the deferred call never paid anything; only the owner's approval in Leeway let the same call through, once, with an idempotency key, so a tool call that runs again never pays twice. After an "outcome unknown" (a timeout), the same tool call asked again goes to Leeway under the same key and gets Leeway's recorded outcome.
 
+## The same as a project: `leeway-mcp new pydantic-ai`
+
+From 1.4.0, `npx leeway-mcp new pydantic-ai my-agent` writes this flow as a project you can keep: a Pydantic AI agent with a scripted model (no API key), a local x402 merchant stub on 127.0.0.1, a budget session the owner starts with Leeway's CLI, and a premium report that Leeway parks and Pydantic AI hands back as a deferred tool call. Signing is on Base Sepolia only: `settings.py` holds `CHAIN` and `ALLOW_MAINNET` (`False`), and a chain that is not a testnet is refused before anything starts. Each run makes a throwaway wallet in its own state folder; your `~/.leeway-mcp` is never read or written.
+
+```bash
+npx leeway-mcp new pydantic-ai my-agent
+cd my-agent
+npm install                                  # the project's pinned leeway-mcp
+python -m pip install -r requirements.txt    # Python 3.11+; leeway-guard from a checkout until it is on PyPI
+npm run offline                              # no network at all; npm start reads Base Sepolia
+```
+
+`npm test` runs the project's pytest suite (the testnet check, the environment the Leeway processes get, the stub, and the offline run end to end). The project's README lists every file and its safety rules.
+
 ## Next
 
 - The same in CrewAI, which has no tool-call interrupt: [5 minutes: guard your CrewAI crew](crewai.md).

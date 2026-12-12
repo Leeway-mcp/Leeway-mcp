@@ -1,0 +1,156 @@
+"""Starts Leeway for this project and runs the owner's steps. Used by agent.py and owner.py.
+
+- Testnet only: the chain comes from settings.py; a chain that is not a known testnet is refused unless ALLOW_MAINNET
+  is True there (assert_chain). The environment cannot change either: every LEEWAY_* variable of your shell is dropped
+  for the Leeway processes, which get only what is built here.
+- State: a new folder in the OS temp directory per run (ledger, approvals, the session, the test wallet's key file),
+  used as the Leeway processes' home folder, so ~/.leeway-mcp is never read or written. LEEWAY_DEMO_STATE picks another
+  folder: a new or empty one, or one an earlier run made (it holds the .leeway-demo-state marker); your home folder,
+  Leeway's own state folder and anything inside it are refused.
+- The Leeway server is always this project's own node_modules/leeway-mcp, started over stdio: LEEWAY_MCP_URL and
+  LEEWAY_MCP_COMMAND in your shell (another Leeway server, possibly on a mainnet) are ignored.
+- Limits: leeway.config.env (the format `leeway-mcp init` writes) is copied to <state>/.leeway-mcp/config.env, where
+  Leeway reads it as its config file. Leeway treats that file as untrusted: it can only make the defaults stricter.
+- No owner key: this throwaway demo sets LEEWAY_UNKEYED_OWNER=agent-can-approve for the owner's CLI only (never for the
+  agent's server), Leeway's explicit opt-out from the owner-key rule, so the demo's owner steps run without a passphrase. Leeway prints a warning for each one. Never set
+  it for real use: run `npx leeway-mcp owner-key init` instead ("Before mainnet" in the tutorial).
+- The wallet: `leeway-mcp init-wallet` makes a throwaway key in the state folder. It holds nothing, it is never
+  printed, and it never enters this process: only the Leeway server reads it.
+"""
+from __future__ import annotations
+
+import contextlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from settings import ALLOW_MAINNET, CHAIN
+
+HERE = Path(__file__).resolve().parent
+ENTRY = HERE / "node_modules" / "leeway-mcp" / "src" / "index.js"
+OFFLINE = HERE / "offline.mjs"
+STATE_MARKER = ".leeway-demo-state"
+# Testnets Leeway knows. Any other chain name counts as a mainnet.
+TESTNETS: tuple[str, ...] = ("base-sepolia", "sepolia", "polygon-amoy")
+# what a Node process needs from your environment; nothing else of it reaches the Leeway CLI
+PASS = ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "NO_COLOR")
+
+
+def assert_chain(chain: object = CHAIN, allow_mainnet: object = ALLOW_MAINNET) -> str:
+    """Refuses a mainnet chain unless settings.py says ALLOW_MAINNET = True (exactly True)."""
+    if not isinstance(chain, str) or not re.fullmatch(r"[a-z0-9-]{1,32}", chain):
+        raise ValueError(f"settings.py: CHAIN {chain!r} is not a chain name")
+    if chain in TESTNETS or allow_mainnet is True:
+        return chain
+    raise ValueError(f'settings.py: CHAIN is "{chain}", which is not a testnet ({", ".join(TESTNETS)}). This project is testnet only: nothing was started. To sign on a mainnet, set ALLOW_MAINNET = True in settings.py after reading "Before mainnet" in the tutorial.')
+
+
+def leeway_settings(state: str) -> dict[str, str]:
+    """The Leeway settings of this project (environment of the Leeway processes), after the chain check."""
+    chain = assert_chain()
+    return {
+        "HOME": state, "USERPROFILE": state,  # ~/.leeway-mcp is <state>/.leeway-mcp
+        "LEEWAY_EXECUTION": "on", "LEEWAY_EXECUTION_CHAINS": chain,
+        "LEEWAY_SESSION_HTTP_LOOPBACK": "on",  # sessions may name the local stub (http on 127.0.0.1); off by default in Leeway
+    }
+
+
+def node_entry() -> Path:
+    if not ENTRY.is_file():
+        raise RuntimeError(f"{ENTRY} is missing: run `npm install` in this folder first (it installs the pinned leeway-mcp)")
+    return ENTRY
+
+
+def server_env(state: str) -> dict[str, str | None]:
+    """For LeewayGuard.connect: drop every LEEWAY_* variable of this process, then this project's settings."""
+    env: dict[str, str | None] = {k: None for k in os.environ if k.upper().startswith("LEEWAY_")}
+    env.update(leeway_settings(state))
+    return env
+
+
+def cli_env(state: str) -> dict[str, str]:
+    """The owner's CLI: this project's settings, plus the demo's owner-key opt-out (the agent's server never gets it)."""
+    env = {k: v for k, v in os.environ.items() if k.upper() in PASS}
+    env.update(leeway_settings(state))
+    env["LEEWAY_UNKEYED_OWNER"] = "agent-can-approve"  # throwaway demo state only: see the module docstring
+    return env
+
+
+def _real(p: str | Path) -> str:
+    try:
+        return os.path.realpath(p)
+    except OSError:
+        return os.path.abspath(p)
+
+
+def _inside(folder: str | Path, p: str | Path) -> bool:
+    a, b = _real(folder), _real(p)
+    if os.name == "nt":
+        a, b = a.lower(), b.lower()
+    try:
+        return os.path.commonpath([a, b]) == a
+    except ValueError:  # different drives
+        return False
+
+
+def prepare_state(environ: dict[str, str] | None = None, home: str | None = None) -> str:
+    """The state folder: new under the OS temp directory, or LEEWAY_DEMO_STATE. Holds Leeway's config file, copied in."""
+    environ = dict(os.environ) if environ is None else environ
+    home = home or str(Path.home())
+    wanted = environ.get("LEEWAY_DEMO_STATE")
+    if wanted:
+        state = os.path.abspath(wanted)
+        if _inside(state, home):
+            raise ValueError(f"LEEWAY_DEMO_STATE ({state}) is your home folder or a folder above it: Leeway would read and write your own ~/.leeway-mcp. Choose a new folder for the demo.")
+        if _inside(os.path.join(home, ".leeway-mcp"), state):
+            raise ValueError(f"LEEWAY_DEMO_STATE ({state}) is inside Leeway's own state folder. Choose a new folder for the demo.")
+        if os.path.lexists(state):
+            if os.path.islink(state) or not os.path.isdir(state):
+                raise ValueError(f"LEEWAY_DEMO_STATE ({state}) is not a plain folder")
+            if os.listdir(state) and not os.path.exists(os.path.join(state, STATE_MARKER)):
+                raise ValueError(f"LEEWAY_DEMO_STATE ({state}) is a folder with files in it that no demo run made (no {STATE_MARKER} marker). Choose a new or empty folder.")
+        else:
+            os.makedirs(state, mode=0o700)
+    else:
+        state = tempfile.mkdtemp(prefix="leeway-pydantic-ai-")
+    marker = os.path.join(state, STATE_MARKER)
+    if not os.path.exists(marker):
+        with open(marker, "x", encoding="utf-8") as f:
+            f.write("state folder of the leeway-mcp pydantic-ai demo (ledger, approvals, a throwaway key)\n")
+    os.makedirs(os.path.join(state, ".leeway-mcp"), mode=0o700, exist_ok=True)
+    cfg = os.path.join(state, ".leeway-mcp", "config.env")
+    if not os.path.exists(cfg):
+        with open(cfg, "xb") as f:
+            f.write((HERE / "leeway.config.env").read_bytes())
+    return state
+
+
+def owner(state: str, args: list[str]) -> tuple[int, str]:
+    """Run the Leeway CLI as the owner against the state folder: (exit code, stdout then stderr)."""
+    r = subprocess.run(["node", str(node_entry()), *args], env=cli_env(state), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def approve_command(state: str, approval_id: str) -> str:
+    """The owner's approval, as a command for another terminal in this folder."""
+    return f'python owner.py approve {approval_id} --state "{state}"'
+
+
+@contextlib.asynccontextmanager
+async def start_leeway(state: str, *, offline: bool = False) -> AsyncIterator[Any]:
+    """The throwaway wallet, then the MCP server over stdio (this project's own leeway-mcp) behind a LeewayGuard.
+    `offline`: the server runs with offline.mjs preloaded (no network at all)."""
+    from leeway_guard import LeewayGuard
+
+    code, out = owner(state, ["init-wallet"])
+    if code != 0:
+        raise RuntimeError(f"leeway-mcp init-wallet failed:\n{out}")
+    preload = ["--import", OFFLINE.as_uri()] if offline else []
+    # url="" and an explicit command: LEEWAY_MCP_URL / LEEWAY_MCP_COMMAND in your shell would otherwise pick another
+    # Leeway server, where none of this project's settings apply. Always stdio, always this project's server.
+    async with LeewayGuard.connect(url="", command=["node", *preload, str(node_entry())], env=server_env(state), errlog=sys.stderr) as guard:
+        yield guard

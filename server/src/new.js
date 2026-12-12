@@ -40,6 +40,11 @@ export const TEMPLATES = Object.freeze({
     next: ['cd {dir}', 'npm install', 'npm start'],
     note: 'Testnet only (Base Sepolia); a local merchant stub; a throwaway wallet that holds nothing. Tutorial: docs/tutorials/x402-agent.md',
   }),
+  'pydantic-ai': Object.freeze({
+    description: 'Python agent on Pydantic AI paying x402 on Base Sepolia; parked payments become deferred calls',
+    next: ['cd {dir}', 'npm install', 'npm start'],
+    note: 'Python 3.11+: python -m pip install -r requirements.txt first (leeway-guard is not on PyPI yet: see README). Testnet only. Tutorial: docs/tutorials/pydantic-ai.md',
+  }),
   'mcp-budget': Object.freeze({
     description: 'Claude Code, Cursor and VS Code configs: the payments profile, testnet limits, one budget session',
     next: ['cd {dir}', 'npm install', 'npm run check'],
