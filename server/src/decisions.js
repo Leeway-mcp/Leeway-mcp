@@ -591,7 +591,16 @@ function loopbackTarget(u) {
   if (u.pathname !== '/' && u.pathname !== '') return { problem: 'LEEWAY_DECISION_BASE_URL is a loopback address with a path, and Leeway\'s decision listener serves /decide at the root' };
   return { addr, port: Number(u.port || 80) };
 }
-const localName = (h) => { const x = normAddr(h); return x === 'localhost' || x.endsWith('.localhost') || x === '::1' || x === '0.0.0.0' || /^127(\.\d{1,3}){3}$/.test(x); };
+// a name of this machine: a loopback address, localhost, *.localhost, 0.0.0.0, or this machine's own host name (full or
+// its first label, with or without .local); one trailing dot is ignored (localhost. is localhost)
+function machineNames() {
+  let h = '';
+  try { h = String(os.hostname() || '').toLowerCase().replace(/\.$/, ''); } catch { h = ''; }
+  if (!h) return [];
+  const first = h.split('.')[0];
+  return [...new Set([h, first, `${h}.local`, `${first}.local`])].filter(Boolean);
+}
+const localName = (h) => { const x = normAddr(h).replace(/\.$/, ''); return x === 'localhost' || x.endsWith('.localhost') || x === '::1' || x === '0.0.0.0' || /^127(\.\d{1,3}){3}$/.test(x) || machineNames().includes(x); };
 const fresh = (c, now) => Boolean(c && now - c.at < (c.ok ? ATTEST_OK_MS : ATTEST_BAD_MS));
 
 // one challenge to addr:port: true only for the right answer, false for anything else (no answer, timeout, wrong MAC)
@@ -628,10 +637,11 @@ export function decisionPageProblem(now = Date.now()) {
   const p = elicitationLinkProblem();
   if (p) return p;
   const u = new URL(decisionBaseUrl());
-  // https on a name that is this machine (a loopback address, localhost, *.localhost, 0.0.0.0): a certificate for it
+  // https on a name that is this machine (a loopback address, localhost, *.localhost, 0.0.0.0, this machine's host name
+  // or <host name>.local, also with a trailing dot): a certificate for it
   // proves nothing about which local process answers, so no chat-client link at all there (use plain http on 127.0.0.1,
   // which is challenged, or a real https host)
-  if (u.protocol === 'https:') return localName(u.hostname) ? 'LEEWAY_DECISION_BASE_URL is https on a name of this machine (a loopback address, localhost or *.localhost): no chat-client link there; use http://127.0.0.1:<port> (checked by the challenge) or https on a real host' : null;
+  if (u.protocol === 'https:') return localName(u.hostname) ? 'LEEWAY_DECISION_BASE_URL is https on a name of this machine (a loopback address, localhost, *.localhost or this machine\'s host name): no chat-client link there; use http://127.0.0.1:<port> (checked by the challenge) or https on a real host' : null;
   if (listenerState.transport === 'http') return 'HTTP transport mode needs an https LEEWAY_DECISION_BASE_URL for the decision page (the owner\'s browser may be on another machine than this server)';
   const t = loopbackTarget(u);
   if (t.problem) return t.problem;
