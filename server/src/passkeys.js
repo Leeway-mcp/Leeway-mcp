@@ -435,10 +435,18 @@ function counterProven(x, e) {
  * verifies with this passkey's key over authenticator data holding that counter. An entry without the assertion (written
  * before 1.5.0) counts only if it comes before the first entry that records one (`proofSince`): after that point a 1.5.0
  * server always records it, so such an entry was not written by this server and could raise the floor out of reach.
+ * And it counts only for a passkey enrolled before 1.5.0: one whose passkey_enrolled entry is written in the 1.5.0 format
+ * (`v: 2`) or comes after the first entry that records an assertion approves only with its assertion recorded (re-check
+ * NF-1: an old-format entry appended for it would otherwise lock it out).
  */
+function legacyEnrollment(enr, led) {
+  if (!enr) return true;
+  if (enr.v >= 2) return false;
+  return !(led.proofSince != null && enr.seq > led.proofSince);
+}
 function counterFloor(cred, e, led, store, beforeSeq = null) {
   const base = Math.max(n0(e.signCount), n0(led.enrolled.get(cred)?.signCount), beforeSeq == null ? n0(store.counters[cred]) : 0);
-  const legacyUntil = led.proofSince ?? Infinity;
+  const legacyUntil = legacyEnrollment(led.enrolled.get(cred), led) ? led.proofSince ?? Infinity : -Infinity;
   // highest first: the first one that counts is the floor (most entries are never verified)
   const cands = (led.counterLog.get(cred) ?? []).filter((x) => (beforeSeq == null || x.seq < beforeSeq) && n0(x.signCount) > base).sort((a, b) => n0(b.signCount) - n0(a.signCount));
   for (const x of cands) if (typeof x.sig === 'string' ? counterProven(x, e) : x.seq < legacyUntil) return n0(x.signCount);

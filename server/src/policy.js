@@ -1447,7 +1447,8 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
     if (ledgerRewind().rewound) throw new Error('the ledger went backwards: no passkey change until the owner checks it');
     const at = new Date(now).toISOString();
     const lbl = label ? String(label).replace(CTRL_RE, ' ').slice(0, 40) : null, why = reason ? String(reason).replace(CTRL_RE, ' ').slice(0, 120) : null;
-    const body = { at, day: dayOf(at), kind, cred: String(cred), ...(keyHash && { keyHash: String(keyHash) }), ...(alg != null && { alg: Number(alg) }),
+    // `v: 2` marks an enrollment written since 1.5.0, whose approvals always record their assertion (passkeys.js: counterFloor)
+    const body = { at, day: dayOf(at), kind, ...(kind === 'passkey_enrolled' && { v: 2 }), cred: String(cred), ...(keyHash && { keyHash: String(keyHash) }), ...(alg != null && { alg: Number(alg) }),
       ...(lbl && { label: lbl }), ...(be != null && { be: !!be, bs: !!bs }), ...(Number.isSafeInteger(signCount) && signCount >= 0 && { signCount }), ...(why && { reason: why }) };
     if (sign) {
       // the head this entry will follow, read under the same lock appendEntry then holds (as appendEntry computes seq and prev)
@@ -1463,7 +1464,8 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
 /**
  * Passkey state from the VERIFIED ledger, or null when the ledger fails verification or went backwards (then no passkey
  * approves anything: fail closed):
- *   enrolled     Map(cred -> {keyHash, seq, signCount, label}), the first passkey_enrolled of each credential
+ *   enrolled     Map(cred -> {keyHash, seq, signCount, label, v}), the first passkey_enrolled of each credential (v: 2 when
+ *                written since 1.5.0, else 1)
  *   revocations  every passkey_revoked entry ({seq, prev, hash, at, cred, label, reason, anchor, proof}, each field with the
  *                type Leeway writes, else left out or null: anchor {seq, hash}, proof {via, sig}); which of
  *                them count is decided in passkeys.js (revocationState: the owner signature, legacy unsigned entries)
@@ -1486,7 +1488,7 @@ export function ledgerPasskeys() {
   const anchorOf = (a) => (a == null ? undefined : obj(a) ? { seq: Number.isSafeInteger(a.seq) ? a.seq : null, hash: str(a.hash) ?? null } : { seq: null, hash: null });
   const proofOf = (p) => (p == null ? undefined : obj(p) && typeof p.via === 'string' && typeof p.sig === 'string' ? { via: p.via, sig: p.sig } : { via: null, sig: null });
   for (const e of snap.entries) {
-    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: str(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: str(e.label) ?? '' });
+    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: str(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: str(e.label) ?? '', v: Number.isSafeInteger(e.v) ? e.v : 1 });
     else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') {
       revokedAny.add(e.cred);
       revocations.push({ seq: e.seq, prev: e.prev, hash: e.hash, at: str(e.at), cred: e.cred, label: str(e.label), reason: str(e.reason), anchor: anchorOf(e.anchor), proof: proofOf(e.proof) });

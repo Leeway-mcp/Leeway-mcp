@@ -218,6 +218,7 @@ check('enrollment: the right code (case and separator free) enrolls the passkey;
 const enrolledEntry = ledger().find((x) => x.kind === 'passkey_enrolled');
 check('ledger: passkey_enrolled records the credential id hash, a key hash, alg and label, never the credential id or the key', enrolledEntry?.cred === e1.cred && /^[0-9a-f]{32}$/.test(enrolledEntry.keyHash) && enrolledEntry.alg === -7 && enrolledEntry.label === 'laptop' && !JSON.stringify(ledger()).includes(b64u(A1.credId)) && !JSON.stringify(ledger()).includes(e1.publicKey));
 check('enrollment: the pending file is removed', !fs.existsSync(passkeys.enrollFile));
+check('ledger: passkey_enrolled written since 1.5.0 carries the format marker v: 2', enrolledEntry?.v === 2);
 // enrollment negatives through the endpoint
 const bad1 = await enroll(new SoftAuth(-7), 'x', { mutate: { origin: 'https://evil.example' } });
 const bad2 = await enroll(new SoftAuth(-7), 'x', { mutate: { rpId: 'evil.example' } });
@@ -243,11 +244,32 @@ check('enrollment: an IP-address or plain-http non-local base URL cannot use pas
   const proof = { via: 'passkey', v: 1, cred: e1.cred, ad: a.ad, cdj: a.cdj, sig: a.sig, c, exp, n };
   policy.recordApprovalDecision({ approval: recL.id, paramsHash: recL.paramsHash, decision: 'approve', by: 'decision-link', useBy, passkey: { cred: e1.cred, signCount: A1.count, be: false, bs: false } });
   check('NEW-3: a pre-1.5.0 approval_decided without a nonce, before any entry that records one, verifies at use as before', !ledger().some((x) => x.passkey?.n) && passkeys.verifyPasskeyProof(payload, proof, { atUse: true }));
-  // and before the first entry that records its assertion, a counter an older entry recorded still counts toward the floor
-  policy.recordApprovalDecision({ approval: 'LEGACY-FLOOR-1', paramsHash: 'x'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: e1.cred, signCount: A1.count + 5, be: false, bs: false } });
+  // re-check NF-1: an entry in the pre-1.5.0 form (no assertion) never raises the floor of a passkey enrolled since 1.5.0,
+  // even before the ledger holds an entry that records an assertion
+  policy.recordApprovalDecision({ approval: 'LEGACY-FLOOR-0', paramsHash: 'x'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: e1.cred, signCount: 4294967295, be: false, bs: false } });
+  const rN = newReq(7), gN = await openApprove(rN);
+  const okN = direct(gN, rN, A1.assert({ challenge: gN.challenge, rpId: 'localhost', origin: D }));
+  check('NF-1: an old-form counter does not lock out a passkey enrolled since 1.5.0 (no assertion recorded in the ledger yet)', !ledger().some((x) => x.passkey?.sig) && okN.ok === true, okN.error || '');
+  // a passkey enrolled before 1.5.0 (its passkey_enrolled has no format marker): an older entry's counter still raises the
+  // floor until the ledger holds an entry that records its assertion (as before 1.5.0)
+  const L = new SoftAuth(-7), enL = await enroll(L, 'pre-1.5');
+  const regL = JSON.parse(fs.readFileSync(passkeys.enrollFile, 'utf8'));
+  fs.rmSync(passkeys.enrollFile, { force: true });
+  const eL = { v: 1, cred: passkeys.credHash(L.credId), credId: regL.registered.credId, publicKey: regL.registered.publicKey, alg: -7, rpId: regL.rpId, origin: regL.origin, label: 'pre-1.5', uv: true, be: false, bs: false, signCount: regL.registered.signCount, aaguid: '', fmt: 'none', createdAt: new Date().toISOString() };
+  const lf = path.join(dir, 'ledger.jsonl'), canon0 = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon0(v[k])}`).join(',')}}` : JSON.stringify(v));
+  const raw0 = (fields) => { const last = ledger().at(-1), at = new Date().toISOString(); const x = { seq: last.seq + 1, at, day: at.slice(0, 10), ...fields, prev: last.hash }; x.hash = crypto.createHash('sha256').update(canon0(x)).digest('hex'); fs.appendFileSync(lf, `${JSON.stringify(x)}\n`); };
+  raw0({ kind: 'passkey_enrolled', cred: eL.cred, keyHash: crypto.createHash('sha256').update(Buffer.from(eL.publicKey, 'base64')).digest('hex').slice(0, 32), alg: -7, label: 'pre-1.5', be: false, bs: false, signCount: eL.signCount });
+  const sf = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  sf.credentials.push(eL);
+  fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(sf));
+  policy.recordApprovalDecision({ approval: 'LEGACY-FLOOR-1', paramsHash: 'x'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: eL.cred, signCount: L.count + 5, be: false, bs: false } });
   const rF = newReq(8), gF = await openApprove(rF);
-  const low = direct(gF, rF, A1.assert({ challenge: gF.challenge, rpId: 'localhost', origin: D, count: A1.count + 3 }));
-  check('AH-1.5 F5: before any entry records its assertion, an older entry\'s counter still raises the floor (as before 1.5.0)', !ledger().some((x) => x.passkey?.sig) && !low.ok && /counter went backwards/.test(low.error), low.error || '');
+  const low = direct(gF, rF, L.assert({ challenge: gF.challenge, rpId: 'localhost', origin: D, count: L.count + 3 }));
+  check('AH-1.5 F5: for a passkey enrolled before 1.5.0, before any entry records its assertion, an older entry\'s counter still raises the floor (as before 1.5.0)', enL.status === 200 && passkeys.activeCredentials().some((x) => x.cred === eL.cred) && !ledger().some((x) => x.passkey?.sig) && !low.ok && /counter went backwards/.test(low.error), low.error || '');
+  const gF2 = await openApprove(rF);
+  const highL = direct(gF2, rF, L.assert({ challenge: gF2.challenge, rpId: 'localhost', origin: D, count: L.count + 6 }));
+  check('NF-1: ... and above it, it approves', highL.ok === true, highL.error || '');
+  passkeys.revokePasskey(eL.cred, { reason: 'test cleanup' });
   A1.count += 10;
 }
 
