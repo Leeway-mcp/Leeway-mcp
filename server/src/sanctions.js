@@ -179,6 +179,12 @@ export function loadSanctions(env = process.env, { bundledFile = BUNDLED_FILE, p
   return { enabled: true, mode: 'on', why, broken: errors.length > 0, errors, warnings, skipped, onError, lists: meta, map, files };
 }
 
+/** Why an extra list was skipped, without its label and path (the line that shows it names them already). */
+export function skippedWhy(x) {
+  const e = String(x?.error ?? ''), p = `${x?.label} ${x?.file}`;
+  return (e.startsWith(p) ? e.slice(p.length).replace(/^:?\s*/, '') : e) || 'cannot be used';
+}
+
 /**
  * What a decision was screened against, for its ledger entry (policy.js record): each list by name, date and the first
  * 16 hex of its addresses digest, and any extra list skipped under LEEWAY_SANCTIONS_ON_ERROR=open. `{on: false}` when

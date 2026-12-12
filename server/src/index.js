@@ -735,7 +735,7 @@ switch (cmd) {
         console.log(`recipient screening: ${st.enabled ? (st.broken ? 'ON, FAILING CLOSED (every spend is refused)' : 'on') : 'off'} (${st.why})`);
         for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}\n    file sha256 ${l.file_sha256}${l.pinned ? ' (pinned by LEEWAY_SANCTIONS_FILE_SHA256)' : ''} · addresses sha256 ${l.addresses_sha256}`);
         if (st.enabled) console.log(`  if the extra list cannot be used: ${st.onError === 'open' ? 'OPEN (LEEWAY_SANCTIONS_ON_ERROR=open: skipped, screening with the bundled list only)' : 'closed (the server refuses to start)'}; the bundled list always fails closed`);
-        for (const x of st.skipped) console.log(`  SKIPPED: ${x.label} ${x.file}: ${x.error}`);
+        for (const x of st.skipped) console.log(`  SKIPPED: ${x.label} ${x.file}: ${S.skippedWhy(x)}`);
         for (const e of st.errors) console.log(`  error: ${e}`);
         if (st.stale) console.log(`  warning: the newest list is ${st.ageDays} days old (more than ${st.staleDays}): refresh it (docs/SCREENING.md)`);
         console.log('Screening is a convenience, not legal compliance advice. Lists change: refresh regularly.');
@@ -746,8 +746,16 @@ switch (cmd) {
         if (!S.screeningOn()) { console.log('recipient screening is off (LEEWAY_SANCTIONS=off or no list): nothing checked'); break; }
         if (S.sanctions.broken) throw new Error(S.brokenReason());
         const h = S.sanctionedEntry(a);
+        // LEEWAY_SANCTIONS_ON_ERROR=open skipped the extra list: "not listed" covers the bundled list only, so the
+        // answer says which list was not checked and exits 2 (not 0): a script never reads it as a full check
+        const skipped = S.sanctions.skipped ?? [];
+        const skippedLines = skipped.map((x) => `extra list ${x.file} SKIPPED: LEEWAY_SANCTIONS_ON_ERROR=open (${S.skippedWhy(x)}); it was not checked`);
         if (h) { console.log(`LISTED: ${h.address} · ${h.list}, list dated ${h.list_date}${h.types?.length ? ` · ${h.types.join(', ')}` : ''}${h.name ? ` · ${h.name}` : ''}${h.sdn_uid ? ` · SDN entry ${h.sdn_uid}` : ''}`); process.exitCode = 3; }
-        else console.log(`not listed: ${a.toLowerCase()} (${S.sanctions.map.size} addresses checked)`);
+        else {
+          console.log(`not listed: ${a.toLowerCase()} (${S.sanctions.map.size} addresses checked${skipped.length ? ', the bundled list only' : ''})`);
+          if (skipped.length) process.exitCode = 2;
+        }
+        for (const l of skippedLines) console.log(l);
       } else if (sub === 'update') {
         const out = opt('out');
         if (!out) throw new Error('usage: leeway-mcp sanctions update --out <file> [--from <SDN.XML>] [--allow-older]  (then set LEEWAY_SANCTIONS_FILE=<file> in the MCP client config env; maintainers refresh the bundled list with npm run update-sanctions)');

@@ -107,6 +107,21 @@ check('export: the screening column shows the lists, the skipped list and "off"'
 const cli = (args, env) => spawnSync(process.execPath, [SERVER, ...args], { env: { ...BASE, ...env }, encoding: 'utf8', timeout: 60000 });
 const cOpen = cli(['sanctions', 'status'], { LEEWAY_SANCTIONS_FILE: SWAP, LEEWAY_SANCTIONS_FILE_SHA256: SHA, LEEWAY_SANCTIONS_ON_ERROR: 'open' });
 check('CLI sanctions status: open mode prints the SKIPPED list and exits 0', cOpen.status === 0 && /SKIPPED: LEEWAY_SANCTIONS_FILE/.test(cOpen.stdout) && /OPEN \(LEEWAY_SANCTIONS_ON_ERROR=open/.test(cOpen.stdout), cOpen.stdout + cOpen.stderr);
+const count = (s, sub) => s.split(sub).length - 1;
+check('CLI sanctions status: the SKIPPED line names the list\'s path once', count(cOpen.stdout.split('\n').find((l) => /SKIPPED:/.test(l)) ?? '', SWAP) === 1 && /SKIPPED: LEEWAY_SANCTIONS_FILE .*: has SHA-256 [0-9a-f]{64}, LEEWAY_SANCTIONS_FILE_SHA256 pins/.test(cOpen.stdout), cOpen.stdout);
+// sanctions check with the extra list skipped (review 1.5.0 P2-2): "not listed" covers the bundled list only, so it
+// says which list was not checked and exits 2, never 0
+const OPEN = { LEEWAY_SANCTIONS_FILE: SWAP, LEEWAY_SANCTIONS_FILE_SHA256: SHA, LEEWAY_SANCTIONS_ON_ERROR: 'open' };
+const reEsc = (s) => s.replace(/[\\.^$*+?()[\]{}|]/g, '\\$&');
+const cChk = cli(['sanctions', 'check', LISTED], OPEN);
+check('CLI sanctions check, open mode with the extra list skipped: "not listed" (bundled list only), the SKIPPED note, exit 2', cChk.status === 2 && /^not listed: .*the bundled list only\)$/m.test(cChk.stdout) && new RegExp(`^extra list ${reEsc(SWAP)} SKIPPED: LEEWAY_SANCTIONS_ON_ERROR=open \\(has SHA-256 .*\\); it was not checked$`, 'm').test(cChk.stdout), cChk.stdout + cChk.stderr);
+const BUNDLED_ADDR = [...S.loadSanctions(BASE).map.keys()][0];
+const cChkListed = cli(['sanctions', 'check', BUNDLED_ADDR], OPEN);
+check('CLI sanctions check, open mode: an address on the bundled list is LISTED (exit 3) and the note still names the skipped list', cChkListed.status === 3 && /^LISTED: /m.test(cChkListed.stdout) && /SKIPPED: LEEWAY_SANCTIONS_ON_ERROR=open/.test(cChkListed.stdout), cChkListed.stdout);
+const PINNED_OPEN = { LEEWAY_SANCTIONS_FILE: LIST, LEEWAY_SANCTIONS_FILE_SHA256: SHA, LEEWAY_SANCTIONS_ON_ERROR: 'open' };
+const cChkOk = cli(['sanctions', 'check', LISTED], PINNED_OPEN), cChkClean = cli(['sanctions', 'check', '0x' + '7'.repeat(40)], PINNED_OPEN);
+check('CLI sanctions check, open mode with the extra list loaded: no SKIPPED note; listed exits 3, not listed exits 0', cChkOk.status === 3 && cChkClean.status === 0 && !/SKIPPED/.test(cChkOk.stdout + cChkClean.stdout) && /^not listed: 0x7{40} \(\d+ addresses checked\)$/m.test(cChkClean.stdout), cChkOk.stdout + cChkClean.stdout);
+check('skippedWhy: the error without the label and path; a text without them is kept', S.skippedWhy({ label: 'L', file: '/f', error: 'L /f: "count" is wrong' }) === '"count" is wrong' && S.skippedWhy({ label: 'L', file: '/f', error: 'other' }) === 'other' && S.skippedWhy({ label: 'L', file: '/f', error: 'L /f' }) === 'cannot be used');
 const cClosed = cli(['sanctions', 'status'], { LEEWAY_SANCTIONS_FILE: SWAP, LEEWAY_SANCTIONS_FILE_SHA256: SHA });
 check('CLI sanctions status: closed mode reports the pin mismatch and exits 1', cClosed.status === 1 && /FAILING CLOSED/.test(cClosed.stdout) && /LEEWAY_SANCTIONS_FILE_SHA256 pins/.test(cClosed.stdout), cClosed.stdout + cClosed.stderr);
 const cPinned = cli(['sanctions', 'status'], { LEEWAY_SANCTIONS_FILE: LIST, LEEWAY_SANCTIONS_FILE_SHA256: SHA });
