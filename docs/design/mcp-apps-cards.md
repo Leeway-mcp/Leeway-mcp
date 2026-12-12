@@ -1,6 +1,6 @@
 # Approval cards in Claude and ChatGPT: a decision page from the card (preview, unreleased)
 
-Status: unreleased preview on `feat/mcp-apps`, off by default (`LEEWAY_MCP_APPS=preview`, environment only). No red team yet. **Tested against the MCP SDK (1.32.2) and the MCP Apps message shapes in a simulated host, not yet in Claude or ChatGPT.** Research date: 2026-12-12.
+Status: unreleased preview on `feat/mcp-apps`, off by default (`LEEWAY_MCP_APPS=preview`, environment only). Internal red team done, its findings fixed on this branch; a re-check is pending. **Tested against the MCP SDK (1.32.2) and the MCP Apps message shapes in a simulated host, not yet in Claude or ChatGPT.** Research date: 2026-12-12.
 
 Roadmap item: "Approval cards in Claude and ChatGPT through MCP Apps, as a preview. The approve button must never be something the model can call, and approving stays bound to the owner key."
 
@@ -42,10 +42,11 @@ The full findings, with sources, are in [mcp-apps-approval-cards.md § 1](mcp-ap
 **Setting.** `LEEWAY_MCP_APPS`: `off` (default), `on` (the 1.0 read-only card, unchanged), `preview` (`on` plus the decision-page button). Environment only (`config.env` cannot set it, trusted or not). Any other value stops the server.
 
 **Server (`server/src/card.js`).**
-- `decidePageFor(id)` returns `{ url, expires_at }` only when the setting is `preview`, the id is a current 16-hex approval id, and `decisions.js elicitationLink(id)` can mint. That needs decision links on, an owner key **whose encrypted file is on this server**, a base URL the passphrase may travel to (https, or http on a loopback address) and no team setting. The request must also still be pending. Otherwise there is no link, and the card is the 1.0 card.
-- The URL must also match one fixed pattern (`DECIDE_PAGE_RE`): https on any host or http on loopback, an optional base path, `/decide?t=<one token>`. No credentials, fragment or other parameter. The same pattern is interpolated into the card's script, so the card checks the same thing again.
-- The link is minted from the stored record, never from data in the request, and only in the two places the card data is built: a parked result (read back with the calling agent's scope) and `approval_status` (agent-scoped). So an agent only ever gets links for its own requests.
-- **Both transports.** Unlike the elicitation prompt (stdio only), the card link is offered over stdio and HTTP: hosts that render cards mostly reach Leeway as a remote connector. In HTTP mode the client is the agent by construction, which the threat model already assumes for every transport (the link is not a credential). Tests use the SDK's in-memory transport; no HTTP-mode host was tried.
+- `decidePageFor(id)` returns `{ url, expires_at }` only when the setting is `preview`, the id is a current 16-hex approval id, and `decisions.js elicitationLink(id)` can mint. That needs decision links on, an owner key **whose encrypted file is on this server**, a base URL the passphrase may travel to (https, or http on a loopback address) with no user name or password and on which a link fits `DECIDE_PAGE_RE`, and no team setting (`elicitationLinkProblem`, shared with the elicitation preview). The request must also still be pending. Otherwise there is no link, and the card is the 1.0 card.
+- The URL must also match one fixed pattern (`DECIDE_PAGE_RE`, in `decisions.js`): https on a plain DNS name or IPv4 address or http on loopback, an optional base path, `/decide?t=<one token>`. No credentials, fragment or other parameter. The same pattern is interpolated into the card's script, so the card checks the same thing again, and `elicitationLinkProblem` refuses any base URL on which a link would not fit it, so `doctor`, the start-up log and the card agree.
+- **Whose page it is** (`decisions.js decisionPageProblem`, `checkDecisionPage`). An https base URL is offered as it is. A loopback address is an address, not an identity, so on a plain-http loopback base URL (stdio only) the card offers the page only when this process's own decision listener is bound to exactly that address and port, or when the listener there answers a challenge: `GET /attest?n=<fresh nonce>` must return an HMAC over the nonce and the local address and port the request arrived on, keyed with a key derived from the decision-link secret (it mints and checks nothing else). The result is cached for 15 seconds (a failure for 5). There is no button when this process's own decision listener could not start (`EADDRINUSE`, for example), on `localhost` (it may resolve to two addresses: use `127.0.0.1`), or on a loopback base URL with a path (Leeway's listener serves `/decide` at the root). `leeway-mcp decisions`, the stdio listener (`LEEWAY_DECISION_PORT`) and `leeway-mcp http` answer `/attest`.
+- The link is minted from the stored record, never from data in the request, and only in the two places the card data is built: a parked result (read back with the calling agent's scope) and `approval_status` (agent-scoped). So links follow the agent identity: in multi-agent mode an agent gets links only for its own requests. In single-agent mode there is one identity, so every MCP client of that server (a second stdio client with another label included) gets a link for any of the server's pending requests. The link stays passphrase-gated either way.
+- **Both transports, https only over HTTP.** Unlike the elicitation prompt (stdio only), the card link is offered over stdio and HTTP: hosts that render cards mostly reach Leeway as a remote connector. In HTTP mode the client is the agent by construction, which the threat model already assumes for every transport (the link is not a credential). In HTTP mode (`leeway-mcp http`) the owner's browser may be on another machine than the server, so the button needs an https base URL there; a loopback one gives no button. Tests use the SDK's in-memory transport and one `leeway-mcp http` process; no HTTP-mode host was tried.
 - The card data gains `decide.page` (approval cards only; intents keep the terminal and Telegram) and `chain`. **The result `content` is unchanged:** the model sees in its text exactly what it sees with the card off.
 
 **The link.** It is a v2 decision-link token marked `ch: "elicit"` under the HMAC, exactly as for URL elicitation ([elicitation-approvals.md § 3.2](elicitation-approvals.md#32-the-chat-client-link)):
@@ -59,12 +60,12 @@ One wording change on the page: "Opened from your chat client (an MCP link promp
 
 **The card (static HTML, same bytes for `on` and `preview`).**
 - **The button.** For a pending approval with a valid, unexpired `decide.page`, the card shows a line ("Decision page (preview): opens your own Leeway page on <host> in your browser. Opening it approves nothing; approving there needs your owner passphrase.") and an **Open decision page** button whose title names the host.
-- **Opening.** A click sends `ui/open-link` with that exact URL; if the host has no `ui/open-link`, the card falls back to ChatGPT's `window.openai.openExternal`, else it shows the URL to open by hand. Nothing opens without a click, and nothing opens on refresh.
+- **Opening.** A click sends `ui/open-link` with that exact URL. Only when the host does not know `ui/open-link` (JSON-RPC -32601, method not found) does the card fall back to ChatGPT's `window.openai.openExternal`, and only without that opener does it show the URL to open by hand. A refusal (the user said no, a host policy), an error result, any other error or no answer ends with "The link was not opened": no fallback, and the URL is not shown. Nothing opens without a click, and nothing opens on refresh.
 - **Not shown.** An expired link shows "this link expired, press Refresh status" instead; `approval_status` mints a fresh one. A decided request, an intent card, or a URL that fails the pattern shows no button.
 - **The note.** "This card cannot approve or deny. The decision page opens in your browser, outside this chat: check that it is on your own Leeway address (<host>) before you type your owner passphrase there. Leeway never asks for a passphrase, code or key inside a chat."
 - **Unchanged from 1.0.** The CSP pins the inline script and style by SHA-256 and sets everything else to `'none'`, including `frame-src`, `connect-src` and `form-action`. The card has no `innerHTML`, no links, no app tools, never sends `ui/message` or `ui/update-model-context`, and calls only `approval_status` / `intent_status` for the request on screen.
 
-**Doctor and start-up.** With `preview`, `doctor` shows "approval card decision page (preview)", either as OK or with the reason no button will show. The start-up log says the same.
+**Doctor and start-up.** With `preview`, `doctor` shows "approval card decision page (preview)", either as OK or with the reason no button will show. The start-up log says the same. Both run the card's own check (`checkDecisionPage`), the loopback challenge included; `doctor` runs as its own process, so on a loopback base URL it reports whether a Leeway decision server answers there now.
 
 ## 5. What is shown, and which fields
 
@@ -75,7 +76,7 @@ One wording change on the page: "Opened from your chat client (an MCP link promp
 | `summary` | stored summary | labelled "from the agent or merchant" |
 | `value_usd` | stored value | "unknown (no price)" in the warning colour when missing |
 | `counterparty` | stored counterparty (the recipient of a transfer) | labelled "Counterparty"; "Merchant (pays to)" for x402 |
-| `chain` | new: the request's own `chain` (tx, swap) or `network` (x402), set at creation | display only; part of the link digest when present; short lowercase names only |
+| `chain` | new: the request's own `chain` (tx, swap) or `network` (x402), set at creation; for a firewall signature (`proxy_sign`) only the chain its typed-data domain names (a Leeway chain name, or `eip155-<id>`), never the proxied chain, and none when the domain names none | display only; part of the link digest when present; short lowercase names only. The decision page, Telegram, Slack, Discord, email, the webhook text and the terminal show it too, as "Chain: <name> (mainnet)" or "(testnet)" |
 | `out`, `in`, `allowances`, `risk`, `warnings`, `onchain` | stored details | riskiest first, "+N more" when cut |
 | `reasons` | stored policy reasons, agent view | **why it was parked**; a look-alike reason shows only a shortened diff (S42) |
 | `agent`, `expires_at`, `quorum`, `sessions`, `notified` | stored request | as in 1.0 |
@@ -103,12 +104,17 @@ Every text field is cleaned server-side (control, format, private-use, unassigne
 - **Host link handling is not under our control.** The spec does not require a confirmation for `ui/open-link`. A host that opens links without asking is still safe: opening the page decides nothing.
 - **The card text is a mirror.** The page shows the stored request again before anything is decided; that is the authoritative view.
 - **L2.** An agent with a shell as the server's OS user can read the decision-link secret and the encrypted owner key file. It still needs the passphrase. Run the server as a separate OS user ([ISOLATION.md](../ISOLATION.md)).
+- **Single-agent mode.** Without a registry every MCP client of the server is the same identity, so any of them gets card links for any pending request of that server. Each link still needs the owner passphrase. Use multi-agent mode to keep agents apart.
+- **Mixed versions.** Approval records made by this version carry `chain`, which is part of the link digest. An older `leeway-mcp decisions` process computes the digest without it and refuses those links (409, "changed after this link was issued"); an older decision server also has no `/attest`, so the card shows no button on a loopback base URL it serves. Upgrade every Leeway process that shares the approvals store together.
 
 ## 8. Tests
 
-`server/test/mcp-apps-cards.js` (64 checks, in `npm test` after `test/elicit.js`; offline, real `/decide` on loopback, simulated host for the card). It covers:
+`server/test/mcp-apps-cards.js` (81 checks, in `npm test` after `test/elicit.js`; offline, real `/decide` on loopback, simulated host for the card). It covers:
 - the setting: off by default, `preview` implies the card, environment only, invalid values;
 - no link with the setting off or `on`, without an owner key, without the key file, on a plain-http remote base URL, or in team mode;
+- base URLs with a user name or password, or that a link would not fit the pattern (underscore, IPv6, IDN, a space, a query, a fragment): no card link and no elicitation, and `doctor` agrees without printing the credentials; an https base path still works;
+- whose page it is: this process's own listener at the base address gets a link; a genuine listener of another process answers the challenge and gets one; another process on the port, without the secret, gets none and never receives a token; one that relays the challenge to the real listener gets none; a listener that could not start (`EADDRINUSE`), `localhost` and a loopback base path get none; HTTP transport mode with a loopback base URL gets none, in-process and through a real `leeway-mcp http` process;
+- the Chain line (mainnet or testnet) on `/decide`, in `approvalLines` and in Telegram, and the `proxy_sign` chain label;
 - the link: shape, binding and expiry;
 - the card data matches the parked request (transfer and x402), and the result text is identical to the card-off text;
 - no secret in results or in the resource;
@@ -120,7 +126,7 @@ Every text field is cleaned server-side (control, format, private-use, unassigne
 - the owner approving with the passphrase (owner signature, single use);
 - escaping of merchant, summary and reason strings in the card data, the card and the page (`<script>`, `<img onerror>`, `<svg onload>`, `</pre><form>`, bidi and zero-width characters);
 - the card refusing 14 malformed or foreign URLs (`javascript:`, `data:`, plain http, credentials, extra parameters, fragments, other paths, markup, a Cyrillic look-alike host, whitespace, uppercase scheme, scheme-relative), expiry, decided requests, intents;
-- the `openExternal` fallback, and that only the expected messages are ever sent;
+- the `openExternal` fallback on method-not-found only; no fallback and no URL shown after a refusal, a host policy error, another error, an error result or a timeout; and that only the expected messages are ever sent;
 - the doctor row.
 
 The 1.0 card's suite (`test/mcp-apps.js`) and the elicitation suite (`test/elicit.js`) pass unchanged.
@@ -130,5 +136,6 @@ The 1.0 card's suite (`test/mcp-apps.js`) and the elicitation suite (`test/elici
 1. **Passkeys on chat-client links.** The roadmap says "passphrase or passkey". Chat-client links are passphrase-only by an earlier decision (merge of the elicitation and passkey previews). Passkeys are origin-bound and would remove the phishing risk in section 7. Enabling them changes `decisions.js` security logic and needs an owner decision and a red team.
 2. **Live hosts.** A run in Claude (web or Desktop, custom connector) and in ChatGPT: whether the button shows, how `ui/open-link` is confirmed, whether the page opens in the system browser, whether result `_meta` stays out of the model's context.
 3. **Setting values.** `preview` sits next to `on` in one variable. A separate variable would keep the 1.0 meaning of `on` untouched, at the cost of one more setting.
-4. **Red team** before any release, including the shared chat-client budget now that two features hand out those links.
+4. **Red team re-check** of the fixes before any release, including the shared chat-client budget now that two features hand out those links.
 5. **Threat ID.** The new threat-model row is S49 (S48 is the last on `next/1.4.0`); renumber if another branch takes it first.
+6. **The elicitation preview on a loopback base URL.** The ownership check of section 4 applies to the card only. The elicitation prompt (stdio, `LEEWAY_ELICIT=preview`) hands the same kind of link to the client on the same base URL; applying `decisionPageProblem` there too is a one-line change for an owner decision.
