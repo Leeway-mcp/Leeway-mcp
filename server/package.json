@@ -112,6 +112,7 @@
     "test:screening": "node test/screening.js",
     "test:lookalike": "node test/lookalike.js",
     "test:claude-plugin": "node test/claude-plugin.js",
+    "test:release-workflow": "node test/release-workflow.js && node test/workflow-id-token.js",
     "test:install-links": "node test/install-links.js",
     "test:idempotency": "node test/idempotency.js",
     "test:otel": "node test/otel.js",
