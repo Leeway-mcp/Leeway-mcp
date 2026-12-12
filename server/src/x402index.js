@@ -22,7 +22,8 @@
 //
 // x402 Trust Index (preview, method 2.1.0 observations): three more facts, each from what the probes observed and each
 // unknown (fail closed) when the index does not have it:
-//   pay_to_seen_for_host  the pay-to the live 402 advertises is one the index observed on any endpoint of this origin
+//   pay_to_seen_for_host  the pay-to the live 402 advertises is one the index observed on any endpoint of this origin,
+//                         on the same network
 //   price_over_max_pct    how far the live amount is above the highest amount observed for this exact endpoint, scheme,
 //                         network and asset, in percent rounded up to 0.0001 (0 only when at or below it)
 //   pay_to_changed_days   days since the index last observed a pay-to change on this origin; false when it observed
@@ -148,6 +149,12 @@ const canonAsset = (v) => (typeof v === 'string' && /^[A-Za-z0-9:_.-]{1,100}$/.t
 // x402 v1 network names and their CAIP-2 ids, so an observation in one form matches a live 402 in the other
 const NETWORK_ALIASES = { base: 'eip155:8453', 'base-sepolia': 'eip155:84532', polygon: 'eip155:137', 'polygon-amoy': 'eip155:80002', avalanche: 'eip155:43114', 'avalanche-fuji': 'eip155:43113', ethereum: 'eip155:1', arbitrum: 'eip155:42161', optimism: 'eip155:10' };
 const canonNetwork = (v) => { if (typeof v !== 'string' || !/^[A-Za-z0-9:_.-]{1,100}$/.test(v)) return null; const l = v.toLowerCase(); return NETWORK_ALIASES[l] ?? (/^eip155:\d+$/.test(l) ? l : v); };
+/**
+ * A pay-to on a network: what pay-to facts compare. The same address on another network is another pay-to (a contract
+ * or smart account at one address on one chain says nothing about that address on another). null when either is not
+ * valid.
+ */
+export const payToId = (network, payTo) => { const n = canonNetwork(network), a = canonPayTo(payTo); return n && a ? `${n}|${a}` : null; };
 const DIGITS = /^\d{1,78}$/;
 const MAX_PCT = 1_000_000;
 
@@ -233,8 +240,10 @@ export function parseIndex(text, { now = Date.now() } = {}) {
     if (!o) continue;
     const h = byHost.get(o) ?? { payTo: new Set(), changedAt: null, changeUnknown: false, observed: false, endpoints: 0 };
     h.endpoints++;
-    const seen = [...(Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50).map((x) => x?.pay_to) : []), ...(Array.isArray(e.accepts) ? e.accepts.slice(0, 20).map((x) => x?.pay_to) : [])].map(canonPayTo).filter(Boolean);
-    for (const a of seen) if (h.payTo.size < 1000) h.payTo.add(a);
+    const obsAll = [...(Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : []), ...(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [])].filter((x) => x && typeof x === 'object');
+    // every observed pay-to counts as an observation (for the change time); only one with a valid network can match
+    const seen = obsAll.map((x) => canonPayTo(x.pay_to)).filter(Boolean);
+    for (const id of obsAll.map((x) => payToId(x.network, x.pay_to)).filter(Boolean)) if (h.payTo.size < 1000) h.payTo.add(id);
     if (seen.length) {
       h.observed = true;
       const c = e.pay_to_last_changed_at;
@@ -363,7 +372,9 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   const live = typeof payTo === 'string' ? payTo.toLowerCase() : null;
   const onBase = network != null && BASE_NETWORKS.includes(String(network).toLowerCase());
   const p = live && ADDR_RE.test(live) && onBase ? idx.payTo.get(`base:${live}`) ?? null : null;
-  const advertised = ep && Array.isArray(ep.accepts) ? ep.accepts.map((o) => String(o?.pay_to ?? '').toLowerCase()).filter(Boolean) : [];
+  // pay-to facts compare (network, pay-to): the live option's network and the observation's must be the same chain
+  const liveId = payToId(network, payTo);
+  const advertised = ep && Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20).map((o) => payToId(o?.network, o?.pay_to)).filter(Boolean) : [];
   let age = null, lower = null;
   if (p) {
     const first = isoOk(p.first_seen_at), older = isoOk(p.older_than_at);
@@ -373,7 +384,6 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   // Trust Index facts (method 2.1.0 observations): origin-level pay-to, the price against this endpoint's observed range
   const origin = originKey(url);
   const host = origin ? idx.byHost?.get(origin) ?? null : null;
-  const liveCanon = canonPayTo(payTo);
   const range = ep ? observedRange(ep, { scheme, network, asset }) : null;
   const changedDays = !host || !host.observed || host.changeUnknown ? null : host.changedAt != null ? Number(Math.max(0, (now - host.changedAt) / DAY_MS).toFixed(1)) : false;
   const facts = {
@@ -382,10 +392,10 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     returned_402_7d: ep ? num(ep.returned_402_7d, { max: 1 }) : null,
     price_changes_30d: ep ? num(ep.price_changes_30d, { int: true }) : null,
     flags: ep ? flagIds(ep) : null,
-    pay_to_matches: ep && advertised.length && live ? advertised.includes(live) : null,
+    pay_to_matches: ep && advertised.length && liveId ? advertised.includes(liveId) : null,
     age_days: age,
     payers_24h: p ? num(p.payers_24h, { int: true }) : null,
-    pay_to_seen_for_host: host && host.payTo.size && liveCanon ? host.payTo.has(liveCanon) : null,
+    pay_to_seen_for_host: host && host.payTo.size && liveId ? host.payTo.has(liveId) : null,
     price_over_max_pct: overMaxPct(amount, range),
     pay_to_changed_days: changedDays,
   };

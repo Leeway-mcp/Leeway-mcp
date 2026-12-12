@@ -111,6 +111,17 @@ section('facts from the observations');
   check('no live pay-to: unknown', IX.factsFor(idx, { url: 'https://shop.example/data', now: NOW }).policy.pay_to_seen_for_host === null);
   check('a host with no observed pay-to: unknown', facts(idx, 'https://quiet.example/x').policy.pay_to_seen_for_host === null);
 
+  // network-aware: a pay-to is (network, address); the same address observed on another network is another pay-to
+  const mainnet = facts(idx, 'https://shop.example/data', { network: 'base' });
+  check('the observed address on another network (Base mainnet, observed on Base Sepolia): not seen, not matching', mainnet.policy.pay_to_seen_for_host === false && mainnet.policy.pay_to_matches === false, JSON.stringify(mainnet.policy));
+  check('the CAIP-2 id of the observed network matches like its v1 name', facts(idx, 'https://shop.example/data', { network: 'eip155:84532' }).policy.pay_to_seen_for_host === true && facts(idx, 'https://shop.example/data', { network: 'eip155:84532' }).policy.pay_to_matches === true);
+  check('no live network, or one that is not a network id: pay-to facts unknown, not true', [null, '', 'base sepolia!'].every((n) => { const f = facts(idx, 'https://shop.example/data', { network: n }).policy; return f.pay_to_seen_for_host === null && f.pay_to_matches === null; }));
+  const nonet = parsedOf(indexDoc({ endpoints: [obs('https://nn.example/x', { extra: { pay_to_seen: [{ pay_to: PAY_TO }], accepts: [{ scheme: 'exact', asset: USDC_SEPOLIA, amount: '1', pay_to: PAY_TO }] } })] }));
+  check('observations without a network never match: unknown', facts(nonet, 'https://nn.example/x').policy.pay_to_seen_for_host === null && facts(nonet, 'https://nn.example/x').policy.pay_to_matches === null);
+  const b58 = 'So1anaPayTo1111111111111111111111111111111';
+  const sol = parsedOf(indexDoc({ endpoints: [obs('https://sol.example/x', { payTo: [b58], extra: { pay_to_seen: [{ network: 'solana:mainnet', pay_to: b58, first_seen_at: iso(60 * DAY), last_seen_at: iso(DAY) }], accepts: [{ scheme: 'exact', network: 'solana:mainnet', asset: 'SOLUSDC', amount: '1', pay_to: b58 }] } })] }));
+  check('a base58 pay-to compares exactly (case-sensitive), on its network', facts(sol, 'https://sol.example/x', { network: 'solana:mainnet', payTo: b58 }).policy.pay_to_matches === true && facts(sol, 'https://sol.example/x', { network: 'solana:mainnet', payTo: b58.toLowerCase() }).policy.pay_to_matches === false && facts(sol, 'https://sol.example/x', { network: 'solana:mainnet', payTo: b58.toLowerCase() }).policy.pay_to_seen_for_host === false);
+
   check('price at the observed max: 0%', a.policy.price_over_max_pct === 0);
   check('price 20% above the observed max: 20', facts(idx, 'https://shop.example/data', { amount: '12000' }).policy.price_over_max_pct === 20);
   check('price 25% above: 25; 100% above: 100', facts(idx, 'https://shop.example/data', { amount: '12500' }).policy.price_over_max_pct === 25 && facts(idx, 'https://shop.example/data', { amount: '20000' }).policy.price_over_max_pct === 100);
