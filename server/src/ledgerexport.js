@@ -378,9 +378,12 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
 
 /* ---------------- CSV ---------------- */
 // RFC 4180 quoting; a text cell that starts with = + - @ (or a tab / CR) gets a leading ' so a spreadsheet never runs it
-// as a formula (CSV injection). Only real numbers are left as they are (whatever the column: a broken ledger's "seq" may
-// be text), and the USD value is written as a plain decimal (decimalString: no exponent, no float rounding).
-const formulaLike = (s) => /^[=+\-@\t\r]/.test(s);
+// as a formula (CSV injection). The first character is taken after any leading whitespace (\s, no-break space U+00A0,
+// ideographic space U+3000, a byte-order mark), which spreadsheets skip, and the fullwidth forms of = + - @ (U+FF1D,
+// U+FF0B, U+FF0D, U+FF20), which some read as the ASCII ones, count too. Only real numbers are left as they are (whatever
+// the column: a broken ledger's "seq" may be text), and the USD value is written as a plain decimal (decimalString: no
+// exponent, no float rounding).
+const formulaLike = (s) => /^[\t\r]/.test(s) || /^[\s\u00a0\u3000\ufeff]*[=+\-@\uff1d\uff0b\uff0d\uff20]/.test(s);
 function cell(v, col) {
   if (v === '' || v == null) return '';
   if (typeof v === 'number') return col === 'usd_value' ? decimalString(v) : Number.isFinite(v) ? String(v) : '';

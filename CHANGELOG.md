@@ -17,6 +17,7 @@ Additions to the ledger export and to recipient screening, both shipped in 1.0.0
 #### Changed
 - CSV `usd_value` is a plain decimal (the shortest digits of the recorded value, never `1e-7`). The CSV header total and the new `usd_exact` totals are exact decimal sums. JSON keeps `usd_value` as a number and `usd` rounded to cents, as before.
 - CSV `#` header and footer lines are single spreadsheet cells: values in them get the formula guard, and commas, semicolons, quotes and control characters are replaced (the fixed text uses ` | `). With `--allow-broken`, the hash the last line claims is used only when it is 64 hex characters (else `invalid`), and the chain status of a line whose `seq` is not an integer describes it instead of quoting it (`policy.js` `lineProblem`).
+- CSV formula guard: the first character is checked after leading whitespace (`\s`, U+00A0, U+3000, a byte-order mark), and the fullwidth `＝ ＋ － ＠` are guarded too.
 - CSV formula guard: only real numbers are exempt from the leading `'`. Before this change, the `seq` and `usd_value` columns were exempt whatever their content, which mattered only for a broken ledger.
 
 Tests: `server/test/ledger-export-manifest.js` and `server/test/screening-pin.js` (new); `server/test/ledger-export.js` updated for v2.

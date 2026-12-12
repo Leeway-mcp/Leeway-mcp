@@ -99,6 +99,19 @@ const expected = '38.5000001'; // 30 + 4 + 2.5 + 1 + 0.0000001 + 0.1 + 0.2 + 0.7
 check('CSV: the header total is the exact decimal sum of the USD cells', lines.some((l) => l.startsWith('# rows:') && l.includes(`total USD ${expected}`)) && x.totals.usd_exact === expected && E.sumDecimal(table.slice(1).filter((l) => ['spend', 'mandate_used'].includes(parse(l)[2])).map((l) => parse(l)[cols.indexOf('usd_value')])) === expected, lines.find((l) => l.startsWith('# rows:')));
 check('CSV injection: text cells starting with = + - @ get a leading \'', col(sTiny, 'counterparty') === '\'=HYPERLINK("http://evil")' && col(sPlus, 'counterparty') === "'+1-2" && col(sMinus, 'counterparty') === "'-5" && col(sPlus, 'agent') === "'@evil", [col(sTiny, 'counterparty'), col(sPlus, 'counterparty'), col(sMinus, 'counterparty'), col(sPlus, 'agent')].join(' | '));
 check('CSV injection: no raw cell of the file starts with = + - @ (numbers aside)', table.slice(1).every((l) => parse(l).every((c) => !/^[=+\-@]/.test(c) || /^-?\d+(\.\d+)?$/.test(c))));
+// the formula guard looks past leading whitespace and knows the fullwidth = + - @ (RT-15 B-P3-1)
+const guardCases = [' =1+1', '\u00a0=1+1', '\u3000+1', '\t=1', '  \u00a0 @x', '\ufeff=1', '\uff1d1+1', '\uff0b1', '\uff0d1', '\uff20x', ' \u3000\uff1d1', '\r=1'];
+const xg = structuredClone(x);
+guardCases.forEach((v, i) => { xg.rows[i].counterparty = v; xg.rows[i].asset = `${v}A`; });
+const gTable = E.toCsv(xg).split('\r\n').filter((l) => l && !l.startsWith('#')).slice(1).map(parse);
+check('CSV injection: whitespace (\\s, U+00A0, U+3000, BOM) before = + - @ and the fullwidth \uff1d \uff0b \uff0d \uff20 get the leading \'', guardCases.every((v, i) => gTable[i][cols.indexOf('counterparty')] === `'${v}` && gTable[i][cols.indexOf('asset')] === `'${v}A`), gTable.slice(0, guardCases.length).map((c) => JSON.stringify(c[cols.indexOf('counterparty')])).join(' '));
+const plain = ['a=1', ' 1+1', '\u00a0x', 'x\uff1d1', '0x12', '1-2'];
+const xp = structuredClone(x);
+plain.forEach((v, i) => { xp.rows[i].counterparty = v; });
+const pTable = E.toCsv(xp).split('\r\n').filter((l) => l && !l.startsWith('#')).slice(1).map(parse);
+check('CSV injection: text that does not start a formula (after whitespace) is left as it is', plain.every((v, i) => pTable[i][cols.indexOf('counterparty')] === v), pTable.slice(0, plain.length).map((c) => JSON.stringify(c[cols.indexOf('counterparty')])).join(' '));
+const mg = E.toCsv(E.buildExport({ agent: '\u3000\uff1d1', now: NOW })).split('\r\n').find((l) => l.startsWith('# filter:'));
+check('CSV: a # line value gets the same guard (whitespace, then a fullwidth =)', mg === "# filter: agent '\u3000\uff1d1 | every entry kind", JSON.stringify(mg));
 check('CSV: dates are ISO 8601 UTC', table.slice(1).every((l) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(parse(l)[0])));
 
 /* ---------------- NDJSON ---------------- */
