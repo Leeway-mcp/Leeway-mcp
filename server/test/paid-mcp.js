@@ -334,9 +334,12 @@ check('AJ-6: x402_mcp_pay is a signing tool for the guards (JS; Python parity in
 
 // AJ-7: this machine and private networks only with LEEWAY_PAID_MCP_LOCAL=on; the server's error text never echoed
 const off7 = {}, on7 = { LEEWAY_PAID_MCP_LOCAL: 'on' };
-const privates = ['http://127.0.0.1:9200/mcp', 'http://localhost:6443/api', 'https://10.0.0.5/mcp', 'https://169.254.169.254/mcp', 'https://[fd00::1]/mcp', 'https://192.168.1.1:8443/mcp', 'https://127.0.0.1:2375/x', 'https://172.16.0.1/mcp', 'https://[::ffff:7f00:1]/mcp'];
+const privates = ['http://127.0.0.1:9200/mcp', 'http://localhost:6443/api', 'https://10.0.0.5/mcp', 'https://169.254.10.1/mcp', 'https://[fd00::1]/mcp', 'https://192.168.1.1:8443/mcp', 'https://127.0.0.1:2375/x', 'https://172.16.0.1/mcp', 'https://[::ffff:7f00:1]/mcp'];
 check('AJ-7: loopback http and private / link-local / ULA literals are refused by default', privates.every((u) => serverUrlProblem(u, off7)), privates.filter((u) => !serverUrlProblem(u, off7)).join(','));
 check('AJ-7: ...allowed with LEEWAY_PAID_MCP_LOCAL=on; a public https host needs no opt-in', privates.every((u) => !serverUrlProblem(u, on7)) && !serverUrlProblem('https://tools.example.com/mcp', off7));
+// cloud metadata endpoints are link-local / private too, but LEEWAY_PAID_MCP_LOCAL never opens them (red team re-test N2)
+const metadataUrls = ['https://169.254.169.254/mcp', 'https://169.254.170.2/mcp', 'https://100.100.100.200/mcp', 'https://[fd00:ec2::254]/mcp', 'https://[::ffff:a9fe:a9fe]/mcp'];
+check('AJ-7 / N2: cloud metadata addresses are refused with LEEWAY_PAID_MCP_LOCAL off and on', metadataUrls.every((u) => serverUrlProblem(u, off7) && serverUrlProblem(u, on7)), metadataUrls.filter((u) => !serverUrlProblem(u, on7)).join(','));
 const leak = http.createServer(async (req, res) => { for await (const _ of req) { /* drain */ } res.writeHead(500, { 'content-type': 'text/plain' }).end('INTERNAL-ADMIN token=sk_live_secret'); });
 await new Promise((r) => leak.listen(0, '127.0.0.1', r));
 const j7 = await payMcpTool(ctx, { serverUrl: `http://127.0.0.1:${leak.address().port}/admin`, tool: 'x', args: {}, accepts: [requirement(s3st)] });

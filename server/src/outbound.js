@@ -12,7 +12,7 @@
 //     IPv6 unique-local / link-local / site-local, and IPv4-mapped, IPv4-translated, NAT64 and 6to4 forms of them are
 //     refused. If ANY address of the name is refused, the request is not made. Loopback (127.0.0.0/8, ::1) only with
 //     the loopback flag; the other private ranges never (paid MCP's LEEWAY_PAID_MCP_LOCAL alone also allows private
-//     and link-local networks, as documented for it).
+//     and link-local networks, as documented for it; cloud metadata addresses stay refused even then).
 //   - The address that was checked is the address connected to (the request's own DNS lookup is replaced), so a name
 //     that resolves differently a moment later (DNS rebinding) cannot redirect the request. TLS still verifies the
 //     certificate for the host name.
@@ -36,6 +36,11 @@ export const loopbackAllowed = (env = process.env) => ON.includes(String(env.LEE
  * included, for local testing. Private and link-local networks stay refused. Environment only (configfile.js).
  */
 export const x402LoopbackAllowed = (env = process.env) => ON.includes(String(env.LEEWAY_X402_ALLOW_LOOPBACK ?? '').trim().toLowerCase());
+/**
+ * What a refused local merchant tells the agent instead of the flag's name: merchant refusals reach the agent, and the
+ * agent must not be told which switch opens this machine (the operator finds the flag in the docs).
+ */
+export const X402_LOOPBACK_HINT = 'local merchants are disabled, see the docs';
 
 const blocked = new net.BlockList();
 for (const [a, p] of [
@@ -55,6 +60,15 @@ loopback.addAddress('::1', 'ipv6');
 const privateNet = new net.BlockList();
 for (const [a, p] of [['10.0.0.0', 8], ['100.64.0.0', 10], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]]) privateNet.addSubnet(a, p, 'ipv4');
 for (const [a, p] of [['fc00::', 7], ['fe80::', 10]]) privateNet.addSubnet(a, p, 'ipv6');
+// cloud metadata endpoints (AWS / GCP / Azure / OpenStack, ECS task metadata, Alibaba Cloud, AWS IMDS over IPv6): refused
+// even where private networks are allowed (LEEWAY_PAID_MCP_LOCAL). Mapped forms are unmapped first; NAT64, 6to4 and
+// IPv4-compatible forms are in `blocked`, which allowPrivate never opens.
+const metadata = new net.BlockList();
+for (const a of ['169.254.169.254', '169.254.170.2', '100.100.100.200']) metadata.addAddress(a, 'ipv4');
+metadata.addAddress('fd00:ec2::254', 'ipv6');
+// the fix a loopback refusal names: the flag to set (webhooks, paid MCP: the operator reads it), or `hint` where the
+// agent reads the refusal (x402 / MPP merchants: X402_LOOPBACK_HINT)
+const loopbackFix = (flag, hint) => hint ?? `set ${flag}=on in the environment to allow it`;
 
 // '::ffff:7f00:1' / '::ffff:127.0.0.1' -> '127.0.0.1'; any other address unchanged
 function unmap(ip) {
@@ -68,28 +82,30 @@ function unmap(ip) {
 }
 
 /**
- * Why `ip` may not be a destination, or null. `allowLoopback`: 127.0.0.0/8 and ::1 (named after `flag` when refused).
- * `allowPrivate` (paid MCP's LEEWAY_PAID_MCP_LOCAL only): loopback, private and link-local networks.
+ * Why `ip` may not be a destination, or null. `allowLoopback`: 127.0.0.0/8 and ::1 (named after `flag` when refused,
+ * or `hint` instead). `allowPrivate` (paid MCP's LEEWAY_PAID_MCP_LOCAL only): loopback, private and link-local
+ * networks, cloud metadata addresses excepted.
  */
-export function addressError(ip, { allowLoopback = loopbackAllowed(), allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG } = {}) {
+export function addressError(ip, { allowLoopback = loopbackAllowed(), allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG, hint } = {}) {
   const a = unmap(String(ip).replace(/^\[|\]$/g, ''));
   const type = net.isIPv4(a) ? 'ipv4' : net.isIPv6(a) ? 'ipv6' : null;
   if (!type) return 'not an IP address';
-  if (loopback.check(a, type)) return allowLoopback || allowPrivate ? null : `a loopback address (set ${flag}=on in the environment to allow it)`;
+  if (loopback.check(a, type)) return allowLoopback || allowPrivate ? null : `a loopback address (${loopbackFix(flag, hint)})`;
+  if (allowPrivate && metadata.check(a, type)) return 'a cloud metadata address (never allowed)';
   if (allowPrivate && privateNet.check(a, type)) return null;
   if (blocked.check(a, type)) return 'a private, link-local or reserved address';
   return null;
 }
 
-const isLoopbackName = (h) => { const x = String(h).replace(/\.$/, ''); return x === 'localhost' || x.endsWith('.localhost'); };
-const isLoopbackIp = (ip) => { const a = unmap(String(ip).replace(/^\[|\]$/g, '')); return net.isIP(a) ? loopback.check(a, net.isIPv4(a) ? 'ipv4' : 'ipv6') : false; };
+export const isLoopbackName = (h) => { const x = String(h).replace(/\.$/, ''); return x === 'localhost' || x.endsWith('.localhost'); };
+export const isLoopbackIp = (ip) => { const a = unmap(String(ip).replace(/^\[|\]$/g, '')); return net.isIP(a) ? loopback.check(a, net.isIPv4(a) ? 'ipv4' : 'ipv6') : false; };
 
 /**
  * Synchronous checks of a URL: parses, http(s) only, https (or http to a loopback host with the flag), no credentials,
  * and a literal IP or "localhost" host checked against the address rules. Names are checked when the request is made.
  * @returns {string|null} why the URL is refused, or null
  */
-export function urlError(raw, { allowLoopback = loopbackAllowed(), allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG } = {}) {
+export function urlError(raw, { allowLoopback = loopbackAllowed(), allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG, hint } = {}) {
   let u;
   try { u = new URL(String(raw)); } catch { return 'not a valid URL'; }
   // any other scheme is refused outright, whatever fetch would make of it (file:, data:, ftp:, ws:, javascript:, blob:)
@@ -98,9 +114,9 @@ export function urlError(raw, { allowLoopback = loopbackAllowed(), allowPrivate 
   if (u.username || u.password) return `credentials in the URL are not allowed (${host})`;
   const literal = net.isIP(host) ? host : null;
   const local = literal ? isLoopbackIp(literal) : isLoopbackName(host);
-  if (u.protocol !== 'https:' && !(local && (allowLoopback || allowPrivate))) return local ? `${u.protocol}//${host} is not https (plain http only to this machine, with ${flag}=on in the environment)` : `${u.protocol}//${host} is not https`;
-  if (literal) { const why = addressError(literal, { allowLoopback, allowPrivate, flag }); if (why) return `${host} is ${why}`; }
-  else if (isLoopbackName(host) && !(allowLoopback || allowPrivate)) return `${host} is a loopback address (set ${flag}=on in the environment to allow it)`;
+  if (u.protocol !== 'https:' && !(local && (allowLoopback || allowPrivate))) return local ? `${u.protocol}//${host} is not https (plain http only to this machine, ${hint ? `and ${hint}` : `with ${flag}=on in the environment`})` : `${u.protocol}//${host} is not https`;
+  if (literal) { const why = addressError(literal, { allowLoopback, allowPrivate, flag, hint }); if (why) return `${host} is ${why}`; }
+  else if (isLoopbackName(host) && !(allowLoopback || allowPrivate)) return `${host} is a loopback address (${loopbackFix(flag, hint)})`;
   return null;
 }
 
@@ -114,7 +130,7 @@ export const resolver = { lookup: null };
  * A dns.lookup replacement that refuses a name when any of its addresses is refused, and returns only checked ones.
  * `loopbackOnly` (plain http): every address must be a loopback address. Exported for tests.
  */
-export function guardedLookup({ allowLoopback = false, allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG, lookup, loopbackOnly = false, label = 'webhook' } = {}) {
+export function guardedLookup({ allowLoopback = false, allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG, hint, lookup, loopbackOnly = false, label = 'webhook' } = {}) {
   return (hostname, options, cb) => {
     if (typeof options === 'function') { cb = options; options = {}; }
     const resolve = lookup ?? resolver.lookup ?? dns.lookup;
@@ -123,7 +139,7 @@ export function guardedLookup({ allowLoopback = false, allowPrivate = false, fla
       const list = Array.isArray(addrs) ? addrs : [{ address: addrs, family: net.isIPv6(addrs) ? 6 : 4 }];
       if (!list.length) return cb(Object.assign(new Error(`${hostname} has no address`), { code: 'ENOTFOUND' }));
       for (const x of list) {
-        const why = loopbackOnly && !isLoopbackIp(x.address) ? 'a non-loopback address over plain http' : addressError(x.address, { allowLoopback, allowPrivate, flag });
+        const why = loopbackOnly && !isLoopbackIp(x.address) ? 'a non-loopback address over plain http' : addressError(x.address, { allowLoopback, allowPrivate, flag, hint });
         if (why) return cb(Object.assign(new Error(`${label} host ${hostname} resolves to ${why}`), { code: 'ELEEWAYSSRF' }));
       }
       if (options?.all) return cb(null, list);
@@ -149,6 +165,7 @@ function bodyBytes(body) {
  *   maxBytes       response body cap: the body ends after this many bytes (the rest is never read), default 1 MiB
  *   allowLoopback  loopback hosts (and plain http to them); allowPrivate: private networks too (paid MCP local only)
  *   flag           the environment flag named when a loopback host is refused
+ *   hint           said instead of the flag when the refusal reaches the agent (merchants: X402_LOOPBACK_HINT)
  *   label          what the host is, in error messages ("merchant", "webhook", ...): errors name the host only
  *   redirect       'manual' (default): a 3xx is returned as it is, never followed; 'error': a 3xx rejects
  *   lookup         a dns.lookup replacement (tests)
@@ -156,10 +173,10 @@ function bodyBytes(body) {
  * or an address of its host is refused (nothing was sent), ETIMEDOUT after the deadline, or the network error code.
  */
 export function guardedFetch(input, init = {}) {
-  const { method = 'GET', headers, body, signal, redirect = 'manual', timeout = 15000, maxBytes = 1 << 20, allowLoopback = false, allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG, label = 'request', lookup } = init;
+  const { method = 'GET', headers, body, signal, redirect = 'manual', timeout = 15000, maxBytes = 1 << 20, allowLoopback = false, allowPrivate = false, flag = WEBHOOK_LOOPBACK_FLAG, hint, label = 'request', lookup } = init;
   return new Promise((resolve, reject) => {
     const href = hrefOf(input);
-    const why = urlError(href, { allowLoopback, allowPrivate, flag });
+    const why = urlError(href, { allowLoopback, allowPrivate, flag, hint });
     if (why) return reject(Object.assign(new Error(`${label} URL refused: ${why}`), { code: 'ELEEWAYSSRF' }));
     const u = new URL(href);
     const host = u.hostname;
@@ -221,7 +238,7 @@ export function guardedFetch(input, init = {}) {
     try {
       req = mod.request(u, {
         method, headers: hdrs,
-        lookup: guardedLookup({ allowLoopback, allowPrivate, flag, lookup, loopbackOnly: u.protocol !== 'https:', label }),
+        lookup: guardedLookup({ allowLoopback, allowPrivate, flag, hint, lookup, loopbackOnly: u.protocol !== 'https:', label }),
         agent: false, // a fresh connection: never a pooled socket opened to an address checked under other rules
       }, onResponse);
     } catch (e) { return fail(e); } // a connection refused synchronously (a sandbox's socket guard): nothing was sent
@@ -252,7 +269,7 @@ export const transport = { post: postJson };
 /** The largest merchant response body Leeway reads (x402_quote, x402_pay, MPP): the rest is never read. */
 export const MERCHANT_MAX_BYTES = 1 << 20;
 /** Why a merchant URL is refused before any request is made (x402_quote, x402_pay, MPP), or null. */
-export const merchantUrlError = (url, env = process.env) => urlError(url, { allowLoopback: x402LoopbackAllowed(env), flag: X402_LOOPBACK_FLAG });
+export const merchantUrlError = (url, env = process.env) => urlError(url, { allowLoopback: x402LoopbackAllowed(env), flag: X402_LOOPBACK_FLAG, hint: X402_LOOPBACK_HINT });
 /**
  * The fetch x402_quote and x402_pay use by default: guarded (public https merchants only; loopback with
  * LEEWAY_X402_ALLOW_LOOPBACK=on), never following a redirect, 1 MiB at most, a 30 s total deadline (callers pass a
@@ -260,7 +277,7 @@ export const merchantUrlError = (url, env = process.env) => urlError(url, { allo
  */
 export const merchantFetch = (input, init = {}) => (merchantTransport.fetch
   ? merchantTransport.fetch(input, init)
-  : guardedFetch(input, { ...init, timeout: 30000, maxBytes: MERCHANT_MAX_BYTES, allowLoopback: x402LoopbackAllowed(), allowPrivate: false, flag: X402_LOOPBACK_FLAG, label: 'merchant' }));
+  : guardedFetch(input, { ...init, timeout: 30000, maxBytes: MERCHANT_MAX_BYTES, allowLoopback: x402LoopbackAllowed(), allowPrivate: false, flag: X402_LOOPBACK_FLAG, hint: X402_LOOPBACK_HINT, label: 'merchant' }));
 /**
  * What merchantFetch sends through. Test fixtures that answer stub merchants inside the server process (a `node --import`
  * preload such as test/fixtures/chain-stub.mjs) set `fetch`; nothing else does. It replaces only the transport: the
