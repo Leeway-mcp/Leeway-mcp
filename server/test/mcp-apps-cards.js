@@ -699,6 +699,21 @@ const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-resu
   const { doctor } = await import('../src/console.js');
   const rows = async (mode) => { const out = []; await doctor({ env: { ...process.env, LEEWAY_MCP_APPS: mode }, out: (s) => out.push(String(s)) }); return out.join('\n'); };
   check('doctor names the preview when it is on, and says nothing about it with on or off', /approval card decision page \(preview\)/.test(await rows('preview')) && !/approval card decision page/.test(await rows('on')) && !/approval card decision page/.test(await rows('')));
+  // review 1.5.0 P3: the card's fix line points to the README section, and with a working card page the approval-channel
+  // row names it instead of "CLI only"
+  const pv = await rows('preview');
+  const rowOf = (out, label) => out.split('\n').find((l) => l.includes(` ${label} `)) ?? '';
+  const cardOk = /✓ approval card decision page/.test(pv);
+  check('doctor, card page working: the approval-channel row names the decision page from the card, not "CLI only"', !cardOk || (/your own decision page from the MCP Apps card \(preview\)/.test(rowOf(pv, 'approval channel')) && !/CLI only/.test(rowOf(pv, 'approval channel'))), rowOf(pv, 'approval channel') + ' || ' + rowOf(pv, 'approval card decision page'));
+  check('doctor, card page working in this test setup (so the row above was really checked)', cardOk, rowOf(pv, 'approval card decision page'));
+  const onRow = rowOf(await rows('on'), 'approval channel');
+  check('doctor, read-only card (on): the approval-channel row does not claim a decision page', !/decision page from/.test(onRow), onRow);
+  const base0 = process.env.LEEWAY_DECISION_BASE_URL;
+  process.env.LEEWAY_DECISION_BASE_URL = 'https://owner:pw@leeway.example.com';
+  const broken = await rows('preview');
+  process.env.LEEWAY_DECISION_BASE_URL = base0;
+  const fixLine = broken.split('\n').find((l, i, a) => /fix:/.test(l) && /approval card decision page/.test(a[i - 1] ?? '')) ?? '';
+  check('doctor, card page not shown: the fix line points to the README section; the approval-channel row is not the decision page', /"Decision page from the card" in the README/.test(fixLine) && !/decision page from the MCP Apps card/.test(rowOf(broken, 'approval channel')), fixLine + ' || ' + rowOf(broken, 'approval channel'));
 }
 
 ds.close();

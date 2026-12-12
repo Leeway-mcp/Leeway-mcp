@@ -190,7 +190,7 @@ function pinMismatchFix(errors) {
  */
 function cardPageChecks(env, { ok, warn }, problem) {
   if (!mcpAppsSetting(env).preview) return; // `on` (read-only card) and invalid values are reported elsewhere
-  if (problem) warn('approval card decision page (preview)', `on, but the card shows no decision-page button: ${problem}`, 'see docs/design/mcp-apps-cards.md; the card stays read-only and the other approval channels work as before');
+  if (problem) warn('approval card decision page (preview)', `on, but the card shows no decision-page button: ${problem}`, 'see "Decision page from the card" in the README (what the button needs, and why it is not shown); the card stays read-only and the other approval channels work as before');
   else ok('approval card decision page (preview)', `a pending approval card links to your own decision page; opening it approves nothing, only your owner passphrase on the page does${/^http:/i.test(String(env.LEEWAY_DECISION_BASE_URL ?? '').trim()) ? ' · loopback: Leeway answers there now; in HTTP mode (leeway-mcp http) the button needs an https base URL' : ''} · tested against the SDK, not yet in Claude or ChatGPT`);
 }
 
@@ -543,7 +543,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const linkChannels = channelChecks(env, { ok, warn, bad }, { cardPage });
   // without an owner key (and without the opt-out) the CLI refuses to approve (1.3.0): say so instead of "CLI only" alone
   const cliNeedsKey = !ownerKeyConfigured() && !unkeyedOwnerActions();
-  if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', cliNeedsKey ? 'CLI only, and the CLI needs an owner key: `leeway-mcp approve <id>` is refused until you run `leeway-mcp owner-key init` in your own terminal, so nothing can approve a payment yet' : 'CLI only: `leeway-mcp approve <id>` on this machine', `${cliNeedsKey ? 'run `leeway-mcp owner-key init` in your own terminal (then restart your MCP client), and ' : ''}set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links`);
+  // the decision page reached from the chat client (the card preview, the elicitation preview) is a channel too: when its
+  // check passed, the row names it instead of "CLI only"
+  const chatPage = cardPage == null ? [mcpAppsSetting(env).preview && 'the MCP Apps card', elicitSetting(env).on && 'the chat-client prompt'].filter(Boolean) : [];
+  if (!tg && !chat && !hook && !linkChannels.length && chatPage.length) warn('approval channel', `your own decision page from ${chatPage.join(' and ')} (preview), and \`leeway-mcp approve <id>\` on this machine; nothing tells you about a request while the chat is closed`, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links');
+  else if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', cliNeedsKey ? 'CLI only, and the CLI needs an owner key: `leeway-mcp approve <id>` is refused until you run `leeway-mcp owner-key init` in your own terminal, so nothing can approve a payment yet' : 'CLI only: `leeway-mcp approve <id>` on this machine', `${cliNeedsKey ? 'run `leeway-mcp owner-key init` in your own terminal (then restart your MCP client), and ' : ''}set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links`);
 
   // ledger and approvals store
   const v = verifyLedger();
