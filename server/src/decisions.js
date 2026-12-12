@@ -525,10 +525,36 @@ export async function handlePasskeyEnroll(req, res, url) {
 // one checked), never on a loopback base URL with a path (Leeway's listener serves /decide at the root), never on https
 // to a name of this machine (loopback address, localhost, *.localhost: a certificate there proves nothing). In HTTP
 // transport mode the owner's browser may be on another machine than this server: only an https base URL is offered.
-const ATTEST_LABEL = 'leeway-decision-attest-v1';
+// The listener answers only when its socket is bound to exactly the loopback address the request arrived on: a wildcard
+// bind (0.0.0.0, ::) or another address answers nothing, because a more specific bind on the same port could take the
+// browser's connections. The answer names that bound address and covers it, and the checker requires it to be the base
+// URL's host. And never from inside a container or a remote session (/.dockerenv, /run/.containerenv, WSL_DISTRO_NAME,
+// SSH_CONNECTION, REMOTE_CONTAINERS, CODESPACES): the challenge then runs in another network namespace or on another
+// machine than the browser's 127.0.0.1, so it proves nothing about the port the browser opens; use an https base URL.
+const ATTEST_LABEL = 'leeway-decision-attest-v2';
 const ATTEST_OK_MS = 15_000, ATTEST_BAD_MS = 5_000, ATTEST_TIMEOUT_MS = 2_000;
 const attestKey = () => (secret ? hmac(secret, ATTEST_LABEL) : null);
-const attestMac = (k, nonce, addr, port) => b64u(hmac(k, `${ATTEST_LABEL}\0${nonce}\0${addr}\0${port}`));
+// bound: the address the listening socket is bound to; addr, port: where the request arrived (equal to bound, or no answer)
+const attestMac = (k, nonce, bound, addr, port) => b64u(hmac(k, `${ATTEST_LABEL}\0${nonce}\0${bound}\0${addr}\0${port}`));
+const loopbackIp = (a) => a === '::1' || /^127(\.\d{1,3}){3}$/.test(a);
+// a container or a remote session: its 127.0.0.1 is not necessarily the browser's (env read at call time)
+const REMOTE_ENV = ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES'];
+function remoteSession(env = process.env) {
+  const v = REMOTE_ENV.find((k) => env[k] != null && String(env[k]) !== '');
+  if (v) return v;
+  if (process.platform !== 'win32') for (const f of ['/.dockerenv', '/run/.containerenv']) { try { if (fs.existsSync(f)) return f; } catch { /* unreadable: not detected */ } }
+  return null;
+}
+
+/**
+ * The start-up warning for a decision listener bound to a host that is not a loopback address (LEEWAY_DECISION_HOST or
+ * --host): it answers no challenge, so chat-client links on a loopback base URL are off. Null for a loopback host.
+ */
+export function decisionHostWarning(host) {
+  const h = normAddr(host);
+  if (loopbackIp(h)) return null;
+  return `warning: the decision listener is bound to ${String(host).slice(0, 64)}, not a loopback address: it answers no decision-page challenge, so chat-client links on a loopback LEEWAY_DECISION_BASE_URL (the MCP Apps card button, elicitation prompts) are off; bind to 127.0.0.1, or use an https base URL`;
+}
 const normAddr = (a) => String(a ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:(?=\d{1,3}(\.\d{1,3}){3}$)/, '');
 const listenerState = { failed: null /* code of the last failed start of this process's decision listener */, transport: null /* 'http' in HTTP transport mode */ };
 const attested = new Map(); // "addr port" -> { ok, at }
@@ -537,14 +563,20 @@ const attesting = new Map(); // "addr port" -> Promise<boolean>
 /** HTTP transport mode (`leeway-mcp http`): the card's decision page then needs an https base URL. */
 export function setDecisionTransport(mode) { listenerState.transport = mode === 'http' ? 'http' : null; }
 
-/** Answers the decision-page challenge (GET /attest?n=<nonce>): an HMAC over the nonce and the address and port it arrived on. */
-export function handleAttest(req, res, url) {
+/**
+ * Answers the decision-page challenge (GET /attest?n=<nonce>) of a listener whose socket is bound to `boundAt`
+ * (server.address()): only when that is a loopback address equal to the address and port the request arrived on, with
+ * an HMAC over the nonce, the bound address and the arrival address and port. A wildcard or other bind answers 403.
+ */
+export function handleAttest(req, res, url, boundAt) {
   const k = attestKey();
   const n = url.searchParams.get('n') || '';
   const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
   if (req.method !== 'GET' || !k || !/^[A-Za-z0-9_-]{22,64}$/.test(n)) { res.writeHead(k ? 400 : 503, head); return res.end('{"ok":false}'); }
+  const bound = normAddr(boundAt?.address), addr = normAddr(req.socket?.localAddress), port = req.socket?.localPort;
+  if (!loopbackIp(bound) || bound !== addr || boundAt?.port !== port) { res.writeHead(403, head); return res.end('{"ok":false,"error":"not bound to exactly this loopback address"}'); }
   res.writeHead(200, head);
-  return res.end(JSON.stringify({ v: 1, mac: attestMac(k, n, normAddr(req.socket?.localAddress), req.socket?.localPort) }));
+  return res.end(JSON.stringify({ v: 2, bound, mac: attestMac(k, n, bound, addr, port) }));
 }
 
 // the address and port of a plain-http loopback base URL, or { problem }
@@ -571,7 +603,8 @@ function attest(addr, port) {
       let s = '';
       res.setEncoding('utf8');
       res.on('data', (c) => { s += c; if (s.length > 1024) end(false); });
-      res.on('end', () => { try { const j = JSON.parse(s); end(res.statusCode === 200 && typeof j?.mac === 'string' && same(j.mac, attestMac(k, nonce, addr, port))); } catch { end(false); } });
+      // the listener must name the base URL's host as its bound address, and the MAC must cover exactly that
+      res.on('end', () => { try { const j = JSON.parse(s); end(res.statusCode === 200 && j?.v === 2 && j.bound === addr && typeof j.mac === 'string' && same(j.mac, attestMac(k, nonce, addr, addr, port))); } catch { end(false); } });
       res.on('error', () => end(false));
     });
     req.on('timeout', () => end(false));
@@ -598,6 +631,8 @@ export function decisionPageProblem(now = Date.now()) {
   const t = loopbackTarget(u);
   if (t.problem) return t.problem;
   const where = `${t.addr.includes(':') ? `[${t.addr}]` : t.addr}:${t.port}`;
+  const remote = remoteSession();
+  if (remote) return `this process runs in a container or a remote session (${remote}): its 127.0.0.1 may not be the browser's, so no chat-client link on a loopback base URL; use an https base URL`;
   if (listenerState.failed) return `this process could not start its decision listener (${listenerState.failed}), so nothing vouches for what answers at ${where}`;
   const c = attested.get(`${t.addr} ${t.port}`);
   if (fresh(c, now)) return c.ok ? null : `nothing at ${where} proved it is this Leeway's decision server (run \`leeway-mcp decisions\`, or set LEEWAY_DECISION_PORT on the stdio server)`;
@@ -608,7 +643,7 @@ export function decisionPageProblem(now = Date.now()) {
 export async function checkDecisionPage() {
   if (decisionPageProblem() === null || elicitationLinkProblem()) return decisionPageProblem();
   const u = new URL(decisionBaseUrl());
-  if (u.protocol !== 'http:' || listenerState.transport === 'http' || listenerState.failed) return decisionPageProblem();
+  if (u.protocol !== 'http:' || listenerState.transport === 'http' || listenerState.failed || remoteSession()) return decisionPageProblem();
   const t = loopbackTarget(u);
   if (t.problem) return decisionPageProblem();
   const key = `${t.addr} ${t.port}`;
@@ -633,7 +668,7 @@ export function startDecisionServer({ port, host = '127.0.0.1', log = () => {} }
     try {
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
       if (url.pathname === '/passkey/enroll') return await handlePasskeyEnroll(req, res, url);
-      if (url.pathname === '/attest') return handleAttest(req, res, url);
+      if (url.pathname === '/attest') return handleAttest(req, res, url, srv.address());
       if (url.pathname === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"ok":true,"name":"leeway-mcp-decisions"}'); }
       res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found');
     } catch { if (!res.headersSent) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad request'); } }

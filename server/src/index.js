@@ -105,7 +105,7 @@ import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey } from './passkeys.js';
-import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport } from './decisions.js';
+import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, decisionHostWarning } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
@@ -985,7 +985,9 @@ switch (cmd) {
   case 'decisions': {
     if (!decisionSecretLoaded()) { log(`refusing to start: no decision-link secret at ${decisionSecretFile} (run \`leeway-mcp decision-secret init\`)`); process.exit(1); }
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
-    await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1'), log });
+    const dhost = opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1');
+    await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: dhost, log });
+    { const w = decisionHostWarning(dhost); if (w) log(w); } // a non-loopback bind answers no decision-page challenge
     if (!decisionBaseUrl()) log('warning: LEEWAY_DECISION_BASE_URL is not set, so approval messages carry no links');
     if (!linkCanApprove()) log('team approvals are on: decision links can only deny. Approvers approve with `leeway-mcp approve <id> --as <approver>` (their own key) or their own Telegram button');
     else if (ownerKeyConfigured()) log('owner key on: approving from a link needs the owner passphrase on the confirmation page (https, or a loopback address on this machine)');
@@ -1071,8 +1073,10 @@ function promptLine(question) {
 async function startStdioDecisions() {
   const port = process.env.LEEWAY_DECISION_PORT;
   if (!port || !decisionSecretLoaded()) return;
+  const host = process.env.LEEWAY_DECISION_HOST || '127.0.0.1';
+  { const w = decisionHostWarning(host); if (w) log(w); } // a non-loopback bind answers no decision-page challenge
   // unref: the listener never keeps the process alive after the MCP client goes away
-  try { (await startDecisionServer({ port, host: process.env.LEEWAY_DECISION_HOST || '127.0.0.1', log })).unref(); } catch (e) {
+  try { (await startDecisionServer({ port, host, log })).unref(); } catch (e) {
     log(e.code === 'EADDRINUSE' ? `decision port ${port} is in use (another Leeway process serves decision links)` : `decision links not served: ${e.code || 'error'}`);
   }
 }

@@ -35,6 +35,7 @@ for (const k of Object.keys(process.env)) {
   if (/^LEEWAY_(RADAR|SLACK|SMTP|EMAIL|DISCORD|SP_|SAFE|PRIVY|TURNKEY|INTENT_|SESSION_|GRANT_MAX|PROXY)/.test(k)) delete process.env[k];
 }
 for (const k of ['LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_POLICY_FILE', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_STRICT_CONTRACT_CALLS', 'LEEWAY_CONTRACT_ALLOWLIST', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SIGNER', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN', 'LEEWAY_DECISION_PORT', 'LEEWAY_TOOLS', 'LEEWAY_ELICIT', 'LEEWAY_MCP_APPS']) delete process.env[k];
+for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES']) delete process.env[k]; // a remote session turns loopback chat links off
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '',

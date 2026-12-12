@@ -31,6 +31,7 @@ const ADMIN_TOKEN = 'admin-token-must-never-appear-9876543210';
 const PASS = 'correct horse battery staple 42';
 let BASE = 'http://127.0.0.1:3334'; // until the decision listener below is up: then its own address
 for (const k of Object.keys(process.env)) if (/^LEEWAY_/.test(k)) delete process.env[k];
+for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES']) delete process.env[k]; // a remote session turns loopback chat links off
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_PASSKEYS: path.join(dir, 'passkeys.json'),
@@ -398,6 +399,33 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   const failed = await at(LOCAL);
   check('this process\'s decision listener could not start (EADDRINUSE): no button, even where a genuine listener answers', inUse === 'EADDRINUSE' && failed.page === null && /could not start its decision listener \(EADDRINUSE\)/.test(failed.why), failed.why);
   decisions._forgetDecisionPageState();
+  // a listener bound to a wildcard address (0.0.0.0) answers no challenge: no link, and `decisions` warns at start-up
+  {
+    const { spawn } = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    const wild = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url)), 'decisions', '--host', '0.0.0.0', '--port', '0'], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let wlog = '';
+    const WPORT = await new Promise((ok) => { wild.stderr.on('data', (d) => { wlog += d; const m = /served at http:\/\/0\.0\.0\.0:(\d+)\/decide/.exec(wlog); if (m && /not a loopback address/.test(wlog)) ok(m[1]); }); wild.on('exit', () => ok(null)); setTimeout(() => ok(null), 40000); });
+    const W = `http://127.0.0.1:${WPORT}`;
+    const wa = WPORT ? await realFetch(`${W}/attest?n=${'C'.repeat(24)}`) : { status: 0 };
+    const wl = WPORT ? await at(W) : { why: `no decisions process: ${wlog.slice(0, 200)}`, page: null };
+    wild.kill();
+    check('a decision listener bound to a wildcard address (0.0.0.0) answers no challenge (403) and gets no link; `leeway-mcp decisions` warns at start-up that loopback chat links are off', WPORT && wa.status === 403 && wl.page === null && /proved/.test(String(wl.why)) && /not a loopback address/.test(wlog), `${wa.status} ${wl.why}`);
+    check('decisionHostWarning: none for 127.0.0.1 or ::1, a warning for 0.0.0.0, :: and a LAN address', decisions.decisionHostWarning('127.0.0.1') === null && decisions.decisionHostWarning('::1') === null && ['0.0.0.0', '::', '192.168.1.5'].every((h) => /not a loopback address/.test(String(decisions.decisionHostWarning(h)))));
+  }
+  // a container or a remote session: the challenge would run in another network namespace or on another machine
+  {
+    const { elicitationParams } = await import('../src/elicit.js');
+    const results = [];
+    for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES']) {
+      process.env[k] = k === 'SSH_CONNECTION' ? '10.0.0.2 50000 10.0.0.1 22' : 'true';
+      const r = await at(LOCAL);
+      results.push({ k, ok: r.page === null && elicitationParams(id) === null && new RegExp(`container or a remote session \\(${k}\\)`).test(String(r.why)) });
+      delete process.env[k];
+    }
+    const back = await at(LOCAL);
+    check('in a container or remote session (WSL, SSH, devcontainer, Codespaces): no card link and no elicitation on a loopback base URL; outside one the genuine listener gets a link again', results.every((r) => r.ok) && back.page !== null, results.filter((r) => !r.ok).map((r) => r.k).join(', '));
+  }
   const lh = await at(`http://localhost:${ds.address().port}`);
   const lp = await at(`${LOCAL}/leeway`);
   check('no link on a localhost base URL (two possible addresses) or a loopback base URL with a path', lh.page === null && /localhost/.test(lh.why) && lp.page === null && /path/.test(lp.why));
