@@ -20,6 +20,9 @@ export const ATTESTATION_TYPE = 'leeway.verified.attestation';
 export const ATTESTATION_VERSION = 1;
 export const KEYS_TYPE = 'leeway.verified.keys';
 export const KEYS_VERSION = 1;
+/** The signed manifest of a ledger export (server/src/ledgerexport.js, `leeway-mcp ledger export --out`): file hash and ledger head. */
+export const EXPORT_MANIFEST_TYPE = 'leeway.ledger.export-manifest';
+export const EXPORT_MANIFEST_VERSION = 1;
 /** Where an owner publishes the key document on their site (spec section 6). */
 export const KEYS_WELL_KNOWN_PATH = '/.well-known/leeway-verified.json';
 /**
@@ -30,6 +33,7 @@ export function signingContext(type, version) {
   if (type === STATEMENT_TYPE) return `leeway-verified/v${version}\n`;
   if (type === ATTESTATION_TYPE) return `leeway-verified/v${version}/attestation\n`;
   if (type === KEYS_TYPE) return `leeway-verified/v${version}/keys\n`;
+  if (type === EXPORT_MANIFEST_TYPE) return `leeway-ledger-export/v${version}/manifest\n`;
   throw new Error(`no signing context for ${type}`);
 }
 /** The context of a current statement (kept for callers of the 0.9 API). */

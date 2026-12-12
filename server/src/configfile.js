@@ -30,7 +30,7 @@
 //     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
 //     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
 //   - recipient screening (sanctions.js): LEEWAY_SANCTIONS can only be turned on by any config file (trusted or not);
-//     LEEWAY_SANCTIONS_FILE (a custom list) is env-only
+//     LEEWAY_SANCTIONS_FILE (a custom list), its pin LEEWAY_SANCTIONS_FILE_SHA256 and LEEWAY_SANCTIONS_ON_ERROR are env-only
 //   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
 //     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -110,6 +110,9 @@ export const ENV_ONLY = {
   LEEWAY_ELICIT: 'approvals opened from the chat client (MCP URL elicitation, a preview) are turned on in the MCP client config env only',
   // recipient screening (sanctions.js): which extra list is screened against is the owner's call
   LEEWAY_SANCTIONS_FILE: 'the custom sanctions list path is env-only: set it in the MCP client config env',
+  // the pin of that list (its SHA-256) is a trust anchor, and fail-open loosens the default: neither comes from a file
+  LEEWAY_SANCTIONS_FILE_SHA256: 'the pinned SHA-256 of the custom sanctions list is env-only: set it in the MCP client config env',
+  LEEWAY_SANCTIONS_ON_ERROR: 'what screening does when the custom sanctions list cannot be used is env-only: set it in the MCP client config env',
   // the team server an approver's CLI votes on (teamhttp.js): a writable file must not point a vote at another server
   LEEWAY_TEAM_SERVER: 'the team server is env-only: set it with `leeway-mcp team join --server` or in the environment',
   // distributed-team grants (teamgrants.js, preview): a new way to create grants is turned on by the owner, never by a file
@@ -261,7 +264,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SAFE_KEY_SIGNER', 'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
   'LEEWAY_CDP_API_KEY_ID', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET', 'LEEWAY_CDP_ACCOUNT', 'LEEWAY_CDP_API_URL', 'LEEWAY_CDP_BROADCAST',
   // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
-  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE',
+  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_SANCTIONS_ON_ERROR',
   // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
   // OpenTelemetry export (otel.js): env-only (ENV_ONLY), trusted file or not

@@ -1,33 +1,83 @@
-// Ledger export for accounting and audit: CSV, JSON or PDF from the hash-chained spend ledger (policy.js), from a
-// VERIFIED ledger only. The file is read once and its chain checked (ledgerSnapshot); the parsed snapshot is kept while
-// the file's size, mtime and incremental head (policy.js ledgerChainState) are unchanged, so repeated calls do not read
-// and hash the whole file again. A ledger that fails verification is refused, never exported in part; a ledger that
+// Ledger export for accounting and audit: CSV, JSON, NDJSON or PDF from the hash-chained spend ledger (policy.js), from a
+// VERIFIED ledger only (or, with `--allow-broken`, a forensic copy of a ledger that fails verification, every row
+// marked). The file is read once and its chain checked (ledgerSnapshot); the parsed snapshot is kept while the file's
+// size, mtime and incremental head (policy.js ledgerChainState) are unchanged, so repeated calls do not read and hash
+// the whole file again. A ledger that fails verification is refused, never exported in part; a ledger that
 // went backwards (ledger.head.json names an entry it no longer has, policy.js ledgerRewind) is refused too unless the
 // caller passes allowRewound (`--allow-rewound`): a truncated ledger exported with a warning reads like a complete one.
 //
-//   leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD|ISO] [--until …] [--agent <id>] [--spends] [--out file [--force]] [--allow-rewound]
+//   leeway-mcp ledger export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD|ISO] [--until|--to …] [--agent <id>] [--spends]
+//                            [--out file [--force]] [--manifest file] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]
+//   leeway-mcp ledger verify-export <file> [--manifest file] [--key K] [--keys F] [--ledger ledger.jsonl]
 //   MCP tool ledger_export (read-only, CSV or JSON, size-capped, paged with from_seq, at most RATE.max calls a minute per agent)
 //
-// Columns: time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by
-// (policy, grant, session, mandate, owner approval id, team votes), policy rules matched, entry hash. Every export carries
-// a header (format, ledger head entry and hash, range, filter) and a footer saying how to re-verify it. The export holds
-// counterparties and amounts: share it like a bank statement (docs/LEDGER_EXPORT.md).
+// Columns (leeway-ledger-export/v2; v1's 14 columns first, in the same order): time (UTC), seq, kind, agent, chain, action,
+// counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, owner approval id, team
+// votes), policy rules matched, entry hash, then decision, approval method (passphrase, passkey, telegram, session, …),
+// screening (the lists a spend was screened against, or the listed address of a refusal) and chain status. Every export
+// carries a header (format, ledger head entry and hash, range, filter) and a footer saying how to re-verify it; with --out
+// a manifest (SHA-256 of the file, the ledger head, signed with the Verified issuer key or the owner key) lets an auditor
+// check that the file is the export of that ledger. The export holds counterparties and amounts: share it like a bank
+// statement (docs/LEDGER_EXPORT.md).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ledgerSnapshot, ledgerChainState, ledgerRewind, stateFiles, normCounterparty } from './policy.js';
+import crypto from 'node:crypto';
+import { ledgerSnapshot, ledgerChainState, ledgerRewind, ledgerAudit, stateFiles, normCounterparty } from './policy.js';
+import { canonicalize, signingBytes, fingerprintFromHex, verifyLedgerExport, verifyKeyDocument, keyStatus, channelOf, EXPORT_MANIFEST_TYPE, EXPORT_MANIFEST_VERSION } from './verified-core.js';
+import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
 import { approvalsFile } from './approvals.js';
 import { CHAINS } from './data.js';
 import { createPdf, textWidth } from './pdf.js';
 
-export const EXPORT_FORMAT = 'leeway-ledger-export/v1';
-export const COLUMNS = ['time_utc', 'seq', 'kind', 'agent', 'chain', 'action', 'counterparty', 'asset', 'amount', 'usd_value', 'tx_hash', 'approved_by', 'policy_rules', 'entry_hash'];
-const LABELS = { time_utc: 'time (UTC)', seq: 'seq', kind: 'kind', agent: 'agent', chain: 'chain', action: 'action', counterparty: 'counterparty', asset: 'asset', amount: 'amount', usd_value: 'USD value', tx_hash: 'tx hash', approved_by: 'approved by', policy_rules: 'policy rules matched', entry_hash: 'entry hash' };
+// v2 (1.4.0) appends decision, approval_method, screening and chain_status to v1's columns; the first 14 are unchanged
+export const EXPORT_FORMAT = 'leeway-ledger-export/v2';
+export const FORMATS = ['csv', 'json', 'ndjson', 'pdf'];
+export const COLUMNS = ['time_utc', 'seq', 'kind', 'agent', 'chain', 'action', 'counterparty', 'asset', 'amount', 'usd_value', 'tx_hash', 'approved_by', 'policy_rules', 'entry_hash', 'decision', 'approval_method', 'screening', 'chain_status'];
+const LABELS = { time_utc: 'time (UTC)', seq: 'seq', kind: 'kind', agent: 'agent', chain: 'chain', action: 'action', counterparty: 'counterparty', asset: 'asset', amount: 'amount', usd_value: 'USD value', tx_hash: 'tx hash', approved_by: 'approved by', policy_rules: 'policy rules matched', entry_hash: 'entry hash', decision: 'decision', approval_method: 'approval method', screening: 'screening', chain_status: 'chain status' };
 const DAY = 24 * 60 * 60 * 1000;
 const INFER_MS = 15 * 60 * 1000;
 /** The MCP tool's rate limit: at most `max` calls per `windowMs` per agent (the export re-reads nothing, but it renders). */
 export const RATE = { max: 6, windowMs: 60_000 };
 const round2 = (n) => Math.round(n * 100) / 100;
+
+/* ---------------- decimals: no float rounding, no exponent ---------------- */
+/**
+ * A number as a plain decimal string: the shortest digits that read back as the same number (what JSON.stringify wrote
+ * into the ledger), never in exponent form (1e-7 is "0.0000001", 1.5e21 is "1500000000000000000000"). '' for anything
+ * that is not a finite number.
+ */
+export function decimalString(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '';
+  const s = String(n);
+  const m = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/.exec(s);
+  if (!m) return s;
+  const [, sign, int, frac = '', exp] = m;
+  const digits = int + frac, point = int.length + Number(exp);
+  let out = point <= 0 ? `0.${'0'.repeat(-point)}${digits}` : point >= digits.length ? digits + '0'.repeat(point - digits.length) : `${digits.slice(0, point)}.${digits.slice(point)}`;
+  if (out.includes('.')) out = out.replace(/0+$/, '').replace(/\.$/, '');
+  return sign + out;
+}
+/** The exact sum of decimal strings or numbers (each read as decimalString writes it), as a decimal string. */
+export function sumDecimal(values) {
+  const parts = [];
+  let scale = 0;
+  for (const v of values) {
+    const s = typeof v === 'number' ? decimalString(v) : String(v ?? '');
+    const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(s);
+    if (!m) continue;
+    parts.push(m);
+    scale = Math.max(scale, (m[3] ?? '').length);
+  }
+  let total = 0n;
+  for (const [, sign, int, frac = ''] of parts) { const x = BigInt(int + frac.padEnd(scale, '0')); total += sign ? -x : x; }
+  const neg = total < 0n;
+  const d = (neg ? -total : total).toString().padStart(scale + 1, '0');
+  let out = scale ? `${d.slice(0, d.length - scale)}.${d.slice(d.length - scale)}` : d;
+  if (out.includes('.')) out = out.replace(/0+$/, '').replace(/\.$/, '');
+  return (neg && out !== '0' ? '-' : '') + out;
+}
+const isoOf = (v) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? new Date(t).toISOString() : ''; };
 
 /**
  * A range bound: "7d" / "24h" (before `now`), "YYYY-MM-DD" (the start of that UTC day, or its end for `end`), or an ISO
@@ -81,7 +131,7 @@ const sameAmount = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.ab
  * it, marked "(inferred)", only when that approval's request (approval_requested) names the same counterparty and
  * amount, and no denial or other failure of that agent came in between; otherwise "policy (inferred)".
  */
-export function exportRows(entries, pick = () => true) {
+export function exportRows(entries, pick = () => true, { statusOf = () => 'verified' } = {}) {
   const votes = new Map(), decided = new Map(), requested = new Map(), pendingUse = new Map();
   for (const e of entries) {
     if (e.kind === 'approval_vote' && e.decision === 'approve') { const k = `${e.subject}:${e.target}`; if (!votes.has(k)) votes.set(k, []); votes.get(k).push(String(e.approver)); }
@@ -89,6 +139,17 @@ export function exportRows(entries, pick = () => true) {
     if (e.kind === 'approval_requested' && typeof e.approval === 'string' && !requested.has(e.approval)) requested.set(e.approval, { counterparty: e.counterparty ?? '', usd: typeof e.usd === 'number' ? e.usd : NaN });
   }
   const team = (subject, id) => { const v = votes.get(`${subject}:${id}`); return v?.length ? ` (team: ${[...new Set(v)].join(', ')})` : ''; };
+  // how an owner approval was given: the proof its approval_decided entry carries (since 1.4: the owner key, unlocked
+  // with the owner passphrase on the CLI or a decision page; a Telegram attestation; a passkey), or only the channel
+  const methodOf = (d) => {
+    if (!d) return 'not recorded';
+    if (d.decision !== 'approve') return channelOf(d.by);
+    if (d.passkey && typeof d.passkey === 'object') return 'passkey';
+    if (d.proof?.via === 'owner') return 'passphrase';
+    if (d.proof?.via === 'telegram') return 'telegram';
+    return `${channelOf(d.by)} (no proof recorded)`;
+  };
+  const teamMethod = (subject, id) => (votes.get(`${subject}:${id}`)?.length ? 'team' : '');
   const owner = (id) => { const d = decided.get(String(id)); return d && d.decision === 'approve' && !votes.get(`approval:${id}`)?.length ? ` (approved by ${clean(d.by || 'owner', 40)})` : ''; };
   const approvedBy = (e) => {
     const agent = e.agentId ?? '';
@@ -97,7 +158,7 @@ export function exportRows(entries, pick = () => true) {
     else if (e.grant) base = `grant:${e.grant}`;
     else if (e.session) base = `session:${e.session}`;
     else if (e.mandate) base = `mandate:${e.mandate}`;
-    else if (e.safeTx?.hash) return `safe owners (proposal ${String(e.safeTx.hash).slice(0, 12)}...)`;
+    else if (e.safeTx?.hash) return { text: `safe owners (proposal ${String(e.safeTx.hash).slice(0, 12)}...)`, method: 'safe owners' };
     else {
       // inferred: the approval this agent used within 15 minutes before, when its request names this counterparty and
       // amount (an approval_used without a matching request, or one used for something else, is not credited)
@@ -108,7 +169,31 @@ export function exportRows(entries, pick = () => true) {
     }
     const [kind, id] = base.includes(':') ? [base.slice(0, base.indexOf(':')), base.slice(base.indexOf(':') + 1)] : [base, ''];
     if (kind === 'approval' && pendingUse.get(agent)?.approval === id) pendingUse.delete(agent);
-    return `${base}${kind === 'approval' ? team('approval', id) + owner(id) : ['grant', 'session', 'mandate'].includes(kind) ? team(kind, id) : ''}${inferred ? ' (inferred)' : ''}`;
+    const text = `${base}${kind === 'approval' ? team('approval', id) + owner(id) : ['grant', 'session', 'mandate'].includes(kind) ? team(kind, id) : ''}${inferred ? ' (inferred)' : ''}`;
+    const method = kind === 'approval' ? teamMethod('approval', id) || methodOf(decided.get(String(id))) : ['grant', 'session', 'mandate'].includes(kind) ? teamMethod(kind, id) || kind : kind || 'policy';
+    return { text, method: `${clean(method, 60)}${inferred ? ' (inferred)' : ''}` };
+  };
+  // what screening checked: the listed address of a refusal, or the lists a spend was screened against (`screened`,
+  // written since 1.4.0; empty for older entries)
+  const screeningOf = (e) => {
+    const hits = Array.isArray(e.sanctioned) ? e.sanctioned.filter((h) => h && typeof h === 'object') : [];
+    if (hits.length) return `LISTED ${hits.map((h) => `${clean(h.address, 42)} (${clean(h.list, 64)} ${clean(h.list_date, 10)})`).join('; ')}`;
+    const sc = e.screened;
+    if (!sc || typeof sc !== 'object') return '';
+    if (sc.on === false) return 'off';
+    const lists = (Array.isArray(sc.lists) ? sc.lists : []).filter((l) => l && typeof l === 'object').map((l) => `${clean(l.list, 64)} ${clean(l.date, 10)}`).join(' + ');
+    return `${lists || 'no list'}${Array.isArray(sc.skipped) && sc.skipped.length ? ` (skipped: ${sc.skipped.map((x) => clean(x, 40)).join(', ')})` : ''}${sc.broken ? ' (failing closed)' : ''}`;
+  };
+  const decisionOf = (e, spend) => {
+    if (spend) return 'allowed';
+    switch (e.kind) {
+      case 'policy_denied': return 'denied';
+      case 'x402_mcp_refused': case 'x402_unsupported': return 'refused';
+      case 'approval_requested': return 'needs approval';
+      case 'approval_decided': return e.decision === 'approve' ? 'approved' : 'denied';
+      case 'approval_vote': return `vote: ${e.decision === 'approve' ? 'approve' : 'deny'}`;
+      default: return '';
+    }
   };
   const describe = (e) => {
     switch (e.kind) {
@@ -116,9 +201,9 @@ export function exportRows(entries, pick = () => true) {
       case 'x402_mcp_refused': return { approved_by: 'refused (paid MCP server answer)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'x402_unsupported': return { approved_by: 'refused (x402 option not supported)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim() };
-      case 'approval_decided': return { approved_by: `${e.decision === 'approve' ? 'approved' : 'denied'} ${e.approval} by ${clean(e.by || 'owner', 40)}` };
+      case 'approval_decided': return { approved_by: `${e.decision === 'approve' ? 'approved' : 'denied'} ${e.approval} by ${clean(e.by || 'owner', 40)}`, approval_method: methodOf(e) };
       case 'approval_used': return { approved_by: `used ${e.approval}` };
-      case 'approval_vote': return { approved_by: `${e.decision} ${e.subject}:${e.target} by ${clean(e.approver, 40)} (${e.via === 'telegram' ? 'telegram' : 'key'})` };
+      case 'approval_vote': return { approved_by: `${e.decision} ${e.subject}:${e.target} by ${clean(e.approver, 40)} (${e.via === 'telegram' ? 'telegram' : 'key'})`, approval_method: e.via === 'telegram' ? 'telegram' : 'approver key' };
       case 'grant_created': return { approved_by: `grant ${e.grant}` };
       case 'session_started': case 'session_ended': return { approved_by: `session ${e.session}` };
       case 'mandate_created': case 'mandate_ended': return { approved_by: `mandate ${e.mandate}` };
@@ -127,17 +212,18 @@ export function exportRows(entries, pick = () => true) {
     }
   };
   const rows = [];
-  for (const e of entries) {
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
     const agent = e.agentId ?? '';
     if (e.kind === 'approval_used' && typeof e.approval === 'string') pendingUse.set(agent, { approval: e.approval, at: e.at });
     // a denial or a failed attempt by the same agent after the approval was used: the use is spent, not credited later
     else if ((e.kind === 'policy_denied' || (typeof e.valueUsd === 'number' && /broadcast outcome unknown|failed/.test(String(e.memo ?? '')))) && pendingUse.has(agent)) pendingUse.delete(agent);
     const spend = isSpend(e);
-    const ab = spend ? approvedBy(e) : ''; // runs for every spend, picked or not: the pending use is consumed in order
+    const ab = spend ? approvedBy(e) : null; // runs for every spend, picked or not: the pending use is consumed in order
     if (!pick(e)) continue;
     const row = {
-      time_utc: typeof e.at === 'string' ? new Date(Date.parse(e.at)).toISOString() : '',
-      seq: e.seq,
+      time_utc: isoOf(e.at),
+      seq: Number.isSafeInteger(e.seq) ? e.seq : i + 1,
       kind: kindOf(e),
       agent: clean(agent, 32),
       chain: chainOf(e),
@@ -147,9 +233,13 @@ export function exportRows(entries, pick = () => true) {
       amount: typeof e.amount === 'string' ? e.amount : '',
       usd_value: spend ? e.valueUsd : typeof e.usd === 'number' ? e.usd : '',
       tx_hash: spend ? txHashOf(e) : '',
-      approved_by: ab,
+      approved_by: ab?.text ?? '',
       policy_rules: Array.isArray(e.rules?.matched) ? e.rules.matched.map((r) => clean(r, 64)).join(' ') : '',
-      entry_hash: String(e.hash ?? ''),
+      entry_hash: clean(e.hash ?? '', 64),
+      decision: decisionOf(e, spend),
+      approval_method: ab?.method ?? '',
+      screening: screeningOf(e),
+      chain_status: statusOf(e, i),
       ...(spend ? {} : describe(e)),
     };
     rows.push({ row, spend, at: Date.parse(e.at) });
@@ -162,15 +252,18 @@ function totals(rows) {
     const m = new Map();
     for (const r of rows) {
       const k = key(r) || '(none)';
-      const g = m.get(k) ?? { key: k, spends: 0, usd: 0 };
-      g.spends++; g.usd += Number(r.usd_value) || 0;
+      const g = m.get(k) ?? { key: k, spends: 0, usd: 0, values: [] };
+      g.spends++; g.usd += Number(r.usd_value) || 0; g.values.push(r.usd_value);
       m.set(k, g);
     }
-    return [...m.values()].map((g) => ({ ...g, usd: round2(g.usd) }));
+    // usd: rounded to cents (as before); usd_exact: the exact decimal sum of the usd_value cells, no float steps
+    return [...m.values()].map(({ values, ...g }) => ({ ...g, usd: round2(g.usd), usd_exact: sumDecimal(values) }));
   };
   const byDay = by((r) => r.time_utc.slice(0, 10)).sort((a, b) => a.key.localeCompare(b.key));
   const sorted = (xs) => xs.sort((a, b) => b.usd - a.usd || b.spends - a.spends || a.key.localeCompare(b.key));
-  return { spends: rows.length, usd: round2(rows.reduce((a, r) => a + (Number(r.usd_value) || 0), 0)), by_day: byDay, by_counterparty: sorted(by((r) => r.counterparty)), by_agent: sorted(by((r) => r.agent)) };
+  // rows whose chain status is not "verified" (--allow-broken) are counted on their own too
+  const unverified = rows.filter((r) => r.chain_status && r.chain_status !== 'verified');
+  return { spends: rows.length, usd: round2(rows.reduce((a, r) => a + (Number(r.usd_value) || 0), 0)), usd_exact: sumDecimal(rows.map((r) => r.usd_value)), ...(unverified.length && { unverified: { spends: unverified.length, usd_exact: sumDecimal(unverified.map((r) => r.usd_value)) } }), by_day: byDay, by_counterparty: sorted(by((r) => r.counterparty)), by_agent: sorted(by((r) => r.agent)) };
 }
 
 /* ---------------- the verified snapshot, cached ---------------- */
@@ -200,24 +293,53 @@ export const _resetExportCache = () => { cached = null; rateState.clear(); };
  * header carries a warning). `agent`: only that agent's entries; `spendsOnly`: spends only; `fromSeq`: entries from
  * that seq on. Rows are built for the requested range only.
  */
-export function buildExport({ since = null, until = null, agent = null, spendsOnly = false, fromSeq = null, allowRewound = false, now = Date.now(), snapshot = verifiedSnapshot() } = {}) {
-  if (!snapshot.ok) {
+export function buildExport({ since = null, until = null, agent = null, spendsOnly = false, fromSeq = null, allowRewound = false, allowBroken = false, now = Date.now(), snapshot = verifiedSnapshot() } = {}) {
+  // --allow-broken (the CLI only, never the MCP tool): a ledger that fails verification is exported as it is, every
+  // line with its own chain status (policy.js ledgerAudit, the same per-line check), marked in the header, the rows,
+  // the totals and the manifest. A ledger that cannot be read at all is still refused.
+  let audit = null;
+  if (!snapshot.ok && allowBroken && !snapshot.unreadable) {
+    audit = ledgerAudit();
+    if (audit.ok) { audit = null; snapshot = ledgerSnapshot(); } // repaired meanwhile: a normal export
+    else if (audit.unreadable || !audit.items) audit = null;
+  }
+  if (!snapshot.ok && !audit) {
     throw Object.assign(new Error(`LEDGER FAILS VERIFICATION at entry ${snapshot.firstBadSeq} (${snapshot.error}): refusing to export. Every export comes from a verified hash chain only. Restore the ledger from a backup (never edit it by hand), then run \`leeway-mcp ledger verify\``), { code: 'LEDGER_UNVERIFIED', firstBadSeq: snapshot.firstBadSeq });
   }
-  if (snapshot.rewind?.rewound && !allowRewound) {
+  if (!audit && snapshot.rewind?.rewound && !allowRewound) {
     throw Object.assign(new Error(`LEDGER WENT BACKWARDS (${snapshot.rewind.detail}): refusing to export. The chain verifies, but the ledger is shorter than, or different from, what ledger.head.json recorded, so an export would read like a complete ledger while entries are missing. Restore the newest ledger.jsonl and ledger.head.json from a backup and run \`leeway-mcp ledger verify\`; to export the ledger as it is now, marked with a warning, add --allow-rewound`), { code: 'LEDGER_REWOUND', rewind: snapshot.rewind });
   }
   const t = new Date(now).getTime();
   const from = parseWhen(since, { now: t }), to = parseWhen(until, { end: true, now: t }) ?? t;
   if (from != null && from > to) throw new Error('the range is empty: --since is after --until');
   const ag = agent == null || agent === '' ? null : String(agent);
-  const inRange = (e) => { const at = Date.parse(e.at); return (from == null || at >= from) && at <= to && (ag == null || clean(e.agentId ?? '', 32) === ag) && (!spendsOnly || isSpend(e)) && (fromSeq == null || e.seq >= fromSeq); };
-  const picked = exportRows(snapshot.entries, inRange);
-  const head = snapshot.count ? { seq: snapshot.count, hash: snapshot.head } : { seq: 0, hash: snapshot.head };
+  // a broken ledger: each line as it is (an unreadable line becomes an "unreadable" row), seq = its line number; an entry
+  // whose time cannot be read is kept in every range (it is evidence), the other filters still apply
+  const entries = audit ? audit.items.map((it) => ({ ...(it.entry ?? { kind: 'unreadable', hash: '' }), seq: it.line })) : snapshot.entries;
+  const status = audit ? (_e, i) => {
+    const it = audit.items[i];
+    if (it.problem) return `BROKEN: ${clean(it.problem, 120)}`;
+    return it.line < audit.firstBadSeq ? 'verified' : `unanchored (after the break at entry ${audit.firstBadSeq})`;
+  } : undefined;
+  const inRange = (e) => {
+    const at = Date.parse(e.at);
+    const timeOk = Number.isFinite(at) ? (from == null || at >= from) && at <= to : Boolean(audit);
+    return timeOk && (ag == null || clean(e.agentId ?? '', 32) === ag) && (!spendsOnly || isSpend(e)) && (fromSeq == null || e.seq >= fromSeq);
+  };
+  const picked = exportRows(entries, inRange, status ? { statusOf: status } : {});
+  const head = audit ? { seq: audit.count, hash: clean(audit.items.at(-1)?.entry?.hash ?? '', 64) } : snapshot.count ? { seq: snapshot.count, hash: snapshot.head } : { seq: 0, hash: snapshot.head };
+  const brokenLines = audit ? audit.items.filter((it) => it.problem).map((it) => it.line) : [];
+  const ledgerInfo = audit
+    ? {
+      verified: false, entries: audit.count, head_seq: head.seq, head_hash: head.hash,
+      broken: { first_bad_seq: audit.firstBadSeq, error: audit.error, bad_lines: brokenLines.slice(0, 1000), bad_line_count: brokenLines.length, verified_through_seq: audit.verifiedThrough.seq, verified_through_hash: audit.verifiedThrough.hash },
+      warning: `the hash chain is BROKEN at entry ${audit.firstBadSeq} (${audit.error}); exported with --allow-broken. ${brokenLines.length} line(s) fail the check (chain_status BROKEN), entries after the first break are not tied to the start of the ledger (unanchored), and the head marker was not checked. Only entries 1..${audit.verifiedThrough.seq} verify. This export is NOT evidence that the other entries are genuine`,
+    }
+    : { verified: true, entries: snapshot.count, head_seq: head.seq, head_hash: head.hash, ...(snapshot.rewind?.rewound && { warning: `the ledger went backwards (exported with --allow-rewound): ${snapshot.rewind.detail}. Entries are missing from this ledger; this export is NOT complete` }) };
   const header = {
     format: EXPORT_FORMAT,
     generated_at: new Date(t).toISOString(),
-    ledger: { verified: true, entries: snapshot.count, head_seq: head.seq, head_hash: head.hash, ...(snapshot.rewind?.rewound && { warning: `the ledger went backwards (exported with --allow-rewound): ${snapshot.rewind.detail}. Entries are missing from this ledger; this export is NOT complete` }) },
+    ledger: ledgerInfo,
     range: { since: from == null ? null : new Date(from).toISOString(), until: new Date(to).toISOString(), timezone: 'UTC' },
     filter: { agent: ag, spends_only: Boolean(spendsOnly), ...(fromSeq != null && { from_seq: fromSeq }) },
     rows: picked.length,
@@ -226,7 +348,9 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
   const rows = picked.map((x) => x.row);
   const sums = totals(picked.filter((x) => x.spend).map((x) => x.row));
   const footer = {
-    verify: `run \`leeway-mcp ledger verify\` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head ${head.hash} at entry ${head.seq}, or a later head whose chain still holds every entry hash listed here`,
+    verify: audit
+      ? `this export was made from a ledger that FAILS verification (first bad entry ${audit.firstBadSeq}): only entries 1..${audit.verifiedThrough.seq} (head ${audit.verifiedThrough.hash}) verify; \`leeway-mcp ledger verify\` names the break`
+      : `run \`leeway-mcp ledger verify\` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head ${head.hash} at entry ${head.seq}, or a later head whose chain still holds every entry hash listed here`,
     head_hash: head.hash,
   };
   return { header, columns: COLUMNS, rows, totals: sums, footer };
@@ -234,12 +358,13 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
 
 /* ---------------- CSV ---------------- */
 // RFC 4180 quoting; a text cell that starts with = + - @ (or a tab / CR) gets a leading ' so a spreadsheet never runs it
-// as a formula (CSV injection). Numbers stay numbers.
-const NUMERIC = new Set(['seq', 'usd_value']);
+// as a formula (CSV injection). Only real numbers are left as they are (whatever the column: a broken ledger's "seq" may
+// be text), and the USD value is written as a plain decimal (decimalString: no exponent, no float rounding).
 function cell(v, col) {
   if (v === '' || v == null) return '';
+  if (typeof v === 'number') return col === 'usd_value' ? decimalString(v) : Number.isFinite(v) ? String(v) : '';
   let s = String(v);
-  if (!NUMERIC.has(col) && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export function toCsv(x) {
@@ -247,11 +372,13 @@ export function toCsv(x) {
   const meta = [
     `# Leeway ledger export (${h.format})`,
     `# generated_at: ${h.generated_at}`,
-    `# ledger: hash chain verified, ${h.ledger.entries} entries, head entry ${h.ledger.head_seq} hash ${h.ledger.head_hash}`,
+    h.ledger.verified === false
+      ? `# ledger: HASH CHAIN BROKEN at entry ${h.ledger.broken.first_bad_seq}, ${h.ledger.entries} lines, verified through entry ${h.ledger.broken.verified_through_seq} hash ${h.ledger.broken.verified_through_hash}, last line claims hash ${h.ledger.head_hash}`
+      : `# ledger: hash chain verified, ${h.ledger.entries} entries, head entry ${h.ledger.head_seq} hash ${h.ledger.head_hash}`,
     ...(h.ledger.warning ? [`# warning: ${h.ledger.warning}`] : []),
     `# range (UTC): ${h.range.since ?? 'start of the ledger'} .. ${h.range.until}`,
     `# filter: agent ${h.filter.agent ?? 'all'}, ${h.filter.spends_only ? 'spends only' : 'every entry kind'}${h.filter.from_seq != null ? `, from seq ${h.filter.from_seq}` : ''}`,
-    `# rows: ${h.rows} (${x.totals.spends} spends, total $${x.totals.usd.toFixed(2)})`,
+    `# rows: ${h.rows} (${x.totals.spends} spends, total USD ${x.totals.usd_exact ?? x.totals.usd.toFixed(2)})${x.totals.unverified ? `; of them NOT verified: ${x.totals.unverified.spends} spends, USD ${x.totals.unverified.usd_exact}` : ''}`,
     `# privacy: ${h.privacy}`,
   ];
   const lines = [...meta.map((l) => l.replace(/[\r\n]/g, ' ')), COLUMNS.join(','), ...x.rows.map((r) => COLUMNS.map((c) => cell(r[c], c)).join(','))];
@@ -260,6 +387,13 @@ export function toCsv(x) {
 }
 
 export const toJson = (x) => JSON.stringify(x, null, 2) + '\n';
+/** NDJSON: one JSON object per line: {type: "header", …, columns}, one {type: "row", …} per row (columns in order), {type: "totals"}, {type: "footer"}. */
+export function toNdjson(x) {
+  const out = [JSON.stringify({ type: 'header', ...x.header, columns: x.columns })];
+  for (const r of x.rows) out.push(JSON.stringify({ type: 'row', ...Object.fromEntries(x.columns.map((c) => [c, r[c] ?? ''])) }));
+  out.push(JSON.stringify({ type: 'totals', ...x.totals }), JSON.stringify({ type: 'footer', ...x.footer }));
+  return out.join('\n') + '\n';
+}
 
 /* ---------------- PDF ---------------- */
 const fit = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}~` : t.padEnd(n); };
@@ -277,7 +411,7 @@ export function toPdf(x, { now = Date.now() } = {}) {
   page();
   write('Leeway ledger export', { font: 'bold', size: 20, gap: 8 });
   write(`Generated ${h.generated_at} (UTC) | format ${h.format}`, { gray: 0.35 });
-  write(`Ledger: hash chain verified | ${h.ledger.entries} entries | head entry ${h.ledger.head_seq}`, {});
+  write(h.ledger.verified === false ? `Ledger: HASH CHAIN BROKEN at entry ${h.ledger.broken.first_bad_seq} | ${h.ledger.entries} lines | verified through entry ${h.ledger.broken.verified_through_seq}` : `Ledger: hash chain verified | ${h.ledger.entries} entries | head entry ${h.ledger.head_seq}`, h.ledger.verified === false ? { font: 'bold' } : {});
   write(`Head hash: ${h.ledger.head_hash}`, { font: 'mono', size: 8 });
   if (h.ledger.warning) for (const part of wrap(`Warning: ${h.ledger.warning}`, W - 2 * M, 9)) write(part, { font: 'bold' });
   write(`Range (UTC): ${h.range.since ?? 'start of the ledger'} to ${h.range.until}`);
@@ -303,7 +437,7 @@ export function toPdf(x, { now = Date.now() } = {}) {
   const C1 = [['time_utc', 20], ['seq', 7], ['kind', 18], ['agent', 12], ['chain', 13], ['action', 13], ['asset', 10], ['amount', 18], ['usd_value', 12], ['policy_rules', 66]];
   const cellOf = (r, k) => (k === 'usd_value' && r[k] !== '' ? Number(r[k]).toFixed(2) : k === 'time_utc' ? String(r[k]).slice(0, 19).replace('T', ' ') : r[k]);
   const line1 = (r) => C1.map(([k, n]) => fit(cellOf(r, k), n)).join(' ');
-  const line2 = (r) => `  cp ${fit(r.counterparty, 42)}  approved by ${String(r.approved_by ?? '')}`;
+  const line2 = (r) => `  cp ${fit(r.counterparty, 42)}  approved by ${String(r.approved_by ?? '')}${r.approval_method ? ` [${r.approval_method}]` : ''}${r.screening ? ` | screening ${r.screening}` : ''}${r.chain_status && r.chain_status !== 'verified' ? ` | CHAIN ${r.chain_status}` : ''}`;
   const line3 = (r) => `  tx ${fit(r.tx_hash, 66)}  hash ${r.entry_hash}`;
   const tableHead = () => {
     doc.text(M, y - 9, 'Entries', { font: 'bold', size: 11 }); y -= 16;
@@ -340,13 +474,14 @@ function wrap(s, width, size) {
   return out;
 }
 
-/** CSV, JSON or PDF (a Buffer) for the options of buildExport. */
+/** CSV, JSON, NDJSON or PDF (a Buffer) for the options of buildExport. */
 export function exportLedger({ format = 'csv', ...opts } = {}) {
+  if (!FORMATS.includes(format)) throw new Error(`unknown format "${format}": expected ${FORMATS.join(', ')}`);
   const x = buildExport(opts);
   if (format === 'csv') return { format, data: toCsv(x), export: x };
   if (format === 'json') return { format, data: toJson(x), export: x };
-  if (format === 'pdf') return { format, data: toPdf(x, { now: opts.now }), export: x };
-  throw new Error(`unknown format "${format}": expected csv, json or pdf`);
+  if (format === 'ndjson') return { format, data: toNdjson(x), export: x };
+  return { format, data: toPdf(x, { now: opts.now }), export: x };
 }
 
 /* ---------------- --out: where an export may be written ---------------- */
@@ -436,4 +571,134 @@ export function ledgerExportTool({ format = 'csv', since, until, fromSeq, agent 
     privacy: x.header.privacy,
     [format]: format === 'json' ? out.part : out.text,
   };
+}
+
+/* ---------------- the export manifest (signed) ---------------- */
+// `leeway-mcp ledger export --out f` writes f.manifest.json next to the export: the file's SHA-256 and size, the ledger
+// head the export was made from (entry count and hash), whether that ledger verified, the range, the filter and the
+// totals, signed with Ed25519 over the context line "leeway-ledger-export/v1/manifest\n" and the canonical payload
+// (verified-core.js signingBytes: the same scheme as Leeway Verified documents, with its own context, so a manifest
+// signature is never a valid signature over a statement or a key document and the other way round). The signer is the
+// Leeway Verified issuer key (listed in the owner-signed key document an auditor can fetch) or the owner key itself
+// (owner passphrase); `--sign none` writes it unsigned (the file hash still binds it, nothing shows who made it).
+// `leeway-mcp ledger verify-export` checks all of it, and with --ledger that the ledger holds that head.
+export const MANIFEST_TYPE = EXPORT_MANIFEST_TYPE, MANIFEST_VERSION = EXPORT_MANIFEST_VERSION;
+const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const spkiOf = (key) => crypto.createPublicKey(key).export({ format: 'der', type: 'spki' });
+/** The manifest payload (unsigned) for an export `x` (buildExport) rendered as `data` (string or Buffer). */
+export function buildManifest(x, data, { format, file = null, now = Date.now() } = {}) {
+  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
+  const h = x.header;
+  const payload = {
+    type: MANIFEST_TYPE,
+    version: MANIFEST_VERSION,
+    id: `lx_${crypto.randomBytes(8).toString('hex')}`,
+    created_at: new Date(now).toISOString(),
+    export: { format: String(format), export_format: h.format, generated_at: h.generated_at, file: file ? path.basename(file) : null, bytes: bytes.length, sha256: sha256Hex(bytes) },
+    ledger: {
+      verified: h.ledger.verified !== false, entries: h.ledger.entries, head_seq: h.ledger.head_seq, head_hash: h.ledger.head_hash,
+      ...(h.ledger.broken && { broken: { first_bad_seq: h.ledger.broken.first_bad_seq, bad_line_count: h.ledger.broken.bad_line_count, verified_through_seq: h.ledger.broken.verified_through_seq, verified_through_hash: h.ledger.broken.verified_through_hash } }),
+      ...(h.ledger.warning && { warning: h.ledger.warning }),
+    },
+    range: h.range,
+    filter: h.filter,
+    rows: h.rows,
+    totals: { spends: x.totals.spends, usd: x.totals.usd_exact ?? decimalString(x.totals.usd) },
+  };
+  canonicalize(payload); // throws on anything that is not plain JSON
+  return payload;
+}
+/**
+ * Signs a manifest payload with an Ed25519 private key (KeyObject): the signer (role `issuer` or `owner`, public key,
+ * fingerprint) is written into the payload, so the signature covers it. `privateKey` null: an unsigned manifest.
+ */
+export function signManifest(payload, privateKey, role = 'issuer') {
+  if (!privateKey) return { payload: { ...payload, signer: null }, signature: null };
+  if (crypto.createPublicKey(privateKey).asymmetricKeyType !== 'ed25519') throw new Error('the manifest is signed with an Ed25519 key only');
+  const der = spkiOf(privateKey), pub = der.toString('base64');
+  const p = { ...payload, signer: { alg: 'Ed25519', role, public_key: pub, fingerprint: fingerprintFromHex(sha256Hex(der)) } };
+  return { payload: p, signature: { alg: 'Ed25519', public_key: pub, value: crypto.sign(null, Buffer.from(signingBytes(p)), privateKey).toString('base64') } };
+}
+/** Where the manifest of an export written to `out` goes by default. */
+export const manifestPathFor = (out) => `${out}.manifest.json`;
+
+const isHex64 = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+/**
+ * Checks an export against its manifest. `data`: the export file's bytes; `key`: the public key (base64 SPKI) or
+ * fingerprint the auditor expects (from the owner, out of band); `keys`: the owner's key document (envelope or JSON
+ * text), to accept an issuer key it lists; `ledger`: a copy of ledger.jsonl (text), to check that it holds the head the
+ * manifest names. Never throws for a bad manifest.
+ * @returns {Promise<{ok: boolean, verdict: 'valid'|'valid-with-warnings'|'invalid', checks: {id: string, status: 'pass'|'warn'|'fail'|'skip', detail: string}[]}>}
+ */
+export async function verifyExportManifest(envelope, data, { key = null, keys = null, ledger = null, now = Date.now() } = {}) {
+  const checks = [];
+  const add = (id, status, detail) => checks.push({ id, status, detail });
+  const done = () => {
+    const fail = checks.some((c) => c.status === 'fail'), warn = checks.some((c) => c.status === 'warn');
+    return { ok: !fail, verdict: fail ? 'invalid' : warn ? 'valid-with-warnings' : 'valid', checks };
+  };
+  const p = envelope?.payload;
+  const shape = [];
+  if (!p || typeof p !== 'object') shape.push('no payload');
+  else {
+    if (p.type !== MANIFEST_TYPE || p.version !== MANIFEST_VERSION) shape.push(`type/version must be ${MANIFEST_TYPE} v${MANIFEST_VERSION}`);
+    if (!p.export || !isHex64(p.export.sha256) || !Number.isSafeInteger(p.export.bytes)) shape.push('export must carry sha256 and bytes');
+    if (!p.ledger || !Number.isSafeInteger(p.ledger.head_seq) || typeof p.ledger.head_hash !== 'string' || typeof p.ledger.verified !== 'boolean') shape.push('ledger must carry verified, head_seq and head_hash');
+    if (!Number.isFinite(Date.parse(p.created_at))) shape.push('created_at must be a time');
+    if (envelope.signature != null && (typeof envelope.signature !== 'object' || typeof envelope.signature.value !== 'string' || !p.signer || typeof p.signer.public_key !== 'string')) shape.push('a signature needs signature.value and payload.signer');
+  }
+  if (shape.length) { add('format', 'fail', shape.join('; ')); return done(); }
+  add('format', 'pass', `${MANIFEST_TYPE} v${MANIFEST_VERSION}, ${p.export.format} export of ${p.rows} rows`);
+
+  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(String(data ?? ''), 'utf8');
+  const fileHash = sha256Hex(bytes);
+  if (fileHash === p.export.sha256 && bytes.length === p.export.bytes) add('file', 'pass', `SHA-256 ${fileHash} and ${bytes.length} bytes match the manifest`);
+  else add('file', 'fail', `the file has SHA-256 ${fileHash} (${bytes.length} bytes), the manifest says ${p.export.sha256} (${p.export.bytes} bytes): this is not the file the manifest describes, or it was changed`);
+
+  let signerOk = false;
+  if (envelope.signature == null) add('signature', 'warn', 'unsigned manifest (--sign none or no key): the file hash and ledger head are stated, but nothing shows who made the export');
+  else {
+    try {
+      const der = Buffer.from(p.signer.public_key, 'base64');
+      const pub = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+      const fp = fingerprintFromHex(sha256Hex(der));
+      if (envelope.signature.public_key !== p.signer.public_key) add('signature', 'fail', 'signature.public_key differs from payload.signer');
+      else if (p.signer.fingerprint && p.signer.fingerprint.replace(/:/g, '').toUpperCase() !== fp.replace(/:/g, '')) add('signature', 'fail', `signer.fingerprint does not match its public key (${fp})`);
+      else if (pub.asymmetricKeyType !== 'ed25519' || !crypto.verify(null, Buffer.from(signingBytes(p)), pub, Buffer.from(envelope.signature.value, 'base64'))) add('signature', 'fail', 'the Ed25519 signature does not match the manifest (a field was changed after signing, or another key signed it)');
+      else { signerOk = true; add('signature', 'pass', `Ed25519 signature by the ${p.signer.role ?? 'unnamed'} key ${fp} verifies`); }
+    } catch (e) { add('signature', 'fail', `cannot check the signature: ${e.message}`); }
+  }
+
+  // whose key: pinned (the owner's fingerprint or public key, out of band), or an issuer key the owner's key document lists
+  if (signerOk) {
+    const fp = fingerprintFromHex(sha256Hex(Buffer.from(p.signer.public_key, 'base64')));
+    const norm = (v) => String(v ?? '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+    const pinned = key ? String(key).trim() : null;
+    const matchesPin = pinned && (pinned === p.signer.public_key || norm(pinned) === norm(fp));
+    if (matchesPin) add('key', 'pass', `signed by the pinned key ${fp}`);
+    else if (keys != null) {
+      let env = keys;
+      try { if (typeof env === 'string') env = JSON.parse(env); } catch { env = null; }
+      const doc = env ? await verifyKeyDocument(env, { now, pinnedKey: pinned ?? undefined, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex }) : null;
+      if (!doc || !doc.ok) add('key', 'fail', `the key document does not verify${doc ? `: ${doc.checks.filter((c) => c.status === 'fail').map((c) => c.detail).join('; ')}` : ' (not JSON)'}`);
+      else {
+        const st = keyStatus(doc.payload, p.signer.public_key, { at: Date.parse(p.created_at) });
+        const anchored = doc.checks.some((c) => c.id === 'issuer' && c.status === 'pass');
+        if (st.status !== 'valid') add('key', 'fail', `the signing key ${fp} is ${st.status} in the owner's key document`);
+        else add('key', anchored ? 'pass' : 'warn', `the signing key ${fp} is a ${st.key.role} key in force in the key document of owner ${doc.payload.owner.fingerprint}${anchored ? ' (the pinned owner key)' : '; no owner key was pinned (--key): compare that fingerprint with one the owner published'}`);
+      }
+    } else if (pinned) add('key', 'fail', `signed by ${fp}, not by the pinned key; to accept an issuer key, pass the owner's key document with --keys`);
+    else add('key', 'warn', `signed by ${fp}; no key pinned: compare this fingerprint with the owner's (--key), or pass the owner's key document (--keys)`);
+  } else if (envelope.signature != null) add('key', 'skip', 'the signature did not verify');
+
+  // a forensic copy of a broken ledger matches its manifest, but it is no audit evidence: verify-export fails on it
+  if (!p.ledger.verified) add('ledger-state', 'fail', `the export was made from a ledger that FAILS verification (--allow-broken): first bad entry ${p.ledger.broken?.first_bad_seq ?? '?'}, only entries 1..${p.ledger.broken?.verified_through_seq ?? 0} verify. The file is the one the manifest describes, but it is not evidence that its other entries are genuine`);
+  else if (p.ledger.warning) add('ledger-state', 'warn', p.ledger.warning);
+  if (ledger == null) add('ledger', 'skip', `not checked (no ledger copy given with --ledger). Claimed head: entry ${p.ledger.head_seq}, ${p.ledger.head_hash}; where the ledger lives, \`leeway-mcp ledger verify\` must name this head or a later one`);
+  else {
+    const target = p.ledger.verified ? { seq: p.ledger.head_seq, head: p.ledger.head_hash } : { seq: p.ledger.broken?.verified_through_seq ?? 0, head: p.ledger.broken?.verified_through_hash ?? '' };
+    const r = isHex64(target.head) ? await verifyLedgerExport(ledger, target, nodeSha256Hex, null) : { ok: false, detail: 'the manifest names no head hash' };
+    add('ledger', r.ok ? 'pass' : 'fail', r.ok ? `the ledger copy (${r.entries} entries) verifies and holds entry ${target.seq} with hash ${target.head}` : r.detail.replace('the statement', 'the manifest'));
+  }
+  return done();
 }

@@ -354,8 +354,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (!sx.enabled) warn('recipient screening', `off (${sx.why})`, 'unset LEEWAY_SANCTIONS to screen recipients against the bundled OFAC SDN list (docs/SCREENING.md)');
   else if (sx.broken) bad('recipient screening', `on, but the list cannot be used: ${sx.errors[0]} (every spend is refused and the server refuses to start)`, 'reinstall or update leeway-mcp, fix LEEWAY_SANCTIONS_FILE, or refresh it with `leeway-mcp sanctions update --out <file>`; LEEWAY_SANCTIONS=off turns screening off');
   else {
-    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses, ${l.ageDays} day${l.ageDays === 1 ? '' : 's'} old)`).join(' + ');
-    if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
+    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses, ${l.ageDays} day${l.ageDays === 1 ? '' : 's'} old${l.pinned ? ', pinned' : ''})`).join(' + ');
+    // LEEWAY_SANCTIONS_ON_ERROR=open skipped the extra list: screening runs on the bundled list alone, and doctor says so
+    if (sx.skipped.length) warn('recipient screening', `on · ${lists} · SKIPPED (LEEWAY_SANCTIONS_ON_ERROR=open): ${sx.skipped.map((x) => x.error).join('; ')}`, 'fix or re-pin LEEWAY_SANCTIONS_FILE (LEEWAY_SANCTIONS_FILE_SHA256), or unset LEEWAY_SANCTIONS_ON_ERROR to fail closed; every spend records the skipped list in its ledger entry');
+    else if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
     else ok('recipient screening', `on · ${lists} · a listed counterparty or recipient is a hard deny`);
   }
   const contracts = contractAllowlistText();

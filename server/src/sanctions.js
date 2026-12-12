@@ -8,6 +8,12 @@
 //   LEEWAY_SANCTIONS=on|off     default: on. A config file can only turn it on; `off` belongs in the environment.
 //   LEEWAY_SANCTIONS_FILE=path  an extra list in the same format (environment only). Its addresses are ADDED to the
 //                               bundled list; it never removes one.
+//   LEEWAY_SANCTIONS_FILE_SHA256=<hex>  the SHA-256 of that file's bytes (environment only): any other file is refused.
+//   LEEWAY_SANCTIONS_ON_ERROR=closed|open  default closed (environment only). What happens when the EXTRA list cannot be
+//                               used (missing, unreadable, malformed, not the pinned file): closed is a configuration
+//                               error (the server refuses to start); open screens with the bundled list alone and says
+//                               so in doctor, `sanctions status` and every spend's ledger entry. The bundled list always
+//                               fails closed, whatever this says.
 //
 // Where it applies (each layer on its own, so a path that skipped one still meets the next):
 //   - policy.js evaluateEnv: a deny reason for the counterparty and every party (every from/to of every transfer the
@@ -111,15 +117,20 @@ export function parseList(text, file = 'list', { now = Date.now(), required = fa
   };
 }
 
-function readListFile(file, label, opts = {}) {
-  let text;
+// `fileSha256`: the SHA-256 the file's bytes must have (LEEWAY_SANCTIONS_FILE_SHA256). The bytes are read once, hashed,
+// and the same bytes are parsed: a file swapped between the check and the parse is never used.
+function readListFile(file, label, { fileSha256 = null, ...opts } = {}) {
+  let buf;
   try {
     const st = fs.statSync(file);
     if (!st.isFile()) return { list: null, errors: [`${label} ${file} is not a file`] };
     if (st.size > MAX_BYTES) return { list: null, errors: [`${label} ${file} is larger than ${MAX_BYTES / 1024 / 1024} MB`] };
-    text = fs.readFileSync(file, 'utf8');
+    buf = fs.readFileSync(file);
   } catch (e) { return { list: null, errors: [`${label} ${file} cannot be read (${e.code ?? e.message})`] }; }
-  return parseList(text, `${label} ${file}`, opts);
+  const fileHash = createHash('sha256').update(buf).digest('hex');
+  if (fileSha256 && fileHash !== fileSha256) return { list: null, errors: [`${label} ${file} has SHA-256 ${fileHash}, LEEWAY_SANCTIONS_FILE_SHA256 pins ${fileSha256} (the file was changed or replaced: check it, then pin the new hash)`] };
+  const r = parseList(buf.toString('utf8'), `${label} ${file}`, opts);
+  return r.list ? { ...r, list: { ...r.list, file_sha256: fileHash, pinned: Boolean(fileSha256) } } : r;
 }
 
 /**
@@ -132,25 +143,55 @@ function readListFile(file, label, opts = {}) {
 export function loadSanctions(env = process.env, { bundledFile = BUNDLED_FILE, pin = bundledFile === BUNDLED_FILE ? BUNDLED_PIN : null } = {}) {
   const raw = lc(String(env.LEEWAY_SANCTIONS ?? '').trim());
   const custom = String(env.LEEWAY_SANCTIONS_FILE ?? '').trim();
-  const off = (why) => ({ enabled: false, mode: 'off', why, broken: false, errors: [], lists: [], map: new Map(), files: [] });
+  const customPin = lc(String(env.LEEWAY_SANCTIONS_FILE_SHA256 ?? '').trim());
+  const onErrorRaw = lc(String(env.LEEWAY_SANCTIONS_ON_ERROR ?? '').trim());
+  const off = (why) => ({ enabled: false, mode: 'off', why, broken: false, errors: [], warnings: [], skipped: [], onError: 'closed', lists: [], map: new Map(), files: [] });
   if (OFF.includes(raw)) return off('LEEWAY_SANCTIONS=off');
-  const errors = [];
+  const errors = [], warnings = [], skipped = [];
   if (raw && !ON.includes(raw)) errors.push(`LEEWAY_SANCTIONS="${env.LEEWAY_SANCTIONS}" is invalid: expected on or off (screening stays on and fails closed)`);
+  // fail closed unless the environment says open; anything else is a configuration error (and stays closed)
+  if (onErrorRaw && !['closed', 'open'].includes(onErrorRaw)) errors.push(`LEEWAY_SANCTIONS_ON_ERROR="${env.LEEWAY_SANCTIONS_ON_ERROR}" is invalid: expected closed or open (screening stays fail-closed)`);
+  const onError = onErrorRaw === 'open' ? 'open' : 'closed';
+  // a pin is a promise about one file: a malformed pin, or a pin without a file, is a configuration error whatever
+  // LEEWAY_SANCTIONS_ON_ERROR says (it is the owner's setting that is wrong, not the list)
+  if (customPin && !/^[0-9a-f]{64}$/.test(customPin)) errors.push('LEEWAY_SANCTIONS_FILE_SHA256 must be the 64 hex characters of the list file\'s SHA-256 (`leeway-mcp sanctions status` prints it)');
+  if (customPin && !custom) errors.push('LEEWAY_SANCTIONS_FILE_SHA256 is set but LEEWAY_SANCTIONS_FILE is not: set both, or neither');
   const lists = [], files = [];
-  const load = (file, label, opts) => {
+  const load = (file, label, opts, { failOpen = false } = {}) => {
     const r = readListFile(file, label, opts);
-    if (r.list) { lists.push({ ...r.list, file, label }); files.push(file); } else errors.push(...r.errors);
+    if (r.list) { lists.push({ ...r.list, file, label }); files.push(file); return; }
+    // fail open (LEEWAY_SANCTIONS_ON_ERROR=open, the extra list only): screening goes on with the bundled list, and the
+    // skipped list is reported (doctor, sanctions status) and written into every spend's ledger entry (screeningTag)
+    if (failOpen) { skipped.push({ label, file, error: r.errors[0] ?? 'cannot be used' }); warnings.push(...r.errors.map((e) => `${e} (skipped: LEEWAY_SANCTIONS_ON_ERROR=open, screening with the bundled list only)`)); }
+    else errors.push(...r.errors);
   };
   if (fs.existsSync(bundledFile)) load(bundledFile, 'the bundled sanctions list', { required: true, pin });
   else errors.push(`the bundled sanctions list ${bundledFile} is missing (reinstall the package; LEEWAY_SANCTIONS=off in the environment turns screening off)`);
-  if (custom) load(custom, 'LEEWAY_SANCTIONS_FILE');
+  if (custom && !(customPin && !/^[0-9a-f]{64}$/.test(customPin))) load(custom, 'LEEWAY_SANCTIONS_FILE', { fileSha256: customPin || null }, { failOpen: onError === 'open' });
   // one entry per address: the list with the newest date wins (its date is the one a deny names)
   const map = new Map();
   for (const l of [...lists].sort((a, b) => a.list_date.localeCompare(b.list_date))) {
     for (const [a, e] of l.entries) map.set(a, { address: a, list: l.list, list_date: l.list_date, ...e });
   }
   const why = raw ? `LEEWAY_SANCTIONS=${raw}` : custom ? 'default on, plus LEEWAY_SANCTIONS_FILE' : 'default: on with the bundled list';
-  return { enabled: true, mode: 'on', why, broken: errors.length > 0, errors, lists: lists.map(({ entries, ...m }) => m), map, files };
+  // each list's addresses digest (the one it carries, else computed): what a ledger entry names as "screened against"
+  const meta = lists.map(({ entries, ...m }) => ({ ...m, addresses_sha256: addressesDigest([...entries.keys()]) }));
+  return { enabled: true, mode: 'on', why, broken: errors.length > 0, errors, warnings, skipped, onError, lists: meta, map, files };
+}
+
+/**
+ * What a decision was screened against, for its ledger entry (policy.js record): each list by name, date and the first
+ * 16 hex of its addresses digest, and any extra list skipped under LEEWAY_SANCTIONS_ON_ERROR=open. `{on: false}` when
+ * screening is off; `broken` when it is failing closed (nothing is allowed then, so a spend never carries it).
+ */
+export function screeningTag(s = sanctions) {
+  if (!s.enabled) return { on: false };
+  return {
+    on: true,
+    lists: s.lists.map((l) => ({ list: l.list, date: l.list_date, digest: String(l.addresses_sha256 ?? '').slice(0, 16) })),
+    ...(s.skipped?.length && { skipped: s.skipped.map((x) => String(x.label)) }),
+    ...(s.broken && { broken: true }),
+  };
 }
 
 /** The screening of this process, read once at start (after the config file was applied by index.js). */
@@ -259,8 +300,8 @@ export const screenPayload = (payload, s = sanctions) => screenPayloadDetail(pay
 export function sanctionsStatus(now = Date.now(), s = sanctions) {
   const t = new Date(now).getTime();
   const age = (d) => Math.floor((t - Date.parse(`${d}T00:00:00Z`)) / DAY_MS);
-  const lists = s.lists.map(({ list, list_date, url, sha256, fetched_at, count, file, label }) => ({ list, list_date, url, sha256, fetched_at, count, file, label, ageDays: age(list_date), stale: age(list_date) > STALE_DAYS }));
+  const lists = s.lists.map(({ list, list_date, url, sha256, fetched_at, count, file, label, file_sha256, pinned, addresses_sha256 }) => ({ list, list_date, url, sha256, fetched_at, count, file, label, file_sha256, pinned: Boolean(pinned), addresses_sha256, ageDays: age(list_date), stale: age(list_date) > STALE_DAYS }));
   const newest = lists.reduce((m, l) => (!m || l.list_date > m ? l.list_date : m), null);
   const staleLists = lists.filter((l) => l.stale).map((l) => l.list);
-  return { enabled: s.enabled, mode: s.mode, why: s.why, broken: s.broken, errors: s.errors, addresses: s.map.size, lists, newest, ageDays: newest ? age(newest) : null, stale: staleLists.length > 0, staleLists, staleDays: STALE_DAYS };
+  return { enabled: s.enabled, mode: s.mode, why: s.why, broken: s.broken, errors: s.errors, warnings: s.warnings ?? [], skipped: s.skipped ?? [], onError: s.onError ?? 'closed', addresses: s.map.size, lists, newest, ageDays: newest ? age(newest) : null, stale: staleLists.length > 0, staleLists, staleDays: STALE_DAYS };
 }

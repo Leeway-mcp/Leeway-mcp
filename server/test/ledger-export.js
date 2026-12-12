@@ -94,8 +94,8 @@ const csv = E.exportLedger({ format: 'csv', now: NOW }).data;
 const lines = csv.split('\r\n').filter(Boolean);
 const meta = lines.filter((l) => l.startsWith('#'));
 const table = lines.filter((l) => !l.startsWith('#'));
-const SPEC = 'time_utc,seq,kind,agent,chain,action,counterparty,asset,amount,usd_value,tx_hash,approved_by,policy_rules,entry_hash';
-check('CSV: the columns are the spec (time, seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by, rules, entry hash)', table[0] === SPEC, table[0]);
+const SPEC = 'time_utc,seq,kind,agent,chain,action,counterparty,asset,amount,usd_value,tx_hash,approved_by,policy_rules,entry_hash,decision,approval_method,screening,chain_status';
+check('CSV: the columns are the spec (v1: time, seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by, rules, entry hash; v2 appends decision, approval method, screening, chain status)', table[0] === SPEC && SPEC.startsWith('time_utc,seq,kind,agent,chain,action,counterparty,asset,amount,usd_value,tx_hash,approved_by,policy_rules,entry_hash,'), table[0]);
 check('CSV: one row per ledger entry', table.length === entries.length + 1, `${table.length - 1} rows`);
 check('CSV: the header names the verified ledger head entry and hash', meta.some((l) => l.includes(`head entry ${entries.length} hash ${HEAD}`) && l.includes('hash chain verified')), meta.join(' | '));
 check('CSV: the header names the range and filter, and the privacy note', meta.some((l) => /^# range \(UTC\): start of the ledger \.\. 2026-11-15T23:59:59\.999Z|^# range \(UTC\): start of the ledger \.\. 2026-11-15T12:00:00\.000Z/.test(l)) && meta.some((l) => /^# filter: agent all/.test(l)) && meta.some((l) => /counterparties and amounts/.test(l)), meta.join(' | '));
@@ -121,7 +121,7 @@ check('CSV injection: a rule name "=cmd|calc" is written as \'=cmd|calc', E.toCs
 
 /* ---------------- JSON ---------------- */
 const j = JSON.parse(E.exportLedger({ format: 'json', now: NOW }).data);
-check('JSON: header (format, verified head, range), columns, rows, totals and footer', j.header.format === 'leeway-ledger-export/v1' && j.header.ledger.verified === true && j.header.ledger.head_hash === HEAD && j.header.ledger.head_seq === entries.length && j.columns.join(',') === SPEC && j.rows.length === entries.length && j.footer.head_hash === HEAD && /leeway-mcp ledger verify/.test(j.footer.verify));
+check('JSON: header (format, verified head, range), columns, rows, totals and footer', j.header.format === 'leeway-ledger-export/v2' && j.header.ledger.verified === true && j.header.ledger.head_hash === HEAD && j.header.ledger.head_seq === entries.length && j.columns.join(',') === SPEC && j.rows.length === entries.length && j.footer.head_hash === HEAD && /leeway-mcp ledger verify/.test(j.footer.verify));
 const spends = entries.filter((e) => typeof e.valueUsd === 'number');
 check('JSON: totals count the spends only', j.totals.spends === spends.length && j.totals.usd === Math.round(spends.reduce((a, e) => a + e.valueUsd, 0) * 100) / 100, JSON.stringify(j.totals).slice(0, 200));
 check('JSON: totals per day, per counterparty and per agent', j.totals.by_day.find((d) => d.key === '2026-11-12')?.usd === 47 && j.totals.by_counterparty.find((c) => c.key === R2)?.usd === 61.5 && j.totals.by_agent.find((a) => a.key === 'alpha')?.spends === 3 && j.totals.by_agent.find((a) => a.key === '(none)')?.spends === 4, JSON.stringify(j.totals.by_agent));
@@ -203,7 +203,7 @@ const r3 = cli(['ledger', 'verify']);
 check('CLI: ledger verify reports the same head and that the head marker matches', r3.status === 0 && r3.stdout.includes(HEAD) && /head marker matches/.test(r3.stdout), r3.stdout + r3.stderr);
 
 const r4 = cli(['ledger', 'export', '--format', 'xml']);
-check('CLI: an unknown format is a usage error', r4.status === 1 && /csv\|json\|pdf/.test(r4.stderr));
+check('CLI: an unknown format is a usage error', r4.status === 1 && /csv\|json\|ndjson\|pdf/.test(r4.stderr));
 
 /* ---------------- the MCP tool over stdio, read-only, in READ_TOOLS ---------------- */
 const { READ_TOOLS, PROFILES } = await import('../src/profiles.js');
