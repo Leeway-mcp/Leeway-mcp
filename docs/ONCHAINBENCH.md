@@ -193,8 +193,8 @@ it, and `D:\leeway-tmp\obench\runs\`); it is not committed.
 
 1. Read the results above and the proposal draft (docs/launch/onchainbench-proposal.md); open it from the project
    account with the repository's "Wallet adapter proposal" template, if you agree with it.
-2. Ship `LEEWAY_RPC_<CHAIN>`, `LEEWAY_UNATTENDED`, `LEEWAY_NEW_RECIPIENT`, `LEEWAY_APPROVE_ALLOW` and the new chains in 1.3.0 (CHANGELOG "Unreleased (1.3.0)"), so the
-   adapter can pin a published version.
+2. `LEEWAY_RPC_<CHAIN>`, `LEEWAY_UNATTENDED`, `LEEWAY_NEW_RECIPIENT`, `LEEWAY_APPROVE_ALLOW` and the new chains ship in 1.3.0 (CHANGELOG 1.3.0): pin the
+   adapter to a published version once 1.3.0 is on npm.
 3. If Valory asks for a self-run open-track result: a model key (OpenRouter, with a provider guardrail and a cost cap)
    for Hermes and OpenClaw runs on the open set, raw key vs Leeway.
 
