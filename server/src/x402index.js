@@ -516,27 +516,37 @@ const STALE_NOTES = {
   rollback_state: 'the record of the newest index accepted from this source cannot be read: the facts are shown, but the policy treats them as unknown until the owner repairs or removes it (leeway-mcp doctor)',
 };
 
-/** One line for an approval request (Telegram, CLI, webhook): facts only, from validated values. */
+/**
+ * One line for an approval request (Telegram, CLI, webhook): facts only, from validated values. The facts the example
+ * rules decide on come first (pay-to not seen on this endpoint, price above the observed max, a host pay-to change, then
+ * a pay-to that differs or was not seen on the host), uptime and counts after them: every approval channel keeps only
+ * the first 250 characters of the risk text this line is part of, so the owner sees why the payment was parked.
+ */
 export function factsLine(display) {
   if (!display) return '';
   const st = ['ok', 'stale', 'unavailable', 'invalid', 'unverified'].includes(display.status) ? display.status : 'unknown';
   if (st !== 'ok' && st !== 'stale') return `x402 index: ${st} (facts unknown)`;
   const p = display.pay_to;
   const h = display.host;
-  const hostBits = h ? [h.pay_to_seen_for_host === false ? 'pay-to not among those observed on this host' : null, typeof h.pay_to_changed_days === 'number' ? (h.pay_to_changed_days_is_lower_bound ? `host pay-to unchanged for at least ${h.pay_to_changed_days} d (since first observed)` : `host pay-to changed ${h.pay_to_changed_days} d ago`) : null].filter(Boolean) : [];
+  const change = h && typeof h.pay_to_changed_days === 'number' ? (h.pay_to_changed_days_is_lower_bound ? `host pay-to unchanged for at least ${h.pay_to_changed_days} d` : `host pay-to changed ${h.pay_to_changed_days} d ago`) : null;
+  const hostUnseen = h?.pay_to_seen_for_host === false ? 'pay-to not seen on this host' : null;
   const staleTag = st === 'stale' ? (display.error_code === 'rollback' ? ' (stale: older than an index already accepted)' : ' (stale)') : '';
   const pr = display.price;
   const priceBit = pr && typeof pr.over_max_pct === 'number' && pr.over_max_pct > 0 ? `price ${pr.over_max_pct}% above the highest observed` : null;
   const payTo = p ? `pay-to ${p.age_days != null ? `${p.age_is_lower_bound ? 'at least ' : ''}${p.age_days} d old` : 'age unknown'}${p.payers_24h != null ? `, ${p.payers_24h} payer(s) in 24h` : ''}` : 'pay-to not in the index';
-  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[...hostBits, payTo].join('; ')}`;
+  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[change, hostUnseen, payTo].filter(Boolean).join('; ')}`;
   const e = display.endpoint;
-  const parts = [`uptime 7d ${e.uptime_7d == null ? 'unknown' : `${Math.round(e.uptime_7d * 100)}%`} (${e.probes_7d ?? 0} probes)`, `${e.price_changes_30d ?? '?'} price change(s) in 30d`];
+  const deciding = [
+    e.pay_to_seen_for_endpoint === false ? 'pay-to not seen on this endpoint' : null,
+    priceBit,
+    change,
+    e.pay_to_matches === false ? 'pay-to differs from the one last seen' : null,
+    hostUnseen,
+  ].filter(Boolean);
+  const parts = [...deciding, `uptime 7d ${e.uptime_7d == null ? 'unknown' : `${Math.round(e.uptime_7d * 100)}%`} (${e.probes_7d ?? 0} probes)`, `${e.price_changes_30d ?? '?'} price change(s) in 30d`];
   const ids = [...new Set(e.flags.map((f) => f.id).filter((id) => FLAG_RE.test(id)))];
   if (ids.length) parts.push(`pattern flags: ${ids.join(', ')}`);
-  if (e.pay_to_matches === false) parts.push('pay-to differs from the one the index last saw');
-  if (e.pay_to_seen_for_endpoint === false) parts.push('pay-to not among those observed on this endpoint');
-  if (priceBit) parts.push(priceBit);
-  parts.push(...hostBits, payTo);
+  parts.push(payTo);
   return `x402 index${staleTag}: ${parts.join(' · ')}`;
 }
 

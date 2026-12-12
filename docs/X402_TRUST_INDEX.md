@@ -154,9 +154,13 @@ category (`stale` with `too_old`, `rollback` or `rollback_state` says why it was
 - a spend entry: `action.x402Index` (as before, now with the new facts and the error category);
 - a `policy_denied` event and an `approval_requested` event: `x402Index`.
 
-The owner's approval request shows one line of facts, e.g. `pay-to not among those observed on this endpoint`,
-`price 30% above the highest observed`, `host pay-to changed 3 d ago`, `host pay-to unchanged for at least 60 d (since
-first observed)`, and `(stale: older than an index already accepted)` for a rolled-back index.
+The owner's approval request shows one line of facts, e.g. `pay-to not seen on this endpoint`,
+`price 30% above the highest observed`, `host pay-to changed 3 d ago`, `host pay-to unchanged for at least 60 d` (a
+lower bound: the index has observed the host that long), and `(stale: older than an index already accepted)` for a
+rolled-back index. The facts the example rules decide on come first (pay-to not seen on this endpoint, the price above
+the observed max, the host's pay-to change, then a pay-to that differs from the last one seen or was not seen on the
+host), uptime, counts, pattern flags and the pay-to's age after them: every approval channel keeps the first 250
+characters of the risk text, so the deciding fact is always among them.
 
 ## Building an index
 

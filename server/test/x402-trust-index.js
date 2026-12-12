@@ -87,6 +87,7 @@ const PF = await import('../src/policyfile.js');
 const { evaluate, readLedgerSpends, activePolicyFile } = await import('../src/policy.js');
 const { quoteX402, payX402 } = await import('../src/execute.js');
 const { getApproval } = await import('../src/approvals.js');
+const { approvalLines } = await import('../src/content.js');
 const B = await import('../../community/x402-index/build.mjs');
 const ctx = { evaluate, addressSecurity: async () => ({ cybercrime: '0', phishing_activities: '0', contract_address: '0' }) };
 
@@ -129,7 +130,7 @@ section('facts from the observations');
   const docDoc = PF.validatePolicy({ version: 1, rules: RULES }).doc;
   const xs = (f) => ({ type: 'x402', chain: 'base-sepolia', counterparty: 'gw.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(f.policy) });
   check('the documented example rule parks both multi-tenant cases', PF.applyRules(docDoc, xs(crossT)).decision !== 'allow' && PF.applyRules(docDoc, xs(unlistedT)).decision !== 'allow' && PF.applyRules(docDoc, xs(crossT)).reasons.some((r) => /park-unseen-pay-to".*pay_to_seen_for_endpoint=false/.test(r)));
-  check('the approval line names an endpoint pay-to not observed', /pay-to not among those observed on this endpoint/.test(IX.factsLine(crossT.display)), IX.factsLine(crossT.display));
+  check('the approval line names an endpoint pay-to not observed', /pay-to not seen on this endpoint/.test(IX.factsLine(crossT.display)), IX.factsLine(crossT.display));
 
   // network-aware: a pay-to is (network, address); the same address observed on another network is another pay-to
   const mainnet = facts(idx, 'https://shop.example/data', { network: 'base' });
@@ -187,7 +188,31 @@ section('facts from the observations');
   const hostile = parsedOf(indexDoc({ endpoints: [obs('https://h.example/x', { extra: { pay_to_seen: [{ network: 'x', pay_to: '<script>' }, { network: 'x', pay_to: 42 }], accepts: [] } })] }));
   check('pay-to values that are not addresses are ignored (the host then has none observed: unknown)', facts(hostile, 'https://h.example/x').policy.pay_to_seen_for_host === null);
   const line = IX.factsLine(facts(idx, 'https://moved.example/data', { payTo: OTHER, amount: '20000' }).display);
-  check('the approval line names the new facts', /pay-to not among those observed on this host/.test(line) && /host pay-to changed 3 d ago/.test(line) && /price 100% above the highest observed/.test(line), line);
+  check('the approval line names the new facts', /pay-to not seen on this host/.test(line) && /host pay-to changed 3 d ago/.test(line) && /price 100% above the highest observed/.test(line), line);
+  check('the approval line puts the deciding facts before uptime and counts', line.indexOf('price 100%') < line.indexOf('uptime 7d') && line.indexOf('host pay-to changed') < line.indexOf('uptime 7d') && line.indexOf('pay-to not seen on this host') < line.indexOf('uptime 7d'), line);
+
+  // review 1.5.0 P2-3: the owner's approval message keeps 250 characters of the risk text (content.js, telegram.js,
+  // the card, the stored record); with the longest prefix execute.js writes and every other fact present, the deciding
+  // fact of each of the three example rules is still in the Risk line, alone or all three together
+  const longest = (d) => `x402 exact on base-sepolia, pay-to 0x${'ab'.repeat(20)} reputation unavailable; ${IX.factsLine(d)}`;
+  const noisy = (o = {}) => ({
+    status: 'ok', listed: true,
+    endpoint: { uptime_7d: 0.4, probes_7d: 2016, price_changes_30d: 999, flags: [{ id: 'pattern-secret-phrase' }, { id: 'pattern-chat-markup' }, { id: 'pattern-redirect' }], pay_to_matches: o.matches ?? true, pay_to_seen_for_endpoint: o.endpoint ?? true },
+    host: { pay_to_seen_for_host: o.host ?? true, ...(o.changed != null && { pay_to_changed_days: o.changed, pay_to_changed_days_is_lower_bound: Boolean(o.lower) }) },
+    price: { over_max_pct: o.price ?? 0 },
+    pay_to: { age_days: 1234.5, age_is_lower_bound: true, payers_24h: 99999 },
+  });
+  const riskOf = (d) => approvalLines({ id: 'A1B2C3D4E5F60718', summary: 'x402 payment', value_usd: 0.2, expires_at: new Date(NOW).toISOString(), details: { risk: longest(d) } }).find((l) => l.startsWith('Risk: ')) ?? '';
+  const EXAMPLE_FACTS = [
+    ['park-unseen-pay-to', { endpoint: false, matches: false, host: false }, 'pay-to not seen on this endpoint'],
+    ['park-price-jump', { price: 1_000_000 }, 'price 1000000% above the highest observed'],
+    ['deny-recent-pay-to-change', { changed: 3 }, 'host pay-to changed 3 d ago'],
+    ['deny-recent-pay-to-change (lower bound)', { changed: 3, lower: true }, 'host pay-to unchanged for at least 3 d'],
+  ];
+  for (const [rule, o, fact] of EXAMPLE_FACTS) check(`the approval Risk line holds the deciding fact of ${rule}, with the longest prefix and every other fact present`, riskOf(noisy(o)).includes(fact) && longest(noisy(o)).length > 250, riskOf(noisy(o)));
+  const all = riskOf(noisy({ endpoint: false, matches: false, host: false, price: 1_000_000, changed: 3 }));
+  check('all three example-rule facts at once fit in the Risk line', EXAMPLE_FACTS.slice(0, 3).every(([, , fact]) => all.includes(fact)), all);
+  check('uptime and the counts come after the deciding facts', all.indexOf('host pay-to changed') < all.indexOf('uptime 7d') || !all.includes('uptime 7d'), all);
 }
 
 /* ================= signature and pin ================= */
@@ -504,6 +529,9 @@ section('every use is in the decision reasons and the ledger');
   const a2 = jump.approval_id ? getApproval(jump.approval_id) : null;
   check('30% above the observed max: parked, the reason says price_over_max_pct=30', jump.status === 'pending_approval' && (a2?.reasons ?? []).some((r) => /park-price-jump": needs_approval; x402 index ok: price_over_max_pct=30/.test(r)), JSON.stringify(a2?.reasons));
   check('the owner sees the price fact in the approval request', /price 30% above the highest observed/.test(a2?.details?.risk ?? ''), a2?.details?.risk);
+  // review 1.5.0 P2-3: what the owner reads (the approval message's Risk line, cut at 250 characters) holds the fact
+  const riskLine = (ap) => approvalLines(ap).find((l) => l.startsWith('Risk: ')) ?? '';
+  check('the approval message\'s Risk line names the deciding fact of each parked request (unseen pay-to, price jump)', /pay-to not seen on this endpoint/.test(riskLine(a1)) && /price 30% above the highest observed/.test(riskLine(a2)), JSON.stringify([riskLine(a1), riskLine(a2)]));
 
   const moved = await pay('https://moved.example/data');
   const den = ledgerEvents('policy_denied').at(-1);
