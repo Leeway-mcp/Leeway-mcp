@@ -27,7 +27,7 @@ jobs:
         run: |
           # server/ has "type": "module"; extension/ and site/ are ES modules without a package.json,
           # so check them as .mjs (Node 18 has no module auto-detection)
-          for f in server/src/*.js server/scripts/*.mjs server/test/*.js extension/scripts/*.mjs actions/policy-check/src/*.mjs actions/policy-check/test/*.mjs scripts/*.mjs; do
+          for f in server/src/*.js server/scripts/*.mjs server/test/*.js extension/scripts/*.mjs actions/policy-check/src/*.mjs actions/policy-check/test/*.mjs actions/leeway-scan/src/*.mjs actions/leeway-scan/test/*.mjs scripts/*.mjs; do
             node --check "$f" || exit 1
           done
           for f in extension/*.js extension/lib/*.js site/js/*.js; do
@@ -88,6 +88,11 @@ jobs:
         run: node --test actions/policy-check/test/export.test.mjs
       - name: "Leeway policy check action: engine/ lockfile in sync with the server lockfile"
         run: node scripts/action-engine-lock.mjs --check
+      - name: "Leeway scan: scan --repo and SARIF (offline: fixture repositories, schema validation, red-team cases)"
+        working-directory: server
+        run: node test/scan-repo.js
+      - name: "Leeway scan action (offline: throwaway repositories with this checkout's engine)"
+        run: node --test actions/leeway-scan/test/action.test.mjs
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
   policy-check-pinned-engine:

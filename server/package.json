@@ -135,7 +135,8 @@
     "test:crew-claims": "node test/crew-claims.js",
     "test:agent-claims": "node test/agent-claims.js",
     "test:new": "node test/new.js && node test/early-dispatch.js",
-    "test:templates": "node test/template-x402-agent.js"
+    "test:templates": "node test/template-x402-agent.js",
+    "test:scan-repo": "node test/scan-repo.js"
   },
   "keywords": [
     "mcp",

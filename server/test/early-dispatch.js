@@ -33,7 +33,7 @@ for (const [file, cmd] of EARLY) {
 check('the four early commands are distinct', names.size === EARLY.length);
 
 /* ---- what they load: no Leeway module that reads settings or state ---- */
-const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js', 'new-entry.js', 'new.js']);
+const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js', 'scan-analyze.js', 'scan-repo.js', 'scan-sarif.js', 'bip39-english.js', 'new-entry.js', 'new.js']);
 function closure(file, seen = new Set()) {
   if (seen.has(file)) return seen;
   seen.add(file);
@@ -54,6 +54,14 @@ for (const [file] of EARLY) {
   const specs = [...src.matchAll(/(?:^import\s+(?:[^'"]*?\s+from\s+)?|import\(\s*)['"]([^'"]+)['"]/gm)].map((m) => m[1]);
   check('new.js imports only node:crypto (the manifest SHA-256), node:fs, node:os, node:path and node:url', specs.length > 0 && specs.every((x) => ['node:crypto', 'node:fs', 'node:os', 'node:path', 'node:url'].includes(x)), specs.join(','));
   check('new.js reads no environment variable to decide where templates come from or where files go', !/process\.env/.test(src));
+  // the scan is dependency-free: the GitHub Action runs it from the unpacked tarball, with no node_modules to resolve from
+  const bare = [];
+  for (const f of closure('scan-entry.js')) {
+    const src = fs.readFileSync(path.join(SRC, f), 'utf8');
+    for (const m of src.matchAll(/(?:^import\s+(?:[^'"]*?\s+from\s+)?|import\(\s*|require\(\s*)['"]([^'"]+)['"]/gm)) if (!/^(node:|\.{1,2}\/)/.test(m[1])) bare.push(`${f}: ${m[1]}`);
+    if (/import\(\s*[^'"\s)]/.test(src) || /require\(/.test(src)) bare.push(`${f}: a computed import() or require()`);
+  }
+  check('scan-entry.js and everything it loads import only node: built-ins and each other (no npm package, no computed import)', bare.length === 0, bare.join(', '));
 }
 {
   const src = fs.readFileSync(path.join(SRC, 'trylaunch.js'), 'utf8');

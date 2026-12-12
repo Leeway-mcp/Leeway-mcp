@@ -113,6 +113,7 @@ export const STEPS = [
   "node test/check-listings.js",
   "node test/install-links.js",
   "node test/scan.js",
+  "node test/scan-repo.js",
   "node test/idempotency.js",
   "node test/otel.js",
   "node test/adapters.js",
