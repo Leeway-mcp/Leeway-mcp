@@ -109,7 +109,7 @@ Every text field is cleaned server-side (control, format, private-use, unassigne
 
 ## 8. Tests
 
-`server/test/mcp-apps-cards.js` (81 checks, in `npm test` after `test/elicit.js`; offline, real `/decide` on loopback, simulated host for the card). It covers:
+`server/test/mcp-apps-cards.js` (100 checks, in `npm test` after `test/elicit.js`; offline, real `/decide` on loopback, simulated host for the card). It covers:
 - the setting: off by default, `preview` implies the card, environment only, invalid values;
 - no link with the setting off or `on`, without an owner key, without the key file, on a plain-http remote base URL, or in team mode;
 - base URLs with a user name or password, or that a link would not fit the pattern (underscore, IPv6, IDN, a space, a query, a fragment): no card link and no elicitation, and `doctor` agrees without printing the credentials; an https base path still works;

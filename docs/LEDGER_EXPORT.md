@@ -158,7 +158,7 @@ Read-only, in every profile (`readonly`, `payments`, `full`). CSV or JSON for a 
 
 ```json
 { "ok": true, "format": "csv", "rows": 500, "rows_in_range": 1240, "truncated": true, "next_from_seq": 501,
-  "head": { "seq": 1302, "hash": "6c1f…" }, "csv": "# Leeway ledger export (leeway-ledger-export/v1)\r\n…" }
+  "head": { "seq": 1302, "hash": "6c1f…" }, "csv": "# Leeway ledger export (leeway-ledger-export/v2)\r\n…" }
 ```
 
 ## Privacy

@@ -186,7 +186,7 @@ LEEWAY_APPROVE_ALLOW="gnosis:0xaf204776c7245bf4147c2612bf6e5972ee483701:0xe91d15
 ## Checking the list
 
 ```bash
-leeway-mcp sanctions status          # on/off, each list with its date, address count, file and source SHA-256 (1.4: the file's own SHA-256, pinned or not, its addresses digest, and the fail mode of the extra list)
+leeway-mcp sanctions status          # on/off, each list with its date, address count, file and source SHA-256 (1.5.0: the file's own SHA-256, pinned or not, its addresses digest, and the fail mode of the extra list)
 leeway-mcp sanctions check 0x…       # LISTED (exit 3) with the list, date, ticker and SDN entry, or not listed (exit 0)
 leeway-mcp doctor                    # "recipient screening: on · OFAC SDN list dated 2026-12-02 (127 addresses) · 3 days old"
 ```
@@ -202,7 +202,7 @@ The bundled list is pinned in the package (`server/src/sanctions-ofac-sdn.json`)
 ```bash
 leeway-mcp sanctions update --out ~/.leeway-mcp/ofac-sdn.json      # download, check, extract, write
 # then, in the MCP client config env:  LEEWAY_SANCTIONS_FILE=/home/you/.leeway-mcp/ofac-sdn.json   (restart the server)
-# 1.4: pin it too:                      LEEWAY_SANCTIONS_FILE_SHA256=<file sha256 from `leeway-mcp sanctions status`>
+# 1.5.0: pin it too:                    LEEWAY_SANCTIONS_FILE_SHA256=<file sha256 from `leeway-mcp sanctions status`>
 ```
 
 Maintainers: `npm run update-sanctions` (in `server/`) rewrites the bundled file and the `BUNDLED_PIN` block of `src/sanctions.js` together; commit both and review the diff before committing (an address that disappears was delisted, one that appears was designated). `--from <SDN.XML>` uses a file you downloaded yourself; `--allow-older` accepts a list dated before the one being replaced.
