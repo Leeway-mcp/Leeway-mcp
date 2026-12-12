@@ -257,7 +257,8 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   Object.assign(db.items.find((x) => x.id === parked.approval_id), { status: 'pending', decidedBy: null, decidedAt: null, proof: null });
   fs.writeFileSync(approvalsFile, JSON.stringify(db));
   const rolled = await openLink(link);
-  check('replay after approvals.json is rolled back to pending: refused by the ledger', rolled.r.status === 409 && /already decided/.test(rolled.html));
+  // the ledger's approval is put back (approvals.js reconcile, round 3): the request reads approved, and the URL decides nothing
+  check('replay after approvals.json is rolled back to pending: the ledger decision stands and the URL is refused', rolled.r.status === 409 && /already/.test(rolled.html) && getApproval(parked.approval_id).status === 'approved', `${rolled.r.status} ${getApproval(parked.approval_id).status}`);
 }
 
 /* ---- red team AI-1: the chat-client page shows no more than the agent reads (S42 look-alike text) ---- */

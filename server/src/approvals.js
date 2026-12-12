@@ -71,7 +71,8 @@ const read = () => {
 // use-by time the entry records, that verifies now. Anything else stays pending (and an approve stays refused there: F4).
 // A passkey approval is not completed: the ledger does not hold the assertion that is checked at use.
 function reconcile(db) {
-  const pending = db.items.filter((a) => a && a.status === 'pending' && typeof a.id === 'string');
+  // team requests are left out: their status is derived from the votes in the ledger already (teamDecide, teamTally)
+  const pending = db.items.filter((a) => a && a.status === 'pending' && typeof a.id === 'string' && !a.team && a.kind !== 'roster');
   if (!pending.length) return db;
   let led;
   try { led = ledgerDecisionsOf(pending.map((a) => a.id)); } catch { return db; }

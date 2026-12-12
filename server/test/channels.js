@@ -252,11 +252,13 @@ check('deny: no code needed, the confirmed POST denies', !g2.code && pd.status =
 
 // single use survives an approvals.json rollback: the ledger already holds the decision
 const r2b = newReq(21);
-await confirm(decisions.decisionLinks(r2b.id).deny);
+const l2b = decisions.decisionLinks(r2b.id);
+await confirm(l2b.deny);
 editStore(r2b.id, (a) => { a.status = 'pending'; delete a.decidedAt; delete a.decidedBy; });
-const lRoll = decisions.decisionLinks(r2b.id);
-const rollPage = await openLink(lRoll.approve);
-check('single use: after approvals.json is put back to "pending", a fresh link still cannot decide (ledger approval_decided)', getApproval(r2b.id).status === 'pending' && rollPage.r.status === 409 && /already decided/.test(rollPage.html));
+// the ledger's decision is put back (approvals.js reconcile, round 3): the request reads denied, no fresh link is issued,
+// and the earlier approve link cannot decide
+const rollPage = await openLink(l2b.approve);
+check('single use: after approvals.json is put back to "pending", the ledger decision stands: denied again, no fresh link, the old approve link is refused', getApproval(r2b.id).status === 'denied' && decisions.decisionLinks(r2b.id) === null && rollPage.r.status === 409 && /already/.test(rollPage.html), `${getApproval(r2b.id).status} ${rollPage.r.status}`);
 
 // tampered tokens
 const r3 = newReq(3);
