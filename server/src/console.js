@@ -218,12 +218,12 @@ function passkeyChecks(env, { ok, warn, bad }) {
   }
   const usable = all.filter((k) => !k.problem);
   for (const k of all.filter((x) => !x.problem && x.flagsChanged)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}): ${k.flagsChanged}`, 'if you did not turn on syncing for it, revoke it (`leeway-mcp passkey revoke`) and enroll a new one');
-  for (const k of all.filter((x) => x.problem)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}) cannot approve: ${k.problem}`, /revoked/.test(k.problem) ? 'nothing to do (remove it from passkeys.json if you like)' : 'enroll it again with `leeway-mcp passkey add`, or revoke it');
+  for (const k of all.filter((x) => x.problem)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}) cannot approve: ${k.problem}`, /^duplicate entry/.test(k.problem) ? `something other than \`passkey add\` wrote the extra copy: remove it from passkeys.json (only one copy counts); \`leeway-mcp passkey revoke ${k.cred}\` works either way` : /revoked/.test(k.problem) ? 'nothing to do (remove it from passkeys.json if you like)' : 'enroll it again with `leeway-mcp passkey add`, or revoke it');
   // revocations (red team N-1): an owner-signed one counts; an unsigned one counts too (written before 1.5.0, or without an
   // owner key) and is shown when an owner key is loaded; one whose owner signature does not verify counts for nothing
   for (const x of revs.filter((r) => r.note)) {
     const hint = x.status === 'invalid' ? 'if you did not write it, something with access to the ledger or passkeys.json did: run `leeway-mcp ledger verify`, and `leeway-mcp passkey revoke <id>` (owner passphrase) if that passkey should be revoked'
-      : x.status === 'unsigned' ? `if you revoked it yourself (\`--unsigned\`, or before 1.5.0), sign it now: \`leeway-mcp passkey revoke --resign ${String(x.cred).slice(0, 12)}\` (owner passphrase); if not, something with access to the ledger did: a revoked passkey never comes back, enroll a new one`
+      : x.status === 'unsigned' ? `if you revoked it yourself (\`--unsigned\`, or before 1.5.0), sign it now: \`leeway-mcp passkey revoke --resign ${String(x.cred)}\` (owner passphrase); if not, something with access to the ledger did: a revoked passkey never comes back, enroll a new one`
         : 'compare the ledger with a copy kept off this machine (`leeway-mcp ledger verify`); the passkey stays revoked';
     warn('passkey revocation', `${String(x.cred).slice(0, 12)} (${x.label || 'no label'}): ${x.note}`, hint);
   }

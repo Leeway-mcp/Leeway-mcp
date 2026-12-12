@@ -1080,7 +1080,7 @@ switch (cmd) {
         const signer = ownerKeyConfigured() && !unsigned ? unlockOwnerKey(await promptPassphrase(`Owner passphrase (signs the revocation${resign ? '' : '; Ctrl+C and add --unsigned to revoke without it'}): `)) : null;
         const r = revokePasskey(ref, { reason: opt('reason', null), signer, unsigned, resign });
         if (resign) console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''}: its revocation is now signed with the owner key.`);
-        else console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''} revoked${r.signed ? ', signed with the owner key' : ''}: recorded in the ledger, it approves nothing from now on (approved requests it signed and not used yet are void too, with an owner key).${ownerKeyConfigured() && !r.signed ? ' The revocation is unsigned: sign it later with `leeway-mcp passkey revoke --resign ' + r.cred.slice(0, 12) + '` (owner passphrase).' : ''}`);
+        else console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''} revoked${r.signed ? ', signed with the owner key' : ''}: recorded in the ledger, it approves nothing from now on (approved requests it signed and not used yet are void too, with an owner key).${ownerKeyConfigured() && !r.signed ? ' The revocation is unsigned: sign it later with `leeway-mcp passkey revoke --resign ' + r.cred + '` (owner passphrase).' : ''}`);
         break;
       }
       throw new Error(`usage: leeway-mcp ${PASSKEY_USAGE.replace(/ \| passkey /g, ' | ')}`);

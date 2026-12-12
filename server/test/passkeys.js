@@ -778,6 +778,58 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   check('F1: doctor shows "✗ passkeys (preview): cannot read passkey state (...)" when reading it throws', /✗ passkeys \(preview\)\s+cannot read passkey state \(simulated read failure\)/.test(tDoc) && !/no passkey can approve/.test(tDoc), tDoc.split('\n').filter((l) => /passkey/.test(l)).join(' | ').slice(0, 300));
 }
 
+{
+  // F2: a passkey listed twice in passkeys.json is still one passkey: offered and counted once, flagged, and every revoke
+  // route works (by full id, prefix, label, --unsigned)
+  const dupOf = async (label) => {
+    const a = new SoftAuth(-8, { counter: false });
+    const en = await enroll(a, label);
+    const e = passkeys.confirmEnrollment(en.token, { code: en.code, signer });
+    const st = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+    st.credentials.push({ ...st.credentials.find((x) => x.cred === e.cred) });
+    fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st));
+    return { a, e };
+  };
+  const d1 = await dupOf('dup-full');
+  const g160 = await openApprove(newReq(160));
+  check('F2: a passkey listed twice in passkeys.json is offered once and counted once', g160.allow.filter((x) => x === b64u(d1.a.credId)).length === 1 && passkeys.activeCredentials().filter((k) => k.cred === d1.e.cred).length === 1);
+  const li = passkeys.listPasskeys().filter((k) => k.cred === d1.e.cred);
+  check('F2: passkey list marks the extra copy as a duplicate', li.length === 2 && li[0].problem === null && /^duplicate entry: passkeys.json lists this passkey 2 times/.test(li[1].problem || '') && li.every((k) => k.duplicate === 2));
+  const t = await docAll();
+  check('F2: doctor flags the duplicate and names the full id in the fix', new RegExp(`${d1.e.cred.slice(0, 12)} \\(dup-full\\) cannot approve: duplicate entry`).test(t) && t.includes(`passkey revoke ${d1.e.cred}\``));
+  const full = msgOf(() => passkeys.revokePasskey(d1.e.cred, { signer }));
+  const d2 = await dupOf('dup-prefix');
+  const pre = msgOf(() => passkeys.revokePasskey(d2.e.cred.slice(0, 12), { signer }));
+  const d3 = await dupOf('dup-label');
+  const lab = msgOf(() => passkeys.revokePasskey('dup-label', { signer }));
+  const d4 = await dupOf('dup-unsigned');
+  const uns = msgOf(() => passkeys.revokePasskey(d4.e.cred, { unsigned: true }));
+  check('F2: a duplicated passkey is revoked by its full id, a prefix, its label and --unsigned', [full, pre, lab, uns].every((m) => m === ''), [full, pre, lab, uns].join(' | '));
+  const r161 = newReq(161), g161 = await openApprove(r161);
+  const p161 = await postPk(g161, d1.a.assert({ challenge: g161.challenge, rpId: 'localhost', origin: D }));
+  check('F2: ... and then none of them approves', [d1, d2, d3, d4].every((d) => !passkeys.activeCredentials().some((k) => k.cred === d.e.cred)) && p161.status === 403 && /revoked/.test(p161.html) && getApproval(r161.id).status === 'pending', String(p161.status));
+}
+{
+  // F7: the --resign fix names the full id; a revocation with the same 12-character prefix does not get in its way; the
+  // label that is signed comes from the owner's own records, never from a record appended or copied by someone else
+  const Q = new SoftAuth(-7);
+  const enQ = await enroll(Q, 'q-real');
+  const eQ = passkeys.confirmEnrollment(enQ.token, { code: enQ.code, signer });
+  passkeys.revokePasskey(eQ.cred, { unsigned: true });
+  appendRaw({ kind: 'passkey_revoked', cred: eQ.cred.slice(0, 12) + hex16().slice(12), label: 'other' });
+  appendRaw({ kind: 'passkey_revoked', cred: eQ.cred, label: 'not-mine', proof: { via: 'owner', sig: 'AAAA' } });
+  const st = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  st.revocations = [...(st.revocations ?? []), { cred: eQ.cred, label: 'not-mine-2', at: new Date().toISOString(), proof: { via: 'owner', sig: 'AAAA' } }];
+  fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st));
+  const t = await docAll();
+  check('F7: doctor names the full id in the --resign fix', t.includes(`passkey revoke --resign ${eQ.cred}\``));
+  check('F7: a 12-character prefix shared with another revocation is ambiguous (so the full id is what the fix prints)', /2 passkeys match/.test(msgOf(() => passkeys.revokePasskey(eQ.cred.slice(0, 12), { signer, resign: true }))));
+  let s = null;
+  try { s = passkeys.revokePasskey(eQ.cred, { signer, resign: true }); } catch (e) { s = { error: e.message }; }
+  const ent = ledger().filter((x) => x.kind === 'passkey_revoked' && x.cred === eQ.cred && x.anchor).at(-1);
+  check('F7: --resign by the full id signs the label from the enrollment, not one from an invalid or copied record', s?.signed === true && s.label === 'q-real' && ent?.label === 'q-real' && revOf(eQ.cred).some((x) => x.status === 'signed' && x.source === 'ledger' && x.label === 'q-real'), JSON.stringify(s));
+}
+
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */
 const childEnv = { ...startEnv }; delete childEnv.LEEWAY_UNKEYED_OWNER;
 const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--no-opt-out'], { env: childEnv, encoding: 'utf8', timeout: 120_000 });

@@ -211,21 +211,41 @@ function credentialProblem(e, led, rp) {
   return null;
 }
 
+/**
+ * The stored entry of credential `cred` that can approve (the first one), else the first entry with that cred, or
+ * undefined. passkeys.json may list a credential more than once (red team AH-1.5 F2): only one entry counts.
+ */
+function entryFor(store, cred, led, rp) {
+  const all = store.credentials.filter((x) => x.cred === cred);
+  return all.find((x) => !credentialProblem(x, led, rp)) ?? all[0];
+}
+
 /** Every stored passkey with why it cannot approve (null: it can). For the CLI and doctor. */
 export function listPasskeys() {
   const led = passkeyLedger(), rp = passkeyRp();
-  return readStore().credentials.map((e) => {
+  const store = readStore();
+  const usableSeen = new Set();
+  const times = new Map();
+  for (const e of store.credentials) if (typeof e.cred === 'string') times.set(e.cred, (times.get(e.cred) ?? 0) + 1);
+  return store.credentials.map((e) => {
     // backup state seen on the latest approval against the one at enrollment (red team N-2): shown, not refused
     const last = led?.flags.get(txt(e.cred));
     const flagsChanged = last && e.be && last.bs !== !!e.bs ? (last.bs ? 'now backed up (synced to a cloud account) since enrollment' : 'no longer backed up since enrollment') : null;
-    return { cred: txt(e.cred), label: txt(e.label), alg: e.alg === ALGS.ES256 ? 'ES256' : e.alg === ALGS.EdDSA ? 'EdDSA' : txt(e.alg) || '?', createdAt: typeof e.createdAt === 'string' ? e.createdAt : null, origin: typeof e.origin === 'string' ? e.origin : null, synced: e.be ? (e.bs ? 'synced' : 'sync-capable') : 'device-bound', flagsChanged, problem: credentialProblem(e, led, rp) };
+    let problem = credentialProblem(e, led, rp);
+    // a second usable entry of the same credential (red team AH-1.5 F2): listed, and only the first one counts
+    const n = times.get(txt(e.cred)) ?? 1;
+    if (!problem && usableSeen.has(e.cred)) problem = `duplicate entry: passkeys.json lists this passkey ${n} times (only one counts)`;
+    if (!problem) usableSeen.add(e.cred);
+    return { cred: txt(e.cred), label: txt(e.label), alg: e.alg === ALGS.ES256 ? 'ES256' : e.alg === ALGS.EdDSA ? 'EdDSA' : txt(e.alg) || '?', createdAt: typeof e.createdAt === 'string' ? e.createdAt : null, origin: typeof e.origin === 'string' ? e.origin : null, synced: e.be ? (e.bs ? 'synced' : 'sync-capable') : 'device-bound', flagsChanged, problem, ...(n > 1 && { duplicate: n }) };
   });
 }
 /** The passkeys that can approve right now (preview on), or []. */
 export function activeCredentials(rp = passkeyRp()) {
   if (!passkeyPreview() || rp.error) return [];
   const led = passkeyLedger();
-  return readStore().credentials.filter((e) => !credentialProblem(e, led, rp));
+  // one entry per credential, also when passkeys.json lists one twice (red team AH-1.5 F2)
+  const seen = new Set();
+  return readStore().credentials.filter((e) => !credentialProblem(e, led, rp) && !seen.has(e.cred) && seen.add(e.cred));
 }
 
 /* ---------------- approval challenges ---------------- */
@@ -295,7 +315,7 @@ export function verifyApprovalAssertion({ record, contentDigest, payloadFor, for
   let led = null;
   try { led = passkeyLedger(store); } catch (err) { return fail(`Passkey state cannot be read (${String(err?.message ?? 'error').slice(0, 120)}): nothing was decided.`); }
   if (!led) return fail('The ledger fails verification or went backwards: passkeys approve nothing until the owner checks it.');
-  const e = store.credentials.find((x) => x.cred === cred);
+  const e = entryFor(store, cred, led, rp);
   if (!e) return fail(led.revoked.has(cred) ? 'This passkey was revoked.' : 'This passkey is not enrolled on this server.');
   const why = credentialProblem(e, led, rp);
   if (why) return fail(`This passkey cannot approve: ${why}.`);
@@ -340,7 +360,7 @@ export function verifyPasskeyProof(payload, proof, { atUse = false } = {}) {
     const rp = passkeyRp();
     const store = readStore();
     const led = passkeyLedger(store);
-    const e = store.credentials.find((x) => x.cred === proof.cred);
+    const e = entryFor(store, proof.cred, led, rp);
     if (!e || credentialProblem(e, led, rp)) return false;
     let rec = null;
     if (atUse) {
@@ -490,6 +510,20 @@ export function confirmEnrollment(token, { code, signer = null, now = Date.now()
  * stands); such a passkey may be named by a 6+ character prefix of its id, also once it left passkeys.json.
  * Returns { cred, label, signed }.
  */
+/**
+ * The label a revocation of `cred` records and signs (red team AH-1.5 F7): from the owner's own records only, never from
+ * an entry anyone could have written: the passkeys.json entry signed with the owner key at enrollment (any entry, with no
+ * owner key), else the ledger's passkey_enrolled, else the latest owner-signed or unsigned ledger revocation of it; else ''.
+ */
+function ownLabel(cred, store, led) {
+  const keyed = ownerKeyConfigured();
+  const own = store.credentials.find((x) => x.cred === cred && typeof x.label === 'string' && x.label && (!keyed || (x.proof?.via === 'owner' && verifyProof(enrollPayload(x), x.proof))));
+  if (own) return own.label;
+  const en = led?.enrolled.get(cred)?.label;
+  if (typeof en === 'string' && en) return en;
+  return (led?.revocationRecords ?? []).filter((x) => x.cred === cred && x.label && (x.status === 'signed' || (x.status === 'unsigned' && x.source === 'ledger'))).at(-1)?.label ?? '';
+}
+
 export function revokePasskey(ref, { reason = null, signer = null, unsigned = false, resign = false, now = Date.now() } = {}) {
   const r = String(ref ?? '').trim();
   if (!r) throw new Error('usage: leeway-mcp passkey revoke <id or label> [--unsigned] | passkey revoke --resign <id>');
@@ -499,25 +533,27 @@ export function revokePasskey(ref, { reason = null, signer = null, unsigned = fa
   const sig = keyed && !unsigned;
   if (sig && (!signer || typeof signer !== 'object')) throw new Error('an owner key is configured: revoking a passkey needs the owner passphrase (it signs the revocation); in an emergency without it, `passkey revoke <id> --unsigned` records an unsigned revocation you can sign later with --resign');
   const store = readStore();
-  let hits = store.credentials.filter((e) => typeof e.cred === 'string' && (r.length >= 6 && e.cred.startsWith(r.toLowerCase())));
-  if (!hits.length) hits = store.credentials.filter((e) => e.label === r);
   const led = passkeyLedger(store);
-  // a passkey known only to the ledger (passkeys.json lost or replaced, or already removed by a revocation): by its full id,
-  // or by a unique 6+ character prefix of a revoked one (to sign a revocation recorded without the passphrase)
-  if (!hits.length && CRED_RE.test(r) && (led?.enrolled.has(r) || led?.revokedAny.has(r))) hits = [{ cred: r, label: '' }];
-  if (!hits.length && r.length >= 6 && led) {
-    const ids = [...led.revokedAny].filter((c) => c.startsWith(r.toLowerCase()));
-    hits = ids.map((c) => ({ cred: c, label: led.revocationRecords.filter((x) => x.cred === c && x.label).at(-1)?.label ?? '' }));
-  }
-  if (!hits.length) throw new Error(`no passkey matches ${r}`);
-  if (hits.length > 1) throw new Error(`${hits.length} passkeys match ${r}: use more of the id`);
-  const [e] = hits;
+  const lc = r.toLowerCase();
+  const stored = [...new Set(store.credentials.map((x) => x.cred).filter((c) => typeof c === 'string' && CRED_RE.test(c)))];
+  // red team AH-1.5 F2: a full id is taken as it is when passkeys.json or the ledger knows it, and matches are counted by
+  // credential, not by entry (a passkey listed twice in passkeys.json is still one passkey)
+  let ids = [];
+  if (CRED_RE.test(lc) && (stored.includes(lc) || led?.enrolled.has(lc) || led?.revokedAny.has(lc))) ids = [lc];
+  if (!ids.length && r.length >= 6) ids = stored.filter((c) => c.startsWith(lc));
+  if (!ids.length) ids = [...new Set(store.credentials.filter((x) => x.label === r && typeof x.cred === 'string' && CRED_RE.test(x.cred)).map((x) => x.cred))];
+  // a passkey known only to the ledger (passkeys.json lost or replaced, or already removed by a revocation): by a unique
+  // 6+ character prefix of a revoked one (to sign a revocation recorded without the passphrase)
+  if (!ids.length && r.length >= 6 && led) ids = [...led.revokedAny].filter((c) => CRED_RE.test(c) && c.startsWith(lc));
+  if (!ids.length) throw new Error(`no passkey matches ${r}`);
+  if (ids.length > 1) throw new Error(`${ids.length} passkeys match ${r}: use more of the id (doctor and \`passkey list\` print the full id)`);
+  const e = { cred: ids[0], label: ownLabel(ids[0], store, led) };
   if (resign && !led?.revoked.has(e.cred)) throw new Error(`passkey ${e.cred} is not revoked: revoke it with \`passkey revoke ${e.cred}\``);
   // with an owner key only an owner-signed revocation makes a second one pointless: an unsigned or forged entry someone
   // else wrote must not stop the owner from recording their own. An unsigned revocation on top of any counted one adds nothing
   const done = sig ? led?.revocationRecords.some((x) => x.cred === e.cred && x.status === 'signed') : led?.revoked.has(e.cred);
   if (done) throw new Error(`passkey ${e.cred} is already revoked${sig ? ' with an owner signature' : ''}`);
-  const label = String(e.label ?? '');
+  const label = e.label;
   const sign = sig ? (body) => ({ via: 'owner', sig: signAsOwner(signer, revokePayload(body)) }) : null;
   const entry = recordPasskeyEvent('passkey_revoked', { cred: e.cred, label, reason, ...(sign && { sign }) }, now);
   store.credentials = store.credentials.filter((x) => x.cred !== e.cred);
