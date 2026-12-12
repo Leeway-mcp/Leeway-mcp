@@ -421,7 +421,8 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
 
 /* ---------------- the incremental pass (server): windows from appended entries only ---------------- */
 // What the rules need from the whole ledger, kept as verified entries arrive from the policy cache (policy.js
-// ledgerLive: no file re-read), only the new ones per pass; rebuilt when the cache starts over (a new generation). A
+// ledgerLive: the cache keeps no entries, so the new ones are read again from the file and each is checked against the
+// chain hash the cache verified), only the new ones per pass; rebuilt when the cache starts over (a new generation). A
 // list keeps ledger order and a running maximum of entry time, so the entries that can be in the window (since, now]
 // start at firstAbove(pmax, since) even when entry times are slightly out of order (two processes, injected clocks).
 const newList = () => ({ arr: [], pmax: [], extra: [] });
@@ -486,21 +487,33 @@ function indexAdd(ix, e) {
 let index = null;
 function radarIndex(live) {
   if (!index || index.gen !== live.gen || index.n > live.n) index = newIndex(live.gen);
-  for (let i = index.n; i < live.n; i++) indexAdd(index, live.live[i]);
-  index.n = live.n;
-  return index;
+  // the new entries only, read again from the file and checked against what the cache verified (policy.js liveEntries)
+  const ix = index;
+  if (ix.n < live.n) { for (const e of live.entriesFrom(ix.n)) indexAdd(ix, e); }
+  ix.n = live.n;
+  return ix;
 }
 
 /**
  * detect() from the incremental index: the same alerts (tests compare the two over random ledgers) for O(new entries
- * + entries in the window), without re-reading the ledger. `live` is policy.js ledgerLive(). When `now` is before the
- * newest entry (future-dated entries), the full rules run over the cached entries instead.
+ * + entries in the window), reading only the new entries again. `live` is policy.js ledgerLive(). When `now` is before
+ * the newest entry (future-dated entries), the full rules run over every verified entry instead.
  */
-export function detectLive({ now = Date.now(), hours, cfg = radarConfig, limits = policy, live = ledgerLive() } = {}) {
+export function detectLive({ now = Date.now(), hours, cfg = radarConfig, limits = policy, live = ledgerLive() } = {}, retried = false) {
   if (!live.ok) return [ledgerAlert(live)];
-  const ix = radarIndex(live);
+  // the file no longer holds what the cache verified (policy.js liveEntries throws; the cache started over): read it again
+  // once, and fail closed (the ledger alert) when it still cannot be read as verified
+  const changed = (err) => {
+    index = null;
+    const again = retried ? null : ledgerLive();
+    if (again && !again.ok) return [ledgerAlert(again)];
+    if (again) return detectLive({ now, hours, cfg, limits, live: again }, true);
+    return [ledgerAlert({ ok: false, unreadable: true, error: `the ledger could not be read as it was verified (${err?.message ?? err})` })];
+  };
+  let ix;
+  try { ix = radarIndex(live); } catch (err) { return changed(err); }
   const t = new Date(now).getTime();
-  if (!ix.exact || !Number.isFinite(t) || t < ix.maxT) return detect({ now: t, hours, cfg, snapshot: live, limits });
+  if (!ix.exact || !Number.isFinite(t) || t < ix.maxT) { try { return detect({ now: t, hours, cfg, snapshot: live, limits }); } catch (err) { return changed(err); } }
   const since = t - (hours ?? cfg.lookbackHours) * HOUR;
   const recent = (e) => { const x = timeOf(e); return x > since && x <= t; };
   // indices of a list's entries in the window, in ledger order
@@ -660,7 +673,7 @@ const queueEntry = ({ rule, key, severity, title, detail, seqs, evidenceCount, m
  * rule in LEEWAY_RADAR_PAUSE_ON fired, deliver, send the digest when it is due. Delivery goes highest severity first;
  * ledger_unverified, denial_burst, spend_spike (and any high alert) are never rate-limited; any other alert above
  * LEEWAY_RADAR_MAX_ALERTS_PER_HOUR is queued (not marked sent) and delivered on a later pass, in the same order.
- * Without `snapshot` the pass reads the ledger as the policy cache verified it (ledgerLive: no re-read) and runs the
+ * Without `snapshot` the pass reads the ledger as the policy cache verified it (ledgerLive: new entries only) and runs the
  * rules incrementally (detectLive); with one, the full rules run over it. `send` is injectable for tests. Never throws.
  */
 export async function check({ now = Date.now(), cfg = radarConfig, send = notifyOwner, snapshot } = {}) {

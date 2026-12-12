@@ -35,7 +35,9 @@ how it decides that the bytes it already ingested are still the bytes on disk.
 | `seen` | identity of the file at the last `sync()`: size, mtime (ns), ctime (ns), birth time (ns), inode / file id, device |
 | `tail` | the last 64 KiB of `[0, size)` (it always contains the head record, the last entry) |
 | `unsettled` | the file changed less than `SETTLE_MS` (2 s) before the last `sync()` |
-| `entries`, per-day aggregates | parsed verified entries (radar feed) and running totals (below) |
+| `vHash`, `vOff`, `vEnd` | per verified entry its chain hash (32 bytes) and the byte offset of its line, and the end of the last verified line. The verified entries themselves are not kept (see "Memory" below) |
+| `lastHash` | the `hash` field of the last line read (the head marker check), never the line's text |
+| per-day aggregates, typed index records | running totals (below), the spends of each day, and small records per kind (first decision per approval id, sessions, grants, mandates, votes, ...) |
 
 **On each `sync()`** (one `stat`, bigint so inode numbers and nanosecond times are exact):
 
@@ -96,7 +98,8 @@ one requirement for a merge is that `appendEntry()` keeps running `sync()` after
 
 ## Spend radar: incremental windows
 
-`radar.js` keeps an index fed from the cache's verified entries (`ledgerLive()`), only the new ones per pass, rebuilt
+`radar.js` keeps an index fed from the cache's verified entries (`ledgerLive().entriesFrom(n)`: read again from the file
+and checked, see "Memory"), only the new ones per pass, rebuilt
 when the cache starts over (a new generation). Per rule it keeps what the rule needs instead of the whole ledger:
 first spend per counterparty, first call per (chain, contract, selector), day totals and the spends of each day, the
 previous price per URL key, the previous signing per MPP nonce, the last decision and the uses per approval id, and
@@ -105,9 +108,35 @@ maximum of entry time, so the entries that can fall in the lookback window are f
 times are slightly out of order (two processes, injected clocks). The learned unusual-hours rule keeps its 30-day
 two-pointer state incrementally: the full pass never looks past the current entry, so the per-entry (history, count at
 that hour) pair is exact. A pass costs O(new entries + entries in the window). When `now` is earlier than the newest
-entry (future-dated entries), the pass falls back to the full rules over the cached entries (no file read). The server
+entry (future-dated entries), the pass falls back to the full rules over every verified entry (read again). The server
 pass (`check()` without a snapshot) uses this; `detect()` with a snapshot is unchanged and is the reference the
 equivalence tests compare against.
+
+## Memory (1.5.0)
+
+A red-team round measured about +50 MB of retained heap at 60k forged ledger lines: the cache kept every verified entry
+as a parsed object, and `lastLine` (a slice of the decoded chunk) kept the whole text of the last chunk read alive. The
+passkey memo (`ledgerPasskeys`) kept a full record per `passkey_revoked` line. Now:
+
+- **Cache.** Per verified entry only its chain hash and line offset (40 bytes). Lines are decoded one by one, so no
+  string slice keeps a chunk's text. The first `approval_decided` per id is kept as the small frozen record
+  `ledgerDecisionsOf` returns. Spends stay whole objects in the per-day lists: the policy-file rules and `report()`
+  read arbitrary spend fields.
+- **Re-reading entries** (`ledgerLive().entriesFrom(i)` and `.entries`, used by the radar). From the first entry: the
+  bytes ingested are read and must hash to the cache's running digest. From a later entry: each line read must be the
+  canonical JSON of an entry with the recorded seq and the chain hash the cache verified for it (`hashOf` recomputed).
+  Anything else (other bytes, a short read, a different line count) throws, makes the cache start over at once, and
+  tells the re-hash listeners (the radar, which then reports `ledger_unverified` if the chain no longer verifies). A
+  spend comes back as the very object the day lists hold, so the radar's index and the cache share it.
+- **Passkey memo.** Per revocation only its seq, credential and byte range. The records are built on each read from the
+  buffer that read verified (the memo's prefix digest matched it, or it was checked line by line), and on the approval
+  path only for the credentials passkeys.json lists or the ledger enrolled. The cache's cross-check digest of the same
+  buffer is reused, so a read hashes the file once, not twice.
+
+Nothing about verification changed: the first load still chain-checks every line, the prefix digest still decides
+whether ingested bytes are unchanged, every mismatch fails closed, and no verdict outlives a rewrite (the hashes and
+offsets belong to one cache generation; the memo is keyed by its digest; signature verdicts in passkeys.js are keyed
+by owner key and entry hash as before).
 
 ## Policy: per-day aggregates
 
