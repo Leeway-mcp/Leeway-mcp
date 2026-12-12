@@ -770,17 +770,38 @@ const renderAs = (format, x) => {
 };
 // a minimal CSV line split (quotes, no line breaks inside a cell): for naming the columns that differ only
 const csvFields = (l) => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; };
+// a file re-saved by an editor or a spreadsheet, or JSON written again by another program: other bytes (line endings,
+// a byte-order mark, quoting, indentation, key order) for the same parsed content. Still a fail (the manifest binds the
+// bytes), but not a sign of an edit: the check says so and what to ask for, instead of pointing at a row
+export const SAME_CONTENT = 'same content; only line endings or formatting differ (the file was re-saved): ask for the original bytes';
+const textLines = (t) => t.replace(/^\ufeff/, '').split(/\r?\n/).filter((l) => l !== '');
+function parsedContent(format, text) {
+  try {
+    if (format === 'csv') return canonicalize(textLines(text).map(csvFields));
+    if (format === 'json') return canonicalize(JSON.parse(text.replace(/^\ufeff/, '')));
+    if (format === 'ndjson') return canonicalize(textLines(text).map((l) => JSON.parse(l)));
+  } catch { /* not readable as that format */ }
+  return null;
+}
 /** Where a file differs from the export rebuilt from the ledger: the first row and its columns, or the part that differs. Names columns and the ledger's seq only, never the file's values. */
 function exportDifference(format, bytes, x) {
   const text = bytes.toString('utf8');
+  if (format !== 'pdf') {
+    let expected = null;
+    try { expected = renderAs(format, x).toString('utf8'); } catch { expected = null; }
+    const mine = expected == null ? null : parsedContent(format, text);
+    if (mine != null && mine === parsedContent(format, expected)) return SAME_CONTENT;
+  }
   let got = null; // the file's rows, one array of cells per row, in COLUMNS order
-  const want = x.rows.map((r) => COLUMNS.map((c) => (format === 'csv' ? cell(r[c], c) : JSON.stringify(r[c] ?? ''))));
+  // CSV: the cells as a reader sees them (quotes removed), like the file's cells below
+  const want = x.rows.map((r) => (format === 'csv' ? csvFields(COLUMNS.map((c) => cell(r[c], c)).join(',')) : COLUMNS.map((c) => JSON.stringify(r[c] ?? ''))));
   try {
-    if (format === 'json') got = (JSON.parse(text).rows ?? []).map((r) => COLUMNS.map((c) => JSON.stringify(r?.[c] ?? '')));
-    else if (format === 'ndjson') got = text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((o) => o?.type === 'row').map((r) => COLUMNS.map((c) => JSON.stringify(r[c] ?? '')));
+    if (format === 'json') got = (JSON.parse(text.replace(/^\ufeff/, '')).rows ?? []).map((r) => COLUMNS.map((c) => JSON.stringify(r?.[c] ?? '')));
+    else if (format === 'ndjson') got = textLines(text).filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((o) => o?.type === 'row').map((r) => COLUMNS.map((c) => JSON.stringify(r[c] ?? '')));
     else if (format === 'csv') {
-      const lines = text.split('\r\n'), start = lines.indexOf(COLUMNS.join(','));
-      if (start >= 0) got = lines.slice(start + 1).filter((l) => l && !l.startsWith('#')).map(csvFields);
+      // CRLF as written, LF after a re-save: either way the rows are compared
+      const lines = textLines(text), start = lines.indexOf(COLUMNS.join(','));
+      if (start >= 0) got = lines.slice(start + 1).filter((l) => !l.startsWith('#')).map(csvFields);
     }
   } catch { got = null; }
   if (!got) return format === 'pdf' ? 'the PDF is not the one the ledger copy gives for this range and filter (a row, a value or a total differs)' : 'the file cannot be read as the export format the manifest names';

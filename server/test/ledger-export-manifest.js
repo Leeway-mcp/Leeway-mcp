@@ -250,6 +250,33 @@ const vOld = await verify(v1Of(ex.data), ex.data, { key: fpOf(issuer), ledger: l
 check('verify: a v1 manifest still verifies (its own v1 signing context) but is a warning ("version"), and its rows are compared', vOld.ok && vOld.verdict === 'valid-with-warnings' && st0(vOld, 'version') === 'warn' && st0(vOld, 'rows') === 'pass' && st0(vOld, 'signature') === 'pass', JSON.stringify(vOld.checks.filter((c) => c.status !== 'pass')));
 const vOldBad = await verify(v1Of(lowered), lowered, { key: fpOf(issuer), ledger: ledgerText });
 check('verify --ledger: a v1 manifest over an edited file fails "rows" too (no downgrade around the comparison)', !vOldBad.ok && st0(vOldBad, 'rows') === 'fail');
+// a re-saved file (review 1.5.0 P2-1): CRLF turned into LF, JSON written again by another program. The manifest binds
+// the bytes, so it still fails, but the rows are compared and the verdict says "same content, ask for the original"
+const rowsDetail = (v) => v.checks.find((c) => c.id === 'rows')?.detail ?? '';
+const lfCsv = ex.data.replace(/\r\n/g, '\n');
+const vLf = await verify(signed, lfCsv, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a CSV re-saved with LF line endings fails (file) but "rows" says same content, re-saved, ask for the original bytes', lfCsv !== ex.data && !vLf.ok && vLf.verdict === 'invalid' && st0(vLf, 'file') === 'fail' && st0(vLf, 'rows') === 'fail' && rowsDetail(vLf) === E.SAME_CONTENT && /ask for the original bytes/.test(E.SAME_CONTENT), rowsDetail(vLf));
+check('verify --ledger: a CSV re-saved with a byte-order mark and LF: same content too', rowsDetail(await verify(signed, '﻿' + lfCsv, { key: fpOf(issuer), ledger: ledgerText })) === E.SAME_CONTENT);
+const lfLowered = lowered.replace(/\r\n/g, '\n');
+const vLfLow = await verify(resign(lfLowered), lfLowered, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a re-signed CSV with LF line endings and a lowered value still gets the row diff (names usd_value, not "cannot be read")', !vLfLow.ok && st0(vLfLow, 'rows') === 'fail' && new RegExp(`^row \\d+ \\(ledger entry ${sPass.seq}\\): usd_value differs`).test(rowsDetail(vLfLow)), rowsDetail(vLfLow));
+// a changed row after a quoted cell (the =HYPERLINK counterparty): the diff names that row, not the quoted one
+const offLowered = ex.data.replace('USDC,0.7,0.7,', 'USDC,0.7,0.6,');
+const vOffLow = await verify(resign(offLowered), offLowered, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a changed value after a quoted CSV cell is named in its own row (quoted cells compare as a reader sees them)', offLowered !== ex.data && new RegExp(`^row \\d+ \\(ledger entry ${sOff.seq}\\): usd_value differs`).test(rowsDetail(vOffLow)), rowsDetail(vOffLow));
+const exJ = E.exportLedger({ format: 'json', now: NOW }), mJ = resign(exJ.data, exJ.export, 'json');
+const reJson = JSON.stringify(JSON.parse(exJ.data));
+const vReJ = await verify(mJ, reJson, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a JSON export written again (compact) fails, and "rows" says same content, re-saved', reJson !== exJ.data && !vReJ.ok && st0(vReJ, 'file') === 'fail' && rowsDetail(vReJ) === E.SAME_CONTENT, rowsDetail(vReJ));
+const sortKeys = (v) => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
+const reJson2 = JSON.stringify(sortKeys(JSON.parse(exJ.data)), null, 4).replace(/\n/g, '\r\n');
+check('verify --ledger: JSON with another key order, indentation and CRLF: same content', rowsDetail(await verify(mJ, reJson2, { key: fpOf(issuer), ledger: ledgerText })) === E.SAME_CONTENT);
+const jParsed = JSON.parse(exJ.data);
+const reJsonBad = JSON.stringify({ ...jParsed, totals: { ...jParsed.totals, usd_exact: '1' } });
+const vReJBad = await verify(mJ, reJsonBad, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: re-serialized JSON with a changed total is not "same content"', !vReJBad.ok && rowsDetail(vReJBad) !== E.SAME_CONTENT && /header, the totals or the footer/.test(rowsDetail(vReJBad)), rowsDetail(vReJBad));
+const exN = E.exportLedger({ format: 'ndjson', now: NOW }), mN = resign(exN.data, exN.export, 'ndjson');
+check('verify --ledger: NDJSON re-saved with CRLF: same content', rowsDetail(await verify(mN, exN.data.replace(/\n/g, '\r\n'), { key: fpOf(issuer), ledger: ledgerText })) === E.SAME_CONTENT);
 check('verify: an unknown manifest version is refused', !(await verify(E.signManifest({ ...resign(ex.data).payload, signer: undefined, version: 3 }, issuer, 'issuer'), ex.data, { key: fpOf(issuer) })).ok);
 check('verify: a manifest of another type is refused', !(await verify({ payload: { ...signed.payload, type: 'leeway.verified.keys' }, signature: signed.signature }, ex.data, {})).ok);
 
