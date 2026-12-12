@@ -1,6 +1,6 @@
-# Ledger export (CSV, JSON, PDF)
+# Ledger export (CSV, JSON, NDJSON, PDF)
 
-_Since 1.0.0._ Every spend, approval, denial and bookkeeping event Leeway records goes into a hash-chained, append-only ledger (`~/.leeway-mcp/ledger.jsonl`). `leeway-mcp ledger export` turns it into a file an accountant or auditor can read, and the read-only MCP tool `ledger_export` gives an agent the same rows for a range.
+_Since 1.0.0. The additions marked **(1.4)** are on the `feat/ledger-export` branch, not released: NDJSON, `--from` / `--to`, four more columns (decision, approval method, screening, chain status), USD values as plain decimals with exact totals, `--allow-broken` and the signed manifest checked by `leeway-mcp ledger verify-export`._ Every spend, approval, denial and bookkeeping event Leeway records goes into a hash-chained, append-only ledger (`~/.leeway-mcp/ledger.jsonl`). `leeway-mcp ledger export` turns it into a file an accountant or auditor can read, and the read-only MCP tool `ledger_export` gives an agent the same rows for a range.
 
 An export is made **from a verified ledger only**. The file is read and its hash chain recomputed (the parsed, verified ledger is kept in memory while the file's size, modification time and head are unchanged, so repeated exports do not re-read it); if any entry was edited, removed, reordered or inserted, the export is refused (nothing partial is written) and the first broken entry is named:
 
@@ -39,18 +39,23 @@ leeway-mcp ledger verify                                     # recompute the cha
 leeway-mcp ledger export --format csv > november.csv         # CSV to stdout
 leeway-mcp ledger export --format pdf --since 2026-11-01 --until 2026-11-30 --out ~/exports/november.pdf
 leeway-mcp ledger export --format json --since 7d --agent trader --spends
+leeway-mcp ledger export --format ndjson --from 2026-11-01 --to 2026-11-30 --out ~/exports/november.ndjson   # (1.4) also writes november.ndjson.manifest.json
+leeway-mcp ledger verify-export ~/exports/november.ndjson --key <owner key fingerprint> --keys keys.json --ledger ledger.jsonl   # (1.4) the auditor's check
 ```
 
 | Option | Meaning |
 |---|---|
-| `--format csv\|json\|pdf` | CSV (default), JSON, or a PDF report. A PDF needs `--out` (or a pipe) |
-| `--since` | Start of the range: `7d` / `24h` before now, `YYYY-MM-DD` (the start of that UTC day) or an ISO timestamp. Default: the start of the ledger |
-| `--until` | End of the range: `YYYY-MM-DD` (the whole UTC day is included) or an ISO timestamp. Default: now |
+| `--format csv\|json\|ndjson\|pdf` | CSV (default), JSON, NDJSON **(1.4)**, or a PDF report. A PDF needs `--out` (or a pipe) |
+| `--since` (or `--from`, 1.4) | Start of the range: `7d` / `24h` before now, `YYYY-MM-DD` (the start of that UTC day) or an ISO timestamp. Default: the start of the ledger |
+| `--until` (or `--to`, 1.4) | End of the range: `YYYY-MM-DD` (the whole UTC day is included) or an ISO timestamp. Default: now |
 | `--agent <id>` | Only that agent's entries (multi-agent mode, or the `LEEWAY_AGENT_ID` label) |
 | `--spends` | Spend entries only (plain spends and spends under an intent mandate); without it every entry kind is listed |
 | `--out <file>` | Write the file; otherwise CSV and JSON go to stdout. Refused for any path inside Leeway's state directory (`~/.leeway-mcp`, or wherever the ledger and the other state files live) or onto a state file, and for an existing file unless `--force`; a symbolic link at the target is never followed. The file is written next to the target under a temporary name and renamed into place |
-| `--force` | Replace an existing `--out` file |
+| `--force` | Replace an existing `--out` file (and its manifest) |
+| `--manifest <file>` | **(1.4)** Where the manifest goes. Default with `--out f`: `f.manifest.json`. Without `--out` and without `--manifest`, no manifest is written. Same rules as `--out` (never in the state directory, never over a file without `--force`) |
+| `--sign auto\|owner\|issuer\|none` | **(1.4)** Who signs the manifest. `auto` (default): the [Leeway Verified](VERIFIED.md) issuer key when there is one, else the owner key when a terminal can ask for its passphrase, else the manifest is written **unsigned** and the command says so. `owner`: the owner key (passphrase prompt); `issuer`: the issuer key; `none`: unsigned |
 | `--allow-rewound` | Export a ledger that went backwards, marked with a warning (above) |
+| `--allow-broken` | **(1.4)** Export a ledger that **fails verification**, as a forensic copy: every line becomes a row with its `chain_status` (below), the header, the totals and the manifest say the chain is broken and where. The CLI only: the MCP tool never exports a broken ledger, and spending stays stopped |
 
 All times are UTC. An ISO timestamp without an offset (`2026-11-12T10:00`) is read as UTC, never as local time; `2026-11-12T10:00+02:00` is converted.
 
@@ -72,10 +77,18 @@ All times are UTC. An ISO timestamp without an offset (`2026-11-12T10:00`) is re
 | `approved_by` | For a spend: `policy` (within limits), `grant:<id>`, `session:<id>`, `mandate:<id>`, `approval:<id>` with `(approved by <channel>)` for the owner or `(team: alice, bob)` for team votes, or `safe owners (proposal …)`. Entries written before this version did not record it: the export derives it and marks it `(inferred)`: an owner approval the same agent used within 15 minutes before the spend is credited only when that approval's request (`approval_requested`) names the same counterparty and amount (within 1%), and not when a denial or a failed attempt of that agent came in between; otherwise `policy (inferred)`. For other entries: `denied`, `approved <id> by …`, `used <id>`, the vote, and so on |
 | `policy_rules` | The [policy file](POLICY.md) rules that matched (space-separated); for a denial, its reasons |
 | `entry_hash` | The entry's hash in the chain: SHA-256 of the entry's canonical JSON without `hash`. Each entry's `prev` is the hash before it |
+| `decision` | **(1.4)** `allowed` (a spend), `denied` (a policy denial, an owner denial), `refused` (an x402 option or paid MCP answer Leeway does not pay), `needs approval` (a request), `approved` (an owner approval), `vote: approve` / `vote: deny`; empty for bookkeeping entries |
+| `approval_method` | **(1.4)** How a spend was allowed: `policy` (within limits), `grant`, `session`, `mandate`, `team` (approver votes), `safe owners`, or for an owner approval what its `approval_decided` entry carries: `passphrase` (signed with the owner key, unlocked with the owner passphrase on the CLI or a decision page), `passkey`, `telegram` (the owner chat's attestation), or the channel with `(no proof recorded)` for approvals written before the proof was recorded. `(inferred)` as in `approved_by`. On `approval_decided` and `approval_vote` rows: the same for that decision |
+| `screening` | **(1.4)** What [recipient screening](SCREENING.md) checked: for a spend written since 1.4, the lists it was screened against (`OFAC SDN 2026-12-02`, plus any extra list), `(skipped: LEEWAY_SANCTIONS_FILE)` when an extra list was skipped under `LEEWAY_SANCTIONS_ON_ERROR=open`, or `off`; for a refusal, `LISTED 0x… (OFAC SDN 2026-12-02)`. Empty for older entries (they did not record it) |
+| `chain_status` | **(1.4)** `verified` on every row of a normal export. With `--allow-broken`: `verified` up to the first bad entry, `BROKEN: <why>` on each line that fails the check, `unanchored (after the break at entry N)` on the lines after the first break that pass it on their own (nothing ties them to the start of the ledger any more) |
 
-**CSV.** RFC 4180 quoting. Lines that start with `#` are the header (format, the verified ledger head entry and hash, range, filter, totals, the privacy note) and the footer (how to re-verify). A text cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a spreadsheet never runs it as a formula.
+The first 14 columns are those of format `leeway-ledger-export/v1`, in the same order; v2 (1.4) appends the last four.
 
-**JSON.** `{ header, columns, rows, totals, footer }`. `totals` has the spends in the export: count, USD, and per day, per counterparty and per agent.
+**CSV.** RFC 4180 quoting. Lines that start with `#` are the header (format, the verified ledger head entry and hash, range, filter, totals, the privacy note) and the footer (how to re-verify). A text cell that starts with `=`, `+`, `-` or `@` (or a tab or carriage return) gets a leading `'`, so a spreadsheet never runs it as a formula; only real numbers (`seq`, `usd_value`) are left as they are. Times are ISO 8601 in UTC. **(1.4)** `usd_value` is written as a plain decimal: the shortest digits that read back as the value the ledger holds, never in exponent form (`0.0000001`, not `1e-7`), and the header total is the exact decimal sum of those cells (no floating-point steps). `amount` is the token amount as the ledger recorded it (a decimal string).
+
+**JSON.** `{ header, columns, rows, totals, footer }`. `totals` has the spends in the export: count, USD, and per day, per counterparty and per agent. `usd` is rounded to cents; **(1.4)** `usd_exact` is the exact decimal sum. `usd_value` in the rows stays a JSON number.
+
+**NDJSON (1.4).** One JSON object per line: `{"type":"header", …, "columns": […]}`, then one `{"type":"row", …}` per row with the columns in order, then `{"type":"totals", …}` and `{"type":"footer", …}`.
 
 **PDF.** A small dependency-free writer (PDF 1.4, the standard Helvetica and Courier fonts, nothing embedded, nothing fetched). The cover names the ledger head, the range and the filter, then the totals per day, per counterparty and per agent; the entry table follows, two lines per entry (the counterparty and the long hashes on the second). Every page footer carries the ledger head hash. The last lines say how to re-verify.
 
@@ -92,9 +105,45 @@ The head must be the one in the export, or a later head: the ledger only grows, 
 
 What the export does **not** prove: that the ledger is complete. The chain shows that nothing was changed after it was written, not that every spend reached it (a key used outside Leeway, threat model L1 and L18), and the head marker shows a truncation only while it was not rewritten with the ledger. Keep a copy of `ledger.jsonl` and `ledger.head.json`, or at least the head line of each export, outside the machine.
 
+## The manifest (1.4)
+
+With `--out` (or `--manifest`) the export gets a manifest next to it, `november.csv.manifest.json`:
+
+```json
+{ "payload": { "type": "leeway.ledger.export-manifest", "version": 1, "id": "lx_…", "created_at": "2026-12-01T09:00:00.000Z",
+    "export": { "format": "csv", "export_format": "leeway-ledger-export/v2", "file": "november.csv", "bytes": 48213, "sha256": "…" },
+    "ledger": { "verified": true, "entries": 214, "head_seq": 214, "head_hash": "6c1f…" },
+    "range": { … }, "filter": { … }, "rows": 96, "totals": { "spends": 61, "usd": "1834.5" },
+    "signer": { "alg": "Ed25519", "role": "issuer", "public_key": "…", "fingerprint": "AB:CD:…" } },
+  "signature": { "alg": "Ed25519", "public_key": "…", "value": "…" } }
+```
+
+The signature is Ed25519 over the line `leeway-ledger-export/v1/manifest` and the canonical JSON of the payload (the scheme of [Leeway Verified](VERIFIED.md) documents, with its own context line, so a manifest signature is never valid for a statement or a key document). The signer is in the payload, so it is signed too.
+
+An auditor checks it, on any machine, without Leeway's configuration:
+
+```bash
+leeway-mcp ledger verify-export november.csv \
+  --key <the owner key fingerprint, from the owner, out of band> \
+  --keys keys.json \
+  --ledger ledger.jsonl
+```
+
+| Check | Passes when |
+|---|---|
+| `file` | The file's SHA-256 and size are the manifest's |
+| `signature` | The Ed25519 signature verifies with the key the payload names. An unsigned manifest is a warning |
+| `key` | The signing key is the pinned one (`--key`: the owner key, or the issuer key itself), or an issuer key in force (not revoked, not rotated out at `created_at`) in the owner's [key document](VERIFIED.md) (`--keys`, the document the owner publishes at `/.well-known/leeway-verified.json`) signed by the pinned owner key. Nothing pinned is a warning |
+| `ledger-state` | The export was made from a verified ledger. An export made with `--allow-broken` **fails** here (the file matches, but it is not evidence that its entries are genuine); one made with `--allow-rewound` is a warning |
+| `ledger` | With `--ledger <copy of ledger.jsonl>`: the copy's hash chain verifies and holds the manifest's head entry with that hash (later entries are fine: the ledger only grows). Skipped without a copy |
+
+Exit 0 when nothing fails, 1 otherwise; `--json` prints the checks.
+
+**What it shows and what it does not.** The manifest binds the file to a ledger head and to a key: an edited row, a different file or a different head fails. It does not show that the ledger is complete (see above), and an issuer-key signature shows only that the export was made where that key is: the issuer key sits in the state directory unencrypted (as for Verified attestations), so anything that can read that directory can sign with it. For the strongest statement use `--sign owner` (the owner key, passphrase-protected, typed in a terminal).
+
 ## The MCP tool `ledger_export`
 
-Read-only, in every profile (`readonly`, `payments`, `full`). CSV or JSON for a range, at most `max_rows` (500) rows and about 200 KB per call, and at most 6 calls a minute per agent (the seventh answers `ok: false` with `retry_after_s`; page with `from_seq` and a range instead of repeating whole exports). When rows are left out the answer has `truncated: true` and `next_from_seq`: call again with `from_seq` set to it and the same range. Rows are built for the requested range only, from the cached verified snapshot. In multi-agent mode an agent exports only its own entries. A ledger that fails verification, or that went backwards, gives `ok: false` and the reason, and no rows. The owner makes PDFs with the CLI.
+Read-only, in every profile (`readonly`, `payments`, `full`). CSV or JSON for a range, at most `max_rows` (500) rows and about 200 KB per call, and at most 6 calls a minute per agent (the seventh answers `ok: false` with `retry_after_s`; page with `from_seq` and a range instead of repeating whole exports). When rows are left out the answer has `truncated: true` and `next_from_seq`: call again with `from_seq` set to it and the same range. Rows are built for the requested range only, from the cached verified snapshot. In multi-agent mode an agent exports only its own entries. A ledger that fails verification, or that went backwards, gives `ok: false` and the reason, and no rows (there is no `--allow-broken` or `--allow-rewound` for the tool). The owner makes PDFs, NDJSON and manifests with the CLI.
 
 ```json
 { "ok": true, "format": "csv", "rows": 500, "rows_in_range": 1240, "truncated": true, "next_from_seq": 501,

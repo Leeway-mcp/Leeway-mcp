@@ -2,6 +2,24 @@
 
 ## Server
 
+### Unreleased (branch `feat/ledger-export`, not merged into `next/1.4.0`, not on npm)
+
+Additions to the ledger export and to recipient screening, both shipped in 1.0.0. Tools: unchanged, 36; the `ledger_export` description now names the four new columns. No new dependency.
+
+#### Added
+- **Ledger export:** `--format ndjson`; `--from` / `--to` as names for `--since` / `--until`; format `leeway-ledger-export/v2`, which appends `decision`, `approval_method` (`passphrase`, `passkey`, `telegram`, `session`, `grant`, `mandate`, `team`, `policy`, `safe owners`, from what the ledger recorded), `screening` and `chain_status` to v1's 14 columns (unchanged, same order). In the MCP tool `ledger_export` too.
+- **`--allow-broken` (CLI only):** a ledger that fails verification can be exported as a forensic copy. Every line becomes a row with its chain status (`verified` up to the first bad entry, `BROKEN: <why>`, `unanchored` after the break), using the same per-line check as `ledger verify` (`policy.js` `ledgerAudit` reuses `lineProblem`). The header, totals and manifest say where the chain broke and what still verifies. The MCP tool still refuses a broken ledger, and spending stays stopped.
+- **Signed export manifest:** `--out f` also writes `f.manifest.json` (or `--manifest <file>`) with the file's SHA-256 and size, the ledger head (entry and hash), whether the ledger verified, the range, the filter and the exact total. It is signed with Ed25519 under its own context line (`leeway-ledger-export/v1/manifest`), by the Leeway Verified issuer key or the owner key (`--sign auto|owner|issuer|none`). If no key is available it is written unsigned, and the command says so.
+- **`leeway-mcp ledger verify-export <file>`:** checks an export against its manifest (file hash and size, the signature, the signer against `--key` or an owner key document `--keys`, and with `--ledger` that a copy of `ledger.jsonl` holds the manifest's head). It needs no local configuration. An export made with `--allow-broken` fails this check.
+- **Recipient screening:** `LEEWAY_SANCTIONS_FILE_SHA256` pins the extra list by the SHA-256 of its bytes (hashed and parsed in one read). `LEEWAY_SANCTIONS_ON_ERROR=closed|open` sets what happens when that extra list cannot be used. `closed` is the default: the server refuses to start. `open` screens with the bundled list alone and reports it in `doctor`, `sanctions status` and the ledger. Both settings are environment only. The bundled list always fails closed. `sanctions status` prints each list's file SHA-256 and addresses digest.
+- **Screening in the ledger:** every spend entry records what it was screened against (`screened`: list name, date and addresses digest, or a skipped extra list, or `{on: false}`). Refusals already carried `sanctioned`. Entries written before this change have no `screened` field.
+
+#### Changed
+- CSV `usd_value` is a plain decimal (the shortest digits of the recorded value, never `1e-7`). The CSV header total and the new `usd_exact` totals are exact decimal sums. JSON keeps `usd_value` as a number and `usd` rounded to cents, as before.
+- CSV formula guard: only real numbers are exempt from the leading `'`. Before this change, the `seq` and `usd_value` columns were exempt whatever their content, which mattered only for a broken ledger.
+
+Tests: `server/test/ledger-export-manifest.js` and `server/test/screening-pin.js` (new); `server/test/ledger-export.js` updated for v2.
+
 ### 1.4.0 (unreleased)
 
 Not on npm yet: everything below is on the `next/1.4.0` branch. What is in:

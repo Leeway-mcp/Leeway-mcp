@@ -424,7 +424,7 @@ From then on, a transaction that would need approval passes without one only if 
 | `list_intents` | Intent mandates: pending, active and recent, with the exact scope, spent and remaining USD and transactions left. Read-only |
 | `intent_status` | One intent request or mandate and its status (pending, active, used_up, expired, ended, unsigned, unrecorded). Read-only |
 | `verify_ledger` | Recomputes the ledger's hash chain and checks it against the head marker; reports the first edited, removed or inserted entry, or a ledger that went backwards (truncated or replaced). While either holds, spending stops; recovery: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md#when-the-ledger-fails-verification-or-went-backwards) |
-| `ledger_export` | The verified ledger as CSV or JSON rows for a range (time, seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by, rules matched, entry hash), with the ledger head, totals and how to re-verify. Size-capped and paged; refuses a ledger that fails verification. See [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md) |
+| `ledger_export` | The verified ledger as CSV or JSON rows for a range (time, seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by, rules matched, entry hash; on `feat/ledger-export`, not released: decision, approval method, screening, chain status), with the ledger head, totals and how to re-verify. Size-capped and paged; refuses a ledger that fails verification. See [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md) |
 | `spend_report` | Spend radar analytics from the verified ledger: a period grouped by day, counterparty, chain, tool, asset or hour, plus top merchants, approvals requested / approved / denied / expired, denials, grant and session use. Computes nothing from a ledger that fails verification |
 | `radar_alerts` | Spend radar anomaly alerts with their evidence (ledger seq numbers) and any radar pause in force. See [docs/RADAR.md](docs/RADAR.md) |
 | `verified_statement` | The owner-signed Leeway Verified statement of this agent's spending policy, with a local check and how to verify it, for the agent to show a merchant or auditor. Read-only: only the owner issues one. See [docs/VERIFIED.md](docs/VERIFIED.md) |
@@ -552,6 +552,7 @@ leeway-mcp ledger verify                      # the head the export names, or a 
 - **For the agent:** the read-only tool `ledger_export` returns CSV or JSON for a range, capped at 500 rows per call, paged with `from_seq`, at most 6 calls a minute per agent.
 - **A truncated ledger is refused** (the head marker `ledger.head.json` shows it) unless `--allow-rewound`, which marks the export; keep the head line of each export off the machine, since a marker rewritten with the ledger cannot show the cut ([docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md)).
 - **Privacy:** an export contains counterparties and amounts. Share it like a bank statement.
+- **On the `feat/ledger-export` branch (1.4, not released):** `--format ndjson`, `--from` / `--to`, four more columns (decision; approval method: passphrase, passkey, telegram, session, grant, …; what screening checked; chain status), USD values as plain decimals with an exact total, `--allow-broken` for a marked forensic copy of a ledger that fails verification, and a signed manifest next to `--out` (the file's SHA-256 and the ledger head) that an auditor checks with `leeway-mcp ledger verify-export`.
 
 Details and the re-verification steps: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md).
 
@@ -567,7 +568,7 @@ leeway-mcp sanctions check 0x…         # is this address listed?
 leeway-mcp sanctions update --out ~/.leeway-mcp/ofac-sdn.json   # refresh between releases, then LEEWAY_SANCTIONS_FILE=<that file>
 ```
 
-`LEEWAY_SANCTIONS=on|off` (default on while the list file is present; a config file can only turn it on). `LEEWAY_SANCTIONS_FILE` adds your own list (environment only). A missing or malformed list stops the server: screening fails closed. **Honest limits:** this is a convenience, not legal compliance advice. It checks one list as of its date, only 0x addresses, only what the simulation and calldata show. Lists change, so refresh regularly. [docs/SCREENING.md](docs/SCREENING.md).
+`LEEWAY_SANCTIONS=on|off` (default on while the list file is present; a config file can only turn it on). `LEEWAY_SANCTIONS_FILE` adds your own list (environment only); on the `feat/ledger-export` branch (1.4, not released) `LEEWAY_SANCTIONS_FILE_SHA256` pins it by hash and `LEEWAY_SANCTIONS_ON_ERROR=closed|open` (default closed) says whether a list that cannot be used stops the server or is skipped in favour of the bundled list, and every spend's ledger entry names the lists it was screened against. A missing or malformed list stops the server: screening fails closed. **Honest limits:** this is a convenience, not legal compliance advice. It checks one list as of its date, only 0x addresses, only what the simulation and calldata show. Lists change, so refresh regularly. [docs/SCREENING.md](docs/SCREENING.md).
 
 ## Pluggable signers (preview, since 0.9)
 
