@@ -422,6 +422,12 @@ check('card data: bidi controls and zero-width characters are removed; markup st
     const wl = WPORT ? await at(W) : { why: `no decisions process: ${wlog.slice(0, 200)}`, page: null };
     wild.kill();
     check('a decision listener bound to a wildcard address (0.0.0.0) answers no challenge (403) and gets no link; `leeway-mcp decisions` warns at start-up that loopback chat links are off', WPORT && wa.status === 403 && wl.page === null && /proved/.test(String(wl.why)) && /not a loopback address/.test(wlog), `${wa.status} ${wl.why}`);
+    {
+      const bh = decisions.decisionBindHint;
+      const six = bh('localhost', { address: '::1', port: 5555 }, 'http://127.0.0.1:5555');
+      const four = bh('localhost', { address: '127.0.0.1', port: 5555 }, 'http://[::1]:5555');
+      check('decisionBindHint: when localhost resolved to another loopback address than the base URL names, the start-up log says so and what to use; nothing when they match or the base URL is https', /localhost resolved to ::1/.test(String(six)) && String(six).includes('http://[::1]:5555') && /bind 127\.0\.0\.1/.test(String(six)) && /localhost resolved to 127\.0\.0\.1/.test(String(four)) && String(four).includes('http://127.0.0.1:5555') && bh('localhost', { address: '127.0.0.1', port: 5555 }, 'http://127.0.0.1:5555') === null && bh('127.0.0.1', { address: '127.0.0.1', port: 5555 }, 'http://127.0.0.1:9') === null && bh('localhost', { address: '::1', port: 5555 }, 'https://leeway.example.com') === null && bh('0.0.0.0', { address: '0.0.0.0', port: 5555 }, 'http://127.0.0.1:5555') === null && bh('localhost', { address: '::1', port: 5555 }, '') === null, `${six} / ${four}`);
+    }
     check('decisionHostWarning: none for 127.0.0.1, ::1 or localhost (it binds to a loopback address), a warning for 0.0.0.0, :: and a LAN address', ['127.0.0.1', '::1', 'localhost', 'LOCALHOST', 'localhost.'].every((h) => decisions.decisionHostWarning(h) === null) && ['0.0.0.0', '::', '192.168.1.5'].every((h) => /not a loopback address/.test(String(decisions.decisionHostWarning(h)))));
   }
   // a container or a remote session: the challenge would run in another network namespace or on another machine

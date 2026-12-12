@@ -567,6 +567,22 @@ export function decisionHostWarning(host) {
   if (loopbackIp(h) || h === 'localhost') return null;
   return `warning: the decision listener is bound to ${String(host).slice(0, 64)}, not a loopback address: it answers no decision-page challenge, so chat-client links on a loopback LEEWAY_DECISION_BASE_URL (the MCP Apps card button, elicitation prompts) are off; bind to 127.0.0.1, or use an https base URL`;
 }
+/**
+ * The start-up warning for a loopback listener whose bound address is not the one a plain-http loopback
+ * LEEWAY_DECISION_BASE_URL names (typically `localhost` resolving to ::1 while the base URL says 127.0.0.1): the challenge
+ * there gets no answer from it, so no chat-client link. Null when they match or the base URL is not plain-http loopback.
+ */
+export function decisionBindHint(host, boundAt, base = decisionBaseUrl()) {
+  const bound = normAddr(boundAt?.address), port = boundAt?.port;
+  if (!loopbackIp(bound) || !base) return null;
+  let u;
+  try { u = new URL(base); } catch { return null; }
+  const want = normAddr(u.hostname);
+  if (u.protocol !== 'http:' || !loopbackIp(want) || want === bound) return null;
+  const at = `http://${bound.includes(':') ? `[${bound}]` : bound}:${port}`;
+  const why = normAddr(host).replace(/\.$/, '') === 'localhost' ? `localhost resolved to ${bound}` : `the decision listener is bound to ${bound}`;
+  return `warning: ${why}, but LEEWAY_DECISION_BASE_URL names ${want}: nothing there answers the decision-page challenge, so no chat-client link; use ${at} as the base URL or bind 127.0.0.1`;
+}
 const normAddr = (a) => String(a ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:(?=\d{1,3}(\.\d{1,3}){3}$)/, '');
 const listenerState = { failed: null /* code of the last failed start of this process's decision listener */, transport: null /* 'http' in HTTP transport mode */ };
 const attested = new Map(); // "addr port" -> { ok, at }

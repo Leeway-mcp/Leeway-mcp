@@ -129,6 +129,8 @@ Every text field is cleaned server-side (control, format, private-use, unassigne
 - the `openExternal` fallback on method-not-found only; no fallback and no URL shown after a refusal, a host policy error, another error, an error result or a timeout; and that only the expected messages are ever sent;
 - the doctor row.
 
+**CI.** The loopback checks expect a runner that is not a container: inside one (any `remoteSession` sign, such as `/.dockerenv`, a container cgroup or `KUBERNETES_SERVICE_HOST`) loopback chat links are refused by design, and those checks fail. Run these suites on a VM runner (GitHub-hosted runners are VMs), not in a container job.
+
 The 1.0 card's suite (`test/mcp-apps.js`) passes unchanged. The elicitation suite (`test/elicit.js`) adds one check: another process on the loopback base port gets no elicitation and never receives a token.
 
 ## 9. Open questions
