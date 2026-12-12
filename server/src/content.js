@@ -36,8 +36,10 @@ export const formats = {
   cli: { esc: (s) => String(s), bold: (s) => String(s), code: (s) => String(s) },
 };
 
-// the bounds of telegram.js approvalText: a request cannot make a message unbounded
-const cut = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// the bounds of telegram.js approvalText: a request cannot make a message unbounded. Every field is one line: a line
+// break or tab in request-carried text (a summary, a reason, a merchant's text) becomes a space, so it cannot start a
+// line of its own that reads like one the server wrote (telegram.js cut and rcut do the same)
+const cut = (v, n) => { const t = String(v ?? '').replace(/[\r\n\t]+/g, ' '); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 // `total`: the full count when the stored list was already cut (approvals.js boundedDetails *_total)
 const cutList = (xs, each, k = 10, total = null) => { const n = Math.max(total ?? 0, xs?.length ?? 0); return (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + (n > Math.min(k, xs?.length ?? 0) ? `; +${n - Math.min(k, xs?.length ?? 0)} more` : ''); };
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);

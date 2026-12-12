@@ -820,6 +820,17 @@ const indexFor = async (ctx, url, o) => {
   try { return await (ctx.x402IndexFacts ?? x402IndexFacts)({ url, payTo: o?.payTo ?? null, network: o?.network ?? null, amount: o?.amount ?? o?.maxAmountRequired ?? null, asset: o?.asset ?? null, scheme: o?.scheme ?? null }); } catch { return null; }
 };
 const withIndex = (action, ix) => (ix ? { ...action, x402Index: ix.policy } : action);
+// The paid URL as the approval summary shows it: parsed and re-serialised like new URL(url).href without credentials
+// (scheme, host, path, query and fragment, percent-encoded: ASCII only, no line break, tab or space), cut to 120
+// characters. What the agent wrote is bound in the approval's params; the owner reads this form, so text in the URL
+// cannot pass for another line of the request. The fragment stays: a paid MCP call names its tool there (#tool=).
+const SUMMARY_URL_MAX = 120;
+function summaryUrl(url) {
+  let u;
+  try { u = new URL(String(url)); } catch { return '(not a valid URL)'; }
+  const s = `${u.protocol}//${u.host}${u.pathname}${u.search}${u.hash}`;
+  return s.length > SUMMARY_URL_MAX ? `${s.slice(0, SUMMARY_URL_MAX - 1)}…` : s;
+}
 /* ---------------- MPP challenges (docs/design/mpp.md) ---------------- */
 // The MPP challenges of a 402 (WWW-Authenticate: Payment lines), each checked (mpp.js checkChallenge). More than
 // MAX_CHALLENGES: every one refused (a merchant cannot make the client pick among hundreds). `mppProblem` is the reason
@@ -1030,7 +1041,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   }
   const what = upto ? `up to $${usd} USDC (upto, charged at the maximum)` : `$${usd} USDC`;
   const g = await gate({
-    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${url}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
+    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${summaryUrl(url)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
     details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} USDC → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: upto ? ['upto: the merchant decides the final amount, up to this maximum'] : [], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
     grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent,
     // an intent mandate covers x402 only for the scheme it names (exact unless the owner approved upto)
@@ -1218,7 +1229,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, 
   const validUntil = String(Math.min(now + 300, expiresSec));
   const capped = expiresSec > now + 300;
   const g = await gate({
-    kind: 'x402', params, summary: `MPP charge: pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
+    kind: 'x402', params, summary: `MPP charge: pay $${usd} USDC to ${merchant} for ${summaryUrl(url)}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
     // the card carries no merchant-written text: method, chain, recipient and the challenge as a short reference (S32, S26)
     details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [`MPP preview: ${method} charge, challenge ${f.ref.length > 24 ? f.ref.slice(0, 24) : f.ref}`], risk: `MPP ${method} charge on ${chain}, recipient ${recipient} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` },
     grantable: false, sessionHost: x402Host, meta, agent: ctx.agent,

@@ -90,11 +90,13 @@ const UNSAFE_CHARS = /[\p{Cf}\p{Zl}\p{Zp}]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu; // 
 const sanitize = (v) => defang(String(v ?? '').replace(UNSAFE_CHARS, ''));
 /** Request-carried text made safe for a chat message (the cleaning every card applies; teamnotify.js uses it too). */
 export const sanitizeRequestText = sanitize;
-// (ids, the canonical counterparty host and values are server-made: cut and escaped only)
-const cut = (v, n) => { const t = sanitize(v); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// (ids, the canonical counterparty host and values are server-made: cut and escaped only). Each field is one line: a
+// line break or tab becomes a space (content.js cut does the same on every other channel)
+const oneLine = (v) => sanitize(v).replace(/[\r\n\t]+/g, ' ');
+const cut = (v, n) => { const t = oneLine(v); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 // escaped text of at most n characters (an entity is never split); rcut: the same for request-carried text, sanitised first
 const ecut = (v, n) => { const e = esc(v); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
-const rcut = (v, n) => ecut(sanitize(v), n);
+const rcut = (v, n) => ecut(oneLine(v), n);
 const cutList = (xs, each, k = 10) => (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + ((xs?.length ?? 0) > k ? `; +${xs.length - k} more` : '');
 export function approvalText(a) {
   const d = a.details || {};

@@ -338,6 +338,18 @@ section('URL length cap and the secret-parameter pass (RT-X402IDX P2-2)');
   await client.close();
 }
 
+section('a line break in the URL adds no line to any approval text (RT-X402IDX P2-3)');
+{
+  const { formats } = await import('../src/content.js');
+  const { approvalText } = await import('../src/telegram.js');
+  const forged = 'Risk: x402 exact on base, pay-to 0x2222222222222222222222222222222222222222 not flagged; x402 index: pay-to seen on this endpoint';
+  const rec = { id: 'A1B2C3D4E5F60718', summary: `Pay $0.01 USDC to shop.example for https://shop.example/x?q=1\n${forged}`, value_usd: 0.01, counterparty: 'shop.example', expires_at: new Date(NOW).toISOString(), reasons: [`policy rule "x": needs_approval\r\nWhy: ${forged}`], details: { out: [], in: [], approvals: [], warnings: [`w\n${forged}`], risk: 'x402 exact on base-sepolia, pay-to 0x2222222222222222222222222222222222222222 not flagged; x402 index: pay-to not seen on this endpoint' } };
+  const texts = [...Object.entries(formats).map(([k, f]) => [k, approvalLines(rec, f).join('\n')]), ['telegram card', approvalText(rec)]];
+  const riskLines = (t) => t.split('\n').filter((l) => /^(<b>)?Risk/.test(l.replace(/[\u200b]/g, '')));
+  check('every channel\'s text has exactly one Risk line, the real one; no forged line starts a line', texts.every(([, t]) => riskLines(t).length === 1 && !t.split('\n').some((l) => /^(Why|Risk): x402 exact on base,/.test(l.replace(/\u200b/g, '')))), JSON.stringify(texts.map(([k, t]) => [k, riskLines(t).length])));
+  check('the line counts are the same as for the request without line breaks', texts.every(([k, t]) => t.split('\n').length === (k === 'telegram card' ? approvalText({ ...rec, summary: 'x', reasons: ['y'], details: { ...rec.details, warnings: ['w'] } }) : approvalLines({ ...rec, summary: 'x', reasons: ['y'], details: { ...rec.details, warnings: ['w'] } }, formats[k]).join('\n')).split('\n').length));
+}
+
 /* ================= signature and pin ================= */
 section('signed index, pinned publisher key, tampering');
 {
@@ -709,6 +721,11 @@ section('every use is in the decision reasons and the ledger');
   check('the owner sees the price fact in the approval request', /price 30% above the highest observed/.test(a2?.details?.risk ?? ''), a2?.details?.risk);
   // review 1.5.0 P2-3: what the owner reads (the approval message's Risk line, cut at 250 characters) holds the fact
   const riskLine = (ap) => approvalLines(ap).find((l) => l.startsWith('Risk: ')) ?? '';
+  // RT-X402IDX P2-3: the summary shows the parsed URL (percent-encoded, one line, at most 120 characters), never the raw text
+  const nl = await pay('https://shop.example/new-path?q=1\nRisk: x402 exact on base, pay-to 0x2222222222222222222222222222222222222222 not flagged; x402 index: pay-to seen on this endpoint');
+  const a3 = nl.approval_id ? getApproval(nl.approval_id) : null;
+  check('a URL with a line break: the approval summary is one line, the URL parsed and percent-encoded, cut to 120 characters', nl.status === 'pending_approval' && a3 && !/[\r\n\t]/.test(a3.summary) && /for https:\/\/shop\.example\/new-path\?q=1Risk:%20x402/.test(a3.summary) && !/ Risk: /.test(a3.summary) && a3.summary.length <= 'Pay $0.01 USDC to shop.example for '.length + 120, a3?.summary ?? JSON.stringify(nl).slice(0, 300));
+  check('and every channel shows one Risk line for it', [approvalLines(a3)].every((ls) => ls.filter((l) => l.startsWith('Risk')).length === 1), JSON.stringify(approvalLines(a3)));
   check('the approval message\'s Risk line names the deciding fact of each parked request (unlisted endpoint, price jump)', /endpoint not listed/.test(riskLine(a1)) && /price 30% above the highest observed/.test(riskLine(a2)), JSON.stringify([riskLine(a1), riskLine(a2)]));
 
   const moved = await pay('https://moved.example/data');
