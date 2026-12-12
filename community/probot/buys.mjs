@@ -5,8 +5,8 @@
 // What it does: polls eth_getLogs for Uniswap v4 Swap events of the Pons LEEWAY/ETH pool on the v4 PoolManager (Robinhood
 // Chain), only for blocks with at least N confirmations, from a block cursor kept in the data dir (a restart neither
 // replays nor skips). A buy is ETH into the pool and LEEWAY out to the trader (the trader is read from the LEEWAY Transfer
-// logs of the same transaction). Each buy over the minimum is posted, in HTML, to the configured chats only; several buys
-// a minute are batched into one message. Sells are ignored unless PROBOT_BUY_SELLS=1. Buys by the deployer wallet are the
+// logs of the same transaction). Each buy over the minimum is posted, in HTML, to the configured chats only, one message
+// per buy (at most PROBOT_BUY_BATCH_PER_MIN a minute; the rest wait; PROBOT_BUY_BATCH=1 batches them instead). Sells are ignored unless PROBOT_BUY_SELLS=1. Buys by the deployer wallet are the
 // team's buy-and-burn and are labelled "🔥 buy & burn (team)" (or hidden with PROBOT_BUY_TEAM=hide).
 //
 // Each post asks the runner for an animation (send's third argument: { animation: 'buy' | 'burn' | null }): the gold "BUY"
@@ -59,7 +59,8 @@ export const PRICE_SOURCES = Object.freeze([
 export const BUY_DEFAULTS = Object.freeze({
   minEth: '0.001', // smaller buys are not posted
   confirmations: 2, // blocks on top before a block is read (Robinhood Chain makes about 10 blocks a second)
-  batchPerMin: 4, // more messages than this a minute (per chat) and the waiting buys go out as one message
+  batchPerMin: 18, // at most this many messages a minute per chat (Telegram allows about 20); the rest wait for the next minute
+  batch: false, // PROBOT_BUY_BATCH=1: above the limit, the waiting buys go out together as one message instead of waiting
   pollMs: 15_000,
   maxRange: 10_000, // blocks per eth_getLogs call (about 17 minutes of chain)
   barStepEth: '0.01', // one emoji per 0.01 ETH
@@ -120,6 +121,7 @@ export function parseBuyConfig(env = {}) {
     sells: flag('PROBOT_BUY_SELLS'),
     team: team === 'hide' ? 'hide' : 'label',
     batchPerMin: int('PROBOT_BUY_BATCH_PER_MIN', BUY_DEFAULTS.batchPerMin, 1, 20),
+    batch: flag('PROBOT_BUY_BATCH'),
     pollMs: int('PROBOT_BUY_POLL_SEC', BUY_DEFAULTS.pollMs / 1000, 5, 600) * 1000,
     maxAgeMs: int('PROBOT_BUY_MAX_AGE_MIN', BUY_DEFAULTS.maxAgeMin, 1, 7 * 24 * 60) * 60_000,
     maxRange: int('PROBOT_BUY_MAX_RANGE', BUY_DEFAULTS.maxRange, 10, 100_000),
@@ -279,7 +281,9 @@ export function fmtUsd(n) {
   return `~$${commas(Math.round(n).toString())}`;
 }
 export const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const addrLink = (a) => (isAddr(a) ? `<a href="${EXPLORER}/address/${a}">${shortAddr(a)}</a>` : 'unknown');
+/** The short address with word joiners (U+2060) around the ellipsis, so Telegram never wraps it in the middle. */
+const WJ = '\u2060';
+const addrLink = (a) => (isAddr(a) ? `<a href="${EXPLORER}/address/${a}">${a.slice(0, 6)}${WJ}…${WJ}${a.slice(-4)}</a>` : 'unknown');
 const txLink = (h, label = 'Transaction') => (isHash(h) ? `<a href="${EXPLORER}/tx/${h.toLowerCase()}">${esc(label)}</a>` : '');
 
 /** Market cap in ETH from the pool price (sqrtPriceX96 of token1/token0 = LEEWAY per ETH) × circulating supply. */
@@ -378,10 +382,10 @@ export function formatBatch(trades, ctx = {}) {
   for (const t of trades.slice(0, MAX_BATCH_LINES)) {
     const who = addrLink(t.trader);
     const ago = agoText(ctx, t.time);
-    const tail = ` · ${who} · ${txLink(t.tx, 'tx')}${ago ? ` · ${ago}` : ''}`;
-    if (t.side === 'buy' && t.team) lines.push(`🔥 buy &amp; burn (team): ${fmtEth(t.ethWei)} ETH → ${fmtTokens(t.leewayWei)} LEEWAY${tail}`);
-    else if (t.side === 'buy') lines.push(`🟢 ${fmtEth(t.ethWei)} ETH → ${fmtTokens(t.leewayWei)} LEEWAY${tail}`);
-    else lines.push(`🔴 ${fmtTokens(t.leewayWei)} LEEWAY → ${fmtEth(t.ethWei)} ETH${t.team ? ' (team wallet)' : ''}${tail}`);
+    const tail = `↳ ${who} · ${txLink(t.tx, 'tx')}${ago ? ` · ${ago}` : ''}`; // second line, so the first never wraps
+    if (t.side === 'buy' && t.team) lines.push(`🔥 buy &amp; burn (team): <b>${fmtEth(t.ethWei)} ETH</b> → ${fmtTokens(t.leewayWei)} LEEWAY`, tail);
+    else if (t.side === 'buy') lines.push(`🟢 <b>${fmtEth(t.ethWei)} ETH</b> → ${fmtTokens(t.leewayWei)} LEEWAY`, tail);
+    else lines.push(`🔴 ${fmtTokens(t.leewayWei)} LEEWAY → <b>${fmtEth(t.ethWei)} ETH</b>${t.team ? ' (team wallet)' : ''}`, tail);
   }
   if (trades.length > MAX_BATCH_LINES) lines.push(`… and ${trades.length - MAX_BATCH_LINES} more`);
   const sum = (xs) => xs.reduce((s, t) => s + BigInt(t.ethWei), 0n);
@@ -652,7 +656,7 @@ export function createBuyFeed(o) {
     const t = now(); const xs = (sentAt.get(chat) || []).filter((x) => t - x < 60_000); sentAt.set(chat, xs); return xs.length;
   };
 
-  /** Posts what is waiting, per chat: one message per trade while under the limit, else one batched message. */
+  /** Posts what is waiting, per chat: one message per trade, at most batchPerMin a minute (PROBOT_BUY_BATCH=1: above it, one batched message). */
   async function flush() {
     const t = now();
     const before = st.pending.length;
@@ -678,8 +682,11 @@ export function createBuyFeed(o) {
       const mine = st.pending.filter((p) => p.left.includes(chat));
       if (!mine.length) continue;
       const used = windowCount(chat);
-      if (used >= cfg.batchPerMin) continue; // the minute is full: wait, then batch
-      const groups = mine.length + used <= cfg.batchPerMin ? mine.map((p) => [p]) : [mine];
+      if (used >= cfg.batchPerMin) continue; // the minute is full: wait
+      // one message per trade, oldest first, up to the minute's limit; the rest wait for the next minute
+      // (PROBOT_BUY_BATCH=1: above the limit they go out together as one message instead)
+      const room = cfg.batchPerMin - used;
+      const groups = mine.length <= room ? mine.map((p) => [p]) : cfg.batch ? [mine] : mine.slice(0, room).map((p) => [p]);
       for (const g of groups) {
         const text = g.length === 1 ? formatTrade(g[0], c) : formatBatch(g, c);
         try {

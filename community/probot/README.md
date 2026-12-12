@@ -105,8 +105,9 @@ Enabling it on the live container: [docs/OPS-DEPLOY.md, 2a.8](../../docs/OPS-DEP
   of the trade. A fee event with a non-zero first word (a part whose recipient is not known) gives no line. The 30%
   protocol share is a constant (`PROTOCOL_SHARE_BPS`) checked against the sweeps on 2026-12-12; if Pons changes the split,
   update it.
-- **Limits:** buys under `PROBOT_BUY_MIN_ETH` (0.001) are not posted. Per chat, at most `PROBOT_BUY_BATCH_PER_MIN` (4)
-  messages a minute: when more are waiting, they go out as one batched message (12 lines, then "and N more", with totals).
+- **Limits:** buys under `PROBOT_BUY_MIN_ETH` (0.001) are not posted. Every buy is its own message. Per chat, at most `PROBOT_BUY_BATCH_PER_MIN`
+  (18) messages a minute: when more are waiting, the rest go out in the next minute, oldest first. With `PROBOT_BUY_BATCH=1`
+  they go out instead as one batched message (12 entries, then "and N more", with totals).
 - **Where:** only the group ids in `PROBOT_BUY_CHATS` (negative numbers; positive user ids and @names are refused, so the
   feed can never DM). The runner checks the chat again before sending. The bot-only runner posts only while its Telegram
   polling works (a 409 Conflict means another process holds the token, and the feed pauses), so the two services never
@@ -248,7 +249,8 @@ PROBOT_HEARTBEAT=/tmp/probot.alive node probot/bot.mjs --health   # exit 0 when 
 | `PROBOT_BUY_CONFIRMATIONS` | `2` | blocks on top before a block is read |
 | `PROBOT_BUY_SELLS` | off | `1` also posts sells |
 | `PROBOT_BUY_TEAM` | `label` | `hide` leaves the team's buy-and-burn buys out |
-| `PROBOT_BUY_BATCH_PER_MIN` | `4` | messages a minute per chat before buys are batched |
+| `PROBOT_BUY_BATCH_PER_MIN` | `18` | messages a minute per chat; above it the rest wait for the next minute |
+| `PROBOT_BUY_BATCH` | off | `1`: above the limit, the waiting buys go out as one batched message instead of waiting |
 | `PROBOT_BUY_POLL_SEC` | `15` | seconds between reads |
 | `PROBOT_BUY_MAX_RANGE` | `10000` | blocks per `eth_getLogs` call (about 17 minutes of chain) |
 | `PROBOT_BUY_MAX_AGE_MIN` | `60` | buys found later than this after they happened go to `/buys` only |

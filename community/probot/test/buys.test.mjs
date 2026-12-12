@@ -131,7 +131,7 @@ const tok = (n) => BigInt(n) * E18;
   check('off by default: no PROBOT_BUY_CHATS → enabled false, no chats', off.enabled === false && off.chats.length === 0);
   check('createBuyFeedFromEnv with an empty environment → null (no feed, no RPC)', createBuyFeedFromEnv({ env: {}, log }) === null);
   const c = parseBuyConfig({ PROBOT_BUY_CHATS: `${CHAT}, ${CHAT2} ${CHAT}` });
-  check('defaults: min 0.001 ETH, 2 confirmations, sells off, team buys labelled, batch above 4 a minute', c.enabled && c.chats.length === 2 && c.minWei === eth('0.001') && c.confirmations === 2 && c.sells === false && c.team === 'label' && c.batchPerMin === 4);
+  check('defaults: min 0.001 ETH, 2 confirmations, sells off, team buys labelled, one message per buy, at most 18 a minute, no batching', c.enabled && c.chats.length === 2 && c.minWei === eth('0.001') && c.confirmations === 2 && c.sells === false && c.team === 'label' && c.batchPerMin === 18 && c.batch === false);
   const bad = parseBuyConfig({ PROBOT_BUY_CHATS: '123456789 @leewaychat -12 abc', PROBOT_BUY_MIN_ETH: 'lots', PROBOT_BUY_CONFIRMATIONS: '-1' });
   check('never a user: positive ids, @names and junk are refused (no DM target can be configured)', bad.enabled === false && bad.chats.length === 0 && bad.errors.length >= 5 && bad.minWei === eth('0.001') && bad.confirmations === 2, JSON.stringify(bad.errors));
   const o = parseBuyConfig({ PROBOT_BUY_CHATS: CHAT, PROBOT_BUY_MIN_ETH: '0.05', PROBOT_BUY_SELLS: '1', PROBOT_BUY_TEAM: 'hide', PROBOT_BUY_CONFIRMATIONS: '5', PROBOT_BUY_BATCH_PER_MIN: '2', PROBOT_BUY_MAX_RANGE: '500' });
@@ -182,7 +182,7 @@ const htmlOk = (t) => {
   const lines = m.split('\n');
   check('buy message: bold first line with an emoji, then the bar', lines[0] === '🟢 <b>$LEEWAY buy</b>' && /^(?:🟢)+$/u.test(lines[1]), lines.slice(0, 2).join(' | '));
   check('buy message: ETH spent with ~USD, LEEWAY received, buyer short address → Blockscout, tx link', m.includes('💸 Spent: <b>0.25 ETH</b> (~$500)') && m.includes('🪙 Received: <b>24,000,123 LEEWAY</b>')
-    && m.includes(`👤 Buyer: <a href="https://robinhoodchain.blockscout.com/address/${addr(0xbeef)}">0x0000…beef</a>`) && m.includes(`<a href="https://robinhoodchain.blockscout.com/tx/0x${'ab'.repeat(32)}">Transaction</a>`), m);
+    && m.includes(`👤 Buyer: <a href="https://robinhoodchain.blockscout.com/address/${addr(0xbeef)}">0x0000\u2060…\u2060beef</a>`) && m.includes(`<a href="https://robinhoodchain.blockscout.com/tx/0x${'ab'.repeat(32)}">Transaction</a>`), m);
   check('buy message: market cap from pool price × (1B − dEaD), in USD and ETH', m.includes('📊 Market cap: <b>~$18,622</b> (9.31 ETH)'), m);
   const noUsd = formatTrade(t, { ...ctx, ethUsd: null }); feedTexts.push(noUsd);
   check('no ETH/USD price → no USD anywhere; market cap in ETH only', !/\$\d|~\$/.test(noUsd) && noUsd.includes('📊 Market cap: <b>9.31 ETH</b>'), noUsd);
@@ -357,11 +357,22 @@ const htmlOk = (t) => {
 /* ---------- 8. batching ---------- */
 {
   price.mode = 'ok';
-  const chain = makeChain(); const { feed, sent } = mkFeed(chain, { PROBOT_BUY_BATCH_PER_MIN: '4' });
+  {
+    // default: every buy is its own message; above the minute's limit the rest wait, never merged
+    const ch = makeChain(); const d = mkFeed(ch, { PROBOT_BUY_BATCH_PER_MIN: '4' });
+    await d.feed.tick(); const h0 = ch.head;
+    for (let i = 0; i < 6; i++) ch.swap({ block: h0 + 1 + i, eth: -eth(`0.0${i + 1}`), lw: tok(1_000_000 * (i + 1)), from: addr(0xe0 + i) });
+    ch.head = h0 + 10; await d.feed.tick();
+    check('default: 6 buys at once with a limit of 4 a minute → 4 single posts, oldest first, 2 waiting', d.sent.length === 4 && d.sent.every((s, i) => s.text.startsWith('🟢 <b>$LEEWAY buy</b>') && s.text.includes(`💸 Spent: <b>0.0${i + 1} ETH</b>`)) && d.feed.state().pending.length === 2, d.sent.map((s) => s.text.split('\n')[0]).join(' | '));
+    clock += 61_000; await d.feed.tick();
+    check('…and the 2 go out one by one the next minute (6 posts, no batch)', d.sent.length === 6 && /0\.05 ETH/.test(d.sent[4].text) && /0\.06 ETH/.test(d.sent[5].text) && !d.sent.some((s) => /\$LEEWAY buys/.test(s.text)) && d.feed.state().pending.length === 0);
+    feedTexts.push(...d.sent.map((s) => s.text));
+  }
+  const chain = makeChain(); const { feed, sent } = mkFeed(chain, { PROBOT_BUY_BATCH_PER_MIN: '4', PROBOT_BUY_BATCH: '1' });
   await feed.tick(); const h = chain.head;
   for (let i = 0; i < 6; i++) chain.swap({ block: h + 1 + i, eth: -eth(`0.0${i + 1}`), lw: tok(1_000_000 * (i + 1)), from: addr(0xf0 + i) });
   chain.head = h + 10; await feed.tick();
-  check('6 buys at once with a limit of 4 a minute → one batched message listing all 6', sent.length === 1 && /6 \$LEEWAY buys/.test(sent[0].text) && (sent[0].text.match(/^🟢 0\.0/gm) || []).length === 6, sent.map((s) => s.text).join(' | '));
+  check('6 buys at once with a limit of 4 a minute → one batched message listing all 6', sent.length === 1 && /6 \$LEEWAY buys/.test(sent[0].text) && (sent[0].text.match(/^🟢 <b>0\.0/gm) || []).length === 6 && (sent[0].text.match(/^↳ <a /gm) || []).length === 6, sent.map((s) => s.text).join(' | '));
   clock += 5_000;
   chain.swap({ block: h + 11, eth: -eth('0.07'), lw: tok(7_000_000), from: addr(0xf7) });
   chain.swap({ block: h + 12, eth: -eth('0.08'), lw: tok(8_000_000), from: addr(0xf8) });
@@ -823,7 +834,7 @@ function mkBotFeed(chain, env = {}, { tg = makeTgA(), cacheFile = null, stateFil
   check('live buy: the post carries "Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)"; the buy without a fee event has no line', sent.length === 2 && sent[0].text.includes('🧑‍💻 Dev fee (3.7%): <b>≈ $3.73</b> (0.00186 ETH)') && /0\.02 ETH/.test(sent[1].text) && !/Dev fee/.test(sent[1].text), sent.map((x) => x.text).join(' | '));
   check('no extra RPC call for the dev fee: one eth_getLogs and one receipt per transaction, as before', perMethod('eth_getLogs') === 1 && perMethod('eth_getTransactionReceipt') === 2, chain.calls.slice(calls0).join(','));
   feedTexts.push(...sent.map((x) => x.text));
-  const bc = makeChain(); const bf = mkFeed(bc, { PROBOT_BUY_BATCH_PER_MIN: '1' });
+  const bc = makeChain(); const bf = mkFeed(bc, { PROBOT_BUY_BATCH_PER_MIN: '1', PROBOT_BUY_BATCH: '1' });
   await bf.feed.tick(); const hb = bc.head;
   for (let i = 0; i < 3; i++) bc.swap({ block: hb + 1 + i, eth: -eth('0.0483'), lw: tok(6_000_000), from: addr(0xdb0 + i), fee: { hookFee: eth('0.0005'), creatorTax: eth('0.0015') } });
   bc.head = hb + 10; clock += 1000; await bf.feed.tick();
