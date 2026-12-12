@@ -10,6 +10,7 @@
 // intent_status for the request on screen, only https://t.me/<bot> through ui/open-link, no ui/message or
 // ui/update-model-context, refresh and polling, teardown; the static HTML and its CSP (hash-pinned inline code, no
 // network, no frames, no forms, no external scripts); team mode and Telegram deep links; config (env-only); stdio boot.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

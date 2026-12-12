@@ -2,6 +2,7 @@
 // rule, a tampered ledger that refuses analytics, dedup and rate limiting, the digest format, a rule in
 // LEEWAY_RADAR_PAUSE_ON making a payment park, and no secret in any owner message. A local mock x402 merchant and
 // test/fixtures/chain-stub.mjs answer everything; Telegram and the webhook are captured in-process.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { spawn, spawnSync } from 'node:child_process';
@@ -274,7 +275,7 @@ const pauseCfg = { ...loadRadarConfig({ LEEWAY_RADAR_PAUSE_ON: 'denial_burst', L
 check('LEEWAY_RADAR_PAUSE_ON parses rule names (unknown names are configuration errors)', pauseCfg.pauseOn.join() === 'denial_burst' && pauseCfg.pauseMin === 30 && loadRadarConfig({ LEEWAY_RADAR_PAUSE_ON: 'denial_burst,nonsense' }).errors.length === 1 && loadRadarConfig({ LEEWAY_RADAR_PAUSE_ON: 'all' }).cfg.pauseOn.length === RULES.length);
 check('before the burst: a micro-payment is allowed', evaluate({ valueUsd: 0.5, merchant: 'api.example.com' }).decision === 'allow');
 for (let i = 0; i < 5; i++) {
-  const r = await payX402(ctx, { url: `http://bad.example/p/${i}`, fetchImpl: async () => new Response(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo: '0x3333333333333333333333333333333333333333', maxAmountRequired: '10000', resource: '/', maxTimeoutSeconds: 60 }] }), { status: 402, headers: { 'Content-Type': 'application/json' } }) });
+  const r = await payX402(ctx, { url: `https://bad.example/p/${i}`, fetchImpl: async () => new Response(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo: '0x3333333333333333333333333333333333333333', maxAmountRequired: '10000', resource: '/', maxTimeoutSeconds: 60 }] }), { status: 402, headers: { 'Content-Type': 'application/json' } }) });
   if (r.status !== 'blocked') check('denylisted merchant is blocked', false, r.status);
 }
 const denials = ledgerSnapshot().entries.filter((e) => e.kind === 'policy_denied');

@@ -33,6 +33,7 @@ import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { payX402 } from './execute.js';
+import { urlError, guardedFetch } from './outbound.js';
 import { recordEvent, normCounterparty, ledgerHasPaidMcpSpend } from './policy.js';
 import { configErrors } from './config.js';
 import { showDiff } from './lookalike-core.js';
@@ -63,40 +64,42 @@ const MAX_ARGS_CHARS = 65536;
 const MAX_ACCEPTS = 8;
 /** A challenge larger than this (as JSON) is refused: no honest PaymentRequired is near it. */
 export const MAX_CHALLENGE_CHARS = 65536;
-const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h) || h === '[::1]';
-// IP literals of this machine or a private network (the WHATWG parser has already normalised IPv4 forms like 0x7f.1)
-function privateLiteral(h) {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  if (h.startsWith('[')) {
-    const v6 = h.slice(1, -1);
-    return v6 === '::1' || v6 === '::' || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith('::ffff:');
-  }
-  return h === 'localhost' || h.endsWith('.localhost');
-}
 /**
  * Why `serverUrl` cannot be a paid MCP server Leeway talks to, or null. Streamable HTTP only (a stdio server has no
- * host the policy could name); https; no credentials in the URL, no fragment. This machine and private networks
- * (plain http on loopback, private, loopback and link-local IP literals on https) only with LEEWAY_PAID_MCP_LOCAL=on.
- * A host NAME that resolves to a private address is not caught here (see the design, limits).
+ * host the policy could name); https; no credentials in the URL, no fragment. Checked by the outbound guard (urlError,
+ * outbound.js): this machine and private networks (plain http on loopback; loopback, private and link-local IP
+ * literals on https) only with LEEWAY_PAID_MCP_LOCAL=on. A host NAME is checked again when Leeway connects (S49): the
+ * probe goes through the guarded fetch, whose lookup refuses a name with any loopback, private, link-local or reserved
+ * address (unless LEEWAY_PAID_MCP_LOCAL=on) and connects to the address it checked.
  */
 export function serverUrlProblem(serverUrl, e = process.env) {
   let u;
   try { u = new URL(String(serverUrl)); } catch { return 'server_url is not a URL'; }
   const local = paidMcpLocal(e);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return `server_url must be https, not ${u.protocol}`;
+  const FLAG = 'LEEWAY_PAID_MCP_LOCAL';
   if (u.protocol === 'http:') {
-    if (!LOOPBACK(u.hostname)) return `server_url must be https, not ${u.protocol}//${u.hostname}: a payment is decided on the server's host, so nobody on the path may change the price or the pay-to`;
+    // plain http only to this machine (a loopback literal or a *.localhost name), and only with the flag
+    if (/is not https$/.test(urlError(u.href, { allowLoopback: true, flag: FLAG }) ?? '')) return `server_url must be https, not ${u.protocol}//${u.hostname}: a payment is decided on the server's host, so nobody on the path may change the price or the pay-to`;
     if (!local) return 'server_url is plain http on this machine: allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env (local servers and tests)';
-  } else if (u.protocol !== 'https:') return `server_url must be https, not ${u.protocol}`;
-  else if (privateLiteral(u.hostname) && !local) return `server_url names this machine or a private network (${u.hostname}): allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env`;
+  }
   if (u.username || u.password) return 'server_url must not carry credentials';
+  const why = urlError(u.href, { allowLoopback: local, allowPrivate: local, flag: FLAG });
+  if (why) return `server_url names this machine or a private network (${u.hostname}: ${why}): allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env`;
   if (u.hash) return 'server_url must not carry a fragment';
   if (/^0x[0-9a-f]{40}$/i.test(u.hostname)) return 'server_url host looks like an address: paid MCP servers are identified by their host';
   return null;
 }
+/**
+ * The fetch the probe uses by default: the outbound guard (outbound.js) with LEEWAY_PAID_MCP_LOCAL deciding whether this
+ * machine and private networks may be reached, a fresh connection per request, no redirect, the probe's deadline.
+ * boundedFetch below still cuts every answer at PROBE_MAX_BYTES (the guard's own cap sits one byte above, so the probe's
+ * error is the one reported).
+ */
+export const paidMcpFetch = (input, init = {}) => {
+  const local = paidMcpLocal();
+  return guardedFetch(input, { ...init, timeout: PROBE_DEADLINE_MS, maxBytes: PROBE_MAX_BYTES + 1, allowLoopback: local, allowPrivate: local, flag: 'LEEWAY_PAID_MCP_LOCAL', label: 'paid MCP server' });
+};
 /** The URL payX402 decides on: the server endpoint, with the tool in the fragment (the ledger's urlKey drops it; the approval binds it). */
 export const resourceUrlOf = (serverUrl, tool) => { const u = new URL(String(serverUrl)); u.hash = `tool=${encodeURIComponent(tool)}`; return u.href; };
 
@@ -136,7 +139,7 @@ function boundedFetch(fetchImpl, ctrl, maxBytes) {
  * is cut at PROBE_MAX_BYTES. The call is a real tools/call: a tool that does not ask for payment RUNS (it was free).
  * @returns {Promise<{ paymentRequired: object, form: string } | { free: true }>}
  */
-export async function probeTool({ serverUrl, tool, args, fetchImpl = globalThis.fetch, timeoutMs = 15000, deadlineMs = PROBE_DEADLINE_MS, maxBytes = PROBE_MAX_BYTES }) {
+export async function probeTool({ serverUrl, tool, args, fetchImpl = paidMcpFetch, timeoutMs = 15000, deadlineMs = PROBE_DEADLINE_MS, maxBytes = PROBE_MAX_BYTES }) {
   const ctrl = new AbortController();
   const client = new Client({ name: 'leeway-paid-mcp', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(serverUrl), { fetch: boundedFetch(fetchImpl, ctrl, maxBytes) });
@@ -169,6 +172,10 @@ export async function probeTool({ serverUrl, tool, args, fetchImpl = globalThis.
 function probeFailure(e) {
   if (e instanceof ProbeError) return e.message;
   if (e?.cause instanceof ProbeError) return e.cause.message;
+  // the outbound guard's refusal (a host that resolves to this machine or a private network): its message is Leeway's own
+  // and names the host only
+  const ssrf = e?.code === 'ELEEWAYSSRF' ? e : e?.cause?.code === 'ELEEWAYSSRF' ? e.cause : null;
+  if (ssrf) return String(ssrf.message).slice(0, 200);
   if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return 'the server redirected; redirects are not followed';
   if (Number.isInteger(e?.code) && e.code >= 100 && e.code <= 599) return `HTTP ${e.code}`;
   if (Number.isInteger(e?.code)) return `MCP error ${e.code}`;
@@ -296,7 +303,7 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
 
   // 1. the server's own answer to Leeway
   let seen;
-  try { seen = await probe({ serverUrl, tool, args, fetchImpl: ctx.paidMcpFetch ?? globalThis.fetch }); } catch (e) {
+  try { seen = await probe({ serverUrl, tool, args, fetchImpl: ctx.paidMcpFetch ?? paidMcpFetch }); } catch (e) {
     return { status: 'blocked', reason: `Leeway could not read the price of ${tool} from ${host} itself (${probeFailure(e)}): a payment is only signed for requirements the server gave Leeway. ${NOT_SENT}`, server: host, tool };
   }
   if (seen.free) return { status: 'free', server: host, tool, note: `${host} did not ask Leeway to pay for ${tool}: the tool ran on Leeway's call without payment. Call it again without payment, or check the server.` };

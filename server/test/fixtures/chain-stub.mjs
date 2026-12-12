@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { simulateV1Answer } from './sim-v1.mjs';
+import { merchantTransport } from '../../src/outbound.js';
 const require = createRequire(import.meta.url);
 const viem = require('viem');
 
@@ -293,3 +294,8 @@ globalThis.fetch = async (input, init = {}) => {
   rec({ kind: 'BLOCKED_NETWORK', url: url.href });
   throw new Error(`stub: network blocked (${url.host})`);
 };
+
+// x402 merchants (pay.stub and loopback mocks): since 1.4.0 Leeway reaches merchants through its guarded fetch, not
+// globalThis.fetch; route that transport through the fetch above (looked up per call, so a later wrapper applies too).
+// The merchant URL is still checked by Leeway before anything is requested.
+merchantTransport.fetch = (input, init) => globalThis.fetch(input, init);

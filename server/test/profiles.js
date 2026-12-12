@@ -1,4 +1,5 @@
 // Tool profiles, the config file and the `init` wizard. Offline: no RPC, no Telegram, no npm.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

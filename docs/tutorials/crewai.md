@@ -8,6 +8,7 @@ The guard is the `leeway-guard` package (preview, not on PyPI yet), `leeway_guar
 
 - Python 3.10 to 3.13, Node.js 22 on `PATH` (the example starts Leeway's MCP server), git. No API key: a scripted LLM asks for the calls; set `OPENAI_API_KEY` to use a real model. Use a venv of its own: CrewAI needs `openai<3`, the OpenAI Agents SDK `openai>=3`.
 - Testnet only: with `--spend`, Leeway signs with a private key made for this run (it owns nothing), on Base Sepolia only, against a local x402 merchant on 127.0.0.1. The read-only run needs no network; `--spend` reads Base Sepolia.
+- Since 1.4.0 Leeway sends x402 requests to public https merchants only. To reach the local merchant (plain http on 127.0.0.1), `--spend` starts Leeway with `LEEWAY_X402_ALLOW_LOOPBACK=on`, a local-testing flag that is read from the environment only. Never set it in a real setup.
 - The example turns off CrewAI's trace upload and telemetry (`CREWAI_TRACING_ENABLED=false`, `CREWAI_DISABLE_TELEMETRY=true`, `OTEL_SDK_DISABLED=true`) unless you set them.
 
 ## Steps

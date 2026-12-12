@@ -1,6 +1,7 @@
 // Security regression tests (0.7.4 internal red-team review). In-process and offline: mocked simulation
 // contexts, a local JSON-RPC stub that refuses every transaction, a stubbed GoPlus endpoint and fake
 // clocks. test/redteam.js drives the same issues end to end through the MCP interface.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';

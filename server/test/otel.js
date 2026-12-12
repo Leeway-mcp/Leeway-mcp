@@ -3,6 +3,7 @@
 // byte, a slow or down collector does not slow a decision down, the queue overflow counter, an untrusted config file
 // cannot turn the export on or redirect it, and the doctor row. Offline: a local collector, the chain stub for the
 // spawned servers (test/fixtures/chain-stub.mjs) and a socket guard (test/fixtures/socket-guard.mjs).
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

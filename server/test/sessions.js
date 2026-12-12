@@ -3,6 +3,7 @@
 // the normal approval flow. Merchant normalisation attacks, the agent's tools, parallel payments (in-process and
 // across processes), ledger tampering and owner-key mode are all exercised. Offline: a local mock x402 merchant,
 // and test/fixtures/chain-stub.mjs answers the token reads in-process (nothing leaves this machine).
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { spawn, spawnSync } from 'node:child_process';

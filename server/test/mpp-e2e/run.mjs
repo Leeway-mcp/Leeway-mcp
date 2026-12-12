@@ -124,6 +124,7 @@ async function startLeeway(rpcUrl) {
     HOME: path.join(dir, 'home'), USERPROFILE: path.join(dir, 'home'), APPDATA: path.join(dir, 'home'), LOCALAPPDATA: path.join(dir, 'home'),
     TEMP: path.join(dir, 'tmp'), TMP: path.join(dir, 'tmp'), TMPDIR: path.join(dir, 'tmp'),
     E2E_CHAIN_RPC: rpcUrl,
+    LEEWAY_X402_ALLOW_LOOPBACK: 'on', // the reference merchant is on localhost (since 1.4.0 merchants are public https only without it)
     LEEWAY_CONFIG: 'none', LEEWAY_MPP: 'preview', LEEWAY_AGENT_KEY: agentKey, LEEWAY_AGENT_KEY_FILE: path.join(dir, 'no-agent-key.json'),
     LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
     LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'),

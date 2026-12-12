@@ -673,6 +673,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_INTENT_DAILY_CAP_USD` | daily limit | Everything intent mandates cover in one UTC day, all mandates together (tighten-only in the config file) |
 | `LEEWAY_SESSION_MAX_HOURS` | `24` | Longest budget session the owner can start (at most 720) |
 | `LEEWAY_SESSION_DAILY_CAP_USD` | daily limit | Most that all budget sessions together may spend per UTC day |
+| `LEEWAY_X402_ALLOW_LOOPBACK` | off | New in 1.4.0. `on` lets `x402_quote` and `x402_pay` (and MPP charges) reach a merchant on this machine (127.x, ::1, localhost; plain http included): local testing and mock merchants only. Without it merchants are public https only; private and link-local networks are refused either way. Environment only (a config file cannot set it) |
 | `LEEWAY_SESSION_HTTP_LOOPBACK` | `off` | `on` lets sessions cover plain `http://` merchants on localhost / 127.x (local development only) |
 | `LEEWAY_SESSION_TEMPLATES` | (empty) | Extra session templates: `name=budget/perPayment/hours[/maxPayments][@merchant\|merchant]`, comma-separated. Built in: `data-apis` ($1/day, $0.05 per call), `research` ($5/day, $0.25 per call). An invalid entry stops the server |
 | `LEEWAY_TELEGRAM_SESSION_USD` / `LEEWAY_TELEGRAM_SESSION_HOURS` | `2` / `4` | Budget and duration of *Approve + start a $X session* in Telegram (per-payment cap: the approved request's price) |

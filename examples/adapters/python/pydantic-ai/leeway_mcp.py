@@ -90,6 +90,9 @@ def demo_env(state: str, execution: bool, agent_key: str | None = None) -> dict[
         "LEEWAY_UNKEYED_OWNER": "agent-can-approve",
         "HOME": state, "USERPROFILE": state, "LEEWAY_CONFIG": "none", "LEEWAY_AGENTS": "", "LEEWAY_APPROVERS": "", "LEEWAY_QUORUM": "",
         "LEEWAY_EXECUTION": "on" if execution else "off", "LEEWAY_EXECUTION_CHAINS": "base-sepolia",
+        # --spend: the local x402 merchant is plain http on 127.0.0.1, which leeway-mcp (1.4.0+) reaches only with this
+        # local-testing flag (otherwise x402 merchants are public https only); never in a real setup
+        "LEEWAY_X402_ALLOW_LOOPBACK": "on" if execution else "",
         "LEEWAY_AGENT_KEY": agent_key or "",
         "LEEWAY_PER_TX_LIMIT_USD": os.environ.get("LEEWAY_PER_TX_LIMIT_USD", "0.5"),
         "LEEWAY_HARD_CAP_USD": os.environ.get("LEEWAY_HARD_CAP_USD", "50"),

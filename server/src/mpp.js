@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { isAddress, keccak256, stringToBytes } from 'viem';
 import { CHAINS, X402_USDC } from './data.js';
 import { configErrors } from './config.js';
+import { x402LoopbackAllowed } from './outbound.js';
 
 const lc = (s) => String(s).toLowerCase();
 
@@ -152,18 +153,23 @@ export function readPaymentChallenges(res) {
 /* ---------------- merchant URL ---------------- */
 const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h);
 /**
- * Why a merchant URL may not receive an MPP credential, or null: https only (plain http on loopback only, for local
- * development), no credentials in the URL, a host name rather than an IP literal. The signed authorization travels in a
- * header: over plain http or to an address nobody evaluated, anyone on the path could take it (S32).
+ * Why a merchant URL may not receive an MPP credential, or null: https only (a merchant on this machine, plain http
+ * included, only with LEEWAY_X402_ALLOW_LOOPBACK=on in the environment, for local testing), no credentials in the URL, a
+ * host name rather than an IP literal. The signed authorization travels in a header: over plain http or to an address
+ * nobody evaluated, anyone on the path could take it (S32). The request itself goes through the outbound guard (S49):
+ * a name that resolves to a private address is refused when it is made.
  */
-export function merchantUrlProblem(url) {
+export function merchantUrlProblem(url, env = process.env) {
   let u;
   try { u = new URL(String(url)); } catch { return 'the URL does not parse'; }
   if (u.username || u.password) return 'the URL carries credentials (user:password@): MPP credentials are never sent to such a URL';
   const h = u.hostname;
-  if (LOOPBACK(h)) return ['http:', 'https:'].includes(u.protocol) ? null : 'the URL is not http(s)';
+  if (LOOPBACK(h)) {
+    if (!['http:', 'https:'].includes(u.protocol)) return 'the URL is not http(s)';
+    return x402LoopbackAllowed(env) ? null : 'the merchant is on this machine (localhost / 127.0.0.0/8): allowed only with LEEWAY_X402_ALLOW_LOOPBACK=on in the environment (local testing)';
+  }
   if (h.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return 'the merchant is an IP literal: MPP merchants are identified by a host name';
-  if (u.protocol !== 'https:') return 'MPP credentials are sent over https only (plain http is allowed on localhost / 127.0.0.0/8 for local development)';
+  if (u.protocol !== 'https:') return 'MPP credentials are sent over https only (plain http is allowed on localhost / 127.0.0.0/8 with LEEWAY_X402_ALLOW_LOOPBACK=on, for local testing)';
   return null;
 }
 

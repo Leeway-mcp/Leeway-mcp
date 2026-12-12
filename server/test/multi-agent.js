@@ -5,6 +5,7 @@
 // ledger entry, the tool profile per agent over HTTP and stdio, the config file (cannot add agents or raise limits),
 // the owner CLI (add prints the token once, rotate, disable), owner-key signatures on the registry, my_budget and
 // the owner dashboard. Offline: a local mock x402 merchant, and test/fixtures/chain-stub.mjs answers token reads.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';

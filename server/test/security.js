@@ -1,6 +1,7 @@
 // Security regression tests (0.7.2 audit). Everything here is something the agent can do with MCP
 // tool arguments alone. Offline: a mocked simulation RPC, a local JSON-RPC stub for the USDC domain
 // reads, a mocked x402 merchant, and fake clocks. Nothing is signed for a real chain.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';

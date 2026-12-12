@@ -67,7 +67,10 @@ export function leewaySettings(state: string): Record<string, string> {
 function serverEnv(state: string): Record<string, string | null> {
   const env: Record<string, string | null> = {};
   for (const k of Object.keys(process.env)) if (k.toUpperCase().startsWith('LEEWAY_')) env[k] = null;
-  return { ...env, ...leewaySettings(state) };
+  const settings = leewaySettings(state);
+  // the demo merchant stub is plain http on 127.0.0.1: since leeway-mcp 1.4.0 x402 merchants are public https only unless
+  // LEEWAY_X402_ALLOW_LOOPBACK=on, which the server gets on a testnet only (a mainnet run never reaches this machine)
+  return { ...env, ...settings, ...(TESTNETS.includes(settings.LEEWAY_EXECUTION_CHAINS) && { LEEWAY_X402_ALLOW_LOOPBACK: 'on' }) };
 }
 function cliEnv(state: string): Record<string, string> {
   const env: Record<string, string> = {};

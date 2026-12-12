@@ -2,6 +2,7 @@
 // ledger entry type (spends incl. mandate_used, approval_used / approval_decided, grant_created, session_started /
 // session_ended, mandate_created / mandate_ended, the radar events), and agent-scoped radar and intent views.
 // Offline: a local mock x402 merchant, and test/fixtures/chain-stub.mjs answers token reads.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';

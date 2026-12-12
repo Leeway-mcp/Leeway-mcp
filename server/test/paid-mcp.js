@@ -12,6 +12,7 @@
 //   red team AJ regressions: price pins on what is signed (AJ-1), per-server lock (AJ-2), host:port pins (AJ-3),
 //   x402_mcp_refused (AJ-4), the bare hook's per-call key (AJ-5), signing tool lists (AJ-6), local opt-in and status-only
 //   errors (AJ-7), size caps (AJ-8), the probe deadline (AJ-9), a corrupt pins file (I-2)
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

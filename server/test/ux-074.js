@@ -1,6 +1,7 @@
 // 0.7.4 regressions and UX (independent verifier B): equity settings validated, --help, x402 reservation
 // release and pay_to validity, reputation cache + rate-limit spacing, park messages, broadcast error detail,
 // doctor output. In-process and offline: a local JSON-RPC stub, a stubbed GoPlus endpoint, mocked merchants.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { simulateV1Answer } from './fixtures/sim-v1.mjs';
 import http from 'node:http';
 import fs from 'node:fs';

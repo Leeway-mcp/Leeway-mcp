@@ -49,7 +49,7 @@ globalThis.fetch = async (input, init = {}) => {
 
 // below fetch: any socket to a host that is not a loopback IP literal (no host given: Node would look up "localhost")
 const loopback = (h) => isLoopbackLiteral(h);
-const refuse = (what, host) => { throw new Error(`offline demo: ${what} to ${host} refused (nothing leaves this machine)`); };
+const refuse = (what, host) => { throw new Error(`offline demo: the request to ${host} was refused (${what}; nothing leaves this machine)`); };
 const target = (args) => (args[0] && typeof args[0] === 'object' ? args[0].host ?? args[0].hostname : typeof args[1] === 'string' ? args[1] : typeof args[0] === 'string' && !/^\d+$/.test(args[0]) ? null : 'localhost');
 const pipe = (args) => typeof args[0] === 'string' && !/^\d+$/.test(args[0]); // connect(path): a pipe or Unix socket
 const connect = net.Socket.prototype.connect;

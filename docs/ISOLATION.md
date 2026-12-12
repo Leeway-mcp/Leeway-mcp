@@ -113,8 +113,8 @@ What the compose file does:
 | `ports: 127.0.0.1:3333:3333` (and `127.0.0.1:8545:8545` for the firewall) | MCP, the dashboard, the admin endpoint, `/decide` and the firewall are reachable from this host only. Put a TLS proxy in front before exposing anything |
 | `env_file: leeway.env` (mode 600) | Limits, owner token, channel credentials and owner public key, outside the image and outside the agent |
 | `env_file: firewall.env` (mode 600, firewall profile) | The firewall container reads only its own minimal file: limits (keep them equal to `leeway.env`), the upstream, client tokens and the approval channel. No admin, agent or signer secret reaches it |
-| network `agent-net` (`internal: true`) | An agent container on this network reaches `http://leeway:3333/mcp` (and `http://firewall:8545`) and nothing else |
-| network `egress` | Leeway's own outbound access: RPCs, price and risk APIs, Telegram, Slack, Discord, SMTP |
+| network `agent-net` (`internal: true`) | An agent container on this network reaches `http://leeway:3333/mcp` (and `http://firewall:8545`) and nothing else directly. Through Leeway it can still make GET requests to public https URLs, by design: `x402_quote` and `x402_pay` fetch the merchant URL the agent names. They refuse anything that is not a public https address (this host, the other containers, private networks and cloud metadata included; THREAT_MODEL S49) |
+| network `egress` | Leeway's own outbound access: RPCs, price and risk APIs, Telegram, Slack, Discord, SMTP, and the public https x402 merchants the agent names |
 
 The example `agent` service (profile `agent-example`) shows what an agent container gets: the agent token and the URL
 from `agent.env`. It gets **no** owner token, Telegram or channel credential, `/data` volume, owner key or Docker
