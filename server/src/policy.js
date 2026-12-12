@@ -188,7 +188,7 @@ const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that
 const overlong = (line) => line.length > MAX_LINE;
 const lineProblem = (e, line, seq, prev) => (overlong(line) ? OVERLONG
   : !e || typeof e !== 'object' ? 'line is not valid JSON'
-  : e.seq !== seq ? `expected seq ${seq}, found ${e.seq}`
+  : e.seq !== seq ? `expected seq ${seq}, found ${Number.isSafeInteger(e.seq) ? e.seq : 'a seq that is not an integer'}` // never the line's own text
   : e.prev !== prev ? 'prev does not match the hash of the previous entry'
   : e.hash !== hashOf(e) ? 'hash does not match the entry'
   : badAmount(e) ? 'an amount is negative or not a finite number (Leeway never writes one)'

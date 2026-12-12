@@ -344,7 +344,10 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
   } : undefined;
   const inRange = rangePick({ from, to, agent: ag, spendsOnly, fromSeq, keepUndated: Boolean(audit) });
   const picked = exportRows(entries, inRange, status ? { statusOf: status } : {});
-  const head = audit ? { seq: audit.count, hash: clean(audit.items.at(-1)?.entry?.hash ?? '', 64) } : snapshot.count ? { seq: snapshot.count, hash: snapshot.head } : { seq: 0, hash: snapshot.head };
+  // a broken ledger's last line names its own hash: taken only as 64 hex characters (anything else is the ledger's
+  // content, not a hash, and never reaches the header, the footer or the manifest)
+  const claimed = audit?.items.at(-1)?.entry?.hash;
+  const head = audit ? { seq: audit.count, hash: isHex64(claimed) ? claimed : 'invalid' } : snapshot.count ? { seq: snapshot.count, hash: snapshot.head } : { seq: 0, hash: snapshot.head };
   const brokenLines = audit ? audit.items.filter((it) => it.problem).map((it) => it.line) : [];
   const ledgerInfo = audit
     ? {
@@ -377,29 +380,37 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
 // RFC 4180 quoting; a text cell that starts with = + - @ (or a tab / CR) gets a leading ' so a spreadsheet never runs it
 // as a formula (CSV injection). Only real numbers are left as they are (whatever the column: a broken ledger's "seq" may
 // be text), and the USD value is written as a plain decimal (decimalString: no exponent, no float rounding).
+const formulaLike = (s) => /^[=+\-@\t\r]/.test(s);
 function cell(v, col) {
   if (v === '' || v == null) return '';
   if (typeof v === 'number') return col === 'usd_value' ? decimalString(v) : Number.isFinite(v) ? String(v) : '';
   let s = String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (formulaLike(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
+// The # header and footer lines: each must stay ONE cell in a spreadsheet, so no comma, semicolon (a list separator in
+// some locales), quote or control character anywhere in the line; a value in it gets the same formula guard as a cell.
+// Values (meta): control characters become spaces, commas and semicolons " / ", quotes '. The line (metaLine): the
+// same for the fixed text around the values, so nothing a ledger holds can open a second cell.
+const flat = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s*[,;\uff0c\uff1b]\s*/g, ' / ').replace(/["\uff02]/g, "'");
+const meta = (v) => { const s = flat(v); return formulaLike(s) ? `'${s}` : s; };
+const metaLine = (l) => flat(l);
 export function toCsv(x) {
-  const h = x.header;
-  const meta = [
-    `# Leeway ledger export (${h.format})`,
-    `# generated_at: ${h.generated_at}`,
+  const h = x.header, m = meta;
+  const lines = [
+    `# Leeway ledger export (${m(h.format)})`,
+    `# generated_at: ${m(h.generated_at)}`,
     h.ledger.verified === false
-      ? `# ledger: HASH CHAIN BROKEN at entry ${h.ledger.broken.first_bad_seq}, ${h.ledger.entries} lines, verified through entry ${h.ledger.broken.verified_through_seq} hash ${h.ledger.broken.verified_through_hash}, last line claims hash ${h.ledger.head_hash}`
-      : `# ledger: hash chain verified, ${h.ledger.entries} entries, head entry ${h.ledger.head_seq} hash ${h.ledger.head_hash}`,
-    ...(h.ledger.warning ? [`# warning: ${h.ledger.warning}`] : []),
-    `# range (UTC): ${h.range.since ?? 'start of the ledger'} .. ${h.range.until}`,
-    `# filter: agent ${h.filter.agent ?? 'all'}, ${h.filter.spends_only ? 'spends only' : 'every entry kind'}${h.filter.from_seq != null ? `, from seq ${h.filter.from_seq}` : ''}`,
-    `# rows: ${h.rows} (${x.totals.spends} spends, total USD ${x.totals.usd_exact ?? x.totals.usd.toFixed(2)})${x.totals.unverified ? `; of them NOT verified: ${x.totals.unverified.spends} spends, USD ${x.totals.unverified.usd_exact}` : ''}`,
-    `# privacy: ${h.privacy}`,
-  ];
-  const lines = [...meta.map((l) => l.replace(/[\r\n]/g, ' ')), COLUMNS.join(','), ...x.rows.map((r) => COLUMNS.map((c) => cell(r[c], c)).join(','))];
-  lines.push(`# verify: ${x.footer.verify}`, `# end of export: head ${x.footer.head_hash}`);
+      ? `# ledger: HASH CHAIN BROKEN at entry ${m(h.ledger.broken.first_bad_seq)} | ${m(h.ledger.entries)} lines | verified through entry ${m(h.ledger.broken.verified_through_seq)} hash ${m(h.ledger.broken.verified_through_hash)} | last line claims hash ${m(h.ledger.head_hash)}`
+      : `# ledger: hash chain verified | ${m(h.ledger.entries)} entries | head entry ${m(h.ledger.head_seq)} hash ${m(h.ledger.head_hash)}`,
+    ...(h.ledger.warning ? [`# warning: ${m(h.ledger.warning)}`] : []),
+    `# range (UTC): ${m(h.range.since ?? 'start of the ledger')} .. ${m(h.range.until)}`,
+    `# filter: agent ${m(h.filter.agent ?? 'all')} | ${h.filter.spends_only ? 'spends only' : 'every entry kind'}${h.filter.from_seq != null ? ` | from seq ${m(h.filter.from_seq)}` : ''}`,
+    `# rows: ${m(h.rows)} (${m(x.totals.spends)} spends | total USD ${m(x.totals.usd_exact ?? x.totals.usd.toFixed(2))})${x.totals.unverified ? ` | of them NOT verified: ${m(x.totals.unverified.spends)} spends | USD ${m(x.totals.unverified.usd_exact)}` : ''}`,
+    `# privacy: ${m(h.privacy)}`,
+  ].map(metaLine);
+  lines.push(COLUMNS.join(','), ...x.rows.map((r) => COLUMNS.map((c) => cell(r[c], c)).join(',')));
+  lines.push(...[`# verify: ${m(x.footer.verify)}`, `# end of export: head ${m(x.footer.head_hash)}`].map(metaLine));
   return lines.join('\r\n') + '\r\n';
 }
 

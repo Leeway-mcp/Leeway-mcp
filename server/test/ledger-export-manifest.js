@@ -293,7 +293,7 @@ check('--allow-broken: the totals count the unverified spends on their own', bx.
 const bcsv = E.toCsv(bx);
 const btable = bcsv.split('\r\n').filter((l) => l && !l.startsWith('#'));
 const seq14 = btable.map(parse).find((c) => c[1] === '14');
-check('--allow-broken CSV: "HASH CHAIN BROKEN" in the header; a formula in a broken seq never reaches a cell (the line number is used)', /^# ledger: HASH CHAIN BROKEN at entry 6/m.test(bcsv) && seq14 && !btable.some((l) => parse(l).some((c) => /^=/.test(c))) && /^BROKEN: expected seq 14, found =SUM\(1\)/.test(seq14[cols.indexOf('chain_status')]), seq14?.join(' | '));
+check('--allow-broken CSV: "HASH CHAIN BROKEN" in the header; a formula in a broken seq never reaches a cell (the line number is used)', /^# ledger: HASH CHAIN BROKEN at entry 6/m.test(bcsv) && seq14 && !btable.some((l) => parse(l).some((c) => /^=/.test(c))) && seq14[cols.indexOf('chain_status')] === 'BROKEN: expected seq 14, found a seq that is not an integer', seq14?.join(' | '));
 const cb = cli(['ledger', 'export', '--format', 'csv']);
 check('CLI: a broken ledger is refused, and the message names --allow-broken', cb.status === 1 && /LEDGER FAILS VERIFICATION at entry 6/.test(cb.stderr) && /--allow-broken/.test(cb.stderr), cb.stderr.slice(0, 300));
 const o2 = path.join(outDir, 'broken.csv');
@@ -303,6 +303,31 @@ check('CLI --allow-broken: written with a WARNING; the manifest says verified fa
 const vb = cli(['ledger', 'verify-export', o2, '--key', fpOf(issuer)]);
 check('CLI verify-export: an export of a broken ledger fails (exit 1) even though the file matches its manifest', vb.status === 1 && /pass file/.test(vb.stdout) && /fail ledger-state/.test(vb.stdout), vb.stdout);
 check('broken ledger: spending state is unchanged (verify still fails, nothing was rewritten)', !P.verifyLedger().ok && fs.readFileSync(LOG, 'utf8') === broken.join('\n') + '\n');
+
+
+/* ---------------- --allow-broken: ledger text never reaches the CSV header and footer as cells (RT-15 B-P2-2) ---------------- */
+// every # line must be one spreadsheet cell: no comma, semicolon, quote or control character, whatever the ledger holds
+const metaSafe = (text) => text.split('\r\n').filter((l) => l.startsWith('#')).every((l) => !/[,;"\u0000-\u001f\u007f]/.test(l));
+check('--allow-broken CSV: every # line is a single cell (no comma, semicolon, quote or control character)', metaSafe(bcsv), bcsv.split('\r\n').filter((l) => l.startsWith('#') && /[,;"]/.test(l)).join(' | '));
+check('lineProblem: a seq that is not an integer is named by a fixed text, never echoed', P.ledgerAudit().items[13].problem === 'expected seq 14, found a seq that is not an integer' && !/SUM/.test(bx.header.ledger.warning + JSON.stringify(bx.header.ledger.broken) + bcsv.split('\r\n').filter((l) => !l.startsWith('#')).map((l) => parse(l)[cols.indexOf('chain_status')]).join('')));
+// a last line whose hash field is text (with a comma, a semicolon and a leading =), and a seq that is an object holding text
+const odd = entries.map((e) => JSON.stringify(e));
+odd[2] = JSON.stringify({ ...entries[2], seq: { note: '=1+1,@x;y' } });
+odd[odd.length - 1] = JSON.stringify({ ...entries.at(-1), hash: '=1+1,"x";-2@' });
+writeLedger(odd); E._resetExportCache();
+const ox = E.buildExport({ allowBroken: true, now: NOW });
+const ocsv = E.toCsv(ox);
+check('--allow-broken: a last line whose hash is not 64 hex characters gives head hash "invalid" (header, footer, CSV)', ox.header.ledger.head_hash === 'invalid' && ox.footer.head_hash === 'invalid' && /^# ledger: HASH CHAIN BROKEN at entry 3 .* last line claims hash invalid$/m.test(ocsv) && /^# end of export: head invalid$/m.test(ocsv), ocsv.split('\r\n').filter((l) => l.startsWith('#')).join(' | '));
+check('--allow-broken: an object seq is named by a fixed text; nothing of it reaches the header, the warning or any # line', ox.header.ledger.broken.error === 'expected seq 3, found a seq that is not an integer' && !/1\+1/.test(ox.header.ledger.warning) && !ocsv.split('\r\n').filter((l) => l.startsWith('#')).some((l) => /1\+1|@x/.test(l)) && metaSafe(ocsv), ox.header.ledger.warning);
+const om = E.buildManifest(ox, ocsv, { format: 'csv', now: NOW });
+check('--allow-broken manifest: the head hash is "invalid", never the line\'s text', om.ledger.head_hash === 'invalid');
+// a filter value with a comma, a semicolon, a quote and a leading = (the agent name): guarded, and still one cell (this
+// process saw the edited lines, so the restored ledger counts as rewound here: --allow-rewound)
+writeLedger(entries.map((e) => JSON.stringify(e))); E._resetExportCache();
+const fcsv = E.toCsv(E.buildExport({ agent: '=1+1,"a";b', allowRewound: true, now: NOW }));
+const fline = fcsv.split('\r\n').find((l) => l.startsWith('# filter:'));
+check('CSV: a filter value gets the formula guard and its commas, semicolons and quotes are replaced (one cell)', fline === "# filter: agent '=1+1 / 'a' / b | every entry kind" && metaSafe(fcsv), fline);
+check('CSV: the header and footer of a normal export are single cells too', metaSafe(csv) && metaSafe(E.exportLedger({ format: 'csv', allowRewound: true, now: NOW }).data));
 
 for (const d of [dir, outDir, keyDir]) fs.rmSync(d, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${passed + failed} ledger export manifest checks FAILED` : `\nall ${passed} ledger export manifest checks passed`);
