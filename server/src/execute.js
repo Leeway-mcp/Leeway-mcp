@@ -235,7 +235,7 @@ const simDetails = (sim, risk) => ({
 // Spend radar (radar.js): a refused action and a parked one are recorded in the ledger (no value, never counted
 // against a limit), with the same metadata as the spend would carry. Best effort: recording never changes a decision.
 { const u = unattendedSetting(); if (u.error) configErrors.push(u.error); }
-const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }) });
+const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }), ...(policy?.action?.x402Index && { x402Index: policy.action.x402Index }) });
 /**
  * Recipient screening of the calls themselves (sanctions.js), after the simulation and before the owner is asked: a
  * listed target or a listed address in any calldata can never be signed (every signer refuses it), so the owner is
@@ -339,7 +339,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // full addresses and the source; the agent's answer below keeps the shortened reasons
   const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
   const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
-  recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
+  recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }) });
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
   const notified = await notifyApproval({ ...a, details, ...(a.agent_id == null && label && { agent_label: String(label) }) });
@@ -818,7 +818,7 @@ const x402Action = (o) => ({ type: 'x402', chain: x402Chain(o.network), assets: 
 // x402 Endpoint Facts (LEEWAY_X402_INDEX, off by default): facts about the URL and the pay-to the live 402 advertised, for
 // the policy file's x402_index conditions and for display. null when off; never throws (unknown index = unknown facts)
 const indexFor = async (ctx, url, o) => {
-  try { return await (ctx.x402IndexFacts ?? x402IndexFacts)({ url, payTo: o?.payTo ?? null, network: o?.network ?? null }); } catch { return null; }
+  try { return await (ctx.x402IndexFacts ?? x402IndexFacts)({ url, payTo: o?.payTo ?? null, network: o?.network ?? null, amount: o?.amount ?? o?.maxAmountRequired ?? null, asset: o?.asset ?? null, scheme: o?.scheme ?? null }); } catch { return null; }
 };
 const withIndex = (action, ix) => (ix ? { ...action, x402Index: ix.policy } : action);
 /* ---------------- MPP challenges (docs/design/mpp.md) ---------------- */

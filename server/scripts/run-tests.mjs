@@ -107,6 +107,7 @@ export const STEPS = [
   "node test/mcp-apps.js",
   "node test/elicit.js",
   "node test/x402-index.js",
+  "node test/x402-trust-index.js",
   "node ../community/x402-index/test/x402-index.test.mjs",
   "node --test ../actions/policy-check/test/diff.test.mjs ../actions/policy-check/test/diff-soundness.test.mjs ../actions/policy-check/test/action.test.mjs",
   "node test/ledger-export.js",
