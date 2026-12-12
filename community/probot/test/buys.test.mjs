@@ -800,15 +800,16 @@ function mkBotFeed(chain, env = {}, { tg = makeTgA(), cacheFile = null, stateFil
   const tt = { ...t, time: clock };
   const m = formatTrade(tt, ctx); feedTexts.push(m);
   const lines = m.split('\n');
-  check('buy post: "🧑‍💻 Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)" (dollars first) right after "Spent"', lines[lines.findIndex((l) => l.startsWith('💸 Spent:')) + 1] === '🧑‍💻 Dev fee (3.7%): <b>≈ $3.73</b> (0.00186 ETH)' && htmlOk(m), m);
+  check('buy post: "🧑‍💻 Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)" (dollars first) right after "Spent"', lines[lines.findIndex((l) => l.startsWith('💸 Spent:')) + 1] === '🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH) · 3% tax + 0.7% hook share' && htmlOk(m), m);
+  check('buy post: "Spent" is what the buyer paid, the pool fee included (0.048337 + 0.002014 = 0.050351 ETH)', m.includes('💸 Spent: <b>0.0504 ETH</b> (~$101)'), m);
   const noUsd = formatTrade(tt, { ...ctx, ethUsd: null }); feedTexts.push(noUsd);
-  check('no ETH/USD price → the dev fee in ETH only (no ≈, no $)', noUsd.includes('🧑‍💻 Dev fee (3.7%): <b>0.00186 ETH</b>\n') && !/~\$|≈|\$\d/.test(noUsd), noUsd);
+  check('no ETH/USD price → the dev fee in ETH only (no ≈, no $)', noUsd.includes('🧑‍💻 Dev fee: <b>0.00186 ETH</b> · 3% tax + 0.7% hook share\n') && !/~\$|≈|\$\d/.test(noUsd), noUsd);
   check('no fee event → no dev fee line', !/Dev fee/.test(formatTrade({ ...none, time: clock }, ctx)));
   const team = formatTrade({ ...tt, team: true, trader: DEPLOYER }, ctx); feedTexts.push(team);
-  check('team buy-and-burn: the dev fee is shown, marked as paid by the team wallet to itself, the team label kept', team.startsWith('🔥 <b>$LEEWAY buy &amp; burn (team)</b>') && team.includes('🧑‍💻 Dev fee (3.7%): <b>≈ $3.73</b> (0.00186 ETH), paid by the team wallet to itself') && htmlOk(team), team);
+  check('team buy-and-burn: the dev fee is shown, marked as paid by the team wallet to itself, the team label kept', team.startsWith('🔥 <b>$LEEWAY buy &amp; burn (team)</b>') && team.includes('🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH) · 3% tax + 0.7% hook share, paid by the team wallet to itself') && htmlOk(team), team);
   const sellMsg = formatTrade({ ...st, time: clock }, ctx); feedTexts.push(sellMsg);
   const sl = sellMsg.split('\n');
-  check('sell post: the dev fee line right after "Got"', sl[sl.findIndex((l) => l.startsWith('💸 Got:')) + 1] === '🧑‍💻 Dev fee (3.7%): <b>≈ $0.12</b> (0.00005835 ETH)' && htmlOk(sellMsg), sellMsg);
+  check('sell post: the dev fee line right after "Got"', sl[sl.findIndex((l) => l.startsWith('💸 Got:')) + 1] === '🧑‍💻 Dev fee: <b>≈ $0.12</b> (0.00005835 ETH) · 3% tax + 0.7% hook share' && htmlOk(sellMsg), sellMsg);
   const evil = formatTrade({ ...tt, devFeeWei: '<b>1</b>', devFeePct: '"><script>' }, ctx);
   const evilPct = formatTrade({ ...tt, devFeePct: '3<i>' }, ctx);
   check('escaping: a malformed dev fee is left out, a malformed percentage is not echoed', !/Dev fee/.test(evil) && !/<script|<i>/.test(evil + evilPct) && evilPct.includes('🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH)') && htmlOk(evil) && htmlOk(evilPct), evilPct);
@@ -831,7 +832,7 @@ function mkBotFeed(chain, env = {}, { tg = makeTgA(), cacheFile = null, stateFil
   chain.head = h + 5; clock += 1000;
   const calls0 = chain.calls.length; await feed.tick();
   const perMethod = (m) => chain.calls.slice(calls0).filter((c) => c === m).length;
-  check('live buy: the post carries "Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)"; the buy without a fee event has no line', sent.length === 2 && sent[0].text.includes('🧑‍💻 Dev fee (3.7%): <b>≈ $3.73</b> (0.00186 ETH)') && /0\.02 ETH/.test(sent[1].text) && !/Dev fee/.test(sent[1].text), sent.map((x) => x.text).join(' | '));
+  check('live buy: the post carries "Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)"; the buy without a fee event has no line', sent.length === 2 && sent[0].text.includes('🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH) · 3% tax + 0.7% hook share') && /0\.02 ETH/.test(sent[1].text) && !/Dev fee/.test(sent[1].text), sent.map((x) => x.text).join(' | '));
   check('no extra RPC call for the dev fee: one eth_getLogs and one receipt per transaction, as before', perMethod('eth_getLogs') === 1 && perMethod('eth_getTransactionReceipt') === 2, chain.calls.slice(calls0).join(','));
   feedTexts.push(...sent.map((x) => x.text));
   const bc = makeChain(); const bf = mkFeed(bc, { PROBOT_BUY_BATCH_PER_MIN: '1', PROBOT_BUY_BATCH: '1' });
@@ -845,7 +846,7 @@ function mkBotFeed(chain, env = {}, { tg = makeTgA(), cacheFile = null, stateFil
   sc.swap({ block: hs + 1, eth: 1577049078909622n, lw: -tok(149_044), from: addr(0xd5e), fee: { hookFee: 15770490789096n, creatorTax: 47311472367288n } }); // the real sell 0xa2d6fb76…
   sc.head = hs + 5; clock += 1000; await sf.feed.tick();
   const sp = sf.sent[0]?.text || ''; const spl = sp.split('\n');
-  check('PROBOT_BUY_SELLS=1: a sell post carries its dev fee right after "Got" (3.7% of the ETH out of the pool)', sf.sent.length === 1 && spl[spl.findIndex((l) => l.startsWith('💸 Got:')) + 1] === '🧑‍💻 Dev fee (3.7%): <b>≈ $0.12</b> (0.00005835 ETH)' && htmlOk(sp), sp);
+  check('PROBOT_BUY_SELLS=1: a sell post carries its dev fee right after "Got" (3.7% of the ETH out of the pool)', sf.sent.length === 1 && spl[spl.findIndex((l) => l.startsWith('💸 Got:')) + 1] === '🧑‍💻 Dev fee: <b>≈ $0.12</b> (0.00005835 ETH) · 3% tax + 0.7% hook share' && htmlOk(sp), sp);
   feedTexts.push(sp);
   check('dev fee wording: plain facts (no rewards, yield, APY, profit, passive or income)', !/reward|yield|\bAPY\b|profit|passive|income/i.test(feedTexts.join('\n')) && feedTexts.some((x) => /Dev fee/.test(x)));
 }

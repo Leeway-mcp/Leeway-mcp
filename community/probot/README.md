@@ -95,7 +95,7 @@ Enabling it on the live container: [docs/OPS-DEPLOY.md, 2a.8](../../docs/OPS-DEP
   `0x2f3c4357…`, `[protocol, 0, creator, 0]`) each paid out exactly the fee events since the previous one with that split,
   and the fee vault `0xbb7c…e95c` credited the deployer exactly the creator part (4.6331 ETH; 4.5655 ETH claimed, the rest
   is its `balanceOf`). Each post shows, after "Spent" (sells: after "Got"),
-  **"🧑‍💻 Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)"**: dollars first at today's cached ETH/USD (ETH only without a price);
+  **"🧑‍💻 Dev fee: ≈ $3.73 (0.00186 ETH) · 3% tax + 0.7% hook share"**, and "Spent" is what the buyer paid, the 4% pool fee included: dollars first at today's cached ETH/USD (ETH only without a price);
   the percentage is computed from the event (dev fee ÷ (ETH into the pool + fee); a sell: ÷ ETH out of the pool) and left
   out when one transaction both buys and sells. A team buy-and-burn shows it too, "paid by the team wallet to itself"
   (the deployer pays the fee and is credited most of it back). It is read from the receipt the feed already fetches (no

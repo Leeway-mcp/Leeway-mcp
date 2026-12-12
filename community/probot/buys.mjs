@@ -330,8 +330,11 @@ function usdFirst(wei, ctx) {
 function devFeeLine(t, ctx) {
   const d = devFeeOf(t);
   if (d === null) return null;
-  const pct = /^\d{1,2}(\.\d)?$/.test(String(t.devFeePct ?? '')) ? ` (${t.devFeePct}%)` : '';
-  return `🧑‍💻 Dev fee${pct}: ${usdFirst(d, ctx)}${t.team ? ', paid by the team wallet to itself' : ''}`;
+  const p = /^\d{1,2}(\.\d)?$/.test(String(t.devFeePct ?? '')) ? t.devFeePct : null;
+  // Pons takes 4% of the trade: a 3% creator tax plus a 1% hook fee, of which the protocol keeps 30% and the creator
+  // gets 70%. So the dev's 3.7% is spelled out as its two parts, never as one unexplained number.
+  const pct = p === '3.7' ? ' · 3% tax + 0.7% hook share' : p ? ` · ${p}% of the trade` : '';
+  return `🧑‍💻 Dev fee: ${usdFirst(d, ctx)}${pct}${t.team ? ', paid by the team wallet to itself' : ''}`;
 }
 
 /**
@@ -339,7 +342,11 @@ function devFeeLine(t, ctx) {
  * Layout (owner's style): a bold first line with one emoji, the size bar, then short lines.
  */
 export function formatTrade(t, ctx = {}) {
-  const usd = usdOf(ctx, t.ethWei);
+  // what the trader paid or got: a buy pays the pool fee on top of the ETH into the pool, a sell gets the ETH out of the
+  // pool minus the fee (when the fee event was read; else the pool amount, as before)
+  const fee = /^\d{1,40}$/.test(String(t.feeWei ?? '')) ? BigInt(t.feeWei) : 0n;
+  const gross = t.side === 'buy' ? BigInt(t.ethWei) + fee : BigInt(t.ethWei) - fee > 0n ? BigInt(t.ethWei) - fee : BigInt(t.ethWei);
+  const usd = usdOf(ctx, gross);
   const ago = agoText(ctx, t.time);
   const lines = [];
   if (t.side === 'buy' && t.team) {
@@ -352,9 +359,9 @@ export function formatTrade(t, ctx = {}) {
   }
   const dev = devFeeLine(t, ctx);
   if (t.side === 'buy') {
-    lines.push(`💸 Spent: <b>${fmtEth(t.ethWei)} ETH</b>${usd ? ` (${usd})` : ''}`, ...(dev ? [dev] : []), `🪙 Received: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `👤 Buyer: ${addrLink(t.trader)}`);
+    lines.push(`💸 Spent: <b>${fmtEth(gross)} ETH</b>${usd ? ` (${usd})` : ''}`, ...(dev ? [dev] : []), `🪙 Received: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `👤 Buyer: ${addrLink(t.trader)}`);
   } else {
-    lines.push(`🪙 Sold: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `💸 Got: <b>${fmtEth(t.ethWei)} ETH</b>${usd ? ` (${usd})` : ''}`, ...(dev ? [dev] : []), `👤 Seller: ${addrLink(t.trader)}`);
+    lines.push(`🪙 Sold: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `💸 Got: <b>${fmtEth(gross)} ETH</b>${usd ? ` (${usd})` : ''}`, ...(dev ? [dev] : []), `👤 Seller: ${addrLink(t.trader)}`);
   }
   lines.push(`🔗 ${txLink(t.tx)}${ago ? ` · ${ago}` : ''}`);
   const mc = mcapLine(ctx, t.sqrtPriceX96);
