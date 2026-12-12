@@ -1,0 +1,17 @@
+{
+  "name": "leeway-pydantic-ai-agent",
+  "private": true,
+  "type": "module",
+  "description": "A Pydantic AI agent with Leeway in front of its wallet: Base Sepolia testnet, a local x402 merchant stub, one budget session, one owner approval as a deferred tool call",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node run.mjs agent.py",
+    "offline": "node run.mjs agent.py --offline",
+    "test": "node run.mjs -m pytest -q -p no:cacheprovider test"
+  },
+  "dependencies": {
+    "leeway-mcp": "0.0.0-set-by-leeway-mcp-new"
+  }
+}

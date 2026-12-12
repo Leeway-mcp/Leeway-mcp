@@ -350,8 +350,12 @@ const TEMPLATE_BUDGET_BYTES = 56 * 1024; // any one template
 const WORDS = await CT.loadWordlist();
 const TESTNETS = Object.entries(D.CHAINS).filter(([, c]) => c.testnet === true).map(([k]) => k).sort();
 const MAINNETS = Object.keys(D.CHAINS).filter((k) => !TESTNETS.includes(k));
-// settings.ts of x402-agent, pinned: CHAIN base-sepolia, ALLOW_MAINNET false. Changing it needs this test changed too.
-const SETTINGS_SHA256 = { 'x402-agent': 'ef9487ed82840a6e83ec4355bfae9ca297eae2ac93afd3268211364b28f28435' };
+// the settings file of each template that signs, pinned: CHAIN base-sepolia, ALLOW_MAINNET false. Changing one needs this test changed too.
+const SETTINGS_SHA256 = {
+  'x402-agent': ['settings.ts', 'ef9487ed82840a6e83ec4355bfae9ca297eae2ac93afd3268211364b28f28435'],
+  'pydantic-ai': ['settings.py', '4f705c19f0d7dc061c787ef92797d7b3771789383f4b628a0d4df08709f4e3f3'],
+};
+const SETTINGS_FILES = new Set(['settings.ts', 'settings.py']);
 {
   // the scanner itself: every shape the red team found missing is caught, and plain code is not
   const samples = { telegram: 'LEEWAY_TELEGRAM_BOT_TOKEN=7312345678:AAH3kQ9xYzAbCdEfGhIjKlMnOpQrStUvWxY', hexNo0x: 'const key = "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";', hex0x: 'k = 0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318', openai: 'OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789', mnemonic: 'const words = "test test test test test test test test test test test junk";', ghp: 'const gh = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";', passphrase: 'LEEWAY_OWNER_PASSPHRASE=correct horse battery staple', webhook: 'LEEWAY_SLACK_WEBHOOK=https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXXXXXX', quotedToken: "LEEWAY_HTTP_TOKEN: 'abcdef0123456789abcdef'", stripe: 'sk_live_abcdefgh1234' };
@@ -366,9 +370,14 @@ const SETTINGS_SHA256 = { 'x402-agent': 'ef9487ed82840a6e83ec4355bfae9ca297eae2a
   check('x402-agent leeway.ts TESTNETS is exactly the testnets of data.js', Boolean(tn) && JSON.stringify(JSON.parse(tn[1].replace(/'/g, '"')).sort()) === JSON.stringify(TESTNETS), tn?.[1]);
   check('x402-agent leeway.ts passes the checked chain only (LEEWAY_EXECUTION_CHAINS: assertChain())', /const chain = assertChain\(\);/.test(leewayTs) && /LEEWAY_EXECUTION_CHAINS: chain,/.test(leewayTs) && (leewayTs.match(/LEEWAY_EXECUTION_CHAINS:/g) ?? []).length === 1);
   check('x402-agent leeway.ts never connects to LEEWAY_MCP_URL (url and token given as empty strings)', /connectLeeway\(\{ url: '', token: '',/.test(leewayTs) && (leewayTs.match(/connectLeeway\(/g) ?? []).length === 1);
-  for (const [name, pin] of Object.entries(SETTINGS_SHA256)) {
-    const got = createHash('sha256').update(fs.readFileSync(path.join(N.TEMPLATES_DIR, name, 'settings.ts'))).digest('hex');
-    check(`template ${name}: settings.ts is exactly the pinned one (SHA-256 ${pin.slice(0, 12)}…)`, got === pin, got);
+  const setupPy = fs.readFileSync(path.join(N.TEMPLATES_DIR, 'pydantic-ai', 'leeway_setup.py'), 'utf8');
+  const tnPy = /^TESTNETS: tuple\[str, \.\.\.\] = \(([^)]*)\)$/m.exec(setupPy);
+  check('pydantic-ai leeway_setup.py TESTNETS is exactly the testnets of data.js', Boolean(tnPy) && JSON.stringify(JSON.parse(`[${tnPy[1]}]`).sort()) === JSON.stringify(TESTNETS), tnPy?.[1]);
+  check('pydantic-ai leeway_setup.py passes the checked chain only (LEEWAY_EXECUTION_CHAINS: assert_chain())', /chain = assert_chain\(\)/.test(setupPy) && /"LEEWAY_EXECUTION_CHAINS": chain,/.test(setupPy) && (setupPy.match(/LEEWAY_EXECUTION_CHAINS"/g) ?? []).length === 1);
+  check('pydantic-ai leeway_setup.py never connects to LEEWAY_MCP_URL (url given as an empty string: stdio)', /LeewayGuard\.connect\(\s*url="",/.test(setupPy) && (setupPy.match(/LeewayGuard\.connect\(/g) ?? []).length === 1);
+  for (const [name, [file, pin]] of Object.entries(SETTINGS_SHA256)) {
+    const got = createHash('sha256').update(fs.readFileSync(path.join(N.TEMPLATES_DIR, name, file))).digest('hex');
+    check(`template ${name}: ${file} is exactly the pinned one (SHA-256 ${pin.slice(0, 12)}…)`, got === pin, got);
   }
   const problems = await CT.checkTemplates();
   check('scripts/check-templates.mjs (prepack): the shipped templates are exactly their manifest, tracked, with no secret', problems.length === 0, problems.join(' | '));
@@ -399,12 +408,12 @@ const SETTINGS_SHA256 = { 'x402-agent': 'ef9487ed82840a6e83ec4355bfae9ca297eae2a
     const secretish = texts.filter(([, t]) => CT.secretFindings(t, WORDS).length).map(([r, t]) => `${r}: ${CT.secretFindings(t, WORDS).join('; ')}`);
     check(`template ${name}: no key, token, passphrase, webhook URL or seed phrase in any file`, secretish.length === 0, secretish.join(' | '));
     // (test/ files are left out: they hold mainnet values on purpose, to show they are refused)
-    const chainSettings = texts.filter(([r]) => !r.startsWith('test/')).flatMap(([r, t]) => [...t.matchAll(/LEEWAY_EXECUTION_CHAINS\s*(?:=\s*|:\s*['"])([a-z0-9,-]+)/gi), ...t.matchAll(/export const CHAIN(?::\s*\w+)?\s*=\s*['"]([^'"]+)['"]/g)].map((m) => [r, m[1]]));
+    const chainSettings = texts.filter(([r]) => !r.startsWith('test/')).flatMap(([r, t]) => [...t.matchAll(/LEEWAY_EXECUTION_CHAINS\s*(?:=\s*|:\s*['"])([a-z0-9,-]+)/gi), ...t.matchAll(/export const CHAIN(?::\s*\w+)?\s*=\s*['"]([^'"]+)['"]/g), ...t.matchAll(/^CHAIN(?::\s*\w+)?\s*=\s*['"]([^'"]+)['"]/gm)].map((m) => [r, m[1]]));
     check(`template ${name}: every chain it sets is a testnet (mainnets: data.js CHAINS without testnet: true)`, chainSettings.every(([, v]) => v.split(',').every((c) => !MAINNETS.includes(c.trim()))), JSON.stringify(chainSettings));
-    check(`template ${name}: no mainnet switch turned on (ALLOW_MAINNET stays false)`, texts.every(([, t]) => !/export const ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!\s|false;)/.test(t)));
-    // only settings.ts may set CHAIN or ALLOW_MAINNET, and only as shipped; no other file exports, re-exports or assigns them
-    const setters = texts.filter(([r]) => r !== 'settings.ts' && !r.startsWith('test/')).filter(([, t]) => /\b(?:export\s+(?:const|let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|as\s+(?:CHAIN|ALLOW_MAINNET)\b|(?:let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|^\s*(?:CHAIN|ALLOW_MAINNET)\s*=(?!=))/m.test(t)).map(([r]) => r);
-    check(`template ${name}: CHAIN and ALLOW_MAINNET are set in settings.ts only`, setters.length === 0, setters.join(','));
+    check(`template ${name}: no mainnet switch turned on (ALLOW_MAINNET stays false)`, texts.every(([, t]) => !/export const ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!\s|false;)/.test(t) && !/^ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!False\s*$)/m.test(t)));
+    // only settings.ts (settings.py) may set CHAIN or ALLOW_MAINNET, and only as shipped; no other file exports, re-exports or assigns them
+    const setters = texts.filter(([r]) => !SETTINGS_FILES.has(r) && !r.startsWith('test/')).filter(([, t]) => /\b(?:export\s+(?:const|let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|as\s+(?:CHAIN|ALLOW_MAINNET)\b|(?:let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|^\s*(?:CHAIN|ALLOW_MAINNET)\s*=(?!=))/m.test(t)).map(([r]) => r);
+    check(`template ${name}: CHAIN and ALLOW_MAINNET are set in settings.ts or settings.py only`, setters.length === 0, setters.join(','));
   }
   check(`server/templates: ${total} bytes in all, within the ${TEMPLATES_BUDGET_BYTES}-byte package budget`, total <= TEMPLATES_BUDGET_BYTES);
   check('runningVersion() is the version index.js reports', N.runningVersion() === /const VERSION = '([^']+)'/.exec(fs.readFileSync(INDEX, 'utf8'))[1]);

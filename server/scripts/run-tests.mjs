@@ -141,6 +141,7 @@ export const STEPS = [
   "node test/new.js",
   "node test/template-x402-agent.js",
   "node test/template-mcp-budget.js",
+  "node test/template-pydantic-ai.js",
   "node test/early-dispatch.js",
   "node test/try-page.js",
   "node bench/run.mjs --quick --check",
