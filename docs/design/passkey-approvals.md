@@ -175,10 +175,10 @@ If the ledger fails verification or went backwards, passkeys approve nothing (fa
 No row at all while `LEEWAY_PASSKEY` is unset or `off`. With the preview on:
 
 - `✓ passkeys (preview)`: how many passkeys can approve, the origin and RP ID, "user verification required", what the challenge binds to, how many are synced or sync-capable, and "preview: one internal red team, re-check pending".
-- `✗ passkeys (preview)`: the base URL cannot use passkeys (an IP address, plain http on a non-local host, unset).
+- `✗ passkeys (preview)`: the base URL cannot use passkeys (an IP address, plain http on a non-local host, unset); or passkey state cannot be read (the decision page then offers no passkey; the passphrase or code path is unchanged).
 - `! passkeys (preview)`: on, but no passkey can approve yet; team mode (links only deny); no owner key (a passkey replaces the code, but `approvals.json` is still trusted).
 - `! passkey`: a passkey whose backup state changed since enrollment (for example a device-bound passkey that is now synced to a cloud account).
-- `! passkey`: one row per stored passkey that cannot approve, with the reason (revoked, not signed with the owner key, not recorded in the ledger, enrolled for another origin, malformed).
+- `! passkey`: one row per stored passkey that cannot approve, with the reason (revoked, not signed with the owner key, not recorded in the ledger, enrolled for another origin, malformed, or a duplicate entry of a passkey `passkeys.json` lists more than once: only one counts).
 - `! passkey revocation` (1.5.0): a revocation whose owner signature does not verify (ignored); an unsigned revocation while an owner key is loaded and no signed one exists for that passkey (honoured; the fix names `passkey revoke --resign <id>`); a signed revocation that does not follow the entry it was signed after; a signed copy in `passkeys.json` the ledger does not hold. The `✓` row counts the passkeys revoked with an owner signature. `passkey list` lists every revocation record with the same status.
 - `! passkeys`: `LEEWAY_PASSKEY` has a value other than `preview` or `off` (passkeys stay off).
 
