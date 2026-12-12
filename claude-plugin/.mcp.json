@@ -2,7 +2,7 @@
   "mcpServers": {
     "leeway": {
       "command": "npx",
-      "args": ["-y", "leeway-mcp@1.0.2"],
+      "args": ["-y", "leeway-mcp@1.4.0"],
       "env": {
         "LEEWAY_PROFILE": "readonly",
         "LEEWAY_EXECUTION": "off",

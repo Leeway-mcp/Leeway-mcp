@@ -19,7 +19,7 @@ Then run `/mcp` and look for `plugin:leeway:leeway`. Updates: `claude plugin upd
 
 ## What it contains
 
-- **MCP server `leeway`.** Starts `npx -y leeway-mcp@1.0.2` over stdio (pinned to a released version; each plugin release moves the pin to the newest server) with:
+- **MCP server `leeway`.** Starts `npx -y leeway-mcp@1.4.0` over stdio (pinned to a released version; each plugin release moves the pin to the newest server) with:
   - `LEEWAY_PROFILE=readonly`: only the 26 read-only tools are listed, so none can sign
   - `LEEWAY_EXECUTION=off`: every signing path is off as well
   - `LEEWAY_DAILY_LIMIT_USD=50` and `LEEWAY_PER_TX_LIMIT_USD=25`: limits ready for when you turn signing on
@@ -65,7 +65,8 @@ The plugin has its own version since 1.1.0. It starts a pinned `leeway-mcp` rele
 
 - Skills `explain-refusal` and `policy-from-goal`; commands `/leeway-ledger` and `/leeway-guard-check`.
 - `policy-from-goal` knows policy file version 2 (leeway-mcp 1.1.0): `in` / `not_in` allow-lists, `merchant`, `agent`, `hours` and `tz`, weekly and monthly budgets, and the ten templates.
-- A warn-only PreToolUse hook for payment-like tools of other MCP servers.
+- A warn-only PreToolUse hook for payment-like tools of other MCP servers (trade tools included).
+- Starts `leeway-mcp@1.4.0`.
 - Checked against the Claude Code plugin docs of 2026-12-07; install in one step with `--marketplace`.
 
 ### 1.0.2

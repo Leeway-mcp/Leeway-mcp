@@ -112,7 +112,7 @@ import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
