@@ -1056,7 +1056,7 @@ switch (cmd) {
         for (const k of all) console.log(`${k.cred}  ${k.label || '-'}  ${k.alg}  ${k.synced}  added ${String(k.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${k.problem ? `CANNOT APPROVE: ${k.problem}` : 'can approve'}`);
         // revocations (red team N-1): owner-signed, unsigned (honoured), or with a signature that does not verify (ignored)
         const what = { signed: 'REVOKED (owner-signed)', unsigned: 'REVOKED (unsigned entry)', unchecked: 'REVOKED (signed, no owner key loaded to check it)', invalid: 'NOT REVOKED by this record (its owner signature does not verify)' };
-        for (const x of revs) console.log(`${x.cred}  ${x.label || '-'}  ${what[x.status]}${x.source === 'store' ? ' [copy in passkeys.json]' : ` [ledger entry ${x.seq}]`}  ${String(x.at ?? '?').slice(0, 16).replace('T', ' ')} UTC${x.note ? `  ! ${x.note}` : ''}`);
+        for (const x of revs) console.log(`${x.cred || '-'}  ${x.label || '-'}  ${x.skipped || x.unreadable ? 'IGNORED (cannot be read, or over the limit read)' : what[x.status]}${x.source === 'store' ? ' [copy in passkeys.json]' : ` [ledger entry ${x.seq}]`}  ${String(x.at ?? '?').slice(0, 16).replace('T', ' ')} UTC${x.note ? `  ! ${x.note}` : ''}`);
         break;
       }
       if (sub === 'add') {

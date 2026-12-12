@@ -37,7 +37,7 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ownerKeyConfigured, signAsOwner, verifyProof } from './owner.js';
+import { ownerKeyConfigured, ownerPublicKeyB64, signAsOwner, verifyProof } from './owner.js';
 import { recordPasskeyEvent, ledgerPasskeys } from './policy.js';
 import { withFileLock } from './lockfile.js';
 import { verifyRegistration, verifyAssertion, fromB64u, b64u, spkiToKey, ALGS } from './webauthn.js';
@@ -50,6 +50,8 @@ export const enrollFile = `${passkeysFile.replace(/\.json$/i, '')}.enroll.json`;
 const CHALLENGE_TTL_MS = 5 * 60_000, ENROLL_TTL_MS = 10 * 60_000, MAX_CHALLENGES = 5000, MAX_PER_ID = 8;
 const CRED_RE = /^[0-9a-f]{32}$/;
 const LABEL_RE = /^[\p{L}\p{N} ._'()-]{1,40}$/u;
+// revocation copies read from passkeys.json (red team AH-1.5 F6): the owner's own are one per revoked passkey
+const MAX_STORE_REVOCATIONS = 500;
 
 /** True when passkey approvals are on (LEEWAY_PASSKEY=preview). */
 export const passkeyPreview = () => String(env.LEEWAY_PASSKEY ?? '').trim() === 'preview';
@@ -100,8 +102,12 @@ function readStore() {
   try {
     const d = JSON.parse(fs.readFileSync(passkeysFile, 'utf8'));
     // only copies whose cred is a string, each field of the type `passkey revoke` writes (red team AH-1.5 F1)
-    const revocations = Array.isArray(d?.revocations) ? d.revocations.filter((r) => isObj(r) && typeof r.cred === 'string').map(normRevocation) : [];
-    return { v: 1, credentials: Array.isArray(d?.credentials) ? d.credentials.filter((e) => e && typeof e === 'object') : [], counters: d?.counters && typeof d.counters === 'object' && !Array.isArray(d.counters) ? d.counters : {}, ...(revocations.length && { revocations }) };
+    // at most MAX_STORE_REVOCATIONS of them (red team AH-1.5 F6); how many more there were is kept off the written store
+    const all = Array.isArray(d?.revocations) ? d.revocations.filter((r) => isObj(r) && typeof r.cred === 'string') : [];
+    const revocations = all.slice(0, MAX_STORE_REVOCATIONS).map(normRevocation);
+    const store = { v: 1, credentials: Array.isArray(d?.credentials) ? d.credentials.filter((e) => e && typeof e === 'object') : [], counters: d?.counters && typeof d.counters === 'object' && !Array.isArray(d.counters) ? d.counters : {}, ...(revocations.length && { revocations }) };
+    if (all.length > revocations.length) Object.defineProperty(store, 'revocationsSkipped', { value: all.length - revocations.length, enumerable: false });
+    return store;
   } catch { return { v: 1, credentials: [], counters: {} }; }
 }
 function writeJson(file, d) {
@@ -156,6 +162,7 @@ export const revokePayload = (r) => ({ t: 'leeway-passkey-revoke', v: 1, cred: r
 // credentials this process has seen revoked (a counted revocation): never usable again while it runs, whatever the files
 // say later (as policy.js keeps revoked grants, ended sessions and disabled agents)
 const revokedSeen = new Set();
+const revocationVerdicts = new Map();
 /**
  * Which passkey revocations count (red team N-1). `led` is ledgerPasskeys(). Returns { revoked: Set(cred), records } where
  * records lists every revocation found, for doctor and `passkey list`: { cred, label, at, seq, source ('ledger' | 'store'),
@@ -171,10 +178,24 @@ const revokedSeen = new Set();
  * the ledger does not hold (inLedger false) is shown, as is a signed entry whose anchor is not the entry before it
  * (anchored false: the ledger was rewritten around it, or it was copied from another ledger). No record ever un-revokes.
  */
-export function revocationState(led, store = readStore()) {
+export function revocationState(led, store = readStore(), { only = null } = {}) {
   const keyed = ownerKeyConfigured();
   const records = [], unreadable = new Set();
-  const statusOf = (r) => (r.proof == null ? 'unsigned' : !keyed ? 'unchecked' : r.proof?.via === 'owner' && typeof r.cred === 'string' && verifyProof(revokePayload(r), r.proof) ? 'signed' : 'invalid');
+  // each signature is verified once per owner key (red team AH-1.5 F6): a ledger entry by its seq and hash (they fix its
+  // content), a passkeys.json copy (or a record without a hash) by the payload and signature themselves
+  const pub = keyed ? ownerPublicKeyB64() : '';
+  const statusOf = (r, at = null) => {
+    if (r.proof == null) return 'unsigned';
+    if (!keyed) return 'unchecked';
+    const k = `${pub}\0${at ?? `${r.proof.via}\0${r.proof.sig}\0${canonical(revokePayload(r))}`}`;
+    let v = revocationVerdicts.get(k);
+    if (v === undefined) {
+      v = r.proof?.via === 'owner' && typeof r.cred === 'string' && verifyProof(revokePayload(r), r.proof) ? 'signed' : 'invalid';
+      if (revocationVerdicts.size >= 50_000) revocationVerdicts.clear();
+      revocationVerdicts.set(k, v);
+    }
+    return v;
+  };
   // total (red team AH-1.5 F1): a record that cannot be read is listed as invalid (it revokes nothing) with `unreadable`;
   // when its cred is a credential id hash it still keeps that credential from being enrolled again (revokedAny)
   const add = (raw, source, build) => {
@@ -185,29 +206,47 @@ export function revocationState(led, store = readStore()) {
     }
   };
   const ledgerRevs = Array.isArray(led?.revocations) ? led.revocations : [];
-  for (const raw of ledgerRevs) {
+  // signed ledger entries by credential and signature: a passkeys.json copy is "in the ledger" when one matches (a Set, F6)
+  const ledgerSigs = new Set();
+  for (const x of ledgerRevs) if (typeof x?.cred === 'string' && typeof x.proof?.sig === 'string') ledgerSigs.add(`${x.cred}\0${x.proof.sig}`);
+  // `only` (the checks on the approval path, red team AH-1.5 F6): just the records of these credentials, and none after one
+  // already counts for that credential (records of other credentials cannot change what can approve; doctor and `passkey
+  // list` read every record). Records without a signature go first: they count without a signature check
+  const done = new Set();
+  const skip = (raw) => only && (typeof raw?.cred !== 'string' || !only.has(raw.cred) || done.has(raw.cred));
+  const order = only ? [...ledgerRevs.filter((x) => x?.proof == null), ...ledgerRevs.filter((x) => x?.proof != null)] : ledgerRevs;
+  for (const raw of order) {
+    if (skip(raw)) continue;
     add(raw, 'ledger', (r) => {
-      const status = statusOf(r);
+      const status = statusOf(r, Number.isSafeInteger(raw.seq) && typeof raw.hash === 'string' ? `L\0${raw.seq}\0${raw.hash}` : null);
+      if (only && status !== 'invalid') done.add(r.cred);
       return { cred: r.cred, label: r.label ?? '', at: r.at ?? null, seq: raw.seq, source: 'ledger', status, counts: status !== 'invalid', anchored: status === 'signed' ? r.anchor?.seq === raw.seq - 1 && r.anchor?.hash === raw.prev : null, inLedger: true };
     });
   }
   for (const raw of Array.isArray(store?.revocations) ? store.revocations : []) {
-    if (!(typeof raw?.cred === 'string' && CRED_RE.test(raw.cred))) continue;
+    if (!(typeof raw?.cred === 'string' && CRED_RE.test(raw.cred)) || skip(raw)) continue;
     add(raw, 'store', (r) => {
       // only signed copies are written to passkeys.json: an unsigned one there was not written by `passkey revoke`
       const status = r.proof == null ? 'invalid' : statusOf(r);
-      const inLedger = ledgerRevs.some((x) => x.cred === r.cred && typeof x.proof?.sig === 'string' && x.proof.sig === r.proof?.sig);
+      const inLedger = typeof r.proof?.sig === 'string' && ledgerSigs.has(`${r.cred}\0${r.proof.sig}`);
       return { cred: r.cred, label: r.label ?? '', at: r.at ?? null, seq: null, source: 'store', status, counts: status === 'signed' || status === 'unchecked', anchored: null, inLedger };
     });
   }
+  // more copies in passkeys.json than are read: listed once, as a record that revokes nothing
+  if (store?.revocationsSkipped > 0) records.push({ cred: '', label: '', at: null, seq: null, source: 'store', status: 'invalid', counts: false, anchored: null, inLedger: false, skipped: store.revocationsSkipped });
   for (const x of records) if (x.counts && typeof x.cred === 'string' && CRED_RE.test(x.cred)) revokedSeen.add(x.cred);
   return { revoked: new Set(revokedSeen), records, unreadable };
 }
-/** ledgerPasskeys() with `revoked`, the credentials whose revocation counts (revocationState), or null (fail closed). */
-function passkeyLedger(store = readStore()) {
+/**
+ * ledgerPasskeys() with `revoked`, the credentials whose revocation counts (revocationState), or null (fail closed).
+ * Without `full` (the approval path) only the revocations of credentials that passkeys.json lists or the ledger enrolled
+ * are checked (red team AH-1.5 F6), and `revocationRecords` holds only those; `full` checks and lists every record.
+ */
+function passkeyLedger(store = readStore(), { full = false } = {}) {
   const led = ledgerPasskeys();
   if (!led) return null;
-  const rs = revocationState(led, store);
+  const only = full ? null : new Set([...store.credentials.map((x) => x.cred).filter((c) => typeof c === 'string'), ...led.enrolled.keys()]);
+  const rs = revocationState(led, store, { only });
   return { ...led, revoked: rs.revoked, revokedAny: rs.unreadable.size ? new Set([...led.revokedAny, ...rs.unreadable]) : led.revokedAny, revocationRecords: rs.records };
 }
 /**
@@ -215,13 +254,14 @@ function passkeyLedger(store = readStore()) {
  * null when nothing): for `passkey list` and doctor. Null when the ledger fails verification or went backwards.
  */
 export function passkeyRevocations() {
-  const led = passkeyLedger();
+  const led = passkeyLedger(readStore(), { full: true });
   if (!led) return null;
   const keyed = ownerKeyConfigured();
   // an unsigned revocation the owner has since signed (passkey revoke --resign) needs no warning any more
   const signedFor = new Set(led.revocationRecords.filter((x) => x.status === 'signed').map((x) => x.cred));
   return led.revocationRecords.map((x) => ({ ...x, note:
-    x.unreadable ? `${x.source === 'ledger' ? `ledger entry ${x.seq ?? '?'}` : 'passkeys.json'} holds a passkey revocation that cannot be read: ignored (it revokes nothing)`
+    x.skipped ? `passkeys.json holds ${x.skipped} more revocation records than the ${MAX_STORE_REVOCATIONS} that are read: those are ignored`
+      : x.unreadable ? `${x.source === 'ledger' ? `ledger entry ${x.seq ?? '?'}` : 'passkeys.json'} holds a passkey revocation that cannot be read: ignored (it revokes nothing)`
       : x.status === 'invalid' ? (x.source === 'ledger' ? `ledger entry ${x.seq} revokes it with an owner signature that does not verify: ignored (it revokes nothing)` : 'passkeys.json holds a revocation whose owner signature does not verify: ignored')
       : x.status === 'unsigned' && keyed && !signedFor.has(x.cred) ? `revoked by an unsigned ledger entry (${x.seq}): honoured, since revoking more is safe; written by \`passkey revoke --unsigned\`, before 1.5.0, or by something else that can write the ledger`
         : x.status === 'signed' && x.source === 'ledger' && !x.anchored ? `its owner-signed revocation (entry ${x.seq}) does not follow the ledger entry it was signed after: the ledger was rewritten around it, or it was copied from another ledger (still revoked)`
@@ -561,7 +601,7 @@ export function confirmEnrollment(token, { code, signer = null, now = Date.now()
   const credIdBuf = fromB64u(reg.credId, 'credential id', 1400);
   const e = { v: 1, cred: credHash(credIdBuf), credId: reg.credId, publicKey: reg.publicKey, alg: reg.alg, rpId: p.rpId, origin: p.origin, label: p.label, uv: !!reg.uv, be: !!reg.be, bs: !!reg.bs, signCount: Number.isSafeInteger(reg.signCount) && reg.signCount >= 0 ? reg.signCount : 0, aaguid: String(reg.aaguid ?? '').slice(0, 32), fmt: String(reg.fmt ?? '').slice(0, 32), createdAt: new Date(now).toISOString() };
   spkiToKey(e.publicKey, e.alg);
-  const led = passkeyLedger();
+  const led = passkeyLedger(readStore(), { full: true });
   if (!led) throw new Error('the ledger fails verification or went backwards: nothing was enrolled');
   // any revocation entry, counted or not, keeps a credential from being enrolled again (refusing more is safe)
   if (led.revoked.has(e.cred) || led.revokedAny.has(e.cred)) throw new Error('this passkey was revoked before: create a new one');
@@ -610,7 +650,7 @@ export function revokePasskey(ref, { reason = null, signer = null, unsigned = fa
   const sig = keyed && !unsigned;
   if (sig && (!signer || typeof signer !== 'object')) throw new Error('an owner key is configured: revoking a passkey needs the owner passphrase (it signs the revocation); in an emergency without it, `passkey revoke <id> --unsigned` records an unsigned revocation you can sign later with --resign');
   const store = readStore();
-  const led = passkeyLedger(store);
+  const led = passkeyLedger(store, { full: true });
   const lc = r.toLowerCase();
   const stored = [...new Set(store.credentials.map((x) => x.cred).filter((c) => typeof c === 'string' && CRED_RE.test(c)))];
   // red team AH-1.5 F2: a full id is taken as it is when passkeys.json or the ledger knows it, and matches are counted by

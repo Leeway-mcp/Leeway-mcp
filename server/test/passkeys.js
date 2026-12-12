@@ -968,6 +968,40 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   check('F5: at use, a stored proof other than the assertion its approval_decided recorded is refused', /no valid owner signature/.test(consume(r7.id, params(195)) || ''));
 }
 
+{
+  // F6: 20,000 forged revocation entries in the ledger and 5,000 forged copies in passkeys.json (signatures that do not
+  // verify): each signature is checked once, the copies are matched with a Set, and at most 500 copies are read
+  const N = 20000, M = 5000;
+  const junk = Buffer.alloc(64, 9).toString('base64');
+  let last = ledger().at(-1);
+  const out = [];
+  for (let i = 0; i < N; i++) {
+    const at = new Date().toISOString();
+    const e = { seq: last.seq + 1, at, day: at.slice(0, 10), kind: 'passkey_revoked', cred: hex16(), anchor: { seq: 1, hash: 'x' }, proof: { via: 'owner', sig: junk }, prev: last.hash };
+    e.hash = crypto.createHash('sha256').update(canon(e)).digest('hex');
+    out.push(JSON.stringify(e));
+    last = e;
+  }
+  fs.appendFileSync(ledgerFile, `${out.join('\n')}\n`);
+  const st = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  const genuine = (st.revocations ?? []).length;
+  st.revocations = [...(st.revocations ?? []), ...Array.from({ length: M }, () => ({ cred: hex16(), at: 'x', proof: { via: 'owner', sig: junk } }))];
+  fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st));
+  check('F6 setup: the ledger with 20,000 more entries still verifies', policy.verifyLedger().ok);
+  const time = async (fn) => { const t = process.hrtime.bigint(); const v = await fn(); return [Number(process.hrtime.bigint() - t) / 1e6, v]; };
+  const [cold, g0] = await time(() => openApprove(newReq(200)));
+  const [warm, g1] = await time(() => openApprove(newReq(201)));
+  const [warm2] = await time(() => openApprove(newReq(202)));
+  const [list] = await time(() => passkeys.listPasskeys());
+  check('F6: with 20,000 forged ledger revocations and 5,000 forged copies, every decision page load stays under 1 s (the first one too)', g0.status === 200 && g1.status === 200 && g1.nonce !== null && cold < 1000 && warm < 600 && warm2 < 600 && list < 600, `first ${cold.toFixed(0)} ms, then ${warm.toFixed(0)} and ${warm2.toFixed(0)} ms; passkey list ${list.toFixed(0)} ms`);
+  const [full1] = await time(() => passkeys.passkeyRevocations());
+  const [full2] = await time(() => passkeys.passkeyRevocations());
+  check('F6: the full revocation list (doctor, `passkey list`) checks each signature once: the second read is fast', full2 < 600, `first ${full1.toFixed(0)} ms, then ${full2.toFixed(0)} ms`);
+  const recs = passkeys.passkeyRevocations();
+  check('F6: at most 500 passkeys.json copies are read; the rest is reported once and revokes nothing', recs.filter((x) => x.source === 'store' && !x.skipped).length === 500 && recs.filter((x) => x.skipped === genuine + M - 500).length === 1 && /more revocation records than the 500/.test(recs.find((x) => x.skipped)?.note || ''));
+  check('F6: the forged entries revoke nothing (the genuine owner-signed copies still count)', !recs.some((x) => x.counts && x.status === 'invalid') && recs.filter((x) => x.source === 'ledger' && x.status === 'invalid').length >= N);
+}
+
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */
 const childEnv = { ...startEnv }; delete childEnv.LEEWAY_UNKEYED_OWNER;
 const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--no-opt-out'], { env: childEnv, encoding: 'utf8', timeout: 120_000 });
