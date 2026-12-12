@@ -182,6 +182,13 @@ const LINK_FAILS_KEPT = 5000;
 const LINK_FAIL_SKEW_MS = 5 * 60_000; // a link_auth_failed entry dated further ahead than this is not counted
 // recordEvent's cap per kind (per guess budget for link_auth_failed) and process per hour; see recordEvent
 export const EVENT_MAX_PER_HOUR = 600;
+// outbound_refused (merchant and paid MCP targets the outbound guard refused, S49): the guard's classes the ledger records.
+// A refusal of a host NAME (stage "name": what it resolved to, or that it did not resolve, class `dns`) has one lane of its
+// own whatever the class; any other refusal (the URL itself, a redirect) has its class's lane. Each lane has this cap per
+// process per hour and at most one entry carrying `dropped` per hour above it, so an agent that names refused URLs in a
+// loop adds at most about (cap + 2) x 7 lines an hour
+export const GUARD_CLASSES = ['private', 'loopback', 'metadata', 'reserved', 'not_https', 'redirect'];
+export const OUTBOUND_REFUSED_MAX_PER_HOUR = 20;
 const CHAT_LINK = 'passphrase:chat-link'; // decisions.js: the `by` of a wrong passphrase on a chat-client link
 const OVERLONG = `a line longer than ${MAX_LINE} characters`;
 const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that never ends)`;
@@ -577,7 +584,7 @@ function ingest(c, line, off = 0, end = 0) {
     }
     c.valid++; c.last = e; return;
   }
-  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused' || e?.kind === 'outbound_refused') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
   if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
@@ -907,7 +914,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|x402_unsupported|x402_mcp_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -1201,17 +1208,31 @@ export function pathKeyOf(url) {
 // x402_mcp_refused (paidmcp.js): a paid MCP server's own answer refused (options that differ from what the client saw,
 // another x402 version, an oversized challenge). Like x402_unsupported, never policy_denied: the server chooses what it
 // answers, so these never count towards spend radar's denial_burst or a radar pause, and they have their own cap.
-const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
+// outbound_refused (execute.js, paidmcp.js, since 1.5.0): the outbound guard refused an x402 / MPP merchant or a paid MCP
+// server (a private, loopback, metadata or reserved address, a URL that is not https, a redirect, a host name that does
+// not resolve to a public address). The owner sees it in
+// the ledger, its export, `leeway-mcp radar` and the radar dashboard; never policy_denied and never counted by spend
+// radar's rules: a redirect, or a name that moves to a private address, is the merchant's doing, as with x402_unsupported.
+// The entry names the host and the class (`guard`) only, never a resolved address, path or query. Capped per class (laneOf).
+const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'outbound_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
 const EVENT_AGG_MS = 60_000;
-// kind (or kind + budget, see laneOf) -> { kind, extra, times, dropped, lastAgg, timer }
+// per-kind caps that differ from EVENT_MAX_PER_HOUR: `max` entries per lane and hour, and above it at most one entry per
+// `aggMs` (the radar does not read these kinds, so the count of what was dropped need not arrive within a minute)
+const EVENT_LIMITS = { outbound_refused: { max: OUTBOUND_REFUSED_MAX_PER_HOUR, aggMs: HOUR_MS } };
+// kind (or kind + lane, see laneOf) -> { kind, extra, times, dropped, lastAgg, timer, max, aggMs }
 const eventState = new Map();
 // link_auth_failed is counted per guess budget (decisions.js): the owner's links and chat-client links each have their
 // own cap, their own dropped counter and their own aggregate entries, every one of them naming its budget, so failures
-// on chat-client links never reach the owner's budget, not even as an aggregate (red team AR-2)
-const laneOf = (kind, body) => (kind === 'link_auth_failed' ? (body?.by === CHAT_LINK ? 'chat' : 'owner') : null);
+// on chat-client links never reach the owner's budget, not even as an aggregate (red team AR-2).
+// outbound_refused is counted per guard class (a flood of one class cannot hide another, every entry names its class),
+// and every refusal of a host name in one lane ("name"): the cap then treats a name that resolves to a private address
+// exactly like one that does not resolve (red team N6)
+const laneOf = (kind, body) => (kind === 'link_auth_failed' ? (body?.by === CHAT_LINK ? 'chat' : 'owner')
+  : kind === 'outbound_refused' ? (body?.stage === 'name' ? 'name' : body?.guard) : null);
 const evState = (kind, lane = null) => {
   const k = lane ? `${kind}:${lane}` : kind;
-  if (!eventState.has(k)) eventState.set(k, { kind, extra: lane ? { budget: lane } : {}, times: [], dropped: 0, lastAgg: -Infinity, timer: null });
+  const lim = EVENT_LIMITS[kind];
+  if (!eventState.has(k)) eventState.set(k, { kind, extra: !lane ? {} : kind !== 'outbound_refused' ? { budget: lane } : lane === 'name' ? { stage: 'name' } : { guard: lane }, times: [], dropped: 0, lastAgg: -Infinity, timer: null, max: lim?.max ?? EVENT_MAX_PER_HOUR, aggMs: lim?.aggMs ?? EVENT_AGG_MS });
   return eventState.get(k);
 };
 function appendEvent(e, st) {
@@ -1237,9 +1258,11 @@ export function ledgerReasons(reasons) {
 }
 
 /** Writes the dropped-event counters as aggregate entries (also called by a timer a minute after events were dropped). */
-export function flushDroppedEvents(now = Date.now()) {
+export function flushDroppedEvents(now = Date.now(), { only = null } = {}) {
   const t = new Date(now).getTime();
-  for (const st of eventState.values()) {
+  for (const st of only ? [only] : eventState.values()) {
+    // a lane with a longer aggregation window (EVENT_LIMITS) is flushed by its own timer, or by a call made for it
+    if (!only && st.aggMs > EVENT_AGG_MS && st.timer && t - st.lastAgg < st.aggMs) continue;
     if (st.timer) { clearTimeout(st.timer); st.timer = null; }
     if (!st.dropped) continue;
     try { const at = new Date(t).toISOString(); appendEvent({ at, day: dayOf(at), kind: st.kind, ...st.extra, aggregate: true }, st); st.lastAgg = t; } catch { /* best effort */ }
@@ -1247,14 +1270,20 @@ export function flushDroppedEvents(now = Date.now()) {
 }
 export function recordEvent(kind, body = {}, now = Date.now()) {
   if (!EVENT_KINDS.has(kind)) return null;
+  // an outbound_refused event names one of the guard's classes (a host name also `dns`: it did not resolve), or it is not written
+  if (kind === 'outbound_refused' && !(GUARD_CLASSES.includes(body?.guard) || (body?.stage === 'name' && body?.guard === 'dns'))) return null;
   try {
     const t = new Date(now).getTime();
     const st = evState(kind, laneOf(kind, body));
     while (st.times.length && t - st.times[0] > HOUR_MS) st.times.shift();
-    const over = st.times.length >= EVENT_MAX_PER_HOUR;
-    if (over && t - st.lastAgg < EVENT_AGG_MS) {
+    const over = st.times.length >= st.max;
+    if (over && t - st.lastAgg < st.aggMs) {
       st.dropped++;
-      if (!st.timer) { st.timer = setTimeout(() => { st.timer = null; flushDroppedEvents(); }, EVENT_AGG_MS); st.timer.unref?.(); }
+      if (!st.timer) {
+        // a longer window flushes its own lane; the others keep flushing every lane at once, as before
+        st.timer = setTimeout(() => { st.timer = null; if (st.aggMs > EVENT_AGG_MS) flushDroppedEvents(Date.now(), { only: st }); else flushDroppedEvents(); }, st.aggMs);
+        st.timer.unref?.();
+      }
       return null;
     }
     if (over) st.lastAgg = t; else st.times.push(t);
@@ -1280,6 +1309,9 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (listed.length) e.sanctioned = listed.map((h) => ({ address: String(h.address), list: String(h.list).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64), list_date: String(h.list_date) }));
     Object.assign(e, cleanMeta(body));
     if (typeof body.agentId === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.agentId)) e.agentId = body.agentId;
+    // a refusal of a host name carries a random salt: the agent's ledger_export shows such a row without its class, and
+    // without the salt the class cannot be found again by hashing candidate entries against the exported entry_hash
+    if (kind === 'outbound_refused') { e.guard = body.guard; if (body.stage === 'name') { e.stage = 'name'; e.salt = randomBytes(8).toString('hex'); } }
     return appendEvent(e, st);
   } catch { return null; }
 }

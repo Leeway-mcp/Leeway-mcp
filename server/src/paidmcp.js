@@ -32,8 +32,8 @@ import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { payX402 } from './execute.js';
-import { urlError, guardedFetch } from './outbound.js';
+import { payX402, guardRefused, guardOf } from './execute.js';
+import { urlVerdict, guardedFetch, redirectOwnerText } from './outbound.js';
 import { recordEvent, normCounterparty, ledgerHasPaidMcpSpend } from './policy.js';
 import { configErrors } from './config.js';
 import { showDiff } from './lookalike-core.js';
@@ -66,40 +66,53 @@ const MAX_ACCEPTS = 8;
 export const MAX_CHALLENGE_CHARS = 65536;
 /**
  * Why `serverUrl` cannot be a paid MCP server Leeway talks to, or null. Streamable HTTP only (a stdio server has no
- * host the policy could name); https; no credentials in the URL, no fragment. Checked by the outbound guard (urlError,
+ * host the policy could name); https; no credentials in the URL, no fragment. Checked by the outbound guard (urlVerdict,
  * outbound.js): this machine and private networks (plain http on loopback; loopback, private and link-local IP
  * literals on https) only with LEEWAY_PAID_MCP_LOCAL=on, and cloud metadata addresses never. A host NAME is checked again when Leeway connects (S49): the
  * probe goes through the guarded fetch, whose lookup refuses a name with any loopback, private, link-local or reserved
  * address (unless LEEWAY_PAID_MCP_LOCAL=on) and connects to the address it checked.
  */
-export function serverUrlProblem(serverUrl, e = process.env) {
+export function serverUrlProblem(serverUrl, e = process.env) { return serverUrlCheck(serverUrl, e)?.why ?? null; }
+/**
+ * serverUrlProblem with the outbound guard's part of it: { why, guard } where `guard` ({ cls, reason }, see outbound.js
+ * urlVerdict) is set when the guard refused the target (not https, this machine, a private, metadata or reserved
+ * address), for the owner's ledger (outbound_refused); null when the URL may be used.
+ */
+export function serverUrlCheck(serverUrl, e = process.env) {
   let u;
-  try { u = new URL(String(serverUrl)); } catch { return 'server_url is not a URL'; }
+  try { u = new URL(String(serverUrl)); } catch { return { why: 'server_url is not a URL' }; }
   const local = paidMcpLocal(e);
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return `server_url must be https, not ${u.protocol}`;
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { why: `server_url must be https, not ${u.protocol}`, guard: { cls: 'not_https', reason: `a ${u.protocol.replace(/[^a-z0-9+.:-]/gi, '?').slice(0, 20)} URL (not https)` } };
   const FLAG = 'LEEWAY_PAID_MCP_LOCAL';
   if (u.protocol === 'http:') {
     // plain http only to this machine (a loopback literal or a *.localhost name), and only with the flag
-    if (/is not https$/.test(urlError(u.href, { allowLoopback: true, flag: FLAG }) ?? '')) return `server_url must be https, not ${u.protocol}//${u.hostname}: a payment is decided on the server's host, so nobody on the path may change the price or the pay-to`;
-    if (!local) return 'server_url is plain http on this machine: allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env (local servers and tests)';
+    const v = urlVerdict(u.href, { allowLoopback: true, flag: FLAG });
+    if (/is not https$/.test(v?.why ?? '')) return { why: `server_url must be https, not ${u.protocol}//${u.hostname}: a payment is decided on the server's host, so nobody on the path may change the price or the pay-to`, guard: { cls: v.cls, reason: v.owner } };
+    if (!local) return { why: 'server_url is plain http on this machine: allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env (local servers and tests)', guard: { cls: 'loopback', reason: `${u.hostname.replace(/^\[|\]$/g, '')} is this machine (plain http)` } };
   }
-  if (u.username || u.password) return 'server_url must not carry credentials';
-  const why = urlError(u.href, { allowLoopback: local, allowPrivate: local, flag: FLAG });
-  // with LEEWAY_PAID_MCP_LOCAL=on the guard still refuses cloud metadata addresses (and reserved ranges): the flag cannot help
-  if (why) return local ? `server_url is refused (${u.hostname}: ${why})` : `server_url names this machine or a private network (${u.hostname}: ${why}): allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env`;
-  if (u.hash) return 'server_url must not carry a fragment';
-  if (/^0x[0-9a-f]{40}$/i.test(u.hostname)) return 'server_url host looks like an address: paid MCP servers are identified by their host';
+  if (u.username || u.password) return { why: 'server_url must not carry credentials' };
+  const v = urlVerdict(u.href, { allowLoopback: local, allowPrivate: local, flag: FLAG });
+  if (v) {
+    const guard = { cls: v.cls, reason: v.owner };
+    // with LEEWAY_PAID_MCP_LOCAL=on the guard still refuses cloud metadata addresses (and reserved ranges): the flag cannot help;
+    // without it, the flag is named only where it would help (this machine or a private network, not a NAT64 form)
+    const flagHelps = !local && ['loopback', 'private'].includes(v.cls) && !/NAT64/.test(v.why);
+    return { why: flagHelps ? `server_url names this machine or a private network (${u.hostname}: ${v.why}): allowed only with LEEWAY_PAID_MCP_LOCAL=on in the MCP client config env` : `server_url is refused (${u.hostname}: ${v.why})`, guard };
+  }
+  if (u.hash) return { why: 'server_url must not carry a fragment' };
+  if (/^0x[0-9a-f]{40}$/i.test(u.hostname)) return { why: 'server_url host looks like an address: paid MCP servers are identified by their host' };
   return null;
 }
 /**
  * The fetch the probe uses by default: the outbound guard (outbound.js) with LEEWAY_PAID_MCP_LOCAL deciding whether this
- * machine and private networks may be reached, a fresh connection per request, no redirect, the probe's deadline.
+ * machine and private networks may be reached, a fresh connection per request, no redirect, the probe's deadline, and
+ * one refusal text for a name that does not resolve and one that resolves to a refused address (outbound.js `neutral`).
  * boundedFetch below still cuts every answer at PROBE_MAX_BYTES (the guard's own cap sits one byte above, so the probe's
  * error is the one reported).
  */
 export const paidMcpFetch = (input, init = {}) => {
   const local = paidMcpLocal();
-  return guardedFetch(input, { ...init, timeout: PROBE_DEADLINE_MS, maxBytes: PROBE_MAX_BYTES + 1, allowLoopback: local, allowPrivate: local, flag: 'LEEWAY_PAID_MCP_LOCAL', label: 'paid MCP server' });
+  return guardedFetch(input, { ...init, timeout: PROBE_DEADLINE_MS, maxBytes: PROBE_MAX_BYTES + 1, allowLoopback: local, allowPrivate: local, flag: 'LEEWAY_PAID_MCP_LOCAL', label: 'paid MCP server', neutral: true });
 };
 /** The URL payX402 decides on: the server endpoint, with the tool in the fragment (the ledger's urlKey drops it; the approval binds it). */
 export const resourceUrlOf = (serverUrl, tool) => { const u = new URL(String(serverUrl)); u.hash = `tool=${encodeURIComponent(tool)}`; return u.href; };
@@ -169,6 +182,7 @@ export async function probeTool({ serverUrl, tool, args, fetchImpl = paidMcpFetc
     await client.close().catch(() => {});
   }
 }
+const PROBE_REDIRECT = 'the server redirected; redirects are not followed';
 // what the caller is told when the probe fails: Leeway's own words, or the HTTP / MCP status, never the server's text
 function probeFailure(e) {
   if (e instanceof ProbeError) return e.message;
@@ -177,7 +191,7 @@ function probeFailure(e) {
   // and names the host only
   const ssrf = e?.code === 'ELEEWAYSSRF' ? e : e?.cause?.code === 'ELEEWAYSSRF' ? e.cause : null;
   if (ssrf) return String(ssrf.message).slice(0, 200);
-  if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return 'the server redirected; redirects are not followed';
+  if (e?.code === 'EREDIRECT' || e?.cause?.code === 'EREDIRECT' || /redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return PROBE_REDIRECT;
   if (Number.isInteger(e?.code) && e.code >= 100 && e.code <= 599) return `HTTP ${e.code}`;
   if (Number.isInteger(e?.code)) return `MCP error ${e.code}`;
   if (e?.name === 'AbortError' || /aborted/i.test(String(e?.message))) return 'the request was aborted';
@@ -288,8 +302,10 @@ const OWNER_APPROVAL = /^[0-9A-F]{6}([0-9A-F]{10})?$/i;
  */
 export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, maxUsd, approvalId, probe = probeTool }) {
   if (!paidMcpOn()) return { status: 'blocked', reason: PAID_MCP_DISABLED };
-  const bad = serverUrlProblem(serverUrl);
-  if (bad) return { status: 'blocked', reason: `${bad}. ${NOT_SENT}` };
+  const bad = serverUrlCheck(serverUrl);
+  // a target the outbound guard refuses: an outbound_refused entry for the owner (host and class only, red team N5)
+  const guardMeta = typeof tool === 'string' && TOOL_RE.test(tool) ? { mcpTool: tool } : {};
+  if (bad) { if (bad.guard) guardRefused(ctx, 'x402_mcp', serverUrl, bad.guard, guardMeta); return { status: 'blocked', reason: `${bad.why}. ${NOT_SENT}` }; }
   if (typeof tool !== 'string' || !TOOL_RE.test(tool)) return { status: 'blocked', reason: `tool must be an MCP tool name (1-128 characters: letters, digits, _ . - /). ${NOT_SENT}` };
   if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > MAX_ARGS_CHARS) return { status: 'blocked', reason: `arguments must be an object of at most ${MAX_ARGS_CHARS} characters as JSON. ${NOT_SENT}` };
   if (!Array.isArray(accepts) || !accepts.length || accepts.length > MAX_ACCEPTS) return { status: 'blocked', reason: `accepts must list the 1 to ${MAX_ACCEPTS} payment options the server offered the client. ${NOT_SENT}` };
@@ -305,6 +321,9 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
   // 1. the server's own answer to Leeway
   let seen;
   try { seen = await probe({ serverUrl, tool, args, fetchImpl: ctx.paidMcpFetch ?? paidMcpFetch }); } catch (e) {
+    // the guard refused the server's name (a refused address or no address at all) or the server redirected: recorded for the owner
+    const g = guardOf(e) ?? (probeFailure(e) === PROBE_REDIRECT ? { cls: 'redirect', reason: redirectOwnerText(host) } : null);
+    if (g) guardRefused(ctx, 'x402_mcp', serverUrl, g, guardMeta);
     return { status: 'blocked', reason: `Leeway could not read the price of ${tool} from ${host} itself (${probeFailure(e)}): a payment is only signed for requirements the server gave Leeway. ${NOT_SENT}`, server: host, tool };
   }
   if (seen.free) return { status: 'free', server: host, tool, note: `${host} did not ask Leeway to pay for ${tool}: the tool ran on Leeway's call without payment. Call it again without payment, or check the server.` };

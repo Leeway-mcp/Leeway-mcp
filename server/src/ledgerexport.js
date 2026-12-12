@@ -156,7 +156,7 @@ const sameAmount = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.ab
  * it, marked "(inferred)", only when that approval's request (approval_requested) names the same counterparty and
  * amount, and no denial or other failure of that agent came in between; otherwise "policy (inferred)".
  */
-export function exportRows(entries, pick = () => true, { statusOf = () => 'verified' } = {}) {
+export function exportRows(entries, pick = () => true, { statusOf = () => 'verified', agentView = false } = {}) {
   const votes = new Map(), decided = new Map(), requested = new Map(), pendingUse = new Map();
   for (const e of entries) {
     if (e.kind === 'approval_vote' && e.decision === 'approve') { const k = `${e.subject}:${e.target}`; if (!votes.has(k)) votes.set(k, []); votes.get(k).push(String(e.approver)); }
@@ -213,7 +213,7 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
     if (spend) return 'allowed';
     switch (e.kind) {
       case 'policy_denied': return 'denied';
-      case 'x402_mcp_refused': case 'x402_unsupported': return 'refused';
+      case 'x402_mcp_refused': case 'x402_unsupported': case 'outbound_refused': return 'refused';
       case 'approval_requested': return 'needs approval';
       case 'approval_decided': return e.decision === 'approve' ? 'approved' : 'denied';
       case 'approval_vote': return `vote: ${e.decision === 'approve' ? 'approve' : 'deny'}`;
@@ -225,6 +225,13 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
       case 'policy_denied': return { approved_by: 'denied', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'x402_mcp_refused': return { approved_by: 'refused (paid MCP server answer)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'x402_unsupported': return { approved_by: 'refused (x402 option not supported)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
+      // the outbound guard refused a merchant or paid MCP target (since 1.5.0): its class, and the host-only reason
+      // A refusal of a host name (stage "name") in the agent's own export (the ledger_export tool) says only that the name
+      // did not resolve to a public address: which class it was, or that it did not resolve at all, is the owner's to see
+      // (red team N6: the agent must not learn which internal names exist)
+      case 'outbound_refused':
+        if (agentView && e.stage === 'name') return { approved_by: 'refused (outbound guard: host name)', policy_rules: `${clean(e.counterparty ?? '', 120)} does not resolve to a public address` };
+        return { approved_by: `refused (outbound guard: ${e.stage === 'name' ? 'host name, ' : ''}${clean(e.guard, 16) || 'unknown'})`, policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       // why it was parked: recorded since 1.5.0 (an older entry has no reasons, and its column stays empty)
       case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim(), ...(Array.isArray(e.reasons) && e.reasons.length && { policy_rules: e.reasons.map((r) => clean(r, 160)).join(' | ') }) };
       case 'approval_decided': return { approved_by: `${e.decision === 'approve' ? 'approved' : 'denied'} ${e.approval} by ${clean(e.by || 'owner', 40)}`, approval_method: methodOf(e) };
@@ -334,7 +341,7 @@ const verifiedFooter = (head) => `run \`leeway-mcp ledger verify\` (or the MCP t
  * header carries a warning). `agent`: only that agent's entries; `spendsOnly`: spends only; `fromSeq`: entries from
  * that seq on. Rows are built for the requested range only.
  */
-export function buildExport({ since = null, until = null, agent = null, spendsOnly = false, fromSeq = null, allowRewound = false, allowBroken = false, now = Date.now(), snapshot = verifiedSnapshot() } = {}) {
+export function buildExport({ since = null, until = null, agent = null, spendsOnly = false, fromSeq = null, allowRewound = false, allowBroken = false, now = Date.now(), snapshot = verifiedSnapshot(), agentView = false } = {}) {
   // --allow-broken (the CLI only, never the MCP tool): a ledger that fails verification is exported as it is, every
   // line with its own chain status (policy.js ledgerAudit, the same per-line check), marked in the header, the rows,
   // the totals and the manifest. A ledger that cannot be read at all is still refused.
@@ -363,7 +370,7 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
     return it.line < audit.firstBadSeq ? 'verified' : `unanchored (after the break at entry ${audit.firstBadSeq})`;
   } : undefined;
   const inRange = rangePick({ from, to, agent: ag, spendsOnly, fromSeq, keepUndated: Boolean(audit) });
-  const picked = exportRows(entries, inRange, status ? { statusOf: status } : {});
+  const picked = exportRows(entries, inRange, { ...(status && { statusOf: status }), agentView });
   // a broken ledger's last line names its own hash: taken only as 64 hex characters (anything else is the ledger's
   // content, not a hash, and never reaches the header, the footer or the manifest)
   const claimed = audit?.items.at(-1)?.entry?.hash;
@@ -657,7 +664,7 @@ export function ledgerExportTool({ format = 'csv', since, until, fromSeq, agent 
     rateState.set(key, times);
   }
   let x;
-  try { x = buildExport({ since, until, agent, spendsOnly, fromSeq, now: t, ...(snapshot && { snapshot }) }); } catch (e) {
+  try { x = buildExport({ since, until, agent, spendsOnly, fromSeq, now: t, ...(snapshot && { snapshot }), agentView: true }); } catch (e) {
     if (e.code === 'LEDGER_UNVERIFIED') return { ok: false, error: e.message, firstBadSeq: e.firstBadSeq };
     if (e.code === 'LEDGER_REWOUND') return { ok: false, error: e.message.replace(/; to export the ledger as it is now.*$/, ' (the owner can export it as it is now with `leeway-mcp ledger export --allow-rewound`)'), rewind: e.rewind };
     throw e;
