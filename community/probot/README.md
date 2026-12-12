@@ -88,6 +88,23 @@ Enabling it on the live container: [docs/OPS-DEPLOY.md, 2a.8](../../docs/OPS-DEP
   router fee come on top (about 5% today). USD uses ETH/USD from Coinbase, else CoinGecko, cached 5 minutes; without a
   price the USD is left out. Market cap = pool price (the swap's `sqrtPriceX96`) × circulating supply, where circulating
   = 1,000,000,000 − the balance of `0x…dEaD` (read on chain, cached 10 minutes); left out when that read fails.
+- **Dev fee:** the Pons hook takes 4% of every trade in ETH (of the ETH paid on a buy, of the ETH out of the pool on a
+  sell) and logs it in the same transaction (hook event `0xc532c43b…`, topic1 = the pool id, data = `[0, hook fee 1%,
+  creator tax 3%]`). The creator (the deployer) is credited the creator tax plus the hook fee minus the protocol's 30% of
+  it: about 3.7% of the trade. Checked over the pool's whole history on 2026-12-12: the hook's 237 sweeps (event
+  `0x2f3c4357…`, `[protocol, 0, creator, 0]`) each paid out exactly the fee events since the previous one with that split,
+  and the fee vault `0xbb7c…e95c` credited the deployer exactly the creator part (4.6331 ETH; 4.5655 ETH claimed, the rest
+  is its `balanceOf`). Each post shows, after "Spent" (sells: after "Got"),
+  **"🧑‍💻 Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)"**: dollars first at today's cached ETH/USD (ETH only without a price);
+  the percentage is computed from the event (dev fee ÷ (ETH into the pool + fee); a sell: ÷ ETH out of the pool) and left
+  out when one transaction both buys and sells. A team buy-and-burn shows it too, "paid by the team wallet to itself"
+  (the deployer pays the fee and is credited most of it back). It is read from the receipt the feed already fetches (no
+  extra RPC call per buy); no fee event, no line (never estimated). A batch shows the total of its trades (only when every
+  trade's fee event was read), with the team's own part named; `/buys` adds "dev fee" per line. The USD is the ETH
+  amount valued at today's ETH price (the cached price at the time of the post), marked "≈", not the price at the moment
+  of the trade. A fee event with a non-zero first word (a part whose recipient is not known) gives no line. The 30%
+  protocol share is a constant (`PROTOCOL_SHARE_BPS`) checked against the sweeps on 2026-12-12; if Pons changes the split,
+  update it.
 - **Limits:** buys under `PROBOT_BUY_MIN_ETH` (0.001) are not posted. Per chat, at most `PROBOT_BUY_BATCH_PER_MIN` (4)
   messages a minute: when more are waiting, they go out as one batched message (12 lines, then "and N more", with totals).
 - **Where:** only the group ids in `PROBOT_BUY_CHATS` (negative numbers; positive user ids and @names are refused, so the
