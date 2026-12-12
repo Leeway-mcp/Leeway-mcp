@@ -57,7 +57,7 @@ The device flow prints a code and `https://github.com/login/device`; the token i
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp&version=1.0.4"
 ```
 
-The answer should list `io.github.Leeway-mcp/leeway-mcp` with the version you published, titled `Leeway: spending guardrails for AI agents`.
+The answer should list `io.github.Leeway-mcp/leeway-mcp` with the version you published, titled `Leeway: spending limits and approvals for AI agents that pay`.
 
 **If it fails.** "Registry validation failed for package": the npm version named in `server.json` has no matching `mcpName` (check `npm view leeway-mcp@<version> mcpName`). "You do not have permission to publish this server": the browser was signed in to another GitHub account (log out, sign in as `Leeway-mcp`, log in again). "Invalid or expired Registry JWT token": log in again. A version that is already listed cannot be published again: bump the version.
 
