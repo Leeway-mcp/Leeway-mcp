@@ -1455,8 +1455,9 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
 /**
  * Passkey state from the VERIFIED ledger, or null when the ledger fails verification or went backwards (then no passkey
  * approves anything: fail closed):
- *   enrolled     Map(cred -> {keyHash, seq, signCount}), the first passkey_enrolled of each credential
- *   revocations  every passkey_revoked entry as written ({seq, prev, at, cred, label, reason, anchor, proof}); which of
+ *   enrolled     Map(cred -> {keyHash, seq, signCount, label}), the first passkey_enrolled of each credential
+ *   revocations  every passkey_revoked entry ({seq, prev, hash, at, cred, label, reason, anchor, proof}, each field with the
+ *                type Leeway writes, else left out or null: anchor {seq, hash}, proof {via, sig}); which of
  *                them count is decided in passkeys.js (revocationState: the owner signature, legacy unsigned entries)
  *   revokedAny   Set(cred) with any passkey_revoked entry, valid or not (a credential in it is never enrolled again)
  *   counters     Map(cred -> highest signCount an approval recorded); counterLog Map(cred -> [{seq, signCount}])
@@ -1466,11 +1467,17 @@ export function ledgerPasskeys() {
   const snap = ledgerSnapshot();
   if (!snap.ok || snap.rewind?.rewound) return null;
   const enrolled = new Map(), revocations = [], revokedAny = new Set(), counters = new Map(), counterLog = new Map(), flags = new Map(), decided = new Map();
+  // fields are passed on only with the type Leeway writes (red team AH-1.5 F1): a hand-appended entry with an object where a
+  // string belongs must not make every reader of passkey state throw. This shapes what is read; it changes no entry
+  const str = (v) => (typeof v === 'string' ? v : undefined);
+  const obj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+  const anchorOf = (a) => (a == null ? undefined : obj(a) ? { seq: Number.isSafeInteger(a.seq) ? a.seq : null, hash: str(a.hash) ?? null } : { seq: null, hash: null });
+  const proofOf = (p) => (p == null ? undefined : obj(p) && typeof p.via === 'string' && typeof p.sig === 'string' ? { via: p.via, sig: p.sig } : { via: null, sig: null });
   for (const e of snap.entries) {
-    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: String(e.keyHash ?? ''), seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0 });
+    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: str(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: str(e.label) ?? '' });
     else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') {
       revokedAny.add(e.cred);
-      revocations.push({ seq: e.seq, prev: e.prev, at: e.at, cred: e.cred, label: e.label, reason: e.reason, anchor: e.anchor, proof: e.proof });
+      revocations.push({ seq: e.seq, prev: e.prev, hash: e.hash, at: str(e.at), cred: e.cred, label: str(e.label), reason: str(e.reason), anchor: anchorOf(e.anchor), proof: proofOf(e.proof) });
     } else if (e.kind === 'approval_decided') {
       const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? e.passkey : null;
       if (typeof e.approval === 'string' && !decided.has(e.approval)) decided.set(e.approval, { seq: e.seq, decision: e.decision, passkey: pk });

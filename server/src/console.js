@@ -210,15 +210,17 @@ function passkeyChecks(env, { ok, warn, bad }) {
   const rp = passkeyRp((env.LEEWAY_DECISION_BASE_URL || '').trim().replace(/\/+$/, ''));
   if (rp.error) { bad('passkeys (preview)', rp.error, 'set LEEWAY_DECISION_BASE_URL to https://<your domain> (or http://localhost:<port> on this machine)'); return; }
   if (!linkCanApprove(env)) warn('passkeys (preview)', 'team mode: decision links can only deny, so a passkey approves nothing', 'approvers approve with their own key (`approve <id> --as <approver>`) or their own Telegram button');
-  let all = [];
-  try { all = listPasskeys(); } catch { /* reported as none */ }
+  // passkey state that cannot be read is an error row, not "no passkey" (red team AH-1.5 F1)
+  let all = [], revs = [];
+  try { all = listPasskeys(); revs = passkeyRevocations() ?? []; } catch (e) {
+    bad('passkeys (preview)', `cannot read passkey state (${String(e?.message ?? e).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160)})`, 'run `leeway-mcp ledger verify` and check passkeys.json; until this is fixed the decision page offers no passkey');
+    return;
+  }
   const usable = all.filter((k) => !k.problem);
   for (const k of all.filter((x) => !x.problem && x.flagsChanged)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}): ${k.flagsChanged}`, 'if you did not turn on syncing for it, revoke it (`leeway-mcp passkey revoke`) and enroll a new one');
   for (const k of all.filter((x) => x.problem)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}) cannot approve: ${k.problem}`, /revoked/.test(k.problem) ? 'nothing to do (remove it from passkeys.json if you like)' : 'enroll it again with `leeway-mcp passkey add`, or revoke it');
   // revocations (red team N-1): an owner-signed one counts; an unsigned one counts too (written before 1.5.0, or without an
   // owner key) and is shown when an owner key is loaded; one whose owner signature does not verify counts for nothing
-  let revs = [];
-  try { revs = passkeyRevocations() ?? []; } catch { /* the ledger rows report it */ }
   for (const x of revs.filter((r) => r.note)) {
     const hint = x.status === 'invalid' ? 'if you did not write it, something with access to the ledger or passkeys.json did: run `leeway-mcp ledger verify`, and `leeway-mcp passkey revoke <id>` (owner passphrase) if that passkey should be revoked'
       : x.status === 'unsigned' ? `if you revoked it yourself (\`--unsigned\`, or before 1.5.0), sign it now: \`leeway-mcp passkey revoke --resign ${String(x.cred).slice(0, 12)}\` (owner passphrase); if not, something with access to the ledger did: a revoked passkey never comes back, enroll a new one`

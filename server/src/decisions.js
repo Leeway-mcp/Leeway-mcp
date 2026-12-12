@@ -390,9 +390,12 @@ function confirmPage(req, res, token, record, decision, payload) {
   // passkey approvals (preview): a second form, posted by the page script after the passkey signed the challenge
   // no challenge for HEAD (nobody can use it; red team AH-6); bound to this page's cookie nonce (AH-3)
   // none without an owner key when owner proof is required: decide() refuses that passkey approval, so it is not offered
-  const pk = approving && !fromChat && req.method !== 'HEAD' && linkCanApprove() && !linkLock() && passkeyPreview() && !(ownerProofRequired() && !ownerKeyConfigured())
-    ? mintApprovalChallenge({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), useMin: approvalUseMin(), linkExp: payload.exp, session: nonce })
-    : null;
+  // passkey state that cannot be read leaves the passphrase or code path as it is: the page just offers no passkey
+  // (red team AH-1.5 F1; `doctor` reports it)
+  let pk = null;
+  if (approving && !fromChat && req.method !== 'HEAD' && linkCanApprove() && !linkLock() && passkeyPreview() && !(ownerProofRequired() && !ownerKeyConfigured())) {
+    try { pk = mintApprovalChallenge({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), useMin: approvalUseMin(), linkExp: payload.exp, session: nonce }); } catch { pk = null; }
+  }
   const scriptNonce = pk ? b64u(crypto.randomBytes(16)) : null;
   const pkBlock = pk ? `<form method="post" action="decide" id="pkform"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}"><input type="hidden" name="pk_nonce" value="${esc(pk.nonce)}"><input type="hidden" name="pk_id"><input type="hidden" name="pk_ad"><input type="hidden" name="pk_cdj"><input type="hidden" name="pk_sig">
 <button class="approve" type="button" id="pkbtn" data-challenge="${esc(pk.challenge)}" data-rpid="${esc(pk.rpId)}" data-allow="${esc(JSON.stringify(pk.allow))}">Approve once with a passkey</button> <span class="muted">(preview)</span><p class="muted" id="pkerr"></p></form>

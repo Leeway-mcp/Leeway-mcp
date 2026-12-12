@@ -714,6 +714,70 @@ const e8 = passkeys.confirmEnrollment(en8.token, { code: en8.code, signer });
 }
 check('the ledger still verifies after the N-1 and NEW-3 checks', policy.verifyLedger().ok);
 
+/* ---------- red team AH-1.5: revocation path fixes ---------- */
+const msgOf = (fn) => { try { fn(); return ''; } catch (e) { return e.message || 'threw'; } };
+const docAll = async () => { const o = []; await doctor({ env: process.env, out: (l) => o.push(l) }); return o.join('\n'); };
+const hex16 = () => crypto.randomBytes(16).toString('hex');
+{
+  // F1: a record with a field String() cannot convert ({"toString":1}), in passkeys.json or appended to the ledger, must
+  // not make passkey state throw (list, doctor, the decision page, revoke, enrollment, an approval in use)
+  const F1 = new SoftAuth(-8, { counter: false });
+  const enF1 = await enroll(F1, 'f1');
+  const eF1 = passkeys.confirmEnrollment(enF1.token, { code: enF1.code, signer });
+  const rA = newReq(150), gA = await openApprove(rA);
+  const pA = await postPk(gA, F1.assert({ challenge: gA.challenge, rpId: 'localhost', origin: D }));
+  const survive = async (tag, n) => {
+    const list = msgOf(() => passkeys.listPasskeys()), revs = msgOf(() => passkeys.passkeyRevocations());
+    const g = await openApprove(newReq(n));
+    const t = await docAll();
+    check(`F1 (${tag}): passkey list and the revocation list do not throw`, list === '' && revs === '', list || revs);
+    check(`F1 (${tag}): the decision page renders with the passphrase field and the passkey button`, g.status === 200 && /name="passphrase"/.test(g.html) && g.nonce !== null, String(g.status));
+    check(`F1 (${tag}): doctor still counts the usable passkeys and reports no unreadable state`, /passkey\(s\) can approve/.test(t) && !/cannot read passkey state/.test(t));
+  };
+  const saved = fs.readFileSync(passkeys.passkeysFile, 'utf8');
+  const st = JSON.parse(saved);
+  st.revocations = [...(st.revocations ?? []), { cred: { toString: 1 }, proof: { via: 'owner', sig: 'AAAA' } }, { cred: 'f'.repeat(32), label: { toString: 1 }, at: { toString: 1 }, anchor: { seq: { toString: 1 } }, proof: { via: 'owner', sig: { toString: 1 } } }];
+  st.credentials.push({ cred: { toString: 1 }, label: { toString: 1 }, origin: { toString: 1 }, alg: { toString: 1 }, createdAt: { toString: 1 } });
+  fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st));
+  await survive('passkeys.json', 151);
+  check('F1 (passkeys.json): the malformed entries are listed as unusable or ignored, never as revoking', passkeys.listPasskeys().some((k) => k.cred === '' && k.problem === 'malformed entry') && !passkeys.passkeyRevocations().some((x) => x.cred === 'f'.repeat(32) && x.counts));
+  check('F1 (passkeys.json): the owner can still revoke (signed) by label', msgOf(() => passkeys.revokePasskey('f1', { signer })) === '' && !passkeys.activeCredentials().some((k) => k.cred === eF1.cred));
+  { const cur = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8')); cur.credentials = cur.credentials.filter((x) => typeof x.cred === 'string'); fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(cur)); }
+  const F1b = new SoftAuth(-8, { counter: false });
+  const enF1b = await enroll(F1b, 'f1b');
+  const eF1b = passkeys.confirmEnrollment(enF1b.token, { code: enF1b.code, signer });
+  const rB = newReq(153), gB = await openApprove(rB);
+  const pB = await postPk(gB, F1b.assert({ challenge: gB.challenge, rpId: 'localhost', origin: D }));
+  appendRaw({ kind: 'passkey_revoked', cred: hex16(), label: { toString: 1 }, reason: { toString: 1 }, anchor: { toString: 1 }, proof: { via: { toString: 1 } } });
+  appendRaw({ kind: 'passkey_enrolled', cred: hex16(), keyHash: { toString: 1 }, label: { toString: 1 } });
+  check('F1 (ledger): the ledger with those entries still verifies', policy.verifyLedger().ok);
+  await survive('ledger', 154);
+  check('F1 (ledger): an approved, unused passkey approval stays usable', pB.status === 200 && consume(rB.id, params(153)) === null, String(pB.status));
+  const F1c = new SoftAuth(-7);
+  const enF1c = await enroll(F1c, 'f1c');
+  check('F1 (ledger): enrollment still works', msgOf(() => passkeys.confirmEnrollment(enF1c.token, { code: enF1c.code, signer })) === '');
+  check('F1 (ledger): the owner can still revoke, signed and --unsigned', msgOf(() => passkeys.revokePasskey(eF1b.cred, { signer })) === '' && msgOf(() => passkeys.revokePasskey('f1c', { unsigned: true })) === '' && !passkeys.activeCredentials().some((k) => k.cred === eF1b.cred || k.cred === passkeys.credHash(F1c.credId)));
+  check('F1: the passkey revoked first stays revoked', !passkeys.activeCredentials().some((k) => k.cred === eF1.cred));
+  // a record that cannot be read at all is listed as invalid (revokes nothing) and keeps its credential from enrolling again
+  const odd = 'e'.repeat(32);
+  const rs = passkeys.revocationState({ revocations: [{ seq: 7, prev: 'x', cred: odd, get label() { throw new Error('unreadable'); } }] }, { credentials: [], counters: {} });
+  check('F1: revocationState is total: an unreadable record is invalid, counts for nothing, and is kept from enrolling again', rs.records.length === 1 && rs.records[0].unreadable && rs.records[0].status === 'invalid' && !rs.records[0].counts && !rs.revoked.has(odd) && rs.unreadable.has(odd));
+  // doctor: an exception while reading passkey state is an error row, not "no passkey can approve"
+  const T = new SoftAuth(-7);
+  const tSpki = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(T.cose.get(-2)), y: b64u(T.cose.get(-3)) }, format: 'jwk' }).export({ format: 'der', type: 'spki' }).toString('base64');
+  const tCred = passkeys.credHash(T.credId);
+  const st2 = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));
+  const saved2 = JSON.stringify(st2);
+  st2.credentials.push({ cred: tCred, credId: b64u(T.credId), publicKey: tSpki, alg: -7 });
+  fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st2));
+  const has = Set.prototype.has;
+  Set.prototype.has = function (v) { if (v === tCred) throw new Error('simulated read failure'); return has.call(this, v); };
+  let tDoc = '';
+  try { tDoc = await docAll(); } finally { Set.prototype.has = has; }
+  fs.writeFileSync(passkeys.passkeysFile, saved2);
+  check('F1: doctor shows "✗ passkeys (preview): cannot read passkey state (...)" when reading it throws', /✗ passkeys \(preview\)\s+cannot read passkey state \(simulated read failure\)/.test(tDoc) && !/no passkey can approve/.test(tDoc), tDoc.split('\n').filter((l) => /passkey/.test(l)).join(' | ').slice(0, 300));
+}
+
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */
 const childEnv = { ...startEnv }; delete childEnv.LEEWAY_UNKEYED_OWNER;
 const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--no-opt-out'], { env: childEnv, encoding: 'utf8', timeout: 120_000 });
