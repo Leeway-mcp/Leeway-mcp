@@ -131,3 +131,9 @@ ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /
 
 - [ ] Open `### Unreleased` at the top of `CHANGELOG.md`.
 - [ ] Not in 1.4.0, each on its own call: the CDP live run (3.1) and what follows from it (3.2 to 3.4, 3.6); the rest of 4.4 (the owner's real-client run of chat-client approvals, an independent re-check); `leeway-guard` on PyPI (then flip with `LEEWAY_PYPI_PUBLISHED`).
+
+## Carried to the 1.5.0 checklist (from the `next/1.5.0` integration)
+
+Not 1.4.0 steps: they belong to the 1.5.0 release and are listed here so the 1.5.0 checklist starts with them.
+
+- [ ] `site/docs.html`, section "Ledger export": add `ndjson` to `leeway-mcp ledger export --format csv|json|pdf` (and mention the signed manifest and `ledger verify-export`) only once 1.5.0 is on npm, or with an "available from 1.5.0" label. The site describes published versions only; `check-site-claims.mjs` has no rule yet for an unreleased ledger export format, so it is not added on `next/1.5.0`.
