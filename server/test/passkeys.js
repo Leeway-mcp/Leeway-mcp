@@ -243,6 +243,12 @@ check('enrollment: an IP-address or plain-http non-local base URL cannot use pas
   const proof = { via: 'passkey', v: 1, cred: e1.cred, ad: a.ad, cdj: a.cdj, sig: a.sig, c, exp, n };
   policy.recordApprovalDecision({ approval: recL.id, paramsHash: recL.paramsHash, decision: 'approve', by: 'decision-link', useBy, passkey: { cred: e1.cred, signCount: A1.count, be: false, bs: false } });
   check('NEW-3: a pre-1.5.0 approval_decided without a nonce, before any entry that records one, verifies at use as before', !ledger().some((x) => x.passkey?.n) && passkeys.verifyPasskeyProof(payload, proof, { atUse: true }));
+  // and before the first entry that records its assertion, a counter an older entry recorded still counts toward the floor
+  policy.recordApprovalDecision({ approval: 'LEGACY-FLOOR-1', paramsHash: 'x'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: e1.cred, signCount: A1.count + 5, be: false, bs: false } });
+  const rF = newReq(8), gF = await openApprove(rF);
+  const low = direct(gF, rF, A1.assert({ challenge: gF.challenge, rpId: 'localhost', origin: D, count: A1.count + 3 }));
+  check('AH-1.5 F5: before any entry records its assertion, an older entry\'s counter still raises the floor (as before 1.5.0)', !ledger().some((x) => x.passkey?.sig) && !low.ok && /counter went backwards/.test(low.error), low.error || '');
+  A1.count += 10;
 }
 
 /* ---------- approving with a passkey (no owner key) ---------- */
@@ -665,14 +671,15 @@ check('N-1 setup: a new owner-signed passkey can approve', active5());
 const USE_MS = 10 * 60_000;
 // a passkey approval written by hand: approvals.json says approved with `proof`, the ledger holds `rec` (as a decide() that
 // skipped its own checks would have written them)
-function craftApproval(rec, auth, { count, n = b64u(crypto.randomBytes(18)), recordN = n, recordCount = count, decided = true } = {}) {
+const cdjHashOf = (cdj) => sha256(Buffer.from(cdj, 'base64url')).toString('hex');
+function craftApproval(rec, auth, { count, n = b64u(crypto.randomBytes(18)), recordN = n, recordCount = count, decided = true, fields = true } = {}) {
   const useBy = new Date(Date.now() + USE_MS).toISOString();
   const exp = Date.now() + 4 * 60_000;
   const payload = decisionPayload(rec.id, getApprovalRecord(rec.id).paramsHash, useBy);
   const c = 'page-digest';
   const a = auth.assert({ challenge: b64u(passkeys.approvalChallenge(payload, c, exp, n)), rpId: 'localhost', origin: D, count });
   const proof = { via: 'passkey', v: 1, cred: passkeys.credHash(auth.credId), ad: a.ad, cdj: a.cdj, sig: a.sig, c, exp, n };
-  if (decided) policy.recordApprovalDecision({ approval: rec.id, paramsHash: getApprovalRecord(rec.id).paramsHash, decision: 'approve', by: 'decision-link', useBy, passkey: { cred: proof.cred, signCount: recordCount, be: false, bs: false, ...(recordN != null && { n: recordN }) } });
+  if (decided) policy.recordApprovalDecision({ approval: rec.id, paramsHash: getApprovalRecord(rec.id).paramsHash, decision: 'approve', by: 'decision-link', useBy, passkey: { cred: proof.cred, signCount: recordCount, be: false, bs: false, ...(recordN != null && { n: recordN }), ...(fields && { ad: a.ad, sig: a.sig, cdjHash: cdjHashOf(a.cdj) }) } });
   editStore(rec.id, (x) => Object.assign(x, { status: 'approved', useBy, proof, decidedBy: 'decision-link', decidedAt: new Date().toISOString() }));
   return proof;
 }
@@ -710,8 +717,10 @@ const e8 = passkeys.confirmEnrollment(en8.token, { code: en8.code, signer });
   const r65 = newReq(65);
   craftApproval(r65, A7, { count: base + 300 });
   check('NEW-3 control: a stored proof above the counter floor before its ledger entry is usable', consume(r65.id, params(65)) === null);
-  // ...but one recorded after a higher counter (a cloned authenticator, a replayed old assertion) is refused when used
-  policy.recordApprovalDecision({ approval: 'Z-CLONE-1', paramsHash: 'x'.repeat(64), decision: 'approve', by: 'decision-link', useBy: new Date(Date.now() + USE_MS).toISOString(), passkey: { cred: e7.cred, signCount: base + 900, be: false, bs: false } });
+  // ...but one recorded after a higher counter (a cloned authenticator, a replayed old assertion) is refused when used; the
+  // higher counter is a real assertion of this passkey recorded in the ledger (since 1.5.0 only those raise the floor)
+  const zc = A7.assert({ challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', origin: D, count: base + 900 });
+  policy.recordApprovalDecision({ approval: 'Z-CLONE-1', paramsHash: 'x'.repeat(64), decision: 'approve', by: 'decision-link', useBy: new Date(Date.now() + USE_MS).toISOString(), passkey: { cred: e7.cred, signCount: base + 900, be: false, bs: false, ad: zc.ad, sig: zc.sig, cdjHash: cdjHashOf(zc.cdj) } });
   const r66 = newReq(66);
   craftApproval(r66, A7, { count: base + 500 });
   check('NEW-3: the counter floor applies when a stored proof is verified again at use (500 after 900 is refused)', /no valid owner signature/.test(consume(r66.id, params(66)) || ''));
@@ -907,6 +916,56 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   const r2 = newReq(181), g2 = await openApprove(r2);
   const p2 = await postPk(g2, P4.assert({ challenge: g2.challenge, rpId: 'localhost', origin: D }));
   check('F4 control: a passkey approval with no earlier decision is recorded once and usable once', p2.status === 200 && ledger().filter((x) => x.kind === 'approval_decided' && x.approval === r2.id).length === 1 && consume(r2.id, params(181)) === null, String(p2.status));
+}
+
+{
+  // F5: approval_decided records the assertion; only a counter whose recorded signature verifies with the passkey's key
+  // raises the floor, so an appended entry cannot lock a passkey out
+  const S5 = new SoftAuth(-8, { counter: false }); // synced: counter always 0
+  const enS = await enroll(S5, 'f5-synced');
+  const eS = passkeys.confirmEnrollment(enS.token, { code: enS.code, signer });
+  const K5 = new SoftAuth(-7); // a counting key
+  const enK = await enroll(K5, 'f5-key');
+  const eK = passkeys.confirmEnrollment(enK.token, { code: enK.code, signer });
+  const r1 = newReq(190), g1 = await openApprove(r1);
+  const p1 = await postPk(g1, K5.assert({ challenge: g1.challenge, rpId: 'localhost', origin: D }));
+  const d1 = ledger().find((x) => x.kind === 'approval_decided' && x.approval === r1.id);
+  const stored1 = getApprovalRecord(r1.id).proof;
+  check('F5: a passkey approval_decided records its authenticator data, signature and the client data hash (not the credential id or key)', p1.status === 200 && d1?.passkey?.ad === stored1.ad && d1.passkey.sig === stored1.sig && d1.passkey.cdjHash === cdjHashOf(stored1.cdj) && !JSON.stringify(d1).includes(b64u(K5.credId)) && !JSON.stringify(d1).includes(eK.publicKey));
+  // appended entries without the assertion (the pre-1.5.0 form) after the ledger holds ones with it: counted for nothing
+  const big = 4294967295;
+  appendRaw({ kind: 'approval_decided', approval: 'FFFFFFFFFFFFFFFF', paramsHash: '0'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: eS.cred, signCount: 1 } });
+  appendRaw({ kind: 'approval_decided', approval: 'EEEEEEEEEEEEEEEE', paramsHash: '0'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: eK.cred, signCount: big } });
+  // and entries that carry an assertion whose signature is not this passkey's (another key, or another counter than signed)
+  const other = new SoftAuth(-7), fake = other.assert({ challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', origin: D, count: big - 1 });
+  appendRaw({ kind: 'approval_decided', approval: 'DDDDDDDDDDDDDDDD', paramsHash: '0'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: eK.cred, signCount: big - 1, ad: fake.ad, sig: fake.sig, cdjHash: cdjHashOf(fake.cdj) } });
+  const real = K5.assert({ challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', origin: D });
+  appendRaw({ kind: 'approval_decided', approval: 'CCCCCCCCCCCCCCCC', paramsHash: '0'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: eK.cred, signCount: real ? K5.count + 1000 : 0, ad: real.ad, sig: real.sig, cdjHash: cdjHashOf(real.cdj) } });
+  const S8 = new SoftAuth(-8, { counter: false }), fakeS = S8.assert({ challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', origin: D, count: 7 });
+  appendRaw({ kind: 'approval_decided', approval: 'BBBBBBBBBBBBBBBB', paramsHash: '0'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: eS.cred, signCount: 7, ad: fakeS.ad, sig: fakeS.sig, cdjHash: cdjHashOf(fakeS.cdj) } });
+  check('F5: the ledger with those entries still verifies', policy.verifyLedger().ok);
+  const rS = newReq(191), gS = await openApprove(rS);
+  const pS = await postPk(gS, S5.assert({ challenge: gS.challenge, rpId: 'localhost', origin: D }));
+  check('F5: appended counters (no assertion, or one that does not verify) do not lock out a synced passkey (counter 0)', pS.status === 200, String(pS.status));
+  const rK = newReq(192), gK = await openApprove(rK);
+  const pK = await postPk(gK, K5.assert({ challenge: gK.challenge, rpId: 'localhost', origin: D }));
+  check('F5: ... nor a counting key (2^32-1 recorded without a valid assertion)', pK.status === 200, String(pK.status));
+  check('F5: both approvals are usable', consume(rS.id, params(191)) === null && consume(rK.id, params(192)) === null);
+  // a real assertion of this key with a higher counter, recorded in the ledger (a cloned authenticator ran ahead): counts
+  const ahead = K5.assert({ challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', origin: D, count: K5.count + 500 });
+  appendRaw({ kind: 'approval_decided', approval: 'AAAAAAAAAAAAAAAA', paramsHash: '0'.repeat(64), decision: 'approve', by: 'decision-link', passkey: { cred: eK.cred, signCount: K5.count + 500, ad: ahead.ad, sig: ahead.sig, cdjHash: cdjHashOf(ahead.cdj) } });
+  const rK2 = newReq(193), gK2 = await openApprove(rK2);
+  const pK2 = direct(gK2, rK2, K5.assert({ challenge: gK2.challenge, rpId: 'localhost', origin: D }));
+  check('F5: a higher counter the ledger proves with this passkey\'s own signature still raises the floor (clone detection)', !pK2.ok && /counter went backwards/.test(pK2.error), pK2.error || '');
+  // at use: once entries record their assertion, the entry must record this one (a later entry without it is refused)
+  const r6 = newReq(194);
+  craftApproval(r6, S5, { count: 0, fields: false });
+  const r7 = newReq(195);
+  const p7 = craftApproval(r7, S5, { count: 0 });
+  // another valid assertion over the same challenge (other client data), stored in place of the recorded one
+  editStore(r7.id, (x) => { const alt = S5.assert({ challenge: b64u(passkeys.approvalChallenge(decisionPayload(r7.id, getApprovalRecord(r7.id).paramsHash, x.useBy), p7.c, p7.exp, p7.n)), rpId: 'localhost', origin: D, extra: { note: 'another' } }); x.proof = { ...p7, ad: alt.ad, cdj: alt.cdj, sig: alt.sig }; });
+  check('F5: at use, an approval_decided without the assertion (after entries that record it) is refused', /no valid owner signature/.test(consume(r6.id, params(194)) || ''));
+  check('F5: at use, a stored proof other than the assertion its approval_decided recorded is refused', /no valid owner signature/.test(consume(r7.id, params(195)) || ''));
 }
 
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */

@@ -1420,8 +1420,13 @@ function decisionTag(proof, counterparty, sessionHost) {
 // passkey approvals (preview): which passkey approved (a hash of its credential id, never the id) and its signature counter.
 // Since 1.5.0 also `n`, the challenge nonce the server issued for that page (red team NEW-3): when the approval is used, the
 // stored assertion must be over that nonce. An optional field: entries written before it have none and verify as before.
+// Since 1.5.0 also the assertion it approved with (red team AH-1.5 F5): `ad` (authenticator data, base64url), `sig` (the
+// signature, base64url) and `cdjHash` (SHA-256 of the client data JSON, hex), so the counter it records can be checked
+// against the passkey's key before it raises the counter floor. Optional too, written only all three together.
 const PASSKEY_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
-const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.isSafeInteger(p.signCount) && p.signCount >= 0 ? { passkey: { cred: String(p.cred), signCount: p.signCount, ...(p.be != null && { be: !!p.be, bs: !!p.bs }), ...(typeof p.n === 'string' && PASSKEY_NONCE_RE.test(p.n) && { n: p.n }) } } : {});
+const B64U_RE = /^[A-Za-z0-9_-]+$/;
+const assertionTag = (p) => (typeof p.ad === 'string' && p.ad.length <= 2800 && B64U_RE.test(p.ad) && typeof p.sig === 'string' && p.sig.length <= 280 && B64U_RE.test(p.sig) && typeof p.cdjHash === 'string' && /^[0-9a-f]{64}$/.test(p.cdjHash) ? { ad: p.ad, sig: p.sig, cdjHash: p.cdjHash } : {});
+const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.isSafeInteger(p.signCount) && p.signCount >= 0 ? { passkey: { cred: String(p.cred), signCount: p.signCount, ...(p.be != null && { be: !!p.be, bs: !!p.bs }), ...(typeof p.n === 'string' && PASSKEY_NONCE_RE.test(p.n) && { n: p.n }), ...assertionTag(p) } } : {});
 /**
  * Passkey approvals (passkeys.js, preview): records an enrolled (`passkey_enrolled`) or revoked (`passkey_revoked`)
  * passkey in the hash-chained ledger, before the passkey store is changed. Never rate-limited, not best effort: it throws
@@ -1463,15 +1468,17 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
  *                type Leeway writes, else left out or null: anchor {seq, hash}, proof {via, sig}); which of
  *                them count is decided in passkeys.js (revocationState: the owner signature, legacy unsigned entries)
  *   revokedAny   Set(cred) with any passkey_revoked entry, valid or not (a credential in it is never enrolled again)
- *   counters     Map(cred -> highest signCount an approval recorded); counterLog Map(cred -> [{seq, signCount}])
+ *   counters     Map(cred -> highest signCount an approval recorded, unchecked); counterLog Map(cred -> [{seq, hash, signCount,
+ *                and ad, sig, cdjHash when the entry records its assertion}])
  *   decided      Map(approval id -> its first approval_decided: {seq, decision, passkey})
  *   nonceSince   seq of the first passkey approval_decided that records the challenge nonce (`passkey.n`), or null
+ *   proofSince   seq of the first passkey approval_decided that records its assertion (`passkey.ad`, `sig`, `cdjHash`), or null
  */
 export function ledgerPasskeys() {
   const snap = ledgerSnapshot();
   if (!snap.ok || snap.rewind?.rewound) return null;
   const enrolled = new Map(), revocations = [], revokedAny = new Set(), counters = new Map(), counterLog = new Map(), flags = new Map(), decided = new Map();
-  let nonceSince = null;
+  let nonceSince = null, proofSince = null;
   // fields are passed on only with the type Leeway writes (red team AH-1.5 F1): a hand-appended entry with an object where a
   // string belongs must not make every reader of passkey state throw. This shapes what is read; it changes no entry
   const str = (v) => (typeof v === 'string' ? v : undefined);
@@ -1488,14 +1495,16 @@ export function ledgerPasskeys() {
       if (typeof e.approval === 'string' && !decided.has(e.approval)) decided.set(e.approval, { seq: e.seq, decision: e.decision, passkey: pk });
       if (pk) {
         if (nonceSince == null && typeof pk.n === 'string') nonceSince = e.seq;
+        const withAssertion = typeof pk.ad === 'string' && typeof pk.sig === 'string' && typeof pk.cdjHash === 'string';
+        if (proofSince == null && withAssertion) proofSince = e.seq;
         counters.set(pk.cred, Math.max(counters.get(pk.cred) ?? 0, pk.signCount));
         if (!counterLog.has(pk.cred)) counterLog.set(pk.cred, []);
-        counterLog.get(pk.cred).push({ seq: e.seq, signCount: pk.signCount });
+        counterLog.get(pk.cred).push({ seq: e.seq, hash: e.hash, signCount: pk.signCount, ...(withAssertion && { ad: pk.ad, sig: pk.sig, cdjHash: pk.cdjHash }) });
         if (typeof pk.bs === 'boolean') flags.set(pk.cred, { be: !!pk.be, bs: pk.bs }); // the latest approval's
       }
     }
   }
-  return { enrolled, revocations, revokedAny, counters, counterLog, flags, decided, nonceSince };
+  return { enrolled, revocations, revokedAny, counters, counterLog, flags, decided, nonceSince, proofSince };
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 

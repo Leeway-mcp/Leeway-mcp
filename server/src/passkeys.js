@@ -361,15 +361,48 @@ export function verifyApprovalAssertion({ record, contentDigest, payloadFor, for
 }
 
 const n0 = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+/** The approval_decided.passkey fields that record the assertion itself (red team AH-1.5 F5), from a passkey proof. */
+export function assertionFields(proof) {
+  try { return { ad: proof.ad, sig: proof.sig, cdjHash: sha256(fromB64u(proof.cdj, 'client data', 2800)).toString('hex') }; } catch { return {}; }
+}
+// verdicts of ledger counters checked against a passkey's key, by ledger entry (seq and hash) and key: each is verified once
+const counterVerdicts = new Map();
+/** True when ledger counter record `x` (counterLog) carries an assertion whose signature verifies with passkey `e`'s key. */
+function counterProven(x, e) {
+  const k = `${x.seq}:${x.hash}:${e.cred}:${keyHash(e.publicKey)}:${e.alg}`;
+  let v = counterVerdicts.get(k);
+  if (v !== undefined) return v;
+  v = false;
+  try {
+    const ad = fromB64u(x.ad, 'authenticator data', 2048), sig = fromB64u(x.sig, 'signature', 200);
+    // the counter the entry records is the one in the signed authenticator data, for this passkey's RP ID
+    if (ad.length >= 37 && ad.readUInt32BE(33) === x.signCount && /^[0-9a-f]{64}$/.test(x.cdjHash) && typeof e.rpId === 'string' && ad.subarray(0, 32).equals(sha256(Buffer.from(e.rpId)))) {
+      const data = Buffer.concat([ad, Buffer.from(x.cdjHash, 'hex')]);
+      const key = spkiToKey(e.publicKey, e.alg);
+      v = e.alg === ALGS.ES256 ? crypto.verify('sha256', data, { key, dsaEncoding: 'der' }, sig) : crypto.verify(null, data, key, sig);
+    }
+  } catch { v = false; }
+  if (counterVerdicts.size >= 20_000) counterVerdicts.clear();
+  counterVerdicts.set(k, v);
+  return v;
+}
 /**
  * The signature counter floor of passkey `cred` (stored entry `e`): the highest of the registration's counter (red team
  * AH-4, in passkeys.json and in passkey_enrolled) and the counters approvals recorded in the ledger. With `beforeSeq` (an
  * approval being used: red team NEW-3) only the ledger approvals recorded before that entry count, and not the store's
  * counter, which already holds this approval's own; without it (a new decision) everything does, the store's too.
+ * A ledger counter counts only when its entry proves it (red team AH-1.5 F5): it records the assertion, and that signature
+ * verifies with this passkey's key over authenticator data holding that counter. An entry without the assertion (written
+ * before 1.5.0) counts only if it comes before the first entry that records one (`proofSince`): after that point a 1.5.0
+ * server always records it, so such an entry was not written by this server and could raise the floor out of reach.
  */
 function counterFloor(cred, e, led, store, beforeSeq = null) {
-  const logged = (led.counterLog.get(cred) ?? []).filter((x) => beforeSeq == null || x.seq < beforeSeq).reduce((m, x) => Math.max(m, n0(x.signCount)), 0);
-  return Math.max(logged, n0(e.signCount), n0(led.enrolled.get(cred)?.signCount), beforeSeq == null ? n0(store.counters[cred]) : 0);
+  const base = Math.max(n0(e.signCount), n0(led.enrolled.get(cred)?.signCount), beforeSeq == null ? n0(store.counters[cred]) : 0);
+  const legacyUntil = led.proofSince ?? Infinity;
+  // highest first: the first one that counts is the floor (most entries are never verified)
+  const cands = (led.counterLog.get(cred) ?? []).filter((x) => (beforeSeq == null || x.seq < beforeSeq) && n0(x.signCount) > base).sort((a, b) => n0(b.signCount) - n0(a.signCount));
+  for (const x of cands) if (typeof x.sig === 'string' ? counterProven(x, e) : x.seq < legacyUntil) return n0(x.signCount);
+  return base;
 }
 
 /**
@@ -401,6 +434,13 @@ export function verifyPasskeyProof(payload, proof, { atUse = false } = {}) {
       // once the ledger holds a passkey approval that records its nonce, every later one must record it too (red team
       // AH-1.5 F4): an entry without one there was not written by a 1.5.0 server
       if (rec.passkey.n == null && led.nonceSince != null && rec.seq > led.nonceSince) return false;
+      // the entry records the assertion it approved with (since 1.5.0, red team AH-1.5 F5): it must be this one; and once
+      // the ledger holds such an entry, a later one without it was not written by a 1.5.0 server
+      const pk = rec.passkey;
+      if (typeof pk.sig === 'string' || typeof pk.ad === 'string' || typeof pk.cdjHash === 'string') {
+        const f = assertionFields(proof);
+        if (!(same(pk.sig, f.sig) && same(pk.ad, f.ad) && same(pk.cdjHash, f.cdjHash))) return false;
+      } else if (led.proofSince != null && rec.seq > led.proofSince) return false;
     }
     const floor = counterFloor(proof.cred, e, led, store, rec ? rec.seq : null);
     const r = verifyAssertion({ authenticatorData: fromB64u(proof.ad, 'authenticator data', 2048), clientDataJSON: fromB64u(proof.cdj, 'client data', 2800), signature: fromB64u(proof.sig, 'signature', 200), challenge: approvalChallenge(payload, proof.c, proof.exp, proof.n), rpId: rp.rpId, origin: rp.origin, publicKey: e.publicKey, alg: e.alg, storedSignCount: floor });
