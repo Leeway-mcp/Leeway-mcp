@@ -10,6 +10,14 @@
 //   price_changes_30d how often the advertised options (scheme, network, asset, amount) changed between two
 //                     consecutive readable 402 answers in the last 30 days
 //   pay_to_changes_30d the same for the advertised pay-to addresses
+// Observations (method 2.1.0), carried over from the previous index so they outlive the 60-day history:
+//   first_seen_at / last_seen_at  first and last probe that read the endpoint's payment requirements (a readable 402)
+//   prices            per (scheme, network, asset): the lowest and highest advertised amount observed (atomic units)
+//   pay_to_seen       every (network, pay-to) the endpoint advertised, with first and last observation
+//   pay_to_last_changed_at  the probe at which the advertised pay-to set last differed from the one before it (null:
+//                     no change observed; absent: no pay-to observed)
+//   tls               the latest probe's TLS protocol and leaf certificate (fingerprint, issuer, validity), when the
+//                     certificate was first seen and when it last changed
 // An endpoint leaves the index when no source has listed it for 14 days, or when the index is over --max-endpoints
 // (the least recently probed go first). pay_to holds the chain facts of every address an indexed endpoint advertises.
 // If nothing but the time stamp would change, the previous generated_at is kept, so the file is byte-identical and
@@ -23,7 +31,7 @@ import crypto from 'node:crypto';
 import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, FLAG_IDS, DAY_MS, UA, endpointKey, normOptions } from './lib.mjs';
 import { signFile } from './sign.mjs';
 
-export const DEFAULTS = { maxEndpoints: 500, historyDays: 60, historyMax: 90, delistDays: 14 };
+export const DEFAULTS = { maxEndpoints: 500, historyDays: 60, historyMax: 90, delistDays: 14, observationsMax: 20 };
 const h10 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 10);
 const round = (n, d = 3) => (n == null ? null : Number(n.toFixed(d)));
 
@@ -57,6 +65,75 @@ export function historyFacts(history, t) {
   };
 }
 
+// EVM hex ids compare case-insensitively; base58 and other ids are case-sensitive and kept as they are
+const canonId = (v) => (typeof v === 'string' && /^0x[0-9a-fA-F]+$/.test(v) ? v.toLowerCase() : v);
+const DIGITS = /^\d{1,78}$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+const isoOk = (v) => (typeof v === 'string' && ISO_RE.test(v) ? v : null);
+const priceKey = (o) => `${lc(o.scheme)}|${o.network}|${canonId(o.asset)}`;
+const earlier = (a, b) => (a && b ? (a < b ? a : b) : a ?? b ?? null);
+const later = (a, b) => (a && b ? (a > b ? a : b) : a ?? b ?? null);
+
+/**
+ * Observed prices (method 2.1.0): one entry per (scheme, network, asset) with the lowest and highest amount advertised
+ * in any readable 402, in the asset's atomic units, and when that option was first and last seen. `prev`: the previous
+ * index's list (re-validated); `accepts`: this probe's options (normOptions); `at`: the probe's time (null: none).
+ */
+export function mergePrices(prev, accepts, at, max = DEFAULTS.observationsMax) {
+  const m = new Map();
+  for (const x of Array.isArray(prev) ? prev : []) {
+    if (!x || !x.network || !x.asset || !DIGITS.test(String(x.min)) || !DIGITS.test(String(x.max)) || BigInt(x.min) > BigInt(x.max)) continue;
+    const e = { scheme: x.scheme ?? null, network: x.network, asset: canonId(x.asset), min: String(x.min), max: String(x.max), first_seen_at: isoOk(x.first_seen_at), last_seen_at: isoOk(x.last_seen_at) };
+    if (!m.has(priceKey(e))) m.set(priceKey(e), e);
+  }
+  for (const o of at ? accepts ?? [] : []) {
+    if (!o?.network || !o?.asset || !DIGITS.test(String(o.amount ?? ''))) continue;
+    const k = priceKey(o), e = m.get(k);
+    if (!e) { m.set(k, { scheme: o.scheme ?? null, network: o.network, asset: canonId(o.asset), min: o.amount, max: o.amount, first_seen_at: at, last_seen_at: at }); continue; }
+    if (BigInt(o.amount) < BigInt(e.min)) e.min = o.amount;
+    if (BigInt(o.amount) > BigInt(e.max)) e.max = o.amount;
+    e.first_seen_at = earlier(e.first_seen_at, at); e.last_seen_at = later(e.last_seen_at, at);
+  }
+  // the most recently seen are kept when there are more than `max`
+  return [...m.values()].sort((a, b) => String(b.last_seen_at).localeCompare(String(a.last_seen_at)) || priceKey(a).localeCompare(priceKey(b))).slice(0, max)
+    .sort((a, b) => priceKey(a).localeCompare(priceKey(b)));
+}
+
+/** Every (network, pay-to) the endpoint advertised (method 2.1.0), with its first and last observation. */
+export function mergePayTo(prev, accepts, at, max = DEFAULTS.observationsMax) {
+  const m = new Map();
+  const key = (x) => `${x.network}|${canonId(x.pay_to)}`;
+  for (const x of Array.isArray(prev) ? prev : []) {
+    if (!x || !x.network || typeof x.pay_to !== 'string' || !x.pay_to) continue;
+    const e = { network: x.network, pay_to: canonId(x.pay_to), first_seen_at: isoOk(x.first_seen_at), last_seen_at: isoOk(x.last_seen_at) };
+    if (!m.has(key(e))) m.set(key(e), e);
+  }
+  for (const o of at ? accepts ?? [] : []) {
+    if (!o?.network || !o?.pay_to) continue;
+    const e = m.get(key(o));
+    if (!e) m.set(key(o), { network: o.network, pay_to: canonId(o.pay_to), first_seen_at: at, last_seen_at: at });
+    else { e.first_seen_at = earlier(e.first_seen_at, at); e.last_seen_at = later(e.last_seen_at, at); }
+  }
+  return [...m.values()].sort((a, b) => String(b.last_seen_at).localeCompare(String(a.last_seen_at)) || key(a).localeCompare(key(b))).slice(0, max)
+    .sort((a, b) => key(a).localeCompare(key(b)));
+}
+
+/** The time of the latest change of the advertised pay-to set between two consecutive readable 402 answers, or null. */
+export function lastPayToChange(history) {
+  let prev = null, at = null;
+  for (const e of [...history].sort((a, b) => String(a.at).localeCompare(String(b.at)))) { if (e.t == null) continue; if (prev != null && e.t !== prev) at = e.at; prev = e.t; }
+  return at;
+}
+
+/** TLS facts of the latest probe (method 2.1.0), with when this certificate was first seen and when it last changed. */
+export function mergeTls(prev, now, at) {
+  const p = prev && typeof prev === 'object' ? prev : null;
+  if (!now) return p;
+  const same = p?.cert_sha256 && now.cert_sha256 && p.cert_sha256 === now.cert_sha256;
+  const changed = p?.cert_sha256 && now.cert_sha256 && !same;
+  return { ...now, cert_first_seen_at: same ? isoOk(p.cert_first_seen_at) ?? at : at, cert_changed_at: changed ? at : isoOk(p?.cert_changed_at) ?? null, as_of: at };
+}
+
 /** Age of a pay-to at time `t`: exact from first_seen_at, a lower bound from older_than_at, else null. */
 export function ageOf(p, t) {
   if (p?.first_seen_at) return { age_days: round(Math.max(0, (t - Date.parse(p.first_seen_at)) / DAY_MS), 1), age_is_lower_bound: false };
@@ -86,9 +163,24 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
     if (!r && !p) continue;
     let history = Array.isArray(p?.history) ? p.history.filter((e) => e && typeof e.at === 'string') : [];
     let lastProbe = p?.last_probe ?? null, accepts = p?.accepts ?? [], acceptsAt = p?.accepts_at ?? null, flags = p?.flags ?? [];
+    // an index built before 2.1.0 has no observations: they start from what its accepts and history still show
+    const seeded = !Array.isArray(p?.prices) && acceptsAt;
+    let prices = Array.isArray(p?.prices) ? p.prices : seeded ? mergePrices(null, accepts, acceptsAt) : null;
+    let payToSeen = Array.isArray(p?.pay_to_seen) ? p.pay_to_seen : seeded ? mergePayTo(null, accepts, acceptsAt) : null;
+    let tls = p?.tls ?? null;
+    const readable = history.filter((e) => e.p != null).map((e) => e.at).sort();
+    let firstSeen = isoOk(p?.first_seen_at) ?? readable[0] ?? (seeded ? acceptsAt : null);
+    let lastSeen = isoOk(p?.last_seen_at) ?? readable.at(-1) ?? (seeded ? acceptsAt : null);
     if (r && !r.skipped) {
       const sig = r.readable_402 ? signatures(r.accepts) : { p: null, t: null };
-      if (!history.some((e) => e.at === r.at)) history.push({ at: r.at, up: r.up ? 1 : 0, s: r.http_status ?? null, ms: r.ms ?? null, p: sig.p, t: sig.t }); // a re-run of the same probe file adds nothing
+      const isNew = !history.some((e) => e.at === r.at); // a re-run of the same probe file adds nothing
+      if (isNew) history.push({ at: r.at, up: r.up ? 1 : 0, s: r.http_status ?? null, ms: r.ms ?? null, p: sig.p, t: sig.t });
+      if (isNew && r.readable_402) {
+        const opts = normOptions(r.accepts);
+        prices = mergePrices(prices, opts, r.at); payToSeen = mergePayTo(payToSeen, opts, r.at);
+        firstSeen = earlier(firstSeen, r.at); lastSeen = later(lastSeen, r.at);
+      }
+      if (isNew && r.tls) tls = mergeTls(tls, r.tls, r.at);
       lastProbe = { at: r.at, reachable: r.reachable, http_status: r.http_status ?? null, returned_402: Boolean(r.returned_402), readable_402: Boolean(r.readable_402), ms: r.ms ?? null, x402_version: r.x402_version ?? null, error: r.error ?? null };
       if (r.readable_402) { accepts = normOptions(r.accepts); acceptsAt = r.at; }
       flags = r.flags ?? [];
@@ -98,6 +190,8 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
     history = history.filter((e) => Date.parse(e.at) > t - DEFAULTS.historyDays * DAY_MS).slice(-DEFAULTS.historyMax);
     if (!history.length) continue; // never probed (robots.txt, or history older than 60 days): no facts to publish
     const sources = listedNow ? [...c.sources].sort() : [];
+    prices = mergePrices(prices, [], null); payToSeen = mergePayTo(payToSeen, [], null); // re-validated, capped
+    const changedAt = later(isoOk(p?.pay_to_last_changed_at), lastPayToChange(history));
     endpoints.push({
       url: key, key,
       sources, listed_now: listedNow, first_listed_at: p?.first_listed_at ?? (listedNow ? listedAt : null), last_listed_at: lastListed,
@@ -105,6 +199,9 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
       // pattern flags: known ids only, the field they were found in, no text
       flags: flags.filter((f) => FLAG_IDS.includes(f?.id) && /^402\.[A-Za-z0-9_.[\]]{1,60}$/.test(String(f.where))).slice(0, 20).map((f) => ({ id: f.id, where: f.where })),
       ...historyFacts(history, t),
+      first_seen_at: firstSeen, last_seen_at: lastSeen, prices, pay_to_seen: payToSeen,
+      ...(payToSeen.length && { pay_to_last_changed_at: changedAt }),
+      ...(tls && { tls }),
       history,
     });
   }
@@ -155,6 +252,12 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
         age_days: 'Base: a lower bound (age_is_lower_bound) from the oldest checkpoint (90, 30, 7 or 1 day back) where the pay-to had a USDC balance or a nonce above zero; otherwise days since its first USDC Transfer received in the last 24 hours; otherwise null (unknown)',
         payers_24h: 'distinct senders of USDC Transfers to the pay-to in the last 24 hours (Base)',
         transfers_24h: 'number of USDC Transfers to the pay-to in the last 24 hours (Base)',
+        first_seen_at: 'first probe that read the endpoint\'s payment requirements (a readable 402)',
+        last_seen_at: 'latest probe that read the endpoint\'s payment requirements',
+        prices: 'per scheme, network and asset: the lowest (min) and highest (max) amount advertised in any readable 402 the probes saw, in the asset\'s atomic units, with first and last observation; observed prices, not what a payment is charged',
+        pay_to_seen: 'every network and pay-to address the endpoint advertised in a readable 402, with first and last observation',
+        pay_to_last_changed_at: 'the probe at which the advertised pay-to addresses last differed from the previous readable 402 (null: no change observed; absent: no pay-to observed)',
+        tls: 'the latest probe\'s TLS protocol and leaf certificate (SHA-256 fingerprint, issuer organisation, validity), when that certificate was first seen and when the certificate last changed; facts about one connection, not a judgement',
       },
     },
     sources: (crawlDoc?.sources ?? prevIndex?.sources ?? []).map((s) => ({ id: s.id, name: s.name, url: s.url, docs: s.docs, terms: s.terms, fetched_at: s.fetched_at, ok: s.ok, error: s.error ?? null, total_reported: s.total_reported ?? null, read: s.items_read ?? null, kept: s.kept ?? null })),
@@ -183,7 +286,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
 const strip = (d) => JSON.stringify({ ...d, generated_at: null });
 export const sameContent = (a, b) => strip(a) === strip(b);
 
-const CSV_COLS = ['url', 'sources', 'listed_now', 'last_probe_at', 'reachable', 'http_status', 'returned_402', 'ms', 'x402_version', 'scheme', 'network', 'asset', 'amount', 'pay_to', 'uptime_7d', 'returned_402_7d', 'probes_7d', 'price_changes_30d', 'pay_to_changes_30d', 'flags', 'pay_to_age_days', 'pay_to_age_is_lower_bound', 'pay_to_payers_24h', 'pay_to_transfers_24h'];
+const CSV_COLS = ['url', 'sources', 'listed_now', 'last_probe_at', 'reachable', 'http_status', 'returned_402', 'ms', 'x402_version', 'scheme', 'network', 'asset', 'amount', 'pay_to', 'uptime_7d', 'returned_402_7d', 'probes_7d', 'price_changes_30d', 'pay_to_changes_30d', 'flags', 'pay_to_age_days', 'pay_to_age_is_lower_bound', 'pay_to_payers_24h', 'pay_to_transfers_24h', 'first_seen_at', 'last_seen_at', 'price_min', 'price_max', 'pay_to_seen', 'pay_to_last_changed_at', 'tls_protocol', 'tls_issuer', 'tls_not_after'];
 // quoted when it holds a separator of any locale (comma or semicolon), a quote or a line break; a cell that could start
 // a spreadsheet formula is also prefixed with an apostrophe
 const cell = (v) => { const s = v == null ? '' : String(v); const formula = /^[=+\-@\t\r]/.test(s); return /[",;\n\r]/.test(s) || formula ? `"${(formula ? "'" : '') + s.replace(/"/g, '""')}"` : s; };
@@ -194,7 +297,10 @@ export function toCsv(doc) {
     const o = e.accepts?.[0] ?? {};
     const p = o.pay_to && isBaseNetwork(o.network) ? doc.pay_to[`base:${lc(o.pay_to)}`] : null;
     const lp = e.last_probe ?? {};
-    rows.push([e.url, e.sources.join(' '), e.listed_now, lp.at, lp.reachable, lp.http_status, lp.returned_402, lp.ms, lp.x402_version, o.scheme, o.network, o.asset, o.amount, o.pay_to, e.uptime_7d, e.returned_402_7d, e.probes_7d, e.price_changes_30d, e.pay_to_changes_30d, [...new Set(e.flags.map((f) => f.id))].join(' '), p?.age_days, p?.age_is_lower_bound, p?.payers_24h, p?.transfers_24h].map(cell).join(','));
+    // the observed price range of the first option's scheme, network and asset
+    const pr = (e.prices ?? []).find((x) => o.network && x.network === o.network && x.asset === canonId(o.asset) && (x.scheme ?? null) === (o.scheme ?? null));
+    rows.push([e.url, e.sources.join(' '), e.listed_now, lp.at, lp.reachable, lp.http_status, lp.returned_402, lp.ms, lp.x402_version, o.scheme, o.network, o.asset, o.amount, o.pay_to, e.uptime_7d, e.returned_402_7d, e.probes_7d, e.price_changes_30d, e.pay_to_changes_30d, [...new Set(e.flags.map((f) => f.id))].join(' '), p?.age_days, p?.age_is_lower_bound, p?.payers_24h, p?.transfers_24h,
+      e.first_seen_at, e.last_seen_at, pr?.min, pr?.max, (e.pay_to_seen ?? []).length, e.pay_to_last_changed_at, e.tls?.protocol, e.tls?.issuer, e.tls?.not_after].map(cell).join(','));
   }
   return rows.join('\n') + '\n';
 }
