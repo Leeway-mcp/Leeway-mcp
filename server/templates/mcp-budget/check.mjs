@@ -24,6 +24,13 @@ const AUTO_APPROVE_RE = /auto.?approve|always.?allow|^trust$|^allow$|permissions
 const SECRET_KEY_RE = /KEY|TOKEN|SECRET|PASSPHRASE|PASSWORD|WEBHOOK|SMTP|MNEMONIC|SEED/i;
 /** Public, and meant for the client config: the owner key `owner-key init` prints, pinned so a swapped key file is refused. */
 const PUBLIC_OK = new Set(['LEEWAY_OWNER_PUBKEY']);
+/** Settings that would let the agent approve its own spends: refused with what they mean (checked before the secret names). */
+const OWNER_REFUSED = Object.freeze({
+  LEEWAY_UNKEYED_OWNER: 'LEEWAY_UNKEYED_OWNER is never set here: it lets anything running as your OS user, including the agent, approve, grant and start sessions without an owner key',
+  LEEWAY_OWNER_KEY_FILE: 'LEEWAY_OWNER_KEY_FILE is never set here: whoever edits this config could point Leeway at a key file of their own; the owner key lives in ~/.leeway-mcp, pinned by LEEWAY_OWNER_PUBKEY',
+});
+/** Upper bounds for the limits (Leeway's own defaults: $50 a day, $25 per payment, $500 hard cap, $1 without approval). */
+export const MAX_LIMITS = Object.freeze({ LEEWAY_DAILY_LIMIT_USD: 50, LEEWAY_PER_TX_LIMIT_USD: 25, LEEWAY_HARD_CAP_USD: 500, LEEWAY_MICRO_ALLOWANCE_USD: 1 });
 const HOST_RE = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
 
 const readJson = (dir, c) => {
@@ -62,13 +69,15 @@ export function checkProject(dir = HERE) {
     if (first.command !== 'npx' || JSON.stringify(first.args) !== '["-y","leeway-mcp"]') problems.push('the server entry runs `npx -y leeway-mcp`');
     const env = first.env ?? {};
     if (Object.values(env).some((v) => typeof v !== 'string')) problems.push('every env value is a string');
-    const secret = Object.keys(env).filter((k) => SECRET_KEY_RE.test(k) && !PUBLIC_OK.has(k));
+    for (const k of Object.keys(env)) if (Object.hasOwn(OWNER_REFUSED, k.toUpperCase())) problems.push(OWNER_REFUSED[k.toUpperCase()]);
+    const secret = Object.keys(env).filter((k) => SECRET_KEY_RE.test(k) && !PUBLIC_OK.has(k) && !Object.hasOwn(OWNER_REFUSED, k.toUpperCase()));
     if (secret.length) problems.push(`no secret in a config file (found ${secret.join(', ')}): keys and tokens stay in ~/.leeway-mcp or your shell`);
     if (!['payments', 'readonly'].includes(env.LEEWAY_PROFILE)) problems.push('LEEWAY_PROFILE is payments (or readonly)');
     const chains = String(env.LEEWAY_EXECUTION_CHAINS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
     if (!chains.length || chains.some((x) => !TESTNETS.includes(x))) problems.push(`LEEWAY_EXECUTION_CHAINS names testnets only (${TESTNETS.join(', ')}); found "${env.LEEWAY_EXECUTION_CHAINS ?? ''}"`);
     if (env.LEEWAY_REQUIRE_APPROVAL !== 'true') problems.push('LEEWAY_REQUIRE_APPROVAL stays "true"');
-    for (const k of ['LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_MICRO_ALLOWANCE_USD']) if (!Number.isFinite(num(env[k]))) problems.push(`${k} is a number`);
+    for (const [k, max] of Object.entries(MAX_LIMITS)) if (!Number.isFinite(num(env[k]))) problems.push(`${k} is a number`); else if (num(env[k]) > max) problems.push(`${k} is at most ${max} (found ${env[k]}): a starter stays within Leeway's defaults`);
+    if (num(env.LEEWAY_MICRO_ALLOWANCE_USD) > num(env.LEEWAY_PER_TX_LIMIT_USD)) problems.push('LEEWAY_MICRO_ALLOWANCE_USD is at most LEEWAY_PER_TX_LIMIT_USD');
   }
   const env = first?.env ?? {};
   let budget = null;
@@ -103,7 +112,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 
 As the owner, in your own terminal (never from the agent's):
   1. npx leeway-mcp owner-key init        approvals and sessions need your passphrase; add the printed
-                                          LEEWAY_OWNER_PUBKEY to the env of all three configs
+                                          LEEWAY_OWNER_PUBKEY to the env of all three configs (it protects
+                                          only while the agent cannot edit them: README, "Who can edit")
   2. npx leeway-mcp init-wallet           a new testnet key in ~/.leeway-mcp (fund it from a Base Sepolia faucet)
   3. ${sessionCommand(budget)}
 Then open this folder in Claude Code, Cursor or VS Code and enable the "leeway" server.`);

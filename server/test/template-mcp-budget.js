@@ -98,6 +98,37 @@ variant('a session above the daily limit', edit('budget.json', (b) => ({ ...b, b
 variant('a wildcard merchant', edit('budget.json', (b) => ({ ...b, merchants: ['*.example.com'] })), /exact host names/);
 variant('a merchant with a scheme', edit('budget.json', (b) => ({ ...b, merchants: ['https://api.example.com'] })), /exact host names/);
 variant('a missing VS Code config', (d) => fs.rmSync(path.join(d, '.vscode'), { recursive: true }), /VS Code/);
+// settings that would let whoever edits a config approve its own spends: refused with what they mean, not as "a secret"
+const envEdit = (k, v) => (d) => { for (const [rel, key] of [['.mcp.json', 'mcpServers'], ['.cursor/mcp.json', 'mcpServers'], ['.vscode/mcp.json', 'servers']]) edit(rel, (c) => { c[key].leeway.env[k] = v; return c; })(d); };
+let refusedN = 0;
+const refusedAs = (name, k, v, want) => {
+  const d = path.join(scratch, `o-${++refusedN}`);
+  fs.cpSync(demo, d, { recursive: true });
+  envEdit(k, v)(d);
+  const p = checkProject(d).problems;
+  check(`check refuses: ${name}`, p.some((x) => want.test(x)) && !p.some((x) => /no secret/.test(x)), p.join(' | ') || 'no problem found');
+};
+refusedAs('the owner-key opt-out (what it means, not "a secret")', 'LEEWAY_UNKEYED_OWNER', 'agent-can-approve', /LEEWAY_UNKEYED_OWNER is never set here: it lets anything running as your OS user, including the agent, approve/);
+refusedAs('an owner key file in a config', 'LEEWAY_OWNER_KEY_FILE', '/tmp/my-key.json', /LEEWAY_OWNER_KEY_FILE is never set here/);
+refusedAs('a $40,000 micro-allowance', 'LEEWAY_MICRO_ALLOWANCE_USD', '40000', /LEEWAY_MICRO_ALLOWANCE_USD is at most 1 /);
+refusedAs('a $50,000 per-payment limit', 'LEEWAY_PER_TX_LIMIT_USD', '50000', /LEEWAY_PER_TX_LIMIT_USD is at most 25 /);
+refusedAs('a daily limit above $50', 'LEEWAY_DAILY_LIMIT_USD', '51', /LEEWAY_DAILY_LIMIT_USD is at most 50 /);
+refusedAs('a hard cap above $500', 'LEEWAY_HARD_CAP_USD', '10000', /LEEWAY_HARD_CAP_USD is at most 500 /);
+{
+  const d = path.join(scratch, 'o-micro');
+  fs.cpSync(demo, d, { recursive: true });
+  envEdit('LEEWAY_PER_TX_LIMIT_USD', '0.5')(d);
+  envEdit('LEEWAY_MICRO_ALLOWANCE_USD', '0.8')(d);
+  check('check refuses: a micro-allowance above the per-payment limit', checkProject(d).problems.some((x) => /LEEWAY_MICRO_ALLOWANCE_USD is at most LEEWAY_PER_TX_LIMIT_USD/.test(x)), checkProject(d).problems.join(' | '));
+}
+{
+  const d = path.join(scratch, 'o-pinned');
+  fs.cpSync(demo, d, { recursive: true });
+  envEdit('LEEWAY_OWNER_PUBKEY', 'MCowBQYDK2VwAyEAnDJkrU+wSKAemAiGS6aRdz4IwFM1xj25S5IqofF+2dI=')(d);
+  check('check accepts a pinned LEEWAY_OWNER_PUBKEY (public) in all three configs', checkProject(d).problems.length === 0, checkProject(d).problems.join(' | '));
+}
+const readmeTpl = fs.readFileSync(path.join(demo, 'README.md'), 'utf8');
+check('README says the agent can edit project-scope configs, so the pin protects only while it cannot, and recommends user scope', /a coding agent that can write files there can edit them/.test(readmeTpl) && /protects you only while the agent cannot edit these files/.test(readmeTpl) && /user-scope config/.test(readmeTpl));
 {
   const d = path.join(scratch, 'v-windows');
   fs.cpSync(demo, d, { recursive: true });

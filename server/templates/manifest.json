@@ -16,13 +16,13 @@
     "tsconfig.json": "7b75875c32cdd982f1cc620c4ebfa6f0c8bf551a722e8856f6470d5f6700b1b4"
   },
   "mcp-budget": {
-    "README.md": "7f1b953cca2f40455f752d00fe0617a8c100b1eb539e43065b514e42bc2cfccb",
+    "README.md": "9d73e4cbb4b0038bef9d980b78d932ecc8ca8922f02289ebcf331661ece353db",
     "_cursor/mcp.json": "011d5fc386d0596423f2a21c2aeededa260e27f8893edea1ab2b99413bbd4d68",
     "_gitignore": "9c35212116ee03d350e92794895dc660aeab38c2ef987aa1f311c0d5519c37ba",
     "_mcp.json": "011d5fc386d0596423f2a21c2aeededa260e27f8893edea1ab2b99413bbd4d68",
     "_vscode/mcp.json": "9269729323cc279b8c7cf2a765b2cbdbeee00778246061bd8fe08601b22323d1",
     "budget.json": "6a96c95d18eaf02ab6fe08ce2ffaf5ef6e671075964009c0f433b125c608c2e1",
-    "check.mjs": "4c28ba59b63c0aebc6145812395eb55dc22e572b6d930cd2d973568f3937684b",
+    "check.mjs": "993c12be8e0f68c8935c4ed7fd29bd5b7ba77df8e448b7a28b926c06b678d2b2",
     "package.json": "602764c8f7a80493493a121c0c3832898a19459f46f0b0570a52778a2c837b0f"
   },
   "pydantic-ai": {

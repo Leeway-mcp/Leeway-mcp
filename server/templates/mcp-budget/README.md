@@ -30,7 +30,7 @@ No private key, token or webhook is in any of these files, and none of them tell
 
 As the owner, in your own terminal (not one the agent can type into):
 
-1. `npx leeway-mcp owner-key init`: approvals and sessions need your passphrase from now on. Without an owner key, Leeway refuses to start a session. Add the `LEEWAY_OWNER_PUBKEY` it prints to the `env` of all three configs (a public key: it pins yours, so a swapped key file is refused).
+1. `npx leeway-mcp owner-key init`: approvals and sessions need your passphrase from now on. Without an owner key, Leeway refuses to start a session. Add the `LEEWAY_OWNER_PUBKEY` it prints to the `env` of all three configs (a public key: it pins yours, so a swapped key file is refused, as long as the agent cannot edit the config: see below).
 2. `npx leeway-mcp init-wallet`: a new key in `~/.leeway-mcp` for the agent's payments. It holds nothing until you send it Base Sepolia test USDC from a faucet.
 3. Edit `budget.json` (the merchant hosts your agent pays, the total, the cap per payment, the number of payments, the hours), run `npm run check`, then the `session start` command it prints.
 4. Open this folder in your client and enable the `leeway` server (Claude Code asks once for project servers; Cursor: Settings → MCP; VS Code: the `mcp.json` code lens or **MCP: List Servers**).
@@ -38,6 +38,12 @@ As the owner, in your own terminal (not one the agent can type into):
 Ask the agent to pay one of the merchants: payments the session covers go through without a prompt, anything else waits for you (`npx leeway-mcp approvals`, `approve <id>`). `npx leeway-mcp session list` shows what is left; `my_budget` shows the agent the same.
 
 On native Windows, Claude Code needs `"command": "cmd", "args": ["/c", "npx", "-y", "leeway-mcp"]` for an `npx` server.
+
+## Who can edit these files
+
+These are project-scope configs: they sit in the folder the agent works in, and a coding agent that can write files there can edit them. It could raise the limits, add `LEEWAY_UNKEYED_OWNER`, or replace `LEEWAY_OWNER_PUBKEY` with a key of its own, and the change applies the next time the client starts the server. So the pinned key protects you only while the agent cannot edit these files. `npm run check` refuses such settings, but only when you run it.
+
+For anything beyond a first try, keep the Leeway entry out of the agent's folder, in your user-scope config: Claude Code `claude mcp add-json --scope user leeway '<the "leeway" entry of .mcp.json>'`, Cursor `~/.cursor/mcp.json`, VS Code **MCP: Open User Configuration**; then delete the project copies. An agent with a shell that runs as your OS user can still reach those files, so the real boundary is running the agent as another OS user or in a container ([docs/ISOLATION.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ISOLATION.md)). In Claude Code, `permissions.deny` rules for edits to `.mcp.json`, `.cursor/**` and `.vscode/mcp.json` also help, but they cover its file tools, not a shell command.
 
 ## Claude Code plugin
 
