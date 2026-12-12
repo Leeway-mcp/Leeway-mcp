@@ -19,6 +19,13 @@ const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = path.join(SERVER, '..');
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; return Boolean(cond); };
+// LEEWAY_TEMPLATE_PACKAGE=<folder of an installed leeway-mcp tarball> (the nightly template run): `new` runs from that
+// package instead of this checkout's server/
+const PKG = process.env.LEEWAY_TEMPLATE_PACKAGE ? fs.realpathSync(process.env.LEEWAY_TEMPLATE_PACKAGE) : SERVER;
+if (PKG !== SERVER) {
+  const pv = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
+  if (!check(`running from the packed package ${PKG} (leeway-mcp ${pv.version}, no test/ folder)`, pv.name === 'leeway-mcp' && pv.version === JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8')).version && !fs.existsSync(path.join(PKG, 'test')))) process.exit(1);
+}
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-tpl-budget-')));
 const home = path.join(scratch, 'home'), tmp = path.join(scratch, 'tmp'), work = path.join(scratch, 'work');
@@ -34,7 +41,7 @@ mod.syncBuiltinESMExports();
 `);
 
 /* ---------- 1. new ---------- */
-const made = spawnSync(process.execPath, ['--require', guard, path.join(SERVER, 'src', 'index.js'), 'new', 'mcp-budget', 'demo'], { cwd: work, env, encoding: 'utf8', timeout: 60_000 });
+const made = spawnSync(process.execPath, ['--require', guard, path.join(PKG, 'src', 'index.js'), 'new', 'mcp-budget', 'demo'], { cwd: work, env, encoding: 'utf8', timeout: 60_000 });
 check('`leeway-mcp new mcp-budget demo`: exit 0, no socket', made.status === 0 && !/GUARD/.test(made.stderr), `${made.status} ${made.stderr}`);
 check('...prints the next three commands', /Next:\n {2}cd demo\n {2}npm install\n {2}npm run check\n/.test(made.stdout.replace(/\r/g, '')), made.stdout);
 const demo = path.join(work, 'demo');
