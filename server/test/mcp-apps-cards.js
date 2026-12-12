@@ -324,6 +324,13 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   const doctorRows = [];
   for (const b of [bases[0][0], bases[3][0], bases[4][0]]) { process.env.LEEWAY_DECISION_BASE_URL = b; doctorRows.push(await row()); }
   check('doctor agrees with the card for those base URLs (no decision-page button) and never prints the credentials', doctorRows.every((r) => /no decision-page button/.test(r) && !/✓/.test(r)) && doctorRows.every((r) => !r.includes('hunter2pw')), doctorRows.join(' || ').slice(0, 400));
+  const localHttps = [];
+  for (const b of [`https://127.0.0.1:${port}`, 'https://localhost', `https://localhost:${port}`, 'https://app.localhost', 'https://0.0.0.0']) {
+    process.env.LEEWAY_DECISION_BASE_URL = b;
+    const why = await decisions.checkDecisionPage();
+    localHttps.push({ b, ok: /name of this machine/.test(String(why)) && decidePageFor(id) === null && elicitationParams(id) === null });
+  }
+  check('https on a loopback address, localhost, *.localhost or 0.0.0.0: no card link and no elicitation (no challenge is trusted there)', localHttps.every((r) => r.ok), localHttps.filter((r) => !r.ok).map((r) => r.b).join(' | '));
   process.env.LEEWAY_DECISION_BASE_URL = 'https://leeway.example.com/base/path';
   check('a plain https base URL with a base path still works (the card, the elicitation preview and doctor)', decisions.elicitationLinkProblem() === null && decidePageFor(id)?.url.startsWith('https://leeway.example.com/base/path/decide?t=') && Boolean(elicitationParams(id)) && /✓/.test(await row()));
   process.env.LEEWAY_DECISION_BASE_URL = BASE;
