@@ -25,7 +25,7 @@ Templates:
 x402-agent  TypeScript agent on the Vercel AI SDK paying x402 on Base Sepolia, with a budget session
 Created x402-agent in …demo
 … files; leeway-mcp pinned to …
-Testnet only (Base Sepolia); a local merchant stub; a throwaway wallet that holds nothing. Tutorial: docs/tutorials/x402-agent.md
+Testnet only (Base Sepolia); a local merchant stub; a throwaway wallet that holds nothing. Tutorial: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/x402-agent.md
 Next:
 cd demo
 npm install
