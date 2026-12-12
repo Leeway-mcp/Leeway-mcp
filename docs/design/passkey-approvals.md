@@ -2,7 +2,7 @@
 
 Status: preview in 1.3.0 (merged into `next/1.3.0`, npm publish pending), after internal red team AH. A chat-client link (elicitation preview) never offers or takes a passkey. Off by default: `LEEWAY_PASSKEY=preview`, environment only. Written 2026-12-08.
 
-**Red team AH (2026-12-08, internal) found no P0 or P1**; its findings AH-1 to AH-6 and N-2 are fixed on this branch, and N-1 is a known limit (section 12). Before this leaves preview it still needs a re-check of those fixes, a test with real authenticators, and the owner-signed revocation anchor (N-1). Nothing in this document is a claim that the design is secure. Nothing in this document is a claim that the design is secure; it states what the code is meant to do and what it cannot do.
+**Red team AH (2026-12-08, internal) found no P0 or P1**; its findings AH-1 to AH-6 and N-2 are fixed on this branch. The AH re-check (2026-12-12) confirmed those fixes and named N-1 (revocation anchored only in the ledger) and NEW-3 (a stored proof re-verified without its counter or nonce). 1.5.0 (unreleased) adds the owner-signed revocation (section 7.1) and the stored-proof checks (section 4, "When the approval is used"); both still need a red team look. Before this leaves preview it also needs a test with real authenticators. Nothing in this document is a claim that the design is secure; it states what the code is meant to do and what it cannot do.
 
 Roadmap rule this design is held to (section "Approval cards where users already are"): the owner approves from the device they already hold, through no channel the agent can reach, and the approval stays bound to the exact request.
 
@@ -43,7 +43,8 @@ Attackers and what stops them. "Refused" means the POST decides nothing and the 
 | **A phished link** (a look-alike page asks the owner to "approve") | A passkey made for `leeway.example.com` cannot be used on any other site: the browser refuses, and the server checks the exact origin and RP ID anyway. Unlike the passphrase, there is nothing the owner can type into the wrong page. | The page that shows the request is served by the owner's server. The authenticator dialog shows the site name, not the amount or the recipient. If the owner's own server is compromised, it can show one thing and get the passkey to sign another (same as the passphrase today). |
 | **A replayed assertion** | The challenge includes a random nonce that the server remembers until it is used once, success or failure, and that only the page session which showed it (its CSRF cookie nonce) can post; a POST refused before the passkey check (bad CSRF pair, bad link) uses it up too (AH-3, tested). A new page gives a new nonce, so an old assertion no longer matches its challenge (tested). The approval itself is single use: one `approval_decided` and one `approval_used` ledger entry. | The nonce table lives in the memory of the process that served the page: a restart forgets the challenges it issued (they then simply fail). |
 | **A cloned authenticator** | When the authenticator keeps a signature counter, a counter that does not move forward is refused (tested) and counts as a wrong attempt. The floor is the highest of the counter at registration (AH-4), the store and the ledger, so resetting `passkeys.json` does not reset it. Backup eligibility (BE) must stay what it was at enrollment; a change of backup state (BS) is allowed but shown by `passkey list` and `doctor` (N-2). | Synced passkeys (iCloud Keychain, Google Password Manager, most password managers) report a counter of 0 and are copied to every device of that cloud account **by design**. Whoever controls that account can approve. `passkey list` and `doctor` say which passkeys are sync-capable or synced (the BE / BS flags). A device-bound security key is the stronger choice. |
-| **A lost or stolen device** | It still needs the PIN or biometric. `leeway-mcp passkey revoke <id>` (terminal) writes `passkey_revoked` to the ledger: the passkey approves nothing from then on, and with an owner key an approved request it signed and nobody used yet becomes unusable (tested). Putting the entry back into `passkeys.json` does not bring it back (tested). | Between losing the device and revoking it, a thief who also has the PIN (or can pass the biometric) and a live decision link can approve. Links last 15 minutes at most. |
+| **A lost or stolen device** | It still needs the PIN or biometric. `leeway-mcp passkey revoke <id>` (terminal; with an owner key, the owner passphrase, which signs the revocation: section 7.1) writes `passkey_revoked` to the ledger: the passkey approves nothing from then on, and with an owner key an approved request it signed and nobody used yet becomes unusable (tested). Putting the entry back into `passkeys.json` does not bring it back (tested). | Between losing the device and revoking it, a thief who also has the PIN (or can pass the biometric) and a live decision link can approve. Links last 15 minutes at most. |
+| **A forged or dropped revocation** (a same-user process writes `passkey_revoked` itself, moves the owner's signature onto another passkey, replays it, or rewrites the ledger without it: red team N-1) | With an owner key a revocation is signed by it, over the credential id hash, label, reason, time and the ledger entry it follows; a copy stays in `passkeys.json`. An entry whose signature does not verify (another key, moved onto another passkey, garbage) revokes nothing and is shown by `doctor` (tested). A replayed signed entry still names only its own passkey and is shown as not anchored where it sits (tested). An unsigned entry still revokes (section 7.1) and is shown. A ledger that loses a signed revocation while `passkeys.json` keeps its copy: still revoked, and shown (tested). No entry ever un-revokes. | An unsigned entry still revokes, so a same-user process can switch a passkey off (it can also delete `passkeys.json`). A process that rewrites both the ledger and `passkeys.json` (L2/L3) and restarts the server can still drop an owner-signed revocation: section 12. |
 | **A leaked decision link or decision-link secret** | Holding a link is not enough: the assertion must come from an enrolled passkey. A leaked secret still lets someone mint links (L20), not approve with them. | None new. |
 | **Approving in a team without the quorum** | In team mode a link only denies (unchanged). The passkey button is not shown and a passkey POST is refused (tested). | Section 7. |
 
@@ -68,6 +69,10 @@ n       = 18 random bytes, remembered by the process until used once
 - **Expiry.** The challenge expires after 5 minutes or with the link or request, whichever comes first (tested). An expired request cannot be approved even with a valid assertion for it (tested).
 
 The server also checks the WebAuthn fields: `type` is `webauthn.get`, `challenge` matches, `origin` is exactly the base URL's origin, no `crossOrigin` / `topOrigin` (embedded ceremonies refused), the authenticator data's RP ID hash matches, the user-present **and** user-verified flags are set, and the signature verifies with the enrolled public key.
+
+### When the approval is used
+
+With an owner key the stored assertion is verified again when the agent uses the approval (`consume()`) and when its status is shown. Since 1.5.0 (red team NEW-3) that check also compares it with the ledger's record of the decision, the first `approval_decided` of that approval id: it must be an approval by this passkey, with the signature counter that entry recorded; the counter must be above the floor as it stood before that entry (the registration counter and the counters of earlier approvals in the ledger); and when the entry records the challenge nonce the server issued (`passkey.n`, written since 1.5.0), the assertion must be over that nonce. So an assertion swapped into `approvals.json` (a cloned authenticator's, or one over a challenge the server never issued for this request) is refused (tested). Entries written before 1.5.0 carry no nonce; for them that one comparison is skipped, as before.
 
 ### Single use
 
@@ -117,17 +122,45 @@ Without an owner key, enrollment needs the terminal only. That matches what an o
 ## 7. Several passkeys, revocation, team quorum
 
 - **Several passkeys** are normal (phone, laptop, a security key as a backup). The page lists every usable one in `allowCredentials`; any one approves.
-- **Revocation**: `leeway-mcp passkey revoke <id prefix | label>` (terminal, no passphrase: it only takes a way to approve away). It records `passkey_revoked` in the ledger first, then removes the entry. A passkey known only to the ledger (the store was lost) can be revoked by its full id. A revoked passkey cannot be enrolled again.
+- **Revocation**: `leeway-mcp passkey revoke <id prefix | label>` (terminal; with an owner key, the owner passphrase, since 1.5.0). It records `passkey_revoked` in the ledger first, then removes the entry. A passkey known only to the ledger (the store was lost) can be revoked by its full id. A revoked passkey cannot be enrolled again (any `passkey_revoked` entry for it blocks that, valid or not).
 - **Team quorum**: unchanged in this prototype. In team mode a decision link only denies, because it carries no approver identity; a passkey on a link would be the same bypass. Proposal for later (not built): a passkey enrolled **per approver**, its enrollment signed with that approver's own key and anchored in the roster, so an assertion becomes that approver's vote (`via: "passkey"`), recorded like a key vote. Open question: should a `via:key` rule count passkey votes? Our proposal is yes (a hardware-held key, verifiable offline from the ledger), but synced passkeys argue for a separate `via:passkey-device` level.
+
+### 7.1 Owner-signed revocation (1.5.0, red team N-1)
+
+With an owner key, `passkey revoke` asks for the owner passphrase, the same way enrollment does, and the owner key signs:
+
+```
+revokePayload = { t: "leeway-passkey-revoke", v: 1, cred, label, reason, at, anchor: { seq, hash } }
+   cred    the credential id hash (the ledger never holds the credential id)
+   label   the passkey's label ("" when only the ledger knows it), reason (or null)
+   at      the time of the ledger entry
+   anchor  the ledger head the revocation follows: seq and hash of the entry before it, read under the ledger lock
+```
+
+The `passkey_revoked` entry carries `label`, `anchor` and `proof: { via: "owner", sig }`; a copy of the signed revocation is kept in `passkeys.json` (`revocations`). Which records count, at load (`passkey list`, `doctor`, the page) and at use (`consume()`):
+
+| Record | Counts? | Shown |
+|---|---|---|
+| Ledger entry, owner signature verifies over its own fields | Yes | Only if its `anchor` is not the entry before it (the ledger was rewritten around it, or it was copied from another ledger) |
+| Copy in `passkeys.json`, owner signature verifies | Yes | Only if the ledger has no entry with that signature (the ledger may have been rewritten) |
+| Ledger entry without a signature | Yes: preview builds before 1.5.0 wrote these, also with an owner key, and so does any build without an owner key; revoking more is safe | With an owner key loaded: a warning that something other than `passkey revoke` may have written it |
+| Ledger entry or copy whose signature does not verify (another key, moved onto another passkey, garbage) | No | A warning |
+| Any record, no owner key loaded | Yes (nothing to check it with) | No |
+
+A passkey is revoked if any record counts; a credential this process has seen revoked stays revoked while it runs, whatever the files say later. No record ever un-revokes. An unsigned or invalid entry does not stop the owner from recording a signed revocation for that passkey (tested); a second signed one is refused.
+
+Why unsigned entries still count: a revocation written by a 1.3.0 or 1.4.0 preview build, or by an older `leeway-mcp` run against this state, is unsigned. Ignoring those would bring passkeys back that their owner revoked. The cost is that a same-user process can switch a passkey off with an unsigned entry; `doctor` shows it, and such a process can delete `passkeys.json` anyway.
 
 ## 8. What the ledger records
 
 | Entry | Fields | Why |
 |---|---|---|
 | `passkey_enrolled` | `cred` (128-bit SHA-256 of the credential id), `keyHash` (of the public key), `alg`, `label`, `be`, `bs`, `signCount` (at registration) | Anchors which passkeys exist; a hand-added store entry without it is ignored |
-| `passkey_revoked` | `cred`, optional `reason` | A revocation stands whatever `passkeys.json` says later |
-| `approval_decided` (existing) | new `passkey: { cred, signCount, be, bs }` on a passkey approval | Who approved with which passkey; the highest counter for clone detection |
+| `passkey_revoked` | `cred`, optional `reason`; since 1.5.0 `label`, and with an owner key `anchor: { seq, hash }` and `proof: { via: "owner", sig }` (section 7.1) | A revocation stands whatever `passkeys.json` says later; signed, it is the owner's statement tied to its place in the chain |
+| `approval_decided` (existing) | new `passkey: { cred, signCount, be, bs }` on a passkey approval; since 1.5.0 also `n`, the challenge nonce the server issued | Who approved with which passkey; the highest counter for clone detection; the nonce the stored assertion must be over when the approval is used |
 | `link_auth_failed` (existing) | `by: "passkey"` | A refused assertion counts like a wrong passphrase; spend radar alerts on bursts (`link_guessing`) |
+
+The 1.5.0 fields are optional and only on new entries: older entries hash and verify exactly as before, and older verifiers accept the new ones (the hash covers whatever fields an entry has).
 
 The credential id and the public key are never written to the ledger (tested), so a ledger export does not hand out passkey identifiers. The full assertion is stored with the approval in `approvals.json` (as its proof), like an owner signature.
 
@@ -142,6 +175,7 @@ No row at all while `LEEWAY_PASSKEY` is unset or `off`. With the preview on:
 - `! passkeys (preview)`: on, but no passkey can approve yet; team mode (links only deny); no owner key (a passkey replaces the code, but `approvals.json` is still trusted).
 - `! passkey`: a passkey whose backup state changed since enrollment (for example a device-bound passkey that is now synced to a cloud account).
 - `! passkey`: one row per stored passkey that cannot approve, with the reason (revoked, not signed with the owner key, not recorded in the ledger, enrolled for another origin, malformed).
+- `! passkey revocation` (1.5.0): a revocation whose owner signature does not verify (ignored); an unsigned revocation while an owner key is loaded (honoured); a signed revocation that does not follow the entry it was signed after; a signed copy in `passkeys.json` the ledger does not hold. The `✓` row counts the passkeys revoked with an owner signature. `passkey list` lists every revocation record with the same status.
 - `! passkeys`: `LEEWAY_PASSKEY` has a value other than `preview` or `off` (passkeys stay off).
 
 ## 10. Dependency
@@ -173,11 +207,12 @@ Cross-check done for this prototype: the same software-authenticator vectors (va
 
 ## 12. Honest limits
 
-- **One internal red team (AH) so far.** Its fixes need a re-check, and N-1 below is open.
+- **One internal red team (AH) and its re-check so far.** The 1.5.0 changes (N-1, NEW-3) have not had a red team yet.
 - **No test with real authenticators.** All tests use a software authenticator generated in the test. Browser quirks (Safari, Android Chrome, Firefox, Windows Hello) are untested.
 - **The page is the display.** The authenticator shows the site, never the amount or recipient. A compromised server can show one request and get the passkey to sign another. The binding stops everything outside the server, not the server itself.
 - **Synced passkeys are as strong as the cloud account** that syncs them, and their counter is always 0, so clone detection does not apply to them.
-- **Revocation is anchored in the ledger only (red team N-1).** `passkey_revoked` is a hash-chained ledger entry, not an owner-signed statement. A process that can rewrite the whole ledger (L3) can drop a revocation, and a revoked passkey that the owner key signed at enrollment would then approve again. Until there is an owner-signed revocation anchor (planned before this leaves preview), treat a lost passkey as needing the same response as a ledger you no longer trust: revoke it, keep a copy of the ledger off the machine, and check it with `verify_ledger` / `doctor`.
+- **A signed revocation can still be deleted (red team N-1, narrowed in 1.5.0).** Since 1.5.0 a revocation is the owner's signed statement, anchored to the ledger entry before it, kept in the ledger and in `passkeys.json`, and remembered by a running process. Forging, moving or replaying one no longer works, and a ledger that loses one while `passkeys.json` keeps it is reported. A signature cannot make a statement undeletable, though: a process that rewrites both the ledger and `passkeys.json` (L2/L3) and restarts the server can still drop a revocation, and a revoked passkey that the owner key signed at enrollment would then approve again. What detects that is a copy kept off the machine (a ledger export with its signed manifest, or the ledger itself) checked with `ledger verify-export --ledger` / `verify_ledger`; what prevents it is isolation (docs/ISOLATION.md). An owner who suspects it can install a new owner key: every passkey signed with the old one stops approving and has to be enrolled again.
+- **Unsigned revocations still count.** See section 7.1: a same-user process can switch a passkey off; `doctor` shows it.
 - **L2 still applies.** A same-user agent can change `LEEWAY_PASSKEY`, `LEEWAY_DECISION_BASE_URL` or the server code and restart it. Passkeys narrow what it can do with files only; isolation is still the fix.
 - **Challenges are per process.** The page and the POST must reach the same process; a restart in between fails the approval (safe, but annoying behind a load balancer). The table keeps at most 8 open challenges per request (reloading one request's link only pushes out that request's oldest challenges) and 5,000 in all (then no new one is minted, nothing else is evicted). HEAD requests mint none. An unknown, expired or other-session challenge is refused without counting as a wrong attempt, so it cannot be used to trigger the attempt locks (AH-6).
 - **No attestation.** Leeway does not know or check which authenticator model holds the key. An owner who wants "security keys only" cannot enforce it yet.

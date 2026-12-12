@@ -26,7 +26,9 @@
 // shows a code (an HMAC keyed by the one-time link token over the new credential), and the owner types it back in. Only then is the
 // passkey recorded: in the ledger first (passkey_enrolled), then in passkeys.json, signed with the owner key when one is
 // configured. `leeway-mcp passkey revoke <id>` records passkey_revoked in the ledger: a revoked passkey never comes back,
-// whatever passkeys.json says.
+// whatever passkeys.json says. With an owner key (since 1.5.0, red team N-1) the revocation is signed with it, over the
+// credential id hash, label, time and the ledger head it follows, and a copy is kept in passkeys.json; see revocationState
+// for which revocation entries count.
 //
 //   LEEWAY_PASSKEY=preview                         env only; anything else (or unset) leaves passkeys off
 //   LEEWAY_PASSKEYS=~/.leeway-mcp/passkeys.json    env only; the enrolled passkeys (public keys only, nothing secret)
@@ -86,7 +88,8 @@ export function passkeyRp(base = (env.LEEWAY_DECISION_BASE_URL || '').trim().rep
 function readStore() {
   try {
     const d = JSON.parse(fs.readFileSync(passkeysFile, 'utf8'));
-    return { v: 1, credentials: Array.isArray(d?.credentials) ? d.credentials.filter((e) => e && typeof e === 'object') : [], counters: d?.counters && typeof d.counters === 'object' && !Array.isArray(d.counters) ? d.counters : {} };
+    const revocations = Array.isArray(d?.revocations) ? d.revocations.filter((r) => r && typeof r === 'object') : [];
+    return { v: 1, credentials: Array.isArray(d?.credentials) ? d.credentials.filter((e) => e && typeof e === 'object') : [], counters: d?.counters && typeof d.counters === 'object' && !Array.isArray(d.counters) ? d.counters : {}, ...(revocations.length && { revocations }) };
   } catch { return { v: 1, credentials: [], counters: {} }; }
 }
 function writeJson(file, d) {
@@ -100,7 +103,74 @@ const writeStore = (d) => writeJson(passkeysFile, d);
 /** What the owner key signs when a passkey is enrolled (owner key configured). */
 export const enrollPayload = (e) => ({ t: 'leeway-passkey', v: 2, cred: e.cred, credId: e.credId, publicKey: e.publicKey, alg: e.alg, rpId: e.rpId, origin: e.origin, label: e.label, createdAt: e.createdAt, signCount: e.signCount ?? 0, be: !!e.be, bs: !!e.bs });
 
-/** Why stored passkey `e` cannot approve on this server, or null. `led` is ledgerPasskeys(), `rp` passkeyRp(). */
+/**
+ * What the owner key signs when a passkey is revoked (owner key configured, since 1.5.0, red team N-1): the credential id
+ * hash, its label ('' when only the ledger knows it), the reason (or null), the time of the ledger entry, and `anchor`, the
+ * ledger head the revocation follows ({ seq, hash } of the entry before it). Built from the ledger entry (or the copy in
+ * passkeys.json) to check it, so moving the signature onto another credential breaks it.
+ */
+export const revokePayload = (r) => ({ t: 'leeway-passkey-revoke', v: 1, cred: r.cred, label: r.label ?? '', reason: r.reason ?? null, at: r.at, anchor: { seq: r.anchor?.seq ?? null, hash: r.anchor?.hash ?? null } });
+
+// credentials this process has seen revoked (a counted revocation): never usable again while it runs, whatever the files
+// say later (as policy.js keeps revoked grants, ended sessions and disabled agents)
+const revokedSeen = new Set();
+/**
+ * Which passkey revocations count (red team N-1). `led` is ledgerPasskeys(). Returns { revoked: Set(cred), records } where
+ * records lists every revocation found, for doctor and `passkey list`: { cred, label, at, seq, source ('ledger' | 'store'),
+ * status, counts, anchored, inLedger }. Status:
+ *   signed     an owner signature (owner key loaded) over revokePayload of this record: counts
+ *   unsigned   a ledger entry without a signature: counts (preview builds before 1.5.0, and any build revoking without an
+ *              owner key, wrote these; revoking more is safe). With an owner key loaded it is shown as a warning, because
+ *              something other than `passkey revoke` may have written it
+ *   invalid    a signature that does not verify with the loaded owner key (forged, moved onto another credential, or by
+ *              another key): counts for nothing, shown as a warning
+ *   unchecked  a signature but no owner key loaded to check it: counts (revoking more is safe)
+ * A signed copy in passkeys.json counts as well, so dropping the ledger entry alone does not bring the passkey back; a copy
+ * the ledger does not hold (inLedger false) is shown, as is a signed entry whose anchor is not the entry before it
+ * (anchored false: the ledger was rewritten around it, or it was copied from another ledger). No record ever un-revokes.
+ */
+export function revocationState(led, store = readStore()) {
+  const keyed = ownerKeyConfigured();
+  const records = [];
+  const statusOf = (r) => (r.proof == null ? 'unsigned' : !keyed ? 'unchecked' : r.proof?.via === 'owner' && typeof r.cred === 'string' && verifyProof(revokePayload(r), r.proof) ? 'signed' : 'invalid');
+  for (const r of led?.revocations ?? []) {
+    const status = statusOf(r);
+    records.push({ cred: r.cred, label: String(r.label ?? ''), at: r.at ?? null, seq: r.seq, source: 'ledger', status, counts: status !== 'invalid', anchored: status === 'signed' ? r.anchor?.seq === r.seq - 1 && r.anchor?.hash === r.prev : null, inLedger: true });
+  }
+  for (const r of store.revocations ?? []) {
+    if (!CRED_RE.test(String(r.cred))) continue;
+    // only signed copies are written to passkeys.json: an unsigned one there was not written by `passkey revoke`
+    const status = r.proof == null ? 'invalid' : statusOf(r);
+    const inLedger = (led?.revocations ?? []).some((x) => x.cred === r.cred && x.proof?.sig != null && x.proof.sig === r.proof?.sig);
+    records.push({ cred: r.cred, label: String(r.label ?? ''), at: r.at ?? null, seq: null, source: 'store', status, counts: status === 'signed' || status === 'unchecked', anchored: null, inLedger });
+  }
+  for (const x of records) if (x.counts && CRED_RE.test(String(x.cred))) revokedSeen.add(x.cred);
+  return { revoked: new Set(revokedSeen), records };
+}
+/** ledgerPasskeys() with `revoked`, the credentials whose revocation counts (revocationState), or null (fail closed). */
+function passkeyLedger(store = readStore()) {
+  const led = ledgerPasskeys();
+  if (!led) return null;
+  const rs = revocationState(led, store);
+  return { ...led, revoked: rs.revoked, revocationRecords: rs.records };
+}
+/**
+ * Every passkey revocation with its status (revocationState records) and, per record, what the owner should know (`note`,
+ * null when nothing): for `passkey list` and doctor. Null when the ledger fails verification or went backwards.
+ */
+export function passkeyRevocations() {
+  const led = passkeyLedger();
+  if (!led) return null;
+  const keyed = ownerKeyConfigured();
+  return led.revocationRecords.map((x) => ({ ...x, note:
+    x.status === 'invalid' ? (x.source === 'ledger' ? `ledger entry ${x.seq} revokes it with an owner signature that does not verify: ignored (it revokes nothing)` : 'passkeys.json holds a revocation whose owner signature does not verify: ignored')
+      : x.status === 'unsigned' && keyed ? `revoked by an unsigned ledger entry (${x.seq}): honoured, since revoking more is safe; written before 1.5.0, or by something other than \`passkey revoke\``
+        : x.status === 'signed' && x.source === 'ledger' && !x.anchored ? `its owner-signed revocation (entry ${x.seq}) does not follow the ledger entry it was signed after: the ledger was rewritten around it, or it was copied from another ledger (still revoked)`
+          : x.source === 'store' && x.counts && !x.inLedger ? 'passkeys.json holds an owner-signed revocation the ledger does not: the ledger may have been rewritten (still revoked)'
+            : null }));
+}
+
+/** Why stored passkey `e` cannot approve on this server, or null. `led` is passkeyLedger(), `rp` passkeyRp(). */
 function credentialProblem(e, led, rp) {
   if (!e || typeof e.credId !== 'string' || !CRED_RE.test(String(e.cred)) || typeof e.publicKey !== 'string' || ![ALGS.ES256, ALGS.EdDSA].includes(e.alg)) return 'malformed entry';
   try { if (credHash(fromB64u(e.credId, 'credential id', 1400)) !== e.cred) return 'credential id hash mismatch'; spkiToKey(e.publicKey, e.alg); } catch { return 'malformed entry'; }
@@ -115,7 +185,7 @@ function credentialProblem(e, led, rp) {
 
 /** Every stored passkey with why it cannot approve (null: it can). For the CLI and doctor. */
 export function listPasskeys() {
-  const led = ledgerPasskeys(), rp = passkeyRp();
+  const led = passkeyLedger(), rp = passkeyRp();
   return readStore().credentials.map((e) => {
     // backup state seen on the latest approval against the one at enrollment (red team N-2): shown, not refused
     const last = led?.flags.get(String(e.cred));
@@ -126,7 +196,7 @@ export function listPasskeys() {
 /** The passkeys that can approve right now (preview on), or []. */
 export function activeCredentials(rp = passkeyRp()) {
   if (!passkeyPreview() || rp.error) return [];
-  const led = ledgerPasskeys();
+  const led = passkeyLedger();
   return readStore().credentials.filter((e) => !credentialProblem(e, led, rp));
 }
 
@@ -193,16 +263,14 @@ export function verifyApprovalAssertion({ record, contentDigest, payloadFor, for
   let credId, ad, cdj, sig;
   try { credId = fromB64u(form.id, 'credential id', 1400); ad = fromB64u(form.ad, 'authenticator data', 2048); cdj = fromB64u(form.cdj, 'client data', 2800); sig = fromB64u(form.sig, 'signature', 200); } catch (e) { return fail(`The passkey response is malformed (${e.message}).`); }
   const cred = credHash(credId);
-  const led = ledgerPasskeys();
-  if (!led) return fail('The ledger fails verification or went backwards: passkeys approve nothing until the owner checks it.');
   const store = readStore();
+  const led = passkeyLedger(store);
+  if (!led) return fail('The ledger fails verification or went backwards: passkeys approve nothing until the owner checks it.');
   const e = store.credentials.find((x) => x.cred === cred);
   if (!e) return fail(led.revoked.has(cred) ? 'This passkey was revoked.' : 'This passkey is not enrolled on this server.');
   const why = credentialProblem(e, led, rp);
   if (why) return fail(`This passkey cannot approve: ${why}.`);
-  // the counter floor: the highest of the registration's counter (red team AH-4), the store and the ledger
-  const n0 = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
-  const stored = Math.max(n0(store.counters[cred]), n0(led.counters.get(cred)), n0(e.signCount), n0(led.enrolled.get(cred)?.signCount));
+  const stored = counterFloor(cred, e, led, store);
   let r;
   try {
     r = verifyAssertion({ authenticatorData: ad, clientDataJSON: cdj, signature: sig, challenge: approvalChallenge(payloadFor(ch.useBy), ch.c, ch.exp, nonce), rpId: rp.rpId, origin: rp.origin, publicKey: e.publicKey, alg: e.alg, storedSignCount: stored });
@@ -212,20 +280,48 @@ export function verifyApprovalAssertion({ record, contentDigest, payloadFor, for
   return { ok: true, signer: { via: 'passkey', useBy: ch.useBy, signCount: r.signCount, be: r.be, bs: r.bs, proof: { via: 'passkey', v: 1, cred, ad: b64u(ad), cdj: b64u(cdj), sig: b64u(sig), c: ch.c, exp: ch.exp, n: nonce } } };
 }
 
+const n0 = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+/**
+ * The signature counter floor of passkey `cred` (stored entry `e`): the highest of the registration's counter (red team
+ * AH-4, in passkeys.json and in passkey_enrolled) and the counters approvals recorded in the ledger. With `beforeSeq` (an
+ * approval being used: red team NEW-3) only the ledger approvals recorded before that entry count, and not the store's
+ * counter, which already holds this approval's own; without it (a new decision) everything does, the store's too.
+ */
+function counterFloor(cred, e, led, store, beforeSeq = null) {
+  const logged = (led.counterLog.get(cred) ?? []).filter((x) => beforeSeq == null || x.seq < beforeSeq).reduce((m, x) => Math.max(m, n0(x.signCount)), 0);
+  return Math.max(logged, n0(e.signCount), n0(led.enrolled.get(cred)?.signCount), beforeSeq == null ? n0(store.counters[cred]) : 0);
+}
+
 /**
  * True when `proof` is a passkey assertion over this approval decision payload, from a passkey that can approve now.
  * Used when the decision is written and again when the approval is used (approvals.js). False with the preview off.
+ * The signature counter must be above the floor (counterFloor). With `atUse` (the approval is being used or shown, after
+ * its decision was recorded; red team NEW-3) the proof must also match the ledger's record of that decision, the first
+ * approval_decided of this approval id: an approval by this passkey, with the counter recorded there, the counter floor
+ * as it stood before that entry and, when the entry records the challenge nonce the server issued (`passkey.n`, since
+ * 1.5.0), that nonce. Entries written before 1.5.0 have no nonce and are checked as before on that point.
  */
-export function verifyPasskeyProof(payload, proof) {
+export function verifyPasskeyProof(payload, proof, { atUse = false } = {}) {
   if (!passkeyPreview() || !proof || proof.via !== 'passkey' || proof.v !== 1 || payload?.t !== 'leeway-approval' || payload?.decision !== 'approve') return false;
   try {
     if (!CRED_RE.test(String(proof.cred)) || typeof proof.c !== 'string' || typeof proof.n !== 'string' || !Number.isSafeInteger(proof.exp)) return false;
+    // a new decision carries a nonce this server minted (18 random bytes, base64url), so its ledger entry can record it
+    if (!atUse && !/^[A-Za-z0-9_-]{24}$/.test(proof.n)) return false;
     if (!(proof.exp <= Date.parse(payload.useBy))) return false;
     const rp = passkeyRp();
-    const led = ledgerPasskeys();
-    const e = readStore().credentials.find((x) => x.cred === proof.cred);
+    const store = readStore();
+    const led = passkeyLedger(store);
+    const e = store.credentials.find((x) => x.cred === proof.cred);
     if (!e || credentialProblem(e, led, rp)) return false;
-    verifyAssertion({ authenticatorData: fromB64u(proof.ad, 'authenticator data', 2048), clientDataJSON: fromB64u(proof.cdj, 'client data', 2800), signature: fromB64u(proof.sig, 'signature', 200), challenge: approvalChallenge(payload, proof.c, proof.exp, proof.n), rpId: rp.rpId, origin: rp.origin, publicKey: e.publicKey, alg: e.alg, storedSignCount: null });
+    let rec = null;
+    if (atUse) {
+      rec = led.decided.get(String(payload.id));
+      if (!rec || rec.decision !== 'approve' || !rec.passkey || rec.passkey.cred !== proof.cred) return false;
+      if (rec.passkey.n != null && !(typeof rec.passkey.n === 'string' && same(rec.passkey.n, proof.n))) return false;
+    }
+    const floor = counterFloor(proof.cred, e, led, store, rec ? rec.seq : null);
+    const r = verifyAssertion({ authenticatorData: fromB64u(proof.ad, 'authenticator data', 2048), clientDataJSON: fromB64u(proof.cdj, 'client data', 2800), signature: fromB64u(proof.sig, 'signature', 200), challenge: approvalChallenge(payload, proof.c, proof.exp, proof.n), rpId: rp.rpId, origin: rp.origin, publicKey: e.publicKey, alg: e.alg, storedSignCount: floor });
+    if (rec && r.signCount !== rec.passkey.signCount) return false;
     return true;
   } catch { return false; }
 }
@@ -338,9 +434,10 @@ export function confirmEnrollment(token, { code, signer = null, now = Date.now()
   const credIdBuf = fromB64u(reg.credId, 'credential id', 1400);
   const e = { v: 1, cred: credHash(credIdBuf), credId: reg.credId, publicKey: reg.publicKey, alg: reg.alg, rpId: p.rpId, origin: p.origin, label: p.label, uv: !!reg.uv, be: !!reg.be, bs: !!reg.bs, signCount: Number.isSafeInteger(reg.signCount) && reg.signCount >= 0 ? reg.signCount : 0, aaguid: String(reg.aaguid ?? '').slice(0, 32), fmt: String(reg.fmt ?? '').slice(0, 32), createdAt: new Date(now).toISOString() };
   spkiToKey(e.publicKey, e.alg);
-  const led = ledgerPasskeys();
+  const led = passkeyLedger();
   if (!led) throw new Error('the ledger fails verification or went backwards: nothing was enrolled');
-  if (led.revoked.has(e.cred)) throw new Error('this passkey was revoked before: create a new one');
+  // any revocation entry, counted or not, keeps a credential from being enrolled again (refusing more is safe)
+  if (led.revoked.has(e.cred) || led.revokedAny.has(e.cred)) throw new Error('this passkey was revoked before: create a new one');
   const store = readStore();
   if (store.credentials.some((x) => x.cred === e.cred) || led.enrolled.has(e.cred)) throw new Error('this passkey is already enrolled');
   if (ownerKeyConfigured()) e.proof = { via: 'owner', sig: signAsOwner(signer, enrollPayload(e)) };
@@ -353,25 +450,38 @@ export function confirmEnrollment(token, { code, signer = null, now = Date.now()
 
 /**
  * Revokes a passkey (owner CLI, TTY): by its id (the credential id hash, or a unique prefix of 6+ characters) or its
- * label. Records passkey_revoked in the ledger first, then removes it from passkeys.json. Revoking needs no passphrase:
- * it only takes a way to approve away. Returns { cred, label }.
+ * label. Records passkey_revoked in the ledger first, then removes it from passkeys.json. With an owner key (since 1.5.0,
+ * red team N-1) it needs the owner passphrase (`signer`, the unlocked owner key): the entry carries the owner's signature
+ * over revokePayload (the credential id hash, label, reason, time and the ledger head it follows), and a copy of the signed
+ * revocation stays in passkeys.json. Without an owner key the entry is unsigned, as before. A passkey revoked only by an
+ * unsigned entry can be revoked again with the owner key (the signed revocation is the one that stands). Returns
+ * { cred, label, signed }.
  */
-export function revokePasskey(ref, { reason = null, now = Date.now() } = {}) {
+export function revokePasskey(ref, { reason = null, signer = null, now = Date.now() } = {}) {
   const r = String(ref ?? '').trim();
   if (!r) throw new Error('usage: leeway-mcp passkey revoke <id or label>');
+  const keyed = ownerKeyConfigured();
+  if (keyed && (!signer || typeof signer !== 'object')) throw new Error('an owner key is configured: revoking a passkey needs the owner passphrase (it signs the revocation)');
   const store = readStore();
   let hits = store.credentials.filter((e) => typeof e.cred === 'string' && (r.length >= 6 && e.cred.startsWith(r.toLowerCase())));
   if (!hits.length) hits = store.credentials.filter((e) => e.label === r);
-  const led = ledgerPasskeys();
+  const led = passkeyLedger(store);
   // a passkey known only to the ledger (passkeys.json lost or replaced): revoke it by its full id
   if (!hits.length && CRED_RE.test(r) && led?.enrolled.has(r)) hits = [{ cred: r, label: '' }];
   if (!hits.length) throw new Error(`no passkey matches ${r}`);
   if (hits.length > 1) throw new Error(`${hits.length} passkeys match ${r}: use more of the id`);
   const [e] = hits;
-  if (led?.revoked.has(e.cred)) throw new Error(`passkey ${e.cred} is already revoked`);
-  recordPasskeyEvent('passkey_revoked', { cred: e.cred, reason }, now);
+  // with an owner key only an owner-signed revocation makes a second one pointless: an unsigned or forged entry someone
+  // else wrote must not stop the owner from recording their own
+  const done = keyed ? led?.revocationRecords.some((x) => x.cred === e.cred && x.status === 'signed') : led?.revoked.has(e.cred);
+  if (done) throw new Error(`passkey ${e.cred} is already revoked`);
+  const label = String(e.label ?? '');
+  const sign = keyed ? (body) => ({ via: 'owner', sig: signAsOwner(signer, revokePayload(body)) }) : null;
+  const entry = recordPasskeyEvent('passkey_revoked', { cred: e.cred, label, reason, ...(sign && { sign }) }, now);
   store.credentials = store.credentials.filter((x) => x.cred !== e.cred);
   delete store.counters[e.cred];
+  if (entry?.proof) store.revocations = [...(store.revocations ?? []), { cred: entry.cred, label: entry.label ?? '', reason: entry.reason ?? null, at: entry.at, anchor: entry.anchor, proof: entry.proof }];
   writeStore(store);
-  return { cred: e.cred, label: e.label ?? '' };
+  if (entry?.proof) revokedSeen.add(entry.cred);
+  return { cred: e.cred, label, signed: Boolean(entry?.proof) };
 }

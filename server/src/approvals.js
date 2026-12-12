@@ -290,7 +290,7 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // and spend radar counts approvals, denials and approvals expiring unused from the same entry.
     // an approval also carries its proof (owner signature or Telegram attestation) and what it was for, so `session suggest`
     // counts only approvals it can check were the owner's (red team AR-1)
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null }, now);
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null }, now);
     write(db);
     if (pk && a.status === 'approved') notePasskeyUse(pk.proof.cred, pk.signCount);
     return pub(a);
@@ -411,8 +411,9 @@ function proofProblem(a, hash) {
     return null;
   }
   // the signature covers the id, the parameters actually being executed and the use-by time
-  // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked
-  if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
+  // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked,
+  // and against the ledger's record of the decision (its counter and, since 1.5.0, the challenge nonce: red team NEW-3)
+  if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
   // no owner key and no opt-out (1.3.0): only a valid Telegram attestation counts, so an approval written by the CLI, the
   // admin endpoint or into approvals.json by another process (the agent) cannot be used
   // an owner key created after this server started (owner-key init, then approve): the server still has none loaded, and

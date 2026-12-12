@@ -68,6 +68,24 @@ Preview, off by default.
   - **Upgrade note.** Decision links for approval records made by this version are refused (409) by an older `leeway-mcp decisions` process, which computes the link digest without `chain`; an older decision server also does not answer `/attest`, so no card button shows on a loopback base URL it serves. Upgrade every Leeway process that shares the approvals store (stdio servers, `leeway-mcp http`, `leeway-mcp decisions`) together.
   - Tests: `server/test/mcp-apps-cards.js` (100 checks, in `npm test`): the setting, the link conditions, card data against the parked request, no secrets, the static resource and its CSP, the `/decide` headers, no approving tool, a model calling every tool with the id, the link and the passphrase approves nothing, the model holding the link approves nothing, the owner's passphrase does, and escaping of merchant, summary and reason strings.
 
+#### Passkey approvals (preview): owner-signed revocations, stored-proof checks
+
+Preview, off by default (`LEEWAY_PASSKEY=preview`). The two code gaps the AH re-check named (N-1 and NEW-3). Not red-teamed yet; a test with real authenticators is still to do. Tools: unchanged. No new dependency.
+
+**Changed**
+- **`passkey revoke` asks for the owner passphrase when an owner key is set** (as `passkey add` does): the owner key signs the revocation (`leeway-passkey-revoke` v1: credential id hash, label, reason, time, and `anchor`, the seq and hash of the ledger entry it follows). The `passkey_revoked` entry carries `label`, `anchor` and `proof`, and a copy of the signed revocation is kept in `passkeys.json`. Without an owner key the entry is unsigned, as before.
+- **Which revocations count** (at load and when an approval is used): an owner-signed one, in the ledger or as the copy in `passkeys.json`; an unsigned ledger entry, as preview builds before 1.5.0 wrote (revoking more is safe); with no owner key loaded, any entry. An entry or copy whose owner signature does not verify (forged, moved onto another passkey) revokes nothing. Nothing un-revokes, a credential a running process saw revoked stays revoked, and any `passkey_revoked` entry for a credential still keeps it from being enrolled again. An unsigned or invalid entry does not stop the owner from recording a signed revocation.
+- **A stored passkey proof is checked against the ledger when the approval is used** (`consume()`, `approval_status`): the first `approval_decided` of that approval must be an approval by the same passkey with the same signature counter; the counter must be above the floor as it stood before that entry (before, the re-check passed no counter); and `approval_decided` now records the challenge nonce the server issued (`passkey.n`), which the stored assertion must be over. Entries written before 1.5.0 have no nonce and skip that one comparison.
+- `doctor`: `! passkey revocation` rows for a revocation whose signature does not verify (ignored), an unsigned one while an owner key is loaded (honoured), a signed one that does not follow the entry it was signed after, and a signed copy in `passkeys.json` the ledger does not hold; the `✓ passkeys (preview)` row counts the passkeys revoked with an owner signature. `passkey list` also lists every revocation record with its status.
+
+**Compatibility**
+- New optional ledger fields only (`passkey_revoked`: `label`, `anchor`, `proof`; `approval_decided.passkey`: `n`). Entries written before hash and verify exactly as before, older verifiers accept the new ones, and the Leeway Verified format and vectors are unchanged.
+
+**Known limit**
+- A signature cannot make a revocation undeletable: a process that rewrites both the ledger and `passkeys.json` and restarts the server can still drop one (threat model L2/L3). A ledger copy kept off the machine detects it; isolation prevents it. See `docs/design/passkey-approvals.md` sections 7.1 and 12.
+
+Tests: `server/test/passkeys.js` (forged, moved, replayed, unsigned and legacy revocations, the `passkeys.json` copy, doctor rows; the recorded nonce, a nonce mismatch, the counter floor and counter at use).
+
 ### 1.4.0 (unreleased)
 
 Not on npm yet: everything below is on the `next/1.4.0` branch. What is in:

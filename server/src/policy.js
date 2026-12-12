@@ -1414,44 +1414,75 @@ function decisionTag(proof, counterparty, sessionHost) {
   if (typeof sessionHost === 'string' && sessionHost.length <= 300 && /^[a-z0-9.-]+(:\d{1,5})?$/.test(sessionHost)) out.sessionHost = sessionHost;
   return out;
 }
-// passkey approvals (preview): which passkey approved (a hash of its credential id, never the id) and its signature counter
-const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.isSafeInteger(p.signCount) && p.signCount >= 0 ? { passkey: { cred: String(p.cred), signCount: p.signCount, ...(p.be != null && { be: !!p.be, bs: !!p.bs }) } } : {});
+// passkey approvals (preview): which passkey approved (a hash of its credential id, never the id) and its signature counter.
+// Since 1.5.0 also `n`, the challenge nonce the server issued for that page (red team NEW-3): when the approval is used, the
+// stored assertion must be over that nonce. An optional field: entries written before it have none and verify as before.
+const PASSKEY_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.isSafeInteger(p.signCount) && p.signCount >= 0 ? { passkey: { cred: String(p.cred), signCount: p.signCount, ...(p.be != null && { be: !!p.be, bs: !!p.bs }), ...(typeof p.n === 'string' && PASSKEY_NONCE_RE.test(p.n) && { n: p.n }) } } : {});
 /**
  * Passkey approvals (passkeys.js, preview): records an enrolled (`passkey_enrolled`) or revoked (`passkey_revoked`)
  * passkey in the hash-chained ledger, before the passkey store is changed. Never rate-limited, not best effort: it throws
  * when the ledger cannot be written, fails verification or went backwards (then nothing is enrolled or revoked).
+ * `sign` (a revocation with an owner key, since 1.5.0, red team N-1): called under the ledger lock with what the owner
+ * key signs: { cred, label, reason, at, anchor } where `anchor` is the entry the revocation follows ({ seq, hash }, the
+ * current head). It returns the proof ({ via: 'owner', sig }); the entry then carries `anchor` and `proof`, so the
+ * revocation is an owner statement tied to its place in the chain. New optional fields: older entries hash as before.
  */
-export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, label = null, be = null, bs = null, signCount = null, reason = null } = {}, now = Date.now()) {
+export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, label = null, be = null, bs = null, signCount = null, reason = null, sign = null } = {}, now = Date.now()) {
   if (kind !== 'passkey_enrolled' && kind !== 'passkey_revoked') throw new Error(`unknown passkey event ${kind}`);
   if (!/^[0-9a-f]{32}$/.test(String(cred))) throw new Error('a passkey event needs the credential id hash');
+  if (sign != null && (kind !== 'passkey_revoked' || typeof sign !== 'function')) throw new Error('only a passkey revocation is signed here');
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const v = verifyLedger();
     if (!v.ok) throw new Error(`the ledger fails verification (${v.error}, entry ${v.firstBadSeq}): no passkey is ${kind === 'passkey_enrolled' ? 'enrolled' : 'revoked'}`);
     if (ledgerRewind().rewound) throw new Error('the ledger went backwards: no passkey change until the owner checks it');
     const at = new Date(now).toISOString();
-    return appendEntry({ at, day: dayOf(at), kind, cred: String(cred), ...(keyHash && { keyHash: String(keyHash) }), ...(alg != null && { alg: Number(alg) }),
-      ...(label && { label: String(label).replace(CTRL_RE, ' ').slice(0, 40) }), ...(be != null && { be: !!be, bs: !!bs }), ...(Number.isSafeInteger(signCount) && signCount >= 0 && { signCount }), ...(reason && { reason: String(reason).replace(CTRL_RE, ' ').slice(0, 120) }) });
+    const lbl = label ? String(label).replace(CTRL_RE, ' ').slice(0, 40) : null, why = reason ? String(reason).replace(CTRL_RE, ' ').slice(0, 120) : null;
+    const body = { at, day: dayOf(at), kind, cred: String(cred), ...(keyHash && { keyHash: String(keyHash) }), ...(alg != null && { alg: Number(alg) }),
+      ...(lbl && { label: lbl }), ...(be != null && { be: !!be, bs: !!bs }), ...(Number.isSafeInteger(signCount) && signCount >= 0 && { signCount }), ...(why && { reason: why }) };
+    if (sign) {
+      // the head this entry will follow, read under the same lock appendEntry then holds (as appendEntry computes seq and prev)
+      const c = sync(), last = c.lines ? c.tip : null;
+      const anchor = { seq: last?.seq ?? 0, hash: last?.hash ?? GENESIS };
+      const proof = sign({ cred: body.cred, label: lbl ?? '', reason: why, at, anchor });
+      if (!proof || proof.via !== 'owner' || typeof proof.sig !== 'string' || !/^[A-Za-z0-9+/=]{1,200}$/.test(proof.sig)) throw new Error('the revocation could not be signed: nothing was revoked');
+      Object.assign(body, { anchor, proof: { via: 'owner', sig: proof.sig } });
+    }
+    return appendEntry(body);
   });
 }
 /**
- * Passkey state from the VERIFIED ledger: { enrolled: Map(cred -> {keyHash, seq}), revoked: Set(cred), counters: Map(cred
- * -> highest signCount an approval recorded) }, or null when the ledger fails verification or went backwards (then no
- * passkey approves anything: fail closed).
+ * Passkey state from the VERIFIED ledger, or null when the ledger fails verification or went backwards (then no passkey
+ * approves anything: fail closed):
+ *   enrolled     Map(cred -> {keyHash, seq, signCount}), the first passkey_enrolled of each credential
+ *   revocations  every passkey_revoked entry as written ({seq, prev, at, cred, label, reason, anchor, proof}); which of
+ *                them count is decided in passkeys.js (revocationState: the owner signature, legacy unsigned entries)
+ *   revokedAny   Set(cred) with any passkey_revoked entry, valid or not (a credential in it is never enrolled again)
+ *   counters     Map(cred -> highest signCount an approval recorded); counterLog Map(cred -> [{seq, signCount}])
+ *   decided      Map(approval id -> its first approval_decided: {seq, decision, passkey})
  */
 export function ledgerPasskeys() {
   const snap = ledgerSnapshot();
   if (!snap.ok || snap.rewind?.rewound) return null;
-  const enrolled = new Map(), revoked = new Set(), counters = new Map(), flags = new Map();
+  const enrolled = new Map(), revocations = [], revokedAny = new Set(), counters = new Map(), counterLog = new Map(), flags = new Map(), decided = new Map();
   for (const e of snap.entries) {
     if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: String(e.keyHash ?? ''), seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0 });
-    else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') revoked.add(e.cred);
-    else if (e.kind === 'approval_decided' && e.passkey && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount)) {
-      counters.set(e.passkey.cred, Math.max(counters.get(e.passkey.cred) ?? 0, e.passkey.signCount));
-      if (typeof e.passkey.bs === 'boolean') flags.set(e.passkey.cred, { be: !!e.passkey.be, bs: e.passkey.bs }); // the latest approval's
+    else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') {
+      revokedAny.add(e.cred);
+      revocations.push({ seq: e.seq, prev: e.prev, at: e.at, cred: e.cred, label: e.label, reason: e.reason, anchor: e.anchor, proof: e.proof });
+    } else if (e.kind === 'approval_decided') {
+      const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? e.passkey : null;
+      if (typeof e.approval === 'string' && !decided.has(e.approval)) decided.set(e.approval, { seq: e.seq, decision: e.decision, passkey: pk });
+      if (pk) {
+        counters.set(pk.cred, Math.max(counters.get(pk.cred) ?? 0, pk.signCount));
+        if (!counterLog.has(pk.cred)) counterLog.set(pk.cred, []);
+        counterLog.get(pk.cred).push({ seq: e.seq, signCount: pk.signCount });
+        if (typeof pk.bs === 'boolean') flags.set(pk.cred, { be: !!pk.be, bs: pk.bs }); // the latest approval's
+      }
     }
   }
-  return { enrolled, revoked, counters, flags };
+  return { enrolled, revocations, revokedAny, counters, counterLog, flags, decided };
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 

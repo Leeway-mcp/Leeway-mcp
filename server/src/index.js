@@ -109,7 +109,7 @@ import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
-import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey } from './passkeys.js';
+import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey, passkeyRevocations } from './passkeys.js';
 import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, decisionHostWarning, decisionBindHint } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
@@ -1042,16 +1042,20 @@ switch (cmd) {
     break;
   }
   case 'passkey': {
-    // passkey approvals (preview, passkeys.js): owner-only, from a terminal. Enrolling needs the owner passphrase when an
-    // owner key is configured; revoking needs a terminal only (it takes a way to approve away)
+    // passkey approvals (preview, passkeys.js): owner-only, from a terminal. Enrolling and (since 1.5.0, red team N-1)
+    // revoking need the owner passphrase when an owner key is configured: it signs the new passkey or the revocation
     try {
       const sub = argv[1] || 'list';
       if (!passkeyPreview()) throw new Error(`passkey approvals are a preview and off: set LEEWAY_PASSKEY=preview in the environment of this command and of the server${passkeySettingError() ? ` (${passkeySettingError()})` : ''}`);
       const tty = () => { if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error(`passkey ${sub} is run from a terminal only (stdin is not a TTY): run this command yourself in a terminal`); };
       if (sub === 'list') {
         const all = listPasskeys();
-        if (!all.length) { console.log('No passkeys. Add one with `leeway-mcp passkey add --label <name>` (a terminal on the server\'s machine).'); break; }
+        const revs = passkeyRevocations() ?? [];
+        if (!all.length && !revs.length) { console.log('No passkeys. Add one with `leeway-mcp passkey add --label <name>` (a terminal on the server\'s machine).'); break; }
         for (const k of all) console.log(`${k.cred}  ${k.label || '-'}  ${k.alg}  ${k.synced}  added ${String(k.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${k.problem ? `CANNOT APPROVE: ${k.problem}` : 'can approve'}`);
+        // revocations (red team N-1): owner-signed, unsigned (honoured), or with a signature that does not verify (ignored)
+        const what = { signed: 'REVOKED (owner-signed)', unsigned: 'REVOKED (unsigned entry)', unchecked: 'REVOKED (signed, no owner key loaded to check it)', invalid: 'NOT REVOKED by this record (its owner signature does not verify)' };
+        for (const x of revs) console.log(`${x.cred}  ${x.label || '-'}  ${what[x.status]}${x.source === 'store' ? ' [copy in passkeys.json]' : ` [ledger entry ${x.seq}]`}  ${String(x.at ?? '?').slice(0, 16).replace('T', ' ')} UTC${x.note ? `  ! ${x.note}` : ''}`);
         break;
       }
       if (sub === 'add') {
@@ -1070,8 +1074,9 @@ switch (cmd) {
       }
       if (sub === 'revoke') {
         tty();
-        const r = revokePasskey(argv[2], { reason: opt('reason', null) });
-        console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''} revoked: recorded in the ledger, it approves nothing from now on (approved requests it signed and not used yet are void too, with an owner key).`);
+        const signer = ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the revocation): ')) : null;
+        const r = revokePasskey(argv[2], { reason: opt('reason', null), signer });
+        console.log(`Passkey ${r.cred}${r.label ? ` (${r.label})` : ''} revoked${r.signed ? ', signed with the owner key' : ''}: recorded in the ledger, it approves nothing from now on (approved requests it signed and not used yet are void too, with an owner key).`);
         break;
       }
       throw new Error(`usage: leeway-mcp ${PASSKEY_USAGE.replace(/ \| passkey /g, ' | ')}`);
