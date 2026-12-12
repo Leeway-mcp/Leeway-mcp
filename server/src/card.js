@@ -292,7 +292,7 @@ window.addEventListener('message', function (ev) {
     if (!w) return;
     delete waiting[m.id];
     clearTimeout(w.t);
-    if (m.error) w.reject(new Error(String((m.error && m.error.message) || 'error'))); else w.resolve(m.result);
+    if (m.error) { var err = new Error(String((m.error && m.error.message) || 'error')); err.code = m.error && m.error.code; w.reject(err); } else w.resolve(m.result);
     return;
   }
   if (m.id !== undefined && m.id !== null) {
@@ -379,13 +379,17 @@ function pageOf(m) {
   var exp = Date.parse(p.expires_at || '');
   return { url: p.url, host: g[1].replace(/^https?:\/\//, ''), expired: isFinite(exp) && Date.now() > exp };
 }
+// A refusal (the user said no, a host policy) or any other error ends here: no fallback opener and the URL is never
+// shown. Only a host without ui/open-link at all (-32601 method not found) gets the ChatGPT opener, and the URL as text
+// only when there is no opener either.
 function openPage(url) {
   if (typeof url !== 'string' || !PAGE_RE.test(url)) return;
   request('ui/open-link', { url: url }).then(function (r) {
     if (r && r.isError) setStatus('The link was not opened.');
-  }, function () {
-    try { if (window.openai && typeof window.openai.openExternal === 'function') { window.openai.openExternal({ href: url }); return; } } catch (e) { /* fall through */ }
-    setStatus('This chat app did not open the link. Open it yourself in your browser: ' + url);
+  }, function (e) {
+    if (!e || e.code !== -32601) { setStatus('The link was not opened. Decide in Telegram, from the links Leeway sent you, or in a terminal.'); return; }
+    try { if (window.openai && typeof window.openai.openExternal === 'function') { window.openai.openExternal({ href: url }); return; } } catch (x) { setStatus('The link was not opened.'); return; }
+    setStatus('This chat app cannot open links. Open it yourself in your browser: ' + url);
   });
 }
 

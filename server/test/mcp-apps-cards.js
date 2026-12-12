@@ -348,7 +348,8 @@ async function loadCard({ openai = null } = {}) {
   const reqs = (method) => outbox.filter((m) => m.method === method && m.id !== undefined);
   const answer = async (msg, result) => deliver({ jsonrpc: '2.0', id: msg.id, result });
   await answer(outbox.find((m) => m.method === 'ui/initialize'), { protocolVersion: '2026-01-26', hostCapabilities: { serverTools: {}, openLinks: {} }, hostInfo: { name: 'test-host', version: '1' } });
-  return { outbox, root, deliver, reqs, answer, html: () => serialize(root), text: () => root.textContent, buttons: () => { const b = []; walk(root, (e) => { if (e.tagName === 'BUTTON') b.push(e); }); return b; } };
+  const fireTimers = (ms) => { for (const t of timers) if (t.live && t.ms === ms) { t.live = false; t.fn(); } };
+  return { outbox, root, deliver, reqs, answer, fireTimers, html: () => serialize(root), text: () => root.textContent, buttons: () => { const b = []; walk(root, (e) => { if (e.tagName === 'BUTTON') b.push(e); }); return b; } };
 }
 const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: m } } });
 {
@@ -410,6 +411,33 @@ const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-resu
   await flush();
   await vf.deliver({ jsonrpc: '2.0', id: vf.reqs('ui/open-link')[0].id, error: { code: -32601, message: 'no' } });
   check('without ui/open-link the card falls back to openExternal with the same URL', same(opened2, [{ href: page1.url }]));
+  // a refusal or any other error: no fallback opener, and the token URL is never shown
+  const tok1 = new URL(page1.url).searchParams.get('t');
+  const outcomes = [];
+  for (const [label, answer] of [
+    ['user refused', { error: { code: -32000, message: 'User denied the link' } }],
+    ['host policy refused', { error: { code: 4001, message: 'blocked by policy' } }],
+    ['no error code', { error: { message: 'failed' } }],
+    ['isError result', { result: { isError: true } }],
+    ['timeout', null],
+  ]) {
+    const calls = [];
+    const v = await loadCard({ openai: { openExternal: (h) => calls.push(h) } });
+    await v.deliver(toolResult(m1));
+    v.buttons().find((b) => b.textContent === 'Open decision page').click();
+    await flush();
+    const req = v.reqs('ui/open-link')[0];
+    if (answer) await v.deliver({ jsonrpc: '2.0', id: req.id, ...answer });
+    else { v.fireTimers(20000); await flush(); await flush(); }
+    outcomes.push({ label, ok: calls.length === 0 && !v.text().includes(tok1) && !v.text().includes('/decide?t=') && /not opened/.test(v.text()) });
+  }
+  check('a refused or failed ui/open-link (user refusal, host policy, other errors, an error result, a timeout): no openExternal fallback and the token URL is never printed', outcomes.every((o) => o.ok), outcomes.filter((o) => !o.ok).map((o) => o.label).join(', '));
+  const vn = await loadCard();
+  await vn.deliver(toolResult(m1));
+  vn.buttons().find((b) => b.textContent === 'Open decision page').click();
+  await flush();
+  await vn.deliver({ jsonrpc: '2.0', id: vn.reqs('ui/open-link')[0].id, error: { code: -32601, message: 'Method not found' } });
+  check('only a host without ui/open-link and without an opener (method not found) gets the URL as text, to open by hand', vn.text().includes(page1.url) && /cannot open links/.test(vn.text()));
   const allowed = new Set(['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'ui/open-link', 'tools/call:approval_status', 'tools/call:intent_status']);
   check('across every scenario the card sent only initialize, initialized, size-changed, open-link and the read-only status calls (never ui/message or ui/update-model-context)', [...sentMethods].every((x) => allowed.has(x)), [...sentMethods].join(', '));
 }
