@@ -2,14 +2,18 @@
 
 `leeway-mcp try` is a guided demo that runs on your machine. A scripted agent calls Leeway's real MCP tools, Leeway's real policy engine decides, and you play the owner who approves or denies. You need no wallet, no network access and no configuration. Nothing outside the demo's temporary folder is read or written.
 
-> **Status: new in 1.2.0, npm publish pending.** The command is prepared for `leeway-mcp@1.2.0`, which is not on npm yet. Until 1.2.0 is published, run it from a clone:
+> **Status: new in 1.2.0.** With `leeway-mcp` 1.2.0 or later:
+>
+> ```bash
+> npx -y leeway-mcp try
+> ```
+>
+> Or from a clone of the repository:
 >
 > ```bash
 > git clone https://github.com/Leeway-mcp/Leeway-mcp && cd Leeway-mcp/server && npm install
 > node src/index.js try
 > ```
->
-> After the release it will be `npx -y leeway-mcp try`.
 
 **In your browser:** [leeway.icu/try.html](https://leeway.icu/try.html) replays a real run of this command (the `--yes` and `--no` transcripts, `site/try/transcript.json`): you click Approve or Deny at step 3 and the replay follows the matching run. It is a recording, not a live engine. `server/scripts/try-transcript.mjs` regenerates the file, and `test/try-page.js` (in `npm test`) fails when it no longer matches a fresh run.
 
