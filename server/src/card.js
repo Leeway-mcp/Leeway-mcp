@@ -27,11 +27,14 @@
 // button that opens it in the browser through ui/open-link after a click. The URL is a chat-client approve link
 // (decisions.js elicitationLink, ch: "elicit"), the same one the elicitation preview hands to the MCP client, because
 // the agent can read it too: it is minted only with an owner key whose encrypted file is on this server, decision links
-// on, a base URL that fits the link pattern (no credentials) and no team setting, and only for a page known to be
-// Leeway's: an https base URL, or (stdio only) a loopback one served by this process's own decision listener or by a
-// listener that answered a challenge keyed with the decision-link secret (decisions.js decisionPageProblem); its page approves only with the owner passphrase (never the
-// typed code, never a passkey), its wrong guesses have their own budget, and GET never decides. The card still cannot
-// approve, no tool decides, and nothing is embedded: the card's CSP keeps frame-src 'none' and /decide refuses framing.
+// on, a base URL in canonical form that fits the link pattern (no credentials) and no team setting, and only for a page
+// known to be Leeway's (decisions.js decisionPageProblem): an https base URL on a host that is not a name of this
+// machine, or (stdio only, never in a container or remote session) a plain-http loopback one whose listener has just
+// answered a challenge keyed with the decision-link secret, which only a listener bound to exactly that loopback address
+// answers; this process's own listener has to answer it too. Its page approves only with the owner passphrase (never
+// the typed code, never a passkey), its wrong guesses have their own budget, and GET never decides. On a click the card
+// first asks approval_status and opens only the page in that fresh answer. The card still cannot approve, no tool
+// decides, and nothing is embedded: the card's CSP keeps frame-src 'none' and /decide refuses framing.
 import crypto from 'node:crypto';
 import { configErrors, mcpAppsSetting } from './config.js';
 import { elicitationLink, decisionPageProblem, checkDecisionPage, DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE } from './decisions.js';
@@ -121,11 +124,12 @@ export { DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE };
 /**
  * `decide.page` for a pending approval: { url, expires_at } of a chat-client approve link to the owner's own decision
  * page, or null. Only with LEEWAY_MCP_APPS=preview, and only when decisions.js can mint a chat-client link (owner key
- * file on this server, decision links on, a base URL that fits the link pattern, no team setting) and the page is
- * known to be Leeway's (decisions.js decisionPageProblem: an https base URL; in stdio mode also a loopback one that this
- * process serves itself or whose listener answered the challenge; never after this process's own listener failed to
- * start). The link is minted from the stored record, never from the data passed in; the caller has already scoped the
- * request to the calling agent.
+ * file on this server, decision links on, a canonical base URL that fits the link pattern, no team setting) and the
+ * page is known to be Leeway's (decisions.js decisionPageProblem: an https base URL on a host that is not a name of
+ * this machine; in stdio mode, outside a container or remote session, also a plain-http loopback one whose listener
+ * answered the challenge, which only a listener bound to exactly that address answers, this process's own included;
+ * never after this process's own listener failed to start). The link is minted from the stored record, never from the
+ * data passed in; the caller has already scoped the request to the calling agent.
  */
 export function decidePageFor(id, now = Date.now()) {
   if (!mcpAppsSetting().preview || !ID16.test(String(id))) return null;
