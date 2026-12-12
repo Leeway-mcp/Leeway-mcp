@@ -17,7 +17,7 @@ import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls } from './data.js';
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint, unkeyedOwnerActions, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
-import { configErrors, elicitSetting } from './config.js';
+import { configErrors, elicitSetting, mcpAppsSetting } from './config.js';
 import { elicitationLinkProblem } from './decisions.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded, readConfigFile } from './configfile.js';
@@ -167,7 +167,16 @@ function channelChecks(env, { ok, warn, bad }) {
   }
   passkeyChecks(env, { ok, warn, bad });
   elicitChecks(env, { ok, warn });
+  cardPageChecks(env, { ok, warn });
   return on;
+}
+
+/** The decision-page button on the MCP Apps card (unreleased preview, card.js). No row unless LEEWAY_MCP_APPS=preview. */
+function cardPageChecks(env, { ok, warn }) {
+  if (!mcpAppsSetting(env).preview) return; // `on` (read-only card) and invalid values are reported elsewhere
+  const problem = elicitationLinkProblem();
+  if (problem) warn('approval card decision page (preview)', `on, but the card shows no decision-page button: ${problem}`, 'see docs/design/mcp-apps-cards.md; the card stays read-only and the other approval channels work as before');
+  else ok('approval card decision page (preview)', 'a pending approval card links to your own decision page; opening it approves nothing, only your owner passphrase on the page does · tested against the SDK, not yet in Claude or ChatGPT');
 }
 
 /** Approvals opened from the chat client (preview, elicit.js). No row at all while LEEWAY_ELICIT is unset or off. */

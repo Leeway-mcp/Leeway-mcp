@@ -153,6 +153,11 @@ export const agentApprovalView = (a) => {
   return Array.isArray(v.reasons) ? { ...v, reasons: v.reasons.map(agentReason) } : v;
 };
 
+// The chain or network a request runs on, from its own parameters (tx and swap: chain; x402: network), for display only
+// (the MCP Apps card). A short lowercase name or nothing. It is part of what a decision link binds (decisions.js
+// contentDigest) when present, so editing it voids the link like editing the summary.
+const chainOf = (p) => { const c = p && typeof p === 'object' ? (p.chain ?? p.network) : null; return typeof c === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c) ? c : null; };
+
 export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null }) {
   const now = Date.now();
   // roster changes (team.js proposeRosterChange): a team request of kind `roster` that needs every rule in force, by key;
@@ -163,7 +168,7 @@ export function createApproval({ kind, params, summary, valueUsd, reasons, count
   const need = teamEnabled() ? (roster ? mergeNeeds(rosterRequirement(), requirementFor({ kind, valueUsd: null, agentId: null, authority: true }).map((r) => ({ ...r, via: 'key' }))) : requirementFor({ kind, valueUsd, agentId: agentId || null, authority })) : null;
   const team = teamEnabled() ? { team: true, need, authority: Boolean(authority || roster), votes: [], useBy: new Date(now + (ttl + USE_MIN) * 60_000).toISOString() } : null;
   if (roster && !team) throw new Error('a roster change needs team approvals (a registry)');
-  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
+  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...((c) => c && { chain: c })(chainOf(params)), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));

@@ -6,12 +6,18 @@ import { createCanon } from './hosts-core.js';
 // An empty string counts as unset (MCP Bundle forms send "" for untouched fields).
 export const configErrors = [];
 
-/** LEEWAY_MCP_APPS (card.js): on | off, default off. Anything else is a configuration error (the server refuses to start) and reads as off. */
+/**
+ * LEEWAY_MCP_APPS (card.js): on | preview | off, default off. `on` is the read-only card (1.0.0). `preview` (unreleased)
+ * is the same card plus a button to the owner's own decision page for a pending approval; that page approves only with
+ * the owner passphrase (docs/design/mcp-apps-cards.md). `preview` implies `on`. Anything else is a configuration error
+ * (the server refuses to start) and reads as off.
+ */
 export function mcpAppsSetting(env = process.env) {
   const v = String(env.LEEWAY_MCP_APPS ?? '').trim().toLowerCase();
-  if (['on', 'true', '1', 'yes'].includes(v)) return { on: true, error: null };
-  if (['', 'off', 'false', '0', 'no'].includes(v)) return { on: false, error: null };
-  return { on: false, error: `LEEWAY_MCP_APPS="${env.LEEWAY_MCP_APPS}" is invalid: expected on or off` };
+  if (v === 'preview') return { on: true, preview: true, error: null };
+  if (['on', 'true', '1', 'yes'].includes(v)) return { on: true, preview: false, error: null };
+  if (['', 'off', 'false', '0', 'no'].includes(v)) return { on: false, preview: false, error: null };
+  return { on: false, preview: false, error: `LEEWAY_MCP_APPS="${env.LEEWAY_MCP_APPS}" is invalid: expected on, preview or off` };
 }
 
 /**

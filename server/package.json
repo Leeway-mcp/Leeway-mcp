@@ -110,6 +110,7 @@
     "test:redteam-aq": "node test/redteam-aq.js",
     "test:mcp-apps": "node test/mcp-apps.js",
     "test:elicit": "node test/elicit.js",
+    "test:mcp-apps-cards": "node test/mcp-apps-cards.js",
     "test:ledger-export": "node test/ledger-export.js",
     "test:screening": "node test/screening.js",
     "test:lookalike": "node test/lookalike.js",

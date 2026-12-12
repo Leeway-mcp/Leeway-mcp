@@ -85,6 +85,8 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // MCP Apps approval card (preview, card.js): only with LEEWAY_MCP_APPS=on. Card tools link ui://leeway/approval-card
   // and add the card data to their result `_meta` (the `content` text is unchanged); every tool that is not read-only
   // is model-only (`_meta.ui.visibility` ["model"]), so no app view can call it. No tool is added.
+  // LEEWAY_MCP_APPS=preview (unreleased) only adds a decision-page link to a pending approval's card data (card.js
+  // decidePageFor): still no tool is added, and none decides.
   const apps = mcpAppsSetting().on;
   const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => withCard(name, await cb(...args), { mine, visible }) : cb);
   // OpenTelemetry (otel.js, opt-in): one span per call when LEEWAY_OTEL_ENDPOINT is set; otherwise traceTool returns the

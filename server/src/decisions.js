@@ -43,7 +43,8 @@
 // one-time nonce); it replaces the passphrase or the typed code, never the CSRF pair, the same-origin check, the team rule
 // (links only deny in team mode) or the attempt limits. With the preview off, the page and the POST are exactly as above.
 // Chat-client links (elicit.js, preview, LEEWAY_ELICIT=preview). A third kind of approve token, marked ch: "elicit", is
-// minted only for an MCP URL-mode elicitation, that is a URL handed to the MCP client, which may be the agent itself.
+// minted only for an MCP URL-mode elicitation or for the MCP Apps card's decision-page button (card.js, unreleased preview,
+// LEEWAY_MCP_APPS=preview), that is a URL handed to the MCP client, which may be the agent itself.
 // So it is never a credential on its own: it is minted only with an owner key whose encrypted file is on this server, a
 // base URL that can take the passphrase (https, or a loopback http address), and outside team mode; its page always asks
 // for the owner passphrase (never the 4-character code, even if the owner key goes away later); there is no deny token
@@ -111,7 +112,7 @@ const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
   : JSON.stringify(v ?? null));
 // binds the link to what the owner was shown: editing the stored summary, value, reasons, counterparty, agent or expiry voids it
-export const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }) })).digest('base64url').slice(0, 22);
+export const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }), ...(r.chain != null && { chain: r.chain }) })).digest('base64url').slice(0, 22);
 
 /**
  * Mints the token for one decision on one stored approval record. `channel: 'elicit'` (approve only) marks a chat-client
@@ -373,7 +374,7 @@ function confirmPage(req, res, token, record, decision, payload) {
 <button class="approve" type="button" id="pkbtn" data-challenge="${esc(pk.challenge)}" data-rpid="${esc(pk.rpId)}" data-allow="${esc(JSON.stringify(pk.allow))}">Approve once with a passkey</button> <span class="muted">(preview)</span><p class="muted" id="pkerr"></p></form>
 <script nonce="${scriptNonce}">${PASSKEY_GET_JS}</script><p class="muted">Or confirm below.</p>` : '';
   reply(res, 200, `Confirm: ${approving ? 'approve' : 'deny'} ${record.id}`, `<h1>${approving ? 'Approve' : 'Deny'} request ${esc(record.id)}?</h1>
-<pre>${esc(facts)}</pre>${fromChat ? '\n<p class="muted">Opened from your chat client (an MCP link prompt). Accepting that prompt approved nothing: only your owner passphrase on this page does. Leeway never asks for a passphrase, code or key inside a chat.</p>' : ''}${lookalikeNote}${pkBlock}
+<pre>${esc(facts)}</pre>${fromChat ? '\n<p class="muted">Opened from your chat client (an MCP link prompt or a Leeway approval card). Accepting that prompt or opening the card\'s link approved nothing: only your owner passphrase on this page does. Leeway never asks for a passphrase, code or key inside a chat.</p>' : ''}${lookalikeNote}${pkBlock}
 <p class="muted">Nothing has been decided yet. Check that this page is on your own Leeway address (${esc(decisionBaseUrl() || 'not configured')}). ${approving ? 'Approving allows this exact request once, for the agent that asked, until it expires.' : 'Denying cannot be undone; the agent can ask again.'} This page works until ${esc(new Date(payload.exp).toISOString().slice(11, 16))} UTC.</p>
 <form method="post" action="decide"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}">${fields}${canSubmit ? `<button class="${approving ? 'approve' : 'deny'}" type="submit">Confirm: ${approving ? 'approve once' : 'deny'}</button>` : ''}</form>`, { 'Set-Cookie': cookie, ...(pk && { 'Content-Security-Policy': withScript(scriptNonce) }) });
 }
