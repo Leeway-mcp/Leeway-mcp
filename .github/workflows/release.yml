@@ -1,7 +1,7 @@
 name: Release
 # Two tag families:
 #   guard-v*  Leeway Guard: build the extension for Chrome, Edge and Firefox and publish the zips on a GitHub Release.
-#   v*        leeway-mcp server, two jobs:
+#   v*        leeway-mcp server, three jobs:
 #             mcpb: build the Claude Desktop bundle (.mcpb) with the official MCPB CLI, install-test it,
 #             and attach it to the GitHub Release of the tag (created if it does not exist yet) as
 #             leeway-mcp-<version>.mcpb plus leeway-mcp.mcpb, the stable name behind
@@ -12,6 +12,8 @@ name: Release
 #             commit, and downloads a pinned, Sigstore-verified mcp-publisher; publish-mcp-registry (the only job here
 #             with id-token: write, nothing but the checked handover, login github-oidc, publish, logout) publishes
 #             server/server.json; verify-mcp-registry fails unless the registry API lists the version (docs/REGISTRY.md).
+#             check-listings (last, never fails the run): a read-only report of what is live after the tag
+#             (registry, Glama, PyPI, anonymous GHCR pull, release assets) in the job summary.
 # A Guard release is never marked "latest", so /releases/latest/ keeps pointing at the newest server release.
 # workflow_dispatch: builds both packages from the chosen ref (the bundle is kept as a workflow artifact), no release;
 #   validate-mcp-registry runs mcp-publisher validate on the chosen ref's server/server.json (a dry run: no login,
@@ -413,3 +415,28 @@ jobs:
         working-directory: server
         run: |
           "$RUNNER_TEMP/mcp-publisher/mcp-publisher" validate
+
+  check-listings:
+    name: Listings and assets report (never fails the release)
+    # Last: after the bundle and the registry jobs, whatever they did. It only reports what is live (registry version,
+    # Glama page, PyPI leeway-guard, anonymous GHCR pull, release assets) in the job summary; read-only, fixed public
+    # URLs, no secret, no token (server/scripts/check-listings.mjs). continue-on-error keeps it from failing the run.
+    needs: [mcpb, verify-mcp-registry]
+    if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Report what is live
+        continue-on-error: true
+        run: node server/scripts/check-listings.mjs --version "${TAG#v}" --markdown
