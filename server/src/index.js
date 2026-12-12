@@ -52,8 +52,11 @@
 //                                    Leeway Verified: signed policy statement, per-payment attestations, key document (docs/VERIFIED.md)
 //   leeway-mcp ledger acknowledge-rewind   owner, on a terminal: accept a ledger that went backwards (README)
 //   leeway-mcp ledger verify [--json]      recompute the hash chain and check the head marker (same as the MCP tool verify_ledger)
-//   leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]
-//                                    ledger export for accounting and audit, from a verified ledger only (docs/LEDGER_EXPORT.md)
+//   leeway-mcp ledger export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]
+//                                    ledger export for accounting and audit, from a verified ledger only (--allow-broken: a
+//                                    marked forensic copy), with a signed manifest next to --out (docs/LEDGER_EXPORT.md)
+//   leeway-mcp ledger verify-export <file> [--manifest <file>] [--key <owner key|fingerprint>] [--keys <key document>] [--ledger <ledger.jsonl>] [--allow-unpinned] [--json]
+//                                    check an export against its manifest (file hash, signature, signer, ledger head); needs no configuration
 //   leeway-mcp sanctions status | check <address> | update --out <file> [--from <SDN.XML>] [--allow-older]
 //                                    recipient screening (OFAC SDN digital currency addresses, docs/SCREENING.md)
 //   leeway-mcp safe-proposals [--json]   LEEWAY_SIGNER=safe-propose: settle executed proposals, list the open ones
@@ -117,7 +120,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
 const TEAM_GRANT_USAGE = {
   grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
@@ -145,7 +148,8 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // (server and CLI) instead of silently disabling the check it controls.
 // `policy` only reads (check, test, replay): it runs so that `policy check` can show what is wrong with the policy file
 // `verified verify` checks someone else's statement and needs no local configuration at all
-const verifyOnly = cmd === 'verified' && argv[1] === 'verify';
+// `ledger verify-export` checks an export someone else made (an auditor's machine): no local configuration either
+const verifyOnly = (cmd === 'verified' && argv[1] === 'verify') || (cmd === 'ledger' && argv[1] === 'verify-export');
 // `approvers` and `approver-key` manage the team registry itself: they run while it is missing or cannot meet the quorum yet
 if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key', 'sanctions', 'team'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file; `sanctions` shows and refreshes a broken list
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
@@ -609,29 +613,102 @@ switch (cmd) {
       break;
     }
     if (argv[1] === 'export') {
-      // ledger export (ledgerexport.js): CSV / JSON to stdout or --out, PDF to --out (or a pipe); verified ledger only, and a
-      // ledger that went backwards only with --allow-rewound. --out never lands in the state directory, never replaces a
-      // file without --force, never follows a symlink, and is written as a temporary file renamed into place
+      // ledger export (ledgerexport.js): CSV / JSON / NDJSON to stdout or --out, PDF to --out (or a pipe); verified ledger
+      // only, a ledger that went backwards only with --allow-rewound, one that fails verification only with --allow-broken
+      // (every row marked). --out never lands in the state directory, never replaces a file without --force, never
+      // follows a symlink, and is written as a temporary file renamed into place; its manifest (--out f: f.manifest.json,
+      // or --manifest) carries the file's SHA-256 and the ledger head, signed with the Verified issuer key or the owner key
+      const usage = 'usage: leeway-mcp ledger export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]';
       try {
+        const X = await import('./ledgerexport.js');
         const format = String(opt('format', 'csv')).toLowerCase();
-        if (!['csv', 'json', 'pdf'].includes(format)) throw new Error('usage: leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]');
+        if (!X.FORMATS.includes(format)) throw new Error(usage);
+        if (opt('since') && opt('from')) throw new Error('--since and --from are the same option: give one');
+        if (opt('until') && opt('to')) throw new Error('--until and --to are the same option: give one');
+        const signMode = String(opt('sign', 'auto')).toLowerCase();
+        if (!['auto', 'owner', 'issuer', 'none'].includes(signMode)) throw new Error(usage);
         const out = opt('out');
+        const manifestOut = opt('manifest') ?? (out ? X.manifestPathFor(out) : null);
         if (format === 'pdf' && !out && process.stdout.isTTY) throw new Error('a PDF is binary: add --out <file.pdf> (or pipe the output to a file)');
-        const { exportLedger, writeExportFile } = await import('./ledgerexport.js');
-        const r = exportLedger({ format, since: opt('since'), until: opt('until'), agent: opt('agent') ?? null, spendsOnly: argv.includes('--spends'), allowRewound: argv.includes('--allow-rewound') });
+        let r;
+        try {
+          r = X.exportLedger({ format, since: opt('since') ?? opt('from'), until: opt('until') ?? opt('to'), agent: opt('agent') ?? null, spendsOnly: argv.includes('--spends'), allowRewound: argv.includes('--allow-rewound'), allowBroken: argv.includes('--allow-broken') });
+        } catch (e) {
+          if (e.code === 'LEDGER_UNVERIFIED') throw new Error(`${e.message}\n  For a forensic copy of the ledger as it is, every row marked with its chain status, add --allow-broken (spending stays stopped)`);
+          throw e;
+        }
         const h = r.export.header;
         if (h.ledger.warning) console.error(`WARNING: ${h.ledger.warning}`);
+        // the manifest's signer: --sign auto takes the Verified issuer key when there is one, else the owner key when a
+        // terminal can ask for its passphrase, else writes the manifest unsigned and says so
+        let signer = null, role = null;
+        if (manifestOut && signMode !== 'none') {
+          if (signMode === 'issuer' || signMode === 'auto') {
+            const { loadIssuerKey } = await import('./verified.js');
+            const k = loadIssuerKey();
+            if (k) { signer = k.privateKey; role = 'issuer'; } else if (signMode === 'issuer') throw new Error('--sign issuer: there is no Leeway Verified issuer key (create one with `leeway-mcp verified issuer init`), or use --sign owner');
+          }
+          if (!signer && (signMode === 'owner' || (signMode === 'auto' && ownerKeyConfigured() && process.stdin.isTTY && process.stderr.isTTY))) {
+            if (!ownerKeyConfigured()) throw new Error(`--sign owner: there is no owner key. ${OWNER_KEY_HINT}`);
+            signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the export manifest): '));
+            role = 'owner';
+          }
+        }
+        // both files are checked before either is written: an existing manifest never leaves a fresh export without one,
+        // and a refused path (state directory, a key, the policy, config.env, the sanctions list, the x402 index) for
+        // either stops the command before anything is written
+        for (const f of [out, manifestOut]) if (f) X.checkExportTarget(f);
+        if (manifestOut && !argv.includes('--force') && fs.existsSync(manifestOut)) throw new Error(`${manifestOut} already exists: choose another --manifest name, or add --force to replace it`);
+        const manifest = manifestOut ? X.signManifest(X.buildManifest(r.export, r.data, { format, file: out ?? null }), signer, role ?? 'issuer') : null;
+        // with --out the export is written first (a manifest never describes a file that is not there); to stdout, the
+        // manifest is written first, so a refused --manifest path stops the command before anything is printed
+        const writeManifest = () => {
+          const m = X.writeExportFile(manifestOut, JSON.stringify(manifest, null, 2) + '\n', { force: argv.includes('--force') });
+          console.error(`wrote ${m}: SHA-256 ${manifest.payload.export.sha256}, ${manifest.signature ? `signed with the ${role} key ${manifest.payload.signer.fingerprint}` : 'UNSIGNED'}`);
+          if (!manifest.signature && signMode !== 'none') console.error('the manifest is UNSIGNED: there is no Verified issuer key, and no owner key or no terminal to ask for its passphrase (`leeway-mcp verified issuer init`, or --sign owner in a terminal)');
+          console.error(`an auditor checks it with: leeway-mcp ledger verify-export ${out ?? '<file>'} --manifest ${m} --key <owner key fingerprint> [--keys <key document>] [--ledger <ledger.jsonl>]`);
+        };
         if (out) {
-          const written = writeExportFile(out, r.data, { force: argv.includes('--force') });
-          console.error(`wrote ${written}: ${h.rows} rows (${r.export.totals.spends} spends, total USD ${r.export.totals.usd.toFixed(2)}), ledger head entry ${h.ledger.head_seq} ${h.ledger.head_hash}`);
+          const written = X.writeExportFile(out, r.data, { force: argv.includes('--force') });
+          console.error(`wrote ${written}: ${h.rows} rows (${r.export.totals.spends} spends, total USD ${r.export.totals.usd_exact}), ledger ${h.ledger.verified === false ? `BROKEN at entry ${h.ledger.broken.first_bad_seq}` : `head entry ${h.ledger.head_seq} ${h.ledger.head_hash}`}`);
           console.error('the export contains counterparties and amounts: share it like a bank statement');
-        } else process.stdout.write(r.data);
+          if (manifest) writeManifest();
+        } else {
+          if (manifest) writeManifest();
+          process.stdout.write(r.data);
+        }
+      } catch (e) { console.error(e.message); process.exit(1); }
+      break;
+    }
+    if (argv[1] === 'verify-export') {
+      // checks an export against its manifest (ledgerexport.js verifyExportManifest): file hash and size, the Ed25519
+      // signature, whose key signed it (--key pinned, or an issuer key in the owner's key document, --keys), and with
+      // --ledger that a copy of the ledger holds the head the manifest names and that the file is exactly the export
+      // rebuilt from that copy (every row, column and total). Exit 0 when valid, 1 when not. The signing key must be
+      // anchored (--key, or --keys with the owner key pinned by --key); --allow-unpinned turns that into a warning
+      try {
+        const file = argv[2] && !argv[2].startsWith('--') ? argv[2] : null;
+        if (!file) throw new Error('usage: leeway-mcp ledger verify-export <file> [--manifest <file>] [--key <owner key|fingerprint>] [--keys <key document>] [--ledger <ledger.jsonl>] [--allow-unpinned] [--json]');
+        const X = await import('./ledgerexport.js');
+        const mf = opt('manifest') ?? X.manifestPathFor(file);
+        let envelope;
+        try { envelope = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch (e) { throw new Error(`cannot read the manifest ${mf} (${e.code ?? e.message})`); }
+        const read = (f) => (f ? fs.readFileSync(f, 'utf8') : null);
+        const allowUnpinned = argv.includes('--allow-unpinned');
+        const v = await X.verifyExportManifest(envelope, fs.readFileSync(file), { key: opt('key') ?? null, keys: read(opt('keys')), ledger: read(opt('ledger')), allowUnpinned });
+        if (argv.includes('--json')) console.log(JSON.stringify(v, null, 2));
+        else {
+          console.log(`${v.verdict.toUpperCase()}${v.ok && !v.anchored ? ' (UNPINNED)' : ''}: ${file} against ${mf}`);
+          for (const c of v.checks) console.log(`  ${c.status.padEnd(4)} ${c.id}: ${c.detail}`);
+          if (v.ok && !v.anchored) console.log('UNPINNED (--allow-unpinned): the signer was not checked against a key you trust, so this result does not show who made the export');
+        }
+        if (!v.ok) process.exitCode = 1;
       } catch (e) { console.error(e.message); process.exit(1); }
       break;
     }
     // owner-only recovery after the ledger went backwards: needs a terminal, and the owner passphrase when an owner key is set
     try {
-      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind | verify [--json] | export --format csv|json|pdf [--since] [--until] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]');
+      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind | verify [--json] | export --format csv|json|ndjson|pdf [--since|--from] [--until|--to] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken] | verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned]');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('acknowledge-rewind is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       const rw = ledgerRewind();
       if (!rw.rewound) { console.log('The ledger has not gone backwards: nothing to acknowledge.'); break; }
@@ -656,7 +733,9 @@ switch (cmd) {
         const st = S.sanctionsStatus();
         if (argv.includes('--json')) { console.log(JSON.stringify(st, null, 2)); break; }
         console.log(`recipient screening: ${st.enabled ? (st.broken ? 'ON, FAILING CLOSED (every spend is refused)' : 'on') : 'off'} (${st.why})`);
-        for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}`);
+        for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}\n    file sha256 ${l.file_sha256}${l.pinned ? ' (pinned by LEEWAY_SANCTIONS_FILE_SHA256)' : ''} · addresses sha256 ${l.addresses_sha256}`);
+        if (st.enabled) console.log(`  if the extra list cannot be used: ${st.onError === 'open' ? 'OPEN (LEEWAY_SANCTIONS_ON_ERROR=open: skipped, screening with the bundled list only)' : 'closed (the server refuses to start)'}; the bundled list always fails closed`);
+        for (const x of st.skipped) console.log(`  SKIPPED: ${x.label} ${x.file}: ${x.error}`);
         for (const e of st.errors) console.log(`  error: ${e}`);
         if (st.stale) console.log(`  warning: the newest list is ${st.ageDays} days old (more than ${st.staleDays}): refresh it (docs/SCREENING.md)`);
         console.log('Screening is a convenience, not legal compliance advice. Lists change: refresh regularly.');

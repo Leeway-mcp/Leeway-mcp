@@ -236,6 +236,16 @@ try {
   prev = TL.GENESIS;
   for (const e of rosterless) { e.prev = prev; e.hash = TL.entryHash(e); prev = e.hash; }
   check('an export without its roster entries cannot verify a vote (unverifiable, never verified)', TL.readTeamLog(rosterless).summary.verified === 0);
+  // a seq that is not an integer (text with a formula prefix and a comma, an object) is described, never echoed; an
+  // integer seq in the wrong place is still named
+  for (const odd of ['=1+1,x', { note: '=1+1,x' }, 2.5]) {
+    const ol = snap.entries.map((e) => ({ ...e }));
+    ol[1].seq = odd;
+    const r = TL.readTeamLog(ol);
+    check(`a team log entry whose seq is ${typeof odd === 'object' ? 'an object' : typeof odd === 'number' ? 'a fraction' : 'text'}: the error is a fixed text, nothing of the value in it or the printed log`, !r.chain.ok && r.chain.firstBadSeq === 2 && r.chain.error === 'expected seq 2, found a seq that is not an integer' && !/1\+1|2\.5/.test(TL.formatTeamLog(r).join('\n')), r.chain.error);
+  }
+  const wrongSeq = snap.entries.map((e) => ({ ...e })); wrongSeq[1].seq = 7;
+  check('a team log entry with another integer seq: the error names that integer', TL.readTeamLog(wrongSeq).chain.error === 'expected seq 2, found 7');
   const noOwner = TL.readTeamLog(snap.entries);
   check('without --owner-key the genesis owner signature is reported as not checked, not as failed', noOwner.ok && noOwner.rosters[0].checks.some((c) => c.name === 'owner signature' && c.ok === null));
   // the CLI: `team log` and `team log verify <export>` run offline

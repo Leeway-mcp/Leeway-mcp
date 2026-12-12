@@ -328,8 +328,8 @@ Being built on their own branches. Not shipped and not on npm; each one ships on
 
 | Area | What | Status |
 |---|---|---|
-| Ledger export | Export of the proof ledger for audit and accounting | 🔨 in development |
-| Recipient screening | Sanctions screening of recipients as a policy rule | 🔨 in development |
+| Ledger export | Shipped in 1.0.0 (CSV, JSON, PDF from a verified chain, the `ledger_export` tool; see the 1.0.0 table). Merged into `next/1.5.0` (1.5.0), not released: NDJSON, `--from` / `--to`, decision, approval method, screening and chain status columns, plain-decimal USD values with exact totals, `--allow-broken` (a marked forensic copy of a broken ledger, CLI only), and a signed export manifest checked by `leeway-mcp ledger verify-export` ([LEDGER_EXPORT.md](LEDGER_EXPORT.md)) | ✅ 1.0.0 · 🔨 additions on a branch |
+| Recipient screening | Shipped in 1.0.0 (OFAC SDN list, offline and pinned, hard deny on every path; see the 1.0.0 table). Merged into `next/1.5.0` (1.5.0), not released: the extra list pinned by SHA-256 (`LEEWAY_SANCTIONS_FILE_SHA256`), `LEEWAY_SANCTIONS_ON_ERROR=closed\|open` for that list (closed by default; the bundled list always fails closed), and the lists each spend was screened against written into its ledger entry ([SCREENING.md](SCREENING.md)). Not a policy-file condition yet | ✅ 1.0.0 · 🔨 additions on a branch |
 | Approval cards in Claude and ChatGPT | An approval card inside Claude or ChatGPT through MCP Apps, as a preview. The button must never be something the model can call, and approving stays bound to the owner key | 🔨 in development |
 | x402 Trust Index | Open facts about x402 endpoints, usable as an optional input to the policy | 🔨 in development |
 

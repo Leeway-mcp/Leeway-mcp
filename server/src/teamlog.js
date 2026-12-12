@@ -80,12 +80,12 @@ export function parseLedger(input) {
  */
 export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {}) {
   const list = Array.isArray(entries) ? entries : [];
-  // the hash chain, like policy.js verifyLedger
+  // the hash chain, like policy.js verifyLedger; a bad seq is named only when it is an integer (never the entry's own text)
   const chain = { ok: true, entries: list.length, head: GENESIS };
   let prev = GENESIS;
   for (let i = 0; i < list.length; i++) {
     const e = list[i];
-    const why = !e || typeof e !== 'object' ? 'entry is not an object' : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${e.seq}` : e.prev !== prev ? 'prev does not match the hash of the previous entry' : e.hash !== entryHash(e) ? 'hash does not match the entry' : null;
+    const why = !e || typeof e !== 'object' ? 'entry is not an object' : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${Number.isSafeInteger(e.seq) ? e.seq : 'a seq that is not an integer'}` : e.prev !== prev ? 'prev does not match the hash of the previous entry' : e.hash !== entryHash(e) ? 'hash does not match the entry' : null;
     if (why) { Object.assign(chain, { ok: false, firstBadSeq: i + 1, error: why, head: prev }); break; }
     prev = e.hash; chain.head = prev;
   }

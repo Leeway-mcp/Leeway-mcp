@@ -12,7 +12,7 @@ import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList 
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
 import { withFileLock, lockHeartbeat } from './lockfile.js';
-import { screenReasons, screenReasonsDetail } from './sanctions.js';
+import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
@@ -188,7 +188,7 @@ const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that
 const overlong = (line) => line.length > MAX_LINE;
 const lineProblem = (e, line, seq, prev) => (overlong(line) ? OVERLONG
   : !e || typeof e !== 'object' ? 'line is not valid JSON'
-  : e.seq !== seq ? `expected seq ${seq}, found ${e.seq}`
+  : e.seq !== seq ? `expected seq ${seq}, found ${Number.isSafeInteger(e.seq) ? e.seq : 'a seq that is not an integer'}` // never the line's own text
   : e.prev !== prev ? 'prev does not match the hash of the previous entry'
   : e.hash !== hashOf(e) ? 'hash does not match the entry'
   : badAmount(e) ? 'an amount is negative or not a finite number (Leeway never writes one)'
@@ -1012,8 +1012,8 @@ const cpText = (v) => { const s = normCounterparty(v) || ''; return s.length > C
 const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX * 2 ? s.slice(0, MEMO_MAX * 2) : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MEMO_MAX); };
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, confirmed, journaled }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -1245,6 +1245,33 @@ export function ledgerSnapshot({ readOnly = false } = {}) {
   let rewind = { rewound: false };
   try { rewind = readOnly ? rewindOf(sync(), readMark()) : ledgerRewind(); } catch { /* best effort */ }
   return { ok: true, entries: out, count: lines.length, head: prev, file: logFile, rewind };
+}
+
+/**
+ * Every line of the ledger with its own chain status, read past the first break: for `leeway-mcp ledger export
+ * --allow-broken` only (a forensic copy of a ledger that fails verification, every row marked). The same per-line check
+ * as verifyLedger and ledgerSnapshot (lineProblem); after a bad line the chain is followed from the hash that line
+ * claims, so one edited line does not mark every later one as broken (later lines are still only "unanchored": nothing
+ * ties them to the start of the ledger any more). Never used to decide anything: spending stays stopped while the
+ * ledger fails verification.
+ * @returns {{ok: boolean, items: {line: number, entry: object|null, problem: string|null, lineSha256: string}[], count: number, firstBadSeq: number|null, error: string|null, verifiedThrough: {seq: number, hash: string}, file: string}}
+ */
+export function ledgerAudit() {
+  let lines;
+  try { lines = readLines(); } catch (e) { return { ...unreadable(e), items: [], count: 0, verifiedThrough: { seq: 0, hash: GENESIS } }; }
+  const items = [];
+  let prev = GENESIS, firstBad = null, through = { seq: 0, hash: GENESIS };
+  for (let i = 0; i < lines.length; i++) {
+    let e = null;
+    try { if (!overlong(lines[i])) e = JSON.parse(lines[i]); } catch { /* reported below */ }
+    const problem = lineProblem(e, lines[i], i + 1, prev);
+    if (problem && !firstBad) firstBad = { seq: i + 1, error: problem };
+    const obj = e && typeof e === 'object' && !Array.isArray(e) ? e : null;
+    if (!firstBad) through = { seq: i + 1, hash: e.hash };
+    items.push({ line: i + 1, entry: obj, problem, lineSha256: createHash('sha256').update(lines[i]).digest('hex') });
+    prev = obj && typeof obj.hash === 'string' ? obj.hash : null;
+  }
+  return { ok: !firstBad, items, count: lines.length, firstBadSeq: firstBad?.seq ?? null, error: firstBad?.error ?? null, verifiedThrough: through, file: logFile };
 }
 
 /**
@@ -1965,7 +1992,9 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
   // Leeway Verified attestations (verified.js) are built from the ledger alone, so the decision evidence is written
   // here: the owner approval the spend used (`approval`; a grant, session or mandate is its own field), the SHA-256 of
   // the execution-time simulation summary (what an approval message shows) and its verdict (`sim`), and the digest of the limits that guarded the spend
-  // (`envDigest`: verified-core.js policyDigestInput over the live policy for this agent).
+  // (`envDigest`: verified-core.js policyDigestInput over the live policy for this agent), and what recipient screening
+  // checked it against (`screened`: each list's name, date and addresses digest, an extra list skipped under
+  // LEEWAY_SANCTIONS_ON_ERROR=open, or {on: false}; sanctions.js screeningTag).
   const approvalId = typeof approval === 'string' && /^[0-9A-F]{6,16}$/i.test(approval) ? approval.toUpperCase() : null;
   // look-alike addresses an owner approval confirmed (the decision's `lookalike` targets): written with the spend, so
   // they are known from then on wherever the spend found them (rememberCounterparty)
@@ -1982,7 +2011,7 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
   if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
   // the agent that spent: given by the executor, or the one its reservation (claim) was made for
   const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-  const spec = { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), confirmed, claim: claim ?? null, pid: process.pid };
+  const spec = { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, pid: process.pid };
   try {
     return withLock(() => { if (!sync().lines) importLegacy(); return recordLocked(spec); });
   } catch (e) {
