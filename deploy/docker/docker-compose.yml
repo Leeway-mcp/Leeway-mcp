@@ -111,7 +111,9 @@ services:
     env_file:
       - path: ./agent.env         # LEEWAY_HTTP_TOKEN and LEEWAY_MCP_URL, nothing else
         required: false
-    networks: [agent-net]         # internal only: it can talk to leeway, not to the internet
+    networks: [agent-net]         # internal only: it can talk to leeway, not to the internet directly. Through
+                                  # Leeway's x402_quote / x402_pay it can still GET public https URLs, by design
+                                  # (merchants); private, loopback and metadata addresses are refused there
     depends_on: [leeway]
 
   # Owner CLI, on demand only (profile "owner"). Same image and state volume as the server, plus the

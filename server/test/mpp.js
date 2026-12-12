@@ -5,6 +5,7 @@
 // this machine. Under test: the same gate as x402 (limits, sessions, grants, mandates, approvals, the policy file, the
 // ledger), x402-first on a dual-protocol 402, the flag (off: quote lists, pay never signs, tools/list byte-identical),
 // config.env tighten-only, and every fail-closed row of the design.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -376,13 +377,17 @@ await refused('usdc-token', /recipient is the USDC token contract itself/, 'the 
 before = seen.length;
 r = await pay('api.example.com', 'usdc-self');
 check('refused: the agent wallet itself as recipient', r.status === 'blocked' && /recipient is the agent wallet itself/.test(r.reason) && seen.length === before, why(r));
-for (const [u, re] of [['http://plain.example/usdc', /https only/], ['https://user:pw@auth.example/usdc', /carries credentials/], ['https://203.0.113.5/usdc', /IP literal/], ['https://[2001:db8::1]/usdc', /IP literal/]]) {
+// since 1.4.0 the outbound request guard (S49) refuses plain http and credentials before anything is requested ("early");
+// a public IP literal passes it, and MPP's own rule refuses it once the 402 is read (the fetch here is the mock merchant)
+for (const [u, re, early] of [['http://plain.example/usdc', /is not https/, true], ['https://user:pw@auth.example/usdc', /credentials in the URL are not allowed/, true], ['https://93.184.215.14/usdc', /IP literal/, false], ['https://[2606:4700:4700::1111]/usdc', /IP literal/, false]]) {
   before = seen.length;
   r = await payX402(ctx, { url: u, fetchImpl: merchantFetch });
   check(`refused merchant URL ${u.replace(/pw/, '**')}: nothing signed`, r.status === 'blocked' && re.test(r.reason) && seen.length === before, why(r));
   const q = await quoteX402(ctx, { url: u, fetchImpl: merchantFetch });
-  check(`quote agrees for ${u.replace(/pw/, '**')}: rows unpayable with the URL reason`, q.options.length > 0 && q.options.every((o) => o.payable === false && re.test(o.problem ?? '')) && !q.settles, q.options[0]?.problem);
+  if (early) check(`quote refuses ${u.replace(/pw/, '**')} before any request, with the URL reason`, q.status === 'blocked' && re.test(q.reason ?? '') && !q.options && seen.length === before, q.reason);
+  else check(`quote agrees for ${u.replace(/pw/, '**')}: rows unpayable with the URL reason`, q.options.length > 0 && q.options.every((o) => o.payable === false && re.test(o.problem ?? '')) && !q.settles, q.options[0]?.problem);
 }
+check('merchantUrlProblem itself still names plain http, credentials and IP literals', /https only/.test(M.merchantUrlProblem('http://plain.example/usdc') ?? '') && /carries credentials/.test(M.merchantUrlProblem('https://user:pw@auth.example/usdc') ?? '') && /IP literal/.test(M.merchantUrlProblem('https://203.0.113.5/usdc') ?? '') && /IP literal/.test(M.merchantUrlProblem('https://[2001:db8::1]/usdc') ?? ''));
 check('merchantUrlProblem: https hosts and plain-http loopback pass, everything else is named', M.merchantUrlProblem('https://api.example.com/x') === null && M.merchantUrlProblem('http://localhost:3000/x') === null && M.merchantUrlProblem('http://127.0.0.1/x') === null && /https only/.test(M.merchantUrlProblem('http://api.example.com/x')) && /does not parse/.test(M.merchantUrlProblem('nope')));
 r = await pay('api.example.com', 'usdc-unicode');
 check('a JSON-style \\uXXXX escape in a quoted description is decoded (display), the payment goes through', r.status === 'paid' && last().ok, why(r));

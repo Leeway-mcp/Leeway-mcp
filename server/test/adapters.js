@@ -5,6 +5,7 @@
 // Every Leeway process gets its own HOME and state paths under the temp directory.
 // (1.3.0) LEEWAY_UNKEYED_OWNER, the opt-out npm test sets for suites written before owner actions needed an owner key,
 // survives this suite's LEEWAY_* scrubbing; test/owner-key.js tests the default.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';

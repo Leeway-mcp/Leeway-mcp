@@ -6,6 +6,7 @@
 // forged and stale Telegram callbacks, owner-key signatures, ledger records and rewinds, and the interplay with budget
 // sessions and spend grants. Offline: test/fixtures/chain-stub.mjs answers RPC and APIs in-process and refuses every
 // broadcast; a local mock x402 merchant takes the payments.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';

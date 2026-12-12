@@ -4,6 +4,7 @@
 // profiles, admin token), `to` normalisation before an approval is used, the ledger cache on coarse file clocks,
 // and the local public-suffix supplement. Offline: test/fixtures/chain-stub.mjs answers RPC in-process and a local
 // mock x402 merchant runs on 127.0.0.1. Nothing leaves this machine.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import crypto from 'node:crypto';

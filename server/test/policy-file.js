@@ -2,6 +2,7 @@
 // rules), rule matching and the trace, the policy file inside real decisions (x402 payments, send_transaction, the
 // approval reason and the ledger), `policy replay` on a synthetic ledger, the `policy test` runner's exit codes, the
 // policy_explain MCP tool, doctor, and LEEWAY_POLICY_FILE being environment-only. Offline.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

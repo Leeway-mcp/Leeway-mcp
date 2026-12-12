@@ -18,6 +18,7 @@
 // with the folders' requirements files> (a folder that needs its own venv, such as crewai: LEEWAY_PYTHON_EXAMPLES_CREWAI). Without them, the Leeway answers in those outputs (the JSON lines) are still checked,
 // against the same scripted calls sent to Leeway directly.
 // Also: every relative link in docs/tutorials resolves (files and #anchors), and the index lists every tutorial.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -204,7 +205,8 @@ async function mcpParked() {
     res.end('{}');
   });
   await new Promise((ok) => merchant.listen(0, '127.0.0.1', ok));
-  const env = { LEEWAY_CONFIG: 'none', HOME: home, USERPROFILE: home, LEEWAY_PROFILE: 'payments', LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_PER_TX_LIMIT_USD: '0.5', LEEWAY_MICRO_ALLOWANCE_USD: '0.1', LEEWAY_REQUIRE_APPROVAL: 'false' };
+  // LEEWAY_X402_ALLOW_LOOPBACK: the local merchant is plain http on 127.0.0.1 (since 1.4.0 merchants are public https only without it)
+  const env = { LEEWAY_X402_ALLOW_LOOPBACK: 'on', LEEWAY_CONFIG: 'none', HOME: home, USERPROFILE: home, LEEWAY_PROFILE: 'payments', LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_PER_TX_LIMIT_USD: '0.5', LEEWAY_MICRO_ALLOWANCE_USD: '0.1', LEEWAY_REQUIRE_APPROVAL: 'false' };
   const client = new Client({ name: 'tutorials', version: '1.0.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ['--import', STUB, SERVER], env, stderr: 'ignore' }));
   let agent = '';

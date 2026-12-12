@@ -1,6 +1,7 @@
 // Phase 3 test: wallet, policy-gated execution, approvals, x402 payments and the HTTP transport.
 // No real funds: a throwaway key, a local x402 merchant that verifies the EIP-3009 signature,
 // and Base Sepolia only for reading the USDC EIP-712 domain.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';

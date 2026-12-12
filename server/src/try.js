@@ -127,7 +127,10 @@ await import('./load-config.js'); // as index.js does first (LEEWAY_CONFIG=none:
 const { configErrors } = await import('./config.js');
 const { CHAINS, X402_USDC } = await import('./data.js');
 usdc = X402_USDC['base-sepolia']; rpcUrl = new URL(CHAINS['base-sepolia'].rpc).href;
-const { createServer } = await import('./tools.js');
+const { createServer, ctx: toolCtx } = await import('./tools.js');
+// x402_quote / x402_pay reach merchants through the guarded fetch (public https only, outbound.js); the demo's merchants
+// are answered in this process by the fetch above, so the demo hands that fetch to the x402 path (nothing leaves the machine)
+toolCtx.x402Fetch = globalThis.fetch;
 const { decide, getApproval } = await import('./approvals.js');
 const { createSession } = await import('./policy.js');
 const { approvalLines, formats } = await import('./content.js');

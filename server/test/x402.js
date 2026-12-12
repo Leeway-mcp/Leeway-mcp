@@ -1,6 +1,7 @@
 // x402 quote test: x402_quote and x402_pay read payment requirements with the same parser, from the
 // v1 JSON body or the v2 PAYMENT-REQUIRED header. A local mock merchant serves every variant:
 // v1 body, v2 header, both at once (header wins), malformed ones and a non-USDC asset. Offline.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import http from 'node:http';

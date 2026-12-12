@@ -168,7 +168,7 @@ npm run typecheck
 - **Your model:** `npm i @ai-sdk/openai@4.0.130`, then `OPENAI_API_KEY=… npm start`. The key never reaches Leeway: its processes get only their own settings.
 - **The session:** `SESSION` at the top of `agent.ts` (budget, per-payment cap, hours, payment count). The session names one merchant host and port; a session never covers another host, a new recipient or a velocity limit.
 - **Stricter limits:** edit `leeway.config.env`.
-- **A real merchant:** change the task in `agent.ts`. Plain `http` is accepted for sessions only on loopback (`LEEWAY_SESSION_HTTP_LOOPBACK=on`, set in `leeway.ts` for the stub); real merchants use `https`.
+- **A real merchant:** change the task in `agent.ts`. Real merchants use `https` on a public address: since 1.4.0 Leeway sends x402 requests nowhere else. The stub is reached because `leeway.ts` gives the server `LEEWAY_X402_ALLOW_LOOPBACK=on` on testnets (plain http on 127.0.0.1, for local testing) and `LEEWAY_SESSION_HTTP_LOOPBACK=on` (sessions may name it).
 
 ## Before mainnet
 
@@ -176,7 +176,7 @@ This project is a testnet starter, not a production setup. Before it moves real 
 
 1. Set an owner key (`leeway-mcp owner-key init`, in your own terminal) and put what `leeway-mcp owner-key show` prints in `OWNER_PUBKEY` in `settings.ts`: without one, any process running as your OS user, including an agent with a shell, can approve through the CLI. On a testnet the demo opts out of the owner-key rule with `LEEWAY_UNKEYED_OWNER=agent-can-approve` (`ownerKeySettings` in `leeway.ts`), and Leeway warns about it when it starts. A mainnet `CHAIN` never gets the opt-out: `leeway.ts` refuses to start one without a valid `OWNER_PUBKEY`, and with it the server is pinned to your key and every owner step asks for your passphrase.
 2. Replace the per-run throwaway key with your own setup: a funded key of your own with small limits, or a signer (docs/SIGNERS.md), and a state folder that lasts (approvals, sessions and the ledger live there).
-3. Remove `LEEWAY_SESSION_HTTP_LOOPBACK` from `leeway.ts` and the stub from the task.
+3. Remove `LEEWAY_SESSION_HTTP_LOOPBACK` from `leeway.ts` and the stub from the task. (`LEEWAY_X402_ALLOW_LOOPBACK=on`, which lets Leeway reach the stub on 127.0.0.1, is set for testnets only, in `serverEnv`.)
 4. Only then set `CHAIN` to the mainnet and `ALLOW_MAINNET = true` in `settings.ts`. While it is `false`, `leeway.ts` refuses every chain that is not a testnet before anything starts.
 
 Read the [threat model](../THREAT_MODEL.md) first. Reference: [ADAPTERS.md](../ADAPTERS.md), the [Vercel AI SDK tutorial](vercel-ai.md) (the adapter on its own), [README](../../README.md).

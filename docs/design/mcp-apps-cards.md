@@ -139,4 +139,4 @@ The 1.0 card's suite (`test/mcp-apps.js`) passes unchanged. The elicitation suit
 2. **Live hosts.** A run in Claude (web or Desktop, custom connector) and in ChatGPT: whether the button shows, how `ui/open-link` is confirmed, whether the page opens in the system browser, whether result `_meta` stays out of the model's context.
 3. **Setting values.** `preview` sits next to `on` in one variable. A separate variable would keep the 1.0 meaning of `on` untouched, at the cost of one more setting.
 4. **Red team re-check** of the fixes before any release, including the shared chat-client budget now that two features hand out those links.
-5. **Threat ID.** The new threat-model row is S49 (S48 is the last on `next/1.4.0`). At the `next/1.5.0` integration no other branch had added a row, so S49 stays.
+5. **Threat ID.** The new threat-model row is S50. It was S49 until 1.4.0 took S49 for the merchant request guard (the x402 and MPP SSRF fix) at the `next/1.5.0` integration; the other 1.5.0 rows moved up by one too (S51 to S53).

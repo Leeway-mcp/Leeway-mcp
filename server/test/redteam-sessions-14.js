@@ -26,6 +26,7 @@ const LOOKALIKE = '0x1111aaaa99999999999999999999999999992222';  // same first a
 for (const k of Object.keys(process.env)) if (/^LEEWAY_/.test(k)) delete process.env[k];
 const log = path.join(dir, 'ledger.jsonl'), sessionsFile = path.join(dir, 'sessions.json');
 Object.assign(process.env, {
+  LEEWAY_X402_ALLOW_LOOPBACK: 'on', // the mock x402 merchant is on 127.0.0.1 (since 1.4.0 merchants are public https only without it)
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: log, LEEWAY_GRANTS: path.join(dir, 'grants.json'),
   LEEWAY_SESSIONS: sessionsFile, LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
   LEEWAY_IDEMPOTENCY: path.join(dir, 'idem'), LEEWAY_RADAR: 'off', LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'),

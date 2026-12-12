@@ -1,6 +1,7 @@
 // Config file hardening (review of feat/profiles-wizard): related keys follow the environment as a group,
 // trust anchors never come from the file, an untrusted file can only tighten, strict parsing, atomic
 // writes, owner-key fingerprints and URL masking. Offline.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

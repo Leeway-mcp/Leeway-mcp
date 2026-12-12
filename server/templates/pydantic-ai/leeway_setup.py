@@ -105,6 +105,10 @@ def server_env(state: str) -> dict[str, str | None]:
     """For LeewayGuard.connect: drop every LEEWAY_* variable of this process, then this project's settings."""
     env: dict[str, str | None] = {k: None for k in os.environ if k.upper().startswith("LEEWAY_")}
     env.update(leeway_settings(state))
+    # the demo merchant stub is plain http on 127.0.0.1: since leeway-mcp 1.4.0 x402 merchants are public https only unless
+    # LEEWAY_X402_ALLOW_LOOPBACK=on, which the server gets on a testnet only (a mainnet run never reaches this machine)
+    if assert_chain() in TESTNETS:
+        env["LEEWAY_X402_ALLOW_LOOPBACK"] = "on"
     return env
 
 

@@ -3,6 +3,7 @@
 // radar pause (layer 3) still apply and drop the mandate coverage when they tighten. Owner decision (2):
 // LEEWAY_INTENT_DAILY_CAP_USD bounds everything mandates cover in one UTC day (default: the daily limit, tighten-only
 // in the config file). Offline: test/fixtures/chain-stub.mjs answers RPC and APIs; a local mock x402 merchant.
+process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import http from 'node:http';
