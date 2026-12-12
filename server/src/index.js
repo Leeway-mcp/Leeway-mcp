@@ -329,7 +329,7 @@ switch (cmd) {
     const items = listApprovals();
     if (!items.length) console.log('No approval requests.');
     for (const a of items) {
-      console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}${a.not_usable ? `\n    not usable: ${a.not_usable}` : ''}`);
+      console.log(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.status).padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}${a.not_usable ? `\n    not usable: ${a.not_usable}` : ''}`);
       // pending requests: the same detail lines as the notifications (Out / In, allowances, risk, why)
       if (a.status === 'pending') for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) console.log(`    ${l}`);
     }

@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, ownerPublicKeyB64, attestTelegram, OWNER_KEY_HINT, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
@@ -70,6 +70,23 @@ const read = () => {
 // an approve only with the same parameters hash and an owner signature or Telegram attestation, over this request and the
 // use-by time the entry records, that verifies now. Anything else stays pending (and an approve stays refused there: F4).
 // A passkey approval is not completed: the ledger does not hold the assertion that is checked at use.
+// the verdict of each ledger entry's proof, kept by its seq with the entry hash and the key it was checked with (the owner
+// public key, or a fingerprint of the Telegram attestation key): each is verified once, not on every read (round 4, R4-1).
+// Bounded by the ledger; a changed entry or key is verified again
+const proofVerdicts = new Map();
+const keyIdOf = (via) => (via === 'owner' ? ownerPublicKeyB64() : via === 'telegram' ? attestTelegram({ t: 'leeway-attestation-key-id' }) : null);
+function proofVerdict(a, d, keys) {
+  if (!(d.proof.via in keys)) keys[d.proof.via] = keyIdOf(d.proof.via); // once per read, not per request
+  const key = keys[d.proof.via];
+  if (!key) return false;
+  const k = `${d.hash}\0${d.proof.via}\0${key}`, hit = proofVerdicts.get(d.seq);
+  if (hit && hit.k === k) return hit.v;
+  const v = verifyProof(decisionPayload(a.id, a.paramsHash, d.useBy), d.proof);
+  proofVerdicts.set(d.seq, { k, v });
+  return v;
+}
+// the `by` and time of a decision taken from the ledger, cleaned as recordApprovalDecision writes them (round 4, R4-2)
+const byText = (v) => (typeof v === 'string' && v ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 64) : 'owner');
 function reconcile(db) {
   // team requests are left out: their status is derived from the votes in the ledger already (teamDecide, teamTally)
   const pending = db.items.filter((a) => a && a.status === 'pending' && typeof a.id === 'string' && !a.team && a.kind !== 'roster');
@@ -77,14 +94,14 @@ function reconcile(db) {
   let led;
   try { led = ledgerDecisionsOf(pending.map((a) => a.id)); } catch { return db; }
   if (!led.size) return db;
-  const done = new Set();
+  const done = new Set(), keys = {};
   for (const a of pending) {
     const d = led.get(a.id);
     if (!d) continue;
-    const when = { decidedBy: typeof d.by === 'string' ? d.by : 'owner', ...(typeof d.at === 'string' && { decidedAt: d.at }) };
+    const when = { decidedBy: byText(d.by), ...(typeof d.at === 'string' && Number.isFinite(Date.parse(d.at)) && { decidedAt: new Date(Date.parse(d.at)).toISOString() }) };
     if (d.decision === 'deny') { Object.assign(a, { status: 'denied' }, when); done.add(a.id); continue; }
     if (d.decision !== 'approve' || d.paramsHash !== a.paramsHash || typeof d.useBy !== 'string' || !d.proof || (d.proof.via !== 'owner' && d.proof.via !== 'telegram')) continue;
-    if (!verifyProof(decisionPayload(a.id, a.paramsHash, d.useBy), d.proof)) continue;
+    if (!Number.isSafeInteger(d.seq) || typeof d.hash !== 'string' || !proofVerdict(a, d, keys)) continue;
     Object.assign(a, { status: 'approved', useBy: d.useBy, proof: { via: d.proof.via, sig: d.proof.sig } }, when);
     done.add(a.id);
   }
@@ -162,7 +179,8 @@ const notUsable = (a, usedInLedger) => {
     : 'approved (unsigned: not usable without an owner key)';
   return { label, why };
 };
-const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...((n) => n && { usable: false, not_usable: n.why, effective_status: n.label })(notUsable(a, usedInLedger)), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, ...(a.chain && { chain: a.chain }), summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
+// an approved request already used (in approvals.json or, after a rollback of it, in the ledger) reads as used (round 4)
+const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...(a.status === 'approved' && (a.used || usedInLedger) && { effective_status: 'used' }), ...((n) => n && { usable: false, not_usable: n.why, effective_status: n.label })(notUsable(a, usedInLedger)), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, ...(a.chain && { chain: a.chain }), summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
 // A pending x402 request: the owner's budget sessions for its merchant host (and its agent), with what each has left, so
 // the owner sees why this payment was not covered and what a session already allows. Read live, display only: it is not
 // part of what a decision link or passkey binds (decisions.js contentDigest) and it never decides anything.
@@ -369,7 +387,7 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
       // the ledger holds the decision; approvals.json does not yet (R3-1). Say what is true and what happens next
       const next = a.status === 'denied' || (a.proof && (a.proof.via === 'owner' || a.proof.via === 'telegram'))
         ? 'it is completed from the ledger when approvals.json can be written again (any later read or decision; nothing else to do)'
-        : 'this approval cannot be completed from the ledger (a passkey approval): deny it, and ask the agent to request it again';
+        : `this approval cannot be completed from the ledger (${pk ? 'a passkey approval: the ledger does not hold its assertion' : 'it carries no owner signature'}): deny it, and ask the agent to request it again`;
       throw Object.assign(new Error(`approval ${a.id}: the ${a.status === 'approved' ? 'approval' : 'denial'} is recorded in the ledger, but ${e.message}. ${next[0].toUpperCase()}${next.slice(1)}.`), { code: e.code, cause: e });
     }
     if (pk && a.status === 'approved') noteUse = [pk.proof.cred, pk.signCount];

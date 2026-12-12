@@ -1542,7 +1542,7 @@ export function ledgerPasskeys() {
 }
 /**
  * The first approval_decided of each of the approval `ids` the verified ledger holds one for, from the incremental cache:
- * Map(id -> { seq, decision, paramsHash, useBy, by, at, proof, passkey (true when a passkey approved) }); empty when none
+ * Map(id -> { seq, hash, decision, paramsHash, useBy, by, at, proof, passkey (true when a passkey approved) }); empty when none
  * does, or when the ledger fails verification or went backwards. approvals.js completes a request whose store write failed after its decision was recorded (round 3, R3-1).
  */
 export function ledgerDecisionsOf(ids) {
@@ -1555,7 +1555,7 @@ export function ledgerDecisionsOf(ids) {
   for (const id of want) {
     const e = c.decidedFirst.get(id);
     const proof = e.proof && typeof e.proof === 'object' && typeof e.proof.via === 'string' && typeof e.proof.sig === 'string' ? { via: e.proof.via, sig: e.proof.sig } : null;
-    out.set(id, { seq: e.seq, decision: e.decision === 'approve' ? 'approve' : e.decision === 'deny' ? 'deny' : null, paramsHash: str(e.paramsHash), useBy: str(e.useBy), by: str(e.by), at: str(e.at), proof, passkey: Boolean(e.passkey) });
+    out.set(id, { seq: e.seq, hash: e.hash, decision: e.decision === 'approve' ? 'approve' : e.decision === 'deny' ? 'deny' : null, paramsHash: str(e.paramsHash), useBy: str(e.useBy), by: str(e.by), at: str(e.at), proof, passkey: Boolean(e.passkey) });
   }
   return out;
 }

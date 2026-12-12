@@ -467,5 +467,72 @@ fs.rmSync(nk, { recursive: true, force: true });
   check('round 3: doctor says "not an approvals store" for valid JSON without items, and "not valid JSON" for a broken file', /approvals store.*is not an approvals store/.test(docS.stdout + docS.stderr) && !/approvals store.*not valid JSON/.test(docS.stdout + docS.stderr) && /approvals store.*is not valid JSON/.test(docJ.stdout + docJ.stderr), (docS.stdout + docS.stderr).split('\n').filter((l) => /approvals store/.test(l)).join(' | '));
 }
 
+/* ---------- round 4: completing from the ledger stays cheap and clean; a used approval reads as used ---------- */
+{
+  const { agentApprovalView, listApprovals, getApprovalRecord } = await import('../src/approvals.js');
+  const { recordApprovalDecision } = await import('../src/policy.js');
+  const ledgerFile = path.join(dir, 'ledger.jsonl');
+  const canon = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v));
+  const crypto = await import('node:crypto');
+
+  // R4-info-2: an approval used and then rolled back to "not used" in approvals.json reads as used (the ledger says so)
+  const u = newReq(920);
+  decide(u.id, 'approve', 'cli', { signer: ownerKey });
+  const usedOk = consume(u.id, params(920)) === null;
+  const dbU = JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
+  Object.assign(dbU.items.find((x) => x.id === u.id), { used: false, usedAt: undefined });
+  fs.writeFileSync(approvalsFile, JSON.stringify(dbU));
+  const viewU = agentApprovalView(getApproval(u.id));
+  const listU = cli('approvals');
+  check('round 4: a used approval reads as used in approval_status and `approvals`, also after approvals.json was rolled back to unused', usedOk && viewU.status === 'used' && viewU.used === true && new RegExp(`${u.id}\\s+used\\s`).test(listU.stdout) && /already used/.test(consume(u.id, params(920)) || ''), `${viewU.status} | ${listU.stdout.split('\n').find((l) => l.startsWith(u.id))}`);
+
+  // R4-2: a deny taken from the ledger brings no control characters into decidedBy, and at most 64 characters
+  const v = newReq(921);
+  const at = new Date().toISOString();
+  const last = fs.readFileSync(ledgerFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  const e = { seq: last.seq + 1, at, day: at.slice(0, 10), kind: 'approval_decided', approval: v.id, paramsHash: getApprovalRecord(v.id).paramsHash, decision: 'deny', by: `\u001b[31mowner\u0007${'x'.repeat(200)}`, prev: last.hash };
+  e.hash = crypto.createHash('sha256').update(canon(e)).digest('hex');
+  fs.appendFileSync(ledgerFile, `${JSON.stringify(e)}\n`);
+  const gv = getApproval(v.id);
+  check('round 4: a decision taken from the ledger has its `by` cleaned: no control characters, at most 64 characters', gv.status === 'denied' && !/[\u0000-\u001f\u007f-\u009f]/.test(gv.decided_by) && gv.decided_by.length <= 64 && gv.decided_by.startsWith(' [31mowner '), JSON.stringify(gv.decided_by));
+
+  // R4-1: 20,000 pending requests, each with a forged approve entry in the ledger (a signature that does not verify):
+  // each signature is checked once, not on every read of approvals.json
+  const N = 20000, junk = Buffer.alloc(64, 3).toString('base64');
+  const keep = fs.readFileSync(approvalsFile, 'utf8');
+  const db = JSON.parse(keep), tmpl = db.items.find((x) => x.id === v.id);
+  const useBy = new Date(Date.now() + 10 * 60_000).toISOString(), expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  const forged = [], lines = [];
+  let prev = fs.readFileSync(ledgerFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  for (let i = 0; i < N; i++) {
+    const id = crypto.randomBytes(8).toString('hex').toUpperCase(), paramsHash = crypto.randomBytes(32).toString('hex');
+    forged.push({ ...tmpl, id, paramsHash, status: 'pending', expiresAt, decidedBy: undefined, decidedAt: undefined });
+    const t = new Date().toISOString();
+    const x = { seq: prev.seq + 1, at: t, day: t.slice(0, 10), kind: 'approval_decided', approval: id, paramsHash, decision: 'approve', by: 'cli', useBy, proof: { via: 'owner', sig: junk }, prev: prev.hash };
+    x.hash = crypto.createHash('sha256').update(canon(x)).digest('hex');
+    lines.push(JSON.stringify(x));
+    prev = x;
+  }
+  db.items.push(...forged);
+  fs.writeFileSync(approvalsFile, JSON.stringify(db));
+  fs.appendFileSync(ledgerFile, `${lines.join('\n')}\n`);
+  const time = (fn) => { const t = process.hrtime.bigint(); const r = fn(); return [Number(process.hrtime.bigint() - t) / 1e6, r]; };
+  const [cold] = time(() => getApproval(forged[0].id));
+  const [w1, g1] = time(() => getApproval(forged[1].id));
+  const [w2] = time(() => listApprovals());
+  const q = newReq(922);
+  const [w3] = time(() => decide(q.id, 'deny', 'cli'));
+  check('round 4: 20,000 pending requests with forged approve entries: each signature is checked once, later reads and decisions stay fast', g1?.status === 'pending' && w1 < 400 && w2 < 400 && w3 < 800 && getApproval(forged[2].id).status === 'pending', `first read ${cold.toFixed(0)} ms, then ${w1.toFixed(0)} and ${w2.toFixed(0)} ms; a decision ${w3.toFixed(0)} ms`);
+  fs.writeFileSync(approvalsFile, keep);
+
+  // R4-info-1: without an owner key (the opt-out), an approve whose store write failed is not described as a passkey approval
+  const ud = fs.mkdtempSync(path.join(dir, 'unkeyed-'));
+  const uEnv = { ...process.env, LEEWAY_OWNER_KEY_FILE: path.join(ud, 'none.json'), LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_APPROVALS: path.join(ud, 'approvals.json'), LEEWAY_LEDGER: path.join(ud, 'ledger.json'), LEEWAY_SESSIONS: path.join(ud, 'sessions.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '' };
+  const apUrl = JSON.stringify(pathToFileURL(path.resolve('src/approvals.js')).href);
+  const code = `import fs from 'node:fs'; const A = await import(${apUrl}); const r = A.createApproval({ kind: 'x402', params: { kind: 'x402', url: 'https://shop.example/u', payTo: '0x2222222222222222222222222222222222222222', amount: '5000000', network: 'base-sepolia' }, summary: 'u', valueUsd: 5, reasons: ['x'], counterparty: 'shop.example' }); const ren = fs.renameSync; fs.renameSync = function (a, b) { if (b === A.approvalsFile) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return ren.apply(this, arguments); }; try { A.decide(r.id, 'approve', 'cli'); console.log('no error'); } catch (e) { console.log(e.message); }`;
+  const un = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: uEnv, encoding: 'utf8', timeout: 60000 });
+  check('round 4: without an owner key, a failed store write after an approve says it carries no owner signature (not "a passkey approval")', /approval is recorded in the ledger/.test(un.stdout) && /it carries no owner signature/.test(un.stdout) && !/passkey/.test(un.stdout), (un.stdout + un.stderr).trim().slice(0, 400));
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');
 process.exit(failed ? 1 : 0);
