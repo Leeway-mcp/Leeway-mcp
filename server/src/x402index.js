@@ -24,7 +24,7 @@
 // unknown (fail closed) when the index does not have it:
 //   pay_to_seen_for_host  the pay-to the live 402 advertises is one the index observed on any endpoint of this origin
 //   price_over_max_pct    how far the live amount is above the highest amount observed for this exact endpoint, scheme,
-//                         network and asset, in percent (0 when at or below it)
+//                         network and asset, in percent rounded up to 0.0001 (0 only when at or below it)
 //   pay_to_changed_days   days since the index last observed a pay-to change on this origin; false when it observed
 //                         pay-to addresses there and never a change
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
@@ -321,13 +321,16 @@ export function observedRange(ep, { scheme = null, network, asset }) {
   if (!amounts.length) return null;
   return { min: amounts.reduce((a, b) => (b < a ? b : a)).toString(), max: amounts.reduce((a, b) => (b > a ? b : a)).toString() };
 }
-/** Percent the live amount is above the observed max (two decimals, capped at 1,000,000), 0 at or below it; null unknown. */
+/**
+ * Percent the live amount is above the observed max, rounded UP to 0.0001 (so any amount above the max is above 0),
+ * capped at 1,000,000; 0 at or below it; null unknown.
+ */
 export function overMaxPct(amount, range) {
   if (!range || !DIGITS.test(String(amount ?? ''))) return null;
   const live = BigInt(amount), max = BigInt(range.max);
   if (live <= max) return 0;
   if (max === 0n) return MAX_PCT;
-  const bp = ((live - max) * 1_000_000n) / max; // percent x 10,000
+  const bp = ((live - max) * 1_000_000n + max - 1n) / max; // percent x 10,000, rounded up
   return bp > BigInt(MAX_PCT) * 10_000n ? MAX_PCT : Number(bp) / 10_000;
 }
 

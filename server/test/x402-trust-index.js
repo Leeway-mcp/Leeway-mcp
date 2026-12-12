@@ -119,6 +119,11 @@ section('facts from the observations');
   check('another asset: unknown', facts(idx, 'https://shop.example/data', { asset: '0x1111111111111111111111111111111111111111' }).policy.price_over_max_pct === null);
   check('another scheme: unknown', facts(idx, 'https://shop.example/data', { scheme: 'upto' }).policy.price_over_max_pct === null);
   check('another query on the same path (not listed): unknown', facts(idx, 'https://shop.example/data?x=1').policy.price_over_max_pct === null);
+  // rounded up: an amount above the observed max is never reported as 0
+  check('one atomic unit above a max of 10,000,000: 0.00001% rounds UP to 0.0001, never 0', IX.overMaxPct('10000001', { min: '1', max: '10000000' }) === 0.0001);
+  check('one unit above a max of 3: 33.3334 (rounded up), at the max: 0', IX.overMaxPct('4', { min: '1', max: '3' }) === 33.3334 && IX.overMaxPct('3', { min: '1', max: '3' }) === 0);
+  check('a huge max and one unit more: still above 0', IX.overMaxPct('1000000000000000000000001', { min: '0', max: '1000000000000000000000000' }) > 0);
+  check('an exact percentage stays exact (12000 over 10000: 20)', IX.overMaxPct('12000', { min: '0', max: '10000' }) === 20);
   check('an amount that is not an integer string: unknown', facts(idx, 'https://shop.example/data', { amount: '1e9' }).policy.price_over_max_pct === null);
   const zero = parsedOf(indexDoc({ endpoints: [obs('https://free.example/x', { min: '0', max: '0' })] }));
   check('an observed max of 0 and a paid live price: capped at 1,000,000%', facts(zero, 'https://free.example/x', { amount: '1' }).policy.price_over_max_pct === 1_000_000);
