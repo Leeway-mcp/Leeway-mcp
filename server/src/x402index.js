@@ -20,6 +20,12 @@
 // verify. The parsed index is cached in memory for an hour (a failure for five minutes). An index whose generated_at
 // is older than 8 days is stale: its facts are shown, but the policy sees them as unknown.
 //
+// Rollback: a signature proves who made an index, not that it is the newest. The newest generated_at accepted per
+// (source, pinned key) is kept in the state folder (x402-index-seen.json next to the ledger; written atomically, under a
+// file lock, only ever raised, so several servers can share it), and an index older than that is stale too ("rollback"):
+// shown, every fact unknown. A record that cannot be read makes every fact unknown ("rollback_state") until the owner
+// repairs or removes it; one that cannot be written leaves this process's own memory of the newest as the check.
+//
 // x402 Trust Index (preview, method 2.1.0 observations): four more facts, each from what the probes observed and each
 // unknown (fail closed) when the index does not have it:
 //   pay_to_seen_for_endpoint  the pay-to the live 402 advertises is one the index observed on this exact endpoint (same
@@ -35,10 +41,13 @@
 //                         change; otherwise a LOWER BOUND: the history is too short to say more, and a range it cannot
 //                         decide (e.g. max 14 with 3 days observed) is unknown (fail closed, policy-core.js)
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readConfigFile } from './configfile.js';
+import { withFileLock } from './lockfile.js';
 import { X402_INDEX_ERRORS } from './policy-core.js';
 
 export const INDEX_SCHEMA = 'leeway-x402-index';
@@ -281,6 +290,61 @@ export function signatureOk(bytes, sigText, key) {
   } catch { return false; }
 }
 
+/* ---------------- rollback: the newest generated_at accepted per (source, pinned key) ---------------- */
+const SEEN_V = 1, SEEN_MAX = 256;
+/** The record of the newest index accepted per source and key: in the state folder, next to the ledger. */
+export const seenFile = (env = process.env) => path.join(path.dirname(env.LEEWAY_LEDGER || process.env.LEEWAY_LEDGER || path.join(os.homedir(), '.leeway-mcp', 'ledger.json')), 'x402-index-seen.json');
+/** The record's key for a source and a pinned key (hashed: the file holds no URL or path). */
+export const seenKey = (s, pubkey) => crypto.createHash('sha256').update(`${s.kind}\n${s.where}\n${String(pubkey ?? '').trim() || 'unsigned'}`).digest('hex');
+const memSeen = new Map(); // seen key -> newest generated_at (ms) accepted in this process, whatever the file says
+const isSeenDoc = (d) => Boolean(d && typeof d === 'object' && !Array.isArray(d) && d.v === SEEN_V && d.seen && typeof d.seen === 'object' && !Array.isArray(d.seen));
+function readSeen(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { v: SEEN_V, seen: {} } : null; }
+  try { const d = JSON.parse(text); return isSeenDoc(d) ? d : null; } catch { return null; }
+}
+const seenAt = (d, k) => { const r = d?.seen?.[k]; return r && isoOk(r.generated_at) ? Date.parse(r.generated_at) : null; };
+function writeSeen(file, d) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(d, null, 1)}\n`, { mode: 0o600, flag: 'wx' }); // exclusive: never through a planted file
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, file); return; } catch (e) {
+      // Windows: a reader holding the file open makes the rename fail for a moment
+      if (i < 5 && ['EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); continue; }
+      try { fs.unlinkSync(tmp); } catch { /* gone */ }
+      throw e;
+    }
+  }
+}
+/**
+ * Checks an accepted index's generated_at against the newest accepted before from the same source and key, and
+ * raises the record. @returns {{code: null | 'rollback' | 'rollback_state', highest: number | null, write_error?: true}}
+ */
+export function checkRollback({ file, key, generatedAt, now = Date.now() }) {
+  const g = Date.parse(generatedAt);
+  const mem = memSeen.get(key) ?? null;
+  const d = readSeen(file);
+  if (!d) return { code: 'rollback_state', highest: mem };
+  const stored = seenAt(d, key);
+  const highest = Math.max(stored ?? -Infinity, mem ?? -Infinity);
+  if (Number.isFinite(highest) && g < highest) return { code: 'rollback', highest };
+  memSeen.set(key, Math.max(mem ?? -Infinity, g));
+  if (stored != null && stored >= g) return { code: null, highest: g };
+  try {
+    withFileLock(() => {
+      const cur = readSeen(file);
+      if (!cur) return; // unreadable now: never overwritten (the next check reports it)
+      if ((seenAt(cur, key) ?? -Infinity) >= g) return; // another process raised it meanwhile
+      cur.seen[key] = { generated_at: new Date(g).toISOString(), at: new Date(now).toISOString() };
+      const keys = Object.keys(cur.seen);
+      if (keys.length > SEEN_MAX) for (const k of keys.sort((a, b) => String(cur.seen[a]?.at).localeCompare(String(cur.seen[b]?.at))).slice(0, keys.length - SEEN_MAX)) if (k !== key) delete cur.seen[k];
+      writeSeen(file, cur);
+    }, `${file}.lock`);
+  } catch { return { code: null, highest: g, write_error: true }; }
+  return { code: null, highest: g };
+}
+
 let cache = null; // { key, at, result }
 let inflight = null; // { key, promise }
 /** Drops the in-memory copy (tests, or after the owner changes the file). */
@@ -290,13 +354,13 @@ export function clearIndexCache() { cache = null; inflight = null; }
  * The index in force: { status: 'off' } when LEEWAY_X402_INDEX is unset, otherwise a parsed index ({ status: 'ok' })
  * or { status: 'unavailable' | 'invalid' | 'unverified', error }. Never throws.
  */
-export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetch, readFile = readIndexFile, now = Date.now() } = {}) {
+export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetch, readFile = readIndexFile, now = Date.now(), stateFile = seenFile(env) } = {}) {
   const s = indexSetting(env);
   if (!s) return { status: 'off' };
   if (s.error) return { status: 'unavailable', source: cleanText(String(env.LEEWAY_X402_INDEX), 200), error_code: 'setting', error: errorText('setting', s.error) };
   const pk = indexPubkey(env);
   const key = `${s.kind}:${s.where}:${String(env.LEEWAY_X402_INDEX_PUBKEY ?? '').trim()}`;
-  if (cache && cache.key === key && now - cache.at < (cache.result.status === 'ok' ? TTL_OK_MS : TTL_FAIL_MS)) return cache.result;
+  if (cache && cache.key === key && now - cache.at < (cache.result.status === 'ok' && !cache.result.stale_code ? TTL_OK_MS : TTL_FAIL_MS)) return cache.result;
   if (inflight && inflight.key === key) return inflight.promise;
   const promise = (async () => {
     let result;
@@ -310,7 +374,16 @@ export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetc
       }
       result = parseIndex(bytes.toString('utf8'), { now });
       if (result.status !== 'ok') result = { status: 'invalid', error_code: result.error_code, error: result.error };
-      else if (pk) result.signed = true;
+      else {
+        if (pk) result.signed = true;
+        // rollback: older than an index already accepted from this source and key (after the signature: only an index
+        // that counts can raise the record)
+        const rb = checkRollback({ file: stateFile, key: seenKey(s, env.LEEWAY_X402_INDEX_PUBKEY), generatedAt: result.generated_at, now });
+        if (rb.code) result.stale_code = rb.code;
+        if (Number.isFinite(rb.highest)) result.newest_accepted_at = new Date(rb.highest).toISOString();
+        if (rb.write_error) result.seen_write_error = true;
+        result.seen_file = stateFile;
+      }
     } catch (e) {
       const code = e instanceof IndexError ? e.code : 'error';
       result = { status: e?.status === 'unverified' ? 'unverified' : 'unavailable', error_code: code, error: errorText(code, e instanceof IndexError ? e.detail : null) };
@@ -379,7 +452,9 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   const code = idx.status !== 'ok' ? (Object.hasOwn(INDEX_ERRORS, idx.error_code ?? '') ? idx.error_code : 'error') : null;
   const base = { source: cleanText(idx.source ?? '', 300) || null, status: idx.status, ...(idx.generated_at && { generated_at: idx.generated_at }), ...(idx.method_version && { method_version: idx.method_version }), ...(idx.signed && { signed: true }), ...(code && { error_code: code, error: cleanText(idx.error ?? errorText(code), 200) }) };
   if (idx.status !== 'ok') return { policy: unknownFacts(idx.status, code), display: { ...base, listed: null, note: NOTE } };
-  const stale = now - Date.parse(idx.generated_at) > STALE_MS;
+  // stale: an older index served again (rollback), an unreadable rollback record, or older than 8 days
+  const staleCode = ['rollback', 'rollback_state'].includes(idx.stale_code) ? idx.stale_code : now - Date.parse(idx.generated_at) > STALE_MS ? 'too_old' : null;
+  const stale = Boolean(staleCode);
   const ep = idx.endpoints.get(endpointKey(url)) ?? null;
   const near = ep ? null : idx.byPath.get(pathKey(url)) ?? null;
   const live = typeof payTo === 'string' ? payTo.toLowerCase() : null;
@@ -421,9 +496,9 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     pay_to_changed_days: changedDays,
     ...(changeLower === false && changedDays != null && { pay_to_changed_days_exact: true }),
   };
-  const policy = stale ? unknownFacts('stale', 'too_old') : { status: 'ok', ...facts };
+  const policy = stale ? unknownFacts('stale', staleCode) : { status: 'ok', ...facts };
   const display = {
-    ...base, ...(stale && { status: 'stale', error_code: 'too_old', stale_note: 'the index is older than 8 days: its facts are shown, but the policy treats them as unknown' }),
+    ...base, ...(stale && { status: 'stale', error_code: staleCode, stale_note: STALE_NOTES[staleCode] }), ...(staleCode === 'rollback' && idx.newest_accepted_at && { newest_accepted_at: idx.newest_accepted_at }),
     listed: facts.listed,
     ...(ep && { endpoint: endpointView(ep, facts) }),
     ...(near && { path_match: { ...endpointView(near, null), note: 'another URL on the same path (a different query): shown for information only; the policy treats this URL as not listed' } }),
@@ -435,6 +510,12 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   return { policy, display };
 }
 
+const STALE_NOTES = {
+  too_old: 'the index is older than 8 days: its facts are shown, but the policy treats them as unknown',
+  rollback: 'the index is older than one already accepted from this source and key (an older index served again): its facts are shown, but the policy treats them as unknown',
+  rollback_state: 'the record of the newest index accepted from this source cannot be read: the facts are shown, but the policy treats them as unknown until the owner repairs or removes it (leeway-mcp doctor)',
+};
+
 /** One line for an approval request (Telegram, CLI, webhook): facts only, from validated values. */
 export function factsLine(display) {
   if (!display) return '';
@@ -443,10 +524,11 @@ export function factsLine(display) {
   const p = display.pay_to;
   const h = display.host;
   const hostBits = h ? [h.pay_to_seen_for_host === false ? 'pay-to not among those observed on this host' : null, typeof h.pay_to_changed_days === 'number' ? (h.pay_to_changed_days_is_lower_bound ? `host pay-to unchanged for at least ${h.pay_to_changed_days} d (since first observed)` : `host pay-to changed ${h.pay_to_changed_days} d ago`) : null].filter(Boolean) : [];
+  const staleTag = st === 'stale' ? (display.error_code === 'rollback' ? ' (stale: older than an index already accepted)' : ' (stale)') : '';
   const pr = display.price;
   const priceBit = pr && typeof pr.over_max_pct === 'number' && pr.over_max_pct > 0 ? `price ${pr.over_max_pct}% above the highest observed` : null;
   const payTo = p ? `pay-to ${p.age_days != null ? `${p.age_is_lower_bound ? 'at least ' : ''}${p.age_days} d old` : 'age unknown'}${p.payers_24h != null ? `, ${p.payers_24h} payer(s) in 24h` : ''}` : 'pay-to not in the index';
-  if (!display.listed) return `x402 index${st === 'stale' ? ' (stale)' : ''}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[...hostBits, payTo].join('; ')}`;
+  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[...hostBits, payTo].join('; ')}`;
   const e = display.endpoint;
   const parts = [`uptime 7d ${e.uptime_7d == null ? 'unknown' : `${Math.round(e.uptime_7d * 100)}%`} (${e.probes_7d ?? 0} probes)`, `${e.price_changes_30d ?? '?'} price change(s) in 30d`];
   const ids = [...new Set(e.flags.map((f) => f.id).filter((id) => FLAG_RE.test(id)))];
@@ -455,7 +537,7 @@ export function factsLine(display) {
   if (e.pay_to_seen_for_endpoint === false) parts.push('pay-to not among those observed on this endpoint');
   if (priceBit) parts.push(priceBit);
   parts.push(...hostBits, payTo);
-  return `x402 index${st === 'stale' ? ' (stale)' : ''}: ${parts.join(' · ')}`;
+  return `x402 index${staleTag}: ${parts.join(' · ')}`;
 }
 
 /**
