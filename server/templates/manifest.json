@@ -26,7 +26,7 @@
     "package.json": "602764c8f7a80493493a121c0c3832898a19459f46f0b0570a52778a2c837b0f"
   },
   "pydantic-ai": {
-    "README.md": "4d88e2dca5d60c4ec7ca318ec5617421f060ce4d2e63cfeaa0414b923e26b4c8",
+    "README.md": "ca61f337c492959dee573168fd6379978dc6f691bd6d85de9a63919eeecbfa69",
     "_gitignore": "aa1e6f6326cdd6fef8eac9c6c577c28dbee74cac191b93dd67ead32184bdbafd",
     "agent.py": "9ba0dc2c5f52085ca70a68747b7ea4f34c0a096ae9c379148facf9d91959ded4",
     "leeway.config.env": "0a46d615828867a65c14fd6223f1e08e1d8c276ba4359904089eef72da4c6406",
@@ -35,7 +35,7 @@
     "offline.mjs": "289be51923ff6f2c1b6d658d7e09792c13f78d72036597b930f30b1672d47a17",
     "owner.py": "5ee5282a9d5d019a0eb4353dc804b1a114fe160755e4c5df51c68334787db493",
     "package.json": "97b11b5943db64c12c0d4b2c742d390768a99cdc962711920b60db6104fcf0d7",
-    "requirements.txt": "73a6238a6f206764dc84f9394d957b7aecdbaccbbf226dad2eb1044a1126ecfd",
+    "requirements.txt": "c65dba66cd28b1b292a27e4aab99b513d2077ce66bf32173c4395517a59cb3e4",
     "run.mjs": "8559119280961e58356caad53809173e6b50edf0d45ff2252718d5afbb2e8767",
     "settings.py": "6b0c71f223a3282ebe81810399561062338eca1ab202363cffdc85a4d3d77955",
     "test/test_template.py": "affa83e1a62e71910dae138db1455ce5e768dfa2b41ce38e9789d8ad9d70556a"

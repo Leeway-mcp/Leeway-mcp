@@ -32,28 +32,30 @@ export const TEMPLATES_DIR = path.join(HERE, '..', 'templates');
 
 /**
  * The templates this version ships. A name is looked up here, never on disk, so an unknown name is refused before any
- * path is built from it. `next`: the commands printed after the copy ({dir} = the folder as given); `note`: one line.
+ * path is built from it. `next`: the commands printed after the copy ({dir} = the folder as given, {version} = this
+ * leeway-mcp version); `note`: one line ({version} too). Tutorial links are GitHub URLs: the project lives outside the repository.
  */
 export const TEMPLATES = Object.freeze({
   'x402-agent': Object.freeze({
     description: 'TypeScript agent on the Vercel AI SDK paying x402 on Base Sepolia, with a budget session',
     next: ['cd {dir}', 'npm install', 'npm start'],
-    note: 'Testnet only (Base Sepolia); a local merchant stub; a throwaway wallet that holds nothing. Tutorial: docs/tutorials/x402-agent.md',
+    note: 'Testnet only (Base Sepolia); a local merchant stub; a throwaway wallet that holds nothing. Tutorial: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/x402-agent.md',
   }),
   'pydantic-ai': Object.freeze({
     description: 'Python agent on Pydantic AI paying x402 on Base Sepolia; parked payments become deferred calls',
-    next: ['cd {dir}', 'npm install', 'npm start'],
-    note: 'Python 3.11+: python -m pip install -r requirements.txt first (leeway-guard is not on PyPI yet: see README). Testnet only. Tutorial: docs/tutorials/pydantic-ai.md',
+    // leeway-guard is not on PyPI yet: it is installed from the repository at this version's tag, then the rest
+    next: ['cd {dir}', 'npm install', 'git clone --branch v{version} https://github.com/Leeway-mcp/Leeway-mcp', 'pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"', 'pip install -r requirements.txt', 'npm start'],
+    note: 'Python 3.11+ (a venv is best). leeway-guard is not on PyPI yet: the steps below install it from the v{version} tag. Testnet only. Tutorial: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/pydantic-ai.md',
   }),
   'cloudflare-agent': Object.freeze({
     description: 'Cloudflare Agents withX402Client paying paid MCP tools through Leeway on Base Sepolia (preview)',
     next: ['cd {dir}', 'npm install', 'npm start'],
-    note: 'Preview: uses Leeway\'s paid MCP tools (LEEWAY_PAID_MCP=preview). Node.js 22.18+. Testnet only. Tutorial: docs/tutorials/cloudflare-agent.md',
+    note: 'Preview: uses Leeway\'s paid MCP tools (LEEWAY_PAID_MCP=preview). Node.js 22.18+. Testnet only. Tutorial: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/cloudflare-agent.md',
   }),
   'mcp-budget': Object.freeze({
     description: 'Claude Code, Cursor and VS Code configs: the payments profile, testnet limits, one budget session',
     next: ['cd {dir}', 'npm install', 'npm run check'],
-    note: 'Configuration only; signing on Base Sepolia only; no key or token in any file. Tutorial: docs/tutorials/mcp-clients.md',
+    note: 'Configuration only; signing on Base Sepolia only; no key or token in any file. Tutorial: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/mcp-clients.md',
   }),
 });
 
@@ -412,11 +414,11 @@ export function newMain(args, { stdout = 1, stderr = 2, cwd = process.cwd(), hom
   }
   const t = templates[name];
   const shown = dir ?? name;
-  const next = (t.next ?? ['cd {dir}']).map((c) => c.replace('{dir}', shellArg(shown)));
+  const next = (t.next ?? ['cd {dir}']).map((c) => c.replace('{dir}', shellArg(shown)).replaceAll('{version}', res.version));
   writeOut(stdout, [
     `Created ${name} in ${printable(res.target)}`,
     `  ${res.files.length} files; leeway-mcp pinned to ${res.version}`,
-    ...(t.note ? [`  ${t.note}`] : []),
+    ...(t.note ? [`  ${t.note.replaceAll('{version}', res.version)}`] : []),
     '',
     'Next:',
     ...next.map((c) => `  ${c}`),

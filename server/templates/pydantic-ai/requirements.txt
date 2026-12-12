@@ -1,7 +1,7 @@
 # Python 3.11+. Exact versions this template is tested with.
 # leeway-guard is not on PyPI yet (its first release is pending). Until it is, install it from a checkout of the
 # repository first, then the rest:
-#   git clone https://github.com/Leeway-mcp/Leeway-mcp
+#   git clone --branch v<version> https://github.com/Leeway-mcp/Leeway-mcp   (<version>: leeway-mcp in package.json)
 #   python -m pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"
 #   python -m pip install -r requirements.txt
 leeway-guard[pydantic-ai]==0.2.0

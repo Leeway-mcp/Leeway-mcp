@@ -14,7 +14,7 @@ npm run offline                               # the same with no network at all
 npm test                                      # pytest: the guards, and the offline run end to end
 ```
 
-**`leeway-guard` is not on PyPI yet.** Its first release is pending. Until it is there, install it from a checkout before `requirements.txt`: `git clone https://github.com/Leeway-mcp/Leeway-mcp`, then `python -m pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"`.
+**`leeway-guard` is not on PyPI yet.** Its first release is pending. Until it is there, install it from a checkout at the tag of the `leeway-mcp` version in `package.json` before `requirements.txt` (`leeway-mcp new` printed these steps): `git clone --branch v<version> https://github.com/Leeway-mcp/Leeway-mcp`, then `python -m pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"`.
 
 No API key: a scripted model asks for the purchases. `python agent.py --model openai:gpt-4.1-mini` runs your model instead (`pydantic-ai-slim[openai]` and `OPENAI_API_KEY`). `npm start` uses `python` on Windows and `python3` elsewhere; set `PYTHON` to use another one (a venv's, for example).
 

@@ -2,7 +2,7 @@
 
 **Goal:** run a Pydantic AI agent on Leeway's MCP server and see Leeway's "parked for the owner" arrive as Pydantic AI's own human-in-the-loop: a **deferred tool call** (`ApprovalRequired` → `DeferredToolRequests`). A payment Leeway refuses comes back as a **tool error the model sees** (`ToolFailed`). Approving the deferred call in the app never approves the spend: only the owner's approval in Leeway does.
 
-The guard is the `leeway-guard` package (preview, not on PyPI yet), `leeway_guard.pydantic_ai`; the example's `requirements.txt` installs it from this repository. Runnable example: [`examples/adapters/python/pydantic-ai/`](../../examples/adapters/python/pydantic-ai/). Reference: [ADAPTERS.md, Python](../ADAPTERS.md#python-leeway-guard-preview), [the package README](../../python/leeway-guard/README.md#pydantic-ai).
+The guard is the `leeway-guard` package (preview, not on PyPI yet), `leeway_guard.pydantic_ai`; it is installed from a checkout of this repository at the release tag (the example's `requirements.txt` points at the checkout's `python/leeway-guard`). Runnable example: [`examples/adapters/python/pydantic-ai/`](../../examples/adapters/python/pydantic-ai/). Reference: [ADAPTERS.md, Python](../ADAPTERS.md#python-leeway-guard-preview), [the package README](../../python/leeway-guard/README.md#pydantic-ai).
 
 ## Prerequisites
 
@@ -14,7 +14,7 @@ The guard is the `leeway-guard` package (preview, not on PyPI yet), `leeway_guar
 **1. Get the example.**
 
 ```bash
-git clone https://github.com/Leeway-mcp/Leeway-mcp.git
+git clone --branch v1.4.0 https://github.com/Leeway-mcp/Leeway-mcp.git
 cd Leeway-mcp/server && npm ci
 cd ../examples/adapters/python/pydantic-ai
 python -m venv .venv
@@ -144,9 +144,13 @@ From 1.4.0, `npx leeway-mcp new pydantic-ai my-agent` writes this flow as a proj
 npx leeway-mcp new pydantic-ai my-agent
 cd my-agent
 npm install                                  # the project's pinned leeway-mcp
-python -m pip install -r requirements.txt    # Python 3.11+; leeway-guard from a checkout until it is on PyPI
+git clone --branch v1.4.0 https://github.com/Leeway-mcp/Leeway-mcp     # leeway-guard is not on PyPI yet:
+pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"             # install it from the release tag first,
+pip install -r requirements.txt              # then the rest (Python 3.11+, a venv is best)
 npm run offline                              # no network at all; npm start reads Base Sepolia
 ```
+
+`new` prints these steps with the tag of the version you ran it with.
 
 `npm test` runs the project's pytest suite (the testnet check, the environment the Leeway processes get, the stub, and the offline run end to end). The project's README lists every file and its safety rules.
 

@@ -47,7 +47,13 @@ const done = (code) => { try { fs.rmSync(scratch, { recursive: true, force: true
 /* ---------- 1. new ---------- */
 const made = spawnSync(process.execPath, ['--require', guard, path.join(PKG, 'src', 'index.js'), 'new', 'pydantic-ai', 'demo'], { cwd: work, env, encoding: 'utf8', timeout: 60_000 });
 check('`leeway-mcp new pydantic-ai demo`: exit 0, no socket', made.status === 0 && !/GUARD/.test(made.stderr), `${made.status} ${made.stderr}`);
-check('...prints the next three commands and the Python step', /Next:\n {2}cd demo\n {2}npm install\n {2}npm start\n/.test(made.stdout.replace(/\r/g, '')) && /requirements\.txt/.test(made.stdout), made.stdout);
+{
+  // the Python steps in order: leeway-guard from the repository at this version's tag (not on PyPI yet), then the rest
+  const v = N.runningVersion();
+  const want = ['cd demo', 'npm install', `git clone --branch v${v} https://github.com/Leeway-mcp/Leeway-mcp`, 'pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"', 'pip install -r requirements.txt', 'npm start'];
+  check('...prints the Next steps with the Python install: clone at the version tag, leeway-guard from it, then requirements.txt', made.stdout.replace(/\r/g, '').includes(`Next:\n${want.map((c) => `  ${c}`).join('\n')}\n`), made.stdout);
+  check('...the tutorial it names is a GitHub URL, not a path inside the repository', made.stdout.includes('Tutorial: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/pydantic-ai.md') && !/Tutorial: docs\//.test(made.stdout), made.stdout);
+}
 const demo = path.join(work, 'demo');
 const manifest = JSON.parse(fs.readFileSync(path.join(SERVER, 'templates', N.MANIFEST_FILE), 'utf8'))['pydantic-ai'] ?? {};
 const want = Object.keys(manifest).map((r) => r.replace(/(^|\/)_gitignore$/, '$1.gitignore')).sort();

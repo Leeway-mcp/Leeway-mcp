@@ -330,6 +330,8 @@ const snap = (d) => tree(d).map((r) => { const a = path.join(d, ...r.replace(/\/
   const made = cli(['new', 'x402-agent', 'demo'], { allow: demo });
   check('CLI `new x402-agent demo`: exit 0, no socket, writes only inside demo/ (and its temporary build folder, gone afterwards)', made.status === 0 && !/GUARD/.test(made.stderr) && JSON.stringify(fs.readdirSync(cliWork)) === '["demo"]', `${made.status} ${made.stderr}`);
   check('...prints the folder, the pinned version and the next three commands', made.stdout.includes(`Created x402-agent in ${demo}`) && made.stdout.includes(`leeway-mcp pinned to ${VERSION}`) && made.stdout.replace(/\r/g, '').includes('Next:\n  cd demo\n  npm install\n  npm start\n'), made.stdout);
+  check('...the tutorial it names is a GitHub URL (the project lives outside the repository), never a relative docs/ path', made.stdout.includes('Tutorial: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/x402-agent.md') && !/Tutorial: docs\//.test(made.stdout), made.stdout);
+  check('every template note names its tutorial as a GitHub URL to a file that exists in docs/tutorials', Object.values(N.TEMPLATES).every((t) => { const m = /Tutorial: https:\/\/github\.com\/Leeway-mcp\/Leeway-mcp\/blob\/main\/(docs\/tutorials\/[\w.-]+\.md)$/.exec(t.note); return m && fs.existsSync(path.join(N.TEMPLATES_DIR, '..', '..', ...m[1].split('/'))); }), Object.values(N.TEMPLATES).map((t) => t.note.split('Tutorial: ')[1]).join(', '));
   const shipped = tree(path.join(N.TEMPLATES_DIR, 'x402-agent')).map((r) => r.replace(/(^|\/)_gitignore$/, '$1.gitignore')).sort();
   check('...every template file, nothing else', JSON.stringify(tree(demo).sort()) === JSON.stringify(shipped), tree(demo).join(' '));
   check('...package.json: leeway-mcp pinned exactly', (() => { try { return JSON.parse(fs.readFileSync(path.join(demo, 'package.json'), 'utf8')).dependencies['leeway-mcp'] === VERSION; } catch { return false; } })());
@@ -401,7 +403,9 @@ const SETTINGS_FILES = new Set(['settings.ts', 'settings.py']);
     total += s;
     check(`template ${name}: ${s} bytes, within the ${TEMPLATE_BUDGET_BYTES}-byte budget`, s <= TEMPLATE_BUDGET_BYTES);
     const t = N.TEMPLATES[name];
-    check(`template ${name}: a valid name, a description and three next commands`, N.NAME_RE.test(name) && typeof t.description === 'string' && t.description.length <= 100 && Array.isArray(t.next) && t.next.length === 3 && t.next[0] === 'cd {dir}');
+    // three next commands (cd, npm install, run); pydantic-ai adds its Python install between install and run
+    const steps = name === 'pydantic-ai' ? 6 : 3;
+    check(`template ${name}: a valid name, a description and ${steps} next commands`, N.NAME_RE.test(name) && typeof t.description === 'string' && t.description.length <= 100 && Array.isArray(t.next) && t.next.length === steps && t.next[0] === 'cd {dir}' && t.next[1] === 'npm install' && /^npm (start|run \w+)$/.test(t.next.at(-1)));
     let tp = null; try { tp = JSON.parse(fs.readFileSync(path.join(dir, name, 'package.json'), 'utf8')); } catch { /* checked */ }
     check(`template ${name}: package.json depends on leeway-mcp "${N.VERSION_PLACEHOLDER}" (pinned on copy)`, tp?.dependencies?.['leeway-mcp'] === N.VERSION_PLACEHOLDER);
     const exact = Object.entries({ ...tp?.dependencies, ...tp?.devDependencies }).filter(([k]) => k !== 'leeway-mcp').every(([, v]) => /^\d+\.\d+\.\d+$/.test(v));
