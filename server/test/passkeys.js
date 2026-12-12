@@ -621,6 +621,35 @@ check('N-1 setup: a new owner-signed passkey can approve', active5());
   check('N-1: the ledger still verifies with signed, forged, replayed and unsigned revocations in it', policy.verifyLedger().ok);
 }
 
+{
+  // the emergency path: no passphrase at hand (`passkey revoke <id> --unsigned`), signed later (`--resign`)
+  const A9 = new SoftAuth(-7);
+  const en9 = await enroll(A9, 'spare');
+  const e9 = passkeys.confirmEnrollment(en9.token, { code: en9.code, signer });
+  const r90 = newReq(90), g90 = await openApprove(r90);
+  const p90 = await postPk(g90, A9.assert({ challenge: g90.challenge, rpId: 'localhost', origin: D }));
+  const r91 = newReq(91), g91 = await openApprove(r91);
+  const msg = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+  check('emergency revoke: without a signer and without --unsigned it is refused and names --unsigned', /--unsigned/.test(msg(() => passkeys.revokePasskey(e9.cred.slice(0, 10)))));
+  check('emergency revoke: --resign on a passkey that is not revoked is refused', /is not revoked/.test(msg(() => passkeys.revokePasskey(e9.cred.slice(0, 10), { signer, resign: true }))));
+  const u9 = passkeys.revokePasskey(e9.cred.slice(0, 10), { unsigned: true, reason: 'phone lost' });
+  const ent9 = ledger().filter((x) => x.kind === 'passkey_revoked' && x.cred === e9.cred);
+  const use90 = consume(r90.id, params(90));
+  const p91 = await postPk(g91, A9.assert({ challenge: g91.challenge, rpId: 'localhost', origin: D }));
+  check('emergency revoke: --unsigned (owner key on) writes one unsigned entry, no copy in passkeys.json', !u9.signed && ent9.length === 1 && !('proof' in ent9[0]) && ent9[0].label === 'spare' && !(JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8')).revocations ?? []).some((x) => x.cred === e9.cred));
+  check('emergency revoke: it blocks use: an approved, unused request it signed is void and its assertion is refused', p90.status === 200 && /no valid owner signature/.test(use90 || '') && p91.status === 403 && /revoked/.test(p91.html) && getApproval(r91.id).status === 'pending');
+  check('emergency revoke: a second --unsigned revoke adds nothing (refused)', /already revoked/.test(msg(() => passkeys.revokePasskey(e9.cred, { unsigned: true }))));
+  const docE = []; await doctor({ env: process.env, out: (l) => docE.push(l) });
+  const docEText = docE.join('\n');
+  check('emergency revoke: doctor warns it is unsigned and how to sign it (--resign)', new RegExp(`passkey revocation.*${e9.cred.slice(0, 12)}.*unsigned ledger entry`).test(docEText) && new RegExp(`passkey revoke --resign ${e9.cred.slice(0, 12)}`).test(docEText));
+  check('emergency revoke: --resign needs the owner passphrase (signer)', /needs the owner passphrase/.test(msg(() => passkeys.revokePasskey(e9.cred.slice(0, 10), { resign: true }))));
+  const s9 = passkeys.revokePasskey(e9.cred.slice(0, 10), { signer, resign: true }); // by prefix, though it left passkeys.json
+  const recs9 = revOf(e9.cred);
+  check('emergency revoke: --resign adds the owner-signed record (ledger and passkeys.json), still revoked', s9.signed && s9.label === 'spare' && recs9.some((x) => x.source === 'ledger' && x.status === 'signed' && x.anchored) && recs9.some((x) => x.source === 'store' && x.status === 'signed') && !passkeys.activeCredentials().some((k) => k.cred === e9.cred) && /no valid owner signature/.test(consume(r90.id, params(90)) || ''));
+  const docS = []; await doctor({ env: process.env, out: (l) => docS.push(l) });
+  check('emergency revoke: after --resign the unsigned warning is gone (no note, no doctor row)', recs9.every((x) => x.note === null) && !new RegExp(`passkey revocation.*${e9.cred.slice(0, 12)}`).test(docS.join('\n')));
+  check('emergency revoke: --resign twice is refused', /already revoked with an owner signature/.test(msg(() => passkeys.revokePasskey(e9.cred, { signer, resign: true }))));
+}
 /* ---------- red team NEW-3: stored-proof checks when the approval is used ---------- */
 const USE_MS = 10 * 60_000;
 // a passkey approval written by hand: approvals.json says approved with `proof`, the ledger holds `rec` (as a decide() that

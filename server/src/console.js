@@ -221,7 +221,7 @@ function passkeyChecks(env, { ok, warn, bad }) {
   try { revs = passkeyRevocations() ?? []; } catch { /* the ledger rows report it */ }
   for (const x of revs.filter((r) => r.note)) {
     const hint = x.status === 'invalid' ? 'if you did not write it, something with access to the ledger or passkeys.json did: run `leeway-mcp ledger verify`, and `leeway-mcp passkey revoke <id>` (owner passphrase) if that passkey should be revoked'
-      : x.status === 'unsigned' ? 'if you revoked it yourself before 1.5.0, nothing to do; if not, something with access to the ledger did: a revoked passkey never comes back, enroll a new one'
+      : x.status === 'unsigned' ? `if you revoked it yourself (\`--unsigned\`, or before 1.5.0), sign it now: \`leeway-mcp passkey revoke --resign ${String(x.cred).slice(0, 12)}\` (owner passphrase); if not, something with access to the ledger did: a revoked passkey never comes back, enroll a new one`
         : 'compare the ledger with a copy kept off this machine (`leeway-mcp ledger verify`); the passkey stays revoked';
     warn('passkey revocation', `${String(x.cred).slice(0, 12)} (${x.label || 'no label'}): ${x.note}`, hint);
   }

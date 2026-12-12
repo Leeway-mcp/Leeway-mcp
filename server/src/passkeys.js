@@ -162,9 +162,11 @@ export function passkeyRevocations() {
   const led = passkeyLedger();
   if (!led) return null;
   const keyed = ownerKeyConfigured();
+  // an unsigned revocation the owner has since signed (passkey revoke --resign) needs no warning any more
+  const signedFor = new Set(led.revocationRecords.filter((x) => x.status === 'signed').map((x) => x.cred));
   return led.revocationRecords.map((x) => ({ ...x, note:
     x.status === 'invalid' ? (x.source === 'ledger' ? `ledger entry ${x.seq} revokes it with an owner signature that does not verify: ignored (it revokes nothing)` : 'passkeys.json holds a revocation whose owner signature does not verify: ignored')
-      : x.status === 'unsigned' && keyed ? `revoked by an unsigned ledger entry (${x.seq}): honoured, since revoking more is safe; written before 1.5.0, or by something other than \`passkey revoke\``
+      : x.status === 'unsigned' && keyed && !signedFor.has(x.cred) ? `revoked by an unsigned ledger entry (${x.seq}): honoured, since revoking more is safe; written by \`passkey revoke --unsigned\`, before 1.5.0, or by something else that can write the ledger`
         : x.status === 'signed' && x.source === 'ledger' && !x.anchored ? `its owner-signed revocation (entry ${x.seq}) does not follow the ledger entry it was signed after: the ledger was rewritten around it, or it was copied from another ledger (still revoked)`
           : x.source === 'store' && x.counts && !x.inLedger ? 'passkeys.json holds an owner-signed revocation the ledger does not: the ledger may have been rewritten (still revoked)'
             : null }));
@@ -453,30 +455,43 @@ export function confirmEnrollment(token, { code, signer = null, now = Date.now()
  * label. Records passkey_revoked in the ledger first, then removes it from passkeys.json. With an owner key (since 1.5.0,
  * red team N-1) it needs the owner passphrase (`signer`, the unlocked owner key): the entry carries the owner's signature
  * over revokePayload (the credential id hash, label, reason, time and the ledger head it follows), and a copy of the signed
- * revocation stays in passkeys.json. Without an owner key the entry is unsigned, as before. A passkey revoked only by an
- * unsigned entry can be revoked again with the owner key (the signed revocation is the one that stands). Returns
- * { cred, label, signed }.
+ * revocation stays in passkeys.json. Without an owner key the entry is unsigned, as before.
+ * `unsigned` (CLI --unsigned, an emergency without the passphrase): with an owner key, writes an unsigned entry anyway. It
+ * counts like any unsigned revocation, and doctor asks the owner to sign it later. `resign` (CLI --resign): adds the
+ * owner-signed record for a passkey that is already revoked by an unsigned entry (it needs `signer`). A passkey revoked
+ * only by unsigned or invalid entries can be revoked again with the owner key (the signed revocation is the one that
+ * stands); such a passkey may be named by a 6+ character prefix of its id, also once it left passkeys.json.
+ * Returns { cred, label, signed }.
  */
-export function revokePasskey(ref, { reason = null, signer = null, now = Date.now() } = {}) {
+export function revokePasskey(ref, { reason = null, signer = null, unsigned = false, resign = false, now = Date.now() } = {}) {
   const r = String(ref ?? '').trim();
-  if (!r) throw new Error('usage: leeway-mcp passkey revoke <id or label>');
+  if (!r) throw new Error('usage: leeway-mcp passkey revoke <id or label> [--unsigned] | passkey revoke --resign <id>');
   const keyed = ownerKeyConfigured();
-  if (keyed && (!signer || typeof signer !== 'object')) throw new Error('an owner key is configured: revoking a passkey needs the owner passphrase (it signs the revocation)');
+  if (unsigned && resign) throw new Error('--unsigned and --resign exclude each other');
+  if (resign && !keyed) throw new Error('--resign signs a revocation with the owner key: no owner key is configured');
+  const sig = keyed && !unsigned;
+  if (sig && (!signer || typeof signer !== 'object')) throw new Error('an owner key is configured: revoking a passkey needs the owner passphrase (it signs the revocation); in an emergency without it, `passkey revoke <id> --unsigned` records an unsigned revocation you can sign later with --resign');
   const store = readStore();
   let hits = store.credentials.filter((e) => typeof e.cred === 'string' && (r.length >= 6 && e.cred.startsWith(r.toLowerCase())));
   if (!hits.length) hits = store.credentials.filter((e) => e.label === r);
   const led = passkeyLedger(store);
-  // a passkey known only to the ledger (passkeys.json lost or replaced): revoke it by its full id
-  if (!hits.length && CRED_RE.test(r) && led?.enrolled.has(r)) hits = [{ cred: r, label: '' }];
+  // a passkey known only to the ledger (passkeys.json lost or replaced, or already removed by a revocation): by its full id,
+  // or by a unique 6+ character prefix of a revoked one (to sign a revocation recorded without the passphrase)
+  if (!hits.length && CRED_RE.test(r) && (led?.enrolled.has(r) || led?.revokedAny.has(r))) hits = [{ cred: r, label: '' }];
+  if (!hits.length && r.length >= 6 && led) {
+    const ids = [...led.revokedAny].filter((c) => c.startsWith(r.toLowerCase()));
+    hits = ids.map((c) => ({ cred: c, label: led.revocationRecords.filter((x) => x.cred === c && x.label).at(-1)?.label ?? '' }));
+  }
   if (!hits.length) throw new Error(`no passkey matches ${r}`);
   if (hits.length > 1) throw new Error(`${hits.length} passkeys match ${r}: use more of the id`);
   const [e] = hits;
+  if (resign && !led?.revoked.has(e.cred)) throw new Error(`passkey ${e.cred} is not revoked: revoke it with \`passkey revoke ${e.cred}\``);
   // with an owner key only an owner-signed revocation makes a second one pointless: an unsigned or forged entry someone
-  // else wrote must not stop the owner from recording their own
-  const done = keyed ? led?.revocationRecords.some((x) => x.cred === e.cred && x.status === 'signed') : led?.revoked.has(e.cred);
-  if (done) throw new Error(`passkey ${e.cred} is already revoked`);
+  // else wrote must not stop the owner from recording their own. An unsigned revocation on top of any counted one adds nothing
+  const done = sig ? led?.revocationRecords.some((x) => x.cred === e.cred && x.status === 'signed') : led?.revoked.has(e.cred);
+  if (done) throw new Error(`passkey ${e.cred} is already revoked${sig ? ' with an owner signature' : ''}`);
   const label = String(e.label ?? '');
-  const sign = keyed ? (body) => ({ via: 'owner', sig: signAsOwner(signer, revokePayload(body)) }) : null;
+  const sign = sig ? (body) => ({ via: 'owner', sig: signAsOwner(signer, revokePayload(body)) }) : null;
   const entry = recordPasskeyEvent('passkey_revoked', { cred: e.cred, label, reason, ...(sign && { sign }) }, now);
   store.credentials = store.credentials.filter((x) => x.cred !== e.cred);
   delete store.counters[e.cred];

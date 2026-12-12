@@ -133,6 +133,8 @@ npx leeway-mcp passkey add --label phone            # in a terminal; asks for th
 #   open the printed link on the device that will hold the passkey, create it, type the code the page shows (XXXXX-XXXXX) back in
 npx leeway-mcp passkey list                         # which passkeys can approve, which cannot and why
 npx leeway-mcp passkey revoke <id or label>         # lost device: asks for the owner passphrase if an owner key is set (it signs the revocation); approves nothing from then on
+npx leeway-mcp passkey revoke <id> --unsigned       # emergency without the passphrase: counts at once, doctor warns until you sign it
+npx leeway-mcp passkey revoke --resign <id>         # signs that revocation later (owner passphrase)
 ```
 
 - **Where it works.** Browsers allow passkeys only on `https://` with a domain name, or on `http://localhost`. An IP address (`http://127.0.0.1:…`) does not work; `doctor` says so. The passkey belongs to that address: change the domain and you enroll again. From a laptop you can use your phone's passkey through the browser's QR flow.
