@@ -159,9 +159,23 @@ section('facts from the observations');
   check('an observed max of 0 and a paid live price: capped at 1,000,000%', facts(zero, 'https://free.example/x', { amount: '1' }).policy.price_over_max_pct === 1_000_000);
   check('a 2.0.x entry: its current accepts are an observation (min = max = amount)', facts(idx, 'https://legacy.example/data', { amount: '15000' }).policy.price_over_max_pct === 50);
 
-  check('a host where the index observed pay-to addresses and no change: pay_to_changed_days false (known)', a.policy.pay_to_changed_days === false);
-  check('a host whose pay-to changed 3 days ago: 3', facts(idx, 'https://moved.example/data').policy.pay_to_changed_days === 3);
+  check('a host observed for 60 days with no change: 60, as a lower bound (no "false" any more)', a.policy.pay_to_changed_days === 60 && a.policy.pay_to_changed_days_exact === undefined, JSON.stringify(a.policy));
+  check('a host whose pay-to changed 3 days ago: 3, exact', facts(idx, 'https://moved.example/data').policy.pay_to_changed_days === 3 && facts(idx, 'https://moved.example/data').policy.pay_to_changed_days_exact === true);
   check('a host whose pay-to changed 40 days ago: 40', facts(idx, 'https://oldmove.example/data').policy.pay_to_changed_days === 40);
+  // the first observation bounds what the index can know
+  const young = parsedOf(indexDoc({ endpoints: [obs('https://new.example/x', { extra: { first_seen_at: iso(DAY), pay_to_seen: [{ network: 'eip155:84532', pay_to: PAY_TO, first_seen_at: iso(DAY), last_seen_at: iso(3600_000) }] } })] }));
+  const yf = facts(young, 'https://new.example/x');
+  check('a host first observed 1 day ago with no change: 1 as a lower bound, never "no change"', yf.policy.pay_to_changed_days === 1 && yf.policy.pay_to_changed_days_exact === undefined && yf.display.host.pay_to_changed_days_is_lower_bound === true, JSON.stringify(yf.policy));
+  const yd = PF.applyRules(PF.validatePolicy({ version: 1, rules: RULES }).doc, { type: 'x402', chain: 'base-sepolia', counterparty: 'new.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(yf.policy) });
+  check('the max-14 rule on that new host: unknown (the history is too short), so it applies (deny), the reason says so', yd.decision === 'deny' && yd.reasons.some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days>=1 unknown \(unknown: fail closed\)/.test(r)), JSON.stringify(yd.reasons));
+  const late = parsedOf(indexDoc({ endpoints: [obs('https://late.example/a', { changed: iso(30 * DAY) }), obs('https://late.example/b', { extra: { first_seen_at: iso(2 * DAY) } })] }));
+  const lf = facts(late, 'https://late.example/a');
+  check('a change 30 days ago, but another endpoint of the origin first observed 2 days ago: 2, a lower bound', lf.policy.pay_to_changed_days === 2 && lf.policy.pay_to_changed_days_exact === undefined, JSON.stringify(lf.policy));
+  const fromSeen = parsedOf(indexDoc({ endpoints: [obs('https://fs.example/x', { extra: { first_seen_at: undefined, pay_to_seen: [{ network: 'eip155:84532', pay_to: PAY_TO, first_seen_at: iso(5 * DAY), last_seen_at: iso(DAY) }] } })] }));
+  check('no first_seen_at: the earliest pay-to observation is the first observation', facts(fromSeen, 'https://fs.example/x').policy.pay_to_changed_days === 5 && facts(fromSeen, 'https://fs.example/x').policy.pay_to_changed_days_exact === undefined);
+  const noFirst = parsedOf(indexDoc({ endpoints: [obs('https://nf.example/x', { extra: { first_seen_at: undefined, pay_to_seen: [{ network: 'eip155:84532', pay_to: PAY_TO }] } })] }));
+  check('no change and no first observation at all: unknown', facts(noFirst, 'https://nf.example/x').policy.pay_to_changed_days === null);
+  check('the approval line says "at least" for a lower bound', /host pay-to unchanged for at least 1 d/.test(IX.factsLine(yf.display)) && yf.display.host.pay_to_changed_days_is_lower_bound === true, IX.factsLine(yf.display));
   check('a 2.0.x entry (no pay_to_last_changed_at): unknown', facts(idx, 'https://legacy.example/data').policy.pay_to_changed_days === null);
   check('one endpoint of the host without the field makes the host unknown (the latest change could be newer)', facts(idx, 'https://mixed.example/a').policy.pay_to_changed_days === null);
   check('an endpoint with no observed pay-to says nothing about its host', facts(idx, 'https://quiet.example/x').policy.pay_to_changed_days === null);
@@ -183,7 +197,7 @@ section('signed index, pinned publisher key, tampering');
   const ok = await IX.loadIndex({ env, now: NOW });
   check('signed with the pinned key: ok and marked signed', ok.status === 'ok' && ok.signed === true, JSON.stringify({ s: ok.status, e: ok.error }));
   const f = await IX.x402IndexFacts({ url: 'https://shop.example/data', payTo: PAY_TO, network: 'base-sepolia', amount: '10000', asset: USDC_SEPOLIA, scheme: 'exact', env, now: NOW });
-  check('the new facts are known from a signed index', f.policy.status === 'ok' && f.policy.pay_to_seen_for_endpoint === true && f.policy.pay_to_seen_for_host === true && f.policy.price_over_max_pct === 0 && f.policy.pay_to_changed_days === false && f.display.signed === true);
+  check('the new facts are known from a signed index', f.policy.status === 'ok' && f.policy.pay_to_seen_for_endpoint === true && f.policy.pay_to_seen_for_host === true && f.policy.price_over_max_pct === 0 && f.policy.pay_to_changed_days === 60 && f.policy.pay_to_changed_days_exact === undefined && f.display.signed === true);
 
   // tampering: one changed pay-to observation, signature left as it was
   const bytes = fs.readFileSync(goodIndex);
@@ -250,7 +264,7 @@ section('each rule');
 {
   const doc = activePolicyFile().doc;
   const x = (f) => ({ type: 'x402', chain: 'base-sepolia', assets: ['usdc'], counterparty: 'shop.example', parties: [], valueUsd: 0.01, at: NOW, ...(f !== undefined && { x402Index: PF.normIndexFacts(f) }) });
-  const good = { status: 'ok', pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false };
+  const good = { status: 'ok', pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: 60 };
   const r0 = PF.applyRules(doc, x(good));
   check('pay-to seen, price within range, no change observed: no rule matches (the environment decides)', r0.decision === 'allow' && r0.matched.length === 0, JSON.stringify(r0));
   const r1 = PF.applyRules(doc, x({ ...good, pay_to_seen_for_endpoint: false }));
@@ -260,11 +274,22 @@ section('each rule');
   check('price 30% above the observed max (rule: at least 25%): park', r2.decision === 'needs_approval' && r2.reasons.some((s) => /park-price-jump.*price_over_max_pct=30/.test(s)));
   check('price 24.99% above: no park', PF.applyRules(doc, x({ ...good, price_over_max_pct: 24.99 })).decision === 'allow');
   check('price exactly 25% above: park (min is inclusive)', PF.applyRules(doc, x({ ...good, price_over_max_pct: 25 })).decision === 'needs_approval');
-  const r3 = PF.applyRules(doc, x({ ...good, pay_to_changed_days: 3 }));
+  const r3 = PF.applyRules(doc, x({ ...good, pay_to_changed_days: 3, pay_to_changed_days_exact: true }));
   check('host pay-to changed 3 days ago (rule: within 14): deny', r3.decision === 'deny' && r3.reasons.some((s) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days=3$/.test(s)), JSON.stringify(r3.reasons));
-  check('changed 14 days ago: deny (max is inclusive); 14.1 days: no', PF.applyRules(doc, x({ ...good, pay_to_changed_days: 14 })).decision === 'deny' && PF.applyRules(doc, x({ ...good, pay_to_changed_days: 14.1 })).decision === 'allow');
-  check('changed 40 days ago: no rule', PF.applyRules(doc, x({ ...good, pay_to_changed_days: 40 })).decision === 'allow');
-  check('"false" is a value only pay_to_changed_days takes; elsewhere it is unknown', PF.normIndexFacts({ status: 'ok', price_over_max_pct: false, pay_to_changed_days: false }).price_over_max_pct === null && PF.normIndexFacts({ status: 'ok', pay_to_changed_days: false }).pay_to_changed_days === false);
+  const exact = { ...good, pay_to_changed_days_exact: true };
+  check('changed 14 days ago: deny (max is inclusive); 14.1 days: no', PF.applyRules(doc, x({ ...exact, pay_to_changed_days: 14 })).decision === 'deny' && PF.applyRules(doc, x({ ...exact, pay_to_changed_days: 14.1 })).decision === 'allow');
+  check('changed 40 days ago: no rule', PF.applyRules(doc, x({ ...exact, pay_to_changed_days: 40 })).decision === 'allow');
+  // a lower bound: decided only when every value from it up gives the same answer
+  check('unchanged for at least 14.1 days (rule max 14): decided, no rule', PF.applyRules(doc, x({ ...good, pay_to_changed_days: 14.1 })).decision === 'allow');
+  check('unchanged for at least 14 or 3 days (rule max 14): unknown, the rule applies (deny)', [14, 3, 0].every((d) => PF.applyRules(doc, x({ ...good, pay_to_changed_days: d })).decision === 'deny'));
+  const minRule = PF.validatePolicy({ version: 1, rules: [{ name: 'm', when: { action: 'x402', x402_index: { pay_to_changed_days: { min: 30 } } }, effect: 'needs_approval' }, { name: 'a', when: { action: 'x402', x402_index: { pay_to_changed_days: { min: 30 } } }, effect: 'allow' }] }).doc;
+  check('a min rule: at least 40 days matches; at least 5 days is unknown, so the restricting rule applies and the allow rule does not', PF.applyRules(minRule, x({ ...good, pay_to_changed_days: 40 })).decision === 'needs_approval' && PF.applyRules(minRule, x({ ...good, pay_to_changed_days: 5 })).decision === 'needs_approval' && PF.applyRules(minRule, x({ ...good, pay_to_changed_days: 5 })).matched.length === 1);
+  const range = PF.validatePolicy({ version: 1, rules: [{ name: 'r', when: { action: 'x402', x402_index: { pay_to_changed_days: { min: 2, max: 10 } } }, effect: 'deny' }] }).doc;
+  check('a min-max range: at least 11 days fails for certain, at least 3 is unknown (applies)', PF.applyRules(range, x({ ...good, pay_to_changed_days: 11 })).decision === 'allow' && PF.applyRules(range, x({ ...good, pay_to_changed_days: 3 })).decision === 'deny');
+  check('"false" is no longer a value: unknown (fail closed) for every range fact', PF.normIndexFacts({ status: 'ok', price_over_max_pct: false, pay_to_changed_days: false }).price_over_max_pct === null && PF.normIndexFacts({ status: 'ok', pay_to_changed_days: false }).pay_to_changed_days === null && PF.applyRules(doc, x({ ...good, pay_to_changed_days: false })).decision === 'deny');
+  check('without the exact flag a value is a lower bound (stricter); the flag only travels with a known value and an index that answers', PF.applyRules(doc, x({ ...good, pay_to_changed_days: 3 })).decision === 'deny' && !('pay_to_changed_days_exact' in PF.normIndexFacts({ status: 'ok', pay_to_changed_days: null, pay_to_changed_days_exact: true })) && !('pay_to_changed_days_exact' in PF.normIndexFacts({ status: 'stale', pay_to_changed_days: 4, pay_to_changed_days_exact: true })) && !('pay_to_changed_days_exact' in PF.normIndexFacts({ status: 'ok', pay_to_changed_days: 4, pay_to_changed_days_exact: 'yes' })));
+  const fx = PF.fixtureInput({ action: 'x402', chain: 'base', counterparty: 'shop.example', value_usd: 0.01, at: '2026-12-02T15:00:00Z', x402_index: { pay_to_changed_days: 3, pay_to_changed_days_exact: true } }, 'case');
+  check('policy test fixtures take the exact flag', (fx.input ?? fx).x402Index?.pay_to_changed_days_exact === true, JSON.stringify(fx));
   const r4 = PF.applyRules(doc, x(undefined));
   check('index off: every rule applies (fail closed), the reason says off', r4.decision === 'deny' && r4.reasons.some((s) => /x402 index off: pay_to_seen_for_endpoint unknown \(unknown: fail closed\)/.test(s)), JSON.stringify(r4.reasons));
   const r5 = PF.applyRules(doc, x({ status: 'unavailable', error: 'HTTP 503' }));
@@ -293,7 +318,7 @@ section('off by default');
   })());
   // without a rule on x402_index, the index never changes a decision, whatever it says or whether it can be read
   const plain = PF.validatePolicy(JSON.parse(fs.readFileSync(plainPolicy, 'utf8'))).doc;
-  const states = [undefined, { status: 'ok', pay_to_seen_for_endpoint: false, pay_to_seen_for_host: false, price_over_max_pct: 900, pay_to_changed_days: 0 }, { status: 'ok', pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false }, { status: 'unavailable', error: 'x' }, { status: 'unverified' }, { status: 'stale' }];
+  const states = [undefined, { status: 'ok', pay_to_seen_for_endpoint: false, pay_to_seen_for_host: false, price_over_max_pct: 900, pay_to_changed_days: 0 }, { status: 'ok', pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: 400 }, { status: 'ok', pay_to_changed_days: 1 }, { status: 'ok', pay_to_changed_days: 1, pay_to_changed_days_exact: true }, { status: 'unavailable', error: 'x' }, { status: 'unverified' }, { status: 'stale' }];
   let same = true;
   for (const base of ['allow', 'needs_approval', 'deny']) {
     const want = PF.applyRules(plain, { type: 'x402', chain: 'base', counterparty: 'shop.example', valueUsd: 0.5, at: NOW }, { base });
@@ -336,7 +361,7 @@ section('the index never makes a decision looser');
     if (rnd() < 0.3) c.listed = rnd() < 0.5;
     return c;
   };
-  const knownFacts = () => ({ status: 'ok', listed: rnd() < 0.8, pay_to_seen_for_endpoint: rnd() < 0.5, pay_to_seen_for_host: rnd() < 0.5, price_over_max_pct: pick([0, 0, 5, 24.99, 25, 80, 1_000_000]), pay_to_changed_days: pick([false, false, 0, 3, 14, 40]) });
+  const knownFacts = () => ({ status: 'ok', listed: rnd() < 0.8, pay_to_seen_for_endpoint: rnd() < 0.5, pay_to_seen_for_host: rnd() < 0.5, price_over_max_pct: pick([0, 0, 5, 24.99, 25, 80, 1_000_000]), pay_to_changed_days: pick([0, 3, 14, 14.1, 40, 60, 400]), ...(rnd() < 0.5 && { pay_to_changed_days_exact: true }) });
   let cases = 0, worst = null;
   for (let i = 0; i < 500; i++) {
     const rules = Array.from({ length: 1 + Math.floor(rnd() * 3) }, (_, j) => ({ name: `r${j}`, when: { action: 'x402', x402_index: cond() }, effect: pick(['needs_approval', 'deny', 'allow']) }));
@@ -355,11 +380,19 @@ section('the index never makes a decision looser');
         if (RANK[ud] < RANK[base]) worst = { rules, u, base, ud, why: 'looser than the environment with unknown facts' };
         if (RANK[ud] < RANK[k]) worst = { rules, f, u, base, k, ud, why: 'unknown looser than known' };
       }
+      // a lower bound L never decides looser than any exact value it stands for (L or more)
+      const L = { ...f, pay_to_changed_days_exact: undefined };
+      const lb = PF.applyRules(d, x(L), { base }).decision;
+      for (const extra of [0, 0.1, 1, 10, 100, 1000]) {
+        cases++;
+        const ex = PF.applyRules(d, x({ ...f, pay_to_changed_days: Number((f.pay_to_changed_days + extra).toFixed(1)), pay_to_changed_days_exact: true }), { base }).decision;
+        if (RANK[lb] < RANK[ex]) worst = { rules, f, base, lb, ex, extra, why: 'a lower bound looser than an exact value it stands for' };
+      }
     }
   }
-  check(`property (${cases} cases): never looser than the environment, and an unknown, unsigned, stale or partial index never looser than a known one`, worst === null, JSON.stringify(worst));
+  check(`property (${cases} cases): never looser than the environment; an unknown, unsigned, stale, rolled-back or partial index never looser than a known one; a lower bound never looser than an exact value`, worst === null, JSON.stringify(worst));
   // the most favourable facts the index can give leave the environment's decision exactly as it was
-  const best = { status: 'ok', listed: true, pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: false };
+  const best = { status: 'ok', listed: true, pay_to_seen_for_endpoint: true, pay_to_seen_for_host: true, price_over_max_pct: 0, pay_to_changed_days: 400, pay_to_changed_days_exact: true };
   check('the most favourable facts never lift a decision: needs_approval and deny stay', ['needs_approval', 'deny'].every((base) => PF.applyRules(activePolicyFile().doc, { type: 'x402', chain: 'base', counterparty: 'shop.example', valueUsd: 0.2, at: NOW, x402Index: PF.normIndexFacts(best) }, { base }).decision === base));
 }
 
@@ -379,7 +412,7 @@ section('every use is in the decision reasons and the ledger');
   const ok = await pay('https://shop.example/data');
   check('seen pay-to, observed price, no change: paid inside the micro-allowance', ok.status === 'paid' && paid.length === 1, JSON.stringify(ok).slice(0, 400));
   const entry = readLedgerSpends().entries.at(-1);
-  check('the spend entry records the facts the decision used (status, the new facts)', entry?.action?.x402Index?.status === 'ok' && entry.action.x402Index.pay_to_seen_for_endpoint === true && entry.action.x402Index.pay_to_seen_for_host === true && entry.action.x402Index.price_over_max_pct === 0 && entry.action.x402Index.pay_to_changed_days === false, JSON.stringify(entry?.action));
+  check('the spend entry records the facts the decision used (status, the new facts)', entry?.action?.x402Index?.status === 'ok' && entry.action.x402Index.pay_to_seen_for_endpoint === true && entry.action.x402Index.pay_to_seen_for_host === true && entry.action.x402Index.price_over_max_pct === 0 && entry.action.x402Index.pay_to_changed_days === 60 && entry.action.x402Index.pay_to_changed_days_exact === undefined, JSON.stringify(entry?.action));
 
   const unseen = await pay('https://shop.example/data', { payTo: OTHER });
   const a1 = unseen.approval_id ? getApproval(unseen.approval_id) : null;
