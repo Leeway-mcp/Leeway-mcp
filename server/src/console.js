@@ -11,6 +11,8 @@ import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
 import { indexSetting, indexPubkey, loadIndex, STALE_MS } from './x402index.js';
 import { listApprovals, approvalsFile } from './approvals.js';
+import { lockHolder } from './lockfile.js';
+const LOCK_ROW_MS = 10_000; // doctor shows a lock held by another live process for longer than this
 import { idempotencyHealth, idempotencyDir } from './idempotency.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
@@ -608,11 +610,23 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else ok('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent · ${usd(r.remainingUsd)} left · ${r.lastHour.transactions} spends in the last hour`);
   if (!fs.existsSync(approvalsFile)) ok('approvals store', `${approvalsFile} (created on the first request)`);
   else {
-    try {
-      JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
-      const pending = listApprovals().filter((a) => a.status === 'pending').length;
-      ok('approvals store', `${approvalsFile} · ${pending} pending`);
-    } catch { bad('approvals store', `${approvalsFile} is not valid JSON`, 'move the file away; a new one is created on the next request'); }
+    let db, why = null;
+    try { db = JSON.parse(fs.readFileSync(approvalsFile, 'utf8')); } catch (e) { why = e instanceof SyntaxError ? 'is not valid JSON' : `cannot be read (${e.code ?? e.message})`; }
+    if (!why && !(db && typeof db === 'object' && Array.isArray(db.items))) why = 'is not an approvals store (valid JSON without an `items` list)';
+    if (why) bad('approvals store', `${approvalsFile} ${why}: every approval is refused until it is fixed`, 'restore it from a backup, or move it away; a new one is created on the next request');
+    else {
+      try {
+        const pending = listApprovals().filter((a) => a.status === 'pending').length;
+        ok('approvals store', `${approvalsFile} · ${pending} pending`);
+      } catch (e) { bad('approvals store', `${approvalsFile}: ${e.message}`, 'restore it from a backup, or move it away; a new one is created on the next request'); }
+    }
+  }
+  // a lock another live process has held for a while: every approval (approvals.json.lock) or every ledger write
+  // (ledger.jsonl.lock) waits for it, and gives up after 15 s (round 3)
+  for (const [name, lockFile] of [['approvals lock', `${approvalsFile}.lock`], ['ledger lock', `${ledger.stateFiles.ledgerLog}.lock`]]) {
+    const h = lockHolder(lockFile);
+    if (!h || h.abandoned || h.ageMs < LOCK_ROW_MS) continue;
+    warn(name, `${lockFile} held by pid ${h.pid ?? '?'} on ${h.host ?? 'an unknown host'} for ${Math.round(h.ageMs / 1000)} s (heartbeat ${Math.round(h.heartbeatMs / 1000)} s ago): ${name === 'approvals lock' ? 'approvals and decisions' : 'ledger writes, and so spends and approvals'} wait for it and are refused after 15 s`, 'if that process is hung, stop it; a lock whose process is gone, or whose heartbeat is 30 s old, is cleared by the next waiter');
   }
 
   // on-chain limits (0.8): permission state, allowance left, reset, expiry and renewal, ledger vs chain

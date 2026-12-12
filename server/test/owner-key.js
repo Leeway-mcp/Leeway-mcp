@@ -448,6 +448,23 @@ fs.rmSync(nk, { recursive: true, force: true });
   check('round 3: a temporary approvals.json file older than 5 minutes is removed on the next write, a recent one is left', !fs.existsSync(oldTmp) && fs.existsSync(newTmp));
   fs.rmSync(newTmp, { force: true });
 
+  // doctor: a lock held by another live process for a while; a valid JSON file that is not an approvals store
+  const ledgerLock = path.join(dir, 'ledger.jsonl.lock'), apLock = `${approvalsFile}.lock`;
+  const owner20 = JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'someone-else', started: new Date(Date.now() - 20_000).toISOString() });
+  fs.writeFileSync(apLock, owner20); fs.writeFileSync(ledgerLock, owner20);
+  const docL = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
+  fs.rmSync(apLock, { force: true }); fs.rmSync(ledgerLock, { force: true });
+  const outL = docL.stdout + docL.stderr;
+  check('round 3: doctor shows a held approvals lock and ledger lock with the holder\'s pid, host and age', new RegExp(`approvals lock.*held by pid ${process.pid} on ${os.hostname()} for (19|2\\d) s`).test(outL) && new RegExp(`ledger lock.*held by pid ${process.pid} on ${os.hostname()} for (19|2\\d) s`).test(outL), outL.split('\n').filter((l) => /lock/.test(l)).join(' | ').slice(0, 400));
+  const docFree = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
+  check('round 3: ... and no lock row when nothing holds them', !/approvals lock|ledger lock/.test(docFree.stdout + docFree.stderr));
+  const keep = fs.readFileSync(approvalsFile, 'utf8');
+  fs.writeFileSync(approvalsFile, '{}');
+  const docS = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
+  fs.writeFileSync(approvalsFile, '{"items": [');
+  const docJ = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
+  fs.writeFileSync(approvalsFile, keep);
+  check('round 3: doctor says "not an approvals store" for valid JSON without items, and "not valid JSON" for a broken file', /approvals store.*is not an approvals store/.test(docS.stdout + docS.stderr) && !/approvals store.*not valid JSON/.test(docS.stdout + docS.stderr) && /approvals store.*is not valid JSON/.test(docJ.stdout + docJ.stderr), (docS.stdout + docS.stderr).split('\n').filter((l) => /approvals store/.test(l)).join(' | '));
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');

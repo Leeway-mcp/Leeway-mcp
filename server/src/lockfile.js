@@ -168,6 +168,19 @@ export function withFileLock(fn, file, { waitMs = null } = {}) {
   }
 }
 
+/**
+ * Who holds lock `file` right now, for doctor (round 3): null when it is free or this process holds it; else { pid, host,
+ * ageMs (since it was taken, or since its last change when the owner is unreadable), heartbeatMs (since the last
+ * heartbeat), abandoned (a waiter would break it) }.
+ */
+export function lockHolder(file, now = Date.now()) {
+  if (held.has(file)) return null;
+  const info = inspect(file);
+  if (!info || info.gone) return null;
+  const o = info.owner, started = Date.parse(o?.started);
+  return { pid: Number.isInteger(o?.pid) ? o.pid : null, host: typeof o?.host === 'string' ? o.host : null, ageMs: Math.max(0, now - (Number.isFinite(started) ? started : info.mtimeMs)), heartbeatMs: Math.max(0, now - info.mtimeMs), abandoned: abandoned(info, now) };
+}
+
 /** Refreshes the heartbeat of every lock this process holds (at most once per LOCK.heartbeatMs). Cheap to call often. */
 export function lockHeartbeat() {
   if (!held.size) return;
