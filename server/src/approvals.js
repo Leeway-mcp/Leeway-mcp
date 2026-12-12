@@ -52,18 +52,23 @@ const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } c
 const write = (db) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(db, null, 2)); };
 
 // Cross-process lock around every read-modify-write, so two processes (stdio + HTTP) cannot both use
-// one approval. A stale lock (crashed writer) expires.
+// one approval. A stale lock (crashed writer) expires after 5 s, so nothing that can wait long runs under it (passkeys.js
+// notePasskeyUse runs after it: red team AH-1.5 re-check NF-2). The lock holds a random token, and the holder removes it
+// only while it still holds that token: a holder whose lock was broken as stale never removes the next holder's lock.
 function locked(fn, lock = file + '.lock') {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const token = crypto.randomBytes(12).toString('hex');
   for (let i = 0; ; i++) {
-    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
+    try { const fd = fs.openSync(lock, 'wx'); try { fs.writeSync(fd, token); } finally { fs.closeSync(fd); } break; } catch (e) {
       if (!LOCK_BUSY.has(e.code)) throw e; // Windows reports a lock file that is being deleted as EPERM/EBUSY
       try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
       if (i > 500) throw new Error(`approvals store is locked: ${lock}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
-  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
+  try { return fn(); } finally {
+    try { if (fs.readFileSync(lock, 'utf8') === token) fs.rmSync(lock, { force: true }); } catch { /* gone: broken as stale */ }
+  }
 }
 
 const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
@@ -238,7 +243,9 @@ export function listApprovals({ agent } = {}) {
  * link was issued for; a returned string refuses the decision with that message.
  */
 export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null, vote = null } = {}) {
-  return locked(() => {
+  // the passkey counter is noted after the approvals lock is released (it may wait for the passkeys.json lock: NF-2)
+  let noteUse = null;
+  const out = locked(() => {
     const db = read();
     const { a, error } = only(db.items, id);
     if (error) throw new Error(error);
@@ -294,9 +301,11 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // approval_decided is the record later checks read); a deny is always recorded (it only takes permission away)
     recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
     write(db);
-    if (pk && a.status === 'approved') notePasskeyUse(pk.proof.cred, pk.signCount);
+    if (pk && a.status === 'approved') noteUse = [pk.proof.cred, pk.signCount];
     return pub(a);
   });
+  if (noteUse) notePasskeyUse(...noteUse);
+  return out;
 }
 
 // Team mode: the request as stored must be a team request (its quorum recorded in the ledger); otherwise it was

@@ -31,7 +31,8 @@ const held = new Map(); // lock file -> { token, beat }
 const noLinkDirs = new Set(); // directories where a hard link failed: exclusive open and write there
 
 export class LockBusyError extends Error {
-  constructor(file) { super(`ledger is locked: ${file} is held by a running process (its heartbeat is fresh)`); this.code = 'ELOCKBUSY'; }
+  // the ledger's lock says "ledger is locked" (callers and tests match it); any other lock names its own file
+  constructor(file) { super(`${/^ledger\b/.test(path.basename(String(file))) ? 'ledger' : path.basename(String(file)).replace(/\.lock$/, '')} is locked: ${file} is held by a running process (its heartbeat is fresh)`); this.code = 'ELOCKBUSY'; }
 }
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -131,15 +132,18 @@ function create(file, tmp, body) {
   return true;
 }
 
-/** Runs fn while holding `file` (see above). Throws LockBusyError when the lock cannot be taken in LOCK.waitMs. */
-export function withFileLock(fn, file) {
+/**
+ * Runs fn while holding `file` (see above). Throws LockBusyError when the lock cannot be taken in LOCK.waitMs, or in
+ * `waitMs` when given (a best-effort caller that must not wait long, e.g. passkeys.js notePasskeyUse).
+ */
+export function withFileLock(fn, file, { waitMs = null } = {}) {
   if (held.has(file)) return fn(); // re-entrant: this process already holds it
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const token = randomBytes(12).toString('hex');
   const body = JSON.stringify({ pid: process.pid, host: HOST, token, started: new Date().toISOString() });
   let tmp = noLinkDirs.has(path.dirname(file)) ? null : `${file}.${process.pid}.${token}.new`;
   if (tmp) { try { fs.writeFileSync(tmp, body, { flag: 'wx' }); } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* */ } tmp = null; } }
-  const deadline = Date.now() + LOCK.waitMs;
+  const deadline = Date.now() + (Number.isFinite(waitMs) && waitMs >= 0 ? waitMs : LOCK.waitMs);
   try {
     for (;;) {
       if (create(file, tmp, body)) break;

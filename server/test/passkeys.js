@@ -899,6 +899,35 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
 }
 
 {
+  // re-check NF-2: the passkey counter is noted after the approvals lock is released, with a short wait for the
+  // passkeys.json lock (best effort: the ledger's counter is the durable one)
+  const pkLock = `${passkeys.passkeysFile}.lock`, apLock = `${approvalsFile}.lock`;
+  const K2 = new SoftAuth(-7);
+  const enK2 = await enroll(K2, 'nf2');
+  const eK2 = passkeys.confirmEnrollment(enK2.token, { code: enK2.code, signer });
+  const seen = [];
+  const link = fs.linkSync, open = fs.openSync;
+  const watch = (p) => { if (String(p) === pkLock) seen.push(fs.existsSync(apLock)); };
+  fs.linkSync = function (a, b) { watch(b); return link.apply(this, arguments); };
+  fs.openSync = function (p, f) { if (f === 'wx') watch(p); return open.apply(this, arguments); };
+  let p1;
+  try { const r = newReq(210), g = await openApprove(r); p1 = await postPk(g, K2.assert({ challenge: g.challenge, rpId: 'localhost', origin: D })); } finally { fs.linkSync = link; fs.openSync = open; }
+  check('NF-2: a passkey approval takes the passkeys.json lock only after the approvals lock is released', p1.status === 200 && seen.length >= 1 && seen.every((held) => !held), JSON.stringify(seen));
+  // another live holder of the passkeys.json lock: the approval does not wait for it, and its counter is in the ledger
+  fs.writeFileSync(pkLock, JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'someone-else', started: new Date().toISOString() }));
+  const before = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8')).counters?.[eK2.cred];
+  const r2 = newReq(211), g2 = await openApprove(r2);
+  const t0 = Date.now();
+  const p2 = await postPk(g2, K2.assert({ challenge: g2.challenge, rpId: 'localhost', origin: D }));
+  const ms = Date.now() - t0;
+  fs.rmSync(pkLock, { force: true });
+  const d2 = ledger().find((x) => x.kind === 'approval_decided' && x.approval === r2.id);
+  check('NF-2: with the passkeys.json lock held elsewhere, a passkey approval answers at once (no 15 s wait), the ledger keeps its counter', p2.status === 200 && ms < 2000 && d2?.passkey?.signCount === K2.count && JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8')).counters?.[eK2.cred] === before && !fs.existsSync(apLock), `${p2.status} in ${ms} ms`);
+  const r3 = newReq(212), g3 = await openApprove(r3);
+  const p3 = direct(g3, r3, K2.assert({ challenge: g3.challenge, rpId: 'localhost', origin: D, count: K2.count - 1 }));
+  check('NF-2: the counter noted only in the ledger still sets the floor', !p3.ok && /counter went backwards/.test(p3.error), p3.error || '');
+}
+{
   // F4: decide() refuses an approval when the ledger already holds a decision for that id; a deny is still recorded
   const P4 = new SoftAuth(-8, { counter: false });
   const en = await enroll(P4, 'f4');

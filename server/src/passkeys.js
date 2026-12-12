@@ -124,7 +124,7 @@ const writeStore = (d) => writeJson(passkeysFile, d);
  * whose copy is missing from passkeys.json gets its copy back (signed by the owner: it can only revoke more).
  * Never called under the ledger lock (and the ledger lock is never taken under this one, except to read).
  */
-function updateStore(fn, { keepCopies = true } = {}) {
+function updateStore(fn, { keepCopies = true, waitMs = null } = {}) {
   fs.mkdirSync(path.dirname(passkeysFile), { recursive: true, mode: 0o700 });
   return withFileLock(() => {
     const d = readStore();
@@ -132,7 +132,7 @@ function updateStore(fn, { keepCopies = true } = {}) {
     if (keepCopies) keepSignedCopies(d);
     writeStore(d);
     return true;
-  }, `${passkeysFile}.lock`);
+  }, `${passkeysFile}.lock`, { waitMs });
 }
 function keepSignedCopies(d) {
   if (!ownerKeyConfigured()) return;
@@ -491,15 +491,18 @@ export function verifyPasskeyProof(payload, proof, { atUse = false } = {}) {
 
 /**
  * After an approval: remembers the highest counter seen (the ledger's approval_decided entry is the durable copy). It only
- * raises that counter, on the store read under the lock (red team AH-1.5 F3): it never writes back anything else.
+ * raises that counter, on the store read under the lock (red team AH-1.5 F3): it never writes back anything else. Best
+ * effort with a short wait for the lock (red team AH-1.5 re-check NF-2): if another writer holds passkeys.json, the
+ * counter is not noted here and the ledger's copy stands. Called after the approvals lock is released (approvals.js).
  */
+export const NOTE_USE_WAIT_MS = 250;
 export function notePasskeyUse(cred, signCount) {
   try {
     updateStore((d) => {
       if (!(signCount > (Number(d.counters[cred]) || 0))) return false;
       d.counters[cred] = signCount;
       return true;
-    }, { keepCopies: false });
+    }, { keepCopies: false, waitMs: NOTE_USE_WAIT_MS });
   } catch { /* best effort: the ledger holds the counter too */ }
 }
 
