@@ -2,7 +2,7 @@
 // claimed the 1.0.0 image was published are caught, and the honest wording passes.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkImageClaims, imageClaims } from '../scripts/image-claims.mjs';
+import { checkImageClaims, imageClaims, imageClaimFiles, currentChangelogSections } from '../scripts/image-claims.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -12,6 +12,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const rows = checkImageClaims(root, { published: '' });
 const bad = rows.filter(([, ok]) => !ok);
 check(`committed site and docs claim no published image (${rows.length} files)`, rows.length >= 5 && bad.length === 0, bad.map(([n, , e]) => `${n}: ${e}`).join('; '));
+const names = imageClaimFiles(root).files.map((f) => f.file);
+for (const must of ['README.md', 'docs/ISOLATION.md', 'docs/ROADMAP.md', 'docs/THREAT_MODEL.md', 'docs/security/OWASP-MCP.md', 'docs/distribution/LISTINGS.md', 'site/developers.html'])
+  check(`checked: ${must}`, names.includes(must));
+check('checked: the unreleased CHANGELOG section', names.some((n) => /^CHANGELOG\.md \(/.test(n)));
 
 // 2. what the 1.0.0 docs said (all false: nothing was pushed) is caught
 const FALSE = [
@@ -35,6 +39,12 @@ const TRUE = [
   'The npm package is published on the registry.',
 ];
 for (const t of TRUE) check(`passes: "${t.slice(0, 60)}…"`, imageClaims(t).length === 0, imageClaims(t).join(' | '));
+
+// the changelog sections a reader takes as current: this version's and an unreleased one, nothing older
+const LOG = '# Changelog\n\n## Server\n\n### 1.4.0 (unreleased)\n\nA.\n\n#### Added\n\nB.\n\n### 1.3.0 · title (2026-12-XX)\n\nC.\n\n### 1.2.0 · old\n\nD.\n';
+const secs = currentChangelogSections(LOG, '1.3.0');
+check('changelog: the unreleased section (with its subsections) and the current version, not older ones',
+  secs.length === 2 && /A\.[\s\S]*B\./.test(secs[0].text) && !secs[0].text.includes('C.') && secs[1].text.includes('C.') && !secs.some((s) => s.text.includes('D.')), JSON.stringify(secs));
 
 // 4. an owner who has published one can say so
 check('LEEWAY_IMAGE_PUBLISHED skips the check', checkImageClaims(root, { published: '1.0.1' }).every(([, ok]) => ok));

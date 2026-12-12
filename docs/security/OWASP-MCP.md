@@ -97,7 +97,7 @@ This page maps Leeway against the [OWASP MCP Top 10](https://owasp.org/www-proje
 **What Leeway does today**
 - The server's runtime code does not start shell commands or child processes, and does not evaluate code. The only `child_process` use in the server package is the maintainer-run bundle build script (`server/scripts/build-mcpb.mjs`), which takes no agent input.
 - Every tool input is validated with zod schemas before any handler runs; addresses must match a 20-byte hex pattern and chains must be one of a fixed list (`server/src/tools.js`).
-- The Docker image (in review) runs as a non-root user on a distroless base with no shell.
+- The Docker image (`server/Dockerfile`; not published yet, build it from the checkout) runs as a non-root user (UID 65532, no login shell) on Node.js 24 Alpine pinned by digest, with npm and corepack removed from the runtime image.
 
 **Gaps**
 - None known. Reports welcome through [SECURITY.md](../../SECURITY.md).

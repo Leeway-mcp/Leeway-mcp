@@ -43,7 +43,7 @@ npx -y leeway-mcp try                          # a scripted agent against the re
 npx -y leeway-mcp new x402-agent my-agent      # a testnet project with an agent, limits and one approval (from 1.4.0)
 ```
 
-Other starters (`npx -y leeway-mcp new` lists them): `cloudflare-agent` (Cloudflare Agents' `withX402Client` with Leeway deciding each payment, preview), `pydantic-ai` (Python, a parked payment becomes a deferred tool call) and `mcp-budget` (Claude Code, Cursor and VS Code configs with testnet limits and one budget session).
+Other starters (`npx -y leeway-mcp new` lists them): `cloudflare-agent` (Cloudflare Agents' `withX402Client` with Leeway deciding each payment, preview), `pydantic-ai` (Python, a parked payment becomes a deferred tool call; it installs `leeway-guard` from a checkout, because that package is not on PyPI yet) and `mcp-budget` (Claude Code, Cursor and VS Code configs with testnet limits and one budget session).
 
 **Leeway** is open-source guardrails for AI agents that touch money. Agents can read markets, check risk, swap, pay for APIs and trade tokenized stocks, but every spend is **simulated first**, checked by **limits enforced in code**, and sent to **a human in Telegram** when it matters. The model never sees a private key.
 
@@ -286,7 +286,7 @@ docker compose run --rm leeway init-wallet
 docker compose --profile firewall up -d firewall            # optional: Leeway Firewall on 127.0.0.1:8545
 ```
 
-Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. The image workflow (tag-triggered, amd64 + arm64, provenance, SBOM, to `ghcr.io/leeway-mcp/leeway-mcp:<version>`) is in place; the 1.0.0 image was not published because the workflow's smoke test failed, and it will be published from the next tagged release. Until then, build it yourself as above (`docker compose build`, or `docker build -t leeway-mcp server/`). Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
+Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. No image is published yet: the tag workflow is set up to push `ghcr.io/leeway-mcp/leeway-mcp:<version>` (amd64 + arm64, provenance, SBOM), and an image counts as published only once an anonymous pull works, which needs the GHCR package to be public (not confirmed yet). Until then, build it yourself as above (`docker compose build`, or `docker build -t leeway-mcp server/`). Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
 </details>
 
 On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.com/package/leeway-mcp)).

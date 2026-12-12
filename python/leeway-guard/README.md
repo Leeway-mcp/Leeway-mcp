@@ -12,15 +12,18 @@ Leeway's framework guard for Python agents. It routes an agent's tool calls thro
 
 ## Install
 
+The first PyPI release (0.2.0) is pending: until <https://pypi.org/project/leeway-guard/> lists it, install from a checkout of the repository.
+
 ```bash
-pip install leeway-guard                     # core
-pip install "leeway-guard[openai-agents]"    # + the OpenAI Agents SDK
-pip install "leeway-guard[langchain]"        # + LangChain / LangGraph
-pip install "leeway-guard[pydantic-ai]"      # + Pydantic AI (Python 3.11+)
-pip install "leeway-guard[crewai]"           # + CrewAI (in its own environment, see below)
+git clone https://github.com/Leeway-mcp/Leeway-mcp
+pip install "./Leeway-mcp/python/leeway-guard"                  # core
+pip install "./Leeway-mcp/python/leeway-guard[openai-agents]"   # + the OpenAI Agents SDK
+pip install "./Leeway-mcp/python/leeway-guard[langchain]"       # + LangChain / LangGraph
+pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"     # + Pydantic AI (Python 3.11+)
+pip install "./Leeway-mcp/python/leeway-guard[crewai]"          # + CrewAI (in its own environment, see below)
 ```
 
-PyPI gets its first release with 0.2.0. Until it is there, install from a checkout: `git clone https://github.com/Leeway-mcp/Leeway-mcp`, then `pip install "./Leeway-mcp/python/leeway-guard[openai-agents]"` (or any other extra).
+Once the package is on PyPI, the same extras install by name, for example `pip install "leeway-guard[openai-agents]"`. Until then that command does not install this package.
 
 The `crewai` extra cannot share an environment with `openai-agents`: CrewAI 1.15.50 requires `openai<3` and the OpenAI Agents SDK 0.26.2 requires `openai>=3`. The extras `test-pydantic-ai` and `test-crewai` pin the exact versions the binding tests ran with.
 
