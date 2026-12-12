@@ -55,7 +55,9 @@ function serverEnv(state: string): Record<string, string | null> {
 function cliEnv(state: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && PASS.includes(k.toUpperCase())) env[k] = v;
-  return { ...env, ...leewaySettings(state) };
+  // The owner's CLI only, never the agent's server: Leeway's explicit opt-out from the owner-key rule (from 1.3.0,
+  // session start and approve need an owner key). It warns each time. Never set it for real use: see the README.
+  return { ...env, ...leewaySettings(state), LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
 }
 
 /** The file that marks a folder as a demo state folder (written when the folder is made or first used). */
