@@ -1150,24 +1150,30 @@
           <p class="sec-sub">What actually shipped, newest first. Every entry links to the source.</p>
         </header>
         <div class="news news--log corners-outer reveal">
-          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.3.0.md" target="_blank" rel="noopener">
+          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.4.0.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
             <div class="post__img" aria-hidden="true"><canvas class="post-art" data-art="net"></canvas></div>
+            <h3>Leeway 1.4.0: starter projects, approve once with budget sessions, scan for repositories and CI</h3>
+            <p class="post__text"><code>leeway-mcp new</code> writes a testnet agent with Leeway in front of its wallet: TypeScript on the Vercel AI SDK, Python on Pydantic AI, Cloudflare Agents (preview) or configs for Claude Code, Cursor and VS Code. <code>init</code> offers a budget session and <code>session suggest</code> proposes one from the payments you approved, so one decision covers many small x402 payments. <code>scan --repo</code> checks repositories in pull requests with SARIF and a GitHub Action, and <code>scan --suggest</code> prints the config change that puts Leeway in front. The first release on npm after 1.0.4: without an owner key, owner actions are refused. Still 36 tools.</p>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-12">[December 12, 2026]</time></div>
+          </a>
+          <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.3.0.md" target="_blank" rel="noopener">
+            <span class="chip">Release</span>
             <h3>Leeway 1.3.0: leeway-mcp scan, incident replay, new-recipient guards, the policy check action</h3>
             <p class="post__text"><code>leeway-mcp scan</code> shows which AI tools on your machine can pay or sign, and where plain-text keys sit, offline and read-only. <code>leeway-mcp replay</code> re-runs three public agent losses through Leeway's real policy path. <code>LEEWAY_NEW_RECIPIENT</code> (opt-in preview) holds or refuses first payments to addresses you never dealt with; allowance pins, unattended mode and per-chain RPC overrides serve benchmarks and CI. A GitHub Action reviews policy file pull requests. The "Sign or Don't?" quiz explains real signature requests with Leeway Guard's decoder. Passkey approvals, approvals from the chat client, paid MCP tools and an ElizaOS adapter are previews, off by default. Still 36 tools.</p>
-            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-12">[in 1.4.0]</time></div>
           </a>
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.2.0.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
             <h3>Leeway 1.2.0: policy playground, leeway-mcp try, OpenTelemetry export, Pydantic AI and CrewAI for Python</h3>
             <p class="post__text">A policy file can be tested in the browser: the policy playground runs the server's own engine file and shows the decision, the reasons and the budgets left for a payment you describe; the engine makes no network requests. <code>leeway-mcp try</code> is a 60-second guided demo against the real MCP server, offline, on a throwaway ledger, with an approval you answer in the terminal. With <code>LEEWAY_OTEL_ENDPOINT</code> set, each decision becomes an OpenTelemetry span in your own collector, joined to the agent's trace; off by default. The Python <code>leeway-guard</code> 0.2.0 adds Pydantic AI and CrewAI (preview, not on PyPI yet). Still 36 tools.</p>
-            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-12">[in 1.4.0]</time></div>
           </a>
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.1.0.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
             <h3>Leeway 1.1.0: policy file version 2, look-alike recipients, templates, Mastra and ADK adapters, Guard 0.4.2</h3>
             <p class="post__text">The policy file can say "only these": allow-lists of API hosts, recipients, tokens and chains, the acting agent, local time zones, and weekly or monthly budgets. A payment to a look-alike of an address the owner approved, configured or paid on two different UTC days is held for the owner. Ten policy templates ship with their test cases. Mastra and Google ADK for TypeScript get framework adapters, and a partly sent batch is reported as <code>partial</code>. A decision no longer re-reads the ledger, and the ledger lock is never broken while its owner is alive. Leeway Guard 0.4.2 is built: Uniswap Universal Router steps and Permit2 in plain words. Previews stay off by default. Still 36 tools.</p>
-            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-12">[in 1.4.0]</time></div>
           </a>
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.4.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
