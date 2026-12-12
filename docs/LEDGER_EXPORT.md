@@ -134,8 +134,8 @@ leeway-mcp ledger verify-export november.csv \
 | Check | Passes when |
 |---|---|
 | `file` | The file's SHA-256 and size are the manifest's |
-| `signature` | The Ed25519 signature verifies with the key the payload names. An unsigned manifest is a warning |
-| `key` | The signing key is the pinned one (`--key`: the owner key, or the issuer key itself), or an issuer key in force (not revoked, not rotated out at `created_at`) in the owner's [key document](VERIFIED.md) (`--keys`, the document the owner publishes at `/.well-known/leeway-verified.json`) signed by the pinned owner key. Nothing pinned is a warning |
+| `signature` | The Ed25519 signature verifies with the key the payload names. An unsigned manifest **fails** (with `--allow-unpinned`: a warning labelled `UNPINNED`) |
+| `key` | The signing key is the pinned one (`--key`: the owner key, or the issuer key itself), or an issuer key in force (not revoked, not rotated out at `created_at`) in the owner's [key document](VERIFIED.md) (`--keys`, the document the owner publishes at `/.well-known/leeway-verified.json`) signed by the pinned owner key. A key nothing anchors (no `--key`, or `--keys` without `--key`) **fails**; with `--allow-unpinned` it is a warning labelled `UNPINNED` |
 | `ledger-state` | The export was made from a verified ledger. An export made with `--allow-broken` **fails** here (the file matches, but it is not evidence that its entries are genuine); one made with `--allow-rewound` is a warning |
 | `ledger` | With `--ledger <copy of ledger.jsonl>`: the copy's hash chain verifies and holds the manifest's head entry with that hash (later entries are fine: the ledger only grows). Skipped without a copy |
 | `rows-digest` | With `--ledger`, manifest v2: `rows_sha256` is the digest of the entries the copy's first `head_seq` entries give for the manifest's range and filter |
@@ -143,7 +143,7 @@ leeway-mcp ledger verify-export november.csv \
 | `rows` | With `--ledger`: the export is rebuilt from the copy (its first `head_seq` entries, the manifest's range and filter, the same code that made the export) and rendered in the manifest's format; the file must be that export **byte for byte**: every row and column (seq, entry hash, counterparty, asset, amount, USD value, …), the totals, the header and the footer. On a difference it names the first row and the columns that differ. A PDF is rendered again too (its creation date is the export's `generated_at`). Skipped without a copy, saying so |
 | `version` | A v1 manifest: a warning (no `rows_sha256`); with `--ledger` its file is still rebuilt and compared |
 
-Exit 0 when nothing fails, 1 otherwise; `--json` prints the checks.
+Exit 0 when nothing fails, 1 otherwise; `--json` prints the checks and `anchored` (true when the signing key was anchored by `--key`, directly or through a `--keys` document signed by that owner key). **The signing key must be anchored**: a manifest that is unsigned, or signed by a key you did not pin, exits 1, because anyone can make a key and sign a manifest with it. `--allow-unpinned` keeps the warnings-only behaviour for a quick look: the verdict reads `VALID-WITH-WARNINGS (UNPINNED)` and a closing line says the signer was not checked; such a result does not show who made the export.
 
 **What it shows and what it does not.**
 

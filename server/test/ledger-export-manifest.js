@@ -123,11 +123,16 @@ const v4 = await verify(signed, ex.data, { key: fpOf(other) });
 check('verify: signed by another key than the pinned one fails', !v4.ok && v4.checks.find((c) => c.id === 'key').status === 'fail');
 const forged = E.signManifest({ ...signed.payload, signer: undefined }, other, 'issuer');
 check('verify: a manifest re-signed by another key, the pinned key given, fails', !(await verify(forged, ex.data, { key: fpOf(issuer) })).ok);
+check('verify: signed by the pinned key: anchored', v1.anchored === true);
 const v5 = await verify(signed, ex.data, {});
-check('verify: no key pinned: a warning, not a pass', v5.ok && v5.verdict === 'valid-with-warnings' && v5.checks.find((c) => c.id === 'key').status === 'warn');
+check('verify: a self-signed manifest, no key pinned: invalid (nothing anchors the key), and the message names --allow-unpinned', !v5.ok && v5.verdict === 'invalid' && !v5.anchored && v5.checks.find((c) => c.id === 'key').status === 'fail' && /--allow-unpinned/.test(v5.checks.find((c) => c.id === 'key').detail));
+const v5u = await verify(signed, ex.data, { allowUnpinned: true });
+check('verify --allow-unpinned: no key pinned is a warning labelled UNPINNED, not a pass; anchored false', v5u.ok && v5u.verdict === 'valid-with-warnings' && v5u.anchored === false && v5u.checks.find((c) => c.id === 'key').status === 'warn' && /^UNPINNED/.test(v5u.checks.find((c) => c.id === 'key').detail));
 const unsigned = E.signManifest(E.buildManifest(ex.export, ex.data, { format: 'csv', now: NOW }), null);
 const v6 = await verify(unsigned, ex.data, {});
-check('verify: an unsigned manifest: the file check passes, the signature is a warning', v6.ok && v6.verdict === 'valid-with-warnings' && unsigned.signature === null && v6.checks.find((c) => c.id === 'signature').status === 'warn');
+check('verify: an unsigned manifest is invalid, even with a key pinned', !v6.ok && unsigned.signature === null && v6.checks.find((c) => c.id === 'signature').status === 'fail' && !(await verify(unsigned, ex.data, { key: fpOf(issuer) })).ok);
+const v6u = await verify(unsigned, ex.data, { allowUnpinned: true });
+check('verify --allow-unpinned: an unsigned manifest: the file check passes, the signature is an UNPINNED warning', v6u.ok && v6u.verdict === 'valid-with-warnings' && !v6u.anchored && v6u.checks.find((c) => c.id === 'signature').status === 'warn' && /^UNPINNED/.test(v6u.checks.find((c) => c.id === 'signature').detail));
 // the owner's key document lists the issuer key: accepted with the owner key pinned; revoked: refused
 const { signKeyDocument } = await import('../src/verified.js');
 const keyEntry = (k, role) => ({ alg: 'Ed25519', public_key: pubOf(k), fingerprint: fpOf(k), role, valid_from: '2026-01-01T00:00:00.000Z', valid_until: null });
@@ -140,6 +145,11 @@ const v8 = await verify(signed, ex.data, { key: fpOf(owner), keys: revokedDoc, n
 check('verify: an issuer key the owner revoked fails', !v8.ok && /revoked/.test(v8.checks.find((c) => c.id === 'key').detail));
 const v9 = await verify(signed, ex.data, { key: fpOf(other), keys: keysDoc, now: NOW });
 check('verify: a key document signed by another owner than the pinned one fails', !v9.ok && v9.checks.find((c) => c.id === 'key').status === 'fail');
+const v9b = await verify(signed, ex.data, { keys: keysDoc, now: NOW });
+check('verify: a key document that lists the signer but no owner key pinned (--keys without --key): invalid', !v9b.ok && !v9b.anchored && v9b.checks.find((c) => c.id === 'key').status === 'fail');
+const v9c = await verify(signed, ex.data, { keys: keysDoc, now: NOW, allowUnpinned: true });
+check('verify --allow-unpinned: the same is an UNPINNED warning', v9c.ok && v9c.verdict === 'valid-with-warnings' && !v9c.anchored && /^UNPINNED/.test(v9c.checks.find((c) => c.id === 'key').detail));
+check('verify: an issuer key in the key document of the pinned owner: anchored', v7.anchored === true);
 const ownerSigned = E.signManifest(E.buildManifest(ex.export, ex.data, { format: 'csv', now: NOW }), owner, 'owner');
 check('verify: a manifest signed with the owner key itself, owner key pinned: pass', (await verify(ownerSigned, ex.data, { key: pubOf(owner) })).verdict === 'valid');
 // a copy of the ledger: it must hold the head the manifest names
@@ -229,6 +239,7 @@ const c0b = cli(['ledger', 'export', '--format', 'csv', '--out', o1, '--sign', '
 check('CLI: --sign owner without an owner key is refused and writes nothing', c0b.status === 1 && /no owner key/.test(c0b.stderr) && !fs.existsSync(o1), c0b.stderr);
 const c1 = cli(['ledger', 'export', '--format', 'csv', '--out', o1]);
 const m1 = JSON.parse(fs.readFileSync(`${o1}.manifest.json`, 'utf8'));
+fs.copyFileSync(o1, path.join(outDir, 'nov-unsigned.csv')); fs.copyFileSync(`${o1}.manifest.json`, path.join(outDir, 'nov-unsigned.csv.manifest.json'));
 check('CLI: without a key --out writes the export and an UNSIGNED manifest, and says so', c1.status === 0 && m1.signature === null && m1.payload.export.sha256 === createHash('sha256').update(fs.readFileSync(o1)).digest('hex') && /UNSIGNED/.test(c1.stderr), c1.stderr);
 // an issuer key (the Leeway Verified issuer key file format): --sign auto uses it
 fs.writeFileSync(process.env.LEEWAY_VERIFIED_ISSUER_KEY_FILE, JSON.stringify({ v: 1, alg: 'ed25519', role: 'issuer', publicKey: pubOf(issuer), fingerprint: fpOf(issuer), privateKey: issuer.export({ format: 'der', type: 'pkcs8' }).toString('base64'), createdAt: '2026-01-01T00:00:00.000Z' }));
@@ -249,8 +260,12 @@ const { signer: _signer, ...p3 } = m3.payload;
 fs.writeFileSync(`${o1t}.manifest.json`, JSON.stringify(E.signManifest({ ...p3, export: { ...p3.export, sha256: createHash('sha256').update(tampered).digest('hex'), bytes: Buffer.byteLength(tampered) } }, issuer, 'issuer')));
 const vT = cli(['ledger', 'verify-export', o1t, '--key', fpOf(issuer), '--ledger', LOG]);
 check('CLI verify-export --ledger: a re-signed export with a changed value is INVALID (exit 1) and names the column', tampered !== fs.readFileSync(o1, 'utf8') && vT.status === 1 && /^INVALID:/.test(vT.stdout) && /pass file/.test(vT.stdout) && /fail rows: .*usd_value/.test(vT.stdout), vT.stdout);
-const vJson = JSON.parse(cli(['ledger', 'verify-export', o1, '--json']).stdout);
-check('CLI verify-export --json: no key pinned is valid-with-warnings', vJson.ok && vJson.verdict === 'valid-with-warnings');
+const cJson = cli(['ledger', 'verify-export', o1, '--json']), vJson = JSON.parse(cJson.stdout);
+check('CLI verify-export: no key pinned exits 1 (invalid, not anchored)', cJson.status === 1 && !vJson.ok && vJson.anchored === false && vJson.verdict === 'invalid');
+const cUnp = cli(['ledger', 'verify-export', o1, '--allow-unpinned']);
+check('CLI verify-export --allow-unpinned: exit 0, the verdict and a closing line say UNPINNED', cUnp.status === 0 && /^VALID-WITH-WARNINGS \(UNPINNED\):/.test(cUnp.stdout) && /^UNPINNED \(--allow-unpinned\): the signer was not checked/m.test(cUnp.stdout), cUnp.stdout);
+const cUns = cli(['ledger', 'verify-export', path.join(outDir, 'nov-unsigned.csv'), '--key', fpOf(issuer)]);
+check('CLI verify-export: an unsigned manifest exits 1 even with --key', cUns.status === 1 && /fail signature: unsigned/.test(cUns.stdout), cUns.stdout);
 fs.appendFileSync(o1, '{"type":"row","counterparty":"added later"}\n');
 const vBad = cli(['ledger', 'verify-export', o1, '--key', fpOf(issuer)]);
 check('CLI verify-export: a row appended to the export fails (exit 1)', vBad.status === 1 && /^INVALID:/.test(vBad.stdout) && /fail file/.test(vBad.stdout), vBad.stdout);
