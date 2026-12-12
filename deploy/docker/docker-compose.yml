@@ -15,9 +15,10 @@
 #     (a short-lived container that mounts the encrypted owner key read-only and asks for the passphrase)
 #
 # The image name is ghcr.io/leeway-mcp/leeway-mcp:<version>, set up to be built and pushed by
-# .github/workflows/docker-image.yml on each v* tag (linux/amd64 + arm64, provenance, SBOM). No image is published yet:
-# that needs an anonymous pull to work (the GHCR package public), which is not confirmed. Until then, build it from
-# this checkout:
+# .github/workflows/docker-image.yml on each v* tag (linux/amd64 + arm64, provenance, SBOM). Before you run an image
+# from GHCR, verify its attestation yourself (the maintainers have not):
+#   gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:<version> --owner Leeway-mcp
+# Or build it from this checkout:
 #   docker compose build   (uses the `build:` section below)
 
 name: leeway

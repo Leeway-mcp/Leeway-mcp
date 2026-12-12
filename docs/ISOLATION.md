@@ -1,10 +1,10 @@
 # Running Leeway isolated from the agent
 
-_No image is published yet. The image workflow ([`.github/workflows/docker-image.yml`](../.github/workflows/docker-image.yml):
-linux/amd64 + linux/arm64 to `ghcr.io/leeway-mcp/leeway-mcp:<version>`, on a `v*` tag) is in place. An image counts as
-published only once an anonymous `docker pull` works, which needs the GHCR package to be public; that is not confirmed
-yet. Until then, build it yourself from this checkout: `docker compose build` in `deploy/docker/`, or
-`docker build -t leeway-mcp server/`._
+_The image workflow ([`.github/workflows/docker-image.yml`](../.github/workflows/docker-image.yml): linux/amd64 +
+linux/arm64 to `ghcr.io/leeway-mcp/leeway-mcp:<version>`, on a `v*` tag) is in place. Before you run an image from GHCR,
+verify its build attestation yourself: `gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:<version> --owner Leeway-mcp` (the maintainers have not run
+this check for you; if it does not verify, do not run the image). Or build it yourself from this checkout:
+`docker compose build` in `deploy/docker/`, or `docker build -t leeway-mcp server/`._
 
 Leeway's limits, approvals and ledger are enforced by the Leeway server process. They hold against anything that talks
 to Leeway **through MCP** (or through the firewall's JSON-RPC port). They do not hold against a program that can act
@@ -77,8 +77,8 @@ The image built from [`server/Dockerfile`](../server/Dockerfile):
 The tag workflow (see [MAINTAINERS.md](MAINTAINERS.md) 2b) is set up to publish it as `ghcr.io/leeway-mcp/leeway-mcp:<version>`
 and `:latest` for linux/amd64 and linux/arm64, with a SLSA provenance attestation and an SBOM attached to the image and
 a GitHub build attestation for its digest (`gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:<version> --owner Leeway-mcp`).
-No image is published yet (the 1.0.0 run failed its smoke test, and the GHCR package being public is not confirmed for
-any later tag). Until an anonymous pull works, build it yourself (above).
+The 1.0.0 run failed its smoke test and pushed nothing. Before you run an image from GHCR, verify it with the command
+above; if it does not verify, do not run it, and build it yourself (above).
 
 > **The one rule:** Docker isolates Leeway from the agent only if the agent **cannot use Docker**. Anyone who can run
 > `docker` commands (a member of the `docker` group, or your user on Docker Desktop) can open a shell next to the
