@@ -1,5 +1,5 @@
 // `leeway-mcp init`: interactive setup wizard. Asks for the tool profile, network, limits, Telegram
-// approvals, the owner key and strict contract calls, writes ~/.leeway-mcp/config.env (mode 600 where
+// approvals, the owner key, a budget session ("approve once", the default path when the agent can pay) and strict contract calls, writes ~/.leeway-mcp/config.env (mode 600 where
 // the OS supports it) and prints the MCP client config for Claude Desktop, Claude Code, Cursor and VS Code.
 //
 // The question logic (runWizard) takes injected prompt / output / IO functions so it can be tested
@@ -17,6 +17,7 @@ import { parseContractAllowlist } from './config.js';
 import { DEFAULT_CONFIG_FILE, configFilePath, parseConfig, formatConfig, writeConfigFile, splitForUntrustedFile } from './configfile.js';
 import { ownerKeyFingerprint } from './owner.js';
 import { redactUrls } from './console.js';
+import { normSessionMerchant } from './hosts.js';
 
 /** Keys the wizard owns: re-running it replaces them; any other LEEWAY_* line in the file is kept. */
 export const MANAGED_KEYS = ['LEEWAY_PROFILE', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_OWNER_PUBKEY', 'LEEWAY_STRICT_CONTRACT_CALLS', 'LEEWAY_CONTRACT_ALLOWLIST'];
@@ -63,6 +64,10 @@ export function clientSnippets({ file = DEFAULT_CONFIG_FILE, env: extra = {} } =
  * @param {string} [io.file]                                                  config file to write
  * @param {(file: string) => string|null} [io.readFile]                       existing file text, or null
  * @param {(file: string, text: string) => void} [io.writeFile]
+ * @param {boolean} [io.interactive]                                         true only on a terminal (wizardMain): a session may then be started
+ * @param {(terms: object) => Promise<object>} [io.startSession]             starts the session (policy.js createSession), after the owner confirms
+ * @param {() => boolean} [io.ownerProofRequired]                            owner.js ownerProofRequired (default: true): without an owner key the start is then not offered
+ * @param {{sessionMaxHours: number, maxUsd: number, grantMaxUsdSetting?: string|null}} [io.limits]  the running server's session limits and its LEEWAY_GRANT_MAX_USD setting, for the session questions
  * @param {(token: string, chatId: string, text: string) => Promise<void>} [io.sendTelegram]
  * @param {{configured: () => boolean, publicKey: () => string|null, source?: () => string, init: () => Promise<{publicKey: string, file: string}>}} [io.ownerKey]
  * @returns {Promise<{written: boolean, file: string, values?: Record<string,string>, clientEnv?: Record<string,string>, snippets?: object}>}
@@ -101,7 +106,7 @@ export async function runWizard(io) {
   }
 
   // 1. profile
-  out('\n1/6 Tool profile: which tools the agent sees.');
+  out('\n1/7 Tool profile: which tools the agent sees.');
   out(`  readonly  ${PROFILES.readonly.length} tools: prices, risk scans, simulation, policy checks, stocks. Cannot spend. Recommended to start.`);
   out(`  payments  ${PROFILES.payments.length} tools: readonly + x402_pay, wallet and approval / grant status.`);
   out(`  full      ${PROFILES.full.length} tools: everything, including send_transaction, execute_swap and revoke_allowance.`);
@@ -110,7 +115,7 @@ export async function runWizard(io) {
   const canSpend = v.LEEWAY_PROFILE !== 'readonly';
 
   // 2. network
-  out('\n2/6 Network: where the agent may sign.');
+  out('\n2/7 Network: where the agent may sign.');
   if (!canSpend) {
     v.LEEWAY_EXECUTION = 'off';
     out('  readonly: signing is off (LEEWAY_EXECUTION=off).');
@@ -134,7 +139,7 @@ export async function runWizard(io) {
   }
 
   // 3. limits
-  out('\n3/6 Spending limits (USD).');
+  out('\n3/7 Spending limits (USD).');
   const daily = await money('Daily budget', existing.LEEWAY_DAILY_LIMIT_USD || 50);
   const perTx = await retry(async () => {
     const n = await money('Per-transaction limit', existing.LEEWAY_PER_TX_LIMIT_USD || Math.min(25, daily));
@@ -147,7 +152,7 @@ export async function runWizard(io) {
   Object.assign(v, { LEEWAY_DAILY_LIMIT_USD: String(daily), LEEWAY_PER_TX_LIMIT_USD: String(perTx), LEEWAY_HARD_CAP_USD: String(hard) });
 
   // 4. Telegram approvals
-  out('\n4/6 Telegram approvals: Approve / Deny buttons on your phone.');
+  out('\n4/7 Telegram approvals: Approve / Deny buttons on your phone.');
   if (!canSpend) out('  readonly: nothing to approve, skipped. Run `leeway-mcp init` again when you enable payments.');
   else if (await yes('Set up Telegram approvals?', false)) {
     out('  Create a bot with @BotFather and paste its token (input is hidden). It is used for the test message only:');
@@ -170,7 +175,7 @@ export async function runWizard(io) {
   } else out('  Approvals stay on the CLI: `leeway-mcp approve <id>` (it needs the owner key from step 5).');
 
   // 5. owner key
-  out('\n5/6 Owner key: approvals and grants count only when signed by you, not by any process on this machine.');
+  out('\n5/7 Owner key: approvals and grants count only when signed by you, not by any process on this machine.');
   if (canSpend) out('  Without one, anything running as your OS user, including the agent, could approve and grant, so Leeway refuses approve, grant and session start (Telegram buttons still work). Create it yourself, before the agent gets a shell here.');
   if (!canSpend) out('  readonly: skipped.');
   else if (ownerKey?.configured()) {
@@ -196,8 +201,17 @@ export async function runWizard(io) {
     } catch (e) { out(`  ✕ owner key not created: ${e.message}. Run \`leeway-mcp owner-key init\` later.`); }
   }
 
-  // 6. strict contract calls (only send_transaction can make arbitrary calls: full profile)
-  out('\n6/6 Strict contract calls: calldata to a contract you have not allowlisted always needs your approval.');
+  // 6. approve once: a budget session for the x402 merchants the agent pays (the default path for payments and full)
+  // the session must fit the limits the server will run with after this wizard (red team AR-5): LEEWAY_GRANT_MAX_USD
+  // when the file or the environment sets it, else the NEW daily budget (its default), and the NEW hard cap; never above
+  // what the running process allows either (it is the one that starts the session now)
+  const grantSetting = Number(existing.LEEWAY_GRANT_MAX_USD ?? io.limits?.grantMaxUsdSetting);
+  const grantMax = Number.isFinite(grantSetting) && grantSetting > 0 ? grantSetting : daily;
+  const session = canSpend ? await askSession({ ask, out, choose, yes, money, retry, daily, hard, grantMax, limits: io.limits }) : null;
+  if (!canSpend) out('\n6/7 Budget session: readonly, nothing to pay, skipped.');
+
+  // 7. strict contract calls (only send_transaction can make arbitrary calls: full profile)
+  out('\n7/7 Strict contract calls: calldata to a contract you have not allowlisted always needs your approval.');
   if (v.LEEWAY_PROFILE !== 'full') out(`  ${v.LEEWAY_PROFILE}: no tool can make arbitrary contract calls; strict mode stays on (the default).`);
   else {
     const strict = await yes('Keep strict contract calls on? (strongly recommended)', existing.LEEWAY_STRICT_CONTRACT_CALLS !== 'off');
@@ -244,8 +258,129 @@ export async function runWizard(io) {
   if (canSpend && !pin && !ownerKey?.configured()) out('No owner key yet: anything running as your OS user, including the agent, can approve and grant. Leeway refuses approve, grant and session start until you run `npx -y leeway-mcp owner-key init` in your own terminal.');
   out('Then check everything with `npx -y leeway-mcp doctor`.');
   if (canSpend) out('Create the agent wallet with `npx -y leeway-mcp init-wallet` and fund it with a small amount (testnet first).');
+  const started = session ? await startSessionStep({ session, out, yes, io, signed: Boolean(pin) || Boolean(ownerKey?.configured?.()) }) : null;
   out('\nMore, when you need it (environment settings, docs/): a policy file of named rules (LEEWAY_POLICY_FILE, docs/POLICY.md), spend radar alerts (docs/RADAR.md), Slack, Discord or email approvals with decision links (docs/APPROVAL_CHANNELS.md), several agents with their own budgets (docs/MULTI_AGENT.md), team approvals with a quorum (docs/TEAM_APPROVALS.md), other signers such as a Safe, Privy or Turnkey (docs/SIGNERS.md), the JSON-RPC firewall (docs/FIREWALL.md) and Leeway Verified statements (docs/VERIFIED.md).');
-  return { written: true, file, values: fileValues, clientEnv, snippets };
+  return { written: true, file, values: fileValues, clientEnv, snippets, ...(session && { session: { terms: session, command: sessionCommand(session), started } }) };
+}
+
+/** Narrow defaults for the session the wizard proposes: small, short and counted. */
+export const SESSION_DEFAULTS = { budgetUsd: 1, perPaymentUsd: 0.1, maxPayments: 10, hours: 8 };
+
+/**
+ * Step 6: the budget session ("approve once"). Asks for the merchant hosts, the session budget, the per-payment cap, the
+ * maximum number of payments and the expiry, and returns the terms (or null when the owner skips it). Nothing is started
+ * here: runWizard starts it at the end (startSessionStep), only on a terminal and only after the owner confirms.
+ */
+async function askSession({ ask, out, yes, money, retry, daily, hard, grantMax = daily, limits = {} }) {
+  const maxHours = Number(limits.sessionMaxHours) > 0 ? Number(limits.sessionMaxHours) : 24;
+  const maxUsd = Math.min(Number(limits.maxUsd) > 0 ? Number(limits.maxUsd) : Infinity, grantMax, hard);
+  out('\n6/7 Approve once: a budget session for the x402 merchants your agent pays (recommended).');
+  out('  Instead of approving every payment, you approve one session: a total, a cap per payment, a number of payments,');
+  out('  an expiry and the exact merchant hosts. It never covers what the policy denies, a look-alike or new recipient, a');
+  out('  payment without a price, a velocity limit or any other host; those still come to you.');
+  if (!await yes('Set up a budget session?', true)) {
+    out('  Skipped: every x402 payment above the micro-allowance asks you. Later, `leeway-mcp session suggest` proposes one from');
+    out('  the payments you approved, and `leeway-mcp session start` starts one.');
+    return null;
+  }
+  const merchants = await retry(async () => {
+    const a = String(await ask('Merchant hosts, comma-separated (exact host names, e.g. api.example.com): ', '')).trim();
+    if (!a) return { ok: false, why: 'enter at least one host, e.g. api.example.com (no https://, no path)' };
+    const list = [];
+    for (const raw of [...new Set(a.split(/[,\s]+/).filter(Boolean))]) {
+      let m;
+      try { m = normSessionMerchant(raw); } catch (e) { return { ok: false, why: `"${raw}" is not a host name a session can name: ${String(e.message).replace(/^invalid session merchant "[^"]*": /, '')} (no scheme, path or credentials; *.example.com for subdomains)` }; }
+      list.push({ raw, m });
+    }
+    if (list.length > 20) return { ok: false, why: 'a session covers at most 20 hosts' };
+    return { ok: true, value: list };
+  });
+  const kept = [];
+  for (const { raw, m } of merchants) {
+    // the spelling the session stores is what it matches: say so when it differs from what was typed
+    const idn = /(^|\.)xn--/.test(m);
+    if (m !== raw) out(`  ${raw} is stored as ${m}${idn ? ' (punycode: an internationalised name can imitate another one)' : ''}.`);
+    if (idn && !await yes(`Is ${m} the merchant you mean?`, false)) { out(`  ${m} left out.`); continue; }
+    if (m.startsWith('*.') && !await yes(`${m} covers every subdomain of ${m.slice(2)}. Keep it? (an exact host is narrower)`, false)) { out(`  ${m} left out.`); continue; }
+    // an IP address or a local name is rarely a merchant (and http works only on loopback, with LEEWAY_SESSION_HTTP_LOOPBACK)
+    const local = localHostKind(m);
+    if (local && !await yes(`${m} is ${local}, not a public merchant host name. Keep it?`, false)) { out(`  ${m} left out.`); continue; }
+    if (!kept.includes(m)) kept.push(m);
+  }
+  if (!kept.length) { out('  No host left: no session.'); return null; }
+  const budgetUsd = await retry(async () => {
+    const n = await money('Session budget, in total', Math.min(SESSION_DEFAULTS.budgetUsd, daily, maxUsd));
+    return n > 0 && n <= maxUsd ? { ok: true, value: n } : { ok: false, why: `the session budget must be above 0 and at most $${maxUsd} (the hard cap and LEEWAY_GRANT_MAX_USD)` };
+  });
+  const perPaymentUsd = await retry(async () => {
+    const n = await money('Cap per payment', Math.min(SESSION_DEFAULTS.perPaymentUsd, budgetUsd));
+    return n > 0 && n <= budgetUsd ? { ok: true, value: n } : { ok: false, why: `the cap per payment must be above 0 and at most the session budget ($${budgetUsd})` };
+  });
+  const maxPayments = await retry(async () => {
+    const a = String(await ask(`Maximum number of payments (${SESSION_DEFAULTS.maxPayments}): `, String(SESSION_DEFAULTS.maxPayments))).trim() || String(SESSION_DEFAULTS.maxPayments);
+    return /^\d+$/.test(a) && Number(a) >= 1 && Number(a) <= 100000 ? { ok: true, value: Number(a) } : { ok: false, why: 'enter a whole number of payments, e.g. 10' };
+  });
+  const hours = await retry(async () => {
+    const def = Math.min(SESSION_DEFAULTS.hours, maxHours);
+    const a = String(await ask(`Expires after how many hours (${def}): `, String(def))).trim() || String(def);
+    return /^\d+(\.\d+)?$/.test(a) && Number(a) > 0 && Number(a) <= maxHours ? { ok: true, value: Number(a) } : { ok: false, why: `enter hours above 0 and at most ${maxHours} (LEEWAY_SESSION_MAX_HOURS)` };
+  });
+  return { merchants: kept, budgetUsd, perPaymentUsd, maxPayments, hours };
+}
+
+/** Why host `m` (normSessionMerchant output) is not a public merchant name: an IP address, a private or local name; or null. */
+export function localHostKind(m) {
+  const h = String(m).replace(/^\*\./, '').replace(/:\d+$/, '');
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+    const [a, b] = h.split('.').map(Number);
+    const priv = a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 0;
+    return priv ? 'a private or loopback IP address' : 'an IP address';
+  }
+  if (h === 'localhost' || h.endsWith('.localhost')) return 'a loopback name';
+  if (!h.includes('.')) return 'a single-label (local network) name';
+  if (/\.(local|internal|lan|home|corp|intranet|localdomain)$/.test(h)) return 'a local network name';
+  return null;
+}
+
+/** The `leeway-mcp session start` command for the wizard's session terms (what the owner runs later, or now). */
+export function sessionCommand(t) {
+  return `npx -y leeway-mcp session start ${t.merchants.map((m) => `--merchant ${m}`).join(' ')} --budget ${t.budgetUsd} --per-payment ${t.perPaymentUsd} --max-payments ${t.maxPayments} --hours ${t.hours}`;
+}
+const sessionSummary = (t) => `x402 payments to ${t.merchants.join(', ')}: $${t.budgetUsd} in total, at most $${t.perPaymentUsd} per payment, at most ${t.maxPayments} payments, for ${t.hours}h`;
+
+/**
+ * The end of the wizard: start the session the owner described, or print the command. It starts only when the wizard
+ * runs on a terminal (io.interactive, set by wizardMain from isTTY) and io.startSession exists, and only after the owner
+ * confirms the summary. The session itself is created by policy.js createSession (owner key: signed with the passphrase;
+ * team mode: refused there), so it is recorded in the ledger like any session. Returns the started session or null.
+ */
+async function startSessionStep({ session, out, yes, io, signed }) {
+  const cmd = sessionCommand(session);
+  out(`\nBudget session: ${sessionSummary(session)}.`);
+  if (!io.interactive || typeof io.startSession !== 'function') {
+    out('  Not started: starting a session needs you at a terminal. Run this yourself in your own terminal:');
+    out(`  ${cmd}`);
+    return null;
+  }
+  // 1.3.0 owner-key rule (owner.js ownerProofRequired): without an owner key nothing can sign the session and createSession
+  // would refuse it, so the start is not offered at all; the wizard prints the two commands to run instead
+  const proofRequired = typeof io.ownerProofRequired === 'function' ? io.ownerProofRequired() : true;
+  if (!signed && proofRequired) {
+    out('  Not started: Leeway refuses `session start` without an owner key. Create one first, then start the session, both in your own terminal:');
+    out('  npx -y leeway-mcp owner-key init');
+    out(`  ${cmd}`);
+    return null;
+  }
+  if (!signed) out('  No owner key (LEEWAY_UNKEYED_OWNER=agent-can-approve): any program running as your OS user could also start a session. Create one with `leeway-mcp owner-key init` (step 5).');
+  if (!await yes('Start this session now?', true)) { out(`  Not started. Later: ${cmd}`); return null; }
+  try {
+    const s = await io.startSession(session);
+    out(`  ✓ session ${s.id} started: ${s.left ?? ''}, until ${String(s.expiresAt).slice(0, 16).replace('T', ' ')} UTC. Recorded in the ledger; \`leeway-mcp session list\` shows it, \`leeway-mcp session end ${s.id}\` ends it.`);
+    return { id: s.id, left: s.left ?? null, expiresAt: s.expiresAt };
+  } catch (e) {
+    out(`  ✕ session not started: ${e.message}. Run it yourself later: ${cmd}`);
+    return null;
+  }
 }
 
 function readIfExists(file) {
@@ -261,6 +396,17 @@ export async function sendTelegramMessage(token, chatId, text) {
   if (!r.ok) throw new Error(`Telegram said: ${r.description || 'error'}`);
 }
 
+/**
+ * How the wizard starts the session the owner described, on the owner's terminal: policy.js createSession checks every
+ * limit again and records it in the ledger; with an owner key the passphrase is asked now (never stored) and signs it.
+ */
+export function sessionStarter({ ownerKeyConfigured, unlockOwnerKey, promptPassphrase, createSession }) {
+  return async (t) => {
+    const signer = ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this session): ')) : null;
+    return createSession({ merchants: t.merchants, budgetUsd: t.budgetUsd, perPaymentUsd: t.perPaymentUsd, maxPayments: t.maxPayments, hours: t.hours, createdVia: 'init', signer });
+  };
+}
+
 /** Terminal entry point for `leeway-mcp init`. Resolves to the exit code. */
 export async function wizardMain({ stdin = process.stdin, stdout = process.stdout } = {}) {
   if (!stdin.isTTY || !stdout.isTTY) {
@@ -274,7 +420,9 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
     ].join('\n'));
     return 1;
   }
-  const { promptPassphrase, initOwnerKeyInteractive, ownerKeyConfigured, ownerPublicKeyB64, ownerKeySource } = await import('./owner.js');
+  const { promptPassphrase, initOwnerKeyInteractive, ownerKeyConfigured, ownerPublicKeyB64, ownerKeySource, unlockOwnerKey, ownerProofRequired } = await import('./owner.js');
+  const P = await import('./policy.js');
+  const startSession = sessionStarter({ ownerKeyConfigured, unlockOwnerKey, promptPassphrase, createSession: P.createSession });
   const ask = (q) => new Promise((resolve) => {
     const rl = readline.createInterface({ input: stdin, output: stdout, terminal: true });
     rl.question(q, (a) => { rl.close(); resolve(a); });
@@ -284,6 +432,7 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
       ask, askSecret: (q) => promptPassphrase(q), out: (s) => stdout.write(`${s}\n`),
       file: configFilePath() || DEFAULT_CONFIG_FILE,
       ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive() },
+      interactive: true, startSession, ownerProofRequired, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd), grantMaxUsdSetting: process.env.LEEWAY_GRANT_MAX_USD ?? null },
     });
     return 0;
   } catch (e) { console.error(e.message); return 1; }

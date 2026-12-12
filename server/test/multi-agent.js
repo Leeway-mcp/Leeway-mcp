@@ -258,6 +258,7 @@ policy.requireApproval = true; // every non-micro spend asks: what a grant or se
   check('the session covers the agent it was started for', x.decision === 'allow' && x.session === s.id, why(x));
   x = evaluate({ valueUsd: 1.5, merchant: 'api.pay.example', x402: true, x402Host: 'api.pay.example', agent: 'beta' });
   check('agent B cannot use agent A\'s session', x.decision === 'needs_approval' && !x.session, why(x));
+  check('my_budget lists a session only to the agent it was started for, never to a caller with no agent (red team AR I-8)', agentBudget('delta').sessions.some((y) => y.id === s.id) && !agentBudget('beta').sessions.some((y) => y.id === s.id) && !agentBudget(null).sessions.some((y) => y.id === s.id));
   // Telegram offers made from an approval are bound to the agent that asked
   const ap = getApproval(askA.approval_id);
   check('Telegram: a grant offered from an approval is for the agent that asked', grantOffer({ ...ap, grantable: true, kind: 'tx', counterparty: '0x' + '4'.repeat(40) })?.agent === 'alpha');

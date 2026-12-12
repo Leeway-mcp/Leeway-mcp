@@ -152,7 +152,7 @@ console.log('— wizard placement');
 const { runWizard } = await import('../src/init.js');
 const TOKEN = '7712345678:AAH-secretTokenValue_0123456789abcdef';
 const lines = [], files = {};
-const script = ['full', 'mainnet', 'base', 'y', '100', '10', '', 'y', TOKEN, '4242', 'n', 'y', 'n', '', ''];
+const script = ['full', 'mainnet', 'base', 'y', '100', '10', '', 'y', TOKEN, '4242', 'n', 'y', 'n', 'n', '', ''];
 let i = 0;
 const res = await runWizard({
   ask: async () => script[i++], askSecret: async () => script[i++], out: (s) => lines.push(String(s)), file: path.join(dir, 'wiz.env'),
@@ -167,7 +167,7 @@ check('widening choices (mainnet chain, daily $100) go to the client env; tighte
 check('the bot token is in neither the file nor any printed snippet (placeholder instead)', !ftext.includes(TOKEN) && !all.includes(TOKEN) && /LEEWAY_TELEGRAM_BOT_TOKEN/.test(res.snippets['Claude Desktop'].text) && desk.env.LEEWAY_TELEGRAM_CHAT_ID === '4242');
 check('the wizard shows the SHA-256 fingerprint and where the key came from, and asks to compare', all.includes(fp) && all.includes(created.file) && /owner-key show/.test(all));
 // declining the fingerprint match: no pin
-const lines2 = []; let j = 0; const s2 = ['full', '', '', '', '', 'n', 'n', '', ''];
+const lines2 = []; let j = 0; const s2 = ['full', '', '', '', '', 'n', 'n', 'n', '', ''];
 const res2 = await runWizard({ ask: async () => s2[j++], askSecret: async () => s2[j++], out: (s) => lines2.push(s), file: path.join(dir, 'wiz2.env'), readFile: () => null, writeFile: () => {}, sendTelegram: async () => {},
   ownerKey: { configured: () => true, publicKey: () => created.publicKey, source: () => created.file, init: async () => { throw new Error('no'); } } });
 check('a fingerprint the owner does not confirm is not pinned', !JSON.stringify(res2.snippets).includes(created.publicKey));

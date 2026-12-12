@@ -17,7 +17,8 @@ import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls } from './data.js';
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint, unkeyedOwnerActions, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
-import { configErrors } from './config.js';
+import { configErrors, elicitSetting } from './config.js';
+import { elicitationLinkProblem } from './decisions.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
@@ -165,7 +166,17 @@ function channelChecks(env, { ok, warn, bad }) {
     }
   }
   passkeyChecks(env, { ok, warn, bad });
+  elicitChecks(env, { ok, warn });
   return on;
+}
+
+/** Approvals opened from the chat client (preview, elicit.js). No row at all while LEEWAY_ELICIT is unset or off. */
+function elicitChecks(env, { ok, warn }) {
+  const s = elicitSetting(env);
+  if (!s.on) return; // an invalid value is a configuration error, listed with the others
+  const problem = elicitationLinkProblem();
+  if (problem) warn('chat-client approvals (preview)', `on, but no prompt will be sent: ${problem}`, 'see docs/design/elicitation-approvals.md (settings); the other approval channels work as before');
+  else ok('chat-client approvals (preview)', `stdio only: a parked request opens your decision page in a client that supports URL elicitation; accepting the prompt approves nothing, only your owner passphrase on the page does · guess budgets counted from the ledger too, so a restart resets nothing · preview: real-client run pending`);
 }
 
 /** Passkey approvals (preview, passkeys.js). No row at all while LEEWAY_PASSKEY is unset or off. */
@@ -713,7 +724,7 @@ async function dashboardData(version) {
     agents: agentsEnabled() ? agentRows() : null,
     // intent mandates: active ones and those that ended in the last 24 h (what an owner pre-approved, and what is left)
     mandates: (() => { try { const t = Date.now(); return listIntents({ now: t }).filter((i) => i.status === 'active' || t - Date.parse(i.ended_at ?? i.valid_until ?? i.expires_at ?? 0) < 864e5).slice(0, 20).map((i) => ({ id: i.id, status: i.status, spent_usd: i.spent_usd ?? 0, remaining_usd: i.remaining_usd ?? null, max_usd: i.scope?.maxTotalUsd ?? i.scope?.max_total_usd ?? null, valid_until: i.valid_until ?? i.expires_at ?? null, agent: i.scope?.agent ?? null })); } catch { return null; } })(),
-    sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia })) : null,
+    sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia, left }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia, left: left ?? null })) : null,
     // its warnings and lines may quote an RPC error (an endpoint URL with a key): scrubbed like doctor output (red team AL I-E)
     ...(olOn(process.env) && { onchain: scrubOnchain(await within(olSummary(process.env), 15000).catch((e) => ({ state: 'error', ok: false, lines: [], warnings: [String(e?.message ?? e)] }))) }),
   };
@@ -843,7 +854,7 @@ out+=card('Wallet',(W.address?'<div class="mono">'+esc(W.address)+'</div>':'<div
 /*ONCHAIN_CARD*/out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'wide');
 out+=card('Counterparties · today',d.counterparties.length?d.counterparties.map(function(c){return meter(short(c.counterparty),c.spentUsd,c.limitUsd,usd)}).join(''):'<div class="empty">no spends today, no budgets set</div>');
 if(d.grants){out+=card('Spend grants',d.grants.length?d.grants.map(function(g){var max=g.maxUsdTotal!=null?g.maxUsdTotal:(g.maxUsd!=null?g.maxUsd:g.limitUsd);var ex=g.expiresAt||g.expires_at;return meter(short(g.counterparty||g.scope||g.id),g.spentUsd!=null?g.spentUsd:(g.usedUsd||0),max,usd)+'<div class="empty">'+esc(g.id||'')+(ex?' · expires '+esc(ago(ex)):'')+'</div>'}).join(''):'<div class="empty">no active grants</div>')}
-if(d.sessions){out+=card('Budget sessions · x402',d.sessions.length?d.sessions.map(function(x){var left=x.status==='active'?(x.paymentsLeft!=null?' · '+x.paymentsLeft+' payments left':' · '+x.payments+' payments')+' · expires '+esc(ago(x.expiresAt)):' · '+esc(x.status);return meter((x.merchants||[]).join(', '),x.spentUsd,x.maxUsdTotal,usd)+'<div class="empty">'+esc(x.id)+' · max '+esc(usd(x.maxUsdPerPayment))+'/payment · '+esc(usd(x.remainingUsd))+' left'+left+'</div>'}).join(''):'<div class="empty">no budget sessions</div>')}
+if(d.sessions){out+=card('Budget sessions · x402',d.sessions.length?d.sessions.map(function(x){var tail=x.status==='active'?' · expires '+esc(ago(x.expiresAt)):' · '+esc(x.status);var left=x.left?esc(x.left):esc(usd(x.remainingUsd))+' left';return meter((x.merchants||[]).join(', '),x.spentUsd,x.maxUsdTotal,usd)+'<div class="empty">'+esc(x.id)+' · '+left+' · max '+esc(usd(x.maxUsdPerPayment))+'/payment'+tail+'</div>'}).join(''):'<div class="empty">no budget sessions</div>')}
 if(d.agents){out+=card('Agents · today and last 7 days',agents(d.agents,T.limitUsd),'wide')}
 if(d.mandates){out+=card('Intent mandates',d.mandates.length?d.mandates.map(function(m){return meter(esc(m.id)+(m.agent?' · '+esc(m.agent):'')+' · '+esc(m.status)+(m.valid_until?' · until '+esc(ago(m.valid_until)):''),m.spent_usd||0,m.max_usd,usd)}).join(''):'<div class="empty">no intent mandates</div>')}
 out+=card('Pending approvals',approvals(d.approvals.pending,true),'wide');

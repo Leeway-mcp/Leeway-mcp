@@ -14,7 +14,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, recordEvent, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
+import { record, recordEvent, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine } from './x402index.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
@@ -985,7 +985,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
-  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(option.payTo), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
@@ -1197,7 +1197,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, 
   } catch { reputationUnavailable = true; }
   const x402Host = sessionHostOf(url);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [recipient], recipients: [], x402: true, x402Host: x402Host || '', action: mppAction(f) });
-  const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(recipient), method, challengeId: f.ref, nonce, ...(/^\d+$/.test(String(f.atomic ?? '')) && { amountRaw: String(f.atomic), token: lc(f.pin?.address ?? '') }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(recipient), method, challengeId: f.ref, nonce, ...(/^\d+$/.test(String(f.atomic ?? '')) && { amountRaw: String(f.atomic), token: lc(f.pin?.address ?? '') }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (policy.decision === 'deny') { denied(policy, meta, usd); return { status: 'blocked', reason: 'policy denied', policy, protocol: 'mpp', ...(flags.length && { pay_to_flags: flags }) }; }
   // the approval is bound to the protocol, method and intent as well as the URL, recipient, asset, amount and network: an
   // approval for an x402 option never pays an MPP challenge and the reverse. Not to the challenge id: a merchant issues a

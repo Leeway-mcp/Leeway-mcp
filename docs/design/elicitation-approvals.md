@@ -157,7 +157,7 @@ The token binds the agent that asked (`a`), as every link does, and the stdio se
 
 **Residual risks found by red team AI (not fixed, by design).**
 
-- **AI-2: budgets are per process.** The guess budgets and lock (decision links and chat-client links alike) and the prompt rate limits live in the memory of the process that serves `/decide` or sends the prompt. When the decision endpoint runs inside the stdio server (`LEEWAY_DECISION_PORT`) and the agent controls that server's lifecycle (its MCP client starts it), restarting it resets them, so the 10-an-hour bound becomes 10 per restart. Each guess still costs an scrypt unlock (N=2^15) against a passphrase of at least 10 characters, and every wrong one stays in the ledger (`link_auth_failed`), so the radar's `link_guessing` alert still sees them across restarts. Mitigation: run the decision endpoint as its own long-lived process (`leeway-mcp decisions`), ideally as a separate OS user the agent cannot restart ([ISOLATION.md](../ISOLATION.md)). This was already true of every decision link before this preview.
+- **AI-2: budgets are per process** (guess budgets fixed in 1.4, see below; the prompt rate limits are still per process). The guess budgets and lock (decision links and chat-client links alike) and the prompt rate limits live in the memory of the process that serves `/decide` or sends the prompt. When the decision endpoint runs inside the stdio server (`LEEWAY_DECISION_PORT`) and the agent controls that server's lifecycle (its MCP client starts it), restarting it resets them, so the 10-an-hour bound becomes 10 per restart. Each guess still costs an scrypt unlock (N=2^15) against a passphrase of at least 10 characters, and every wrong one stays in the ledger (`link_auth_failed`), so the radar's `link_guessing` alert still sees them across restarts. Mitigation: run the decision endpoint as its own long-lived process (`leeway-mcp decisions`), ideally as a separate OS user the agent cannot restart ([ISOLATION.md](../ISOLATION.md)). This was already true of every decision link before this preview.
 - **AI-3: the agent can trip an owner-opted radar pause.** If the owner set `LEEWAY_RADAR_PAUSE_ON` to include `link_guessing`, an agent that holds a chat-client URL can post 5 wrong passphrases (about 10 an hour fit in the budget) and trigger the pause, which turns every `allow` into `needs_approval` for `LEEWAY_RADAR_PAUSE_MIN` minutes. This fails safe: it only makes the agent ask more often, and it never approves anything. It is the same as an agent with any decision link today.
 
 **What this does not cover (L2).** An agent with a shell as the server's OS user can read the decision-link secret and the encrypted owner key file. It still needs the passphrase; a keylogger or a compromised browser on the owner's machine is out of scope, as for every channel. Run the server as a separate OS user ([ISOLATION.md](../ISOLATION.md)).
@@ -187,6 +187,22 @@ The token binds the agent that asked (`a`), as every link does, and the stdio se
 
 It also needs: `LEEWAY_DECISION_BASE_URL` (https, or `http://127.0.0.1:<port>`), the decision-link secret, a decision endpoint (`leeway-mcp decisions`, or `LEEWAY_DECISION_PORT` on the stdio server), and an owner key whose encrypted file is on this server. At start-up the stdio server logs why it will send nothing when one is missing.
 
+## Path out of preview (1.4)
+
+The preview flag stays (`LEEWAY_ELICIT=preview`). It is lifted only when every item below is closed and tested. Status on the `feat/approve-once` branch:
+
+| # | Blocker | Status |
+|---|---|---|
+| 1 | **Real-client run** in Claude Code 2.1.287+ and VS Code 1.107+ (owner, on a real device): the prompt is shown, the URL opens the owner's decision page, accepting approves nothing, the passphrase approves, and the prompt survives the tool result arriving (open question 2, fire and forget). | Open. Needs the owner's run and a dated log. |
+| 2 | **AI-2, guess budgets reset on restart** of the process that serves `/decide`. | Fixed: the per-request and hourly budgets and the lock count the `link_auth_failed` entries in the ledger as well as the process's memory, chat-client and owner-link budgets apart (`test/elicit.js`, "AI-2" checks: a restart after 5 wrong passphrases still locks that request; after 10 in an hour still locks every chat-client link; the owner's own link still approves). Red team AR-2: a ledger entry dated in the future is not counted, one entry weighs at most the per-hour cap, and each budget has its own cap and overflow entries naming it (`test/elicit.js`, "AR-2" checks). |
+| 3 | **AI-2, prompt rate limits are per process** (1 per request, 5 per 10 minutes): restarting the stdio server allows new prompts. | Open, accepted for now: a prompt approves nothing, and the parked request is the same one; counting prompts would need a new ledger kind (open question 4). |
+| 4 | **AI-3, an agent can trip an owner-opted radar pause** (`LEEWAY_RADAR_PAUSE_ON` with `link_guessing`). | Open, fails safe (more prompts, never an approval). A decision is needed: keep it documented, or count chat-client failures apart in the radar. |
+| 5 | **Independent red-team re-check** of the elicitation path on the final 1.4 code, including that the client's "accept" still approves nothing. | Open (task 4.4). |
+| 6 | **doctor row** for the preview (open question 8). | Fixed: `doctor` shows "chat-client approvals (preview)" with the reason when no prompt will be sent (`test/elicit.js`). |
+| 7 | **Docs**: the recommended setup in Claude Code (decision endpoint as its own process, separate OS user, owner key file on the server). | Partly: the settings and the mitigation are in this page and ISOLATION.md; a short how-to is still to write once item 1 has a log. |
+
+Until items 1, 3 (or an accepted decision), 4 (decision) and 5 are closed, the docs present chat-client approvals as a preview, and the existing channels stay the way an owner decides.
+
 ## 7. Later: the 2026-07-28 path
 
 Under MRTR the server cannot send `elicitation/create` on its own; it returns an `InputRequiredResult` instead of the result. For Leeway that would mean the parked call answers `input_required` with a URL elicitation and an HMAC-protected `requestState` (approval id, agent, expiry, a digest of the call), and the retried call returns the parked result (or, if the owner already decided, runs as an approved retry would). That changes the tool contract (agents see `input_required` instead of `pending_approval` first), needs SDK v2 (Node 20+), and must be checked against clients that do not retry. Out of scope for this preview; the token, page and budget work unchanged.
@@ -200,7 +216,7 @@ Under MRTR the server cannot send `elicitation/create` on its own; it returns an
 5. **Passkeys.** With passkey approvals (`feat/passkey-approvals`, preview), the page could ask for a passkey instead of the passphrase: origin-bound, so a look-alike page cannot phish it. That would fix the biggest residual risk.
 6. **Rate limit numbers** (1 per request, 5 per 10 minutes) and whether a re-prompt should be possible when the owner dismissed the first one.
 7. **Threat ID.** The new threat-model row is S45: `next/1.2.0` uses S43 (OpenTelemetry export) and passkey approvals S44 (renumbered when merged into `next/1.3.0`).
-8. **doctor** does not show the preview yet; the startup log does.
+8. **doctor** shows the preview since 1.4 (on, or why no prompt will be sent).
 
 ## 9. Sources
 

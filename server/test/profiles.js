@@ -187,6 +187,7 @@ h = harness([
   'y', 'not-a-token', TOKEN, 'abc', '4242',  // telegram: bad token re-asked, bad chat id re-asked
   'y',                                        // test message
   'y',                                        // create owner key
+  'n',                                        // no budget session (step 6)
   'n', 'n',                                   // strict off? -> keep on
   'base:0xBAD', 'base:0x1111111111111111111111111111111111111111',
 ], { sendTelegram: async (t, chat) => { sent = { t, chat }; throw new Error(`HTTP 400 from https://api.telegram.org/bot${t}/sendMessage`); } });
@@ -213,7 +214,7 @@ res = await runWizard(h.io);
 check('an existing config file is not overwritten without a yes', !res.written && h.files[h.io.file] === 'LEEWAY_PROFILE=full\n');
 
 // d. re-run over an existing file (written by an older build with a token and a pin in it)
-h = harness(['y', 'payments', 'testnet', '', '', '', 'y', TOKEN, '', 'n', 'n']);
+h = harness(['y', 'payments', 'testnet', '', '', '', 'y', TOKEN, '', 'n', 'n', 'n']);
 h.files[h.io.file] = `LEEWAY_PROFILE=payments\nLEEWAY_ALLOWLIST=uniswap\nLEEWAY_TELEGRAM_BOT_TOKEN=${TOKEN}\nLEEWAY_TELEGRAM_CHAT_ID=4242\nLEEWAY_DAILY_LIMIT_USD=40\nLEEWAY_OWNER_PUBKEY=MCowOldPin\n`;
 res = await runWizard(h.io);
 text = h.files[h.io.file];
@@ -222,15 +223,15 @@ check('re-run: the old token and pin are removed from the file and the token is 
 check('payments: strict-call question skipped (no tool makes arbitrary calls), no owner key when declined', !('LEEWAY_STRICT_CONTRACT_CALLS' in res.values) && !('LEEWAY_OWNER_PUBKEY' in res.clientEnv));
 
 // e. mainnet needs an explicit confirmation
-h = harness(['payments', 'mainnet', 'base,nowhere', 'base', 'n', '', '', '', 'n', 'n']);
+h = harness(['payments', 'mainnet', 'base,nowhere', 'base', 'n', '', '', '', 'n', 'n', 'n']);
 res = await runWizard(h.io);
 check('mainnet: unknown chains re-asked; declining the confirmation falls back to testnet', res.values.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && res.clientEnv.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && h.lines.some((l) => /unknown chain: nowhere/.test(l)));
-h = harness(['full', 'mainnet', 'base', 'y', '', '', '', 'n', 'n', '', '']);
+h = harness(['full', 'mainnet', 'base', 'y', '', '', '', 'n', 'n', 'n', '', '']);
 res = await runWizard(h.io);
 check('mainnet: confirmed chains go to the client env (a file can only narrow the testnet default)', res.clientEnv.LEEWAY_EXECUTION_CHAINS === 'base' && !res.values.LEEWAY_EXECUTION_CHAINS && JSON.parse(res.snippets['Claude Desktop'].text).mcpServers.leeway.env.LEEWAY_EXECUTION_CHAINS === 'base');
 
 // f. owner key already configured: offer to pin it
-h = harness(['full', '', '', '', '', 'n', 'y', '', ''], { ownerKey: { configured: () => true, publicKey: () => 'MCowExistingKeyBase64xxxxxxxx', init: async () => { throw new Error('must not be called'); } } });
+h = harness(['full', '', '', '', '', 'n', 'y', 'n', '', ''], { ownerKey: { configured: () => true, publicKey: () => 'MCowExistingKeyBase64xxxxxxxx', init: async () => { throw new Error('must not be called'); } } });
 res = await runWizard(h.io);
 check('an existing owner key is pinned (after the owner confirms the fingerprint), not recreated', res.clientEnv.LEEWAY_OWNER_PUBKEY === 'MCowExistingKeyBase64xxxxxxxx');
 

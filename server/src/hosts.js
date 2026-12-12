@@ -10,4 +10,4 @@ import { createMerchantPatterns } from './hosts-core.js';
 export { HOST_RE, IPV4_RE } from './hosts-core.js';
 // src/public_suffix_list.dat, refreshed only by scripts/update-psl.mjs. Missing or unreadable list: no wildcard at all.
 const pslText = (() => { try { return fs.readFileSync(new URL('./public_suffix_list.dat', import.meta.url), 'utf8'); } catch { return null; } })();
-export const { normSessionMerchant, sessionMerchantMatches, publicSuffixList } = createMerchantPatterns({ domainToASCII, pslText });
+export const { normSessionMerchant, sessionMerchantMatches, publicSuffixList, registrableDomain } = createMerchantPatterns({ domainToASCII, pslText });

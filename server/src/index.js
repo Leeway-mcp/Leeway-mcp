@@ -12,7 +12,7 @@
 //   leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (swaps: kyberswap:<chain>:<sellToken>)
 //   leeway-mcp revoke-grant <id>
 //   leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--template <name>]
-//   leeway-mcp session list | end <id> | templates     x402 budget sessions
+//   leeway-mcp session list | end <id> | templates | suggest     x402 budget sessions (suggest: read-only, from the ledger)
 //   leeway-mcp grant propose <counterparty> <usd> <hours> | session propose ... | grant approve|deny|withdraw|revoke <id> | grant proposals
 //                                    --as <approver> [--server <url>]   distributed-team grants (LEEWAY_TEAM_GRANTS=preview)
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
@@ -115,7 +115,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
 const TEAM_GRANT_USAGE = {
   grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
@@ -397,12 +397,46 @@ switch (cmd) {
   case 'sessions':
   case 'session': {
     // owner-only: the agent has no tool that starts, extends or ends a session
+    // `sessions` is `session list` only: any other word after it is refused, not read as `list` (red team AR I-3)
+    if (cmd === 'sessions' && argv[1] != null && argv[1] !== 'list' && !argv[1].startsWith('-')) { console.error(`leeway-mcp sessions only lists sessions: did you mean \`leeway-mcp session ${argv[1]}\`?`); process.exit(1); }
     const sub = cmd === 'sessions' ? 'list' : argv[1] || 'list';
     if (TEAM_GRANT_SUBS.includes(sub)) { await runTeamGrantCli('session', sub); break; }
     const when = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
-    const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  $${s.remainingUsd} of $${s.maxUsdTotal} left  (max $${s.maxUsdPerPayment}/payment${s.maxPayments != null ? `, ${s.paymentsLeft} of ${s.maxPayments} payments left` : `, ${s.payments} payments`})  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}`;
-    const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`;
+    const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  ${s.left}  (max $${s.maxUsdPerPayment}/payment)  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}`;
+    const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates | suggest [--days 14] [--hours 8] [--json]\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`;
     try {
+      if (sub === 'suggest') {
+        // read-only: proposes sessions from the verified ledger and prints the commands; starts and writes nothing
+        const { suggestSessions, formatSuggestions, ledgerRefusal, DEFAULT_DAYS, DEFAULT_HOURS } = await import('./sessionsuggest.js');
+        // only --days <n>, --hours <n> and --json: anything else is refused before the ledger is read (red team AR I-3)
+        const rest = argv.slice(2);
+        for (let i = 0; i < rest.length; i++) {
+          if (rest[i] === '--json') continue;
+          if ((rest[i] === '--days' || rest[i] === '--hours') && rest[i + 1] != null && /^\d+(\.\d+)?$/.test(rest[i + 1])) { i++; continue; }
+          throw new Error(`unexpected "${rest[i]}"\n${usage()}`);
+        }
+        const snap = ledgerSnapshot({ readOnly: true });
+        const refused = ledgerRefusal(snap);
+        if (refused) { console.error(`No suggestion: ${refused}.`); process.exit(1); }
+        const days = Math.min(90, Math.max(1, Math.floor(Number(opt('days', DEFAULT_DAYS))) || DEFAULT_DAYS));
+        const hours = Math.min(policy.sessionMaxHours, Math.max(1, Number(opt('hours', DEFAULT_HOURS)) || DEFAULT_HOURS));
+        const recent = listSessions({ sinceHours: days * 24 });
+        const active = recent.filter((s) => s.status === 'active');
+        // hosts the look-alike check compares with: those a session the owner started names (not a hand-written record)
+        const knownHosts = recent.filter((s) => ['active', 'used_up', 'expired', 'ended'].includes(s.status)).flatMap((s) => s.merchants);
+        // an approval counts as the owner's only when the proof in its ledger entry verifies (red team AR-1)
+        const { decisionPayload } = await import('./approvals.js');
+        const { verifyProof } = await import('./owner.js');
+        const verifyDecision = (d) => verifyProof(decisionPayload(d.approval, d.paramsHash, d.useBy), d.proof);
+        // with an owner key, or without one under the 1.3.0 rule (no LEEWAY_UNKEYED_OWNER opt-out), only proofs that verify
+        // count; without a key and under that rule `session start` is refused, so no command is offered as ready to run
+        const { ownerProofRequired } = await import('./owner.js');
+        const r = suggestSessions({ entries: snap.entries, days, hours, limits: { sessionMaxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), denylist: policy.denylist, knownHosts }, activeSessions: active, verifyDecision, requireVerified: ownerProofRequired() });
+        const startRefusal = !ownerKeyConfigured() && ownerProofRequired() ? 'Leeway refuses `session start` without an owner key: run `npx -y leeway-mcp owner-key init` in your own terminal first' : null;
+        if (argv.includes('--json')) console.log(JSON.stringify({ ledger: { ok: true, entries: snap.count, head: snap.head }, ownerKey: ownerKeyConfigured(), startRefusal, ...r }, null, 2));
+        else console.log(formatSuggestions(r, { ownerKey: ownerKeyConfigured(), startRefusal }).join('\n'));
+        break;
+      }
       if (sub === 'list') {
         const items = listSessions();
         if (!items.length) console.log('No budget sessions.');

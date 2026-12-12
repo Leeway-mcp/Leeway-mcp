@@ -25,6 +25,7 @@ import { configErrors, mcpAppsSetting } from './config.js';
 import { getApproval, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
 import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './telegram.js';
 import { teamEnabled, linkCanApprove } from './team.js';
+import { sessionLine } from './sessiontext.js';
 
 export const CARD_URI = 'ui://leeway/approval-card';
 export const CARD_MIME = 'text/html;profile=mcp-app';
@@ -112,6 +113,8 @@ export function approvalCard(a, { notified = null, visible = null, tg } = {}) {
     reasons: list(a.reasons, 10, 300), agent: agentOf(a),
     created_at: iso(a.created_at), expires_at: iso(a.expires_at), use_by: iso(a.use_by), decided_by: a.decided_by ? cardText(a.decided_by, 64) : null,
     quorum: quorumOf(a.quorum),
+    // x402: the owner's budget sessions for this merchant and what each has left (approvals.js `sessions`, display only)
+    sessions: Array.isArray(a.sessions) && a.sessions.length ? a.sessions.slice(0, 3).filter((s) => s && typeof s === 'object').map((s) => cardText(sessionLine(s), 300)) : null,
     notified: Array.isArray(notified) ? notified.filter((c) => ['telegram', 'slack', 'discord', 'email', 'webhook'].includes(c)) : null,
     decide: decideFor(tg ? { tg } : undefined),
     refresh: visible?.has('approval_status') && ID16.test(id) ? { tool: 'approval_status', arguments: { approval_id: id } } : null,
@@ -419,6 +422,7 @@ function render() {
     row(dl, 'Funding', m.onchain);
     row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk', moreOf(m, 'warnings'));
     row(dl, 'Why (may quote the agent or merchant)', strings(m.reasons), null, moreOf(m, 'reasons'));
+    row(dl, 'Budget session for this merchant (did not cover this request)', strings(m.sessions).length ? strings(m.sessions) : null, 'mono');
   }
   row(dl, 'Agent', m.agent && m.agent.id ? (m.agent.name && m.agent.name !== m.agent.id ? m.agent.name + ' (' + m.agent.id + ')' : m.agent.id) : null);
   if (m.status === 'pending') row(dl, 'Expires', when(m.expires_at));
