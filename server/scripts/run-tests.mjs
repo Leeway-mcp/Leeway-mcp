@@ -140,6 +140,7 @@ export const STEPS = [
   "node test/image-claims.js",
   "node test/pypi-claims.js",
   "node test/templates-workflow.js",
+  "node test/approval-pattern.js",
   "node test/try.js",
   "node test/new.js",
   "node test/template-x402-agent.js",

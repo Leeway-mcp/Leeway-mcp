@@ -2,6 +2,8 @@
 
 _Every channel is off until you configure it; with nothing set, Leeway behaves exactly as before._
 
+How many requests should reach you at all: [APPROVAL_PATTERN.md](APPROVAL_PATTERN.md) (a budget session for routine hosts, a human for new recipients and anything outside).
+
 When the policy parks an action for a human, Leeway sends the approval request to every configured channel: Telegram (buttons), Slack, Discord, email, and the signed JSON webhook. Every channel shows the same facts as the Telegram message: the agent that asked (multi-agent mode), the request, value and counterparty, assets out and in, allowances, on-chain funding, risk, policy reasons and expiry, with the same length limits.
 
 Slack, Discord and email cannot send a button press back to a server on your machine, so they decide through **decision links**: two short-lived URLs (Approve once, Deny) that open a confirmation page on your own Leeway decision endpoint.

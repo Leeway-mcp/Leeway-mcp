@@ -337,7 +337,7 @@ leeway-mcp decisions                                    # serves /decide (leeway
 
 ### Budget sessions (x402)
 
-Most x402 payments are cents, and approving each one by hand costs more attention than the payment is worth. A **budget session** closes that approval gap: the owner approves a budget once, and the agent pays covered merchants inside it without a prompt.
+Most x402 payments are cents, and approving each one by hand costs more attention than the payment is worth. A **budget session** closes that approval gap: the owner approves a budget once, and the agent pays covered merchants inside it without a prompt. How many prompts to expect, and the recommended pattern (sessions for routine hosts, a human for new recipients and anything outside): [docs/APPROVAL_PATTERN.md](docs/APPROVAL_PATTERN.md).
 
 A session is an owner-signed spend grant scoped to x402 payments: a total budget, a per-payment cap, one or more merchant hosts, an expiry and optionally a maximum number of payments. Start one from the CLI, from a template, or with *Approve + start a $X session* on an x402 approval in Telegram:
 
