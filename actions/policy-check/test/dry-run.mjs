@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local dry run of the action: builds a throwaway git repository with a policy file, its cases and a sample ledger
 // (commit 1, the base), changes the policy and the cases (commit 2, or the working tree), then runs the action with
-// --dry-run against this checkout's engine (server/src/index.js) and prints the comment it would post.
+// --dry-run against this checkout's engine (server/src/index.js, or the one test/engine.mjs finds) and prints the comment it would post.
 //   node actions/policy-check/test/dry-run.mjs [--label policy-loosen-approved] [--keep]
 // Set HOME, TEMP and the LEEWAY_* paths to a scratch folder first when running it on a machine that has a real Leeway.
 import fs from 'node:fs';
@@ -11,9 +11,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chainLedger } from '../src/anonymise.mjs';
 import { run } from '../src/main.mjs';
+import { ENGINE } from './engine.mjs';
 
+export { ENGINE };
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const ENGINE = path.resolve(here, '..', '..', '..', 'server', 'src', 'index.js');
 const fixture = (name, side) => fs.readFileSync(path.join(here, 'fixtures', name, `${side}.json`), 'utf8');
 
 const t = (day, hh, mm) => `2026-12-0${day}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00.000Z`;

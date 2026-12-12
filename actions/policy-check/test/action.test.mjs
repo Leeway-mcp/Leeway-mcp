@@ -1,4 +1,5 @@
-// End-to-end tests of the action on throwaway git repositories, with this checkout's engine (server/src/index.js) as
+// End-to-end tests of the action on throwaway git repositories, with this checkout's engine (server/src/index.js, or
+// the one test/engine.mjs finds) as
 // the leeway-mcp CLI: the dry run, the verdicts, the label gate, the comment upsert against a fake GitHub API, the step
 // outputs and the escaping of what a pull request controls.
 //   node --test actions/policy-check/test/action.test.mjs
@@ -182,4 +183,45 @@ test('inputs: globs and policy=value mappings', () => {
 test('escaping: no mention, no HTML, no table break from repository values', () => {
   assert.equal(text('@octocat <img src=x> a|b [l](u) `c` #1'), '&#64;octocat &lt;img src=x&gt; a&#124;b \\[l\\](u) \\`c\\` \\#1');
   assert.equal(code('a|b@c<d>'), '<code>a&#124;b&#64;c&lt;d&gt;</code>');
+});
+
+test('workflow commands: names from a pull request cannot start a command or break a log line', async () => {
+  const { oneLine, cmdData } = await import('../src/main.mjs');
+  const evil = 'agents/x\n::add-mask::secret\r\n::error::fake/leeway.policy.json';
+  assert.ok(!/[\r\n]/.test(oneLine(evil)) && !/[\r\n]/.test(cmdData(evil)));
+  assert.equal(cmdData('50% done\nnext'), '50%25 done%0Anext');
+  assert.equal(oneLine('a\u0007b\u2028c'), 'a?b?c');
+  // every workflow command the action prints with outside text goes through cmdData; plain lines through oneLine
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'main.mjs'), 'utf8');
+  const commands = [...src.matchAll(/log\(`::(error|warning)::([^`\n]*)/g)].map((m) => m[2]).filter((c) => !c.includes('process.versions.node'));
+  assert.ok(commands.length >= 5 && commands.every((c) => c.startsWith('${cmdData(')), commands.join(' | '));
+  assert.match(src, /log\(`policy test \$\{oneLine\(d\)\}`\)/);
+});
+
+test('the CLI and npm get only an allowlisted environment: no token, no GITHUB_*, ACTIONS_*, RUNNER_*, INPUT_*, NODE_OPTIONS or LEEWAY_*', async () => {
+  const { isolatedEnv, passEnv, lockedEngine, DEFAULT_LEEWAY_VERSION, ENGINE_LOCK_DIR } = await import('../src/leeway.mjs');
+  const base = { PATH: '/bin', Path: 'C:\\bin', SystemRoot: 'C:\\Windows', HOME: '/home/runner', INPUT_GITHUB_TOKEN: 'ghs_x', GITHUB_TOKEN: 'ghs_y', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'a', ACTIONS_RUNTIME_TOKEN: 'b', RUNNER_TEMP: '/tmp/r', GITHUB_EVENT_PATH: '/e.json', NODE_OPTIONS: '--require /evil.js', LEEWAY_EXECUTION: 'on', leeway_daily_limit_usd: '999', npm_config_cache: '/c', HTTPS_PROXY: 'http://proxy:3128' };
+  const env = isolatedEnv(path.join(scratch, 'iso'), base);
+  const leaked = Object.keys(env).filter((k) => /^(INPUT_|GITHUB_|ACTIONS_|RUNNER_|NODE_OPTIONS$|npm_config_|HTTPS?_PROXY$)/i.test(k) || (/^LEEWAY_/i.test(k) && !['LEEWAY_CONFIG', 'LEEWAY_LEDGER', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS'].includes(k)));
+  assert.deepEqual(leaked, []);
+  assert.equal(env.PATH, '/bin');
+  assert.equal(env.LEEWAY_CONFIG, 'none');
+  assert.notEqual(env.HOME, '/home/runner');
+  const npmEnv = passEnv(base, { npm: true });
+  assert.deepEqual(Object.keys(npmEnv).sort(), ['HOME', 'HTTPS_PROXY', 'PATH', 'Path', 'SystemRoot', 'npm_config_cache'].sort());
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'leeway.mjs'), 'utf8');
+  assert.equal((src.match(/spawnSync\(/g) ?? []).length, 2);
+  assert.ok([...src.matchAll(/spawnSync\([^\n]*\{ encoding: 'utf8'[^\n]*\}/g)].every((m) => /, env \}/.test(m[0])), 'npm is started with the allowlisted environment');
+  // the default engine is installed from the action's lockfile
+  const locked = lockedEngine(DEFAULT_LEEWAY_VERSION, ENGINE_LOCK_DIR);
+  assert.ok(locked, 'engine/package.json and package-lock.json pin the default version');
+  assert.equal(lockedEngine('9.9.9', ENGINE_LOCK_DIR), null);
+  const deps = Object.entries(locked.lock.packages).filter(([k]) => k && k !== 'node_modules/leeway-mcp');
+  assert.ok(deps.length > 10 && deps.every(([, v]) => /^https:\/\/registry\.npmjs\.org\//.test(v.resolved) && /^sha512-/.test(v.integrity)), 'every dependency is locked with its integrity');
+});
+
+test('POLICY_CHECK_ENGINE is read by the tests only (test/engine.mjs), never by the action', () => {
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  for (const f of fs.readdirSync(path.join(dir, 'src'))) assert.doesNotMatch(fs.readFileSync(path.join(dir, 'src', f), 'utf8'), /POLICY_CHECK_ENGINE/, f);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'action.yml'), 'utf8'), /POLICY_CHECK_ENGINE/);
 });

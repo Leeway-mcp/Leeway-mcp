@@ -27,7 +27,7 @@ jobs:
         run: |
           # server/ has "type": "module"; extension/ and site/ are ES modules without a package.json,
           # so check them as .mjs (Node 18 has no module auto-detection)
-          for f in server/src/*.js server/scripts/*.mjs server/test/*.js extension/scripts/*.mjs actions/policy-check/src/*.mjs actions/policy-check/test/*.mjs; do
+          for f in server/src/*.js server/scripts/*.mjs server/test/*.js extension/scripts/*.mjs actions/policy-check/src/*.mjs actions/policy-check/test/*.mjs scripts/*.mjs; do
             node --check "$f" || exit 1
           done
           for f in extension/*.js extension/lib/*.js site/js/*.js; do
@@ -84,8 +84,60 @@ jobs:
         run: node test/boot.js
       - name: "Leeway policy check action (offline: diff fixtures, soundness against the engine, dry runs on local git repos)"
         run: node --test actions/policy-check/test/diff.test.mjs actions/policy-check/test/diff-soundness.test.mjs actions/policy-check/test/action.test.mjs
+      - name: "Leeway policy check action: the standalone Marketplace layout (scripts/export-action-repo.mjs) passes the same suite"
+        run: node --test actions/policy-check/test/export.test.mjs
+      - name: "Leeway policy check action: engine/ lockfile in sync with the server lockfile"
+        run: node scripts/action-engine-lock.mjs --check
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
+  policy-check-pinned-engine:
+    # The action's suite in its standalone layout against the engine it really installs: leeway-mcp@<default version>
+    # from npm, with every dependency from the exported package-lock.json (npm ci), not this checkout's server/. Then
+    # the action's own runtime install of its default engine (npm ci from engine/package-lock.json). Until the default
+    # version is on npm (a release in preparation) the job says so and checks nothing else.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Is the pinned leeway-mcp on npm?
+        id: pinned
+        run: |
+          set -euo pipefail
+          V="$(node -p "require('./actions/policy-check/engine/package.json').dependencies['leeway-mcp']")"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::actions/policy-check/engine/package.json does not pin an exact leeway-mcp"; exit 1; }
+          if [ "$(npm view "leeway-mcp@${V}" version --registry=https://registry.npmjs.org/ 2>/dev/null || true)" = "$V" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::leeway-mcp@${V} is not on npm yet: the pinned-engine run starts once it is published"
+          fi
+      - name: Export the standalone repository and install its locked dev dependencies
+        if: steps.pinned.outputs.published == 'true'
+        run: |
+          set -euo pipefail
+          node scripts/export-action-repo.mjs "$RUNNER_TEMP/policy-check-action"
+          cd "$RUNNER_TEMP/policy-check-action"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: The action's suite against the pinned engine (node_modules/leeway-mcp)
+        if: steps.pinned.outputs.published == 'true'
+        working-directory: ${{ runner.temp }}/policy-check-action
+        env:
+          LEEWAY_CONFIG: none
+        run: npm test
+      - name: The action's runtime install of its default engine (npm ci from engine/package-lock.json)
+        if: steps.pinned.outputs.published == 'true'
+        run: |
+          node --input-type=module -e "
+            import { installLeeway, DEFAULT_LEEWAY_VERSION } from './actions/policy-check/src/leeway.mjs';
+            const r = installLeeway(DEFAULT_LEEWAY_VERSION, process.env.RUNNER_TEMP + '/runtime-install', { log: console.log });
+            if (r.version !== DEFAULT_LEEWAY_VERSION) { console.error('installed ' + r.version); process.exit(1); }
+            console.log('installed leeway-mcp ' + r.version + ' from the lockfile');
+          "
   python-guard:
     runs-on: ubuntu-latest
     strategy:

@@ -1,5 +1,5 @@
 // Unit tests of the policy diff: fixture pairs (test/fixtures/<case>/{base,head}.json) and inline pairs, each put
-// through the engine's own validator first (server/src/policyfile.js validatePolicy: the canonical form `policy check
+// through the engine's own validator first (src/policyfile.js validatePolicy, engine found by test/engine.mjs: the canonical form `policy check
 // --json` prints), then compared by diff.mjs.
 //   node --test actions/policy-check/test/
 import test from 'node:test';
@@ -7,8 +7,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validatePolicy, parseStrictJson } from '../../../server/src/policyfile.js';
+import { importEngine } from './engine.mjs';
 import { diffPolicies, describeRule } from '../src/diff.mjs';
+
+const { validatePolicy, parseStrictJson } = await importEngine('policyfile.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** The canonical document, as `policy check --json` prints it (without the sha256). */

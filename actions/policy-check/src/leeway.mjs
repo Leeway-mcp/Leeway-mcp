@@ -1,17 +1,34 @@
 // Runs the leeway-mcp CLI (`policy check --json`, `policy test`, `policy replay --json`) in an isolated environment:
-// its own HOME and state paths under the action's temp folder, LEEWAY_CONFIG=none, and no LEEWAY_* variable of the
-// runner, so nothing the job set (or a ~/.leeway-mcp of a self-hosted runner) changes what the policy commands see.
+// its own HOME and state paths under the action's temp folder, LEEWAY_CONFIG=none, and from the runner's environment
+// only what a process needs to start (an allowlist: no INPUT_GITHUB_TOKEN, GITHUB_*, ACTIONS_*, RUNNER_*, NODE_OPTIONS
+// or LEEWAY_*), so nothing the job set, no token, and no ~/.leeway-mcp of a self-hosted runner reaches the CLI.
+// npm, which installs the CLI, gets the same allowlist plus its own settings (npm_config_*, proxies, CA certificates).
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const VERSION_RE = /^(latest|next|\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$/;
+// The leeway-mcp release this action is tested with, and the default of its `leeway-version` input (action.yml says
+// the same; test/export.test.mjs checks both). An exact version, never `latest`: a new leeway-mcp release cannot
+// change what an unchanged workflow checks, and a compromised `latest` on npm is not picked up by default.
+export const DEFAULT_LEEWAY_VERSION = '1.3.0';
+/** engine/package.json + engine/package-lock.json: leeway-mcp@DEFAULT_LEEWAY_VERSION with every dependency locked. */
+export const ENGINE_LOCK_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine');
+
+/** Variables of the runner a child process may see (compared upper-case): what Node, npm and a shell need to start. */
+export const PASS_ENV = Object.freeze(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'TERM']);
+/** For npm only, on top of PASS_ENV: its home and config, proxies and CA certificates of a self-hosted runner. */
+const NPM_ENV = /^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|NPM_CONFIG_[A-Z0-9_]+|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS)$/;
+const pick = (base, allow) => Object.fromEntries(Object.entries(base).filter(([k, v]) => v !== undefined && allow(k.toUpperCase())));
+/** The runner's environment reduced to PASS_ENV (and, for npm, NPM_ENV). */
+export const passEnv = (base = process.env, { npm = false } = {}) => pick(base, (k) => PASS_ENV.includes(k) || (npm && NPM_ENV.test(k)));
 
 /** The environment the CLI runs in. */
 export function isolatedEnv(root, base = process.env) {
   const home = path.join(root, 'home'), state = path.join(root, 'state');
   for (const d of [home, state, path.join(home, 'AppData', 'Local'), path.join(home, 'AppData', 'Roaming')]) fs.mkdirSync(d, { recursive: true });
-  const env = Object.fromEntries(Object.entries(base).filter(([k]) => !/^LEEWAY_/i.test(k)));
+  const env = passEnv(base);
   return Object.assign(env, {
     HOME: home,
     USERPROFILE: home,
@@ -26,21 +43,43 @@ export function isolatedEnv(root, base = process.env) {
   });
 }
 
+/** The locked engine (engine/package.json and package-lock.json) when it pins exactly `version`, else null. */
+export function lockedEngine(version, dir = ENGINE_LOCK_DIR) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8'));
+    if (pkg.dependencies?.['leeway-mcp'] !== version || lock.packages?.['node_modules/leeway-mcp']?.version !== version || lock.packages?.['']?.dependencies?.['leeway-mcp'] !== version) return null;
+    return { dir, pkg, lock };
+  } catch { return null; }
+}
+
 /**
  * Installs leeway-mcp@<version> into `<root>/pkg` (no scripts, no dev dependencies) and returns the command that runs
- * its CLI with this Node, plus the version npm resolved.
+ * its CLI with this Node, plus the version npm resolved. The default version installs with `npm ci` from the action's
+ * engine/package-lock.json, so every dependency of leeway-mcp is the locked one (with its integrity); another version
+ * is a plain `npm install`, where only leeway-mcp itself is pinned.
  */
-export function installLeeway(version, root, { log = () => {} } = {}) {
+export function installLeeway(version, root, { log = () => {}, base = process.env, engineDir = ENGINE_LOCK_DIR } = {}) {
   if (!VERSION_RE.test(version)) throw new Error(`leeway-version must be latest, next or a version like 1.3.0 (got ${JSON.stringify(version)})`);
   const prefix = path.join(root, 'pkg');
   fs.mkdirSync(prefix, { recursive: true });
-  fs.writeFileSync(path.join(prefix, 'package.json'), '{"private":true}\n');
-  log(`installing leeway-mcp@${version}`);
-  const args = ['install', '--prefix', prefix, '--no-save', '--no-audit', '--no-fund', '--ignore-scripts', '--omit=dev', '--loglevel=error', `leeway-mcp@${version}`];
+  const locked = lockedEngine(version, engineDir);
+  let args;
+  if (locked) {
+    fs.copyFileSync(path.join(locked.dir, 'package.json'), path.join(prefix, 'package.json'));
+    fs.copyFileSync(path.join(locked.dir, 'package-lock.json'), path.join(prefix, 'package-lock.json'));
+    log(`installing leeway-mcp@${version} from the action's lockfile (npm ci)`);
+    args = ['ci', '--prefix', prefix, '--no-audit', '--no-fund', '--ignore-scripts', '--omit=dev', '--loglevel=error'];
+  } else {
+    fs.writeFileSync(path.join(prefix, 'package.json'), '{"private":true}\n');
+    log(`installing leeway-mcp@${version} (not the action's locked version: its dependencies are resolved by npm now)`);
+    args = ['install', '--prefix', prefix, '--no-save', '--no-audit', '--no-fund', '--ignore-scripts', '--omit=dev', '--loglevel=error', `leeway-mcp@${version}`];
+  }
+  const env = passEnv(base, { npm: true });
   // npm is npm.cmd on Windows, which only a shell runs: one command line, the prefix quoted (the version is checked above)
   const r = process.platform === 'win32'
-    ? spawnSync(args.map((a) => (a === prefix ? `"${a}"` : a)).reduce((line, a) => `${line} ${a}`, 'npm'), { encoding: 'utf8', shell: true, timeout: 300000 })
-    : spawnSync('npm', args, { encoding: 'utf8', timeout: 300000 });
+    ? spawnSync(args.map((a) => (a === prefix ? `"${a}"` : a)).reduce((line, a) => `${line} ${a}`, 'npm'), { encoding: 'utf8', shell: true, timeout: 300000, env })
+    : spawnSync('npm', args, { encoding: 'utf8', timeout: 300000, env });
   if (r.status !== 0) throw new Error(`npm install leeway-mcp@${version} failed: ${(r.stderr || r.stdout || String(r.error ?? '')).trim().slice(-2000)}`);
   const pkgDir = path.join(prefix, 'node_modules', 'leeway-mcp');
   const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));

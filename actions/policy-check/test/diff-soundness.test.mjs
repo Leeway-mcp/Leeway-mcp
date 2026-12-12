@@ -7,8 +7,10 @@
 //   node --test actions/policy-check/test/diff-soundness.test.mjs   (LEEWAY_DIFF_ROUNDS=<n> for more rounds)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validatePolicy, applyRules } from '../../../server/src/policyfile.js';
+import { importEngine } from './engine.mjs';
 import { diffPolicies, RANK } from '../src/diff.mjs';
+
+const { validatePolicy, applyRules } = await importEngine('policyfile.js');
 
 let seed = Number(process.env.LEEWAY_DIFF_SEED) || 0x5eed1234;
 const rnd = () => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed / 2 ** 32; };
