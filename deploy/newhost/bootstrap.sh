@@ -58,8 +58,8 @@ case "$DEPLOY_USER" in ''|root|*[!a-z0-9_-]*) die "bad deploy user name: '$DEPLO
 # ---------------------------------------------------------------------------------------------------------------------
 log "1/11 packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq ca-certificates curl git python3 cron openssl ufw logrotate >/dev/null
+apt-get -o DPkg::Lock::Timeout=900 update -qq
+apt-get -o DPkg::Lock::Timeout=900 install -y -qq ca-certificates curl git python3 cron openssl ufw logrotate >/dev/null
 systemctl enable --now cron >/dev/null 2>&1 || true
 
 log "2/11 Docker Engine + compose plugin (download.docker.com)"
@@ -71,8 +71,8 @@ else
   chmod a+r /etc/apt/keyrings/docker.asc
   printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
     "$(dpkg --print-architecture)" "${UBUNTU_CODENAME:-$VERSION_CODENAME}" > /etc/apt/sources.list.d/docker.list
-  apt-get update -qq
-  apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
+  apt-get -o DPkg::Lock::Timeout=900 update -qq
+  apt-get -o DPkg::Lock::Timeout=900 install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 fi
 if [ ! -e /etc/docker/daemon.json ]; then
   # container logs: bounded by default (each Leeway service also sets its own limits)
@@ -129,7 +129,7 @@ fi
 
 log "5/11 firewall (ufw): SSH, 80, 443"
 if [ "$FIREWALL" = 1 ]; then
-  SSH_PORT=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }'); SSH_PORT=${SSH_PORT:-22}
+  SSH_PORT=$(sshd -T 2>/dev/null | awk '$1 == "port" && !p { p = $2 } END { print p }' || true); SSH_PORT=${SSH_PORT:-22}
   ufw allow "$SSH_PORT/tcp" >/dev/null
   ufw allow 80/tcp >/dev/null
   ufw allow 443/tcp >/dev/null
