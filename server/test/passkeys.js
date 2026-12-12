@@ -1074,6 +1074,19 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
 }
 
 {
+  // round 3: each read of passkey state gets its own Maps, Sets and arrays, and the records in them are frozen: a caller
+  // cannot change what the next read returns (also when no ledger line was added in between)
+  policy.ledgerPasskeys();
+  const x = policy.ledgerPasskeys();
+  const cred = [...x.revokedAny][0], enr = [...x.enrolled.keys()][0];
+  x.revokedAny.delete(cred); x.enrolled.delete(enr); x.revocations.length = 0; x.decided.clear();
+  let threw = false;
+  try { const y0 = policy.ledgerPasskeys(); y0.enrolled.get(enr).signCount = 1e9; } catch { threw = true; }
+  const y = policy.ledgerPasskeys();
+  check('round 3: changing one read of passkey state changes nothing the next read returns (Maps, Sets, arrays copied; records frozen)', Boolean(cred && enr) && y.revokedAny.has(cred) && y.enrolled.has(enr) && y.revocations.length > 0 && y.decided.size > 0 && threw && y.enrolled.get(enr).signCount < 1e9);
+}
+
+{
   // re-check NF-5: 500 well-typed records placed first in passkeys.json would push the owner's own signed copies past the
   // ones that are read; the next write puts the copies of owner-signed ledger revocations first again
   const st = JSON.parse(fs.readFileSync(passkeys.passkeysFile, 'utf8'));

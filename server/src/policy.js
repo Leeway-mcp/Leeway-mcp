@@ -1475,22 +1475,25 @@ const pkStr = (v) => (typeof v === 'string' ? v : undefined);
 const pkObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const pkAnchor = (a) => (a == null ? undefined : pkObj(a) ? { seq: Number.isSafeInteger(a.seq) ? a.seq : null, hash: pkStr(a.hash) ?? null } : { seq: null, hash: null });
 const pkProof = (p) => (p == null ? undefined : pkObj(p) && typeof p.via === 'string' && typeof p.sig === 'string' ? { via: p.via, sig: p.sig } : { via: null, sig: null });
+// the records it folds are frozen, and every read returns its own Maps, Sets and arrays (round 3: a caller cannot change
+// what the next read returns)
+const frz = (o) => (o && typeof o === 'object' ? Object.freeze(o) : o);
 function pkFold(st, e) {
-  if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !st.enrolled.has(e.cred)) st.enrolled.set(e.cred, { keyHash: pkStr(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: pkStr(e.label) ?? '', v: Number.isSafeInteger(e.v) ? e.v : 1 });
+  if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !st.enrolled.has(e.cred)) st.enrolled.set(e.cred, frz({ keyHash: pkStr(e.keyHash) ?? '', seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0, label: pkStr(e.label) ?? '', v: Number.isSafeInteger(e.v) ? e.v : 1 }));
   else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') {
     st.revokedAny.add(e.cred);
-    st.revocations.push({ seq: e.seq, prev: e.prev, hash: e.hash, at: pkStr(e.at), cred: e.cred, label: pkStr(e.label), reason: pkStr(e.reason), anchor: pkAnchor(e.anchor), proof: pkProof(e.proof) });
+    st.revocations.push(frz({ seq: e.seq, prev: e.prev, hash: e.hash, at: pkStr(e.at), cred: e.cred, label: pkStr(e.label), reason: pkStr(e.reason), anchor: frz(pkAnchor(e.anchor)), proof: frz(pkProof(e.proof)) }));
   } else if (e.kind === 'approval_decided') {
-    const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? e.passkey : null;
-    if (typeof e.approval === 'string' && !st.decided.has(e.approval)) st.decided.set(e.approval, { seq: e.seq, decision: e.decision, passkey: pk });
+    const pk = e.passkey && typeof e.passkey === 'object' && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount) ? frz({ ...e.passkey }) : null;
+    if (typeof e.approval === 'string' && !st.decided.has(e.approval)) st.decided.set(e.approval, frz({ seq: e.seq, decision: e.decision, passkey: pk }));
     if (pk) {
       if (st.nonceSince == null && typeof pk.n === 'string') st.nonceSince = e.seq;
       const withAssertion = typeof pk.ad === 'string' && typeof pk.sig === 'string' && typeof pk.cdjHash === 'string';
       if (st.proofSince == null && withAssertion) st.proofSince = e.seq;
       st.counters.set(pk.cred, Math.max(st.counters.get(pk.cred) ?? 0, pk.signCount));
       if (!st.counterLog.has(pk.cred)) st.counterLog.set(pk.cred, []);
-      st.counterLog.get(pk.cred).push({ seq: e.seq, hash: e.hash, signCount: pk.signCount, ...(withAssertion && { ad: pk.ad, sig: pk.sig, cdjHash: pk.cdjHash }) });
-      if (typeof pk.bs === 'boolean') st.flags.set(pk.cred, { be: !!pk.be, bs: pk.bs }); // the latest approval's
+      st.counterLog.get(pk.cred).push(frz({ seq: e.seq, hash: e.hash, signCount: pk.signCount, ...(withAssertion && { ad: pk.ad, sig: pk.sig, cdjHash: pk.cdjHash }) }));
+      if (typeof pk.bs === 'boolean') st.flags.set(pk.cred, frz({ be: !!pk.be, bs: pk.bs })); // the latest approval's
     }
   }
 }
@@ -1531,7 +1534,7 @@ export function ledgerPasskeys() {
   // kept only for whole lines (a file that ends in a line break): a last line still being written is read again
   if (!buf.length || buf[buf.length - 1] === 0x0a) pkMemo = { file: logFile, bytes: buf.length, digest: reuse && !lines.length ? m.digest : digestOf(buf), count, head: prev, state: st };
   try { if (ledgerRewind().rewound) return null; } catch { /* best effort, as ledgerSnapshot */ }
-  return { ...st };
+  return pkCopy(st);
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 
