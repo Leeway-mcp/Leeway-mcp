@@ -7,12 +7,22 @@
 // challenge or approval; a revoked or unknown credential; an assertion for another approval; team mode); with an owner key
 // the passkey proof is verified again when the approval is used (edited approvals.json, revoked passkey, preview off);
 // with the preview off nothing changes (no button, no script, the POST ignores passkey fields, /passkey/enroll is 404).
+// 1.4.0 (owner key first): without an owner key a passkey approves only with the LEEWAY_UNKEYED_OWNER opt-out. The opt-out
+// is read once at start, so this process sets it: the "no owner key" sections test the unkeyed behaviour, and once an
+// owner key is on it changes nothing. The default (no opt-out, no owner key) runs in a child of this file (--no-opt-out):
+// the page offers no passkey and decide() refuses a valid passkey assertion.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
+const DEFAULT_MODE = process.argv.includes('--no-opt-out');
+const startEnv = { ...process.env };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-passkeys-'));
+if (DEFAULT_MODE) delete process.env.LEEWAY_UNKEYED_OWNER;
+else process.env.LEEWAY_UNKEYED_OWNER = 'agent-can-approve';
 for (const k of ['LEEWAY_LEDGER_LOG', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_POLICY_FILE', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN', 'LEEWAY_DECISION_LINK_TTL_MIN', 'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_DISCORD_WEBHOOK_URL', 'LEEWAY_SMTP_HOST', 'LEEWAY_APPROVAL_WEBHOOK']) delete process.env[k];
 Object.assign(process.env, {
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
@@ -120,6 +130,28 @@ async function enroll(auth, label, { signer = null, mutate = {}, origin = D } = 
   const p = await fetch(`${H}/passkey/enroll`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin }, body: new URLSearchParams({ t: token, att: reg.att, cdj: reg.cdj }).toString() });
   const ph = await p.text();
   return { status: p.status, html: ph, page: html, pageStatus: g.status, csp: g.headers.get('content-security-policy') || '', code: /class="code">([A-Z0-9-]+)</.exec(ph)?.[1] ?? null, token, url, signer };
+}
+
+/* ---------- the default, in the child (--no-opt-out): no owner key and no opt-out ---------- */
+if (DEFAULT_MODE) {
+  const A = new SoftAuth(-7);
+  const en = await enroll(A, 'no key');
+  passkeys.confirmEnrollment(en.token, { code: en.code });
+  const r = newReq(1), g = await openApprove(r);
+  check('default, no owner key: an enrolled passkey (preview on) is active', en.status === 200 && passkeys.activeCredentials().length === 1);
+  check('default, no owner key: the approve page can only deny and offers no passkey button, no script, no script-src', g.status === 200 && /a link can only deny/.test(g.html) && g.nonce === null && !/Approve once with a passkey/.test(g.html) && !/<script/.test(g.html) && !/script-src/.test(g.csp));
+  // the guard the page mirrors: a valid passkey assertion (challenge minted directly) is refused by decide()
+  const rec = getApprovalRecord(r.id), session = 'default-mode-session';
+  const ch = passkeys.mintApprovalChallenge({ record: rec, contentDigest: decisions.contentDigest(rec), payloadFor: (u) => decisionPayload(rec.id, rec.paramsHash, u), useMin: 10, linkExp: Date.now() + 10 * 60_000, session });
+  const v = direct({ nonce: ch?.nonce, session }, r, A.assert({ challenge: ch?.challenge, rpId: 'localhost', origin: D }));
+  let noKey = '';
+  try { decide(r.id, 'approve', 'decision-link', { signer: v.signer }); } catch (e) { noKey = e.message; }
+  check('default, no owner key: decide() refuses a valid passkey assertion (passkey approvals need an owner key)', v.ok && /passkey approvals need an owner key/.test(noKey) && getApproval(r.id).status === 'pending', noKey || v.error || '');
+  dsrv.closeAllConnections?.();
+  await new Promise((ok) => dsrv.close(ok)); // closed before exit (an exit while it closes can abort node on Windows)
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
 }
 
 /* ---------- webauthn.js unit checks ---------- */
@@ -505,6 +537,13 @@ check('N-2: doctor shows the backup-state change for that passkey', new RegExp(`
 }
 const vEnd = policy.verifyLedger();
 check('the ledger still verifies after the red team AH regressions', vEnd.ok, vEnd.error || '');
+
+/* ---------- the default (no opt-out, no owner key), in a child process ---------- */
+const childEnv = { ...startEnv }; delete childEnv.LEEWAY_UNKEYED_OWNER;
+const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--no-opt-out'], { env: childEnv, encoding: 'utf8', timeout: 120_000 });
+process.stdout.write(child.stdout || '');
+const childCounts = /(\d+) passed, (\d+) failed\s*$/.exec(child.stdout || '');
+check('the default checks (no opt-out, no owner key) ran in a child and passed', child.status === 0 && childCounts && Number(childCounts[1]) > 0 && childCounts[2] === '0', `${child.status ?? child.signal} ${(child.stderr || '').trim().slice(0, 300)}`);
 
 dsrv.close();
 try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }
