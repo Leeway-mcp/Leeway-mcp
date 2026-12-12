@@ -114,11 +114,7 @@ Commits outside `server/`, on `main` (or on `next/1.4.0`, then fast-forwarded):
 
 ## 7. Deploy the site
 
-The VPS pulls `main` on a schedule; to deploy at once:
-
-```bash
-ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /opt/leeway/repo && sudo git pull --ff-only"
-```
+The site runs on the VPS at `31.222.250.110` (user `leeway`); the old host `179.67.198.12` is gone. The VPS pulls `main` every 10 minutes and deploys a commit only when its CI passed, so the push of `main` in step 4 deploys the site: there is nothing to run by hand. Allow the CI run plus up to 10 minutes. If the site has not changed after that, check that CI passed on `main`.
 
 - [ ] https://leeway.icu/: the badge says **v1.4.0**, the hero counter **36** tools, "What's new · v1.4.0" and the 1.4.0 shipping-log post are there; `curl -s https://leeway.icu/ | grep -o '"softwareVersion":"[^"]*"'` prints `1.4.0`.
 
