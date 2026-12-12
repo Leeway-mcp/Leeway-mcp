@@ -1246,15 +1246,21 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
  * went backwards (see ledgerRewind): the chain itself still verifies, so it is shown as a warning, not a refusal.
  * @returns {{ok: boolean, entries: object[], count: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, detail?: string}}}
  */
-export function ledgerSnapshot({ readOnly = false } = {}) {
+// the last verified snapshot taken with `memo` (passkey state, read on every decision page: re-check NF-4): its lines, entries
+// and head. A later read whose first lines are those same lines, byte for byte, verifies only the lines after them (the same
+// lines verify the same way); anything else is verified from the start
+let snapMemo = null;
+export function ledgerSnapshot({ readOnly = false, memo = false } = {}) {
   let lines;
   try { lines = readLines(); } catch (e) { return { ...unreadable(e), entries: [], count: 0, unreadable: true, rewind: { rewound: false } }; }
   // read-only callers (`session suggest`): an empty log next to a pre-0.6 ledger.json is reported, never imported (the
   // import is a write), and the rewind check reads the cache as it is (readLog would import it too)
   if (readOnly && !lines.length && legacyEntries().length) return { ok: false, legacyOnly: true, entries: [], count: 0, head: GENESIS, file: logFile, error: 'only a pre-0.6 ledger.json', rewind: { rewound: false } };
-  const out = [];
-  let prev = GENESIS;
-  for (let i = 0; i < lines.length; i++) {
+  let out = [], prev = GENESIS, from = 0;
+  if (memo && snapMemo?.file === logFile && lines.length >= snapMemo.lines.length && snapMemo.lines.every((l, i) => l === lines[i])) {
+    out = snapMemo.entries.slice(); prev = snapMemo.head; from = snapMemo.lines.length;
+  }
+  for (let i = from; i < lines.length; i++) {
     let e = null;
     try { if (!overlong(lines[i])) e = JSON.parse(lines[i]); } catch { /* reported below */ } // MAX_LINE as in ingest (red team AE)
     const why = lineProblem(e, lines[i], i + 1, prev);
@@ -1262,6 +1268,7 @@ export function ledgerSnapshot({ readOnly = false } = {}) {
     prev = e.hash;
     out.push(e);
   }
+  if (memo) snapMemo = { file: logFile, lines, entries: out.slice(), head: prev };
   let rewind = { rewound: false };
   try { rewind = readOnly ? rewindOf(sync(), readMark()) : ledgerRewind(); } catch { /* best effort */ }
   return { ok: true, entries: out, count: lines.length, head: prev, file: logFile, rewind };
@@ -1477,7 +1484,7 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
  *   proofSince   seq of the first passkey approval_decided that records its assertion (`passkey.ad`, `sig`, `cdjHash`), or null
  */
 export function ledgerPasskeys() {
-  const snap = ledgerSnapshot();
+  const snap = ledgerSnapshot({ memo: true });
   if (!snap.ok || snap.rewind?.rewound) return null;
   const enrolled = new Map(), revocations = [], revokedAny = new Set(), counters = new Map(), counterLog = new Map(), flags = new Map(), decided = new Map();
   let nonceSince = null, proofSince = null;

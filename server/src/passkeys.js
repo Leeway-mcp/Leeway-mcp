@@ -162,7 +162,27 @@ export const revokePayload = (r) => ({ t: 'leeway-passkey-revoke', v: 1, cred: r
 // credentials this process has seen revoked (a counted revocation): never usable again while it runs, whatever the files
 // say later (as policy.js keeps revoked grants, ended sessions and disabled agents)
 const revokedSeen = new Set();
-const revocationVerdicts = new Map();
+// signature verdicts (red team AH-1.5 F6). A ledger entry's verdict is kept by its seq (bounded by the ledger, never cleared
+// as a whole, so many records cannot evict the ones a page needs: re-check NF-4), with the owner key and the entry's hash it
+// holds for; a passkeys.json copy's by its payload and signature, least recently used first out (at most
+// MAX_STORE_REVOCATIONS copies are read per call, far fewer than the cache holds)
+const ledgerVerdicts = new Map(), copyVerdicts = new Map();
+const COPY_VERDICTS_MAX = 20_000;
+const verdictBySeq = (map, seq, k, compute) => {
+  const hit = map.get(seq);
+  if (hit && hit.k === k) return hit.v;
+  const v = compute();
+  map.set(seq, { k, v });
+  return v;
+};
+const verdictLru = (map, k, compute, max) => {
+  let v = map.get(k);
+  if (v !== undefined) { map.delete(k); map.set(k, v); return v; }
+  v = compute();
+  map.set(k, v);
+  if (map.size > max) map.delete(map.keys().next().value);
+  return v;
+};
 /**
  * Which passkey revocations count (red team N-1). `led` is ledgerPasskeys(). Returns { revoked: Set(cred), records } where
  * records lists every revocation found, for doctor and `passkey list`: { cred, label, at, seq, source ('ledger' | 'store'),
@@ -187,14 +207,9 @@ export function revocationState(led, store = readStore(), { only = null } = {}) 
   const statusOf = (r, at = null) => {
     if (r.proof == null) return 'unsigned';
     if (!keyed) return 'unchecked';
-    const k = `${pub}\0${at ?? `${r.proof.via}\0${r.proof.sig}\0${canonical(revokePayload(r))}`}`;
-    let v = revocationVerdicts.get(k);
-    if (v === undefined) {
-      v = r.proof?.via === 'owner' && typeof r.cred === 'string' && verifyProof(revokePayload(r), r.proof) ? 'signed' : 'invalid';
-      if (revocationVerdicts.size >= 50_000) revocationVerdicts.clear();
-      revocationVerdicts.set(k, v);
-    }
-    return v;
+    const verify = () => (r.proof?.via === 'owner' && typeof r.cred === 'string' && verifyProof(revokePayload(r), r.proof) ? 'signed' : 'invalid');
+    if (at) return verdictBySeq(ledgerVerdicts, at.seq, `${pub}\0${at.hash}`, verify);
+    return verdictLru(copyVerdicts, `${pub}\0${r.proof.via}\0${r.proof.sig}\0${canonical(revokePayload(r))}`, verify, COPY_VERDICTS_MAX);
   };
   // total (red team AH-1.5 F1): a record that cannot be read is listed as invalid (it revokes nothing) with `unreadable`;
   // when its cred is a credential id hash it still keeps that credential from being enrolled again (revokedAny)
@@ -218,7 +233,7 @@ export function revocationState(led, store = readStore(), { only = null } = {}) 
   for (const raw of order) {
     if (skip(raw)) continue;
     add(raw, 'ledger', (r) => {
-      const status = statusOf(r, Number.isSafeInteger(raw.seq) && typeof raw.hash === 'string' ? `L\0${raw.seq}\0${raw.hash}` : null);
+      const status = statusOf(r, Number.isSafeInteger(raw.seq) && typeof raw.hash === 'string' ? raw : null);
       if (only && status !== 'invalid') done.add(r.cred);
       return { cred: r.cred, label: r.label ?? '', at: r.at ?? null, seq: raw.seq, source: 'ledger', status, counts: status !== 'invalid', anchored: status === 'signed' ? r.anchor?.seq === raw.seq - 1 && r.anchor?.hash === raw.prev : null, inLedger: true };
     });
@@ -405,14 +420,15 @@ const n0 = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 export function assertionFields(proof) {
   try { return { ad: proof.ad, sig: proof.sig, cdjHash: sha256(fromB64u(proof.cdj, 'client data', 2800)).toString('hex') }; } catch { return {}; }
 }
-// verdicts of ledger counters checked against a passkey's key, by ledger entry (seq and hash) and key: each is verified once
+// verdicts of ledger counters checked against a passkey's key, by ledger entry (seq and hash) and key: each is verified once,
+// kept by seq like ledgerVerdicts (bounded by the ledger, never cleared as a whole: re-check NF-4)
 const counterVerdicts = new Map();
 /** True when ledger counter record `x` (counterLog) carries an assertion whose signature verifies with passkey `e`'s key. */
 function counterProven(x, e) {
-  const k = `${x.seq}:${x.hash}:${e.cred}:${keyHash(e.publicKey)}:${e.alg}`;
-  let v = counterVerdicts.get(k);
-  if (v !== undefined) return v;
-  v = false;
+  return verdictBySeq(counterVerdicts, x.seq, `${x.hash}:${e.cred}:${keyHash(e.publicKey)}:${e.alg}`, () => counterSigned(x, e));
+}
+function counterSigned(x, e) {
+  let v = false;
   try {
     const ad = fromB64u(x.ad, 'authenticator data', 2048), sig = fromB64u(x.sig, 'signature', 200);
     // the counter the entry records is the one in the signed authenticator data, for this passkey's RP ID
@@ -422,8 +438,6 @@ function counterProven(x, e) {
       v = e.alg === ALGS.ES256 ? crypto.verify('sha256', data, { key, dsaEncoding: 'der' }, sig) : crypto.verify(null, data, key, sig);
     }
   } catch { v = false; }
-  if (counterVerdicts.size >= 20_000) counterVerdicts.clear();
-  counterVerdicts.set(k, v);
   return v;
 }
 /**

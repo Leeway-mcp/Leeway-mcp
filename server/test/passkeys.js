@@ -1073,6 +1073,42 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   check('F6: the forged entries revoke nothing (the genuine owner-signed copies still count)', !recs.some((x) => x.counts && x.status === 'invalid') && recs.filter((x) => x.source === 'ledger' && x.status === 'invalid').length >= N);
 }
 
+{
+  // re-check NF-4: 60,000 forged revocation entries aimed at a passkey that can approve (checked on the approval path, never
+  // counting): each signature is verified once and kept, so after the first load every page stays well under 1 s
+  const K6 = new SoftAuth(-7), en6 = await enroll(K6, 'nf4');
+  const e6 = passkeys.confirmEnrollment(en6.token, { code: en6.code, signer });
+  const N = 60000, junk = Buffer.alloc(64, 7).toString('base64');
+  let last = ledger().at(-1);
+  const out = [];
+  for (let i = 0; i < N; i++) {
+    const at = new Date().toISOString();
+    const e = { seq: last.seq + 1, at, day: at.slice(0, 10), kind: 'passkey_revoked', cred: e6.cred, anchor: { seq: last.seq, hash: last.hash }, proof: { via: 'owner', sig: junk }, prev: last.hash };
+    e.hash = crypto.createHash('sha256').update(canon(e)).digest('hex');
+    out.push(JSON.stringify(e));
+    last = e;
+  }
+  fs.appendFileSync(ledgerFile, `${out.join('\n')}\n`);
+  out.length = 0;
+  const time = async (fn) => { const t = process.hrtime.bigint(); const v = await fn(); return [Number(process.hrtime.bigint() - t) / 1e6, v]; };
+  const [cold, g0] = await time(() => openApprove(newReq(220)));
+  const [warm, g1] = await time(() => openApprove(newReq(221)));
+  const [warm2, g2] = await time(() => openApprove(newReq(222)));
+  const [warm3] = await time(() => openApprove(newReq(223)));
+  check('NF-4: with 60,000 forged revocations of a passkey that can approve, page loads after the first stay well under 1 s', g0.status === 200 && g1.status === 200 && g2.nonce !== null && warm < 500 && warm2 < 500 && warm3 < 500, `first ${cold.toFixed(0)} ms, then ${warm.toFixed(0)}, ${warm2.toFixed(0)} and ${warm3.toFixed(0)} ms`);
+  const r6 = newReq(224), g6 = await openApprove(r6);
+  const [post, p6] = await time(() => postPk(g6, K6.assert({ challenge: g6.challenge, rpId: 'localhost', origin: D })));
+  check('NF-4: the forged entries revoke nothing: that passkey still approves, at once', p6.status === 200 && post < 1000, `${p6.status} in ${post.toFixed(0)} ms`);
+  // what is kept between reads never vouches for a changed line: an earlier line edited in place fails verification
+  const whole = fs.readFileSync(ledgerFile, 'utf8'), ls = whole.split('\n');
+  const mid = Math.floor(ls.length / 2);
+  ls[mid] = ls[mid].replace('"kind":"passkey_revoked"', '"kind":"passkey_revokeD"');
+  fs.writeFileSync(ledgerFile, ls.join('\n'));
+  const broken = passkeys.passkeyRevocations();
+  fs.writeFileSync(ledgerFile, whole);
+  check('NF-4: a ledger line changed after a read is verified again: passkey state fails closed, and reads again once restored', broken === null && Array.isArray(passkeys.passkeyRevocations()) && passkeys.activeCredentials().length >= 1);
+}
+
 /* ---------- the default (no opt-out, no owner key), in a child process ---------- */
 const childEnv = { ...startEnv }; delete childEnv.LEEWAY_UNKEYED_OWNER;
 const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--no-opt-out'], { env: childEnv, encoding: 'utf8', timeout: 120_000 });
