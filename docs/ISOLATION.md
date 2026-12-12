@@ -194,7 +194,7 @@ Notes:
   `docker run --rm -it --read-only --cap-drop ALL -v leeway-data:/data leeway-mcp init-wallet`
 - Decision links from a stdio container need a listener: `LEEWAY_DECISION_PORT=3334`, `LEEWAY_DECISION_HOST=0.0.0.0`
   (inside the container) and `-p 127.0.0.1:3334:3334`, or run the HTTP container (1a), which serves `/decide`.
-- With Docker, the MCP Apps card's "Open decision page" button and the elicitation prompt (previews) need an https
+- With Docker, the MCP Apps card's "Open decision page" button (SDK only, not yet run in a real client) and the elicitation prompt (previews) need an https
   `LEEWAY_DECISION_BASE_URL`. On a plain-http loopback base URL they are off inside a container: the check that the
   page is Leeway's would run in the container's own network, not on the port your browser opens, and a listener bound
   to `0.0.0.0` answers no such check. The Slack, Discord and email links above work as before.

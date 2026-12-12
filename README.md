@@ -584,7 +584,7 @@ One signer per server: in multi-agent mode every agent signs through it, under i
 
 ## Approval cards in Claude and ChatGPT (MCP Apps, preview)
 
-_Preview since 1.0.0, off by default._ With `LEEWAY_MCP_APPS=on` (environment only), hosts that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) render a Leeway card next to a parked request. That covers Claude, ChatGPT, VS Code, Goose and Cursor. The card shows the action, amount, assets, counterparty, risk, policy reasons, the agent, the expiry and the quorum. It also says where you decide: an **Open Telegram** button for your owner chat, the links already in your Slack, Discord or email message, or `leeway-mcp approve <id>` in a terminal.
+_Preview since 1.0.0, off by default._ With `LEEWAY_MCP_APPS=on` (environment only), hosts that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) render a Leeway card next to a parked request. That covers Claude, ChatGPT, VS Code, Goose and Cursor. The card shows the action, amount, assets, counterparty, risk, policy reasons, the agent, the expiry and the quorum. It also says where you decide: an **Open Telegram** button for your owner chat, the links already in your Slack, Discord or email message, or `leeway-mcp approve <id>` in a terminal. Tested against the MCP SDK only (offline, in a simulated host); not yet run in a real client such as Claude or ChatGPT.
 
 ```bash
 LEEWAY_MCP_APPS=on npx leeway-mcp          # in the MCP client config env; hosts without MCP Apps keep getting text
