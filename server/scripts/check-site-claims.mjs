@@ -27,6 +27,9 @@
 //      `npx -y leeway-mcp try` also says "available from 1.2.0" (try.html does).
 //  11b. `leeway-mcp new` (1.4.0): the same for the starter projects: while no published leeway-mcp version has it,
 //      every site page that offers `npx -y leeway-mcp new` also says "available from 1.4.0".
+//  11c. 1.5.0 features (ledger export NDJSON, the export manifest and `ledger verify-export`, the sanctions list pin,
+//      the x402 Trust Index facts): while no published leeway-mcp version is 1.5.0 or later, every section of a site
+//      page that names one of them also says "available from 1.5.0".
 //  12. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
 //      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
 //  13. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
@@ -195,10 +198,15 @@ const main = registry['leeway-mcp'];
   const atLeast = (minor) => Object.keys(main?.versions ?? {}).some((v) => { const [a, b] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (a > 1 || (a === 1 && b >= minor)); });
   const tryOut = atLeast(2);
   const newOut = atLeast(4); // the new command and its starter projects ship in 1.4.0
+  const v15Out = Object.keys(main?.versions ?? {}).some((v) => { const [x, y] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (x > 1 || (x === 1 && y >= 5)); });
+  const V15 = /verify-export|--format ndjson|LEEWAY_SANCTIONS_FILE_SHA256|LEEWAY_SANCTIONS_ON_ERROR|pay_to_seen_for_(?:endpoint|host)|price_over_max_pct|pay_to_changed_days/;
   for (const f of fs.readdirSync(path.join(root, 'site')).filter((x) => x.endsWith('.html'))) {
     const html = fs.readFileSync(path.join(root, 'site', f), 'utf8');
     if (/npx\s+(?:-y\s+)?leeway-mcp\s+try\b/.test(html)) check(`${f}: npx -y leeway-mcp try is marked "available from 1.2.0" until it is on npm`, tryOut || html.includes('available from 1.2.0'), tryOut ? 'published' : 'not on npm yet');
     if (/npx\s+(?:-y\s+)?leeway-mcp\s+new\b/.test(html)) check(`${f}: npx -y leeway-mcp new is marked "available from 1.4.0" until it is on npm`, newOut || html.includes('available from 1.4.0'), newOut ? 'published' : 'not on npm yet');
+    // per section (the text between two <section> or <h2>/<h3> openings), so a label elsewhere on the page does not count
+    const unlabelled = html.split(/(?=<section\b|<h[23]\b)/).filter((part) => V15.test(part) && !part.includes('available from 1.5.0'));
+    if (V15.test(html)) check(`${f}: 1.5.0 features (NDJSON, manifest, verify-export, sanctions pin, Trust Index facts) are marked "available from 1.5.0" until it is on npm`, v15Out || unlabelled.length === 0, v15Out ? 'published' : unlabelled.length ? `${unlabelled.length} unlabelled: ${unlabelled.map((u) => u.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50)).join(' | ')}` : 'not on npm yet');
   }
 }
 check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
