@@ -103,14 +103,14 @@ import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetch
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.js';
 import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
 import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport, recordedReport, UNCONFIRMED_EXIT } from './teamhttp.js';
-import { configErrors } from './config.js';
+import { configErrors, mcpAppsSetting } from './config.js';
 import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey } from './passkeys.js';
-import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
+import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, decisionHostWarning, decisionBindHint } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
@@ -1066,7 +1066,9 @@ switch (cmd) {
   case 'decisions': {
     if (!decisionSecretLoaded()) { log(`refusing to start: no decision-link secret at ${decisionSecretFile} (run \`leeway-mcp decision-secret init\`)`); process.exit(1); }
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
-    await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1'), log });
+    const dhost = opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1');
+    const dsrv = await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: dhost, log });
+    { const w = decisionHostWarning(dhost) || decisionBindHint(dhost, dsrv.address()); if (w) log(w); } // a bind the decision-page challenge cannot reach
     if (!decisionBaseUrl()) log('warning: LEEWAY_DECISION_BASE_URL is not set, so approval messages carry no links');
     if (!linkCanApprove()) log('team approvals are on: decision links can only deny. Approvers approve with `leeway-mcp approve <id> --as <approver>` (their own key) or their own Telegram button');
     else if (ownerKeyConfigured()) log('owner key on: approving from a link needs the owner passphrase on the confirmation page (https, or a loopback address on this machine)');
@@ -1120,7 +1122,7 @@ switch (cmd) {
     await startStdioDecisions();
     banner('stdio', agent);
     if (elicitSetting().on) {
-      const why = elicitStartupProblem();
+      const why = await elicitStartupProblem();
       log(why ? `LEEWAY_ELICIT=preview: no chat-client approval prompts will be sent: ${why}` : 'LEEWAY_ELICIT=preview: parked spends ask the MCP client (if it declares URL elicitation) to open your decision page; approving there needs your owner passphrase. Preview: not red-teamed yet.');
     }
   }
@@ -1147,12 +1149,15 @@ function promptLine(question) {
 }
 
 // stdio: serve decision links in-process when LEEWAY_DECISION_PORT is set. Several stdio servers can share
-// one port: the first one listens, the others skip (they all share the approvals store).
+// one port: the first one listens, the others skip (they all share the approvals store). A process whose listener did
+// not start offers no decision page on its MCP Apps cards (decisions.js decisionPageProblem).
 async function startStdioDecisions() {
   const port = process.env.LEEWAY_DECISION_PORT;
   if (!port || !decisionSecretLoaded()) return;
+  const host = process.env.LEEWAY_DECISION_HOST || '127.0.0.1';
+  { const w = decisionHostWarning(host); if (w) log(w); } // a non-loopback bind answers no decision-page challenge
   // unref: the listener never keeps the process alive after the MCP client goes away
-  try { (await startDecisionServer({ port, host: process.env.LEEWAY_DECISION_HOST || '127.0.0.1', log })).unref(); } catch (e) {
+  try { const srv = await startDecisionServer({ port, host, log }); srv.unref(); const w = decisionBindHint(host, srv.address()); if (w) log(w); } catch (e) {
     log(e.code === 'EADDRINUSE' ? `decision port ${port} is in use (another Leeway process serves decision links)` : `decision links not served: ${e.code || 'error'}`);
   }
 }
@@ -1181,9 +1186,16 @@ function banner(mode, agent = null) {
   for (const r of refusedChannels()) log(`warning: approval channel refused, nothing is sent to it: ${r} (use an https URL on a public host; LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine)`);
   log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), ...(ownerKeyConfigured() || unkeyedOwnerActions() || teamEnabled() ? ['cli'] : [])].join(' + ') || 'none (no owner key: run leeway-mcp owner-key init)'}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
   for (const l of noOwnerKeyLines()) log(l);
+  if (mcpAppsSetting().preview) {
+    // MCP Apps card with the decision-page button (unreleased preview, card.js): say why no button will show, if so. The
+    // same check the card makes (decisions.js checkDecisionPage), including the loopback challenge
+    checkDecisionPage().catch(() => 'the check failed').then((why) => log(why ? `LEEWAY_MCP_APPS=preview: the approval card stays read-only (no decision-page button): ${why}` : 'LEEWAY_MCP_APPS=preview: approval cards link to your own decision page; opening it approves nothing, only your owner passphrase there does. Unreleased preview: tested against the SDK, not yet in Claude or ChatGPT.'));
+  }
 }
 
 async function serveHttp() {
+  // the owner's browser may be on another machine: the MCP Apps card offers a decision page on an https base URL only
+  setDecisionTransport('http');
   const port = Number(opt('port', process.env.PORT || 3333));
   const host = opt('host', process.env.LEEWAY_HTTP_HOST || '127.0.0.1');
   const agentToken = process.env.LEEWAY_HTTP_TOKEN;

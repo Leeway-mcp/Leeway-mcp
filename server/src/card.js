@@ -11,7 +11,8 @@
 //   - it shows the request and sends the owner to where approving is already bound to the owner: the Telegram owner
 //     chat (a plain link to the bot, never a token), the decision links already delivered to Slack, Discord or email,
 //     or `leeway-mcp approve <id>` in a terminal (the owner passphrase with an owner key, each approver's own key in
-//     team mode). No result carries a decision link or anything that mints one (decisions.js);
+//     team mode). With `on`, no result carries a decision link or anything that mints one (decisions.js); `preview`
+//     adds one chat-client link that is not a credential (see below);
 //   - the only tools it calls are approval_status and intent_status (read-only), for the request it shows;
 //   - its HTML is static: the same bytes for every request and every configuration, no data, no secret. Its CSP allows
 //     its own inline script and style only (by hash), no network, no frames, no forms; it renders every field with
@@ -20,9 +21,24 @@
 // Text-only hosts are unaffected: a result keeps its `content` text unchanged; the card data rides in result `_meta`
 // under `icu.leeway/approval-card` (nothing in it is secret), and hosts without MCP Apps ignore the tools' `_meta.ui`.
 // With LEEWAY_MCP_APPS off (the default) nothing here is registered and tools/list is byte-for-byte what it was.
+//
+// LEEWAY_MCP_APPS=preview (unreleased, docs/design/mcp-apps-cards.md) adds one thing: for a pending approval the card
+// data carries `decide.page`, the owner's own decision page for that request, and the card shows an "Open decision page"
+// button that opens it in the browser through ui/open-link after a click. The URL is a chat-client approve link
+// (decisions.js elicitationLink, ch: "elicit"), the same one the elicitation preview hands to the MCP client, because
+// the agent can read it too: it is minted only with an owner key whose encrypted file is on this server, decision links
+// on, a base URL in canonical form that fits the link pattern (no credentials) and no team setting, and only for a page
+// known to be Leeway's (decisions.js decisionPageProblem): an https base URL on a host that is not a name of this
+// machine, or (stdio only, never in a container or remote session) a plain-http loopback one whose listener has just
+// answered a challenge keyed with the decision-link secret, which only a listener bound to exactly that loopback address
+// answers; this process's own listener has to answer it too. Its page approves only with the owner passphrase (never
+// the typed code, never a passkey), its wrong guesses have their own budget, and GET never decides. On a click the card
+// first asks approval_status and opens only the page in that fresh answer. The card still cannot approve, no tool
+// decides, and nothing is embedded: the card's CSP keeps frame-src 'none' and /decide refuses framing.
 import crypto from 'node:crypto';
 import { configErrors, mcpAppsSetting } from './config.js';
-import { getApproval, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
+import { elicitationLink, decisionPageProblem, checkDecisionPage, DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE } from './decisions.js';
+import { getApproval, getApprovalRecord, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
 import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './telegram.js';
 import { teamEnabled, linkCanApprove } from './team.js';
 import { sessionLine } from './sessiontext.js';
@@ -98,14 +114,44 @@ export function decideFor({ tg = { enabled: telegramEnabled, username: telegramB
   return { tg_url: ok ? `https://t.me/${tg.username}` : null };
 }
 
+/**
+ * The decision-page URL the card's button opens (LEEWAY_MCP_APPS=preview): decisions.js DECIDE_PAGE_SOURCE, checked again
+ * inside the card. https on any plain host, or http on a loopback address; an optional base path; then /decide?t=<one
+ * token>. No credentials, no fragment, no other parameter, no other scheme.
+ */
+export { DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE };
+
+/**
+ * `decide.page` for a pending approval: { url, expires_at } of a chat-client approve link to the owner's own decision
+ * page, or null. Only with LEEWAY_MCP_APPS=preview, and only when decisions.js can mint a chat-client link (owner key
+ * file on this server, decision links on, a canonical base URL that fits the link pattern, no team setting) and the
+ * page is known to be Leeway's (decisions.js decisionPageProblem: an https base URL on a host that is not a name of
+ * this machine; in stdio mode, outside a container or remote session, also a plain-http loopback one whose listener
+ * answered the challenge, which only a listener bound to exactly that address answers, this process's own included;
+ * never after this process's own listener failed to start). The link is minted from the stored record, never from the
+ * data passed in; the caller has already scoped the request to the calling agent.
+ */
+export function decidePageFor(id, now = Date.now()) {
+  if (!mcpAppsSetting().preview || !ID16.test(String(id))) return null;
+  if (decisionPageProblem()) return null;
+  let link = null;
+  try { link = elicitationLink(String(id), now); } catch { return null; }
+  if (!link || typeof link.url !== 'string' || !DECIDE_PAGE_RE.test(link.url)) return null;
+  return { url: link.url, expires_at: iso(link.expiresAt) };
+}
+
+// the chain or network of a stored request (approvals.js chainOf, set at creation from its own parameters), or null
+const chainFor = (id) => { try { const c = getApprovalRecord(id)?.chain; return typeof c === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c) ? c : null; } catch { return null; } };
+
 /** Card data for a stored approval (approvals.js pub). `visible`: the tools this server exposes (refresh needs approval_status). */
 export function approvalCard(a, { notified = null, visible = null, tg } = {}) {
   if (!a || typeof a !== 'object' || !APPROVAL_ID_RE.test(String(a.id ?? ''))) return null;
   const id = String(a.id).toUpperCase();
   const d = a.details && typeof a.details === 'object' ? a.details : {};
+  const page = a.status === 'pending' ? decidePageFor(id) : null;
   return {
     v: 1, type: 'approval', id, status: APPROVAL_STATUSES.includes(a.status) ? a.status : 'unknown', used: Boolean(a.used),
-    action: actionOf(a.kind), summary: cardText(a.summary, 400),
+    action: actionOf(a.kind), summary: cardText(a.summary, 400), chain: chainFor(id),
     value_usd: num(a.value_usd), counterparty: a.counterparty ? cardText(a.counterparty, 100) : null,
     out: assets(d.out), in: assets(d.in), allowances: list(d.approvals, 10, 160),
     risk: d.risk ? cardText(d.risk, 250) : null, warnings: list(d.warnings, 3, 160), onchain: d.onchain ? cardText(d.onchain, 300) : null,
@@ -116,7 +162,7 @@ export function approvalCard(a, { notified = null, visible = null, tg } = {}) {
     // x402: the owner's budget sessions for this merchant and what each has left (approvals.js `sessions`, display only)
     sessions: Array.isArray(a.sessions) && a.sessions.length ? a.sessions.slice(0, 3).filter((s) => s && typeof s === 'object').map((s) => cardText(sessionLine(s), 300)) : null,
     notified: Array.isArray(notified) ? notified.filter((c) => ['telegram', 'slack', 'discord', 'email', 'webhook'].includes(c)) : null,
-    decide: decideFor(tg ? { tg } : undefined),
+    decide: { ...decideFor(tg ? { tg } : undefined), ...(page && { page }) },
     refresh: visible?.has('approval_status') && ID16.test(id) ? { tool: 'approval_status', arguments: { approval_id: id } } : null,
   };
 }
@@ -162,6 +208,15 @@ export function cardFor(name, out, { mine = {}, visible = null, tg } = {}) {
     return a ? approvalCard(a, { notified: out.notified_via, visible, tg }) : null;
   }
   return resultCard(name, out);
+}
+
+/**
+ * Before the card data is built (LEEWAY_MCP_APPS=preview only): runs the loopback check decidePageFor reads
+ * (decisions.js checkDecisionPage, cached briefly). Never throws; without the preview it does nothing.
+ */
+export async function prepareCard() {
+  if (!mcpAppsSetting().preview) return;
+  try { await checkDecisionPage(); } catch { /* no page then: decidePageFor reads the problem */ }
 }
 
 /**
@@ -224,6 +279,7 @@ var META = 'icu.leeway/approval-card';
 var READ_BACK = { approval_status: 'approval_id', intent_status: 'intent_id' };
 var ID_RE = { approval_status: /^[0-9A-F]{16}$/, intent_status: /^M[0-9A-F]{16}$/ };
 var TG_RE = /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}$/;
+var PAGE_RE = /${DECIDE_PAGE_SOURCE}/;
 var DELAYS = [5000, 10000, 15000, 30000];
 var MAX_POLLS = 120;
 var CHANNELS = { telegram: 'Telegram', slack: 'Slack', discord: 'Discord', email: 'Email', webhook: 'Webhook' };
@@ -254,7 +310,7 @@ window.addEventListener('message', function (ev) {
     if (!w) return;
     delete waiting[m.id];
     clearTimeout(w.t);
-    if (m.error) w.reject(new Error(String((m.error && m.error.message) || 'error'))); else w.resolve(m.result);
+    if (m.error) { var err = new Error(String((m.error && m.error.message) || 'error')); err.code = m.error && m.error.code; w.reject(err); } else w.resolve(m.result);
     return;
   }
   if (m.id !== undefined && m.id !== null) {
@@ -287,7 +343,8 @@ function onResult(result, fromRefresh) {
   var next = modelOf(result);
   if (!next) return;
   if (fromRefresh && (!model || next.id !== model.id || next.type !== model.type)) { schedule(); return; } // never switch to another request
-  if (fromRefresh && next.type === model.type && !next.decide && model.decide) next.decide = model.decide;
+  // a refresh that lacks decide keeps only the public Telegram link, never the decision page (that comes from fresh data only)
+  if (fromRefresh && next.type === model.type && !next.decide && model.decide && typeof model.decide.tg_url === 'string') next.decide = { tg_url: model.decide.tg_url };
   model = next;
   render();
   if (!fromRefresh && model.refresh && !model.decide) refresh(); // stub from the text: fetch the full record once
@@ -329,6 +386,49 @@ function openTelegram(url) {
   }, function () {
     try { if (window.openai && typeof window.openai.openExternal === 'function') { window.openai.openExternal({ href: url }); return; } } catch (e) { /* fall through */ }
     setStatus('This chat app did not open the link. Open it yourself: ' + url);
+  });
+}
+
+// the decision page (LEEWAY_MCP_APPS=preview): only a URL that passes PAGE_RE, only after a click, in the browser
+function pageOf(m) {
+  var p = m && m.type === 'approval' && m.decide && m.decide.page;
+  if (!p || typeof p !== 'object' || typeof p.url !== 'string' || p.url.length > 1600) return null;
+  var g = PAGE_RE.exec(p.url);
+  if (!g) return null;
+  var exp = Date.parse(p.expires_at || '');
+  if (!isFinite(exp)) return null; // a page without a valid expiry is no page
+  return { url: p.url, host: g[1].replace(/^https?:\/\//, ''), expired: Date.now() > exp };
+}
+// The decision-page button: on a click the card first asks approval_status for the request on screen and opens only the
+// page in that fresh answer (pending, same id, a valid unexpired URL), never a URL from older data. Without serverTools
+// (no way to check first) the card shows no button.
+function canCheck() { return Boolean(host && host.hostCapabilities && host.hostCapabilities.serverTools); }
+function openFresh() {
+  if (!model || model.type !== 'approval' || !ID_RE.approval_status.test(String(model.id)) || !canCheck()) return;
+  var id = model.id;
+  setStatus('Checking the request before opening the page...');
+  request('tools/call', { name: 'approval_status', arguments: { approval_id: id } }).then(function (res) {
+    var next = res && !res.isError ? modelOf(res) : null;
+    if (!next || next.type !== 'approval' || next.id !== id || !model || model.id !== id) { setStatus('Could not check the request, so nothing was opened.'); return; }
+    onResult(res, true); // the same path as a refresh: the page can come only from this answer
+    var pg = model.status === 'pending' ? pageOf(model) : null;
+    if (!pg || pg.expired) { setStatus(model.status === 'pending' ? 'No decision page is available for this request right now, so nothing was opened.' : 'This request is ' + String(model.status) + ' now; nothing was opened.'); return; }
+    setStatus('');
+    openPage(pg.url);
+  }, function () { setStatus('Could not check the request, so nothing was opened.'); });
+}
+
+// A refusal (the user said no, a host policy) or any other error ends here: no fallback opener and the URL is never
+// shown. Only a host without ui/open-link at all (-32601 method not found) gets the ChatGPT opener, and the URL as text
+// only when there is no opener either.
+function openPage(url) {
+  if (typeof url !== 'string' || !PAGE_RE.test(url)) return;
+  request('ui/open-link', { url: url }).then(function (r) {
+    if (r && r.isError) setStatus('The link was not opened.');
+  }, function (e) {
+    if (!e || e.code !== -32601) { setStatus('The link was not opened. Decide in Telegram, from the links Leeway sent you, or in a terminal.'); return; }
+    try { if (window.openai && typeof window.openai.openExternal === 'function') { window.openai.openExternal({ href: url }); return; } } catch (x) { setStatus('The link was not opened.'); return; }
+    setStatus('This chat app cannot open links. Open it yourself in your browser: ' + url);
   });
 }
 
@@ -415,7 +515,8 @@ function render() {
     row(dl, 'Request (from the agent or merchant)', m.summary);
     if (typeof m.value_usd === 'number') row(dl, 'Amount', money(m.value_usd), 'amount');
     else row(dl, 'Amount', 'unknown (no price)', 'risk');
-    row(dl, 'Counterparty', m.counterparty, 'mono');
+    row(dl, 'Chain', typeof m.chain === 'string' ? m.chain : null, 'mono');
+    row(dl, m.action === 'x402 payment' ? 'Merchant (pays to)' : 'Counterparty', m.counterparty, 'mono');
     row(dl, 'Out', assetText(m.out), 'mono', moreOf(m, 'out'));
     row(dl, 'In', assetText(m.in), 'mono', moreOf(m, 'in'));
     row(dl, 'Allowances', strings(m.allowances), 'mono', moreOf(m, 'allowances'));
@@ -438,15 +539,25 @@ function render() {
   var tgUrl = m.decide && typeof m.decide.tg_url === 'string' && TG_RE.test(m.decide.tg_url) ? m.decide.tg_url : null;
   var bot = tgUrl ? '@' + tgUrl.slice(13) : null;
   var actions = el('div', 'actions');
+  var pg = m.status === 'pending' ? pageOf(m) : null;
   if (m.status === 'pending' && (m.type === 'approval' || m.type === 'intent') && ID_RE[m.type === 'intent' ? 'intent_status' : 'approval_status'].test(String(m.id))) {
     var sec = el('div', 'decide');
     sec.appendChild(el('h2', null, 'How the owner decides'));
+    if (pg && !pg.expired && canCheck()) {
+      line(sec, 'Decision page (preview): opens your own Leeway page on ' + pg.host + ' in your browser. Opening it approves nothing; approving there needs your owner passphrase.');
+      var pb = el('button', 'primary', 'Open decision page');
+      pb.setAttribute('type', 'button');
+      pb.setAttribute('title', 'Opens ' + pg.host);
+      pb.addEventListener('click', function () { openFresh(); });
+      actions.appendChild(pb);
+    } else if (pg && !pg.expired) line(sec, 'Decision page (preview): this chat app cannot check the request before opening the page; decide in Telegram, from the links Leeway sent you, or in a terminal.');
+    else if (pg) line(sec, 'Decision page (preview): this link expired. Press Refresh status for a new one.');
     line(sec, bot ? 'Telegram: tap Approve or Deny in your chat with ' + bot + '.' : 'Telegram: tap Approve or Deny in the chat or group with your Leeway bot.');
     if (m.type === 'approval') line(sec, 'Slack, Discord or email: use the links in the message Leeway sent you.');
     line(sec, 'Terminal (team approvers add --as <approver>):', (m.type === 'intent' ? 'leeway-mcp intent approve ' : 'leeway-mcp approve ') + String(m.id));
     root.appendChild(sec);
     if (tgUrl) {
-      var b = el('button', 'primary', 'Open Telegram');
+      var b = el('button', pg ? null : 'primary', 'Open Telegram');
       b.setAttribute('type', 'button');
       b.setAttribute('title', tgUrl);
       b.addEventListener('click', function () { openTelegram(tgUrl); });
@@ -460,7 +571,8 @@ function render() {
     actions.appendChild(r);
   }
   if (actions.children.length) root.appendChild(actions);
-  root.appendChild(el('p', 'note', 'This card cannot approve or deny. Approve only in your own Leeway channels' + (bot ? ' (the official bot for this server is ' + bot + ')' : '') + ', never in a chat or on a page someone links you to. Leeway never asks for a passphrase, code or key inside a chat.'));
+  if (pg) root.appendChild(el('p', 'note', 'This card cannot approve or deny. The decision page opens in your browser, outside this chat: check that it is on your own Leeway address (' + pg.host + ') before you type your owner passphrase there' + (bot ? ', or decide in Telegram with ' + bot : '') + '. Leeway never asks for a passphrase, code or key inside a chat.'));
+  else root.appendChild(el('p', 'note', 'This card cannot approve or deny. Approve only in your own Leeway channels' + (bot ? ' (the official bot for this server is ' + bot + ')' : '') + ', never in a chat or on a page someone links you to. Leeway never asks for a passphrase, code or key inside a chat.'));
   return finish();
 }
 function finish() {

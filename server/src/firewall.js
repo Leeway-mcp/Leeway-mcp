@@ -399,7 +399,9 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
 
   // signatures: decoded, evaluated (deny lists, budgets, the policy file with the signature's action context), parked
   // unless they grant nothing, then `fwd` (rebuilt) is forwarded
-  async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, unpriced = false, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null }) {
+  // `signChain`: the chain the typed-data domain names (a Leeway chain name, or eip155-<id>), shown on the approval; null
+  // when the signature names none (personal_sign, a domain without chainId): then no chain is shown, never the proxied one
+  async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, unpriced = false, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null, signChain = null }) {
     const cx = ctxFor(agent);
     // `unpriced`: a transfer authorization of a token without a price moves value all the same (allowlist: refused, not parked)
     let policy = cx.evaluate({ valueUsd, ...(unpriced && { unpriced: true }), recipient: counterparty, parties, grants: !forced.length, action, recipients: [] });
@@ -408,7 +410,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), ...forced].filter((r, i, a) => a.indexOf(r) === i) };
     }
     const params = { kind: 'proxy_sign', chain, method, from: lc(from), payload, ...(client && { client }) };
-    const g = await X.gate({ kind: 'proxy_sign', params, summary: `Firewall${who(client)}: ${summary} from ${from} on ${chain}`, valueUsd, policy, verdict: 'OK', approvalId: approvalId ?? A.approvedFor(bound(params, agent)), details: { out: [], in: [], approvals: [], warnings: [], risk: null, ...details }, grantable: false, next, agent, meta: { chain } });
+    const g = await X.gate({ kind: 'proxy_sign', params, summary: `Firewall${who(client)}: ${summary} from ${from} on ${chain}`, valueUsd, policy, verdict: 'OK', approvalId: approvalId ?? A.approvedFor(bound(params, agent)), details: { out: [], in: [], approvals: [], warnings: [], risk: null, ...details }, grantable: false, next, agent, meta: { chain }, displayChain: signChain });
     if (!g.ok) { log(`${client ?? 'local'} ${method} ${from} (${decoded}): ${g.out.status === 'pending_approval' ? `parked ${g.out.approval_id}` : 'refused'}`); return toError(req.id, g.out); }
     const f = await forward(fwd);
     settle(f, g, { valueUsd, counterparty: counterparty || decoded, memo: `firewall ${method} ${decoded} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: false });
@@ -533,6 +535,8 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       let valueUsd = 0, unpriced = false, counterparty = '', details = {}, summary, action;
       const label = `${c.primaryType ?? 'typed data'}${c.app ? ` · ${c.app}` : ''}`;
       const actChain = chainById(c.chainId); // the chain the signature names (the proxied one when the domain names none)
+      // what the approval shows as the chain: only what the domain names (never the proxied chain in its place)
+      const signChain = c.chainId == null ? null : Object.entries(CHAINS).find(([, x]) => BigInt(x.id) === c.chainId)?.[0] ?? `eip155-${c.chainId}`;
       if (c.chainMismatch) forced.push(`the signature names chain id ${c.chainId}, not the proxied chain (${chainId})`);
       if (c.kind === 'permit' || c.kind === 'permit2') {
         for (const g of c.grants) if (g.spender) parties.push(g.spender);
@@ -580,7 +584,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         action = { type: 'signature', chain: actChain };
       }
       const out = asText ? JSON.stringify(canonTyped) : canonTyped;
-      return guardSignature({ req, fwd: req.build(at === 0 ? [from, out] : [out, from]), method: req.method, from: getAddress(from), payload: sha(canon(canonTyped)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, unpriced, counterparty, parties, forced, action, summary, details, ...x });
+      return guardSignature({ req, fwd: req.build(at === 0 ? [from, out] : [out, from]), method: req.method, from: getAddress(from), payload: sha(canon(canonTyped)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, unpriced, counterparty, parties, forced, action, summary, details, signChain, ...x });
     },
     async personal_sign(req, x) {
       const ps = Array.isArray(req.params) && req.params.length === 2 ? req.params : [];

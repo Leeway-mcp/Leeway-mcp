@@ -94,7 +94,7 @@ const notUsable = (a, usedInLedger) => {
     : 'approved (unsigned: not usable without an owner key)';
   return { label, why };
 };
-const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...((n) => n && { usable: false, not_usable: n.why, effective_status: n.label })(notUsable(a, usedInLedger)), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
+const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...((n) => n && { usable: false, not_usable: n.why, effective_status: n.label })(notUsable(a, usedInLedger)), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, ...(a.chain && { chain: a.chain }), summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
 // A pending x402 request: the owner's budget sessions for its merchant host (and its agent), with what each has left, so
 // the owner sees why this payment was not covered and what a session already allows. Read live, display only: it is not
 // part of what a decision link or passkey binds (decisions.js contentDigest) and it never decides anything.
@@ -153,8 +153,17 @@ export const agentApprovalView = (a) => {
   return Array.isArray(v.reasons) ? { ...v, reasons: v.reasons.map(agentReason) } : v;
 };
 
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null }) {
+// The chain or network a request runs on, for display (every approval channel, the decision page, the MCP Apps card).
+// A short lowercase name or nothing. From the request's own parameters (tx and swap: chain; x402: network), or the
+// `chain` the caller passes: a firewall signature (proxy_sign) is labelled only with the chain its typed-data domain
+// names (firewall.js), never with the proxied chain in its parameters, which is not what the signature is for. It is part
+// of what a decision link binds (decisions.js contentDigest) when present, so editing it voids the link like the summary.
+const chainLabel = (c) => (typeof c === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c) ? c : null);
+const chainOf = (p) => chainLabel(p && typeof p === 'object' ? (p.chain ?? p.network) : null);
+
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null, chain: shownChain = undefined }) {
   const now = Date.now();
+  const chain = shownChain !== undefined ? chainLabel(shownChain) : kind === 'proxy_sign' ? null : chainOf(params);
   // roster changes (team.js proposeRosterChange): a team request of kind `roster` that needs every rule in force, by key;
   // it keeps the change with it (checked against paramsHash when applied) and lives longer, so a distributed team can vote
   const roster = kind === 'roster' ? { roster: params, authority: true } : null;
@@ -163,7 +172,7 @@ export function createApproval({ kind, params, summary, valueUsd, reasons, count
   const need = teamEnabled() ? (roster ? mergeNeeds(rosterRequirement(), requirementFor({ kind, valueUsd: null, agentId: null, authority: true }).map((r) => ({ ...r, via: 'key' }))) : requirementFor({ kind, valueUsd, agentId: agentId || null, authority })) : null;
   const team = teamEnabled() ? { team: true, need, authority: Boolean(authority || roster), votes: [], useBy: new Date(now + (ttl + USE_MIN) * 60_000).toISOString() } : null;
   if (roster && !team) throw new Error('a roster change needs team approvals (a registry)');
-  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
+  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...(chain && { chain }), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));

@@ -36,6 +36,7 @@ for (const k of Object.keys(process.env)) {
   if (/^LEEWAY_(RADAR|SLACK|SMTP|EMAIL|DISCORD|SP_|SAFE|PRIVY|TURNKEY|INTENT_|SESSION_|GRANT_MAX|PROXY)/.test(k)) delete process.env[k];
 }
 for (const k of ['LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_POLICY_FILE', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_STRICT_CONTRACT_CALLS', 'LEEWAY_CONTRACT_ALLOWLIST', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SIGNER', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN', 'LEEWAY_DECISION_PORT', 'LEEWAY_TOOLS', 'LEEWAY_ELICIT', 'LEEWAY_MCP_APPS']) delete process.env[k];
+for (const k of ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES', 'KUBERNETES_SERVICE_HOST', 'container', 'GITPOD_WORKSPACE_ID']) delete process.env[k]; // a remote session turns loopback chat links off
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
@@ -388,6 +389,24 @@ const post = (u, page, extra) => realFetch(`${new URL(u).origin}/decide`, { meth
   check('decision links off: nothing is sent', elicitationsIn(c.sent).length === 0);
   process.env.LEEWAY_DECISION_BASE_URL = keep;
   c.restore();
+}
+
+{
+  // another process on the base port, without the decision secret: the same gate as the MCP Apps card (decisions.js
+  // decisionPageProblem) sends nothing to it
+  elicit._resetElicitState();
+  const http = await import('node:http');
+  const seen = [];
+  const sq = await new Promise((ok) => { const s = http.createServer((req, res) => { seen.push(req.url); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('ok'); }); s.listen(0, '127.0.0.1', () => ok(s)); });
+  process.env.LEEWAY_DECISION_BASE_URL = `http://127.0.0.1:${sq.address().port}`;
+  const c = await connect({ preview: true });
+  const { out } = await park(c);
+  await sleep(50);
+  const why = await decisions.checkDecisionPage();
+  check('a squatter on the loopback base port (it cannot answer the challenge): no elicitation is sent and it never receives a token', out.status === 'pending_approval' && elicitationsIn(c.sent).length === 0 && /proved it is this Leeway's decision server/.test(String(why)) && seen.some((u) => u.startsWith('/attest?n=')) && seen.every((u) => !/[?&]t=|decide/.test(u)), String(why));
+  process.env.LEEWAY_DECISION_BASE_URL = D;
+  c.restore();
+  sq.close();
 }
 
 /* ---- rate limits ---- */

@@ -6,7 +6,8 @@
 //   {v: 2, id, h: the approval's paramsHash, a: the agent that asked (multi-agent mode) or null, c: a digest of what
 //    the owner is shown (summary, value, reasons, counterparty, agent, expiry), d: approve | deny, iat, exp}
 // A token is valid for that one approval, those exact parameters, that agent, that text, that one decision, and only
-// until exp = min(the approval's expiry, issued + LEEWAY_DECISION_LINK_TTL_MIN, default 15 min, at most 60). All of it
+// until exp = min(the approval's expiry, issued + LEEWAY_DECISION_LINK_TTL_MIN, default 15 min, at most 60;
+// a chat-client link on a plain-http loopback base URL: at most LOOPBACK_CHAT_TTL_MIN). All of it
 // is checked again against the stored request, and once more under the approvals lock when the decision is written.
 // Tokens are derived, never stored: approvals.json holds nothing that mints a link, and no tool returns one.
 //
@@ -43,7 +44,8 @@
 // one-time nonce); it replaces the passphrase or the typed code, never the CSRF pair, the same-origin check, the team rule
 // (links only deny in team mode) or the attempt limits. With the preview off, the page and the POST are exactly as above.
 // Chat-client links (elicit.js, preview, LEEWAY_ELICIT=preview). A third kind of approve token, marked ch: "elicit", is
-// minted only for an MCP URL-mode elicitation, that is a URL handed to the MCP client, which may be the agent itself.
+// minted only for an MCP URL-mode elicitation or for the MCP Apps card's decision-page button (card.js, unreleased preview,
+// LEEWAY_MCP_APPS=preview), that is a URL handed to the MCP client, which may be the agent itself.
 // So it is never a credential on its own: it is minted only with an owner key whose encrypted file is on this server, a
 // base URL that can take the passphrase (https, or a loopback http address), and outside team mode; its page always asks
 // for the owner passphrase (never the 4-character code, even if the owner key goes away later); there is no deny token
@@ -74,6 +76,8 @@ export const decisionSecretFile = env.LEEWAY_DECISION_SECRET_FILE || path.join(o
 // how long a link works at most (it never outlives its approval). Lower is stricter: a config file may only lower it.
 const LINK_TTL_MIN = numEnv('LEEWAY_DECISION_LINK_TTL_MIN', 15, { min: 0, max: 60, minExclusive: true, failClosed: 0 });
 const MAX_TTL_MS = 60 * 60_000;
+// a chat-client link on a plain-http loopback base URL (MCP Apps card, elicitation) lives at most this long
+export const LOOPBACK_CHAT_TTL_MIN = 5;
 const SKEW_MS = 2 * 60_000;
 const MAX_PASS_TRIES = 5; // wrong passphrases or codes per request
 const GLOBAL_FAILS = 10, GLOBAL_WINDOW_MS = 60 * 60_000, LOCK_MS = 15 * 60_000; // across requests (counted from the ledger too)
@@ -111,17 +115,17 @@ const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
   : JSON.stringify(v ?? null));
 // binds the link to what the owner was shown: editing the stored summary, value, reasons, counterparty, agent or expiry voids it
-export const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }) })).digest('base64url').slice(0, 22);
+export const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }), ...(r.chain != null && { chain: r.chain }) })).digest('base64url').slice(0, 22);
 
 /**
  * Mints the token for one decision on one stored approval record. `channel: 'elicit'` (approve only) marks a chat-client
  * link (see the header); without it the token is exactly what it always was.
  */
-export function mintToken(record, decision, now = Date.now(), { channel = null } = {}) {
+export function mintToken(record, decision, now = Date.now(), { channel = null, maxMin = LINK_TTL_MIN } = {}) {
   const k = macKey();
   if (!k) throw new Error('no decision-link secret');
   if (channel != null && !(channel === ELICIT_CHANNEL && decision === 'approve')) throw new Error('a chat-client link can only be an approve link');
-  const exp = Math.min(Date.parse(record.expiresAt), now + LINK_TTL_MIN * 60_000);
+  const exp = Math.min(Date.parse(record.expiresAt), now + Math.min(LINK_TTL_MIN, maxMin) * 60_000);
   const body = b64u(stable({ v: 2, id: record.id, h: record.paramsHash, a: record.agentId ?? null, c: contentDigest(record), d: decision, iat: now, exp, ...(channel && { ch: channel }) }));
   return `${body}.${b64u(hmac(k, body))}`;
 }
@@ -130,8 +134,21 @@ export function mintToken(record, decision, now = Date.now(), { channel = null }
 export const ELICIT_CHANNEL = 'elicit';
 
 /**
+ * The one shape a chat-client link may have (the MCP Apps card checks it again in the view, card.js): https on a plain
+ * DNS name or IPv4 address, or http on a loopback address; an optional port and base path of plain segments; then
+ * /decide?t=<one token>. No credentials, no fragment, no other parameter, no other scheme.
+ */
+export const DECIDE_PAGE_SOURCE = String.raw`^(https:\/\/[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?|http:\/\/(?:127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(?::[0-9]{1,5})?)(?:\/[A-Za-z0-9._~-]{1,64}){0,8}\/decide\?t=[A-Za-z0-9_-]{10,1200}\.[A-Za-z0-9_-]{43}$`;
+export const DECIDE_PAGE_RE = new RegExp(DECIDE_PAGE_SOURCE);
+// a token of the right shape (never valid): a base URL is usable for chat-client links only if a link on it fits the pattern
+const SHAPE_TOKEN = `${'A'.repeat(300)}.${'A'.repeat(43)}`;
+
+/**
  * Why a chat-client link cannot be minted right now, or null when it can: decision links on, an owner key whose
- * encrypted file is on this server, a base URL the passphrase may travel to, and no team setting.
+ * encrypted file is on this server, a base URL the passphrase may travel to, with no user name or password, on which
+ * a link fits DECIDE_PAGE_RE (so doctor, the start-up log and the card agree), written in canonical form (it equals its
+ * parsed origin plus path), and no team setting. The messages never
+ * repeat the base URL (it may carry credentials).
  */
 export function elicitationLinkProblem() {
   if (!decisionLinksEnabled()) return 'decision links are off (LEEWAY_DECISION_BASE_URL and decision-secret init)';
@@ -139,9 +156,14 @@ export function elicitationLinkProblem() {
   if (!ownerKeyConfigured()) return 'no owner key: the page would approve with a code the agent could read (run leeway-mcp owner-key init)';
   if (!fs.existsSync(ownerKeyFile)) return 'the encrypted owner key file is not on this server, so the decision page cannot sign an approval';
   const base = decisionBaseUrl();
-  let host = '';
-  try { host = new URL(base).hostname; } catch { return 'LEEWAY_DECISION_BASE_URL is not a URL'; }
-  if (!(base.startsWith('https://') || (base.startsWith('http://') && loopbackHost(host)))) return 'LEEWAY_DECISION_BASE_URL is plain http on a non-loopback host: the page would refuse the passphrase';
+  let u;
+  try { u = new URL(base); } catch { return 'LEEWAY_DECISION_BASE_URL is not a URL'; }
+  if (u.username || u.password) return 'LEEWAY_DECISION_BASE_URL carries a user name or password: a link handed to the MCP client would carry them too (remove them from the base URL)';
+  if (!(base.startsWith('https://') || (base.startsWith('http://') && loopbackHost(u.hostname)))) return 'LEEWAY_DECISION_BASE_URL is plain http on a non-loopback host: the page would refuse the passphrase';
+  if (!DECIDE_PAGE_RE.test(`${base}/decide?t=${SHAPE_TOKEN}`)) return 'LEEWAY_DECISION_BASE_URL does not have the shape a chat-client link needs: https on a plain DNS name or IPv4 address, or http on 127.x.x.x, localhost or [::1]; an optional port; a path of plain segments (letters, digits, . _ ~ -); no query or fragment';
+  // one spelling only: what the URL parser prints (lowercase scheme and host, no default port, no leading zeros or other
+  // alternative address forms), so the host the card and the page name is the one the browser reaches
+  if (base !== u.origin + (u.pathname === '/' ? '' : u.pathname)) return 'LEEWAY_DECISION_BASE_URL is not in canonical form: write it as a URL parser prints it (lowercase scheme and host, no default port, no leading zeros or other alternative spellings of the address)';
   return null;
 }
 
@@ -153,7 +175,9 @@ export function elicitationLink(id, now = Date.now()) {
   if (elicitationLinkProblem()) return null;
   const r = getApprovalRecord(id);
   if (!r || r.status !== 'pending' || LEGACY_ID.test(r.id)) return null;
-  const t = mintToken(r, 'approve', now, { channel: ELICIT_CHANNEL });
+  // on a plain-http loopback base URL the check that the page is Leeway's ran when the link was minted: keep the gap
+  // between that check and the link's use short (LOOPBACK_CHAT_TTL_MIN)
+  const t = mintToken(r, 'approve', now, { channel: ELICIT_CHANNEL, ...(decisionBaseUrl().startsWith('http://') && { maxMin: LOOPBACK_CHAT_TTL_MIN }) });
   return { url: `${decisionBaseUrl()}/decide?t=${t}`, expiresAt: new Date(JSON.parse(Buffer.from(t.split('.')[0], 'base64url')).exp).toISOString() };
 }
 
@@ -315,8 +339,8 @@ function readForm(req, limit = 8192) {
   });
 }
 
-// what the page shows: the same lines as the notifications (content.js), details included
-const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, ...(r.agentLabel != null && { agent_label: r.agentLabel }), summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt, ...(r.details && { details: r.details }) });
+// what the page shows: the same lines as the notifications (content.js), details and the chain (mainnet or testnet) included
+const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, ...(r.agentLabel != null && { agent_label: r.agentLabel }), ...(r.chain != null && { chain: r.chain }), summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt, ...(r.details && { details: r.details }) });
 
 function confirmPage(req, res, token, record, decision, payload) {
   const approving = decision === 'approve';
@@ -373,7 +397,7 @@ function confirmPage(req, res, token, record, decision, payload) {
 <button class="approve" type="button" id="pkbtn" data-challenge="${esc(pk.challenge)}" data-rpid="${esc(pk.rpId)}" data-allow="${esc(JSON.stringify(pk.allow))}">Approve once with a passkey</button> <span class="muted">(preview)</span><p class="muted" id="pkerr"></p></form>
 <script nonce="${scriptNonce}">${PASSKEY_GET_JS}</script><p class="muted">Or confirm below.</p>` : '';
   reply(res, 200, `Confirm: ${approving ? 'approve' : 'deny'} ${record.id}`, `<h1>${approving ? 'Approve' : 'Deny'} request ${esc(record.id)}?</h1>
-<pre>${esc(facts)}</pre>${fromChat ? '\n<p class="muted">Opened from your chat client (an MCP link prompt). Accepting that prompt approved nothing: only your owner passphrase on this page does. Leeway never asks for a passphrase, code or key inside a chat.</p>' : ''}${lookalikeNote}${pkBlock}
+<pre>${esc(facts)}</pre>${fromChat ? '\n<p class="muted">Opened from your chat client (an MCP link prompt or a Leeway approval card). Accepting that prompt or opening the card\'s link approved nothing: only your owner passphrase on this page does. Leeway never asks for a passphrase, code or key inside a chat.</p>' : ''}${lookalikeNote}${pkBlock}
 <p class="muted">Nothing has been decided yet. Check that this page is on your own Leeway address (${esc(decisionBaseUrl() || 'not configured')}). ${approving ? 'Approving allows this exact request once, for the agent that asked, until it expires.' : 'Denying cannot be undone; the agent can ask again.'} This page works until ${esc(new Date(payload.exp).toISOString().slice(11, 16))} UTC.</p>
 <form method="post" action="decide"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}">${fields}${canSubmit ? `<button class="${approving ? 'approve' : 'deny'}" type="submit">Confirm: ${approving ? 'approve once' : 'deny'}</button>` : ''}</form>`, { 'Set-Cookie': cookie, ...(pk && { 'Content-Security-Policy': withScript(scriptNonce) }) });
 }
@@ -491,20 +515,214 @@ export async function handlePasskeyEnroll(req, res, url) {
   return reply(res, 200, 'Leeway passkey', `<h1>Passkey created: one more step</h1><p>Type this code in the terminal where <code>leeway-mcp passkey add</code> is waiting:</p><p class="code">${esc(r.code)}</p><p class="muted">The passkey approves nothing until you do. If no terminal is waiting for it, close this page: nothing is enrolled.</p>`);
 }
 
-/** A listener that serves only /decide and /health. Used by `leeway-mcp decisions` and the stdio server (LEEWAY_DECISION_PORT). */
+/* ---------------- who answers at a loopback base URL (chat-client links: card.js and elicit.js) ---------------- */
+// A loopback base URL is an address, not an identity: the process listening on that port may not be this Leeway. So
+// a chat-client link (the MCP Apps card's decision page, the elicitation prompt) goes out on a plain-http loopback base
+// URL only when the process listening there proves it holds the decision-link secret: GET /attest?n=<fresh nonce>
+// must answer HMAC(attest key, nonce, the local address and port the request arrived on). The attest key is derived from
+// the secret under its own label, so the answer mints and checks nothing else. Binding it to the arrival address and port
+// means a listener that relays the challenge to the real one elsewhere gets an answer that does not fit. The challenge
+// runs even when this process's own decision listener is bound to that address and port: a bind is not proof that the
+// connection reaches it (another socket may share or take over the port on some platforms), the answer is. The result
+// is cached briefly (ATTEST_OK_MS, ATTEST_BAD_MS).
+// Never when this process tried to start its decision listener and could not (EADDRINUSE: something else holds the
+// port), never on `localhost` (it may resolve to 127.0.0.1 or ::1, so the browser could reach another listener than the
+// one checked), never on a loopback base URL with a path (Leeway's listener serves /decide at the root), never on https
+// to a name of this machine (loopback address, localhost, *.localhost: a certificate there proves nothing). In HTTP
+// transport mode the owner's browser may be on another machine than this server: only an https base URL is offered.
+// The listener answers only when its socket is bound to exactly the loopback address the request arrived on: a wildcard
+// bind (0.0.0.0, ::) or another address answers nothing, because a more specific bind on the same port could take the
+// browser's connections. The answer names that bound address and covers it, and the checker requires it to be the base
+// URL's host. And never from inside a container or a remote session (remoteSession: /.dockerenv, /run/.containerenv,
+// a container cgroup, WSL, SSH, devcontainers, Codespaces, Gitpod, Kubernetes): the challenge then runs in another network namespace or on another
+// machine than the browser's 127.0.0.1, so it proves nothing about the port the browser opens; use an https base URL.
+const ATTEST_LABEL = 'leeway-decision-attest-v2';
+const ATTEST_OK_MS = 15_000, ATTEST_BAD_MS = 5_000, ATTEST_TIMEOUT_MS = 2_000;
+const attestKey = () => (secret ? hmac(secret, ATTEST_LABEL) : null);
+// bound: the address the listening socket is bound to; addr, port: where the request arrived (equal to bound, or no answer)
+const attestMac = (k, nonce, bound, addr, port) => b64u(hmac(k, `${ATTEST_LABEL}\0${nonce}\0${bound}\0${addr}\0${port}`));
+const loopbackIp = (a) => a === '::1' || /^127(\.\d{1,3}){3}$/.test(a);
+// a container or a remote session: its 127.0.0.1 is not necessarily the browser's (env and files read at call time).
+// Each sign can only turn loopback chat links off; an unreadable file is simply not a sign.
+const REMOTE_ENV = ['WSL_DISTRO_NAME', 'SSH_CONNECTION', 'REMOTE_CONTAINERS', 'CODESPACES', 'KUBERNETES_SERVICE_HOST', 'container', 'GITPOD_WORKSPACE_ID'];
+const REMOTE_FILES = ['/.dockerenv', '/run/.containerenv', '/proc/sys/fs/binfmt_misc/WSLInterop'];
+const readText = (f) => fs.readFileSync(f, 'utf8').slice(0, 65536);
+export function remoteSession(env = process.env, io = { platform: process.platform, exists: fs.existsSync, read: readText }) {
+  const v = REMOTE_ENV.find((k) => env[k] != null && String(env[k]) !== '');
+  if (v) return v;
+  if (io.platform === 'win32') return null;
+  for (const f of REMOTE_FILES) { try { if (io.exists(f)) return f; } catch { /* unreadable: not a sign */ } }
+  try { if (/docker|kubepods|containerd/i.test(String(io.read('/proc/1/cgroup')))) return '/proc/1/cgroup'; } catch { /* not a sign */ }
+  try { if (/microsoft/i.test(String(io.read('/proc/version')))) return '/proc/version (WSL)'; } catch { /* not a sign */ }
+  return null;
+}
+
+/**
+ * The start-up warning for a decision listener bound to a host that is not a loopback address (LEEWAY_DECISION_HOST or
+ * --host): it answers no challenge, so chat-client links on a loopback base URL are off. Null for a loopback host,
+ * localhost included (it binds to a loopback address).
+ */
+export function decisionHostWarning(host) {
+  const h = normAddr(host).replace(/\.$/, '');
+  if (loopbackIp(h) || h === 'localhost') return null;
+  return `warning: the decision listener is bound to ${String(host).slice(0, 64)}, not a loopback address: it answers no decision-page challenge, so chat-client links on a loopback LEEWAY_DECISION_BASE_URL (the MCP Apps card button, elicitation prompts) are off; bind to 127.0.0.1, or use an https base URL`;
+}
+/**
+ * The start-up warning for a loopback listener whose bound address is not the one a plain-http loopback
+ * LEEWAY_DECISION_BASE_URL names (typically `localhost` resolving to ::1 while the base URL says 127.0.0.1): the challenge
+ * there gets no answer from it, so no chat-client link. Null when they match or the base URL is not plain-http loopback.
+ */
+export function decisionBindHint(host, boundAt, base = decisionBaseUrl()) {
+  const bound = normAddr(boundAt?.address), port = boundAt?.port;
+  if (!loopbackIp(bound) || !base) return null;
+  let u;
+  try { u = new URL(base); } catch { return null; }
+  const want = normAddr(u.hostname);
+  if (u.protocol !== 'http:' || !loopbackIp(want) || want === bound) return null;
+  const at = `http://${bound.includes(':') ? `[${bound}]` : bound}:${port}`;
+  const why = normAddr(host).replace(/\.$/, '') === 'localhost' ? `localhost resolved to ${bound}` : `the decision listener is bound to ${bound}`;
+  return `warning: ${why}, but LEEWAY_DECISION_BASE_URL names ${want}: nothing there answers the decision-page challenge, so no chat-client link; use ${at} as the base URL or bind 127.0.0.1`;
+}
+const normAddr = (a) => String(a ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:(?=\d{1,3}(\.\d{1,3}){3}$)/, '');
+const listenerState = { failed: null /* code of the last failed start of this process's decision listener */, transport: null /* 'http' in HTTP transport mode */ };
+const attested = new Map(); // "addr port" -> { ok, at }
+const attesting = new Map(); // "addr port" -> Promise<boolean>
+
+/** HTTP transport mode (`leeway-mcp http`): the card's decision page then needs an https base URL. */
+export function setDecisionTransport(mode) { listenerState.transport = mode === 'http' ? 'http' : null; }
+
+/**
+ * Answers the decision-page challenge (GET /attest?n=<nonce>) of a listener whose socket is bound to `boundAt`
+ * (server.address()): only when that is a loopback address equal to the address and port the request arrived on, with
+ * an HMAC over the nonce, the bound address and the arrival address and port. A wildcard or other bind answers 403.
+ */
+export function handleAttest(req, res, url, boundAt) {
+  const k = attestKey();
+  const n = url.searchParams.get('n') || '';
+  const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  if (req.method !== 'GET' || !k || !/^[A-Za-z0-9_-]{22,64}$/.test(n)) { res.writeHead(k ? 400 : 503, head); return res.end('{"ok":false}'); }
+  const bound = normAddr(boundAt?.address), addr = normAddr(req.socket?.localAddress), port = req.socket?.localPort;
+  if (!loopbackIp(bound) || bound !== addr || boundAt?.port !== port) { res.writeHead(403, head); return res.end('{"ok":false,"error":"not bound to exactly this loopback address"}'); }
+  res.writeHead(200, head);
+  return res.end(JSON.stringify({ v: 2, bound, mac: attestMac(k, n, bound, addr, port) }));
+}
+
+// the address and port of a plain-http loopback base URL, or { problem }
+function loopbackTarget(u) {
+  const addr = normAddr(u.hostname);
+  if (addr === 'localhost') return { problem: 'LEEWAY_DECISION_BASE_URL uses localhost, which may resolve to 127.0.0.1 or ::1: use the address itself (http://127.0.0.1:<port>) so the browser reaches the listener that was checked' };
+  if (u.pathname !== '/' && u.pathname !== '') return { problem: 'LEEWAY_DECISION_BASE_URL is a loopback address with a path, and Leeway\'s decision listener serves /decide at the root' };
+  return { addr, port: Number(u.port || 80) };
+}
+// a name of this machine: a loopback address, localhost, *.localhost, 0.0.0.0, or this machine's own host name where it
+// is a local name: a single label or a .local name (and the .local forms of it); one trailing dot is ignored (localhost.
+// is localhost). A fully qualified host name stays usable: a public name with a publicly trusted certificate (a VPS
+// named after its domain) is a real https host.
+function machineNames(name) {
+  let h = '';
+  try { h = String((name === undefined ? os.hostname() : name) || '').toLowerCase().replace(/\.$/, ''); } catch { h = ''; }
+  if (!h) return [];
+  const first = h.split('.')[0];
+  return [...new Set([...(!h.includes('.') || h.endsWith('.local') ? [h] : []), first, `${first}.local`, ...(h.endsWith('.local') ? [] : [`${h}.local`])])].filter(Boolean);
+}
+/** Test hook: the names of this machine (machineNames) for a given host name. */
+export const _machineNamesFor = (name) => machineNames(name);
+const localName = (h) => { const x = normAddr(h).replace(/\.$/, ''); return x === 'localhost' || x.endsWith('.localhost') || x === '::1' || x === '0.0.0.0' || /^127(\.\d{1,3}){3}$/.test(x) || machineNames().includes(x); };
+const fresh = (c, now) => Boolean(c && now - c.at < (c.ok ? ATTEST_OK_MS : ATTEST_BAD_MS));
+
+// one challenge to addr:port: true only for the right answer, false for anything else (no answer, timeout, wrong MAC)
+function attest(addr, port) {
+  const k = attestKey();
+  if (!k) return Promise.resolve(false);
+  const nonce = b64u(crypto.randomBytes(18));
+  return new Promise((done) => {
+    let over = false, req = null;
+    const end = (v) => { if (!over) { over = true; clearTimeout(cap); try { req?.destroy(); } catch { /* closed */ } done(v); } };
+    const cap = setTimeout(() => end(false), ATTEST_TIMEOUT_MS);
+    cap.unref?.();
+    req = http.get({ host: addr, port, path: `/attest?n=${nonce}`, agent: false, timeout: ATTEST_TIMEOUT_MS, headers: { Accept: 'application/json' } }, (res) => {
+      let s = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { s += c; if (s.length > 1024) end(false); });
+      // the listener must name the base URL's host as its bound address, and the MAC must cover exactly that
+      res.on('end', () => { try { const j = JSON.parse(s); end(res.statusCode === 200 && j?.v === 2 && j.bound === addr && typeof j.mac === 'string' && same(j.mac, attestMac(k, nonce, addr, addr, port))); } catch { end(false); } });
+      res.on('error', () => end(false));
+    });
+    req.on('timeout', () => end(false));
+    req.on('error', () => end(false));
+  });
+}
+
+/**
+ * Why no chat-client link may be handed out right now (the MCP Apps card's decision page, the elicitation prompt), or
+ * null when one may (see above): elicitationLinkProblem
+ * first, then the transport and, on a plain-http loopback base URL, who answers there. Synchronous: it reads the last
+ * challenge result, which checkDecisionPage refreshes. The messages name the loopback address and port only (never the
+ * base URL).
+ */
+export function decisionPageProblem(now = Date.now()) {
+  const p = elicitationLinkProblem();
+  if (p) return p;
+  const u = new URL(decisionBaseUrl());
+  // https on a name that is this machine (a loopback address, localhost, *.localhost, 0.0.0.0, this machine's host name
+  // or <host name>.local, also with a trailing dot): a certificate for it
+  // proves nothing about which local process answers, so no chat-client link at all there (use plain http on 127.0.0.1,
+  // which is challenged, or a real https host)
+  if (u.protocol === 'https:') return localName(u.hostname) ? 'LEEWAY_DECISION_BASE_URL is https on a name of this machine (a loopback address, localhost, *.localhost or this machine\'s host name): no chat-client link there; use http://127.0.0.1:<port> (checked by the challenge) or https on a real host' : null;
+  if (listenerState.transport === 'http') return 'HTTP transport mode needs an https LEEWAY_DECISION_BASE_URL for the decision page (the owner\'s browser may be on another machine than this server)';
+  const t = loopbackTarget(u);
+  if (t.problem) return t.problem;
+  const where = `${t.addr.includes(':') ? `[${t.addr}]` : t.addr}:${t.port}`;
+  const remote = remoteSession();
+  if (remote) return `this process runs in a container or a remote session (${remote}): its 127.0.0.1 may not be the browser's, so no chat-client link on a loopback base URL; use an https base URL`;
+  if (listenerState.failed) return `this process could not start its decision listener (${listenerState.failed}), so nothing vouches for what answers at ${where}`;
+  const c = attested.get(`${t.addr} ${t.port}`);
+  if (fresh(c, now)) return c.ok ? null : `nothing at ${where} proved it is this Leeway's decision server (run \`leeway-mcp decisions\`, or set LEEWAY_DECISION_PORT on the stdio server)`;
+  return `not checked yet whether ${where} is this Leeway's decision server`;
+}
+
+/** decisionPageProblem after running the challenge when it needs one (one at a time per address, cached briefly). */
+export async function checkDecisionPage() {
+  if (decisionPageProblem() === null || elicitationLinkProblem()) return decisionPageProblem();
+  const u = new URL(decisionBaseUrl());
+  if (u.protocol !== 'http:' || listenerState.transport === 'http' || listenerState.failed || remoteSession()) return decisionPageProblem();
+  const t = loopbackTarget(u);
+  if (t.problem) return decisionPageProblem();
+  const key = `${t.addr} ${t.port}`;
+  if (!fresh(attested.get(key), Date.now())) {
+    if (!attesting.has(key)) attesting.set(key, attest(t.addr, t.port).then((ok) => { attested.set(key, { ok, at: Date.now() }); return ok; }).finally(() => attesting.delete(key)));
+    await attesting.get(key);
+  }
+  return decisionPageProblem();
+}
+
+/** Test hook: forget the challenge results and this process's listener state, as a new process would start. */
+export function _forgetDecisionPageState() { attested.clear(); listenerState.failed = null; listenerState.transport = null; }
+
+/**
+ * A listener that serves only /decide, /attest (the decision-page challenge) and /health. Used by `leeway-mcp decisions`
+ * and the stdio server (LEEWAY_DECISION_PORT). That it could not start is remembered: this process then hands out no
+ * chat-client link on a loopback base URL (decisionPageProblem).
+ */
 export function startDecisionServer({ port, host = '127.0.0.1', log = () => {} } = {}) {
   const srv = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
       if (url.pathname === '/passkey/enroll') return await handlePasskeyEnroll(req, res, url);
+      if (url.pathname === '/attest') return handleAttest(req, res, url, srv.address());
       if (url.pathname === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"ok":true,"name":"leeway-mcp-decisions"}'); }
       res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found');
     } catch { if (!res.headersSent) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad request'); } }
   });
   srv.requestTimeout = 15_000; srv.headersTimeout = 10_000;
   return new Promise((ok, bad) => {
-    srv.once('error', bad);
-    srv.listen(Number(port), host, () => { log(`decision links served at http://${host.includes(':') ? `[${host}]` : host}:${srv.address().port}/decide`); ok(srv); });
+    srv.once('error', (e) => { listenerState.failed = e?.code || 'error'; bad(e); });
+    srv.listen(Number(port), host, () => {
+      const at = srv.address();
+      listenerState.failed = null;
+      log(`decision links served at http://${host.includes(':') ? `[${host}]` : host}:${at.port}/decide`);
+      ok(srv);
+    });
   });
 }

@@ -20,8 +20,8 @@ import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 import { currentStatement, attestForTool } from './verified.js';
-import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource } from './card.js';
-import { elicitSetting, ELICIT_TOOLS, maybeElicit } from './elicit.js';
+import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, prepareCard, registerCardResource } from './card.js';
+import { elicitSetting, ELICIT_TOOLS, maybeElicit, prepareElicit } from './elicit.js';
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
@@ -85,8 +85,11 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // MCP Apps approval card (preview, card.js): only with LEEWAY_MCP_APPS=on. Card tools link ui://leeway/approval-card
   // and add the card data to their result `_meta` (the `content` text is unchanged); every tool that is not read-only
   // is model-only (`_meta.ui.visibility` ["model"]), so no app view can call it. No tool is added.
+  // LEEWAY_MCP_APPS=preview (unreleased) only adds a decision-page link to a pending approval's card data (card.js
+  // decidePageFor): still no tool is added, and none decides. prepareCard first checks, on a loopback base URL, that
+  // the decision page there is this Leeway's (decisions.js checkDecisionPage).
   const apps = mcpAppsSetting().on;
-  const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => withCard(name, await cb(...args), { mine, visible }) : cb);
+  const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => { const r = await cb(...args); await prepareCard(); return withCard(name, r, { mine, visible }); } : cb);
   // OpenTelemetry (otel.js, opt-in): one span per call when LEEWAY_OTEL_ENDPOINT is set; otherwise traceTool returns the
   // callback itself. It wraps the agent check too, so a call refused for a disabled agent is a span as well
   const traced = (name, cb) => traceTool(name, cb, { agentId: agent?.id ?? null });
@@ -95,6 +98,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   const elicitOn = elicit === true && elicitSetting().on;
   const elicitAfter = (name, cb) => (elicitOn && ELICIT_TOOLS.includes(name) ? async (args, extra) => {
     const r = await cb(args, extra);
+    await prepareElicit(); // the loopback decision-page check (cached briefly), the same gate as the card's
     maybeElicit(server.server, r, { relatedRequestId: extra?.requestId, log });
     return r;
   } : cb);

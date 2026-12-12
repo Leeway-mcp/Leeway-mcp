@@ -16,7 +16,7 @@ import { createGrant, createSession, normSessionMerchant, policy, recordEvent } 
 import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, quorumLine, sessionsLine, formats, defang } from './content.js';
+import { agentLine, chainLine, quorumLine, sessionsLine, formats, defang } from './content.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -106,6 +106,8 @@ export function approvalText(a) {
     rcut(a.summary, 400),
     '',
     `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
+    // the chain or network and mainnet / testnet, the line every channel and the decision page show (content.js)
+    chainLine(a, formats.telegram),
     d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
     d.in?.length ? `In: ${asset(d.in, 300)}` : null,
     d.approvals?.length ? `Allowances: ${ecut(cutList(d.approvals, 160), 500)}` : null,
