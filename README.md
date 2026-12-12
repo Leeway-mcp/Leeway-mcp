@@ -593,13 +593,29 @@ LEEWAY_MCP_APPS=on npx leeway-mcp          # in the MCP client config env; hosts
 **The card cannot approve.**
 - **No approving tool.** No MCP tool approves, and the card exposes none.
 - **What the card calls.** It only reads the request on screen through `approval_status` or `intent_status`.
-- **No decision link.** It carries no decision link or token, so nothing in it lets the agent decide.
+- **No decision link (with `on`).** It carries no decision link or token, so nothing in it lets the agent decide. The `preview` value below adds one link that is not a credential.
 - **Only two tools are callable from the card.** Every tool except `approval_status` and `intent_status` is `visibility: ["model"]`, so a host must refuse it from any app view.
 - **Approving stays bound to the owner.** That means the owner key, the Telegram owner chat, or the team quorum.
 - **Static, locked-down page.** The page is static HTML with a hash-pinned CSP: no network, no frames, no forms, no external scripts. Every field is rendered as text.
 - **Text unchanged.** Tool results keep the same text, and the card data rides in result `_meta`.
 
 Design, spec findings, sources and threat model: [docs/design/mcp-apps-approval-cards.md](docs/design/mcp-apps-approval-cards.md).
+
+### Decision page from the card (preview, unreleased)
+
+_Unreleased preview, off by default. Tested against the MCP SDK and the MCP Apps message shapes, not yet in Claude or ChatGPT._ With `LEEWAY_MCP_APPS=preview` (environment only), the card of a pending approval also shows an **Open decision page** button. It opens your own Leeway decision page (`/decide` on `LEEWAY_DECISION_BASE_URL`) for that one request in your browser, outside the chat. Approving happens there, with your owner passphrase, and is signed with your owner key, as on the 1.3.0 decision pages.
+
+```bash
+LEEWAY_MCP_APPS=preview npx leeway-mcp     # needs decision links and an owner key whose encrypted file is on this server
+```
+
+- **The button is not a tool.** No MCP tool approves, and the model cannot press the button: the card exposes no tools, and it opens the page only after a click, through the host's `ui/open-link`.
+- **The link is not a credential.** The agent can read it too, so the page asks for the owner passphrase only: never the 4-character code, never a passkey. It is the chat-client link of `LEEWAY_ELICIT`: approve only, bound to the request, its parameters and the agent, single use, valid for at most 15 minutes. Its wrong passphrases count on their own budget (5 per request, 10 an hour), so an agent guessing through it cannot lock your other links.
+- **Shown only when that holds.** With no owner key, the owner key file not on this server, decision links off, a plain-http base URL on another host, or team mode, there is no button and the card stays read-only. `doctor` and the start-up log say why.
+- **Nothing embedded.** The card does not frame the page (its CSP has `frame-src 'none'`, and `/decide` sends `frame-ancestors 'none'`), so you never type the passphrase inside the chat.
+- **Check the address.** The card and the page name the decision host. Type your passphrase only on your own Leeway address.
+
+Design note and threat model: [docs/design/mcp-apps-cards.md](docs/design/mcp-apps-cards.md).
 
 ## Security model
 
@@ -662,6 +678,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_UNKEYED_OWNER` | (unset) | Since 1.3.0, without an owner key, approve, grant, session start and the other owner actions are refused. `agent-can-approve` (the only accepted value) lets them run unsigned again: anything running as your OS user, including the agent, can then approve and grant. For throwaway demos only; every start warns. Env only |
 | `LEEWAY_PASSKEY` / `LEEWAY_PASSKEYS` | `off` / `~/.leeway-mcp/passkeys.json` | Preview, new in 1.3.0. `preview` offers *Approve once with a passkey* on decision links (`leeway-mcp passkey add` / `list` / `revoke`; with an owner key, enrolling needs the owner passphrase). Needs decision links with an `https://` domain or `http://localhost` base URL. Env only. [docs/APPROVAL_CHANNELS.md](docs/APPROVAL_CHANNELS.md#passkey-approvals-preview) |
 | `LEEWAY_ELICIT` | `off` | Preview, new in 1.3.0. `preview`: a parked spend asks your MCP client (stdio server) to open your own decision page; accepting the prompt approves nothing, only your owner passphrase on that page does. Needs an owner key whose file is on the server and decision links. Any other value stops the server. Env only. [design note](docs/design/elicitation-approvals.md) |
+| `LEEWAY_MCP_APPS` | `off` | Approval cards in MCP Apps hosts. `on`: the read-only card (preview since 1.0.0). `preview` (unreleased): the card of a pending approval also opens your own decision page, where only your owner passphrase approves; needs an owner key whose file is on the server and decision links. Tested against the SDK, not yet in Claude or ChatGPT. Any other value stops the server. Env only. [design note](docs/design/mcp-apps-cards.md) |
 | `LEEWAY_LEDGER_LOG` | `~/.leeway-mcp/ledger.jsonl` | Append-only, hash-chained spend ledger (one JSON line per spend) |
 | `LEEWAY_LEDGER` | `~/.leeway-mcp/ledger.json` | Pre-0.6 daily ledger: today's entries are imported once into an empty log. If set, the log defaults to the same folder |
 | `LEEWAY_GRANTS` | `grants.json` next to the ledger log | Spend grant store (in-flight reservations: `ledger.claims.json` next to the ledger log) |

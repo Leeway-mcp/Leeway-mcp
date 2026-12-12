@@ -2,6 +2,17 @@
 
 ## Server
 
+### Unreleased (not planned for a version yet)
+
+Preview work on a feature branch, not part of any version and not on npm.
+
+#### Added
+- **Approval cards in Claude and ChatGPT: a decision page from the card (preview, unreleased, no red team yet).** With `LEEWAY_MCP_APPS=preview` (environment only, off by default; `on` stays the read-only 1.0 card), the MCP Apps card of a pending approval shows an **Open decision page** button. After a click it opens the owner's own `/decide` page for that request in the browser through `ui/open-link`; approving there needs the owner passphrase and is signed with the owner key. Tested against the SDK, not yet in Claude or ChatGPT. Design note: [docs/design/mcp-apps-cards.md](docs/design/mcp-apps-cards.md); threat model S49.
+  - The button is not a tool: no MCP tool is added or decides, the card exposes no tools, and the page is never framed.
+  - The link is the chat-client link of the elicitation preview (`ch: "elicit"`): approve only, passphrase only (no code, no passkey), bound to the request, single use, at most 15 minutes, with its own guess budget. It is offered only with an owner key whose file is on the server, decision links, an https or loopback base URL and no team setting; otherwise the card stays read-only. `doctor` and the start-up log say why.
+  - The card data gains `chain` (from the request's own chain or x402 network, stored on new approval records and bound into the decision-link digest) and labels the x402 merchant. Result text is unchanged.
+  - Tests: `server/test/mcp-apps-cards.js` (64 checks, in `npm test`): the setting, the link conditions, card data against the parked request, no secrets, the static resource and its CSP, the `/decide` headers, no approving tool, a model calling every tool with the id, the link and the passphrase approves nothing, the model holding the link approves nothing, the owner's passphrase does, and escaping of merchant, summary and reason strings.
+
 ### 1.4.0 (unreleased)
 
 Not on npm yet: everything below is on the `next/1.4.0` branch. What is in:
