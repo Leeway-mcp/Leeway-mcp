@@ -714,6 +714,20 @@ section('every use is in the decision reasons and the ledger');
     const row = LX.buildExport({ snapshot: ledgerSnapshot() }).rows.find((r) => r.seq === req1?.seq);
     check('the ledger still verifies, and the export\'s policy_rules column of the parked row names the rule', verifyLedger().ok && row?.decision === 'needs approval' && /park-price-jump/.test(row?.policy_rules ?? ''), JSON.stringify(row));
   }
+  // RT-X402IDX P3-5: reasons the environment lists first (values a merchant or agent chooses) cannot push the policy
+  // file's rule out of the three reasons a ledger event keeps
+  {
+    const { recordEvent, ledgerReasons, verifyLedger } = await import('../src/policy.js');
+    const env3 = ['above per-transaction limit ($25)', 'new recipient 0x1234…', 'velocity: 3 payments in a minute'];
+    const rule = 'policy rule "park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false';
+    check('ledgerReasons: three or fewer reasons are kept as they are', JSON.stringify(ledgerReasons(env3)) === JSON.stringify(env3) && JSON.stringify(ledgerReasons([rule])) === JSON.stringify([rule]));
+    check('ledgerReasons: a rule after three environment reasons keeps its place, the order stays the decision\'s', JSON.stringify(ledgerReasons([...env3, rule])) === JSON.stringify([env3[0], env3[1], rule]));
+    const rules4 = [0, 1, 2, 3].map((i) => `policy rule "r${i}": deny`);
+    check('ledgerReasons: with more than three rules, the first three rules', JSON.stringify(ledgerReasons(['env', ...rules4])) === JSON.stringify(rules4.slice(0, 3)));
+    recordEvent('policy_denied', { usd: 1, counterparty: 'shop.example', reasons: [...env3, `${rule} ${'x'.repeat(200)}`] });
+    const ev = ledgerEvents('policy_denied').at(-1);
+    check('the ledger event keeps the rule reason (cut at 160 characters) and verifies', ev.reasons.length === 3 && ev.reasons[2].startsWith('policy rule "park-unseen-pay-to"') && ev.reasons.every((r) => r.length <= 160) && verifyLedger().ok, JSON.stringify(ev.reasons));
+  }
   // the parked request on an unlisted path of a known host (endpoint facts unknown, the live pay-to observed there)
   const unl = await pay('https://shop.example/new-path');
   const a1 = unl.approval_id ? getApproval(unl.approval_id) : null;

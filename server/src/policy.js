@@ -1175,6 +1175,23 @@ function appendEvent(e, st) {
   if (dropped) e.dropped = dropped;
   return withLock(() => { if (!sync().lines) importLegacy(); const entry = appendEntry(e); st.dropped -= dropped; return entry; });
 }
+/**
+ * The reasons a ledger entry keeps: at most three, in the decision's order. A policy-file rule's reason (`policy rule
+ * "<name>": ...`) always has a place: the rules take slots first (up to three), the other reasons fill the rest in order.
+ * Before, the first three were kept, so reasons the environment listed first (amounts, recipients, velocity: values a
+ * merchant or agent can choose) could push the deciding rule out of the ledger and the export's policy_rules column.
+ * With three or fewer reasons nothing changes. Each is cut by the caller (160 characters).
+ */
+export function ledgerReasons(reasons) {
+  if (!Array.isArray(reasons)) return [];
+  if (reasons.length <= 3) return reasons.slice();
+  const isRule = (r) => typeof r === 'string' && r.startsWith('policy rule "');
+  const keep = new Set();
+  for (let i = 0; i < reasons.length && keep.size < 3; i++) if (isRule(reasons[i])) keep.add(i);
+  for (let i = 0; i < reasons.length && keep.size < 3; i++) keep.add(i);
+  return [...keep].sort((a, b) => a - b).map((i) => reasons[i]);
+}
+
 /** Writes the dropped-event counters as aggregate entries (also called by a timer a minute after events were dropped). */
 export function flushDroppedEvents(now = Date.now()) {
   const t = new Date(now).getTime();
@@ -1210,7 +1227,7 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (typeof body.subject === 'string' && SUBJECTS.includes(body.subject)) e.subject = body.subject;
     if (typeof body.reason === 'string' && body.reason) e.reason = body.reason.replace(/[\u0000-\u001f]/g, ' ').slice(0, 160);
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
-    if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
+    if (Array.isArray(body.reasons)) e.reasons = ledgerReasons(body.reasons).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
     // x402 Trust Index: the facts the decision saw, with the index's status and, when it could not be read, why
     // (normalised like a spend entry's action.x402Index), so a refusal or an approval request records every use
     if ((kind === 'policy_denied' || kind === 'approval_requested') && body.x402Index) { const ix = normIndexFacts(body.x402Index); if (ix) e.x402Index = ix; }
@@ -3134,7 +3151,7 @@ export function recordSafeProposal({ safeTxHash, safe, chain, nonce, block = nul
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    const e = appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), ...(Number.isSafeInteger(block) && block >= 0 && { block }), usd: round(Number(usd) || 0), counterparty: cpText(counterparty), decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: reasons.slice(0, 3).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
+    const e = appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), ...(Number.isSafeInteger(block) && block >= 0 && { block }), usd: round(Number(usd) || 0), counterparty: cpText(counterparty), decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: ledgerReasons(reasons).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
     if (slot) { const all = readSlots(); const kept = all.filter((x) => x.id !== slot); if (kept.length !== all.length) writeSlots(kept); }
     return e;
   });
