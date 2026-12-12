@@ -152,10 +152,10 @@ if [ -r "$S_CREWENV" ]; then
 elif [ -r "$S_PROBOTENV" ]; then
   token_to_bot_env "$S_PROBOTENV" PROBOT_TOKEN
   # the buy feed and chat guard lines, under the same names (2a.7), without the one-shot backfill
-  grep -E '^PROBOT_(BUY|GUARD)_[A-Z_]+=' "$S_PROBOTENV" | grep -v '^PROBOT_BUY_BACKFILL_MINUTES=' | while IFS= read -r line; do
+  grep -E '^PROBOT_(BUY|GUARD)_[A-Z_]+=' "$S_PROBOTENV" | { grep -v '^PROBOT_BUY_BACKFILL_MINUTES=' || true; } | while IFS= read -r line; do
     k=${line%%=*}
     if env_has "$CREW_DIR/crew.env" "$k"; then note "$k: kept this host's value"; else printf '%s\n' "${line#*=}" | env_put "$CREW_DIR/crew.env" "$k"; note "$k: taken"; fi
-  done
+  done || true
 fi
 if [ -r "$S_OPSENV" ]; then
   [ -d "$OPS_DIR" ] || install -d -m 755 "$OPS_DIR"
@@ -176,7 +176,7 @@ log "6/8 stats password and old routes"
 OLD_WEB=$STAGE/opt/leeway/Caddyfile
 TEMPLATE=$HERE/caddy.d/routes-stats.caddy.template
 if [ -r "$OLD_WEB" ]; then
-  HASH=$(grep -oE '^[[:space:]]*leeway[[:space:]]+\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}[[:space:]]*$' "$OLD_WEB" | awk '{ print $2 }' | head -n 1)
+  HASH=$(grep -oE '^[[:space:]]*leeway[[:space:]]+\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}[[:space:]]*$' "$OLD_WEB" | awk '{ print $2 }' | head -n 1 || true)
   if [ -n "$HASH" ] && { [ ! -e "$CADDY_D/routes-stats.caddy" ] || [ "$FORCE" = 1 ]; }; then
     H="$HASH" awk '{ gsub(/__HASH__/, ENVIRON["H"]); print }' "$TEMPLATE" > "$CADDY_D/routes-stats.caddy"
     secure_file "$CADDY_D/routes-stats.caddy"
@@ -213,8 +213,9 @@ fi
 log "8/8 Caddy env, restart"
 sync_caddy_env || true
 caddy_validate || die "caddy validate failed after the restore (check $CADDY_D); crew left stopped"
-compose_web up -d --quiet-pull --force-recreate web
-note "web recreated (proxy secret and stats route)"
+# agent-files too: a running container keeps its bind mount on the moved-aside directory until it is recreated
+compose_web up -d --quiet-pull --force-recreate web agent-files
+note "web and agent-files recreated (proxy secret, stats route, the restored profiles directory)"
 if [ "$START" = 1 ] && crew_token_set; then
   compose_crew up -d --quiet-pull && note "leeway-crew started"
   if [ -e "$OPS_DIR/docker-compose.yml" ] && [ "$WITH_OPS" = 1 ]; then compose_ops up -d --quiet-pull && note "leeway-ops started"; fi
