@@ -386,7 +386,8 @@ section('rollback: an older signed index served again');
   serve(older);
   const b = await q();
   check('the older index (validly signed, 3 days old) served again: stale, every fact unknown, category "rollback"', b.policy.status === 'stale' && b.policy.error === 'rollback' && IX.FACT_KEYS.every((x) => b.policy[x] === null), JSON.stringify(b.policy));
-  check('the facts are still shown, marked as an older index', b.display.status === 'stale' && b.display.error_code === 'rollback' && /already accepted/.test(b.display.stale_note) && b.display.newest_accepted_at === rec.seen[k].generated_at && /older than an index already accepted/.test(IX.factsLine(b.display)), JSON.stringify(b.display).slice(0, 400));
+  check('the facts are still shown, marked as an older index', b.display.status === 'stale' && b.display.error_code === 'rollback' && /already accepted/.test(b.display.stale_note) && b.display.newest_accepted_at === rec.seen[k].generated_at, JSON.stringify(b.display).slice(0, 400));
+  check('the owner\'s approval line shows none of the older index\'s facts: "rolled back (facts unknown)"', IX.factsLine(b.display) === 'x402 index: rolled back (facts unknown)', IX.factsLine(b.display));
   const dec = PF.applyRules(activePolicyFile().doc, { type: 'x402', chain: 'base-sepolia', counterparty: 'moved.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(b.policy) });
   check('the rules fail closed on it (deny), the reasons say stale', dec.decision === 'deny' && dec.reasons.every((x) => /x402 index stale/.test(x)), JSON.stringify(dec.reasons));
   check('the ledger form keeps status "stale" and the category "rollback"', PF.normIndexFacts(b.policy).status === 'stale' && PF.normIndexFacts(b.policy).error === 'rollback');
@@ -420,12 +421,46 @@ section('rollback: an older signed index served again');
   const raced = JSON.parse(fs.readFileSync(path.join(path.dirname(race), 'x402-index-seen.json'), 'utf8'));
   const rk = IX.seenKey({ kind: 'url', where: 'https://race.example/index.json' }, '');
   check('four processes at once: the record ends at the newest generated_at, the file is valid', outs.every((o) => o === 'ok') && raced.seen[rk]?.generated_at === times[1] && fs.readdirSync(path.dirname(race)).every((f) => !f.endsWith('.tmp') && !f.endsWith('.lock')), JSON.stringify({ outs, raced }));
+  // RT-X402IDX P3-1: a newer index recorded by another process while this one waits for the lock. A worker thread holds
+  // the lock (as another process would), this thread reads the record (g0), then waits for the lock; the worker raises
+  // the record to g2 and releases it; under the lock this thread finds g2, newer than its g1: a rollback, not accepted
+  {
+    const { Worker } = await import('node:worker_threads');
+    const rf = path.join(dir, 'held', 'x402-index-seen.json');
+    fs.mkdirSync(path.dirname(rf), { recursive: true });
+    const hk = 'held-lock-test-key';
+    const g0 = iso(5 * 3600_000), g1 = iso(3 * 3600_000), g2 = iso(3600_000);
+    fs.writeFileSync(rf, JSON.stringify({ v: 1, seen: { [hk]: { generated_at: g0, at: g0 } } }));
+    const sab = new SharedArrayBuffer(4);
+    const flag = new Int32Array(sab);
+    const code = `const { workerData, parentPort } = require('node:worker_threads'); const fs = require('node:fs');
+      import(workerData.lockUrl).then(({ withFileLock }) => {
+        const flag = new Int32Array(workerData.sab);
+        withFileLock(() => {
+          Atomics.store(flag, 0, 1); Atomics.notify(flag, 0);
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+          const d = JSON.parse(fs.readFileSync(workerData.file, 'utf8'));
+          d.seen[workerData.key] = { generated_at: workerData.g2, at: workerData.g2 };
+          fs.writeFileSync(workerData.file, JSON.stringify(d));
+        }, workerData.file + '.lock');
+        parentPort.postMessage('done');
+      });`;
+    const w = new Worker(code, { eval: true, workerData: { sab, file: rf, key: hk, g2, lockUrl: new URL('../src/lockfile.js', import.meta.url).href } });
+    const done = new Promise((resolve) => { w.on('message', resolve); w.on('error', (e) => resolve(String(e))); });
+    Atomics.wait(flag, 0, 0, 10_000); // the worker holds the lock
+    const held = IX.checkRollback({ file: rf, key: hk, generatedAt: g1, now: NOW });
+    const wr = await done;
+    await w.terminate();
+    check('held lock: a newer index recorded meanwhile makes this one a rollback (was: accepted)', wr === 'done' && held.code === 'rollback' && held.highest === Date.parse(g2), JSON.stringify({ wr, held }));
+    check('held lock: the record keeps the newer one, and this process remembers it', JSON.parse(fs.readFileSync(rf, 'utf8')).seen[hk].generated_at === g2 && IX.checkRollback({ file: rf, key: hk, generatedAt: g1, now: NOW }).code === 'rollback');
+  }
   // an unreadable record: every fact unknown until the owner repairs it; never overwritten
   fs.writeFileSync(file, '{ not json');
   serve(newest);
   const c = await q();
   check('a record that cannot be read: stale, category "rollback_state", every fact unknown', c.policy.status === 'stale' && c.policy.error === 'rollback_state' && IX.FACT_KEYS.every((x) => c.policy[x] === null), JSON.stringify(c.policy));
   check('and it is not overwritten', fs.readFileSync(file, 'utf8') === '{ not json');
+  check('the owner\'s approval line shows no facts for it either: "rolled back (facts unknown)" (RT-X402IDX P3-2)', IX.factsLine(c.display) === 'x402 index: rolled back (facts unknown)', IX.factsLine(c.display));
   const { doctor } = await import('../src/console.js');
   const lines = [];
   IX.clearIndexCache();

@@ -354,19 +354,23 @@ export function checkRollback({ file, key, generatedAt, now = Date.now() }) {
   const stored = seenAt(d, key);
   const highest = Math.max(stored ?? -Infinity, mem ?? -Infinity);
   if (Number.isFinite(highest) && g < highest) return { code: 'rollback', highest };
-  memSeen.set(key, Math.max(mem ?? -Infinity, g));
-  if (stored != null && stored >= g) return { code: null, highest: g };
+  if (stored != null && stored >= g) { memSeen.set(key, Math.max(mem ?? -Infinity, g)); return { code: null, highest: g }; }
+  let raced = null; // a newer generated_at another process recorded between the read above and the lock
   try {
     withFileLock(() => {
       const cur = readSeen(file);
       if (!cur) return; // unreadable now: never overwritten (the next check reports it)
-      if ((seenAt(cur, key) ?? -Infinity) >= g) return; // another process raised it meanwhile
+      const now2 = seenAt(cur, key);
+      if (now2 != null && now2 > g) { raced = now2; return; } // another process accepted a newer one meanwhile: this one is older
+      if (now2 != null && now2 >= g) return; // another process raised it to this one meanwhile
       cur.seen[key] = { generated_at: new Date(g).toISOString(), at: new Date(now).toISOString() };
       const keys = Object.keys(cur.seen);
       if (keys.length > SEEN_MAX) for (const k of keys.sort((a, b) => String(cur.seen[a]?.at).localeCompare(String(cur.seen[b]?.at))).slice(0, keys.length - SEEN_MAX)) if (k !== key) delete cur.seen[k];
       writeSeen(file, cur);
     }, `${file}.lock`);
-  } catch { return { code: null, highest: g, write_error: true }; }
+  } catch { memSeen.set(key, Math.max(mem ?? -Infinity, g)); return { code: null, highest: g, write_error: true }; }
+  if (raced != null) { memSeen.set(key, Math.max(mem ?? -Infinity, raced)); return { code: 'rollback', highest: raced }; }
+  memSeen.set(key, Math.max(mem ?? -Infinity, g));
   return { code: null, highest: g };
 }
 
@@ -568,6 +572,9 @@ export function factsLine(display) {
   if (!display) return '';
   const st = ['ok', 'stale', 'unavailable', 'invalid', 'unverified'].includes(display.status) ? display.status : 'unknown';
   if (st !== 'ok' && st !== 'stale') return `x402 index: ${st} (facts unknown)`;
+  // an older index served again (or an unreadable rollback record): its facts are what an older index said, so none is
+  // shown to the owner
+  if (st === 'stale' && ['rollback', 'rollback_state'].includes(display.error_code)) return 'x402 index: rolled back (facts unknown)';
   const p = display.pay_to;
   const h = display.host;
   // "unchanged" is never said next to a live pay-to the index does not currently observe on the host. The value is measured
@@ -576,7 +583,7 @@ export function factsLine(display) {
     : h?.live_pay_to === 'not_current' ? 'host pay-to changed: the live one is no longer advertised'
       : h && typeof h.pay_to_changed_days === 'number' ? (h.pay_to_changed_days_is_lower_bound ? `host pay-to unchanged for at least ${h.pay_to_changed_days} d` : `host pay-to changed at least ${h.pay_to_changed_days} d ago`) : null;
   const hostUnseen = h?.pay_to_seen_for_host === false ? 'pay-to not seen on this host' : null;
-  const staleTag = st === 'stale' ? (display.error_code === 'rollback' ? ' (stale: older than an index already accepted)' : ' (stale)') : '';
+  const staleTag = st === 'stale' ? ' (stale)' : '';
   const pr = display.price;
   const priceBit = pr && typeof pr.over_max_pct === 'number' && pr.over_max_pct > 0 ? `price ${pr.over_max_pct}% above the highest observed` : null;
   const payTo = p ? `pay-to ${p.age_days != null ? `${p.age_is_lower_bound ? 'at least ' : ''}${p.age_days} d old` : 'age unknown'}${p.payers_24h != null ? `, ${p.payers_24h} payer(s) in 24h` : ''}` : 'pay-to not in the index';
