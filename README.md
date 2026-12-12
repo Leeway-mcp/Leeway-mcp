@@ -17,8 +17,7 @@
 <p align="center">
   <a href="https://leeway.icu/"><b>Website</b></a> ·
   <a href="https://leeway.icu/docs.html"><b>Docs</b></a> ·
-  <a href="https://leeway.icu/sea.html"><b>The Agent Sea</b></a> ·
-  <a href="extension/"><b>Leeway Guard</b></a> ·
+  <a href="docs/tutorials/README.md"><b>Tutorials</b></a> ·
   <a href="https://t.me/leewaymcp"><b>Telegram</b></a> ·
   <a href="https://x.com/Leewayicu"><b>X</b></a>
 </p>
@@ -35,6 +34,14 @@ cd my-agent && npm install && npm start
 A TypeScript agent on the Vercel AI SDK that pays for data over x402, with Leeway in front of its wallet. One budget session covers the small payments, a larger payment waits until you approve it in the terminal, and the hash-chained ledger verifies at the end. Testnet only (Base Sepolia), a throwaway key that holds nothing, no API key needed; Node.js 22.18 or later. Walk-through: [docs/tutorials/x402-agent.md](docs/tutorials/x402-agent.md).
 
 **`leeway-mcp new` is available from 1.4.0.** On an earlier version, [try Leeway in 60 seconds](#try-it-in-60-seconds) from a clone instead.
+
+Three commands, one job:
+
+```bash
+npx -y leeway-mcp scan                         # which of your AI tools can spend your money (offline, read-only; from 1.3.0)
+npx -y leeway-mcp try                          # a scripted agent against the real policy engine, throwaway ledger (from 1.2.0)
+npx -y leeway-mcp new x402-agent my-agent      # a testnet project with an agent, limits and one approval (from 1.4.0)
+```
 
 Other starters (`npx -y leeway-mcp new` lists them): `cloudflare-agent` (Cloudflare Agents' `withX402Client` with Leeway deciding each payment, preview), `pydantic-ai` (Python, a parked payment becomes a deferred tool call) and `mcp-budget` (Claude Code, Cursor and VS Code configs with testnet limits and one budget session).
 
