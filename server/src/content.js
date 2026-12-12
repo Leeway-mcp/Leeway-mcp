@@ -51,7 +51,7 @@ export function approvalLines(a, f = formats.plain) {
     agentLine(a, f),
     f.esc(cut(a.summary, 400)),
     '',
-    `Value: ${f.bold(`${cut(a.value_usd ?? '?', 24)}`)}${a.counterparty ? `  ·  to ${f.code(cut(a.counterparty, 100))}` : ''}`,
+    `Value: ${f.bold(`$${cut(a.value_usd ?? '?', 24)}`)}${a.counterparty ? `  ·  to ${f.code(cut(a.counterparty, 100))}` : ''}`,
     chainLine(a, f),
     d.out?.length ? `Out: ${asset(d.out, 300, d.out_total)}` : null,
     d.in?.length ? `In: ${asset(d.in, 300, d.in_total)}` : null,

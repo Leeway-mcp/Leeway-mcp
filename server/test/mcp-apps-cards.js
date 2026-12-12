@@ -334,6 +334,12 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   check('the decision page names the chain and whether it is a testnet (tx on base-sepolia, x402 on base)', /Chain: base-sepolia \(testnet\)/.test(g.html) && /Chain: base \(mainnet\)/.test(gx.html));
   const ax = getApproval(x.id);
   check('approvalLines (Slack, Discord, email, webhook, the terminal) and Telegram show the same Chain line', ax.chain === 'base' && approvalLines(ax).includes('Chain: base (mainnet)') && approvalText(ax).includes('Chain: <code>base</code> (mainnet)') && plainOf(approvalLines(ax, formats.plain).join('\n'), 'plain') === plainOf(approvalText(ax), 'telegram'));
+  // the amount keeps its dollar sign everywhere the owner reads it
+  const v25 = createApproval({ kind: 'x402', params: { kind: 'x402', url: 'https://api.shop.example/v25', payTo: '0x' + '5'.repeat(40), asset: '0x' + '6'.repeat(40), amount: '25000000', network: 'base' }, summary: 'Pay 25 USDC to api.shop.example', valueUsd: 25, reasons: ['merchant not in your allowlist'], counterparty: 'api.shop.example' });
+  await decisions.checkDecisionPage();
+  const g25 = await pageGet(decidePageFor(v25.id).url);
+  const a25 = getApproval(v25.id);
+  check('the Value line shows the dollar sign: "Value: $25" in approvalLines, on /decide and in Telegram', approvalLines(a25).some((l) => l.startsWith('Value: $25')) && g25.html.includes('Value: $25') && approvalText(a25).includes('Value: <b>$25</b>'), approvalLines(a25).find((l) => l.startsWith('Value')));
   // a firewall signature: the proxied chain in its parameters is not the chain the signature is for
   const sigParams = { kind: 'proxy_sign', chain: 'base-sepolia', method: 'eth_signTypedData_v4', from: '0x' + '8'.repeat(40), payload: 'ab'.repeat(32) };
   const s0 = createApproval({ kind: 'proxy_sign', params: sigParams, summary: 'Firewall: sign Permit', valueUsd: 0, reasons: ['signature'] });

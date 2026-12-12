@@ -105,7 +105,7 @@ export function approvalText(a) {
     agentLine(a, formats.telegram),
     rcut(a.summary, 400),
     '',
-    `Value: <b>${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
+    `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
     // the chain or network and mainnet / testnet, the line every channel and the decision page show (content.js)
     chainLine(a, formats.telegram),
     d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
