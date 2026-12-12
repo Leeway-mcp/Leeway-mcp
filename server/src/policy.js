@@ -236,7 +236,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -495,7 +495,11 @@ function ingest(c, line) {
   c.tip = tipAfter(c, e);
   if (c.chainOk) {
     if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
-    else { c.prevHash = e.hash; c.entries.push(e); }
+    else {
+      c.prevHash = e.hash; c.entries.push(e);
+      // the first verified approval_decided of each id (ledgerDecisionsOf), a reference to the entry kept above
+      if (e.kind === 'approval_decided' && typeof e.approval === 'string' && !c.decidedFirst.has(e.approval)) c.decidedFirst.set(e.approval, e);
+    }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
   // a used owner approval (see markApprovalUsed): not a spend, never counted against limits
@@ -1399,7 +1403,7 @@ export function recordApprovalDecision({ approval, paramsHash, decision = 'appro
     if (!sync().lines) importLegacy();
     // `first` (an owner approval, approvals.js decide; red team AH-1.5 F4): refused when the ledger already holds a decision
     // for this approval id, checked under the ledger lock. The first approval_decided of an id is the one later checks read
-    if (first && sync().decided.has(String(approval))) throw new Error(`approval ${approval} already has a decision recorded in the ledger: nothing was decided (deny it, and ask the agent to request it again)`);
+    if (first && sync().decided.has(String(approval))) throw Object.assign(new Error(`approval ${approval} already has a decision recorded in the ledger: nothing was decided (deny it, and ask the agent to request it again)`), { code: 'EDECIDED' });
     const at = new Date(now).toISOString();
     const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
     const ok = decision === 'approve';
@@ -1535,6 +1539,25 @@ export function ledgerPasskeys() {
   if (!buf.length || buf[buf.length - 1] === 0x0a) pkMemo = { file: logFile, bytes: buf.length, digest: reuse && !lines.length ? m.digest : digestOf(buf), count, head: prev, state: st };
   try { if (ledgerRewind().rewound) return null; } catch { /* best effort, as ledgerSnapshot */ }
   return pkCopy(st);
+}
+/**
+ * The first approval_decided of each of the approval `ids` the verified ledger holds one for, from the incremental cache:
+ * Map(id -> { seq, decision, paramsHash, useBy, by, at, proof, passkey (true when a passkey approved) }); empty when none
+ * does, or when the ledger fails verification or went backwards. approvals.js completes a request whose store write failed after its decision was recorded (round 3, R3-1).
+ */
+export function ledgerDecisionsOf(ids) {
+  const out = new Map();
+  const c = sync();
+  const want = [...ids].map(String).filter((id) => c.decidedFirst.has(id));
+  if (!want.length || !c.chainOk) return out;
+  try { if (ledgerRewind().rewound) return out; } catch { return out; }
+  const str = (v) => (typeof v === 'string' ? v : null);
+  for (const id of want) {
+    const e = c.decidedFirst.get(id);
+    const proof = e.proof && typeof e.proof === 'object' && typeof e.proof.via === 'string' && typeof e.proof.sig === 'string' ? { via: e.proof.via, sig: e.proof.sig } : null;
+    out.set(id, { seq: e.seq, decision: e.decision === 'approve' ? 'approve' : e.decision === 'deny' ? 'deny' : null, paramsHash: str(e.paramsHash), useBy: str(e.useBy), by: str(e.by), at: str(e.at), proof, passkey: Boolean(e.passkey) });
+  }
+  return out;
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 

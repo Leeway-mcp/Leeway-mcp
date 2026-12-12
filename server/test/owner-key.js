@@ -374,5 +374,81 @@ fs.rmSync(nk, { recursive: true, force: true });
 }
 
 
+/* ---------- approvals.json held open by another program (round 3, R3-1), temp files, doctor rows ---------- */
+{
+  const { recordApprovalDecision } = await import('../src/policy.js');
+  const ledgerLines = () => fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const onDisk = (id) => JSON.parse(fs.readFileSync(approvalsFile, 'utf8')).items.find((x) => x.id === id);
+  // a reader that does not share delete (as a backup tool, a scanner or an editor may): Windows refuses the rename over
+  // the file while it is open. Elsewhere the rename is refused the same way by a stand-in
+  const hold = async (ms) => {
+    if (process.platform === 'win32') {
+      const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$f = [System.IO.File]::Open('${approvalsFile.replace(/'/g, "''")}', 'Open', 'Read', 'Read'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${ms}; $f.Close()`], { stdio: ['ignore', 'pipe', 'inherit'] });
+      let out = '';
+      ps.stdout.on('data', (d) => { out += d; });
+      await new Promise((ok) => { const f = () => (out.includes('held') || ps.exitCode != null ? ok() : setTimeout(f, 20)); f(); });
+      return { done: new Promise((ok) => (ps.exitCode != null ? ok() : ps.on('exit', ok))) };
+    }
+    const ren = fs.renameSync, until = Date.now() + ms;
+    fs.renameSync = function (from, to) { if (to === approvalsFile && Date.now() < until) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return ren.apply(this, arguments); };
+    return { done: new Promise((ok) => setTimeout(() => { fs.renameSync = ren; ok(); }, ms)) };
+  };
+  const signedApprove = (id) => decide(id, 'approve', 'cli', { signer: ownerKey });
+
+  // the file is let go within the retry window: the decision is stored
+  const q1 = newReq(910);
+  const h1 = await hold(700);
+  const t1 = Date.now();
+  let e1 = '';
+  try { signedApprove(q1.id); } catch (e) { e1 = e.message; }
+  const ms1 = Date.now() - t1;
+  await h1.done;
+  check('R3-1: approvals.json held open for a moment: the rename is retried and the approval is stored', !e1 && onDisk(q1.id).status === 'approved' && ms1 >= 200, e1 || `${ms1} ms`);
+
+  // held past the retry window: a plain error that says the ledger has the decision and what happens next
+  const q2 = newReq(911), q3 = newReq(912), q4 = newReq(913), q5 = newReq(914);
+  recordApprovalDecision({ approval: q4.id, paramsHash: onDisk(q4.id).paramsHash, decision: 'approve', by: 'cli', useBy: new Date(Date.now() + 10 * 60_000).toISOString(), proof: { via: 'owner', sig: Buffer.alloc(64, 1).toString('base64') } });
+  const h2 = await hold(9000);
+  const t2 = Date.now();
+  let e2 = '';
+  try { signedApprove(q2.id); } catch (e) { e2 = e.message; }
+  const ms2 = Date.now() - t2;
+  check('R3-1: held past about 2 s: the error names approvals.json and the likely cause, says the ledger has the decision and that it is completed from there (no raw EPERM)', /recorded in the ledger/.test(e2) && e2.includes(approvalsFile) && /another program keeps it open/.test(e2) && /completed from the ledger/.test(e2) && !/^EPERM/.test(e2) && ms2 >= 1800 && ms2 < 4000, `${ms2} ms: ${e2}`);
+  check('R3-1: ... the ledger holds the approval, approvals.json still says pending, and a reader already shows it approved', ledgerLines().some((x) => x.kind === 'approval_decided' && x.approval === q2.id && x.decision === 'approve') && onDisk(q2.id).status === 'pending' && getApproval(q2.id).status === 'approved');
+  // a deny blocked the same way, then a forged approve of another request, then an approve whose parameters changed
+  let e3 = '';
+  try { decide(q3.id, 'deny', 'cli'); } catch (e) { e3 = e.message; }
+  let e5 = '';
+  try { signedApprove(q5.id); } catch (e) { e5 = e.message; }
+  await h2.done;
+  check('R3-1: setup: the deny and the approve of two more requests were recorded in the ledger but not stored', /denial is recorded in the ledger/.test(e3) && /approval is recorded in the ledger/.test(e5) && onDisk(q3.id).status === 'pending' && onDisk(q5.id).status === 'pending', `${e3} | ${e5}`);
+  const db5 = JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
+  db5.items.find((x) => x.id === q5.id).paramsHash = 'f'.repeat(64);
+  fs.writeFileSync(approvalsFile, JSON.stringify(db5));
+  // the file is free again: the next decision completes the store from the ledger
+  let a2 = null, e2b = '';
+  try { a2 = signedApprove(q2.id); } catch (e) { e2b = e.message; }
+  check('R3-1: once the file is free, approving again completes it from the ledger (no second ledger entry) and it can be used', a2?.status === 'approved' && onDisk(q2.id).status === 'approved' && onDisk(q2.id).proof?.via === 'owner' && ledgerLines().filter((x) => x.kind === 'approval_decided' && x.approval === q2.id).length === 1 && consume(q2.id, params(911)) === null, e2b);
+  let e3b = '';
+  try { signedApprove(q3.id); } catch (e) { e3b = e.message; }
+  check('R3-1: a recorded deny is completed as a deny, never an approve', getApproval(q3.id).status === 'denied' && onDisk(q3.id).status === 'denied' && /already denied/.test(e3b), e3b);
+  let e4 = '';
+  try { signedApprove(q4.id); } catch (e) { e4 = e.message; }
+  check('R3-1: an approve in the ledger whose owner signature does not verify is not taken: still pending, approving stays refused (F4)', getApproval(q4.id).status === 'pending' && /already has a decision recorded in the ledger/.test(e4), e4);
+  let e5b = '';
+  try { signedApprove(q5.id); } catch (e) { e5b = e.message; }
+  check('R3-1: an approve in the ledger for other parameters (the stored hash changed) is not taken: still pending, refused', getApproval(q5.id).status === 'pending' && /already has a decision recorded in the ledger/.test(e5b), e5b);
+
+  // temporary files left by a crash: removed by a later write once they are a few minutes old
+  const oldTmp = `${approvalsFile}.4242.0badf00d.tmp`, newTmp = `${approvalsFile}.4243.0badf00e.tmp`;
+  fs.writeFileSync(oldTmp, '{"items":'); fs.writeFileSync(newTmp, '{"items":');
+  const tOld = (Date.now() - 10 * 60_000) / 1000;
+  fs.utimesSync(oldTmp, tOld, tOld);
+  newReq(915);
+  check('round 3: a temporary approvals.json file older than 5 minutes is removed on the next write, a recent one is left', !fs.existsSync(oldTmp) && fs.existsSync(newTmp));
+  fs.rmSync(newTmp, { force: true });
+
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');
 process.exit(failed ? 1 : 0);

@@ -30,7 +30,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
 import { withFileLock } from './lockfile.js';
@@ -58,21 +58,70 @@ const read = () => {
     let text = null;
     try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { items: [] }; if (i >= READ_TRIES) throw e; }
     if (text != null) {
-      try { const db = JSON.parse(text); if (db && typeof db === 'object' && Array.isArray(db.items)) return db; } catch { /* below */ }
+      try { const db = JSON.parse(text); if (db && typeof db === 'object' && Array.isArray(db.items)) return reconcile(db); } catch { /* below */ }
       if (i >= READ_TRIES) throw new Error(`the approvals store ${file} is empty or cannot be read: nothing was changed (restore it from a backup, or move it aside to start empty)`);
     }
     sleep(10);
   }
 };
+// A pending request whose decision the ledger already holds: its approvals.json write failed after the ledger entry
+// (Windows: another program had the file open; round 3, R3-1). It is completed from the ledger's first approval_decided
+// of that id, in memory here and on disk by the next write under the lock: a deny always (it only takes permission away);
+// an approve only with the same parameters hash and an owner signature or Telegram attestation, over this request and the
+// use-by time the entry records, that verifies now. Anything else stays pending (and an approve stays refused there: F4).
+// A passkey approval is not completed: the ledger does not hold the assertion that is checked at use.
+function reconcile(db) {
+  const pending = db.items.filter((a) => a && a.status === 'pending' && typeof a.id === 'string');
+  if (!pending.length) return db;
+  let led;
+  try { led = ledgerDecisionsOf(pending.map((a) => a.id)); } catch { return db; }
+  if (!led.size) return db;
+  const done = new Set();
+  for (const a of pending) {
+    const d = led.get(a.id);
+    if (!d) continue;
+    const when = { decidedBy: typeof d.by === 'string' ? d.by : 'owner', ...(typeof d.at === 'string' && { decidedAt: d.at }) };
+    if (d.decision === 'deny') { Object.assign(a, { status: 'denied' }, when); done.add(a.id); continue; }
+    if (d.decision !== 'approve' || d.paramsHash !== a.paramsHash || typeof d.useBy !== 'string' || !d.proof || (d.proof.via !== 'owner' && d.proof.via !== 'telegram')) continue;
+    if (!verifyProof(decisionPayload(a.id, a.paramsHash, d.useBy), d.proof)) continue;
+    Object.assign(a, { status: 'approved', useBy: d.useBy, proof: { via: d.proof.via, sig: d.proof.sig } }, when);
+    done.add(a.id);
+  }
+  if (done.size) Object.defineProperty(db, 'reconciled', { value: done, enumerable: false });
+  return db;
+}
 // written whole to a private temporary file and renamed over approvals.json, so a reader sees the old store or the new one,
 // never a partial or empty file, and a crash mid-write leaves the old store
+// Windows refuses the rename while another program holds approvals.json open without delete sharing (a backup tool, a
+// scanner, an editor): retried for up to RENAME_WAIT_MS, then a plain error that names the file and the likely cause
+// (round 3, R3-1). Temporary files a crash left behind are removed by a later write once they are TMP_MAX_AGE_MS old.
 const RENAME_RETRY = new Set(['EPERM', 'EBUSY', 'EACCES']);
+export const RENAME_WAIT_MS = 2000;
+const TMP_MAX_AGE_MS = 5 * 60_000;
+const TMP_RE = /^\.\d+\.[0-9a-f]{8}\.tmp$/;
+function sweepTmp(now = Date.now()) {
+  const dir = path.dirname(file), base = path.basename(file);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    if (!n.startsWith(`${base}.`) || !TMP_RE.test(n.slice(base.length))) continue;
+    try { const p = path.join(dir, n); if (now - fs.statSync(p).mtimeMs > TMP_MAX_AGE_MS) fs.rmSync(p, { force: true }); } catch { /* gone, or in use */ }
+  }
+}
 const write = (db) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  sweepTmp();
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
     fs.writeFileSync(tmp, JSON.stringify(db, null, 2), { mode: 0o600 });
-    for (let i = 0; ; i++) { try { fs.renameSync(tmp, file); break; } catch (e) { if (!RENAME_RETRY.has(e.code) || i >= 5) throw e; sleep(20); } }
+    const until = Date.now() + RENAME_WAIT_MS;
+    for (;;) {
+      try { fs.renameSync(tmp, file); break; } catch (e) {
+        if (!RENAME_RETRY.has(e.code)) throw e;
+        if (Date.now() >= until) throw Object.assign(new Error(`${file} could not be written (${e.code}): another program keeps it open (a backup tool, a virus scanner or an editor?). Close it and try again`), { code: 'EAPPROVALSWRITE', cause: e });
+        sleep(25);
+      }
+    }
   } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* not created */ } throw e; }
 };
 
@@ -266,6 +315,8 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // a Telegram press: the tag in its callback data must match this stored request (checked under the lock)
     if (tag && tagOf(a, tag.op, tag.extra) !== tag.value) throw new Error(`this button does not match approval ${a.id} any more: nothing was decided`);
     if (guard) { const why = guard({ ...a }); if (why) throw new Error(why); }
+    // completed from the ledger just now (reconcile, R3-1): an approve of it is that same decision, stored now
+    if (decision === 'approve' && db.reconciled?.has(a.id) && a.status === 'approved' && !teamEnabled()) { refresh(a); if (a.status === 'approved') { write(db); return pub(a); } }
     refresh(a);
     if (a.status !== 'pending') {
       // team mode: a vote on an expired or already decided request is refused and written to the ledger (vote_refused)
@@ -313,7 +364,13 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // an approval is refused when the ledger already holds a decision for this id (red team AH-1.5 F4: the first
     // approval_decided is the record later checks read); a deny is always recorded (it only takes permission away)
     recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
-    write(db);
+    try { write(db); } catch (e) {
+      // the ledger holds the decision; approvals.json does not yet (R3-1). Say what is true and what happens next
+      const next = a.status === 'denied' || (a.proof && (a.proof.via === 'owner' || a.proof.via === 'telegram'))
+        ? 'it is completed from the ledger when approvals.json can be written again (any later read or decision; nothing else to do)'
+        : 'this approval cannot be completed from the ledger (a passkey approval): deny it, and ask the agent to request it again';
+      throw Object.assign(new Error(`approval ${a.id}: the ${a.status === 'approved' ? 'approval' : 'denial'} is recorded in the ledger, but ${e.message}. ${next[0].toUpperCase()}${next.slice(1)}.`), { code: e.code, cause: e });
+    }
     if (pk && a.status === 'approved') noteUse = [pk.proof.cred, pk.signCount];
     return pub(a);
   });
