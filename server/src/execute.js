@@ -7,7 +7,7 @@
 import { simulateTx, swapQuote, resolveToken, parseUnits, NATIVE } from './onchain.js';
 import { assertCanExecute, publicClient, agentAddress, sendCalls, accountMode, loadAccount, preflightTransaction } from './wallet.js';
 import { signerFor, assertSignerReady, payerFor } from './signers/index.js';
-import { ownerKeyConfigured, unkeyedOwnerActions } from './owner.js';
+import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
 import { createApproval, consume, checkApproval } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
@@ -103,7 +103,7 @@ export const howToApprove = (id) => (!linkCanApprove() ? [
   decisionLinksEnabled() && (slackEnabled() || discordEnabled() || emailEnabled()) ? `open the decision link in the ${[slackEnabled() && 'Slack', discordEnabled() && 'Discord', emailEnabled() && 'email'].filter(Boolean).join(' / ')} message` : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
   // without an owner key (and without the LEEWAY_UNKEYED_OWNER opt-out) the CLI refuses to approve (owner.js)
-  ownerKeyConfigured() || unkeyedOwnerActions() ? `run \`npx leeway-mcp approve ${id}\`` : `run \`npx leeway-mcp owner-key init\` in a terminal, then \`npx leeway-mcp approve ${id}\``,
+  ownerKeyConfigured() || unkeyedOwnerActions() ? `run \`npx leeway-mcp approve ${id}\`` : ownerKeyFileWaiting() ? `${RESTART_FOR_OWNER_KEY}, then run \`npx leeway-mcp approve ${id}\`` : `run \`npx leeway-mcp owner-key init\` in a terminal, then \`npx leeway-mcp approve ${id}\``,
   // the admin endpoint exists only with an owner token, and approves only without an owner key and with the opt-out
   process.env.LEEWAY_ADMIN_TOKEN && unkeyedOwnerActions() ? 'or POST /approvals/' + id + '/approve on the admin endpoint' : null,
 ]).filter(Boolean).join(', ');

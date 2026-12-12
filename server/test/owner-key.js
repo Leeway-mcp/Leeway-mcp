@@ -276,6 +276,36 @@ fs.rmSync(firstDir, { recursive: true, force: true });
   check('control: with the opt-out they still count, and no such line is printed', /ready over/.test(keyedLog) && !/no longer count/.test(keyedLog), keyedLog.split('\n').find((l) => /no longer count/.test(l))?.slice(0, 200));
 }
 
+/* ---------- an owner key created after the server started: "restart your MCP client", not "run owner-key init" (P2-4) ---------- */
+{
+  const KL = { ...stateEnv('keylater'), LEEWAY_MICRO_ALLOWANCE_USD: '0', LEEWAY_REQUIRE_APPROVAL: 'true' };
+  // one process plays the running server: it starts with no owner key; the owner then creates the key file (as
+  // `owner-key init` does) and runs `approve` and `session start` in a terminal (fake TTY, the right passphrase), and the
+  // server is asked again without a restart
+  const later = probe(KL, `const { spawnSync } = await import('node:child_process');
+    const owner = await import(${P('owner.js')});
+    const { createApproval, checkApproval } = await import(${P('approvals.js')});
+    const { evaluate, listSessions } = await import(${P('policy.js')});
+    const before = owner.ownerKeyConfigured();
+    const params = { kind: 'x402', url: 'https://api.later.example/x', payTo: '0x2222222222222222222222222222222222222222', amount: '500000', network: 'base-sepolia' };
+    const a = createApproval({ kind: 'x402', params, summary: 'Pay $0.5', valueUsd: 0.5, reasons: ['owner requires approval'], counterparty: 'api.later.example', grantable: true });
+    const tty = (input, ...args) => spawnSync(process.execPath, ['--import', ${JSON.stringify(FAKE_TTY)}, 'src/index.js', ...args], { env: process.env, encoding: 'utf8', input, timeout: 30000 });
+    // what \`owner-key init\` writes, made in another file and moved into place (this process must not load it)
+    const tmpKey = owner.ownerKeyFile + '.new';
+    owner.initOwnerKey(${JSON.stringify(PASS)}, tmpKey);
+    (await import('node:fs')).renameSync(tmpKey, owner.ownerKeyFile);
+    const init = { status: 0, stderr: '' };
+    const ap = tty(${JSON.stringify(`${PASS}\n`)}, 'approve', a.id);
+    const ss = tty(${JSON.stringify(`${PASS}\n`)}, 'session', 'start', '--budget', '5', '--per-payment', '1', '--merchant', 'api.later.example', '--hours', '2');
+    const ev = evaluate({ valueUsd: 0.5, merchant: 'api.later.example', x402Host: 'api.later.example' });
+    console.log(JSON.stringify({ before, after: owner.ownerKeyConfigured(), waiting: owner.ownerKeyFileWaiting(), steps: [init.status, ap.status, ss.status].join(','), stepErr: (init.stderr + ap.stderr + ss.stderr).slice(-300), approval: checkApproval(a.id, params), session: listSessions().map((s) => s.status + ': ' + (s.why ?? '')).join(' | '), reason: ev.reasons.join(' | ') }));`);
+  check('key made later: the running server still has none loaded, and knows a key file now exists', later.before === false && later.after === false && later.waiting === true && later.steps === '0,0,0', `${later.steps} ${later.stepErr ?? later.error}`);
+  check('key made later: the approval reason says to restart the MCP client, not to run owner-key init', typeof later.approval === 'string' && later.approval.includes('restart your MCP client so the server loads the new owner key') && !/owner-key init/.test(later.approval), later.approval);
+  check('key made later: the session the owner signed reads "restart your MCP client" in the list and in the payment reason', /^unsigned: signed with an owner key this server has not loaded: restart your MCP client so the server loads the new owner key/.test(later.session ?? '') && (later.reason ?? '').includes('restart your MCP client so the server loads the new owner key') && !/owner-key init/.test(later.reason ?? ''), `${later.session} || ${later.reason}`);
+  const fresh = run(KL, 'session', 'list');
+  check('control: after a restart (a new process loads the key) the same session is active', /active/.test(fresh.stdout) && !/restart your MCP client/.test(fresh.stdout), fresh.stdout.trim().slice(0, 200));
+}
+
 fs.rmSync(nk, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');

@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse } from './passkeys.js';
@@ -406,7 +406,13 @@ function proofProblem(a, hash) {
   if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
   // no owner key and no opt-out (1.3.0): only a valid Telegram attestation counts, so an approval written by the CLI, the
   // admin endpoint or into approvals.json by another process (the agent) cannot be used
-  if (!ownerKeyConfigured() && ownerProofRequired() && !(a.proof?.via === 'telegram' && verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} was not approved in the Telegram owner chat and there is no owner key: it cannot be used (${OWNER_KEY_HINT})`;
+  // an owner key created after this server started (owner-key init, then approve): the server still has none loaded, and
+  // saying "run owner-key init" again would send the owner in a circle (red team P2-4)
+  if (!ownerKeyConfigured() && ownerProofRequired() && !(a.proof?.via === 'telegram' && verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) {
+    return ownerKeyFileWaiting()
+      ? `approval ${a.id} cannot be used yet: an owner key was created after this server started, and the server has not loaded it: ${RESTART_FOR_OWNER_KEY}, then approve again`
+      : `approval ${a.id} was not approved in the Telegram owner chat and there is no owner key: it cannot be used (${OWNER_KEY_HINT})`;
+  }
   return null;
 }
 

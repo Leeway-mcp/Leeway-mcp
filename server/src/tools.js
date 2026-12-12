@@ -29,7 +29,7 @@ import { paidMcpOn, payMcpTool } from './paidmcp.js';
 import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
 import { MAX_HEX_DATA } from './hex.js';
 import { traceTool } from './otel.js';
-import { ownerKeyConfigured, unkeyedOwnerActions } from './owner.js';
+import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -666,7 +666,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
     // the agent a mandate is bound to comes from the authenticated session, never from the arguments
     const i = proposeIntent({ ...args, agent: mine.agent ?? null });
     const notified = await notifyIntent(i);
-    return { ...i, notified_via: notified ? 'telegram' : null, next: `Ask the owner to approve intent ${i.id} (${telegramEnabled ? 'tap Approve mandate in the Telegram message, or ' : ''}run ${ownerKeyConfigured() || unkeyedOwnerActions() ? '' : '\`npx leeway-mcp owner-key init\` in a terminal, then '}\`npx leeway-mcp intent approve ${i.id}\`). Check it with intent_status. Until it is approved and active, transactions take the normal approval flow.` };
+    return { ...i, notified_via: notified ? 'telegram' : null, next: `Ask the owner to approve intent ${i.id} (${telegramEnabled ? 'tap Approve mandate in the Telegram message, or ' : ''}run ${ownerKeyConfigured() || unkeyedOwnerActions() ? '' : ownerKeyFileWaiting() ? `nothing yet: ${RESTART_FOR_OWNER_KEY}, then ` : '\`npx leeway-mcp owner-key init\` in a terminal, then '}\`npx leeway-mcp intent approve ${i.id}\`). Check it with intent_status. Until it is approved and active, transactions take the normal approval flow.` };
   }));
 
   server.registerTool('approval_status', {
