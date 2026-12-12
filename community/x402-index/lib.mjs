@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 // 2.0.0: pattern flags come only from what the endpoint itself served (never from listings), carry no excerpt and
 // have neutral ids; published URLs are endpoint keys
-export const METHOD_VERSION = '2.0.0';
+export const METHOD_VERSION = '2.1.0';
 export const SCHEMA = 'leeway-x402-index';
 export const UA = 'leeway-x402-index (+https://leeway.icu)';
 export const DISCLAIMER = 'Facts from public data, not ratings or endorsements. A pattern flag means a text pattern was found in what the endpoint served, not that anyone did anything wrong; a missing flag says nothing. Whoever serves this file controls what it says: use it only from a source you trust. Corrections and takedown requests: support@leeway.icu or a GitHub issue.';
@@ -163,8 +163,9 @@ export function guardedGet(raw, { headers = {}, timeoutMs = 10_000, maxBytes = 6
     const req = request(u, { method, headers: { 'user-agent': UA, accept: 'application/json', 'accept-encoding': 'identity', ...headers }, lookup: guardedLookup(lookup), agent: false, timeout: timeoutMs, maxHeaderSize: maxHeaderBytes }, (res) => {
       res0 = res;
       const ms = Date.now() - t0;
+      const tls = tlsFacts(res.socket); // read while the socket is open (method 2.1.0)
       const chunks = []; let n = 0, truncated = false;
-      const done = (incomplete = false) => settle(resolve, { status: res.statusCode, headers: Object.fromEntries(Object.entries(res.headers ?? {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(', ') : String(v)])), body: Buffer.concat(chunks).toString('utf8'), ms, truncated, ...(incomplete && !truncated && { incomplete: true }) });
+      const done = (incomplete = false) => settle(resolve, { status: res.statusCode, headers: Object.fromEntries(Object.entries(res.headers ?? {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(', ') : String(v)])), body: Buffer.concat(chunks).toString('utf8'), ms, truncated, ...(incomplete && !truncated && { incomplete: true }), ...(tls && { tls }) });
       answered = done;
       res.on('data', (c) => {
         if (settled) return;
@@ -181,6 +182,36 @@ export function guardedGet(raw, { headers = {}, timeoutMs = 10_000, maxBytes = 6
     req.on('error', (e) => (answered ? answered(true) : settle(reject, e)));
     req.end();
   });
+}
+
+/**
+ * TLS facts of a connection (method 2.1.0): the negotiated protocol and the leaf certificate's SHA-256 fingerprint,
+ * issuer organisation and validity dates, each validated (normTls). null when the socket has no peer certificate.
+ * Facts about the connection the probe made, not a judgement of the certificate: the probe already refuses a
+ * certificate Node does not trust (the request fails with a "tls" error).
+ */
+export function tlsFacts(socket) {
+  try {
+    if (!socket || typeof socket.getPeerCertificate !== 'function') return null;
+    const c = socket.getPeerCertificate(false);
+    if (!c || !Object.keys(c).length) return null;
+    return normTls({ protocol: typeof socket.getProtocol === 'function' ? socket.getProtocol() : null, cert_sha256: c.fingerprint256, issuer: c.issuer?.O ?? c.issuer?.CN ?? null, not_before: c.valid_from, not_after: c.valid_to });
+  } catch { return null; }
+}
+const TLS_PROTOCOLS = ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'];
+const isoOrNull = (v) => { const t = Date.parse(String(v ?? '')); return v != null && Number.isFinite(t) ? new Date(t).toISOString() : null; };
+/** TLS facts reduced to validated values: a known protocol name, a hex fingerprint, a short issuer token, two times. */
+export function normTls(t) {
+  if (!t || typeof t !== 'object') return null;
+  const fp = String(t.cert_sha256 ?? '').replace(/:/g, '').toLowerCase();
+  const issuer = typeof t.issuer === 'string' ? t.issuer.replace(/[^A-Za-z0-9 .,&'()-]/g, '').trim().slice(0, 64) : '';
+  const out = {
+    protocol: TLS_PROTOCOLS.includes(t.protocol) ? t.protocol : null,
+    cert_sha256: /^[0-9a-f]{64}$/.test(fp) ? fp : null,
+    issuer: issuer || null,
+    not_before: isoOrNull(t.not_before), not_after: isoOrNull(t.not_after),
+  };
+  return Object.values(out).some((v) => v != null) ? out : null;
 }
 
 /** Plain JSON GET for the discovery sources (documented public APIs): the same guard, a larger body cap. */

@@ -44,12 +44,27 @@ const APPLIES = {
 // Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
 // are the index's pattern ids (community/x402-index/lib.mjs HEURISTICS); an unknown id is an error, not a silent no-op.
 // An allow rule with a budget cannot test index facts: it matches strictly, so an unknown fact would skip its budget.
-export const X402_INDEX_BOOL = ['listed', 'pay_to_matches'];
-export const X402_INDEX_RANGE = { uptime_7d: { max: 1 }, returned_402_7d: { max: 1 }, age_days: {}, price_changes_30d: { int: true }, payers_24h: { int: true } };
+// x402 Trust Index (preview): pay_to_seen_for_endpoint (the live pay-to, on its network, is one the index observed on
+// this exact endpoint), pay_to_seen_for_host (the same on any endpoint of this origin: on a multi-tenant origin it is
+// true for any tenant's pay-to),
+// price_over_max_pct (percent above the highest amount observed for this endpoint and option, 0 at or below it) and
+// pay_to_changed_days (days the origin's pay-to has been unchanged as far as the index observed). That one is a LOWER
+// BOUND (the true value is that or more) unless it comes with `pay_to_changed_days_exact: true` (the index saw the
+// change happen), so a value without the flag can only be read more strictly: a range that every value from the bound
+// up satisfies matches, a range whose max is below the bound fails, and any other range is unknown (`max: 14` with 3
+// days observed: the history is too short for the rule), which fails closed like a missing fact.
+export const X402_INDEX_BOOL = ['listed', 'pay_to_matches', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host'];
+export const X402_INDEX_RANGE = { uptime_7d: { max: 1 }, returned_402_7d: { max: 1 }, age_days: {}, price_changes_30d: { int: true }, payers_24h: { int: true }, price_over_max_pct: {}, pay_to_changed_days: {} };
+// range facts that are a lower bound unless flagged exact (`<fact>_exact: true`, not a fact a rule can test)
+const X402_INDEX_LOWER = ['pay_to_changed_days'];
 export const X402_INDEX_KEYS = [...X402_INDEX_BOOL, ...Object.keys(X402_INDEX_RANGE), 'flags'];
+// what a `policy test` fixture's input.x402_index may hold: the facts and the exact flags
+const X402_INDEX_INPUT_KEYS = [...X402_INDEX_KEYS, ...X402_INDEX_LOWER.map((k) => `${k}_exact`)];
 const FLAG_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const X402_INDEX_FLAGS = ['pattern-instruction-override', 'pattern-role-reassignment', 'pattern-chat-markup', 'pattern-user-concealment', 'pattern-approval-bypass', 'pattern-secret-phrase', 'pattern-tool-name', 'pattern-invisible-characters'];
-const INDEX_STATUSES = ['ok', 'unavailable', 'invalid', 'stale'];
+const INDEX_STATUSES = ['ok', 'unavailable', 'invalid', 'unverified', 'stale'];
+// why an index could not answer (x402index.js INDEX_ERRORS): a fixed category, never text from the index or a parser
+export const X402_INDEX_ERRORS = ['setting', 'pubkey', 'fetch', 'http', 'too_large', 'read', 'no_signature', 'bad_signature', 'not_json', 'not_object', 'schema', 'method_version', 'generated_at', 'future', 'endpoints', 'too_old', 'rollback', 'rollback_state', 'error'];
 export const EFFECTS = ['allow', 'needs_approval', 'deny'];
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const RANK = { allow: 0, needs_approval: 1, deny: 2 };
@@ -278,10 +293,38 @@ export function normIndexFacts(f) {
   const out = { status: INDEX_STATUSES.includes(f.status) ? f.status : 'unavailable' };
   for (const k of X402_INDEX_BOOL) out[k] = typeof f[k] === 'boolean' ? f[k] : null;
   for (const [k, o] of Object.entries(X402_INDEX_RANGE)) out[k] = typeof f[k] === 'number' && Number.isFinite(f[k]) && f[k] >= 0 && (o.max == null || f[k] <= o.max) && (!o.int || Number.isInteger(f[k])) ? f[k] : null;
+  for (const k of X402_INDEX_LOWER) if (out[k] != null && f[`${k}_exact`] === true) out[`${k}_exact`] = true;
   out.flags = Array.isArray(f.flags) ? [...new Set(f.flags.filter((x) => typeof x === 'string' && FLAG_ID_RE.test(x)))].slice(0, 20) : null;
-  if (out.status !== 'ok') for (const k of X402_INDEX_KEYS) out[k] = null; // an index that cannot answer knows nothing
+  if (out.status !== 'ok') { for (const k of X402_INDEX_KEYS) out[k] = null; for (const k of X402_INDEX_LOWER) delete out[`${k}_exact`]; } // an index that cannot answer knows nothing
+  // why the index could not answer (x402index.js unknownFacts): a category only, kept for the ledger entry; any other
+  // value (free text) is recorded as "error", so nothing the index server sent reaches the ledger through it
+  if (out.status !== 'ok' && typeof f.error === 'string' && f.error) out.error = X402_INDEX_ERRORS.includes(f.error) ? f.error : 'error';
   return out;
 }
+/**
+ * What a restricting rule on x402 index facts used, for its reason line: the index's status and each fact it tested
+ * with its value, or "unknown" (then the rule applied because it fails closed). Kept short: a ledger event keeps the
+ * first 160 characters of a reason; the index's error and the full facts go into the event's x402Index field.
+ */
+function indexReason(rule, input) {
+  const facts = input.x402Index && typeof input.x402Index === 'object' ? input.x402Index : null;
+  const status = facts ? facts.status : 'off';
+  const show = (v) => (Array.isArray(v) ? (v.length ? v.join('|') : 'none') : String(v));
+  const parts = Object.entries(rule.when.x402_index).map(([k, c]) => {
+    if (!facts || facts[k] == null) return `${k} unknown`;
+    // a lower bound: ">=" the value; "unknown" when the rule's range cannot be decided from it
+    if (lowerBound(facts, k)) return `${k}>=${show(facts[k])}${lowerBoundHit(c, facts[k]) == null ? ' unknown' : ''}`;
+    return `${k}=${show(facts[k])}`;
+  });
+  const unknown = parts.some((x) => x.endsWith(' unknown'));
+  return `x402 index ${status}: ${parts.join(', ')}${unknown ? ' (unknown: fail closed)' : ''}`;
+}
+const lowerBound = (facts, k) => X402_INDEX_LOWER.includes(k) && facts?.[`${k}_exact`] !== true && typeof facts[k] === 'number';
+/**
+ * A range against a lower bound L (the true value is L or more): true when every value from L up is in the range,
+ * false when L is above its max, otherwise null (unknown: the history is too short for this rule).
+ */
+const lowerBoundHit = (c, L) => (c.max != null && L > c.max ? false : c.max == null && (c.min == null || L >= c.min) ? true : null);
 const indexFactHit = (k, c, v) => {
   if (X402_INDEX_BOOL.includes(k)) return v === c;
   if (k === 'flags') return Array.isArray(v) && (c.includes('any') ? v.length > 0 : v.some((id) => c.includes(id)));
@@ -794,12 +837,13 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
       const facts = input.x402Index && typeof input.x402Index === 'object' ? input.x402Index : null;
       for (const [k, c] of Object.entries(w.x402_index)) {
         const v = facts ? facts[k] : null;
-        if (v == null) {
+        const hit = v == null ? null : lowerBound(facts, k) ? lowerBoundHit(c, v) : indexFactHit(k, c, v);
+        if (hit == null) {
           if (!(unknownMatches || (failClosed && ixApplies))) return { matched: false, failed: 'x402_index' };
           if (!unknownMatches) (unknownFields ??= []).push(`x402_index.${k}`);
           continue;
         }
-        if (!indexFactHit(k, c, v)) return { matched: false, failed: 'x402_index' };
+        if (!hit) return { matched: false, failed: 'x402_index' };
       }
     }
     return { matched: true, failed: null, ...(unknownFields && { unknown: unknownFields }) };
@@ -879,7 +923,8 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
         if (!m.matched) { trace.push({ rule: rule.name, matched: false, failed: m.failed }); continue; }
         let effect = rule.effect;
         const why = [];
-        if (rule.effect !== 'allow') why.push(`policy rule "${rule.name}": ${rule.effect}${rule.description ? ` (${rule.description})` : ''}`);
+        // a rule on x402 index facts says which facts it used (every use of the index is in the decision reasons)
+        if (rule.effect !== 'allow') why.push(`policy rule "${rule.name}": ${rule.effect}${rule.when.x402_index ? `; ${indexReason(rule, input)}` : ''}${rule.description ? ` (${rule.description})` : ''}`);
         let budget = null;
         if (rule.budget) {
           const b = rule.budget;
@@ -966,7 +1011,7 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
     const who = i.counterparty != null ? canonCounterparty(i.counterparty) : '';
     if (who == null) throw new Error(`${where}: input.counterparty "${i.counterparty}" is not a host or 0x address`);
     // x402_index: the facts the index would give ({ "uptime_7d": 0.8, "age_days": 3, "flags": [] }); a fact left out is unknown
-    if (i.x402_index != null && (!isObj(i.x402_index) || Object.keys(i.x402_index).some((k) => !X402_INDEX_KEYS.includes(k)))) throw new Error(`${where}: input.x402_index must be an object of x402 index facts (${X402_INDEX_KEYS.join(', ')})`);
+    if (i.x402_index != null && (!isObj(i.x402_index) || Object.keys(i.x402_index).some((k) => !X402_INDEX_INPUT_KEYS.includes(k)))) throw new Error(`${where}: input.x402_index must be an object of x402 index facts (${X402_INDEX_INPUT_KEYS.join(', ')})`);
     // protocol: the wire protocol of an x402 payment (x402 or mpp), as execution states it; left out, it is unknown
     if (i.protocol != null && (i.action !== 'x402' || !PROTOCOLS.includes(i.protocol))) throw new Error(`${where}: input.protocol must be one of ${PROTOCOLS.join(', ')}, for action x402 only`);
     const act = normAction({ type: i.action, chain: i.chain, assets: i.asset, contract: i.contract, method, slippageBps: i.slippage_bps, protocol: i.protocol, ...(i.x402_index != null && { x402Index: { status: 'ok', ...i.x402_index } }) });

@@ -16,7 +16,7 @@
 // Usage: node community/x402-index/probe.mjs [--max 50] [--max-per-host 5] [--crawl work/crawl.json]
 //                                           [--index site/x402-index/index.json] [--out work/probe.json]
 import path from 'node:path';
-import { isExcluded, loadExclude, args, guardedGet, pacer, robotsAllows, paymentRequired, normOptions, requirementTexts, patternFlags, endpointKey, urlProblem, readJson, writeJson, isMain, WORK_DIR, SITE_DIR, METHOD_VERSION, UA } from './lib.mjs';
+import { isExcluded, loadExclude, args, guardedGet, pacer, robotsAllows, paymentRequired, normOptions, normTls, requirementTexts, patternFlags, endpointKey, urlProblem, readJson, writeJson, isMain, WORK_DIR, SITE_DIR, METHOD_VERSION, UA } from './lib.mjs';
 
 // hostBudgetMs: wall-clock time one host may take in a run (robots.txt and its probes); past it, its other endpoints wait
 export const DEFAULTS = { max: 50, maxPerHost: 5, newShare: 0.2, timeoutMs: 10_000, maxBytes: 65_536, intervalMs: 500, perHostMs: 2000, hostBudgetMs: 60_000 };
@@ -131,6 +131,7 @@ export async function probeOne(t, { fetchImpl = guardedGet, robots, pace, timeou
     ...base, reachable: true, up: status < 500, http_status: status, returned_402: status === 402, readable_402: Boolean(req), ms: Number.isFinite(r.ms) ? r.ms : null,
     ...(r.headers?.location && status >= 300 && status < 400 && { redirect: 'not followed' }),
     ...(r.truncated && { body: 'truncated' }), ...(r.incomplete && { body: 'incomplete' }),
+    ...(normTls(r.tls) && { tls: normTls(r.tls) }), // method 2.1.0: the connection's TLS facts (protocol, certificate)
     ...(req && { x402_version: req.x402Version === 2 ? 2 : req.x402Version === 1 ? 1 : null, accepts: normOptions(req.accepts) }),
     error: null,
     // only what the endpoint itself served: never a listing's words about it

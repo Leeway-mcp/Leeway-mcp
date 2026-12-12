@@ -10,7 +10,7 @@ import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newReci
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
-import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
+import { policyFileFromEnv, applyRules, normAction, normIndexFacts, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
 import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
@@ -1211,6 +1211,9 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (typeof body.reason === 'string' && body.reason) e.reason = body.reason.replace(/[\u0000-\u001f]/g, ' ').slice(0, 160);
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
     if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
+    // x402 Trust Index: the facts the decision saw, with the index's status and, when it could not be read, why
+    // (normalised like a spend entry's action.x402Index), so a refusal or an approval request records every use
+    if ((kind === 'policy_denied' || kind === 'approval_requested') && body.x402Index) { const ix = normIndexFacts(body.x402Index); if (ix) e.x402Index = ix; }
     // recipient screening hits, structured (sanctions.js): the radar reads these, never the reason text
     const listed = Array.isArray(body.sanctioned) ? body.sanctioned.filter((h) => h && /^0x[0-9a-f]{40}$/.test(String(h.address)) && typeof h.list === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(h.list_date))).slice(0, 10) : [];
     if (listed.length) e.sanctioned = listed.map((h) => ({ address: String(h.address), list: String(h.list).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64), list_date: String(h.list_date) }));

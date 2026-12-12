@@ -772,6 +772,29 @@ section('build: history fields, delisting, caps, CSV');
   check('M4: a jump in newly flagged endpoints fails the delta check', delta({ ...manyFlags, endpoints: manyFlags.endpoints.map((e) => ({ ...e, flags: [] })) }, manyFlags).problems.some((p) => /newly flagged/.test(p)));
 }
 
+section('TLS facts (method 2.1.0)');
+{
+  const fp = 'AB:'.repeat(31) + 'AB';
+  const good = L.normTls({ protocol: 'TLSv1.3', cert_sha256: fp, issuer: "Let's Encrypt", not_before: 'Nov  1 00:00:00 2026 GMT', not_after: 'Jan 30 00:00:00 2027 GMT' });
+  check('normTls: protocol, fingerprint (hex, no colons, lower case), issuer, ISO validity', good.protocol === 'TLSv1.3' && good.cert_sha256 === 'ab'.repeat(32) && good.issuer === "Let's Encrypt" && good.not_before === '2026-11-01T00:00:00.000Z' && good.not_after === '2027-01-30T00:00:00.000Z', JSON.stringify(good));
+  const odd = L.normTls({ protocol: 'SSLv3 <b>', cert_sha256: 'zz', issuer: '<script>alert(1)</script>\u202eEvil CA', not_before: 'whenever', not_after: null });
+  check('normTls: an unknown protocol, a bad fingerprint and bad dates are null; the issuer keeps plain characters only', odd.protocol === null && odd.cert_sha256 === null && odd.not_before === null && !/[<>\u202e]/.test(odd.issuer ?? ''), JSON.stringify(odd));
+  check('normTls: nothing usable is null', L.normTls({ protocol: 'x' }) === null && L.normTls(null) === null);
+  const sock = { getPeerCertificate: () => ({ fingerprint256: fp, issuer: { O: 'Test CA' }, valid_from: 'Nov  1 00:00:00 2026 GMT', valid_to: 'Jan 30 00:00:00 2027 GMT' }), getProtocol: () => 'TLSv1.2' };
+  check('tlsFacts reads the peer certificate of a TLS socket', L.tlsFacts(sock)?.protocol === 'TLSv1.2' && L.tlsFacts(sock).issuer === 'Test CA');
+  check('tlsFacts: a plain socket, an empty certificate or a throwing socket give null', L.tlsFacts({}) === null && L.tlsFacts({ getPeerCertificate: () => ({}) }) === null && L.tlsFacts({ getPeerCertificate: () => { throw new Error('x'); } }) === null);
+  // guardedGet hands the TLS facts of the connection it made to the probe
+  const lookupPublic = (host, opts, cb) => cb(null, [{ address: '93.184.216.34', family: 4 }]);
+  const fakeReq = (u, opts, cb) => { const req = new EventEmitter(); req.destroy = () => {}; req.end = () => opts.lookup(u.hostname, {}, (err) => { if (err) { req.emit('error', err); return; } const res = new PassThrough(); res.statusCode = 404; res.headers = {}; res.socket = sock; setImmediate(() => { cb(res); res.end('nope'); }); }); return req; };
+  const r = await L.guardedGet('https://tls.example/x', { lookup: lookupPublic, request: fakeReq, timeoutMs: 2000 });
+  check('guardedGet returns the connection\'s TLS facts', r.status === 404 && r.tls?.cert_sha256 === 'ab'.repeat(32), JSON.stringify(r));
+  const pt = await probeOne({ key: 'https://tls.example/x', url: 'https://tls.example/x', listed: true }, { fetchImpl: async () => ({ status: 402, headers: {}, body: '{}', ms: 5, tls: { protocol: 'TLSv1.3', cert_sha256: fp, issuer: 'X', not_after: 'nonsense' } }) });
+  check('probeOne records the TLS facts, validated', pt.tls?.protocol === 'TLSv1.3' && pt.tls.not_after === null && pt.tls.cert_sha256 === 'ab'.repeat(32), JSON.stringify(pt.tls));
+  const pn = await probeOne({ key: 'https://tls.example/x', url: 'https://tls.example/x', listed: true }, { fetchImpl: async () => ({ status: 402, headers: {}, body: '{}', ms: 5 }) });
+  check('no TLS facts: no tls field', !('tls' in pn));
+  check('method version 2.1.0', L.METHOD_VERSION === '2.1.0');
+}
+
 section('the published index file');
 {
   const f = path.join(L.SITE_DIR, 'index.json');

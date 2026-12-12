@@ -19,10 +19,36 @@
 // cap; UNC and remote file paths are refused. With a pinned key, <index>.sig (base64 Ed25519 over the exact bytes) must
 // verify. The parsed index is cached in memory for an hour (a failure for five minutes). An index whose generated_at
 // is older than 8 days is stale: its facts are shown, but the policy sees them as unknown.
+//
+// Rollback: a signature proves who made an index, not that it is the newest. The newest generated_at accepted per
+// (source, pinned key) is kept in the state folder (x402-index-seen.json next to the ledger; written atomically, under a
+// file lock, only ever raised, so several servers can share it), and an index older than that is stale too ("rollback"):
+// shown, every fact unknown. A record that cannot be read makes every fact unknown ("rollback_state") until the owner
+// repairs or removes it; one that cannot be written leaves this process's own memory of the newest as the check.
+//
+// x402 Trust Index (preview, method 2.1.0 observations): four more facts, each from what the probes observed and each
+// unknown (fail closed) when the index does not have it:
+//   pay_to_seen_for_endpoint  the pay-to the live 402 advertises is one the index observed on this exact endpoint (same
+//                         endpoint key), on the same network; unknown when the endpoint is not listed under its key
+//   pay_to_seen_for_host  the same on any endpoint of this origin. Origin-wide: on a multi-tenant origin (a gateway or
+//                         marketplace serving many payees) it is true for any tenant's pay-to, so it does not tie the
+//                         pay-to to this endpoint; use pay_to_seen_for_endpoint for that
+//   price_over_max_pct    how far the live amount is above the highest amount observed for this exact endpoint, scheme,
+//                         network and asset, in percent rounded up to 0.0001 (0 only when at or below it)
+//   pay_to_changed_days   days the origin's pay-to has been unchanged as far as the index observed: since the later of
+//                         the last observed pay-to change and the first observation (per endpoint, the most recent of
+//                         them on the origin). Exact (pay_to_changed_days_exact: true) only when that is an observed
+//                         change; otherwise a LOWER BOUND: the history is too short to say more, and a range it cannot
+//                         decide (e.g. max 14 with 3 days observed) is unknown (fail closed, policy-core.js)
+// Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readConfigFile } from './configfile.js';
+import { withFileLock } from './lockfile.js';
+import { X402_INDEX_ERRORS } from './policy-core.js';
 
 export const INDEX_SCHEMA = 'leeway-x402-index';
 export const INDEX_MAJOR = 2;
@@ -32,7 +58,7 @@ export const STALE_MS = 8 * 86_400_000;
 const TTL_OK_MS = 3_600_000, TTL_FAIL_MS = 300_000, FETCH_TIMEOUT_MS = 10_000, FUTURE_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 /** The facts the policy file can test (`when.x402_index`). */
-export const FACT_KEYS = ['listed', 'uptime_7d', 'returned_402_7d', 'price_changes_30d', 'flags', 'pay_to_matches', 'age_days', 'payers_24h'];
+export const FACT_KEYS = ['listed', 'uptime_7d', 'returned_402_7d', 'price_changes_30d', 'flags', 'pay_to_matches', 'age_days', 'payers_24h', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days'];
 export const NOTE = 'Facts from public data (community/x402-index), not ratings or endorsements. A missing pattern flag says nothing. Whoever serves this index controls what it says; a fact it does not have is unknown, and a policy-file rule that tests an unknown fact still applies (fail closed).';
 const OFF = ['', 'off', 'none', 'false', '0', 'no'];
 const FLAG_RE = /^pattern-[a-z0-9-]{1,40}$/;
@@ -42,6 +68,39 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const BASE_NETWORKS = ['eip155:8453', 'base'];
 // ISO 8601 with an explicit zone (Z or +hh:mm): a time without one would be read as local time
 const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Why an index could not be used: a fixed category (policy-core.js X402_INDEX_ERRORS) and a fixed message. The policy
+ * facts and the ledger keep the category only. Nothing the index server sent (its body, a parser's message quoting it)
+ * ever goes into either; the message shown to the owner adds only local details (an HTTP status, a file problem).
+ */
+export const INDEX_ERRORS = {
+  setting: 'LEEWAY_X402_INDEX is not a usable source',
+  pubkey: 'LEEWAY_X402_INDEX_PUBKEY is not a usable Ed25519 public key',
+  fetch: 'the index could not be fetched',
+  http: 'the index server answered with an HTTP error',
+  too_large: `the index is larger than ${MAX_INDEX_BYTES / 1048576} MB`,
+  read: 'the index file could not be read',
+  no_signature: 'no signature: <index>.sig could not be read',
+  bad_signature: 'the signature does not verify with LEEWAY_X402_INDEX_PUBKEY',
+  not_json: 'the index is not JSON',
+  not_object: 'the index is not a JSON object',
+  schema: `schema is not "${INDEX_SCHEMA}"`,
+  method_version: `method_version is not ${INDEX_MAJOR}.x`,
+  generated_at: 'generated_at is not an ISO time with a zone (Z or +hh:mm)',
+  future: 'generated_at is in the future',
+  endpoints: 'endpoints is not a list',
+  too_old: 'generated_at is older than 8 days',
+  rollback: 'generated_at is older than an index already accepted from this source and key (an older index served again)',
+  rollback_state: 'the record of the newest index accepted from this source cannot be read',
+  error: 'the index could not be used',
+};
+for (const k of Object.keys(INDEX_ERRORS)) if (!X402_INDEX_ERRORS.includes(k)) throw new Error(`x402index: error category ${k} is not in policy-core X402_INDEX_ERRORS`);
+class IndexError extends Error {
+  constructor(code, { detail = null, status = 'unavailable' } = {}) { super(INDEX_ERRORS[code] ?? INDEX_ERRORS.error); this.code = code; this.detail = detail; this.status = status; }
+}
+/** The owner-facing message for a category, with an optional local detail (never text the index server sent). */
+const errorText = (code, detail = null) => cleanText(`${INDEX_ERRORS[code] ?? INDEX_ERRORS.error}${detail ? ` (${detail})` : ''}`, 200);
 
 /**
  * Where the index comes from: null (off), { kind: 'url' | 'file', where }, or { error }.
@@ -95,6 +154,24 @@ export function endpointKey(raw) {
   return `${u.protocol}//${u.host}${u.pathname}${u.search}`;
 }
 const pathKey = (raw) => { try { const u = new URL(String(raw)); return `${u.protocol}//${u.host}${u.pathname}`; } catch { return null; } };
+/** The origin (scheme, host, port) an endpoint belongs to: the unit of the host-level facts. */
+export const originKey = (raw) => { try { const u = new URL(String(raw)); return u.protocol === 'https:' || u.protocol === 'http:' ? `${u.protocol}//${u.host}` : null; } catch { return null; } };
+// a pay-to as the probe validates it (community/x402-index/lib.mjs PAY_TO_RE); EVM hex compares case-insensitively,
+// base58 and other ids are case-sensitive
+const PAY_TO_RE = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|[A-Za-z0-9]{20,64})$/;
+export const canonPayTo = (v) => (typeof v === 'string' && PAY_TO_RE.test(v) ? (/^0x/i.test(v) ? v.toLowerCase() : v) : null);
+const canonAsset = (v) => (typeof v === 'string' && /^[A-Za-z0-9:_.-]{1,100}$/.test(v) ? (/^0x[0-9a-fA-F]+$/.test(v) ? v.toLowerCase() : v) : null);
+// x402 v1 network names and their CAIP-2 ids, so an observation in one form matches a live 402 in the other
+const NETWORK_ALIASES = { base: 'eip155:8453', 'base-sepolia': 'eip155:84532', polygon: 'eip155:137', 'polygon-amoy': 'eip155:80002', avalanche: 'eip155:43114', 'avalanche-fuji': 'eip155:43113', ethereum: 'eip155:1', arbitrum: 'eip155:42161', optimism: 'eip155:10' };
+const canonNetwork = (v) => { if (typeof v !== 'string' || !/^[A-Za-z0-9:_.-]{1,100}$/.test(v)) return null; const l = v.toLowerCase(); return NETWORK_ALIASES[l] ?? (/^eip155:\d+$/.test(l) ? l : v); };
+/**
+ * A pay-to on a network: what pay-to facts compare. The same address on another network is another pay-to (a contract
+ * or smart account at one address on one chain says nothing about that address on another). null when either is not
+ * valid.
+ */
+export const payToId = (network, payTo) => { const n = canonNetwork(network), a = canonPayTo(payTo); return n && a ? `${n}|${a}` : null; };
+const DIGITS = /^\d{1,78}$/;
+const MAX_PCT = 1_000_000;
 
 // display text: no control, bidi or invisible characters, capped
 const CLEAN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
@@ -102,7 +179,7 @@ export const cleanText = (v, max = 200) => (typeof v === 'string' ? v.replace(CL
 
 async function readCapped(res, max) {
   const len = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(len) && len > max) throw new Error(`the index is larger than ${max / 1048576} MB`);
+  if (Number.isFinite(len) && len > max) throw new IndexError('too_large');
   if (res.body && typeof res.body.getReader === 'function') {
     const reader = res.body.getReader();
     const chunks = [];
@@ -111,26 +188,27 @@ async function readCapped(res, max) {
       const { done, value } = await reader.read();
       if (done) break;
       n += value.length;
-      if (n > max) { try { await reader.cancel(); } catch { /* ignore */ } throw new Error(`the index is larger than ${max / 1048576} MB`); }
+      if (n > max) { try { await reader.cancel(); } catch { /* ignore */ } throw new IndexError('too_large'); }
       chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks);
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > max) throw new Error(`the index is larger than ${max / 1048576} MB`);
+  if (buf.length > max) throw new IndexError('too_large');
   return buf;
 }
 
 async function fetchBytes(url, fetchImpl, max) {
-  const res = await fetchImpl(url, { headers: { accept: 'application/json', 'user-agent': 'leeway-mcp' }, redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return readCapped(res, max);
+  let res;
+  try { res = await fetchImpl(url, { headers: { accept: 'application/json', 'user-agent': 'leeway-mcp' }, redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }); } catch { throw new IndexError('fetch'); }
+  if (!res.ok) throw new IndexError('http', { detail: Number.isInteger(res.status) ? `HTTP ${res.status}` : null });
+  try { return await readCapped(res, max); } catch (e) { throw e instanceof IndexError ? e : new IndexError('fetch'); }
 }
 
 function readIndexFile(file, max = MAX_INDEX_BYTES) {
   const r = readConfigFile(file, { what: 'x402 index', maxBytes: max });
-  if (!r.exists) throw new Error(`${file} does not exist`);
-  if (r.errors.length) throw new Error(r.errors.join('; '));
+  if (!r.exists) throw new IndexError('read', { detail: `${file} does not exist` });
+  if (r.errors.length) throw new IndexError(r.errors.some((x) => / is larger than /.test(x)) ? 'too_large' : 'read', { detail: r.errors.join('; ') });
   return Buffer.from(r.text, 'utf8');
 }
 
@@ -144,14 +222,16 @@ const isoOk = (v) => (typeof v === 'string' && ISO_ZONED.test(v) && Number.isFin
  */
 export function parseIndex(text, { now = Date.now() } = {}) {
   let doc;
-  try { doc = JSON.parse(String(text).replace(/^\ufeff/, '')); } catch (e) { return { status: 'invalid', error: `not JSON (${e.message.slice(0, 80)})` }; }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { status: 'invalid', error: 'not a JSON object' };
-  if (doc.schema !== INDEX_SCHEMA) return { status: 'invalid', error: `schema is not "${INDEX_SCHEMA}"` };
+  // a refusal names a fixed category only: a parser's message quotes the input, and the input is the index server's
+  const invalid = (code) => ({ status: 'invalid', error_code: code, error: errorText(code) });
+  try { doc = JSON.parse(String(text).replace(/^\ufeff/, '')); } catch { return invalid('not_json'); }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return invalid('not_object');
+  if (doc.schema !== INDEX_SCHEMA) return invalid('schema');
   const major = Number(String(doc.method_version ?? '').split('.')[0]);
-  if (major !== INDEX_MAJOR) return { status: 'invalid', error: `method_version ${cleanText(String(doc.method_version), 20)} is not ${INDEX_MAJOR}.x` };
-  if (!isoOk(doc.generated_at)) return { status: 'invalid', error: 'generated_at is not an ISO time with a zone (Z or +hh:mm)' };
-  if (Date.parse(doc.generated_at) > now + FUTURE_MS) return { status: 'invalid', error: 'generated_at is in the future' };
-  if (!Array.isArray(doc.endpoints)) return { status: 'invalid', error: 'endpoints is not a list' };
+  if (major !== INDEX_MAJOR) return invalid('method_version');
+  if (!isoOk(doc.generated_at)) return invalid('generated_at');
+  if (Date.parse(doc.generated_at) > now + FUTURE_MS) return invalid('future');
+  if (!Array.isArray(doc.endpoints)) return invalid('endpoints');
   const seen = new Map(); // key -> entry, or null once a second entry has the same key
   for (const e of doc.endpoints.slice(0, 200_000)) {
     if (!e || typeof e !== 'object' || typeof e.url !== 'string') continue;
@@ -166,11 +246,39 @@ export function parseIndex(text, { now = Date.now() } = {}) {
     const pk = pathKey(k);
     if (pk && !byPath.has(pk)) byPath.set(pk, e); // the smallest key with that path, deterministically
   }
+  // host-level observations (method 2.1.0; a 2.0.x index has only each endpoint's current accepts): every pay-to observed
+  // on the origin, the latest observed pay-to change, and the latest first observation of an endpoint (its pay-to was
+  // unknown before it). An endpoint with observed pay-to addresses but no valid pay_to_last_changed_at, or with no
+  // change and no first observation, makes the origin's change time unknown; an endpoint with no observed pay-to says
+  // nothing.
+  const byHost = new Map();
+  for (const [k, e] of endpoints) {
+    const o = originKey(k);
+    if (!o) continue;
+    const h = byHost.get(o) ?? { payTo: new Set(), changedAt: null, firstAt: null, changeUnknown: false, observed: false, endpoints: 0 };
+    h.endpoints++;
+    const obsAll = [...(Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : []), ...(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [])].filter((x) => x && typeof x === 'object');
+    // every observed pay-to counts as an observation (for the change time); only one with a valid network can match
+    const seen = obsAll.map((x) => canonPayTo(x.pay_to)).filter(Boolean);
+    for (const id of obsAll.map((x) => payToId(x.network, x.pay_to)).filter(Boolean)) if (h.payTo.size < 1000) h.payTo.add(id);
+    if (seen.length) {
+      h.observed = true;
+      const c = e.pay_to_last_changed_at;
+      const timeOk = (v) => isoOk(v) && Date.parse(v) <= now + FUTURE_MS;
+      // first observation: the endpoint's first readable 402, else the earliest first observation of a pay-to it kept
+      const firsts = Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50).map((x) => x?.first_seen_at).filter(timeOk).map(Date.parse) : [];
+      const first = timeOk(e.first_seen_at) ? Date.parse(e.first_seen_at) : firsts.length ? Math.min(...firsts) : null;
+      if (first != null) h.firstAt = Math.max(h.firstAt ?? 0, first);
+      if (c === null && Object.hasOwn(e, 'pay_to_last_changed_at')) { if (first == null) h.changeUnknown = true; } else if (timeOk(c)) h.changedAt = Math.max(h.changedAt ?? 0, Date.parse(c));
+      else h.changeUnknown = true;
+    }
+    byHost.set(o, h);
+  }
   const payTo = new Map();
   if (doc.pay_to && typeof doc.pay_to === 'object' && !Array.isArray(doc.pay_to)) {
     for (const [k, v] of Object.entries(doc.pay_to)) if (/^base:0x[0-9a-f]{40}$/.test(k) && v && typeof v === 'object') payTo.set(k, v);
   }
-  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), endpoints, byPath, payTo, count: endpoints.size };
+  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), endpoints, byPath, byHost, payTo, count: endpoints.size };
 }
 
 /** Whether a base64 Ed25519 signature over `bytes` verifies with the pinned key. */
@@ -182,6 +290,61 @@ export function signatureOk(bytes, sigText, key) {
   } catch { return false; }
 }
 
+/* ---------------- rollback: the newest generated_at accepted per (source, pinned key) ---------------- */
+const SEEN_V = 1, SEEN_MAX = 256;
+/** The record of the newest index accepted per source and key: in the state folder, next to the ledger. */
+export const seenFile = (env = process.env) => path.join(path.dirname(env.LEEWAY_LEDGER || process.env.LEEWAY_LEDGER || path.join(os.homedir(), '.leeway-mcp', 'ledger.json')), 'x402-index-seen.json');
+/** The record's key for a source and a pinned key (hashed: the file holds no URL or path). */
+export const seenKey = (s, pubkey) => crypto.createHash('sha256').update(`${s.kind}\n${s.where}\n${String(pubkey ?? '').trim() || 'unsigned'}`).digest('hex');
+const memSeen = new Map(); // seen key -> newest generated_at (ms) accepted in this process, whatever the file says
+const isSeenDoc = (d) => Boolean(d && typeof d === 'object' && !Array.isArray(d) && d.v === SEEN_V && d.seen && typeof d.seen === 'object' && !Array.isArray(d.seen));
+function readSeen(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { v: SEEN_V, seen: {} } : null; }
+  try { const d = JSON.parse(text); return isSeenDoc(d) ? d : null; } catch { return null; }
+}
+const seenAt = (d, k) => { const r = d?.seen?.[k]; return r && isoOk(r.generated_at) ? Date.parse(r.generated_at) : null; };
+function writeSeen(file, d) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(d, null, 1)}\n`, { mode: 0o600, flag: 'wx' }); // exclusive: never through a planted file
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, file); return; } catch (e) {
+      // Windows: a reader holding the file open makes the rename fail for a moment
+      if (i < 5 && ['EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); continue; }
+      try { fs.unlinkSync(tmp); } catch { /* gone */ }
+      throw e;
+    }
+  }
+}
+/**
+ * Checks an accepted index's generated_at against the newest accepted before from the same source and key, and
+ * raises the record. @returns {{code: null | 'rollback' | 'rollback_state', highest: number | null, write_error?: true}}
+ */
+export function checkRollback({ file, key, generatedAt, now = Date.now() }) {
+  const g = Date.parse(generatedAt);
+  const mem = memSeen.get(key) ?? null;
+  const d = readSeen(file);
+  if (!d) return { code: 'rollback_state', highest: mem };
+  const stored = seenAt(d, key);
+  const highest = Math.max(stored ?? -Infinity, mem ?? -Infinity);
+  if (Number.isFinite(highest) && g < highest) return { code: 'rollback', highest };
+  memSeen.set(key, Math.max(mem ?? -Infinity, g));
+  if (stored != null && stored >= g) return { code: null, highest: g };
+  try {
+    withFileLock(() => {
+      const cur = readSeen(file);
+      if (!cur) return; // unreadable now: never overwritten (the next check reports it)
+      if ((seenAt(cur, key) ?? -Infinity) >= g) return; // another process raised it meanwhile
+      cur.seen[key] = { generated_at: new Date(g).toISOString(), at: new Date(now).toISOString() };
+      const keys = Object.keys(cur.seen);
+      if (keys.length > SEEN_MAX) for (const k of keys.sort((a, b) => String(cur.seen[a]?.at).localeCompare(String(cur.seen[b]?.at))).slice(0, keys.length - SEEN_MAX)) if (k !== key) delete cur.seen[k];
+      writeSeen(file, cur);
+    }, `${file}.lock`);
+  } catch { return { code: null, highest: g, write_error: true }; }
+  return { code: null, highest: g };
+}
+
 let cache = null; // { key, at, result }
 let inflight = null; // { key, promise }
 /** Drops the in-memory copy (tests, or after the owner changes the file). */
@@ -191,29 +354,39 @@ export function clearIndexCache() { cache = null; inflight = null; }
  * The index in force: { status: 'off' } when LEEWAY_X402_INDEX is unset, otherwise a parsed index ({ status: 'ok' })
  * or { status: 'unavailable' | 'invalid' | 'unverified', error }. Never throws.
  */
-export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetch, readFile = readIndexFile, now = Date.now() } = {}) {
+export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetch, readFile = readIndexFile, now = Date.now(), stateFile = seenFile(env) } = {}) {
   const s = indexSetting(env);
   if (!s) return { status: 'off' };
-  if (s.error) return { status: 'unavailable', source: cleanText(String(env.LEEWAY_X402_INDEX), 200), error: `LEEWAY_X402_INDEX: ${s.error}` };
+  if (s.error) return { status: 'unavailable', source: cleanText(String(env.LEEWAY_X402_INDEX), 200), error_code: 'setting', error: errorText('setting', s.error) };
   const pk = indexPubkey(env);
   const key = `${s.kind}:${s.where}:${String(env.LEEWAY_X402_INDEX_PUBKEY ?? '').trim()}`;
-  if (cache && cache.key === key && now - cache.at < (cache.result.status === 'ok' ? TTL_OK_MS : TTL_FAIL_MS)) return cache.result;
+  if (cache && cache.key === key && now - cache.at < (cache.result.status === 'ok' && !cache.result.stale_code ? TTL_OK_MS : TTL_FAIL_MS)) return cache.result;
   if (inflight && inflight.key === key) return inflight.promise;
   const promise = (async () => {
     let result;
     try {
-      if (pk?.error) throw Object.assign(new Error(pk.error), { status: 'unverified' });
+      if (pk?.error) throw new IndexError('pubkey', { detail: pk.error, status: 'unverified' });
       const bytes = s.kind === 'url' ? await fetchBytes(s.where, fetchImpl, MAX_INDEX_BYTES) : readFile(s.where, MAX_INDEX_BYTES);
       if (pk) {
         let sig;
-        try { sig = (s.kind === 'url' ? await fetchBytes(`${s.where}.sig`, fetchImpl, MAX_SIG_BYTES) : readFile(`${s.where}.sig`, MAX_SIG_BYTES)).toString('utf8'); } catch (e) { throw Object.assign(new Error(`no signature (${String(e.message).slice(0, 80)})`), { status: 'unverified' }); }
-        if (!signatureOk(bytes, sig, pk.key)) throw Object.assign(new Error('the signature does not verify with LEEWAY_X402_INDEX_PUBKEY'), { status: 'unverified' });
+        try { sig = (s.kind === 'url' ? await fetchBytes(`${s.where}.sig`, fetchImpl, MAX_SIG_BYTES) : readFile(`${s.where}.sig`, MAX_SIG_BYTES)).toString('utf8'); } catch (e) { throw new IndexError('no_signature', { detail: e instanceof IndexError && ['http', 'read'].includes(e.code) ? e.detail : null, status: 'unverified' }); }
+        if (!signatureOk(bytes, sig, pk.key)) throw new IndexError('bad_signature', { status: 'unverified' });
       }
       result = parseIndex(bytes.toString('utf8'), { now });
-      if (result.status !== 'ok') result = { status: 'invalid', error: result.error };
-      else if (pk) result.signed = true;
+      if (result.status !== 'ok') result = { status: 'invalid', error_code: result.error_code, error: result.error };
+      else {
+        if (pk) result.signed = true;
+        // rollback: older than an index already accepted from this source and key (after the signature: only an index
+        // that counts can raise the record)
+        const rb = checkRollback({ file: stateFile, key: seenKey(s, env.LEEWAY_X402_INDEX_PUBKEY), generatedAt: result.generated_at, now });
+        if (rb.code) result.stale_code = rb.code;
+        if (Number.isFinite(rb.highest)) result.newest_accepted_at = new Date(rb.highest).toISOString();
+        if (rb.write_error) result.seen_write_error = true;
+        result.seen_file = stateFile;
+      }
     } catch (e) {
-      result = { status: e?.status === 'unverified' ? 'unverified' : 'unavailable', error: cleanText(String(e?.message ?? e), 200) };
+      const code = e instanceof IndexError ? e.code : 'error';
+      result = { status: e?.status === 'unverified' ? 'unverified' : 'unavailable', error_code: code, error: errorText(code, e instanceof IndexError ? e.detail : null) };
     }
     result = { ...result, source: cleanText(s.where, 300), kind: s.kind };
     cache = { key, at: now, result };
@@ -223,8 +396,38 @@ export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetc
   try { return await promise; } finally { if (inflight?.promise === promise) inflight = null; }
 }
 
-/** Unknown facts (every key null): what the policy sees when the index cannot answer. */
-export const unknownFacts = (status) => ({ status, ...Object.fromEntries(FACT_KEYS.map((k) => [k, null])) });
+/**
+ * Unknown facts (every key null): what the policy sees when the index cannot answer. `error` (why it could not be
+ * used: a category of INDEX_ERRORS, never free text) travels with them into the ledger entry's action and events.
+ */
+export const unknownFacts = (status, code = null) => ({ status, ...(code && { error: Object.hasOwn(INDEX_ERRORS, code) ? code : 'error' }), ...Object.fromEntries(FACT_KEYS.map((k) => [k, null])) });
+
+/**
+ * The observed price range of `ep` for one option (scheme, network, asset): from its `prices` (method 2.1.0) and its
+ * current `accepts`, both observations. null when the index observed no amount for that option.
+ */
+export function observedRange(ep, { scheme = null, network, asset }) {
+  const net = canonNetwork(network), as = canonAsset(asset), sch = typeof scheme === 'string' ? scheme.toLowerCase() : null;
+  if (!ep || !net || !as) return null;
+  const same = (x) => x && canonNetwork(x.network) === net && canonAsset(x.asset) === as && (sch == null || String(x.scheme ?? '').toLowerCase() === sch);
+  const amounts = [];
+  for (const x of Array.isArray(ep.prices) ? ep.prices.slice(0, 50) : []) if (same(x) && DIGITS.test(String(x.min)) && DIGITS.test(String(x.max)) && BigInt(x.min) <= BigInt(x.max)) amounts.push(BigInt(x.min), BigInt(x.max));
+  for (const x of Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20) : []) if (same(x) && DIGITS.test(String(x.amount))) amounts.push(BigInt(x.amount));
+  if (!amounts.length) return null;
+  return { min: amounts.reduce((a, b) => (b < a ? b : a)).toString(), max: amounts.reduce((a, b) => (b > a ? b : a)).toString() };
+}
+/**
+ * Percent the live amount is above the observed max, rounded UP to 0.0001 (so any amount above the max is above 0),
+ * capped at 1,000,000; 0 at or below it; null unknown.
+ */
+export function overMaxPct(amount, range) {
+  if (!range || !DIGITS.test(String(amount ?? ''))) return null;
+  const live = BigInt(amount), max = BigInt(range.max);
+  if (live <= max) return 0;
+  if (max === 0n) return MAX_PCT;
+  const bp = ((live - max) * 1_000_000n + max - 1n) / max; // percent x 10,000, rounded up
+  return bp > BigInt(MAX_PCT) * 10_000n ? MAX_PCT : Number(bp) / 10_000;
+}
 
 const flagIds = (ep) => (Array.isArray(ep?.flags) ? [...new Set(ep.flags.map((f) => String(f?.id ?? '')).filter((id) => FLAG_RE.test(id)))].slice(0, 20) : []);
 const flagView = (ep) => (Array.isArray(ep?.flags) ? ep.flags.filter((f) => FLAG_RE.test(String(f?.id ?? ''))).slice(0, 20).map((f) => ({ id: f.id, ...(WHERE_RE.test(String(f?.where ?? '')) && { where: f.where }) })) : []);
@@ -234,7 +437,7 @@ function endpointView(ep, facts) {
     url: cleanText(endpointKey(ep.url) ?? '', 300), sources: sourcesView(ep),
     uptime_7d: num(ep.uptime_7d, { max: 1 }), returned_402_7d: num(ep.returned_402_7d, { max: 1 }), probes_7d: num(ep.probes_7d, { int: true }),
     price_changes_30d: num(ep.price_changes_30d, { int: true }), pay_to_changes_30d: num(ep.pay_to_changes_30d, { int: true }),
-    last_probe_at: isoOk(ep.last_probe?.at), flags: flagView(ep), ...(facts && { pay_to_matches: facts.pay_to_matches }),
+    last_probe_at: isoOk(ep.last_probe?.at), flags: flagView(ep), ...(facts && { pay_to_matches: facts.pay_to_matches, pay_to_seen_for_endpoint: facts.pay_to_seen_for_endpoint }),
   };
 }
 
@@ -245,43 +448,73 @@ function endpointView(ep, facts) {
  * listed, its endpoint facts unknown.
  * @returns {{policy: object, display: object}} policy: what normAction keeps (policyfile.js); display: what the tools show
  */
-export function factsFor(idx, { url, payTo = null, network = null, now = Date.now() } = {}) {
-  const base = { source: cleanText(idx.source ?? '', 300) || null, status: idx.status, ...(idx.generated_at && { generated_at: idx.generated_at }), ...(idx.method_version && { method_version: idx.method_version }), ...(idx.signed && { signed: true }), ...(idx.error && { error: cleanText(idx.error, 200) }) };
-  if (idx.status !== 'ok') return { policy: unknownFacts(idx.status), display: { ...base, listed: null, note: NOTE } };
-  const stale = now - Date.parse(idx.generated_at) > STALE_MS;
+export function factsFor(idx, { url, payTo = null, network = null, amount = null, asset = null, scheme = null, now = Date.now() } = {}) {
+  const code = idx.status !== 'ok' ? (Object.hasOwn(INDEX_ERRORS, idx.error_code ?? '') ? idx.error_code : 'error') : null;
+  const base = { source: cleanText(idx.source ?? '', 300) || null, status: idx.status, ...(idx.generated_at && { generated_at: idx.generated_at }), ...(idx.method_version && { method_version: idx.method_version }), ...(idx.signed && { signed: true }), ...(code && { error_code: code, error: cleanText(idx.error ?? errorText(code), 200) }) };
+  if (idx.status !== 'ok') return { policy: unknownFacts(idx.status, code), display: { ...base, listed: null, note: NOTE } };
+  // stale: an older index served again (rollback), an unreadable rollback record, or older than 8 days
+  const staleCode = ['rollback', 'rollback_state'].includes(idx.stale_code) ? idx.stale_code : now - Date.parse(idx.generated_at) > STALE_MS ? 'too_old' : null;
+  const stale = Boolean(staleCode);
   const ep = idx.endpoints.get(endpointKey(url)) ?? null;
   const near = ep ? null : idx.byPath.get(pathKey(url)) ?? null;
   const live = typeof payTo === 'string' ? payTo.toLowerCase() : null;
   const onBase = network != null && BASE_NETWORKS.includes(String(network).toLowerCase());
   const p = live && ADDR_RE.test(live) && onBase ? idx.payTo.get(`base:${live}`) ?? null : null;
-  const advertised = ep && Array.isArray(ep.accepts) ? ep.accepts.map((o) => String(o?.pay_to ?? '').toLowerCase()).filter(Boolean) : [];
+  // pay-to facts compare (network, pay-to): the live option's network and the observation's must be the same chain
+  const liveId = payToId(network, payTo);
+  const advertised = ep && Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20).map((o) => payToId(o?.network, o?.pay_to)).filter(Boolean) : [];
+  // this exact endpoint's observations (method 2.1.0 pay_to_seen, and its current accepts)
+  const epSeen = ep ? new Set([...advertised, ...(Array.isArray(ep.pay_to_seen) ? ep.pay_to_seen.slice(0, 50).map((x) => payToId(x?.network, x?.pay_to)).filter(Boolean) : [])]) : null;
   let age = null, lower = null;
   if (p) {
     const first = isoOk(p.first_seen_at), older = isoOk(p.older_than_at);
     if (first) { age = Math.max(0, (now - Date.parse(first)) / DAY_MS); lower = false; } else if (older) { age = Math.max(0, (now - Date.parse(older)) / DAY_MS); lower = true; }
     if (age != null) age = Number(age.toFixed(1));
   }
+  // Trust Index facts (method 2.1.0 observations): origin-level pay-to, the price against this endpoint's observed range
+  const origin = originKey(url);
+  const host = origin ? idx.byHost?.get(origin) ?? null : null;
+  const range = ep ? observedRange(ep, { scheme, network, asset }) : null;
+  // unchanged since the later of the last observed change and the latest first observation; exact only when that is a
+  // change (the index saw it happen), otherwise a lower bound (floored, so it stays one)
+  const since = !host || !host.observed || host.changeUnknown ? null : Math.max(host.changedAt ?? -Infinity, host.firstAt ?? -Infinity);
+  const changeLower = since != null && Number.isFinite(since) ? !(host.changedAt != null && host.changedAt >= (host.firstAt ?? -Infinity)) : null;
+  const sinceDays = since != null && Number.isFinite(since) ? Math.max(0, (now - since) / DAY_MS) : null;
+  const changedDays = sinceDays == null ? null : changeLower ? Math.floor(sinceDays * 10) / 10 : Number(sinceDays.toFixed(1));
   const facts = {
     listed: Boolean(ep),
     uptime_7d: ep ? num(ep.uptime_7d, { max: 1 }) : null,
     returned_402_7d: ep ? num(ep.returned_402_7d, { max: 1 }) : null,
     price_changes_30d: ep ? num(ep.price_changes_30d, { int: true }) : null,
     flags: ep ? flagIds(ep) : null,
-    pay_to_matches: ep && advertised.length && live ? advertised.includes(live) : null,
+    pay_to_matches: ep && advertised.length && liveId ? advertised.includes(liveId) : null,
     age_days: age,
     payers_24h: p ? num(p.payers_24h, { int: true }) : null,
+    pay_to_seen_for_endpoint: epSeen && epSeen.size && liveId ? epSeen.has(liveId) : null,
+    pay_to_seen_for_host: host && host.payTo.size && liveId ? host.payTo.has(liveId) : null,
+    price_over_max_pct: overMaxPct(amount, range),
+    pay_to_changed_days: changedDays,
+    ...(changeLower === false && changedDays != null && { pay_to_changed_days_exact: true }),
   };
-  const policy = stale ? unknownFacts('stale') : { status: 'ok', ...facts };
+  const policy = stale ? unknownFacts('stale', staleCode) : { status: 'ok', ...facts };
   const display = {
-    ...base, ...(stale && { status: 'stale', stale_note: 'the index is older than 8 days: its facts are shown, but the policy treats them as unknown' }),
+    ...base, ...(stale && { status: 'stale', error_code: staleCode, stale_note: STALE_NOTES[staleCode] }), ...(staleCode === 'rollback' && idx.newest_accepted_at && { newest_accepted_at: idx.newest_accepted_at }),
     listed: facts.listed,
     ...(ep && { endpoint: endpointView(ep, facts) }),
     ...(near && { path_match: { ...endpointView(near, null), note: 'another URL on the same path (a different query): shown for information only; the policy treats this URL as not listed' } }),
+    host: host ? { origin: cleanText(origin, 300), endpoints: host.endpoints, pay_to_observed: host.payTo.size, pay_to_seen_for_host: facts.pay_to_seen_for_host, pay_to_changed_days: changedDays, ...(changedDays != null && { pay_to_changed_days_is_lower_bound: Boolean(changeLower) }), ...(host.changedAt != null && { pay_to_last_changed_at: new Date(host.changedAt).toISOString() }), ...(host.firstAt != null && { pay_to_first_observed_at: new Date(host.firstAt).toISOString() }) } : null,
+    ...(ep && { price: { observed_min: range?.min ?? null, observed_max: range?.max ?? null, live: DIGITS.test(String(amount ?? '')) ? String(amount) : null, over_max_pct: facts.price_over_max_pct, unit: 'atomic units of the asset' } }),
     pay_to: p ? { chain: 'base', address: live, age_days: age, age_is_lower_bound: lower, first_seen_at: isoOk(p.first_seen_at), older_than_at: isoOk(p.older_than_at), payers_24h: facts.payers_24h, transfers_24h: num(p.transfers_24h, { int: true }), as_of: isoOk(p.as_of) } : null,
     note: NOTE,
   };
   return { policy, display };
 }
+
+const STALE_NOTES = {
+  too_old: 'the index is older than 8 days: its facts are shown, but the policy treats them as unknown',
+  rollback: 'the index is older than one already accepted from this source and key (an older index served again): its facts are shown, but the policy treats them as unknown',
+  rollback_state: 'the record of the newest index accepted from this source cannot be read: the facts are shown, but the policy treats them as unknown until the owner repairs or removes it (leeway-mcp doctor)',
+};
 
 /** One line for an approval request (Telegram, CLI, webhook): facts only, from validated values. */
 export function factsLine(display) {
@@ -289,28 +522,35 @@ export function factsLine(display) {
   const st = ['ok', 'stale', 'unavailable', 'invalid', 'unverified'].includes(display.status) ? display.status : 'unknown';
   if (st !== 'ok' && st !== 'stale') return `x402 index: ${st} (facts unknown)`;
   const p = display.pay_to;
+  const h = display.host;
+  const hostBits = h ? [h.pay_to_seen_for_host === false ? 'pay-to not among those observed on this host' : null, typeof h.pay_to_changed_days === 'number' ? (h.pay_to_changed_days_is_lower_bound ? `host pay-to unchanged for at least ${h.pay_to_changed_days} d (since first observed)` : `host pay-to changed ${h.pay_to_changed_days} d ago`) : null].filter(Boolean) : [];
+  const staleTag = st === 'stale' ? (display.error_code === 'rollback' ? ' (stale: older than an index already accepted)' : ' (stale)') : '';
+  const pr = display.price;
+  const priceBit = pr && typeof pr.over_max_pct === 'number' && pr.over_max_pct > 0 ? `price ${pr.over_max_pct}% above the highest observed` : null;
   const payTo = p ? `pay-to ${p.age_days != null ? `${p.age_is_lower_bound ? 'at least ' : ''}${p.age_days} d old` : 'age unknown'}${p.payers_24h != null ? `, ${p.payers_24h} payer(s) in 24h` : ''}` : 'pay-to not in the index';
-  if (!display.listed) return `x402 index${st === 'stale' ? ' (stale)' : ''}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${payTo}`;
+  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[...hostBits, payTo].join('; ')}`;
   const e = display.endpoint;
   const parts = [`uptime 7d ${e.uptime_7d == null ? 'unknown' : `${Math.round(e.uptime_7d * 100)}%`} (${e.probes_7d ?? 0} probes)`, `${e.price_changes_30d ?? '?'} price change(s) in 30d`];
   const ids = [...new Set(e.flags.map((f) => f.id).filter((id) => FLAG_RE.test(id)))];
   if (ids.length) parts.push(`pattern flags: ${ids.join(', ')}`);
   if (e.pay_to_matches === false) parts.push('pay-to differs from the one the index last saw');
-  parts.push(payTo);
-  return `x402 index${st === 'stale' ? ' (stale)' : ''}: ${parts.join(' · ')}`;
+  if (e.pay_to_seen_for_endpoint === false) parts.push('pay-to not among those observed on this endpoint');
+  if (priceBit) parts.push(priceBit);
+  parts.push(...hostBits, payTo);
+  return `x402 index${staleTag}: ${parts.join(' · ')}`;
 }
 
 /**
  * x402_quote / x402_pay / policy_explain: the facts for one payment, or null when LEEWAY_X402_INDEX is unset. Never
  * throws: any failure is an unknown index.
  */
-export async function x402IndexFacts({ url, payTo = null, network = null, env = process.env, fetchImpl, now = Date.now() } = {}) {
+export async function x402IndexFacts({ url, payTo = null, network = null, amount = null, asset = null, scheme = null, env = process.env, fetchImpl, now = Date.now() } = {}) {
   if (!indexSetting(env)) return null;
   try {
     const idx = await loadIndex({ env, ...(fetchImpl && { fetchImpl }), now });
     if (idx.status === 'off') return null;
-    return factsFor(idx, { url, payTo, network, now });
-  } catch (e) {
-    return factsFor({ status: 'unavailable', error: String(e?.message ?? e).slice(0, 200) }, { url });
+    return factsFor(idx, { url, payTo, network, amount, asset, scheme, now });
+  } catch {
+    return factsFor({ status: 'unavailable', error_code: 'error' }, { url });
   }
 }

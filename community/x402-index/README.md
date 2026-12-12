@@ -109,7 +109,7 @@ The **endpoint key** is what is published, never the raw listed URL: scheme, hos
 and query, without the fragment, credentials, or query parameters whose name looks like a secret (`api_key`, `token`,
 `key`, `secret`, `sig`, `signature`, `password`, `session` and similar).
 
-## Method (method version 2.0.0)
+## Method (method version 2.1.0)
 
 ### Probe (`probe.mjs`)
 
@@ -117,7 +117,9 @@ For each selected endpoint, one `GET` with `Accept: application/json`, `Accept-E
 header; redirects are recorded, not followed; the body is read up to 64 KB and the headers up to 64 KB; 10 s deadline.
 Recorded: whether an HTTP answer came back (`reachable`), the status, whether it was 402 and whether its requirements
 were readable (x402 v2 `PAYMENT-REQUIRED` header, base64 or base64url JSON, else the v1 JSON body), the advertised
-options (scheme, network, asset, amount, payTo; at most 10), and the time to the response headers.
+options (scheme, network, asset, amount, payTo; at most 10), and the time to the response headers. Since 2.1.0 also
+the connection's TLS facts: the negotiated protocol and the leaf certificate's SHA-256 fingerprint, issuer organisation
+and validity dates (validated; no other certificate text).
 
 - **Partial answers:** once the status line and headers have arrived, the endpoint has answered. A body that then
   stalls past the deadline, is cut by a reset or passes 64 KB is not parsed (no option is read from part of a JSON
@@ -210,6 +212,17 @@ pay-to addresses), kept 60 days and at most 90 entries. From it:
 | `median_ms_7d` | median time to the response headers of answered probes |
 | `price_changes_30d` | changes of the advertised options (scheme, network, asset, amount) between consecutive readable 402 answers, last 30 days |
 | `pay_to_changes_30d` | the same for the advertised pay-to addresses |
+
+Observations (method 2.1.0, the [x402 Trust Index](../../docs/X402_TRUST_INDEX.md) preview), carried from one build to
+the next so they outlive the 60-day history; an index built before 2.1.0 is seeded from its current options and history:
+
+| Field | Meaning |
+|---|---|
+| `first_seen_at`, `last_seen_at` | first and latest probe that read the endpoint's payment requirements |
+| `prices[]` | per scheme, network and asset: the lowest (`min`) and highest (`max`) advertised amount observed, atomic units, with first and last observation (at most 20) |
+| `pay_to_seen[]` | every network and pay-to advertised, with first and last observation (at most 20) |
+| `pay_to_last_changed_at` | the probe at which the advertised pay-to set last changed (`null`: no change observed; absent: no pay-to observed) |
+| `tls` | the latest probe's TLS protocol and certificate, when that certificate was first seen and when it last changed |
 
 An endpoint leaves the index when no source has listed it for 14 days, when robots.txt now disallows it, when it is in
 `exclude.json`, or when the index is over `--max-endpoints` (the least recently probed go first). Only known pattern

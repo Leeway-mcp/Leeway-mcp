@@ -399,10 +399,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const li = await loadIndex({ env }).catch((e) => ({ status: 'unavailable', error: String(e?.message ?? e).slice(0, 120) }));
     const sigName = ixs.kind === 'file' ? `${path.basename(ixs.where)}.sig` : `${ixs.where}.sig`;
     const ageDays = li.status === 'ok' ? Math.floor((Date.now() - Date.parse(li.generated_at)) / 86_400_000) : 0;
-    if (li.status === 'ok' && Date.now() - Date.parse(li.generated_at) > STALE_MS) warn('x402 index', `stale: generated_at ${li.generated_at} (${ageDays} days ago, limit ${STALE_MS / 86_400_000}): every fact is unknown`, 'rebuild or refresh the index (community/x402-index) and sign it again if a key is pinned');
-    else if (li.status === 'unverified' && /^no signature/.test(li.error ?? '')) warn('x402 index', `signature required (LEEWAY_X402_INDEX_PUBKEY) but ${sigName} is missing: every fact is unknown`, 'sign the index with community/x402-index/sign.mjs and publish the .sig next to it');
+    // rollback (x402index.js checkRollback): an index older than one already accepted from this source and key
+    if (li.status === 'ok' && li.stale_code === 'rollback') warn('x402 index', `rolled back: generated_at ${li.generated_at} is older than ${li.newest_accepted_at}, already accepted from this source and key: every fact is unknown`, `the source serves an older index than before (check it); if the older one is meant, remove the record ${li.seen_file ?? 'x402-index-seen.json'} or wait for a newer index`);
+    else if (li.status === 'ok' && li.stale_code === 'rollback_state') warn('x402 index', `${li.seen_file ?? 'x402-index-seen.json'} (newest index accepted per source) cannot be read: every fact is unknown`, 'repair the file or remove it (it is recreated; removing it forgets which indexes were accepted)');
+    else if (li.status === 'ok' && Date.now() - Date.parse(li.generated_at) > STALE_MS) warn('x402 index', `stale: generated_at ${li.generated_at} (${ageDays} days ago, limit ${STALE_MS / 86_400_000}): every fact is unknown`, 'rebuild or refresh the index (community/x402-index) and sign it again if a key is pinned');
+    else if (li.status === 'unverified' && li.error_code === 'no_signature') warn('x402 index', `signature required (LEEWAY_X402_INDEX_PUBKEY) but ${sigName} is missing: every fact is unknown`, 'sign the index with community/x402-index/sign.mjs and publish the .sig next to it');
     else if (li.status !== 'ok') warn('x402 index', `${li.status}: ${li.error ?? 'cannot be read'}: every fact is unknown`, 'fix the source, or unset LEEWAY_X402_INDEX if no policy rule uses x402_index');
-    else ok('x402 index', `read: ${li.count} endpoints, generated_at ${li.generated_at} (${ageDays} days ago)${li.signed ? ', signature verified' : ''}`);
+    else ok('x402 index', `read: ${li.count} endpoints, generated_at ${li.generated_at} (${ageDays} days ago)${li.signed ? ', signature verified' : ''}; not older than the newest accepted from this source (rollback check)`);
+    if (li.status === 'ok' && li.seen_write_error) warn('x402 index', `${li.seen_file} could not be written: the rollback check keeps the newest index in memory only, per process`, 'make the state folder writable by this user');
   }
   for (const r of activePolicyFile().doc?.rules ?? []) if (r.when?.x402_index && r.effect === 'allow') warn('policy file', `rule "${r.name}": an allow rule on x402_index changes nothing`, 'use needs_approval or deny for rules on index facts');
 
