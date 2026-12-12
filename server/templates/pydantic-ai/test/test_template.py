@@ -49,8 +49,9 @@ def test_leeway_env_drops_the_shell(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     monkeypatch.setenv("LEEWAY_MCP_URL", "http://127.0.0.1:9/mcp")
     monkeypatch.setenv("leeway_profile", "full")
     env = leeway_setup.server_env(str(tmp_path))
-    assert env["LEEWAY_EXECUTION_CHAINS"] == "base-sepolia" and env["LEEWAY_MCP_URL"] is None and env["leeway_profile"] is None
-    assert "LEEWAY_UNKEYED_OWNER" not in env  # the owner-key opt-out is for the demo's owner CLI only
+    profile = [k for k in env if k.upper() == "LEEWAY_PROFILE"]  # Windows keeps environment names upper case
+    assert env["LEEWAY_EXECUTION_CHAINS"] == "base-sepolia" and env["LEEWAY_MCP_URL"] is None and profile and all(env[k] is None for k in profile)
+    assert env["LEEWAY_UNKEYED_OWNER"] == "agent-can-approve"  # the demo's opt-out: set by the project, not taken from the shell
     cli = leeway_setup.cli_env(str(tmp_path))
     assert not any(k.upper().startswith("LEEWAY_") and k not in ("LEEWAY_EXECUTION", "LEEWAY_EXECUTION_CHAINS", "LEEWAY_SESSION_HTTP_LOOPBACK", "LEEWAY_UNKEYED_OWNER") for k in cli)
 

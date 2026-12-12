@@ -45,6 +45,11 @@ export const TEMPLATES = Object.freeze({
     next: ['cd {dir}', 'npm install', 'npm start'],
     note: 'Python 3.11+: python -m pip install -r requirements.txt first (leeway-guard is not on PyPI yet: see README). Testnet only. Tutorial: docs/tutorials/pydantic-ai.md',
   }),
+  'cloudflare-agent': Object.freeze({
+    description: 'Cloudflare Agents withX402Client paying paid MCP tools through Leeway on Base Sepolia (preview)',
+    next: ['cd {dir}', 'npm install', 'npm start'],
+    note: 'Preview: uses Leeway\'s paid MCP tools (LEEWAY_PAID_MCP=preview). Node.js 22.18+. Testnet only. Tutorial: docs/tutorials/cloudflare-agent.md',
+  }),
   'mcp-budget': Object.freeze({
     description: 'Claude Code, Cursor and VS Code configs: the payments profile, testnet limits, one budget session',
     next: ['cd {dir}', 'npm install', 'npm run check'],

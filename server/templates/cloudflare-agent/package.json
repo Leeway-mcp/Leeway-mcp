@@ -1,0 +1,30 @@
+{
+  "name": "leeway-cloudflare-agent",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Agents withX402Client with Leeway deciding every payment (paid MCP tools, preview): Base Sepolia testnet, a local paid MCP server, one owner approval",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning agent.ts",
+    "offline": "node --disable-warning=ExperimentalWarning agent.ts --offline",
+    "owner": "node --disable-warning=ExperimentalWarning owner.ts",
+    "test": "node --disable-warning=ExperimentalWarning test/run.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@x402/core": "2.33.0",
+    "@x402/evm": "2.33.0",
+    "agents": "0.35.1",
+    "leeway-mcp": "0.0.0-set-by-leeway-mcp-new",
+    "viem": "2.58.10",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3"
+  }
+}

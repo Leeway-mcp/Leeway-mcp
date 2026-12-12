@@ -345,7 +345,7 @@ const snap = (d) => tree(d).map((r) => { const a = path.join(d, ...r.replace(/\/
 
 /* ---------- 7. shipped templates: registry, folders, size budget, package.json ---------- */
 // Package-size budget: at most four templates are planned (PLAN-1.4.0, item 2); the first one is about 44 KB unpacked
-const TEMPLATES_BUDGET_BYTES = 160 * 1024; // all of server/templates together (unpacked bytes, as npm pack lists them)
+const TEMPLATES_BUDGET_BYTES = 176 * 1024; // all of server/templates together (unpacked bytes, as npm pack lists them): four templates in 1.4.0
 const TEMPLATE_BUDGET_BYTES = 56 * 1024; // any one template
 const WORDS = await CT.loadWordlist();
 const TESTNETS = Object.entries(D.CHAINS).filter(([, c]) => c.testnet === true).map(([k]) => k).sort();
@@ -353,6 +353,7 @@ const MAINNETS = Object.keys(D.CHAINS).filter((k) => !TESTNETS.includes(k));
 // the settings file of each template that signs, pinned: CHAIN base-sepolia, ALLOW_MAINNET false. Changing one needs this test changed too.
 const SETTINGS_SHA256 = {
   'x402-agent': ['settings.ts', 'ef9487ed82840a6e83ec4355bfae9ca297eae2ac93afd3268211364b28f28435'],
+  'cloudflare-agent': ['settings.ts', '499a1948d536a22bf148538852d8c8e76a346c1f7ed0e8a3fdc41e848651842c'],
   'pydantic-ai': ['settings.py', '4f705c19f0d7dc061c787ef92797d7b3771789383f4b628a0d4df08709f4e3f3'],
 };
 const SETTINGS_FILES = new Set(['settings.ts', 'settings.py']);
@@ -365,11 +366,13 @@ const SETTINGS_FILES = new Set(['settings.ts', 'settings.py']);
   const plain = ["token: '',", 'LEEWAY_HTTP_TOKEN: otherToken,', "const otherToken = 'o'.repeat(32);", 'const USDC = \'0x036cbd53842c5426634e7929541ec2318f3dcf7e\';', 'Buy the forecast, the tides and the air quality report.'];
   check('...and plain code is not flagged', plain.every((t) => CT.secretFindings(t, WORDS).length === 0), plain.filter((t) => CT.secretFindings(t, WORDS).length).join(' | '));
   check('the mainnet list comes from data.js (every chain without testnet: true)', MAINNETS.includes('base') && MAINNETS.includes('ethereum') && MAINNETS.includes('robinhood') && !MAINNETS.includes('base-sepolia') && MAINNETS.length + TESTNETS.length === Object.keys(D.CHAINS).length);
-  const leewayTs = fs.readFileSync(path.join(N.TEMPLATES_DIR, 'x402-agent', 'leeway.ts'), 'utf8');
-  const tn = /export const TESTNETS: readonly string\[\] = Object\.freeze\((\[[^\]]*\])\)/.exec(leewayTs);
-  check('x402-agent leeway.ts TESTNETS is exactly the testnets of data.js', Boolean(tn) && JSON.stringify(JSON.parse(tn[1].replace(/'/g, '"')).sort()) === JSON.stringify(TESTNETS), tn?.[1]);
-  check('x402-agent leeway.ts passes the checked chain only (LEEWAY_EXECUTION_CHAINS: assertChain())', /const chain = assertChain\(\);/.test(leewayTs) && /LEEWAY_EXECUTION_CHAINS: chain,/.test(leewayTs) && (leewayTs.match(/LEEWAY_EXECUTION_CHAINS:/g) ?? []).length === 1);
-  check('x402-agent leeway.ts never connects to LEEWAY_MCP_URL (url and token given as empty strings)', /connectLeeway\(\{ url: '', token: '',/.test(leewayTs) && (leewayTs.match(/connectLeeway\(/g) ?? []).length === 1);
+  for (const tpl of ['x402-agent', 'cloudflare-agent']) {
+    const leewayTs = fs.readFileSync(path.join(N.TEMPLATES_DIR, tpl, 'leeway.ts'), 'utf8');
+    const tn = /export const TESTNETS: readonly string\[\] = Object\.freeze\((\[[^\]]*\])\)/.exec(leewayTs);
+    check(`${tpl} leeway.ts TESTNETS is exactly the testnets of data.js`, Boolean(tn) && JSON.stringify(JSON.parse(tn[1].replace(/'/g, '"')).sort()) === JSON.stringify(TESTNETS), tn?.[1]);
+    check(`${tpl} leeway.ts passes the checked chain only (LEEWAY_EXECUTION_CHAINS: assertChain())`, /const chain = assertChain\(\);/.test(leewayTs) && /LEEWAY_EXECUTION_CHAINS: chain,/.test(leewayTs) && (leewayTs.match(/LEEWAY_EXECUTION_CHAINS:/g) ?? []).length === 1);
+    check(`${tpl} leeway.ts never connects to LEEWAY_MCP_URL (url and token given as empty strings)`, /connectLeeway\(\{ url: '', token: '',/.test(leewayTs) && (leewayTs.match(/connectLeeway\(/g) ?? []).length === 1);
+  }
   const setupPy = fs.readFileSync(path.join(N.TEMPLATES_DIR, 'pydantic-ai', 'leeway_setup.py'), 'utf8');
   const tnPy = /^TESTNETS: tuple\[str, \.\.\.\] = \(([^)]*)\)$/m.exec(setupPy);
   check('pydantic-ai leeway_setup.py TESTNETS is exactly the testnets of data.js', Boolean(tnPy) && JSON.stringify(JSON.parse(`[${tnPy[1]}]`).sort()) === JSON.stringify(TESTNETS), tnPy?.[1]);
@@ -410,7 +413,7 @@ const SETTINGS_FILES = new Set(['settings.ts', 'settings.py']);
     // (test/ files are left out: they hold mainnet values on purpose, to show they are refused)
     const chainSettings = texts.filter(([r]) => !r.startsWith('test/')).flatMap(([r, t]) => [...t.matchAll(/LEEWAY_EXECUTION_CHAINS\s*(?:=\s*|:\s*['"])([a-z0-9,-]+)/gi), ...t.matchAll(/export const CHAIN(?::\s*\w+)?\s*=\s*['"]([^'"]+)['"]/g), ...t.matchAll(/^CHAIN(?::\s*\w+)?\s*=\s*['"]([^'"]+)['"]/gm)].map((m) => [r, m[1]]));
     check(`template ${name}: every chain it sets is a testnet (mainnets: data.js CHAINS without testnet: true)`, chainSettings.every(([, v]) => v.split(',').every((c) => !MAINNETS.includes(c.trim()))), JSON.stringify(chainSettings));
-    check(`template ${name}: no mainnet switch turned on (ALLOW_MAINNET stays false)`, texts.every(([, t]) => !/export const ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!\s|false;)/.test(t) && !/^ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!False\s*$)/m.test(t)));
+    check(`template ${name}: no mainnet switch turned on (ALLOW_MAINNET stays false)`, texts.every(([, t]) => !/export const ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!\s|false;)/.test(t) && !/^ALLOW_MAINNET(?::\s*\w+)?\s*=\s*(?!\s|False[ \t]*$)/m.test(t)));
     // only settings.ts (settings.py) may set CHAIN or ALLOW_MAINNET, and only as shipped; no other file exports, re-exports or assigns them
     const setters = texts.filter(([r]) => !SETTINGS_FILES.has(r) && !r.startsWith('test/')).filter(([, t]) => /\b(?:export\s+(?:const|let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|as\s+(?:CHAIN|ALLOW_MAINNET)\b|(?:let|var)\s+(?:CHAIN|ALLOW_MAINNET)\b|^\s*(?:CHAIN|ALLOW_MAINNET)\s*=(?!=))/m.test(t)).map(([r]) => r);
     check(`template ${name}: CHAIN and ALLOW_MAINNET are set in settings.ts or settings.py only`, setters.length === 0, setters.join(','));

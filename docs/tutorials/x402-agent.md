@@ -105,7 +105,7 @@ agent  (scripted model) Done: forecast, tides, air quality and the report.
 
 4  The owner checks the session and the ledger
 owner  leeway-mcp session list
-S…  active   127.0.0.1:…  $0.4 of $0.5 left  (max $0.1/payment, 2 of 5 payments left)  expires … UTC
+S…  active   127.0.0.1:…  $0.40 of $0.50 left (2 of 5 payments left)  (max $0.1/payment)  expires … UTC
 owner  leeway-mcp ledger verify
 ledger OK: 8 entries, hash chain intact, head … (entry 8), head marker matches
 demo   the merchant stub received 4 paid request(s): /forecast $0.02, /tides $0.03, /air $0.05, /report $0.4
@@ -174,7 +174,7 @@ npm run typecheck
 
 This project is a testnet starter, not a production setup. Before it moves real money:
 
-1. Set an owner key (`leeway-mcp owner-key init`): without one, any process running as your OS user, including an agent with a shell, can approve through the CLI. Leeway warns about this when it starts. The demo's owner steps opt out of the owner-key rule with `LEEWAY_UNKEYED_OWNER=agent-can-approve` (in `cliEnv` in `leeway.ts`, the owner's CLI only): remove it once you have a key.
+1. Set an owner key (`leeway-mcp owner-key init`): without one, any process running as your OS user, including an agent with a shell, can approve through the CLI. Leeway warns about this when it starts. The demo opts out of the owner-key rule with `LEEWAY_UNKEYED_OWNER=agent-can-approve` (in `leewaySettings` in `leeway.ts`): remove it once you have a key.
 2. Replace the per-run throwaway key with your own setup: a funded key of your own with small limits, or a signer (docs/SIGNERS.md), and a state folder that lasts (approvals, sessions and the ledger live there).
 3. Remove `LEEWAY_SESSION_HTTP_LOOPBACK` from `leeway.ts` and the stub from the task.
 4. Only then set `CHAIN` to the mainnet and `ALLOW_MAINNET = true` in `settings.ts`. While it is `false`, `leeway.ts` refuses every chain that is not a testnet before anything starts.

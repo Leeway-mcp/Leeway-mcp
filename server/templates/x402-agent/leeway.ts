@@ -43,6 +43,9 @@ export function leewaySettings(state: string): Record<string, string> {
     HOME: state, USERPROFILE: state, // ~/.leeway-mcp is <state>/.leeway-mcp
     LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: chain,
     LEEWAY_SESSION_HTTP_LOOPBACK: 'on', // sessions may name the local stub (http on 127.0.0.1); off by default in Leeway
+    // throwaway demo state, no owner key: Leeway's explicit opt-out from the owner-key rule (1.3.0), for the server and
+    // the owner's CLI, so the owner's steps need no passphrase. Leeway warns each time. Never for real use: see the README.
+    LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
   };
 }
 
@@ -55,9 +58,7 @@ function serverEnv(state: string): Record<string, string | null> {
 function cliEnv(state: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && PASS.includes(k.toUpperCase())) env[k] = v;
-  // The owner's CLI only, never the agent's server: Leeway's explicit opt-out from the owner-key rule (from 1.3.0,
-  // session start and approve need an owner key). It warns each time. Never set it for real use: see the README.
-  return { ...env, ...leewaySettings(state), LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
+  return { ...env, ...leewaySettings(state) };
 }
 
 /** The file that marks a folder as a demo state folder (written when the folder is made or first used). */
