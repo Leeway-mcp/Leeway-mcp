@@ -96,6 +96,30 @@ export const ownerProofRequired = () => Boolean(pub) || !unkeyedOptOut;
 export function requireOwnerKey(what) {
   if (!pub && !unkeyedOptOut) throw new Error(`${what} refused: no owner key. ${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`);
 }
+/** What to do when an owner key file exists on disk but this process started without one (it was created later). */
+export const RESTART_FOR_OWNER_KEY = 'restart your MCP client so the server loads the new owner key';
+/**
+ * True when this process loaded no owner key (no LEEWAY_OWNER_PUBKEY, no key file at start) but the key file exists now:
+ * the owner ran `owner-key init` after the server started. The key is still not trusted until a restart (it is pinned at
+ * start); this only changes what the server tells the owner to do.
+ */
+export function ownerKeyFileWaiting() {
+  if (pub || String(env.LEEWAY_OWNER_PUBKEY ?? '').trim()) return false;
+  try { return fs.statSync(ownerKeyFile).isFile(); } catch { return false; }
+}
+/** Why a grant or session made before 1.3.0 (or by a process without an owner key) counts for nothing. */
+export const UNSIGNED_NO_KEY = 'made without an owner key: since 1.3.0 these count for nothing; run `leeway-mcp owner-key init` in your own terminal, restart your MCP client, and start it again';
+/**
+ * Why an unsigned grant or session counts for nothing, when no owner key is loaded and proof is required; null otherwise
+ * (an owner key is loaded: the caller says "no valid owner signature"; the opt-out; a Telegram proof that failed).
+ * `proof` is the record's stored proof.
+ */
+export function unsignedNoKeyWhy(proof) {
+  if (pub || unkeyedOptOut || proof?.via === 'telegram') return null;
+  if (ownerKeyFileWaiting()) return proof?.via === 'owner' ? `signed with an owner key this server has not loaded: ${RESTART_FOR_OWNER_KEY}` : `made without an owner key: since 1.3.0 these count for nothing; ${RESTART_FOR_OWNER_KEY}, and start it again`;
+  return UNSIGNED_NO_KEY;
+}
+
 /** The line an owner action prints when it runs unkeyed because of the opt-out. */
 export const unkeyedActionWarning = (what) => `WARNING: ${what} without an owner key (${UNKEYED_ENV}=${UNKEYED_VALUE}): ${NO_OWNER_KEY_WARNING}. Leeway cannot tell this command from one the agent ran.`;
 

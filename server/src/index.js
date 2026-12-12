@@ -89,7 +89,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval } from './approvals.js';
-import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
+import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -369,7 +369,7 @@ switch (cmd) {
   case 'grants': {
     const items = listGrants();
     if (!items.length) console.log('No spend grants.');
-    for (const g of items) console.log(`${g.id}  ${g.status.padEnd(8)} ${g.agentId ? `[${g.agentId}] ` : ''}${g.counterparty}${g.status === 'unscoped' ? ' (pre-0.7.1 swap grant: covers nothing)' : ''}  $${g.remainingUsd} of $${g.maxUsdTotal} left${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''}  expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
+    for (const g of items) console.log(`${g.id}  ${g.status.padEnd(8)} ${g.agentId ? `[${g.agentId}] ` : ''}${g.counterparty}${g.status === 'unscoped' ? ' (pre-0.7.1 swap grant: covers nothing)' : ''}  $${g.remainingUsd} of $${g.maxUsdTotal} left${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''}  expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC${g.why ? `\n    ${g.why}` : ''}`);
     break;
   }
   case 'grant': {
@@ -404,7 +404,7 @@ switch (cmd) {
     const sub = cmd === 'sessions' ? 'list' : argv[1] || 'list';
     if (TEAM_GRANT_SUBS.includes(sub)) { await runTeamGrantCli('session', sub); break; }
     const when = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
-    const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  ${s.left}  (max $${s.maxUsdPerPayment}/payment)  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}`;
+    const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  ${s.left}  (max $${s.maxUsdPerPayment}/payment)  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}${s.why ? `\n    ${s.why}` : ''}`;
     const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates | suggest [--days 14] [--hours 8] [--json]\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`;
     try {
       if (sub === 'suggest') {
@@ -1082,7 +1082,11 @@ async function startStdioDecisions() {
 function noOwnerKeyLines() {
   // multi-agent and team registries without an owner key and without the opt-out: nothing in them counts (1.3.0)
   const registries = [...(agentsEnabled() && registryNeedsOwnerKey() ? [`warning: ${REGISTRY_NO_KEY_HINT}.`] : []), ...(teamEnabled() && teamNeedsOwnerKey() ? [`warning: ${TEAM_NO_KEY_HINT}.`] : [])];
-  return [...noOwnerKeyLines0(), ...registries];
+  // grants and sessions that would still count but are unsigned (made before 1.3.0, an upgrade from 1.0.x): say how many
+  let stale = 0;
+  try { stale = unsignedWithoutKeyCount(); } catch { /* a broken file is reported where it is read */ }
+  const staleLine = stale ? [`warning: ${stale} grants / sessions from an earlier version no longer count (no owner key): run \`leeway-mcp owner-key init\` in your own terminal, restart your MCP client, and start them again (\`leeway-mcp grants\`, \`leeway-mcp session list\`)`] : [];
+  return [...noOwnerKeyLines0(), ...staleLine, ...registries];
 }
 function noOwnerKeyLines0() {
   if (ownerKeyConfigured()) return unkeyedOptOutSet() ? [`note: ${UNKEYED_ENV} is set but an owner key is configured: it changes nothing (remove it)`] : [];

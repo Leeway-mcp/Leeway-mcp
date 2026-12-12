@@ -241,6 +241,41 @@ const firstCode = await new Promise((r) => first.on('exit', r));
 clearTimeout(firstKill);
 check('documented limit: with no owner key yet, a pty-driven `owner-key init` succeeds (whoever creates it first is the owner)', firstCode === 0 && fs.existsSync(path.join(firstDir, 'owner-key.json')), `exit ${firstCode}`);
 fs.rmSync(firstDir, { recursive: true, force: true });
+/* ---------- upgrading from 1.0.x/1.2 without an owner key: old grants and sessions say why they no longer count (P2-3) ---------- */
+{
+  const UNSIGNED_TEXT = 'made without an owner key: since 1.3.0 these count for nothing; run `leeway-mcp owner-key init` in your own terminal, restart your MCP client, and start it again';
+  const UP = { ...stateEnv('upgrade'), LEEWAY_MICRO_ALLOWANCE_USD: '0', LEEWAY_REQUIRE_APPROVAL: 'true' };
+  // what an earlier version (or the opt-out) left behind: an unsigned grant and an unsigned session, with their ledger entries
+  const oldGrant = run({ ...UP, LEEWAY_UNKEYED_OWNER: 'agent-can-approve' }, 'grant', 'shop.example', '20', '2');
+  const oldSession = run({ ...UP, LEEWAY_UNKEYED_OWNER: 'agent-can-approve' }, 'session', 'start', '--budget', '5', '--per-payment', '1', '--merchant', 'api.weather.example', '--hours', '2');
+  check('upgrade setup: an unsigned grant and an unsigned session, as an earlier version made them', oldGrant.status === 0 && oldSession.status === 0, `${lastLine(oldGrant)} | ${lastLine(oldSession)}`);
+  const grantsOut = run(UP, 'grants');
+  check('upgrade, no owner key: `grants` says why the grant counts for nothing and what to do', grantsOut.status === 0 && /unsigned/.test(grantsOut.stdout) && grantsOut.stdout.includes(UNSIGNED_TEXT), grantsOut.stdout.trim().slice(0, 300));
+  const listOut = run(UP, 'session', 'list');
+  check('upgrade, no owner key: `session list` says why the session counts for nothing and what to do', listOut.status === 0 && /unsigned/.test(listOut.stdout) && listOut.stdout.includes(UNSIGNED_TEXT), listOut.stdout.trim().slice(0, 300));
+  const why = probe(UP, `const { evaluate } = await import(${P('policy.js')});
+    const s = evaluate({ valueUsd: 0.5, merchant: 'api.weather.example', x402Host: 'api.weather.example' });
+    const g = evaluate({ valueUsd: 5, merchant: 'shop.example' });
+    console.log(JSON.stringify({ s: s.decision + ' | ' + s.reasons.join(' | '), g: g.decision + ' | ' + g.reasons.join(' | ') }));`);
+  check('upgrade, no owner key: the refusal reason for a payment the old session names says the same', typeof why.s === 'string' && /^needs_approval/.test(why.s) && why.s.includes(`is unsigned (${UNSIGNED_TEXT})`), why.s ?? why.error);
+  check('upgrade, no owner key: the refusal reason for a payment the old grant names says the same', typeof why.g === 'string' && why.g.includes(`is unsigned (${UNSIGNED_TEXT})`), why.g ?? why.error);
+  // the start-up count
+  const upSrv = spawn(process.execPath, ['src/index.js', 'http', '--port', String(port + 3)], { env: { ...UP, LEEWAY_HTTP_TOKEN: 'agent-token-0123456789abcdef' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let upLog = '';
+  upSrv.stderr.on('data', (c) => { upLog += c; });
+  for (let i = 0; i < 100 && !/ready over/.test(upLog); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 30 && !/no longer count/.test(upLog); i++) await new Promise((r) => setTimeout(r, 100));
+  upSrv.kill();
+  check('upgrade, no owner key: the start-up log counts them ("2 grants / sessions from an earlier version no longer count (no owner key)")', upLog.includes('2 grants / sessions from an earlier version no longer count (no owner key)'), upLog.split('\n').find((l) => /no longer count|owner key/.test(l))?.slice(0, 200));
+  const keyedSrv = spawn(process.execPath, ['src/index.js', 'http', '--port', String(port + 4)], { env: { ...UP, LEEWAY_HTTP_TOKEN: 'agent-token-0123456789abcdef', LEEWAY_UNKEYED_OWNER: 'agent-can-approve' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let keyedLog = '';
+  keyedSrv.stderr.on('data', (c) => { keyedLog += c; });
+  for (let i = 0; i < 100 && !/ready over/.test(keyedLog); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 10 && !/owner key/.test(keyedLog); i++) await new Promise((r) => setTimeout(r, 100));
+  keyedSrv.kill();
+  check('control: with the opt-out they still count, and no such line is printed', /ready over/.test(keyedLog) && !/no longer count/.test(keyedLog), keyedLog.split('\n').find((l) => /no longer count/.test(l))?.slice(0, 200));
+}
+
 fs.rmSync(nk, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');

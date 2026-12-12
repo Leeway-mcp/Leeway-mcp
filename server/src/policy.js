@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
-import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, unsignedNoKeyWhy } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
@@ -1924,7 +1924,7 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   const x = ss[0] ?? gs[0];
   if (ss.length && host && !ss.some((s) => s.merchants.some((m) => sessionMerchantMatches(m, host)))) return not(`it names ${ss[0].merchants.join(', ')}, not ${host} (host and port must match exactly)`);
   if (gs.length && !ss.length && isX402 && host !== who) return not(`grant ${gs[0].id} is for ${gs[0].counterparty}; an x402 payment matches a grant only for the exact https host, without another port`);
-  if (x.status !== 'active') return not(`${x === ss[0] ? 'session' : 'grant'} ${x.id} is ${x.status.replace('_', ' ')}`);
+  if (x.status !== 'active') return not(`${x === ss[0] ? 'session' : 'grant'} ${x.id} is ${x.status.replace('_', ' ')}${x.why ? ` (${x.why})` : ''}`);
   if (ss[0] && valueUsd > ss[0].maxUsdPerPayment) return not(`$${valueUsd} is above the per-payment cap of $${ss[0].maxUsdPerPayment}`);
   if (ss[0] && ss[0].paymentsLeft === 0) return not(`all ${ss[0].maxPayments} payments of session ${ss[0].id} are used`);
   if (x.remainingUsd < valueUsd) return not(`only $${x.remainingUsd} of $${x.maxUsdTotal} is left`);
@@ -2401,7 +2401,9 @@ function grantView(g, c, now, claims = readClaims()) {
   if (c.grantsRevoked.has(g.id)) grantsRevokedSeen.add(g.id);
   const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = g;
-  return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
+  // unsigned with no owner key loaded: say why it counts for nothing and what to do (an upgrade from 1.0.x, a key made later)
+  const why = status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
+  return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(why && { why }), ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
 }
 function matchGrant(c, key, valueUsd, now, agentId = null) {
   if (!key || UNSCOPED.has(key)) return null; // a swap evaluated without its scope is never covered by a grant
@@ -2540,6 +2542,16 @@ export function revokeGrant(id, by = 'owner', now = Date.now()) {
 }
 
 /**
+ * How many grants and sessions would still count but are unsigned while no owner key is loaded (made before 1.3.0, or
+ * by a CLI without an owner key): the start-up line counts them. 0 with an owner key, the opt-out or in team mode.
+ */
+export function unsignedWithoutKeyCount({ now = Date.now() } = {}) {
+  if (ownerKeyConfigured() || !ownerProofRequired() || teamEnabled()) return 0;
+  const c = readLog(), claims = readClaims();
+  return readGrants().map((g) => grantView(g, c, now, claims)).filter((g) => g.status === 'unsigned' && g.why).length
+    + readSessions().map((x) => sessionView(x, c, now, claims)).filter((x) => x.status === 'unsigned' && x.why).length;
+}
+/**
  * Active grants, plus those that expired, ran out or were revoked in the last `sinceHours` hours, and
  * pre-0.7.1 unscoped swap grants until they expire. Newest first. `scope` says what each grant covers.
  */
@@ -2643,7 +2655,8 @@ function sessionView(s, c, now, claims = readClaims()) {
     : !rec ? 'unrecorded' : rec.bound && rec.bound !== payloadHash(sessionPayload(s)) ? 'altered'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = s;
-  const view = { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: round(used.usd), payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
+  const why = status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
+  const view = { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: round(used.usd), payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(why && { why }), ...(proof && { signed_via: proof.via }) };
   view.left = sessionLeftText(view); // "$0.40 of $0.50 left (2 of 5 payments left)": the same words on every surface
   return view;
 }
