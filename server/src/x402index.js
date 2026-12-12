@@ -58,6 +58,8 @@ export const MAX_SIG_BYTES = 1024;
 export const STALE_MS = 8 * 86_400_000;
 const TTL_OK_MS = 3_600_000, TTL_FAIL_MS = 300_000, FETCH_TIMEOUT_MS = 10_000, FUTURE_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
+/** URLs longer than this are not keyed (endpointKey, originKey, pathKey: null, so every endpoint fact is unknown). */
+export const MAX_URL_LENGTH = 2048;
 /** The facts the policy file can test (`when.x402_index`). */
 export const FACT_KEYS = ['listed', 'uptime_7d', 'returned_402_7d', 'price_changes_30d', 'flags', 'pay_to_matches', 'age_days', 'payers_24h', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days'];
 export const NOTE = 'Facts from public data (community/x402-index), not ratings or endorsements. A missing pattern flag says nothing. Whoever serves this index controls what it says; a fact it does not have is unknown, and a policy-file rule that tests an unknown fact still applies (fail closed).';
@@ -146,17 +148,27 @@ export function indexPubkey(env = process.env) {
 
 // query parameters whose name looks like a secret are not part of the key (community/x402-index/lib.mjs SECRET_PARAM)
 const SECRET_PARAM = /^(api[_-]?key|apikey|x[_-]?api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|auth|authorization|secret|client[_-]?secret|sig|signature|password|passwd|pwd|session|session[_-]?id|sid|jwt|bearer|private[_-]?key)$/i;
-/** Same function as community/x402-index/lib.mjs endpointKey (test/x402-index.js checks they agree). */
+// a URL as WHATWG parses it, or null: not a URL, or longer than MAX_URL_LENGTH (nothing longer is parsed or keyed)
+const parseUrl = (raw) => { const s = String(raw); if (s.length > MAX_URL_LENGTH) return null; try { return new URL(s); } catch { return null; } };
+/**
+ * Same function as community/x402-index/lib.mjs endpointKey (test/x402-index.js checks they agree). The query is
+ * rebuilt once, from the parameters whose name is not secret-looking (linear in its length); when none is dropped it
+ * is kept as parsed.
+ */
 export function endpointKey(raw) {
-  let u;
-  try { u = new URL(String(raw)); } catch { return null; }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-  for (const k of [...u.searchParams.keys()]) if (SECRET_PARAM.test(k)) u.searchParams.delete(k);
-  return `${u.protocol}//${u.host}${u.pathname}${u.search}`;
+  const u = parseUrl(raw);
+  if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return null;
+  let search = u.search;
+  if (search) {
+    const pairs = [...u.searchParams];
+    const kept = pairs.filter(([k]) => !SECRET_PARAM.test(k));
+    if (kept.length !== pairs.length) { const q = new URLSearchParams(kept).toString(); search = q ? `?${q}` : ''; }
+  }
+  return `${u.protocol}//${u.host}${u.pathname}${search}`;
 }
-const pathKey = (raw) => { try { const u = new URL(String(raw)); return `${u.protocol}//${u.host}${u.pathname}`; } catch { return null; } };
+const pathKey = (raw) => { const u = parseUrl(raw); return u ? `${u.protocol}//${u.host}${u.pathname}` : null; };
 /** The origin (scheme, host, port) an endpoint belongs to: the unit of the host-level facts. */
-export const originKey = (raw) => { try { const u = new URL(String(raw)); return u.protocol === 'https:' || u.protocol === 'http:' ? `${u.protocol}//${u.host}` : null; } catch { return null; } };
+export const originKey = (raw) => { const u = parseUrl(raw); return u && (u.protocol === 'https:' || u.protocol === 'http:') ? `${u.protocol}//${u.host}` : null; };
 // a pay-to as the probe validates it (community/x402-index/lib.mjs PAY_TO_RE); EVM hex compares case-insensitively,
 // base58 and other ids are case-sensitive
 const PAY_TO_RE = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|[A-Za-z0-9]{20,64})$/;

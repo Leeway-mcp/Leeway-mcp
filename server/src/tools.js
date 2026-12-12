@@ -259,7 +259,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       value_usd: z.number().nonnegative().max(1e9).describe('USD value of the proposed action'),
       chain: z.enum(data.CHAIN_NAMES).optional(),
       counterparty: z.string().max(300).optional().describe('Merchant host, recipient 0x address, or "kyberswap" for swaps (the default for action swap)'),
-      url: z.string().url().optional().describe('x402 only: the paid URL (decides the merchant host)'),
+      url: z.string().url().max(2048).optional().describe('x402 only: the paid URL (decides the merchant host); at most 2048 characters'),
       asset: z.union([z.string().min(1).max(64), z.array(z.string().min(1).max(64)).max(16)]).optional().describe('Assets the action moves: symbols (USDC, ETH), "native" or token addresses (one string or a list)'),
       contract: Address.optional().describe('Contract called (contract_call, revoke)'),
       method: z.string().max(200).optional().describe('4-byte selector (0xa9059cbb) or function signature (transfer(address,uint256))'),
@@ -301,7 +301,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     description: mpp
       ? 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header, or MPP WWW-Authenticate: Payment challenges), returns each payment option with its protocol (x402: scheme, price, asset, network, pay-to; mpp: method, intent, challenge id, price, asset, network, recipient), whether x402_pay can settle it and why not, plus the policy decision for the option x402_pay would settle (x402 first, then MPP). With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.'
       : 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
-    inputSchema: { url: z.string().url() },
+    inputSchema: { url: z.string().url().max(2048) },
     annotations: READ,
   }, safe(({ url }) => quoteX402(ctx, { url })));
 
@@ -588,7 +588,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
       ? 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2, or an MPP challenge: WWW-Authenticate: Payment, preview), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with x402 scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), or an MPP "charge" (methods usdc and evm, EIP-3009 authorization bound to the challenge; session and subscription intents are refused), within policy, and returns the paid content and settlement receipt with the protocol used. A 402 offering both protocols is paid over x402 first, never twice. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).'
       : 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
     inputSchema: {
-      url: z.string().url(),
+      url: z.string().url().max(2048),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
       approval_id: ApprovalId,
       idempotency_key: IdempotencyKey,

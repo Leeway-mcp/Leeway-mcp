@@ -97,6 +97,15 @@ try { await L.guardedGet('http://127.0.0.1/x'); } catch (e) { refused = e.code; 
 check('guardedGet refuses before connecting', refused === 'EREFUSED_URL');
 check('M2/I5: the endpoint key drops the fragment and secret-looking query parameters', L.endpointKey('https://a.example/p?api_key=1&city=x&Token=2&SIG=3&key=4&page=2#frag') === 'https://a.example/p?city=x&page=2');
 {
+  // a URL above 2048 characters has no key; many case variants of a secret-looking name stay linear (one pass)
+  const at = `https://a.example/p?${'a'.repeat(2048 - 20)}`;
+  const big = `https://a.example/p?${Array.from({ length: 8000 }, (_, i) => `${[...'authorization'].map((c, j) => ((i >> (j % 13)) & 1 ? c.toUpperCase() : c)).join('')}=1`).join('&')}`;
+  const t0 = process.hrtime.bigint();
+  const kBig = L.endpointKey(big);
+  const v = Array.from({ length: 120 }, (_, i) => `${[...'authorization'].map((c, j) => ((i >> (j % 7)) & 1 ? c.toUpperCase() : c)).join('')}=1`).join('&');
+  const kWorst = L.endpointKey(`https://a.example/p?${v}&page=2`);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  check('P2-2: 2048 characters keyed, longer not; secret-looking case variants dropped in one pass, fast', at.length === 2048 && L.endpointKey(at) !== null && L.endpointKey(`${at}x`) === null && kBig === null && kWorst === 'https://a.example/p?page=2' && ms < 50, `${ms.toFixed(2)} ms`);
   check('P3-6: network names compare in CAIP-2 form (v1 names, Leeway chain names)', L.canonNetwork('base') === 'eip155:8453' && L.canonNetwork('Sepolia') === 'eip155:11155111' && L.canonNetwork('eip155:84532') === 'eip155:84532' && L.canonNetwork('solana:x') === 'solana:x' && L.canonNetwork('a b') === null && L.isBaseNetwork('eip155:8453') && L.isBaseNetwork('Base'));
 }
 

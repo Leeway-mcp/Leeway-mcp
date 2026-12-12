@@ -55,12 +55,22 @@ export const isMain = (metaUrl) => process.argv[1] && path.resolve(process.argv[
  * listing that leaked one is never republished. Path and the other query parameters are kept in order.
  */
 export const SECRET_PARAM = /^(api[_-]?key|apikey|x[_-]?api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|auth|authorization|secret|client[_-]?secret|sig|signature|password|passwd|pwd|session|session[_-]?id|sid|jwt|bearer|private[_-]?key)$/i;
+/** A URL longer than this has no key (null), like a URL the probe refuses (urlProblem). */
+export const MAX_URL_LENGTH = 2048;
 export function endpointKey(raw) {
+  const s = String(raw);
+  if (s.length > MAX_URL_LENGTH) return null;
   let u;
-  try { u = new URL(String(raw)); } catch { return null; }
+  try { u = new URL(s); } catch { return null; }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-  for (const k of [...u.searchParams.keys()]) if (SECRET_PARAM.test(k)) u.searchParams.delete(k);
-  return `${u.protocol}//${u.host}${u.pathname}${u.search}`;
+  // the query is rebuilt once from the parameters that are kept (linear in its length); unchanged when none is dropped
+  let search = u.search;
+  if (search) {
+    const pairs = [...u.searchParams];
+    const kept = pairs.filter(([k]) => !SECRET_PARAM.test(k));
+    if (kept.length !== pairs.length) { const q = new URLSearchParams(kept).toString(); search = q ? `?${q}` : ''; }
+  }
+  return `${u.protocol}//${u.host}${u.pathname}${search}`;
 }
 
 /* ---------- network names ----------

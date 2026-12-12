@@ -226,6 +226,49 @@ section('network aliases come from the chain table (RT-X402IDX P3-6)');
   check('an alias table key cannot be an inherited property ("constructor" is just an unknown id)', NET.canonNetwork('constructor') === 'constructor');
 }
 
+section('URL length cap and the secret-parameter pass (RT-X402IDX P2-2)');
+{
+  const L = await import('../../community/x402-index/lib.mjs');
+  const idx = parsedOf(indexDoc());
+  // the worst case under the cap: as many case variants of a secret-looking name as 2048 characters hold
+  const variants = [];
+  for (let i = 0; i < 4096 && variants.join('&').length < 1990; i++) variants.push(`${[...'authorization'].map((c, j) => ((i >> (j % 12)) & 1 ? c.toUpperCase() : c)).join('')}=1`);
+  const worst = `https://shop.example/data?${variants.join('&')}&city=x`.slice(0, 2048);
+  check('the worst-case URL is at the cap and holds many case variants', worst.length <= 2048 && variants.length > 100, `${worst.length} chars, ${variants.length} variants`);
+  const time = (fn, n = 50) => { const t = process.hrtime.bigint(); for (let i = 0; i < n; i++) fn(); return Number(process.hrtime.bigint() - t) / 1e6 / n; };
+  const tS = time(() => IX.endpointKey(worst)), tC = time(() => L.endpointKey(worst));
+  check('server and pipeline key it in well under 20 ms (one pass)', tS < 20 && tC < 20 && IX.endpointKey(worst) === L.endpointKey(worst), `${tS.toFixed(2)} ms, ${tC.toFixed(2)} ms`);
+  check('the secret-looking parameters are dropped, the rest kept in order', /^https:\/\/shop\.example\/data\?(city=x)?$/.test(IX.endpointKey(worst)), IX.endpointKey(worst).slice(0, 100));
+  // an adversarial URL far above the cap (the report's 186 KB case): no key, immediately
+  const huge = `https://shop.example/data?${Array.from({ length: 8000 }, (_, i) => `${[...'authorization'].map((c, j) => ((i >> (j % 13)) & 1 ? c.toUpperCase() : c)).join('')}=1`).join('&')}`;
+  const tH = time(() => { IX.endpointKey(huge); L.endpointKey(huge); IX.originKey(huge); }, 20);
+  check('a 128 KB URL: no endpoint, path or origin key (unknown, fail closed), in under 5 ms', huge.length > 100_000 && IX.endpointKey(huge) === null && L.endpointKey(huge) === null && IX.originKey(huge) === null && tH < 5, `${huge.length} chars, ${tH.toFixed(3)} ms`);
+  const tF = time(() => IX.factsFor(idx, { url: huge, payTo: PAY_TO, network: 'base-sepolia', now: NOW }), 20);
+  const fh = IX.factsFor(idx, { url: huge, payTo: PAY_TO, network: 'base-sepolia', now: NOW });
+  check('factsFor on it: fast, nothing listed, every endpoint and host fact unknown', tF < 5 && fh.policy.listed === false && fh.policy.pay_to_seen_for_endpoint === null && fh.policy.pay_to_seen_for_host === null && fh.policy.pay_to_changed_days === null, `${tF.toFixed(3)} ms ${JSON.stringify(fh.policy)}`);
+  const exactly = `https://shop.example/data?${'a'.repeat(2048 - 'https://shop.example/data?'.length)}`;
+  check('2048 characters is keyed, 2049 is not (server and pipeline)', exactly.length === 2048 && IX.endpointKey(exactly) !== null && L.endpointKey(exactly) !== null && IX.endpointKey(`${exactly}b`) === null && L.endpointKey(`${exactly}b`) === null);
+  const t0 = Date.now();
+  const hostile = IX.parseIndex(JSON.stringify(indexDoc({ endpoints: [...indexDoc().endpoints, ...Array.from({ length: 20 }, () => ({ url: huge, key: huge, accepts: [] }))] })), { now: NOW });
+  check('an index whose entries carry such URLs parses fast and drops them', hostile.status === 'ok' && hostile.count === indexDoc().endpoints.length && Date.now() - t0 < 500, `${Date.now() - t0} ms`);
+  // the MCP tools refuse a url above 2048 characters before any work
+  const { createServer } = await import('../src/tools.js');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const server = createServer({});
+  const [ta, tb] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'leeway-x402-trust-test', version: '0.0.1' });
+  await Promise.all([server.connect(ta), client.connect(tb)]);
+  const { tools } = await client.listTools();
+  const urlMax = (t) => tools.find((x) => x.name === t)?.inputSchema?.properties?.url?.maxLength;
+  check('x402_pay, x402_quote and policy_explain advertise a 2048-character url', ['x402_pay', 'x402_quote', 'policy_explain'].every((t) => urlMax(t) === 2048), JSON.stringify(['x402_pay', 'x402_quote', 'policy_explain'].map(urlMax)));
+  const tE = Date.now();
+  let refused;
+  try { const r = await client.callTool({ name: 'policy_explain', arguments: { action: 'x402', value_usd: 0.01, url: huge } }); refused = Boolean(r.isError) && !/decision/.test(JSON.stringify(r.content ?? '')); } catch { refused = true; }
+  check('policy_explain with a 128 KB url is refused at the argument check, quickly', refused && Date.now() - tE < 2000, `${Date.now() - tE} ms`);
+  await client.close();
+}
+
 /* ================= signature and pin ================= */
 section('signed index, pinned publisher key, tampering');
 {
