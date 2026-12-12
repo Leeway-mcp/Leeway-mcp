@@ -129,6 +129,7 @@
     "test:image-claims": "node test/image-claims.js",
     "test:pypi-claims": "node test/pypi-claims.js",
     "test:templates-workflow": "node test/templates-workflow.js",
+    "test:testnet-canary": "node test/testnet-canary.js",
     "test:approval-pattern": "node test/approval-pattern.js",
     "test:try": "node test/try.js",
     "test:try-page": "node test/try-page.js",
