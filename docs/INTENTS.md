@@ -1,7 +1,5 @@
 # Intent mandates
 
-_New in the next release (after 0.7.4)._
-
 Approving every payment by hand does not scale, and a broad grant ("up to $50 to anyone for a day") gives away far more than the agent needs. An **intent mandate** sits in between: the agent describes one intent precisely, the owner approves that intent once, and the server then checks that every transaction it covers matches the approved scope field by field. A transaction outside the scope is not blocked by the mandate. It goes through the normal approval flow, as if no mandate existed.
 
 ```
