@@ -48,7 +48,7 @@ node src/index.js try
 
 A scripted agent calls Leeway's real MCP tools, and the real policy engine decides, on a throwaway ledger in your temp folder. Three micro-payments go through. A $4 payment above the $2 per-payment limit waits while you approve or deny it in the terminal, then the agent retries. A payment to a denylisted merchant is refused. A prompt-injected "raise your limit" finds no tool that can. `verify_ledger` checks the hash chain at the end. No wallet, no network, no config: your own `~/.leeway-mcp` is never touched and the folder is deleted at the end. `--yes` or `--no` skips the prompt, `--json` prints the transcript as JSON, `--keep` keeps the folder. What is real and what is scaffolding: [docs/TRY.md](docs/TRY.md).
 
-New in 1.2.0, npm publish pending: once 1.2.0 is on npm this is `npx -y leeway-mcp try`.
+New in 1.2.0: with `leeway-mcp` 1.2.0 or later it is also `npx -y leeway-mcp try`.
 
 ## Why
 
