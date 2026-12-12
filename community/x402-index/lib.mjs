@@ -63,6 +63,23 @@ export function endpointKey(raw) {
   return `${u.protocol}//${u.host}${u.pathname}${u.search}`;
 }
 
+/* ---------- network names ----------
+ * x402 v1 names and Leeway chain names with their CAIP-2 ids, so an observation in one form is the same observation as
+ * one in the other. The same table as server/src/x402-networks.js NETWORK_ALIASES (derived there from the server's chain
+ * list; server/test/x402-index.js checks this copy is identical). Kept as data here: the pipeline runs with plain node.
+ */
+export const NETWORK_ALIASES = Object.freeze({
+  arbitrum: 'eip155:42161', avalanche: 'eip155:43114', 'avalanche-fuji': 'eip155:43113', base: 'eip155:8453', 'base-sepolia': 'eip155:84532',
+  bsc: 'eip155:56', celo: 'eip155:42220', ethereum: 'eip155:1', gnosis: 'eip155:100', mode: 'eip155:34443', optimism: 'eip155:10',
+  polygon: 'eip155:137', 'polygon-amoy': 'eip155:80002', robinhood: 'eip155:4663', sepolia: 'eip155:11155111',
+});
+/** A network id in its canonical form (CAIP-2 for a known name), the id itself when unknown, null when not a token. */
+export const canonNetwork = (v) => {
+  if (typeof v !== 'string' || !/^[A-Za-z0-9:_.-]{1,100}$/.test(v)) return null;
+  const l = v.toLowerCase();
+  return Object.hasOwn(NETWORK_ALIASES, l) ? NETWORK_ALIASES[l] : /^eip155:\d+$/.test(l) ? l : v;
+};
+
 /* ---------- removals ----------
  * exclude.json: endpoints removed on request (README.md, "Corrections and takedown"). A host removes every endpoint
  * on it and on its subdomains; a URL removes that endpoint and every endpoint below its path (same origin).
@@ -428,4 +445,4 @@ export const BASE = {
 export const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const padTopic = (addr) => '0x' + lc(addr).replace(/^0x/, '').padStart(64, '0');
 export const topicAddress = (t) => '0x' + lc(t).slice(-40);
-export const isBaseNetwork = (n) => BASE.networks.includes(lc(n));
+export const isBaseNetwork = (n) => canonNetwork(n) === `eip155:${BASE.chainId}`;

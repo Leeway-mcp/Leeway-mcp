@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, FLAG_IDS, DAY_MS, UA, endpointKey, normOptions } from './lib.mjs';
+import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, FLAG_IDS, DAY_MS, UA, endpointKey, normOptions, canonNetwork } from './lib.mjs';
 import { signFile } from './sign.mjs';
 
 export const DEFAULTS = { maxEndpoints: 500, historyDays: 60, historyMax: 90, delistDays: 14, observationsMax: 20 };
@@ -70,7 +70,10 @@ const canonId = (v) => (typeof v === 'string' && /^0x[0-9a-fA-F]+$/.test(v) ? v.
 const DIGITS = /^\d{1,78}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const isoOk = (v) => (typeof v === 'string' && ISO_RE.test(v) ? v : null);
-const priceKey = (o) => `${lc(o.scheme)}|${o.network}|${canonId(o.asset)}`;
+// observations compare networks in CAIP-2 form (lib.mjs NETWORK_ALIASES, the server's table): "base" and "eip155:8453"
+// are one network, kept under the form first observed
+const netKey = (n) => canonNetwork(n) ?? n;
+const priceKey = (o) => `${lc(o.scheme)}|${netKey(o.network)}|${canonId(o.asset)}`;
 const earlier = (a, b) => (a && b ? (a < b ? a : b) : a ?? b ?? null);
 const later = (a, b) => (a && b ? (a > b ? a : b) : a ?? b ?? null);
 
@@ -102,7 +105,7 @@ export function mergePrices(prev, accepts, at, max = DEFAULTS.observationsMax) {
 /** Every (network, pay-to) the endpoint advertised (method 2.1.0), with its first and last observation. */
 export function mergePayTo(prev, accepts, at, max = DEFAULTS.observationsMax) {
   const m = new Map();
-  const key = (x) => `${x.network}|${canonId(x.pay_to)}`;
+  const key = (x) => `${netKey(x.network)}|${canonId(x.pay_to)}`;
   for (const x of Array.isArray(prev) ? prev : []) {
     if (!x || !x.network || typeof x.pay_to !== 'string' || !x.pay_to) continue;
     const e = { network: x.network, pay_to: canonId(x.pay_to), first_seen_at: isoOk(x.first_seen_at), last_seen_at: isoOk(x.last_seen_at) };
@@ -298,7 +301,7 @@ export function toCsv(doc) {
     const p = o.pay_to && isBaseNetwork(o.network) ? doc.pay_to[`base:${lc(o.pay_to)}`] : null;
     const lp = e.last_probe ?? {};
     // the observed price range of the first option's scheme, network and asset
-    const pr = (e.prices ?? []).find((x) => o.network && x.network === o.network && x.asset === canonId(o.asset) && (x.scheme ?? null) === (o.scheme ?? null));
+    const pr = (e.prices ?? []).find((x) => o.network && netKey(x.network) === netKey(o.network) && x.asset === canonId(o.asset) && (x.scheme ?? null) === (o.scheme ?? null));
     rows.push([e.url, e.sources.join(' '), e.listed_now, lp.at, lp.reachable, lp.http_status, lp.returned_402, lp.ms, lp.x402_version, o.scheme, o.network, o.asset, o.amount, o.pay_to, e.uptime_7d, e.returned_402_7d, e.probes_7d, e.price_changes_30d, e.pay_to_changes_30d, [...new Set(e.flags.map((f) => f.id))].join(' '), p?.age_days, p?.age_is_lower_bound, p?.payers_24h, p?.transfers_24h,
       e.first_seen_at, e.last_seen_at, pr?.min, pr?.max, (e.pay_to_seen ?? []).length, e.pay_to_last_changed_at, e.tls?.protocol, e.tls?.issuer, e.tls?.not_after].map(cell).join(','));
   }

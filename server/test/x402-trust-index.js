@@ -215,6 +215,17 @@ section('facts from the observations');
   check('uptime and the counts come after the deciding facts', all.indexOf('host pay-to changed') < all.indexOf('uptime 7d') || !all.includes('uptime 7d'), all);
 }
 
+section('network aliases come from the chain table (RT-X402IDX P3-6)');
+{
+  const NET = await import('../src/x402-networks.js');
+  const { CHAINS } = await import('../src/data.js');
+  check('every Leeway chain name and x402 v1 name has its CAIP-2 alias, sepolia included', Object.entries(CHAINS).every(([n, c]) => NET.NETWORK_ALIASES[n] === `eip155:${c.id}`) && NET.NETWORK_ALIASES.sepolia === 'eip155:11155111' && Object.keys(NET.X402_NETWORKS).filter((n) => !n.startsWith('eip155:')).every((n) => NET.NETWORK_ALIASES[n] === `eip155:${CHAINS[NET.X402_NETWORKS[n]].id}`));
+  const sep = parsedOf(indexDoc({ endpoints: [obs('https://sep.example/x', { extra: { accepts: [{ scheme: 'exact', network: 'eip155:11155111', asset: USDC_SEPOLIA, amount: '10000', pay_to: PAY_TO }], pay_to_seen: [{ network: 'eip155:11155111', pay_to: PAY_TO, first_seen_at: iso(60 * DAY), last_seen_at: iso(3600_000) }], prices: [] } })] }));
+  const fs1 = facts(sep, 'https://sep.example/x', { network: 'sepolia' });
+  check('a live "sepolia" option matches an observation on eip155:11155111', fs1.policy.pay_to_seen_for_endpoint === true && fs1.policy.pay_to_matches === true, JSON.stringify(fs1.policy));
+  check('an alias table key cannot be an inherited property ("constructor" is just an unknown id)', NET.canonNetwork('constructor') === 'constructor');
+}
+
 /* ================= signature and pin ================= */
 section('signed index, pinned publisher key, tampering');
 {
@@ -610,6 +621,10 @@ section('builder (build.mjs) observations, offline');
   for (const x of legacy.endpoints) { delete x.prices; delete x.pay_to_seen; delete x.pay_to_last_changed_at; delete x.first_seen_at; delete x.last_seen_at; delete x.tls; }
   const up = B.build({ crawlDoc: crawl, probeDoc: probe(t3, { payTo: OTHER, amount: '9000' }), prevIndex: legacy, now: new Date(Date.parse(t3)), exclude: { hosts: [], urls: [] } }).endpoints[0];
   check('a 2.0.0 index upgrades: the previous accepts seed the observations, the history gives the change time', up.prices[0].min === '9000' && up.prices[0].max === '12000' && up.pay_to_seen.length === 2 && up.pay_to_last_changed_at === t3 && up.first_seen_at === t1, JSON.stringify(up).slice(0, 600));
+  // RT-X402IDX P3-6: the builder compares networks with the server's table: a v1 name and its CAIP-2 id are one observation
+  const merged = B.mergePayTo(null, [{ network: 'base', pay_to: PAY_TO }, { network: 'eip155:8453', pay_to: PAY_TO.toUpperCase().replace('0X', '0x') }], t1);
+  const mergedP = B.mergePrices(null, [{ scheme: 'exact', network: 'base', asset: USDC_SEPOLIA, amount: '5' }, { scheme: 'exact', network: 'eip155:8453', asset: USDC_SEPOLIA, amount: '7' }], t1);
+  check('builder: "base" and "eip155:8453" are one pay-to observation and one price range', merged.length === 1 && mergedP.length === 1 && mergedP[0].min === '5' && mergedP[0].max === '7', JSON.stringify({ merged, mergedP }));
   const csv = B.toCsv(d3).split('\n');
   check('index.csv has the new columns', /first_seen_at,last_seen_at,price_min,price_max,pay_to_seen,pay_to_last_changed_at,tls_protocol,tls_issuer,tls_not_after$/.test(csv[0]));
 }

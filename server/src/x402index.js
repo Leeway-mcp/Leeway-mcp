@@ -49,6 +49,7 @@ import { fileURLToPath } from 'node:url';
 import { readConfigFile } from './configfile.js';
 import { withFileLock } from './lockfile.js';
 import { X402_INDEX_ERRORS } from './policy-core.js';
+import { canonNetwork } from './x402-networks.js';
 
 export const INDEX_SCHEMA = 'leeway-x402-index';
 export const INDEX_MAJOR = 2;
@@ -161,9 +162,8 @@ export const originKey = (raw) => { try { const u = new URL(String(raw)); return
 const PAY_TO_RE = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|[A-Za-z0-9]{20,64})$/;
 export const canonPayTo = (v) => (typeof v === 'string' && PAY_TO_RE.test(v) ? (/^0x/i.test(v) ? v.toLowerCase() : v) : null);
 const canonAsset = (v) => (typeof v === 'string' && /^[A-Za-z0-9:_.-]{1,100}$/.test(v) ? (/^0x[0-9a-fA-F]+$/.test(v) ? v.toLowerCase() : v) : null);
-// x402 v1 network names and their CAIP-2 ids, so an observation in one form matches a live 402 in the other
-const NETWORK_ALIASES = { base: 'eip155:8453', 'base-sepolia': 'eip155:84532', polygon: 'eip155:137', 'polygon-amoy': 'eip155:80002', avalanche: 'eip155:43114', 'avalanche-fuji': 'eip155:43113', ethereum: 'eip155:1', arbitrum: 'eip155:42161', optimism: 'eip155:10' };
-const canonNetwork = (v) => { if (typeof v !== 'string' || !/^[A-Za-z0-9:_.-]{1,100}$/.test(v)) return null; const l = v.toLowerCase(); return NETWORK_ALIASES[l] ?? (/^eip155:\d+$/.test(l) ? l : v); };
+// network names compare in CAIP-2 form (x402-networks.js NETWORK_ALIASES, derived from CHAINS), so an observation in
+// one form matches a live 402 or a Leeway chain name in another
 /**
  * A pay-to on a network: what pay-to facts compare. The same address on another network is another pay-to (a contract
  * or smart account at one address on one chain says nothing about that address on another). null when either is not

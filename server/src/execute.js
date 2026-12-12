@@ -16,7 +16,8 @@ import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { record, recordEvent, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
-import { x402IndexFacts, factsLine } from './x402index.js';
+import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
+import { X402_NETWORKS } from './x402-networks.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
 import { pinAllows } from './approvalpins.js';
 import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.js';
@@ -659,12 +660,8 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
 /* ---------------- x402 ---------------- */
 // Payment networks: Circle USDC pinned per chain in data.js (X402_USDC). x402 v2 names networks in CAIP-2 form
 // (eip155:<chainId>, decimal, no leading zero); the x402 v1 legacy names are accepted too. Execution must also be
-// enabled for the chain (mainnets only with LEEWAY_EXECUTION_CHAINS).
-const X402_LEGACY = ['base', 'base-sepolia', 'polygon', 'polygon-amoy', 'ethereum', 'sepolia', 'avalanche'];
-const X402_NETWORKS = Object.freeze(Object.fromEntries([
-  ...Object.keys(X402_USDC).map((c) => [`eip155:${CHAINS[c].id}`, c]),
-  ...X402_LEGACY.map((c) => [c, c]),
-]));
+// enabled for the chain (mainnets only with LEEWAY_EXECUTION_CHAINS). The table is x402-networks.js X402_NETWORKS, the
+// same one the x402 index compares networks with.
 /** The Leeway chain an x402 network id names (CAIP-2 or legacy), or null. */
 export const x402Chain = (network) => (typeof network === 'string' && Object.hasOwn(X402_NETWORKS, network) ? X402_NETWORKS[network] : null);
 // upto (x402 v2, EVM): Permit2 permitWitnessTransferFrom to the x402UptoPermit2Proxy. Both pinned; the proxy is

@@ -96,6 +96,9 @@ let refused = null;
 try { await L.guardedGet('http://127.0.0.1/x'); } catch (e) { refused = e.code; }
 check('guardedGet refuses before connecting', refused === 'EREFUSED_URL');
 check('M2/I5: the endpoint key drops the fragment and secret-looking query parameters', L.endpointKey('https://a.example/p?api_key=1&city=x&Token=2&SIG=3&key=4&page=2#frag') === 'https://a.example/p?city=x&page=2');
+{
+  check('P3-6: network names compare in CAIP-2 form (v1 names, Leeway chain names)', L.canonNetwork('base') === 'eip155:8453' && L.canonNetwork('Sepolia') === 'eip155:11155111' && L.canonNetwork('eip155:84532') === 'eip155:84532' && L.canonNetwork('solana:x') === 'solana:x' && L.canonNetwork('a b') === null && L.isBaseNetwork('eip155:8453') && L.isBaseNetwork('Base'));
+}
 
 /* ================= crawl ================= */
 section('crawl: sources, terms, paging, merging');

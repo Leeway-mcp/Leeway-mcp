@@ -92,6 +92,10 @@ check('a path (Windows or POSIX) or a file: URL is a file source', ['C:\\data\\i
 const keys = ['https://API.Example.com:443/v1/x?b=2&a=1#frag', 'https://user:pw@example.com/p', 'https://xn--bcher-kva.example/p', 'https://bücher.example/p', 'http://example.com:8080/a/../b', 'https://example.com', 'ftp://example.com/x', 'not a url'];
 check('the server and community/x402-index compute the same endpoint key', keys.every((k) => IX.endpointKey(k) === community.endpointKey(k)), keys.map((k) => `${IX.endpointKey(k)} | ${community.endpointKey(k)}`).join('\n'));
 check('the key drops the fragment, credentials and the default port, keeps path and query', IX.endpointKey('https://API.Example.com:443/v1/x?b=2#f') === 'https://api.example.com/v1/x?b=2' && IX.endpointKey('https://u:p@e.example/p') === 'https://e.example/p');
+{
+  const { NETWORK_ALIASES } = await import('../src/x402-networks.js');
+  check('community/x402-index uses the server\'s network table (derived from the chain list)', JSON.stringify(community.NETWORK_ALIASES) === JSON.stringify(NETWORK_ALIASES) && ['base', 'BASE', 'eip155:8453'].every((n) => community.isBaseNetwork(n)) && !community.isBaseNetwork('base-sepolia'), JSON.stringify(community.NETWORK_ALIASES));
+}
 
 const parsed = IX.parseIndex(JSON.stringify(indexDoc()), { now: NOW });
 check('a valid index parses: endpoints by key, pay-to by base:<address>', parsed.status === 'ok' && parsed.count === 6 && parsed.payTo.size === 2);
