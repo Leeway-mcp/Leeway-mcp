@@ -678,7 +678,8 @@ switch (cmd) {
     if (argv[1] === 'verify-export') {
       // checks an export against its manifest (ledgerexport.js verifyExportManifest): file hash and size, the Ed25519
       // signature, whose key signed it (--key pinned, or an issuer key in the owner's key document, --keys), and with
-      // --ledger that a copy of the ledger holds the head the manifest names. Exit 0 when valid, 1 when not
+      // --ledger that a copy of the ledger holds the head the manifest names and that the file is exactly the export
+      // rebuilt from that copy (every row, column and total). Exit 0 when valid, 1 when not
       try {
         const file = argv[2] && !argv[2].startsWith('--') ? argv[2] : null;
         if (!file) throw new Error('usage: leeway-mcp ledger verify-export <file> [--manifest <file>] [--key <owner key|fingerprint>] [--keys <key document>] [--ledger <ledger.jsonl>] [--json]');

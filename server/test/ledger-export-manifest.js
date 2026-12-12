@@ -150,6 +150,73 @@ const v11 = await verify(signed, ex.data, { key: fpOf(issuer), ledger: entries.s
 check('verify --ledger: a shorter ledger copy fails', !v11.ok && v11.checks.find((c) => c.id === 'ledger').status === 'fail');
 const alt = entries.map((e) => ({ ...e })); alt[3].valueUsd = 31;
 check('verify --ledger: an edited ledger copy fails', !(await verify(signed, ex.data, { key: fpOf(issuer), ledger: alt.map((e) => JSON.stringify(e)).join('\n') })).ok);
+
+/* ---------------- --ledger: the export is rebuilt from the ledger copy and compared (RT-15 B-P1-1) ---------------- */
+const st0 = (v, id) => v.checks.find((c) => c.id === id)?.status;
+check('manifest v2: version 2 and rows_sha256 over the [seq, entry_hash] pairs of the rows, in order', signed.payload.version === 2 && signed.payload.rows_sha256 === createHash('sha256').update(JSON.stringify(ex.export.rows.map((r) => [r.seq, r.entry_hash]))).digest('hex') && signed.payload.rows_sha256 === E.rowsDigest(ex.export.rows));
+check('verify --ledger: the rebuilt export is the file byte for byte; rows_sha256 and the totals match (all pass, valid)', v10.verdict === 'valid' && st0(v10, 'rows') === 'pass' && st0(v10, 'rows-digest') === 'pass' && st0(v10, 'totals') === 'pass', JSON.stringify(v10.checks.filter((c) => c.status !== 'pass')));
+check('verify without --ledger: rows "skip", saying the numbers are only as trustworthy as the signing key', st0(v1, 'rows') === 'skip' && /only as trustworthy/.test(v1.checks.find((c) => c.id === 'rows').detail));
+// a re-signed manifest over an edited file: the signer holds the issuer key, so file, signature and key pass
+const resign = (data, xo = ex.export, format = 'csv', key = issuer) => E.signManifest(E.buildManifest(xo, data, { format, now: NOW }), key, 'issuer');
+const lowered = ex.data.replace(`,30,${TX(2)}`, `,3,${TX(2)}`);
+const vLow = await verify(resign(lowered), lowered, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a lowered USD value in a re-signed CSV fails "rows" and names usd_value (file, signature, key pass)', lowered !== ex.data && !vLow.ok && st0(vLow, 'file') === 'pass' && st0(vLow, 'key') === 'pass' && st0(vLow, 'rows') === 'fail' && /usd_value/.test(vLow.checks.find((c) => c.id === 'rows').detail), JSON.stringify(vLow.checks.find((c) => c.id === 'rows')));
+const vLowNoLedger = await verify(resign(lowered), lowered, { key: fpOf(issuer) });
+check('verify without --ledger: the same re-signed file passes (the documented limit: the key holder is trusted)', vLowNoLedger.ok && st0(vLowNoLedger, 'rows') === 'skip');
+// the edited rows and totals rendered by the export code itself, and a manifest made for them
+const doctor = (mut) => { const x2 = structuredClone(ex.export); mut(x2); const tot = E.sumDecimal(x2.rows.filter((r) => ['spend', 'mandate_used'].includes(r.kind)).map((r) => r.usd_value)); x2.totals.usd_exact = tot; return x2; };
+for (const [name, mut, col] of [
+  ['counterparty', (x2) => { x2.rows.find((r) => r.seq === sKey.seq).counterparty = R1.replace('1111', '2222'); }, 'counterparty'],
+  ['amount', (x2) => { x2.rows.find((r) => r.seq === sPass.seq).amount = '3'; }, 'amount'],
+  ['asset', (x2) => { x2.rows.find((r) => r.seq === sPass.seq).asset = 'DAI'; }, 'asset'],
+  ['entry hash', (x2) => { x2.rows.find((r) => r.seq === sTg.seq).entry_hash = 'f'.repeat(64); }, 'entry_hash'],
+  ['seq', (x2) => { x2.rows.find((r) => r.seq === sTg.seq).seq = 99; }, 'seq'],
+]) {
+  for (const format of ['csv', 'json', 'ndjson']) {
+    const x2 = doctor(mut);
+    const data = format === 'csv' ? E.toCsv(x2) : format === 'json' ? E.toJson(x2) : E.toNdjson(x2);
+    const v = await verify(resign(data, x2, format), data, { key: fpOf(issuer), ledger: ledgerText });
+    check(`verify --ledger: a changed ${name} in a re-signed ${format.toUpperCase()} export fails "rows"${col ? ` (names ${col})` : ''}`, !v.ok && st0(v, 'rows') === 'fail' && new RegExp(col).test(v.checks.find((c) => c.id === 'rows').detail), JSON.stringify(v.checks.find((c) => c.id === 'rows')));
+  }
+}
+const xDrop = doctor((x2) => { x2.rows = x2.rows.filter((r) => r.seq !== sPass.seq); x2.header.rows = x2.rows.length; x2.totals.spends--; });
+const dDrop = E.toCsv(xDrop), vDrop = await verify(resign(dDrop, xDrop), dDrop, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a row left out of a re-signed export fails rows, rows_sha256 and totals', !vDrop.ok && st0(vDrop, 'rows') === 'fail' && st0(vDrop, 'rows-digest') === 'fail' && st0(vDrop, 'totals') === 'fail', JSON.stringify(vDrop.checks.filter((c) => c.status === 'fail').map((c) => c.id)));
+const mTot = resign(ex.data); mTot.payload.totals = { ...mTot.payload.totals, usd: '12' };
+const vTot = await verify(E.signManifest({ ...mTot.payload, signer: undefined }, issuer, 'issuer'), ex.data, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: manifest totals that are not the ledger\'s fail "totals" (the file itself unchanged)', !vTot.ok && st0(vTot, 'totals') === 'fail' && st0(vTot, 'rows') === 'pass');
+const mDig = resign(ex.data); mDig.payload.rows_sha256 = 'a'.repeat(64);
+const vDig = await verify(E.signManifest({ ...mDig.payload, signer: undefined }, issuer, 'issuer'), ex.data, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a rows_sha256 that names other rows fails "rows-digest"', !vDig.ok && st0(vDig, 'rows-digest') === 'fail');
+const mNoDig = resign(ex.data); delete mNoDig.payload.rows_sha256;
+check('verify: a v2 manifest without rows_sha256 fails the format check', !(await verify(E.signManifest({ ...mNoDig.payload, signer: undefined }, issuer, 'issuer'), ex.data, { key: fpOf(issuer) })).ok);
+// a ledger copy that kept growing after the export: the export is rebuilt from its first head_seq entries
+const more = { seq: entries.length + 1, at: at(14, 9), day: '2026-11-14', valueUsd: 9, counterparty: R1, memo: 'tx on base', approvedBy: 'policy', chain: 'base', tool: 'tx', asset: 'USDC', amount: '9', prev: HEAD };
+more.hash = createHash('sha256').update(canonical(more)).digest('hex');
+const vGrown = await verify(signed, ex.data, { key: fpOf(issuer), ledger: ledgerText + JSON.stringify(more) + '\n' });
+check('verify --ledger: a ledger copy with later entries still rebuilds the export as it was (pass)', vGrown.verdict === 'valid' && st0(vGrown, 'rows') === 'pass', JSON.stringify(vGrown.checks.filter((c) => c.status !== 'pass')));
+// filters and ranges are rebuilt from the manifest
+const exF = E.exportLedger({ format: 'ndjson', since: '2026-11-11', until: '2026-11-11', agent: '@evil', spendsOnly: true, now: NOW });
+const vF = await verify(resign(exF.data, exF.export, 'ndjson'), exF.data, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: an export with a range, an agent and --spends rebuilds from the manifest\'s range and filter (pass)', exF.export.rows.length === 1 && vF.verdict === 'valid', JSON.stringify(vF.checks.filter((c) => c.status !== 'pass')));
+const mWide = resign(exF.data, exF.export, 'ndjson'); mWide.payload.filter = { ...mWide.payload.filter, agent: null };
+const vWide = await verify(E.signManifest({ ...mWide.payload, signer: undefined }, issuer, 'issuer'), exF.data, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a manifest whose filter does not match the file\'s rows fails', !vWide.ok && st0(vWide, 'rows') === 'fail');
+// PDF: rendered again from the ledger copy (its creation date is the export's generated_at), and rows_sha256
+const exP = E.exportLedger({ format: 'pdf', now: NOW });
+const mP = resign(exP.data, exP.export, 'pdf');
+const vP = await verify(mP, exP.data, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a PDF export is rendered again from the ledger copy and matches (valid)', vP.verdict === 'valid' && st0(vP, 'rows') === 'pass' && st0(vP, 'rows-digest') === 'pass', JSON.stringify(vP.checks.filter((c) => c.status !== 'pass')));
+const xP2 = doctor((x2) => { x2.rows.find((r) => r.seq === sPass.seq).usd_value = 3; });
+const dP2 = E.toPdf(xP2, { now: NOW }), vP2 = await verify(resign(dP2, xP2, 'pdf'), dP2, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a re-signed PDF with a changed value fails "rows"', !vP2.ok && st0(vP2, 'rows') === 'fail' && st0(vP2, 'file') === 'pass');
+// v1 manifests (before rows_sha256): still read, reported as weaker, and still compared with a ledger copy
+const v1Of = (data, xo = ex.export) => { const m = E.buildManifest(xo, data, { format: 'csv', now: NOW }); delete m.rows_sha256; return E.signManifest({ ...m, version: 1 }, issuer, 'issuer'); };
+const vOld = await verify(v1Of(ex.data), ex.data, { key: fpOf(issuer), ledger: ledgerText });
+check('verify: a v1 manifest still verifies (its own v1 signing context) but is a warning ("version"), and its rows are compared', vOld.ok && vOld.verdict === 'valid-with-warnings' && st0(vOld, 'version') === 'warn' && st0(vOld, 'rows') === 'pass' && st0(vOld, 'signature') === 'pass', JSON.stringify(vOld.checks.filter((c) => c.status !== 'pass')));
+const vOldBad = await verify(v1Of(lowered), lowered, { key: fpOf(issuer), ledger: ledgerText });
+check('verify --ledger: a v1 manifest over an edited file fails "rows" too (no downgrade around the comparison)', !vOldBad.ok && st0(vOldBad, 'rows') === 'fail');
+check('verify: an unknown manifest version is refused', !(await verify(E.signManifest({ ...resign(ex.data).payload, signer: undefined, version: 3 }, issuer, 'issuer'), ex.data, { key: fpOf(issuer) })).ok);
 check('verify: a manifest of another type is refused', !(await verify({ payload: { ...signed.payload, type: 'leeway.verified.keys' }, signature: signed.signature }, ex.data, {})).ok);
 
 /* ---------------- CLI: --out writes the manifest; verify-export ---------------- */
@@ -174,7 +241,14 @@ const c3b = cli(['ledger', 'export', '--format', 'ndjson', '--since', '2026-11-1
 check('CLI: --from / --to give the same rows as --since / --until', c3b.status === 0 && c3b.stdout.split('\n').filter((l) => l.includes('"type":"row"')).join('\n') === fs.readFileSync(o1, 'utf8').split('\n').filter((l) => l.includes('"type":"row"')).join('\n'));
 check('CLI: --since and --from together are refused', /same option/.test(cli(['ledger', 'export', '--since', '7d', '--from', '7d']).stderr));
 const vOk = cli(['ledger', 'verify-export', o1, '--key', fpOf(issuer), '--ledger', LOG]);
-check('CLI verify-export: VALID with the key pinned and the ledger copy (exit 0)', vOk.status === 0 && /^VALID:/.test(vOk.stdout) && /pass ledger/.test(vOk.stdout), vOk.stdout + vOk.stderr);
+check('CLI verify-export: VALID with the key pinned and the ledger copy (exit 0), the rows compared', vOk.status === 0 && /^VALID:/.test(vOk.stdout) && /pass ledger/.test(vOk.stdout) && /pass rows:/.test(vOk.stdout), vOk.stdout + vOk.stderr);
+const o1t = path.join(outDir, 'tampered.ndjson');
+const tampered = fs.readFileSync(o1, 'utf8').replace('"usd_value":1,', '"usd_value":0.5,');
+fs.writeFileSync(o1t, tampered);
+const { signer: _signer, ...p3 } = m3.payload;
+fs.writeFileSync(`${o1t}.manifest.json`, JSON.stringify(E.signManifest({ ...p3, export: { ...p3.export, sha256: createHash('sha256').update(tampered).digest('hex'), bytes: Buffer.byteLength(tampered) } }, issuer, 'issuer')));
+const vT = cli(['ledger', 'verify-export', o1t, '--key', fpOf(issuer), '--ledger', LOG]);
+check('CLI verify-export --ledger: a re-signed export with a changed value is INVALID (exit 1) and names the column', tampered !== fs.readFileSync(o1, 'utf8') && vT.status === 1 && /^INVALID:/.test(vT.stdout) && /pass file/.test(vT.stdout) && /fail rows: .*usd_value/.test(vT.stdout), vT.stdout);
 const vJson = JSON.parse(cli(['ledger', 'verify-export', o1, '--json']).stdout);
 check('CLI verify-export --json: no key pinned is valid-with-warnings', vJson.ok && vJson.verdict === 'valid-with-warnings');
 fs.appendFileSync(o1, '{"type":"row","counterparty":"added later"}\n');

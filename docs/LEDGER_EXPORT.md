@@ -110,15 +110,17 @@ What the export does **not** prove: that the ledger is complete. The chain shows
 With `--out` (or `--manifest`) the export gets a manifest next to it, `november.csv.manifest.json`:
 
 ```json
-{ "payload": { "type": "leeway.ledger.export-manifest", "version": 1, "id": "lx_…", "created_at": "2026-12-01T09:00:00.000Z",
+{ "payload": { "type": "leeway.ledger.export-manifest", "version": 2, "id": "lx_…", "created_at": "2026-12-01T09:00:00.000Z",
     "export": { "format": "csv", "export_format": "leeway-ledger-export/v2", "file": "november.csv", "bytes": 48213, "sha256": "…" },
     "ledger": { "verified": true, "entries": 214, "head_seq": 214, "head_hash": "6c1f…" },
-    "range": { … }, "filter": { … }, "rows": 96, "totals": { "spends": 61, "usd": "1834.5" },
+    "range": { … }, "filter": { … }, "rows": 96, "rows_sha256": "…", "totals": { "spends": 61, "usd": "1834.5" },
     "signer": { "alg": "Ed25519", "role": "issuer", "public_key": "…", "fingerprint": "AB:CD:…" } },
   "signature": { "alg": "Ed25519", "public_key": "…", "value": "…" } }
 ```
 
-The signature is Ed25519 over the line `leeway-ledger-export/v1/manifest` and the canonical JSON of the payload (the scheme of [Leeway Verified](VERIFIED.md) documents, with its own context line, so a manifest signature is never valid for a statement or a key document). The signer is in the payload, so it is signed too.
+`rows_sha256` (manifest v2) is the SHA-256 of the JSON array of `[seq, entry_hash]` pairs of the export's rows, in order: it names exactly which ledger entries the export holds, whatever the file format. A v1 manifest (made before it) is still read, with a `version` warning.
+
+The signature is Ed25519 over the line `leeway-ledger-export/v2/manifest` (v1: `…/v1/manifest`) and the canonical JSON of the payload (the scheme of [Leeway Verified](VERIFIED.md) documents, with its own context line, so a manifest signature is never valid for a statement or a key document). The signer is in the payload, so it is signed too.
 
 An auditor checks it, on any machine, without Leeway's configuration:
 
@@ -136,10 +138,19 @@ leeway-mcp ledger verify-export november.csv \
 | `key` | The signing key is the pinned one (`--key`: the owner key, or the issuer key itself), or an issuer key in force (not revoked, not rotated out at `created_at`) in the owner's [key document](VERIFIED.md) (`--keys`, the document the owner publishes at `/.well-known/leeway-verified.json`) signed by the pinned owner key. Nothing pinned is a warning |
 | `ledger-state` | The export was made from a verified ledger. An export made with `--allow-broken` **fails** here (the file matches, but it is not evidence that its entries are genuine); one made with `--allow-rewound` is a warning |
 | `ledger` | With `--ledger <copy of ledger.jsonl>`: the copy's hash chain verifies and holds the manifest's head entry with that hash (later entries are fine: the ledger only grows). Skipped without a copy |
+| `rows-digest` | With `--ledger`, manifest v2: `rows_sha256` is the digest of the entries the copy's first `head_seq` entries give for the manifest's range and filter |
+| `totals` | With `--ledger`: the manifest's row count, spend count and USD total are those of that rebuilt export |
+| `rows` | With `--ledger`: the export is rebuilt from the copy (its first `head_seq` entries, the manifest's range and filter, the same code that made the export) and rendered in the manifest's format; the file must be that export **byte for byte**: every row and column (seq, entry hash, counterparty, asset, amount, USD value, …), the totals, the header and the footer. On a difference it names the first row and the columns that differ. A PDF is rendered again too (its creation date is the export's `generated_at`). Skipped without a copy, saying so |
+| `version` | A v1 manifest: a warning (no `rows_sha256`); with `--ledger` its file is still rebuilt and compared |
 
 Exit 0 when nothing fails, 1 otherwise; `--json` prints the checks.
 
-**What it shows and what it does not.** The manifest binds the file to a ledger head and to a key: an edited row, a different file or a different head fails. It does not show that the ledger is complete (see above), and an issuer-key signature shows only that the export was made where that key is: the issuer key sits in the state directory unencrypted (as for Verified attestations), so anything that can read that directory can sign with it. For the strongest statement use `--sign owner` (the owner key, passphrase-protected, typed in a terminal).
+**What it shows and what it does not.**
+
+- **Without `--ledger`**, a pass shows that the file is the one the manifest describes (same SHA-256 and size) and that the manifest was signed by the key you anchored. It does **not** show that the rows, amounts or totals are the ledger's: whoever holds the signing key can sign a manifest for any file, including one with edited numbers. The file's content is exactly as trustworthy as that key's holder.
+- **With `--ledger <copy>`**, a pass also shows that the copy's hash chain holds the manifest's head, and that the file is exactly the export Leeway's own code makes from the copy's first `head_seq` entries for the manifest's range and filter: no row added, left out or changed, and the same totals. That is a statement about the copy you were given: it is evidence about the owner's ledger only if the copy is (compare its head with one you kept, see above).
+- **An issuer-key signature** shows only that the manifest was signed where the Leeway Verified issuer key is: that key sits in the state directory unencrypted (as for Verified attestations), so any process that can read that directory, the agent included, can sign with it. It does not show that the owner made or approved the export. `--sign owner` (the owner key, passphrase-protected, typed in a terminal) shows that someone with the owner passphrase signed it. Neither signature makes the numbers true: only the comparison with a ledger copy (`--ledger`) checks them.
+- Neither shows that the ledger is complete (see above).
 
 ## The MCP tool `ledger_export`
 

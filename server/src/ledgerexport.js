@@ -40,6 +40,13 @@ const INFER_MS = 15 * 60 * 1000;
 /** The MCP tool's rate limit: at most `max` calls per `windowMs` per agent (the export re-reads nothing, but it renders). */
 export const RATE = { max: 6, windowMs: 60_000 };
 const round2 = (n) => Math.round(n * 100) / 100;
+const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const PRIVACY = 'contains counterparties and amounts: share it like a bank statement';
+/**
+ * The rows of an export as one digest: SHA-256 of the JSON array of [seq, entry_hash] pairs, in row order. The manifest
+ * (v2) carries it, so it names which ledger entries the export holds, whatever the file's format.
+ */
+export const rowsDigest = (rows) => sha256Hex(Buffer.from(JSON.stringify(rows.map((r) => [r.seq, r.entry_hash])), 'utf8'));
 
 /* ---------------- decimals: no float rounding, no exponent ---------------- */
 /**
@@ -288,6 +295,20 @@ export function verifiedSnapshot() {
 export const _resetExportCache = () => { cached = null; rateState.clear(); };
 
 /**
+ * Which entries a range and filter select (buildExport, and verify-export rebuilding an export from a ledger copy):
+ * `from` / `to` in ms (from null: open), `agent` (null: all), spends only, from a seq on. An entry whose time cannot be
+ * read is kept only when `keepUndated` (a forensic export of a broken ledger: it is evidence).
+ */
+function rangePick({ from = null, to, agent = null, spendsOnly = false, fromSeq = null, keepUndated = false }) {
+  return (e) => {
+    const at = Date.parse(e.at);
+    const timeOk = Number.isFinite(at) ? (from == null || at >= from) && at <= to : keepUndated;
+    return timeOk && (agent == null || clean(e.agentId ?? '', 32) === agent) && (!spendsOnly || isSpend(e)) && (fromSeq == null || e.seq >= fromSeq);
+  };
+}
+const verifiedFooter = (head) => `run \`leeway-mcp ledger verify\` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head ${head.hash} at entry ${head.seq}, or a later head whose chain still holds every entry hash listed here`;
+
+/**
  * The export as data: header, rows (filtered), totals of the spends among them, footer. Refuses (throws) when the ledger
  * fails verification (code LEDGER_UNVERIFIED) or went backwards (code LEDGER_REWOUND, unless `allowRewound`: then the
  * header carries a warning). `agent`: only that agent's entries; `spendsOnly`: spends only; `fromSeq`: entries from
@@ -321,11 +342,7 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
     if (it.problem) return `BROKEN: ${clean(it.problem, 120)}`;
     return it.line < audit.firstBadSeq ? 'verified' : `unanchored (after the break at entry ${audit.firstBadSeq})`;
   } : undefined;
-  const inRange = (e) => {
-    const at = Date.parse(e.at);
-    const timeOk = Number.isFinite(at) ? (from == null || at >= from) && at <= to : Boolean(audit);
-    return timeOk && (ag == null || clean(e.agentId ?? '', 32) === ag) && (!spendsOnly || isSpend(e)) && (fromSeq == null || e.seq >= fromSeq);
-  };
+  const inRange = rangePick({ from, to, agent: ag, spendsOnly, fromSeq, keepUndated: Boolean(audit) });
   const picked = exportRows(entries, inRange, status ? { statusOf: status } : {});
   const head = audit ? { seq: audit.count, hash: clean(audit.items.at(-1)?.entry?.hash ?? '', 64) } : snapshot.count ? { seq: snapshot.count, hash: snapshot.head } : { seq: 0, hash: snapshot.head };
   const brokenLines = audit ? audit.items.filter((it) => it.problem).map((it) => it.line) : [];
@@ -343,14 +360,14 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
     range: { since: from == null ? null : new Date(from).toISOString(), until: new Date(to).toISOString(), timezone: 'UTC' },
     filter: { agent: ag, spends_only: Boolean(spendsOnly), ...(fromSeq != null && { from_seq: fromSeq }) },
     rows: picked.length,
-    privacy: 'contains counterparties and amounts: share it like a bank statement',
+    privacy: PRIVACY,
   };
   const rows = picked.map((x) => x.row);
   const sums = totals(picked.filter((x) => x.spend).map((x) => x.row));
   const footer = {
     verify: audit
       ? `this export was made from a ledger that FAILS verification (first bad entry ${audit.firstBadSeq}): only entries 1..${audit.verifiedThrough.seq} (head ${audit.verifiedThrough.hash}) verify; \`leeway-mcp ledger verify\` names the break`
-      : `run \`leeway-mcp ledger verify\` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head ${head.hash} at entry ${head.seq}, or a later head whose chain still holds every entry hash listed here`,
+      : verifiedFooter(head),
     head_hash: head.hash,
   };
   return { header, columns: COLUMNS, rows, totals: sums, footer };
@@ -481,7 +498,8 @@ export function exportLedger({ format = 'csv', ...opts } = {}) {
   if (format === 'csv') return { format, data: toCsv(x), export: x };
   if (format === 'json') return { format, data: toJson(x), export: x };
   if (format === 'ndjson') return { format, data: toNdjson(x), export: x };
-  return { format, data: toPdf(x, { now: opts.now }), export: x };
+  // the PDF's creation date is the export's generated_at, so verify-export can render the same bytes from a ledger copy
+  return { format, data: toPdf(x, { now: Date.parse(x.header.generated_at) }), export: x };
 }
 
 /* ---------------- --out: where an export may be written ---------------- */
@@ -576,14 +594,15 @@ export function ledgerExportTool({ format = 'csv', since, until, fromSeq, agent 
 /* ---------------- the export manifest (signed) ---------------- */
 // `leeway-mcp ledger export --out f` writes f.manifest.json next to the export: the file's SHA-256 and size, the ledger
 // head the export was made from (entry count and hash), whether that ledger verified, the range, the filter and the
-// totals, signed with Ed25519 over the context line "leeway-ledger-export/v1/manifest\n" and the canonical payload
+// totals, signed with Ed25519 over the context line "leeway-ledger-export/v<version>/manifest\n" and the canonical payload
 // (verified-core.js signingBytes: the same scheme as Leeway Verified documents, with its own context, so a manifest
 // signature is never a valid signature over a statement or a key document and the other way round). The signer is the
 // Leeway Verified issuer key (listed in the owner-signed key document an auditor can fetch) or the owner key itself
 // (owner passphrase); `--sign none` writes it unsigned (the file hash still binds it, nothing shows who made it).
-// `leeway-mcp ledger verify-export` checks all of it, and with --ledger that the ledger holds that head.
+// Since v2 the manifest also carries rows_sha256: the SHA-256 of the [seq, entry_hash] pairs of the rows, in order.
+// `leeway-mcp ledger verify-export` checks all of it; with --ledger, that a ledger copy holds that head and that the file
+// is exactly the export rebuilt from that copy (same range, filter and code): every row, column and total.
 export const MANIFEST_TYPE = EXPORT_MANIFEST_TYPE, MANIFEST_VERSION = EXPORT_MANIFEST_VERSION;
-const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const spkiOf = (key) => crypto.createPublicKey(key).export({ format: 'der', type: 'spki' });
 /** The manifest payload (unsigned) for an export `x` (buildExport) rendered as `data` (string or Buffer). */
 export function buildManifest(x, data, { format, file = null, now = Date.now() } = {}) {
@@ -603,6 +622,7 @@ export function buildManifest(x, data, { format, file = null, now = Date.now() }
     range: h.range,
     filter: h.filter,
     rows: h.rows,
+    rows_sha256: rowsDigest(x.rows),
     totals: { spends: x.totals.spends, usd: x.totals.usd_exact ?? decimalString(x.totals.usd) },
   };
   canonicalize(payload); // throws on anything that is not plain JSON
@@ -623,11 +643,74 @@ export function signManifest(payload, privateKey, role = 'issuer') {
 export const manifestPathFor = (out) => `${out}.manifest.json`;
 
 const isHex64 = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+/** Manifest versions verify-export reads: v1 (no rows_sha256: reported as weaker) and the current one. */
+export const MANIFEST_VERSIONS = [1, MANIFEST_VERSION];
+
+/**
+ * The export a manifest describes, rebuilt from a ledger copy (text; its chain already checked up to the manifest's
+ * head): the first head_seq entries, the manifest's range and filter, the same exportRows and totals code as the export
+ * itself, and the header and footer the export carries. Throws when the manifest's range or filter cannot be used.
+ */
+function rebuildExport(p, ledgerText) {
+  const r = p.range, f = p.filter;
+  if (!r || typeof r !== 'object' || Array.isArray(r) || !f || typeof f !== 'object' || Array.isArray(f)) throw new Error('the manifest has no range or filter');
+  const to = typeof r.until === 'string' ? Date.parse(r.until) : NaN, from = r.since == null ? null : typeof r.since === 'string' ? Date.parse(r.since) : NaN;
+  if (!Number.isFinite(to) || (from != null && !Number.isFinite(from))) throw new Error('the manifest\'s range is not a pair of times');
+  if (!(f.agent == null || typeof f.agent === 'string') || typeof f.spends_only !== 'boolean' || !(f.from_seq == null || Number.isSafeInteger(f.from_seq))) throw new Error('the manifest\'s filter is malformed');
+  if (p.ledger.entries !== p.ledger.head_seq) throw new Error(`the manifest says the ledger had ${p.ledger.entries} entries but names entry ${p.ledger.head_seq} as its head`);
+  if (typeof p.export.export_format !== 'string' || typeof p.export.generated_at !== 'string' || !Number.isFinite(Date.parse(p.export.generated_at))) throw new Error('the manifest has no export_format or generated_at');
+  const entries = String(ledgerText).split('\n').filter((l) => l.trim()).slice(0, p.ledger.head_seq).map((l) => JSON.parse(l));
+  const picked = exportRows(entries, rangePick({ from, to, agent: f.agent ?? null, spendsOnly: f.spends_only, fromSeq: f.from_seq ?? null }));
+  const rows = picked.map((x) => x.row);
+  const head = { seq: p.ledger.head_seq, hash: p.ledger.head_hash };
+  return {
+    header: {
+      format: p.export.export_format, generated_at: p.export.generated_at,
+      ledger: { verified: true, entries: p.ledger.entries, head_seq: head.seq, head_hash: head.hash, ...(p.ledger.warning && { warning: p.ledger.warning }) },
+      range: r, filter: f, rows: rows.length, privacy: PRIVACY,
+    },
+    columns: COLUMNS, rows, totals: totals(picked.filter((x) => x.spend).map((x) => x.row)),
+    footer: { verify: verifiedFooter(head), head_hash: head.hash },
+  };
+}
+const renderAs = (format, x) => {
+  if (format === 'csv') return Buffer.from(toCsv(x), 'utf8');
+  if (format === 'json') return Buffer.from(toJson(x), 'utf8');
+  if (format === 'ndjson') return Buffer.from(toNdjson(x), 'utf8');
+  if (format === 'pdf') return toPdf(x, { now: Date.parse(x.header.generated_at) });
+  throw new Error(`unknown export format "${format}"`);
+};
+// a minimal CSV line split (quotes, no line breaks inside a cell): for naming the columns that differ only
+const csvFields = (l) => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; };
+/** Where a file differs from the export rebuilt from the ledger: the first row and its columns, or the part that differs. Names columns and the ledger's seq only, never the file's values. */
+function exportDifference(format, bytes, x) {
+  const text = bytes.toString('utf8');
+  let got = null; // the file's rows, one array of cells per row, in COLUMNS order
+  const want = x.rows.map((r) => COLUMNS.map((c) => (format === 'csv' ? cell(r[c], c) : JSON.stringify(r[c] ?? ''))));
+  try {
+    if (format === 'json') got = (JSON.parse(text).rows ?? []).map((r) => COLUMNS.map((c) => JSON.stringify(r?.[c] ?? '')));
+    else if (format === 'ndjson') got = text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((o) => o?.type === 'row').map((r) => COLUMNS.map((c) => JSON.stringify(r[c] ?? '')));
+    else if (format === 'csv') {
+      const lines = text.split('\r\n'), start = lines.indexOf(COLUMNS.join(','));
+      if (start >= 0) got = lines.slice(start + 1).filter((l) => l && !l.startsWith('#')).map(csvFields);
+    }
+  } catch { got = null; }
+  if (!got) return format === 'pdf' ? 'the PDF is not the one the ledger copy gives for this range and filter (a row, a value or a total differs)' : 'the file cannot be read as the export format the manifest names';
+  for (let i = 0; i < Math.min(got.length, want.length); i++) {
+    const cols = COLUMNS.filter((_, k) => got[i][k] !== want[i][k]);
+    if (cols.length) return `row ${i + 1} (ledger entry ${x.rows[i].seq}): ${cols.join(', ')} differ${cols.length === 1 ? 's' : ''} from the ledger copy`;
+  }
+  if (got.length !== want.length) return `the file has ${got.length} rows, the ledger copy gives ${want.length} for this range and filter`;
+  return 'the rows match, but the header, the totals or the footer differ from the export the ledger copy gives';
+}
+
 /**
  * Checks an export against its manifest. `data`: the export file's bytes; `key`: the public key (base64 SPKI) or
  * fingerprint the auditor expects (from the owner, out of band); `keys`: the owner's key document (envelope or JSON
- * text), to accept an issuer key it lists; `ledger`: a copy of ledger.jsonl (text), to check that it holds the head the
- * manifest names. Never throws for a bad manifest.
+ * text), to accept an issuer key it lists; `ledger`: a copy of ledger.jsonl (text): its chain must hold the head the
+ * manifest names, and the export is rebuilt from it (the manifest's range and filter, the same code) and must be the
+ * file, byte for byte (every row and column, the totals); rows_sha256 and the manifest's totals must match it too.
+ * Never throws for a bad manifest.
  * @returns {Promise<{ok: boolean, verdict: 'valid'|'valid-with-warnings'|'invalid', checks: {id: string, status: 'pass'|'warn'|'fail'|'skip', detail: string}[]}>}
  */
 export async function verifyExportManifest(envelope, data, { key = null, keys = null, ledger = null, now = Date.now() } = {}) {
@@ -641,14 +724,16 @@ export async function verifyExportManifest(envelope, data, { key = null, keys = 
   const shape = [];
   if (!p || typeof p !== 'object') shape.push('no payload');
   else {
-    if (p.type !== MANIFEST_TYPE || p.version !== MANIFEST_VERSION) shape.push(`type/version must be ${MANIFEST_TYPE} v${MANIFEST_VERSION}`);
+    if (p.type !== MANIFEST_TYPE || !MANIFEST_VERSIONS.includes(p.version)) shape.push(`type/version must be ${MANIFEST_TYPE} v${MANIFEST_VERSIONS.join(' or v')}`);
+    else if (p.version >= 2 && !isHex64(p.rows_sha256)) shape.push('a v2 manifest must carry rows_sha256');
     if (!p.export || !isHex64(p.export.sha256) || !Number.isSafeInteger(p.export.bytes)) shape.push('export must carry sha256 and bytes');
     if (!p.ledger || !Number.isSafeInteger(p.ledger.head_seq) || typeof p.ledger.head_hash !== 'string' || typeof p.ledger.verified !== 'boolean') shape.push('ledger must carry verified, head_seq and head_hash');
     if (!Number.isFinite(Date.parse(p.created_at))) shape.push('created_at must be a time');
     if (envelope.signature != null && (typeof envelope.signature !== 'object' || typeof envelope.signature.value !== 'string' || !p.signer || typeof p.signer.public_key !== 'string')) shape.push('a signature needs signature.value and payload.signer');
   }
   if (shape.length) { add('format', 'fail', shape.join('; ')); return done(); }
-  add('format', 'pass', `${MANIFEST_TYPE} v${MANIFEST_VERSION}, ${p.export.format} export of ${p.rows} rows`);
+  add('format', 'pass', `${MANIFEST_TYPE} v${p.version}, ${p.export.format} export of ${p.rows} rows`);
+  if (p.version < 2) add('version', 'warn', `a v${p.version} manifest (made before rows_sha256): it does not name which ledger entries the export holds; with --ledger the file is still rebuilt and compared. Re-export for a v${MANIFEST_VERSION} manifest`);
 
   const bytes = Buffer.isBuffer(data) ? data : Buffer.from(String(data ?? ''), 'utf8');
   const fileHash = sha256Hex(bytes);
@@ -694,11 +779,28 @@ export async function verifyExportManifest(envelope, data, { key = null, keys = 
   // a forensic copy of a broken ledger matches its manifest, but it is no audit evidence: verify-export fails on it
   if (!p.ledger.verified) add('ledger-state', 'fail', `the export was made from a ledger that FAILS verification (--allow-broken): first bad entry ${p.ledger.broken?.first_bad_seq ?? '?'}, only entries 1..${p.ledger.broken?.verified_through_seq ?? 0} verify. The file is the one the manifest describes, but it is not evidence that its other entries are genuine`);
   else if (p.ledger.warning) add('ledger-state', 'warn', p.ledger.warning);
-  if (ledger == null) add('ledger', 'skip', `not checked (no ledger copy given with --ledger). Claimed head: entry ${p.ledger.head_seq}, ${p.ledger.head_hash}; where the ledger lives, \`leeway-mcp ledger verify\` must name this head or a later one`);
-  else {
-    const target = p.ledger.verified ? { seq: p.ledger.head_seq, head: p.ledger.head_hash } : { seq: p.ledger.broken?.verified_through_seq ?? 0, head: p.ledger.broken?.verified_through_hash ?? '' };
-    const r = isHex64(target.head) ? await verifyLedgerExport(ledger, target, nodeSha256Hex, null) : { ok: false, detail: 'the manifest names no head hash' };
-    add('ledger', r.ok ? 'pass' : 'fail', r.ok ? `the ledger copy (${r.entries} entries) verifies and holds entry ${target.seq} with hash ${target.head}` : r.detail.replace('the statement', 'the manifest'));
+  if (ledger == null) {
+    add('ledger', 'skip', `not checked (no ledger copy given with --ledger). Claimed head: entry ${p.ledger.head_seq}, ${p.ledger.head_hash}; where the ledger lives, \`leeway-mcp ledger verify\` must name this head or a later one`);
+    add('rows', 'skip', 'not compared with a ledger (no --ledger): the rows, amounts and totals in the file are only as trustworthy as whoever holds the signing key');
+    return done();
   }
+  const target = p.ledger.verified ? { seq: p.ledger.head_seq, head: p.ledger.head_hash } : { seq: p.ledger.broken?.verified_through_seq ?? 0, head: p.ledger.broken?.verified_through_hash ?? '' };
+  const r = isHex64(target.head) ? await verifyLedgerExport(ledger, target, nodeSha256Hex, null) : { ok: false, detail: 'the manifest names no head hash' };
+  add('ledger', r.ok ? 'pass' : 'fail', r.ok ? `the ledger copy (${r.entries} entries) verifies and holds entry ${target.seq} with hash ${target.head}` : r.detail.replace('the statement', 'the manifest'));
+  // the export, rebuilt from the ledger copy with the manifest's range and filter: the manifest's rows_sha256 and totals
+  // must be its own, and the file must be it, byte for byte (every row and column, the totals, the header and footer)
+  if (!p.ledger.verified) { add('rows', 'skip', 'not rebuilt: the export was made from a ledger that fails verification'); return done(); }
+  if (!r.ok) { add('rows', 'skip', 'not rebuilt: the ledger copy does not hold the manifest\'s head'); return done(); }
+  let x;
+  try { x = rebuildExport(p, ledger); } catch (e) { add('rows', 'fail', `cannot rebuild the export from the ledger copy: ${e.message}`); return done(); }
+  if (p.version >= 2) {
+    const digest = rowsDigest(x.rows);
+    add('rows-digest', digest === p.rows_sha256 ? 'pass' : 'fail', digest === p.rows_sha256 ? `rows_sha256 names the ${x.rows.length} ledger entries this range and filter select` : `rows_sha256 does not match the entries the ledger copy gives for this range and filter (${digest}): the manifest lists other rows`);
+  }
+  const totalsOk = p.rows === x.rows.length && p.totals?.spends === x.totals.spends && p.totals?.usd === x.totals.usd_exact;
+  add('totals', totalsOk ? 'pass' : 'fail', totalsOk ? `the manifest's ${p.rows} rows, ${p.totals.spends} spends and USD ${p.totals.usd} are the ledger copy's` : `the manifest says ${p.rows} rows, ${p.totals?.spends} spends, USD ${p.totals?.usd}; the ledger copy gives ${x.rows.length} rows, ${x.totals.spends} spends, USD ${x.totals.usd_exact}`);
+  let same = false;
+  try { same = renderAs(p.export.format, x).equals(bytes); } catch { same = false; }
+  add('rows', same ? 'pass' : 'fail', same ? `the file is exactly the export the ledger copy gives: ${x.rows.length} rows, every column, and the totals` : exportDifference(p.export.format, bytes, x));
   return done();
 }
