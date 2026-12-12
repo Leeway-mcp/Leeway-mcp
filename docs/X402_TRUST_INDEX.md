@@ -140,11 +140,14 @@ Every rule on index facts says what it used, in its reason:
 
 ```
 policy rule "park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false
-policy rule "deny-recent-pay-to-change": deny; x402 index unavailable: pay_to_changed_days unknown (unknown: fail closed)
-policy rule "deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days>=3 unknown (unknown: fail closed)
+policy rule "deny-recent-pay-to-change": deny; x402 index unavailable: pay_to_changed_days unknown; the index could not be loaded (fail closed)
+policy rule "deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days>=3 unknown; observed only 3 d: too short to tell (fail closed)
 ```
 
-`>=` marks a lower bound; `unknown` after it means the rule's range could not be decided from it.
+`>=` marks a lower bound; `unknown` after it means the rule's range could not be decided from it. After `;` the
+reason says why in words: no index is set, it could not be loaded, is malformed, too old or its signature did not verify, it has no observation of this
+endpoint or no pay-to history for this host, or it observed the host too briefly (`observed only 3 d: too short to
+tell`). Tools read the part before `;` (`<fact> unknown`, `<fact>>=<value> unknown`), which keeps its form.
 
 The rule name and the facts come first, so they fit in the 160 characters a ledger event keeps (a long description
 after them may be cut). The facts themselves, with the index's `status` (`ok`, `stale`, `unavailable`, `invalid`,

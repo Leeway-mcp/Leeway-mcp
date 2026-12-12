@@ -303,7 +303,7 @@ export function normIndexFacts(f) {
 }
 /**
  * What a restricting rule on x402 index facts used, for its reason line: the index's status and each fact it tested
- * with its value, or "unknown" (then the rule applied because it fails closed). Kept short: a ledger event keeps the
+ * with its value, or "unknown" and why, in words (then the rule applied because it fails closed). Kept short: a ledger event keeps the
  * first 160 characters of a reason; the index's error and the full facts go into the event's x402Index field.
  */
 function indexReason(rule, input) {
@@ -316,8 +316,19 @@ function indexReason(rule, input) {
     if (lowerBound(facts, k)) return `${k}>=${show(facts[k])}${lowerBoundHit(c, facts[k]) == null ? ' unknown' : ''}`;
     return `${k}=${show(facts[k])}`;
   });
-  const unknown = parts.some((x) => x.endsWith(' unknown'));
-  return `x402 index ${status}: ${parts.join(', ')}${unknown ? ' (unknown: fail closed)' : ''}`;
+  const unknown = Object.keys(rule.when.x402_index).find((k, i) => parts[i].endsWith(' unknown'));
+  return `x402 index ${status}: ${parts.join(', ')}${unknown ? `; ${unknownWhy(facts, status, unknown)} (fail closed)` : ''}`;
+}
+/**
+ * Why a fact is unknown, for a person: the machine-readable "<fact> unknown" stays in front of it. A lower bound too
+ * short for the rule's range says how long the index observed ("observed only 3 d: too short to tell").
+ */
+function unknownWhy(facts, status, k) {
+  if (status !== 'ok') return { off: 'no index is set', unavailable: 'the index could not be loaded', invalid: 'the index is malformed', unverified: 'its signature did not verify', stale: 'the index is too old to use' }[status] ?? 'the index cannot be used';
+  if (lowerBound(facts, k)) return `observed only ${facts[k]} d: too short to tell`;
+  if (k === 'pay_to_seen_for_host' || k === 'pay_to_changed_days') return 'the index has no pay-to history for this host';
+  if (k === 'age_days' || k === 'payers_24h') return 'the index has no data on this pay-to';
+  return 'the index has not observed this endpoint';
 }
 const lowerBound = (facts, k) => X402_INDEX_LOWER.includes(k) && facts?.[`${k}_exact`] !== true && typeof facts[k] === 'number';
 /**

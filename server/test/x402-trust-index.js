@@ -169,7 +169,7 @@ section('facts from the observations');
   const yf = facts(young, 'https://new.example/x');
   check('a host first observed 1 day ago with no change: 1 as a lower bound, never "no change"', yf.policy.pay_to_changed_days === 1 && yf.policy.pay_to_changed_days_exact === undefined && yf.display.host.pay_to_changed_days_is_lower_bound === true, JSON.stringify(yf.policy));
   const yd = PF.applyRules(PF.validatePolicy({ version: 1, rules: RULES }).doc, { type: 'x402', chain: 'base-sepolia', counterparty: 'new.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(yf.policy) });
-  check('the max-14 rule on that new host: unknown (the history is too short), so it applies (deny), the reason says so', yd.decision === 'deny' && yd.reasons.some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days>=1 unknown \(unknown: fail closed\)/.test(r)), JSON.stringify(yd.reasons));
+  check('the max-14 rule on that new host: unknown (the history is too short), so it applies (deny), the reason says so', yd.decision === 'deny' && yd.reasons.some((r) => /deny-recent-pay-to-change": deny; x402 index ok: pay_to_changed_days>=1 unknown; observed only 1 d: too short to tell \(fail closed\)$/.test(r)), JSON.stringify(yd.reasons));
   const late = parsedOf(indexDoc({ endpoints: [obs('https://late.example/a', { changed: iso(30 * DAY) }), obs('https://late.example/b', { extra: { first_seen_at: iso(2 * DAY) } })] }));
   const lf = facts(late, 'https://late.example/a');
   check('a change 30 days ago, but another endpoint of the origin first observed 2 days ago: 2, a lower bound', lf.policy.pay_to_changed_days === 2 && lf.policy.pay_to_changed_days_exact === undefined, JSON.stringify(lf.policy));
@@ -243,7 +243,7 @@ section('signed index, pinned publisher key, tampering');
     const r = await IX.x402IndexFacts({ url: 'https://shop.example/data', payTo: PAY_TO, network: 'base-sepolia', amount: '10000', asset: USDC_SEPOLIA, scheme: 'exact', env: e, now: NOW });
     const unknown = r.policy.status === 'unverified' && IX.FACT_KEYS.every((k) => r.policy[k] === null);
     const dec = PF.applyRules(doc, { type: 'x402', chain: 'base-sepolia', counterparty: 'shop.example', valueUsd: 0.01, at: NOW, x402Index: PF.normIndexFacts(r.policy) });
-    check(`${label}: refused (unverified, every fact unknown, the error category recorded), and the rules fail closed (deny)`, unknown && r.policy.error === code && re.test(r.display.error ?? '') && dec.decision === 'deny' && dec.reasons.some((x) => /x402 index unverified: pay_to_changed_days unknown \(unknown: fail closed\)/.test(x)), JSON.stringify({ p: r.policy, d: dec.decision, why: dec.reasons }));
+    check(`${label}: refused (unverified, every fact unknown, the error category recorded), and the rules fail closed (deny)`, unknown && r.policy.error === code && re.test(r.display.error ?? '') && dec.decision === 'deny' && dec.reasons.some((x) => /x402 index unverified: pay_to_changed_days unknown; its signature did not verify \(fail closed\)/.test(x)), JSON.stringify({ p: r.policy, d: dec.decision, why: dec.reasons }));
   }
 }
 
@@ -395,12 +395,16 @@ section('each rule');
   const fx = PF.fixtureInput({ action: 'x402', chain: 'base', counterparty: 'shop.example', value_usd: 0.01, at: '2026-12-02T15:00:00Z', x402_index: { pay_to_changed_days: 3, pay_to_changed_days_exact: true } }, 'case');
   check('policy test fixtures take the exact flag', (fx.input ?? fx).x402Index?.pay_to_changed_days_exact === true, JSON.stringify(fx));
   const r4 = PF.applyRules(doc, x(undefined));
-  check('index off: every rule applies (fail closed), the reason says off', r4.decision === 'deny' && r4.reasons.some((s) => /x402 index off: pay_to_seen_for_endpoint unknown \(unknown: fail closed\)/.test(s)), JSON.stringify(r4.reasons));
+  check('index off: every rule applies (fail closed), the reason says off', r4.decision === 'deny' && r4.reasons.some((s) => /x402 index off: pay_to_seen_for_endpoint unknown; no index is set \(fail closed\)/.test(s)), JSON.stringify(r4.reasons));
   const r5 = PF.applyRules(doc, x({ status: 'unavailable', error: 'HTTP 503' }));
   check('index unavailable: every rule applies, the reason says unavailable', r5.decision === 'deny' && r5.reasons.every((s) => /x402 index unavailable/.test(s)));
   // the rule name and the index facts come first: they fit in the 160 characters a ledger event keeps (a long owner
   // description after them may be cut)
-  const fits = (s) => { const m = /x402 index [a-z]+: [^(]*(\(unknown: fail closed\))?/.exec(s); return Boolean(m) && m.index + m[0].length <= 160; };
+  const fits = (s) => { const m = /x402 index [a-z]+: [^(]*(\(fail closed\))?/.exec(s); return Boolean(m) && m.index + m[0].length <= 160; };
+  // review 1.5.0 P3: an unknown fact says why in words, after the machine-readable "<fact> unknown"
+  const r6 = PF.applyRules(doc, x({ status: 'ok', listed: false }));
+  check('a working index without the fact: "<fact> unknown; the index has not observed this endpoint" / "no pay-to history for this host" (fail closed)', r6.reasons.some((s) => /pay_to_seen_for_endpoint unknown; the index has not observed this endpoint \(fail closed\)/.test(s)) && r6.reasons.some((s) => /pay_to_changed_days unknown; the index has no pay-to history for this host \(fail closed\)/.test(s)), JSON.stringify(r6.reasons));
+  check('every unknown reason fits in 160 characters with its words (off, unavailable, unverified, invalid, stale, too short)', [r4, r5, r6, PF.applyRules(doc, x({ status: 'unverified' })), PF.applyRules(doc, x({ status: 'invalid' })), PF.applyRules(doc, x({ ...good, status: 'stale' })), PF.applyRules(doc, x({ ...good, pay_to_changed_days: 3 }))].flatMap((r) => r.reasons).filter((s) => /x402 index/.test(s)).every((s) => { const m = /policy rule .*?\(fail closed\)|policy rule "[^"]*": [a-z_]+; x402 index [a-z]+: [^(;]*/.exec(s); return m && m.index + m[0].length <= 160; }));
   check('the rule name and the facts fit in the 160 characters a ledger event keeps', [...r1.reasons, ...r3.reasons, ...r4.reasons, ...r5.reasons].every(fits), JSON.stringify([...r1.reasons, ...r4.reasons]));
   check('a swap is never touched by index rules', PF.applyRules(doc, { type: 'swap', chain: 'base', counterparty: 'kyberswap', valueUsd: 5, at: NOW }).decision === 'allow');
   // validation
@@ -544,7 +548,7 @@ section('every use is in the decision reasons and the ledger');
   const gone = await pay('https://shop.example/data');
   const den2 = ledgerEvents('policy_denied').at(-1);
   check('index missing: the payment paid before is not paid now (the deny rule fails closed)', gone.status === 'blocked' && gone.policy?.decision === 'deny' && paid.length === 1 && gone.x402_index?.status === 'unavailable', JSON.stringify(gone).slice(0, 300));
-  check('the load error is recorded in the ledger (status, error) and the reasons say unknown', den2?.x402Index?.status === 'unavailable' && den2.x402Index.error === 'read' && (den2.reasons ?? []).some((r) => /x402 index unavailable: .*unknown \(unknown: fail closed\)/.test(r)), JSON.stringify(den2));
+  check('the load error is recorded in the ledger (status, error) and the reasons say unknown', den2?.x402Index?.status === 'unavailable' && den2.x402Index.error === 'read' && (den2.reasons ?? []).some((r) => /x402 index unavailable: .*unknown; the index could not be loaded \(fail closed\)/.test(r)), JSON.stringify(den2));
 
   // tampered while the server runs: same as unreadable
   const t = write('live.json', fs.readFileSync(goodIndex));
