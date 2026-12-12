@@ -396,7 +396,8 @@ function pageOf(m) {
   var g = PAGE_RE.exec(p.url);
   if (!g) return null;
   var exp = Date.parse(p.expires_at || '');
-  return { url: p.url, host: g[1].replace(/^https?:\/\//, ''), expired: isFinite(exp) && Date.now() > exp };
+  if (!isFinite(exp)) return null; // a page without a valid expiry is no page
+  return { url: p.url, host: g[1].replace(/^https?:\/\//, ''), expired: Date.now() > exp };
 }
 // The decision-page button: on a click the card first asks approval_status for the request on screen and opens only the
 // page in that fresh answer (pending, same id, a valid unexpired URL), never a URL from older data. Without serverTools

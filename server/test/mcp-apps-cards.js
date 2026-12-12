@@ -599,6 +599,13 @@ const toolResult = (m) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool-resu
   const v = await loadCard();
   await v.deliver(toolResult({ ...m1, decide: { tg_url: null, page: { url: page1.url, expires_at: new Date(Date.now() - 1000).toISOString() } } }));
   check('an expired link shows no button and asks for a refresh', !v.buttons().some((b) => b.textContent === 'Open decision page') && /link expired/.test(v.text()));
+  let noExp = 0;
+  for (const expires_at of [undefined, null, '', 'soon']) {
+    const vx = await loadCard();
+    await vx.deliver(toolResult({ ...m1, decide: { tg_url: null, page: { url: page1.url, expires_at } } }));
+    if (vx.buttons().some((b) => b.textContent === 'Open decision page')) noExp++;
+  }
+  check('a page without a valid expiry (missing, null, empty, not a date) shows no button', noExp === 0, String(noExp));
   const vi = await loadCard();
   await vi.deliver(toolResult({ ...m1, status: 'approved', decide: { tg_url: null, page: { url: page1.url, expires_at: page1.expires_at } } }));
   check('a decided request shows no decision-page button', !vi.buttons().some((b) => b.textContent === 'Open decision page'));
