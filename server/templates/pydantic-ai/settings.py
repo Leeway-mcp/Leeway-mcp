@@ -10,3 +10,7 @@ CHAIN: str = "base-sepolia"
 # polygon-amoy), before Leeway or the agent run. Set it to True only when this project should move real money, after
 # you replaced the throwaway test wallet with your own setup (docs/tutorials/pydantic-ai.md, "Before mainnet").
 ALLOW_MAINNET: bool = False
+
+# OWNER_PUBKEY: your owner key, as `npx leeway-mcp owner-key show` prints it. Required for a mainnet CHAIN
+# (leeway_setup.py refuses one without it); a testnet runs without an owner key (throwaway test state, "Before mainnet").
+OWNER_PUBKEY: str = ""

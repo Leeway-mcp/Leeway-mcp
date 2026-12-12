@@ -4,7 +4,7 @@
 import path from 'node:path';
 import {
   parseJsonc, parseTomlLite, normalizeServers, analyzeServer, analyzeSkillText, scanLine, isPaymentTool, lineOf,
-  leewayConfigChecks, detectSecretValue,
+  leewayConfigChecks, leewayOptOutChecks, detectSecretValue,
 } from './scan-core.js';
 
 export const DOCS = 'https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCAN.md';
@@ -121,6 +121,8 @@ export function analyzeConfig(c, text, ctx) {
         what: `Server "${s.name}" in ${where} is Leeway${a.leeway.match === 'name' ? ' (a remote server named leeway: the scan cannot confirm what runs behind it)' : ''}: profile ${a.leeway.profile}, signing ${a.leeway.execution}${a.leeway.limits.length ? `, ${a.leeway.limits.join(', ')}` : ', limits from Leeway\'s defaults or ~/.leeway-mcp/config.env'}${a.leeway.remote ? ', remote' : ''}.`,
         fix: a.leeway.profile.startsWith('full') && !a.leeway.execution.startsWith('off') ? 'The full profile shows the agent every signing tool: choose LEEWAY_PROFILE=payments or readonly unless it must swap or send. Run `leeway-mcp doctor` to check the setup.' : 'Run `leeway-mcp doctor` to check the setup.',
       });
+      // the owner-key opt-out is checked in both modes (LW404); the other Leeway checks with --repo only
+      if (!repo && a.leeway.match === 'package' && !a.leeway.remote) for (const f of leewayOptOutChecks(s.env ?? {})) add(leewayCheckFinding(f, { client: c.client, file: c.path, line: s.line, server: s.name, where: `server "${s.name}" in ${where}` }));
       if (repo && a.leeway.match === 'package' && !a.leeway.remote) for (const f of leewayConfigChecks(s.env, { always: true })) add(leewayCheckFinding(f, { client: c.client, file: c.path, line: s.line, server: s.name, where: `server "${s.name}" in ${where}` }));
     }
   }
@@ -141,6 +143,8 @@ export function leewayCheckFinding(f, { client, file, line, server, where }) {
   const base = { severity: f.severity, kind: f.kind, client, file, line, ...(server && { server }) };
   if (f.kind === 'leeway-high-limits') return { ...base, title: 'Leeway limits are very high', what: `Leeway in ${where} allows ${f.detail}. Leeway's defaults are $25 per transaction, $50 a day and a $500 hard cap; limits this high leave little for Leeway to stop.`, fix: 'Lower the limits to what the agent really needs, and let larger spends wait for your approval (they park instead of failing).' };
   if (f.kind === 'leeway-limit-unchecked') return { ...base, title: 'Leeway limit set elsewhere', what: `Leeway in ${where} takes ${f.detail} from a variable set outside this file: the scan cannot check how high it is.`, fix: 'Check the value where it is set (the CI secret, the client environment).' };
+  if (f.kind === 'leeway-unkeyed-owner' && f.severity === 'info') return { ...base, title: 'Leeway owner-key opt-out set', what: `Leeway in ${where}: ${f.detail}.`, fix: `Remove LEEWAY_UNKEYED_OWNER (${DOCS}#lw404).` };
+  if (f.kind === 'leeway-unkeyed-owner') return { ...base, title: 'Leeway lets the agent approve its own spends', what: `Leeway in ${where}: ${f.detail}. With this opt-out and no owner key, anything running as Leeway's OS user, the agent included, can approve, grant and start budget sessions without a passphrase.${f.severity === 'critical' ? ' Real funds move on that chain.' : ''}`, fix: `Remove LEEWAY_UNKEYED_OWNER, run \`leeway-mcp owner-key init\` on the owner's machine and pin the key with LEEWAY_OWNER_PUBKEY. Keep the opt-out for throwaway testnet demos only (${DOCS}#lw404).` };
   if (f.kind === 'leeway-no-owner-key') return { ...base, title: 'Leeway signs without an owner key in this config', what: `Leeway in ${where}: ${f.detail}. Without an owner key, a program running as the same OS user as Leeway can approve requests from the CLI or by editing approvals.json (heuristic: an owner key file in ~/.leeway-mcp is not seen from the repository).`, fix: `Run \`leeway-mcp owner-key init\` on the owner's machine and pin its public key with LEEWAY_OWNER_PUBKEY (${DOCS}#lw402).` };
   return { ...base, title: 'Leeway runs the full profile with signing on', what: `Leeway in ${where}: ${f.detail}. The full profile shows the agent every signing tool (swaps, sends, contract calls).`, fix: 'Choose LEEWAY_PROFILE=payments (x402 payments only) or readonly unless the agent must swap or send.' };
 }
@@ -221,12 +225,15 @@ export const RULES = [
   { id: 'LW401', name: 'LeewayHighLimits', title: 'Leeway limits are very high', sev: 'medium', score: '4.5', precision: 'high', text: 'A Leeway config in the repository sets a per-transaction limit above $500, a daily limit above $1,000 or a hard cap above $10,000 (or a value that is not a number).' },
   { id: 'LW402', name: 'LeewayNoOwnerKey', title: 'Leeway signs without an owner key in this config', sev: 'low', score: '3.0', precision: 'low', text: 'A Leeway config in the repository has signing on and no LEEWAY_OWNER_PUBKEY: without an owner key, a program running as the same OS user can approve requests.' },
   { id: 'LW403', name: 'LeewayFullProfile', title: 'Leeway runs the full profile with signing on', sev: 'low', score: '2.5', precision: 'high', text: 'A Leeway config in the repository uses the full tool profile with signing on: the agent sees every signing tool.' },
+  { id: 'LW404', name: 'LeewayAgentCanApprove', title: 'Leeway lets the agent approve its own spends', sev: 'high', score: '8.5', precision: 'high', text: 'A Leeway config sets LEEWAY_UNKEYED_OWNER=agent-can-approve without an owner key pinned by LEEWAY_OWNER_PUBKEY (a named LEEWAY_OWNER_KEY_FILE does not count): anything running as Leeway\'s OS user, the agent included, can approve and grant. Critical when signing is on and LEEWAY_EXECUTION_CHAINS names a chain that is not a testnet.' },
+  { id: 'LW405', name: 'LeewayOptOutInSource', title: 'Source sets Leeway\'s owner-key opt-out', sev: 'low', score: '2.5', precision: 'low', text: 'A source file contains agent-can-approve, the value of the owner-key opt-out LEEWAY_UNKEYED_OWNER: fine in a throwaway testnet demo, never with a mainnet or for real use.' },
   { id: 'LW900', name: 'Note', title: 'Note', sev: 'info', score: '0.0', precision: 'high', text: 'Informational: Leeway is configured, a Leeway limit is set elsewhere, a file did not parse or was not read, an env file named by a config was not opened, a symlink, a hard-linked file or a folder of installed code was skipped, or the scan stopped at a limit.' },
 ];
 export const RULE_BY_ID = new Map(RULES.map((r) => [r.id, r]));
 const RULE_OF_KIND = {
   'no-spending-limit': 'LW103', 'auto-approved-payment': 'LW104', 'leeway-name-only': 'LW105', 'skill-keys-and-network': 'LW201',
   'skill-references-keys': 'LW202', 'code-pays-without-limit': 'LW301', 'leeway-high-limits': 'LW401', 'leeway-no-owner-key': 'LW402', 'leeway-full-profile': 'LW403',
+  'leeway-unkeyed-owner': 'LW404', 'leeway-unkeyed-owner-source': 'LW405',
 };
 /** The rule id of a finding. */
 export function ruleIdFor(f) {

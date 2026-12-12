@@ -57,7 +57,8 @@ check('settings.py: CHAIN "base-sepolia", ALLOW_MAINNET False', /^CHAIN: str = "
 const setup = fs.readFileSync(path.join(demo, 'leeway_setup.py'), 'utf8');
 check('leeway_setup.py: TESTNETS are exactly the testnets of data.js', /TESTNETS: tuple\[str, \.\.\.\] = \("base-sepolia", "sepolia", "polygon-amoy"\)/.test(setup));
 check('leeway_setup.py: always this project\'s server over stdio (url="" and an explicit command)', /LeewayGuard\.connect\(url="", command=\["node", \*preload, str\(node_entry\(\)\)\]/.test(setup));
-check('leeway_setup.py: the owner-key opt-out is set once, in the project\'s own settings (never taken from the shell)', (setup.match(/"LEEWAY_UNKEYED_OWNER": "agent-can-approve"/g) ?? []).length === 1 && /def leeway_settings[\s\S]*"LEEWAY_UNKEYED_OWNER": "agent-can-approve"[\s\S]*def node_entry/.test(setup));
+check('leeway_setup.py: the owner-key opt-out is set once, for testnets only, in the project\'s own settings (never taken from the shell)', (setup.match(/"LEEWAY_UNKEYED_OWNER": "agent-can-approve"/g) ?? []).length === 1 && /def owner_key_settings[^\n]*\n(?:[^\n]*\n){0,6}?    if chain in TESTNETS:\n        return \{"LEEWAY_UNKEYED_OWNER": "agent-can-approve"\}\n/.test(setup) && /def leeway_settings[\s\S]*\*\*owner_key_settings\(chain\),[\s\S]*def node_entry/.test(setup));
+check('settings.py ships no owner key (OWNER_PUBKEY empty)', /^OWNER_PUBKEY: str = ""$/m.test(settings));
 check('nothing written under the scratch HOME (.leeway-mcp)', !fs.existsSync(path.join(home, '.leeway-mcp')));
 
 /* ---------- 2. Python ---------- */
@@ -77,6 +78,8 @@ const imp = py(['-c', 'import settings, leeway_setup, merchant, owner; print(lee
 check('settings, leeway_setup, merchant and owner import with the standard library only, and the chain check passes', imp.status === 0 && imp.stdout.trim() === 'base-sepolia', `${imp.stdout}${imp.stderr}`);
 const main = py(['-c', 'import leeway_setup as s\ntry:\n    s.assert_chain("base", False)\nexcept ValueError as e:\n    print("refused:", e)']);
 check('a mainnet CHAIN is refused while ALLOW_MAINNET is False', /refused: settings\.py: CHAIN is "base", which is not a testnet/.test(main.stdout), `${main.stdout}${main.stderr}`);
+const mainKey = py(['-c', 'import leeway_setup as s\ntry:\n    s.owner_key_settings("base", "")\nexcept ValueError as e:\n    print("refused:", e)\nprint("testnet:", s.owner_key_settings("base-sepolia", ""))']);
+check('the owner-key opt-out is for testnets only: a mainnet without OWNER_PUBKEY is refused, naming "Before mainnet"', /refused: settings\.py: CHAIN "base" is not a testnet and OWNER_PUBKEY is empty: nothing was started\..*Before mainnet/.test(mainKey.stdout) && /testnet: \{'LEEWAY_UNKEYED_OWNER': 'agent-can-approve'\}/.test(mainKey.stdout), `${mainKey.stdout}${mainKey.stderr}`);
 const hasPytest = py(['-c', 'import pytest']).status === 0;
 if (!hasPytest) {
   skip('the project\'s npm test (pytest)', `pytest is not installed for ${pyCmd}`);

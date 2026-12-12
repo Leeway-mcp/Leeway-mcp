@@ -174,7 +174,7 @@ npm run typecheck
 
 This project is a testnet starter, not a production setup. Before it moves real money:
 
-1. Set an owner key (`leeway-mcp owner-key init`): without one, any process running as your OS user, including an agent with a shell, can approve through the CLI. Leeway warns about this when it starts. The demo opts out of the owner-key rule with `LEEWAY_UNKEYED_OWNER=agent-can-approve` (in `leewaySettings` in `leeway.ts`): remove it once you have a key.
+1. Set an owner key (`leeway-mcp owner-key init`, in your own terminal) and put what `leeway-mcp owner-key show` prints in `OWNER_PUBKEY` in `settings.ts`: without one, any process running as your OS user, including an agent with a shell, can approve through the CLI. On a testnet the demo opts out of the owner-key rule with `LEEWAY_UNKEYED_OWNER=agent-can-approve` (`ownerKeySettings` in `leeway.ts`), and Leeway warns about it when it starts. A mainnet `CHAIN` never gets the opt-out: `leeway.ts` refuses to start one without a valid `OWNER_PUBKEY`, and with it the server is pinned to your key and every owner step asks for your passphrase.
 2. Replace the per-run throwaway key with your own setup: a funded key of your own with small limits, or a signer (docs/SIGNERS.md), and a state folder that lasts (approvals, sessions and the ledger live there).
 3. Remove `LEEWAY_SESSION_HTTP_LOOPBACK` from `leeway.ts` and the stub from the task.
 4. Only then set `CHAIN` to the mainnet and `ALLOW_MAINNET = true` in `settings.ts`. While it is `false`, `leeway.ts` refuses every chain that is not a testnet before anything starts.

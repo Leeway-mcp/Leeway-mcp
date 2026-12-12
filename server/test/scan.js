@@ -404,6 +404,22 @@ check('CLI: help lists scan', (() => { const h = spawnSync(process.execPath, [pa
   check('AS P3-3: the machine scan JSON still parses when a secret equals a JSON fragment', parsed?.tool === 'leeway-mcp scan');
 }
 
+// LW404 on this machine too: the owner-key opt-out in a client config, without a pinned owner key
+{
+  const oh = path.join(scratch, 'optout', 'home');
+  const keyPin = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  write(path.join(oh, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: {
+    lw: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'payments', LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_EXECUTION_CHAINS: 'base' } },
+    lwtest: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'payments', LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_OWNER_KEY_FILE: '/k/owner-key.json' } },
+    lwkeyed: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'payments', LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_OWNER_PUBKEY: keyPin, LEEWAY_EXECUTION_CHAINS: 'base' } },
+  } }, null, 2));
+  const r = runScan({ home: oh, platform: 'linux', project: null });
+  const of = (name) => r.findings.filter((f) => f.server === name && f.kind === 'leeway-unkeyed-owner');
+  check('LW404 (machine scan): the opt-out with a mainnet in LEEWAY_EXECUTION_CHAINS and no owner key is critical', of('lw').length === 1 && of('lw')[0].severity === 'critical' && of('lw')[0].ruleId === 'LW404', JSON.stringify(of('lw')));
+  check('LW404 (machine scan): ...on a testnet with only LEEWAY_OWNER_KEY_FILE it is high (a named key file does not count)', of('lwtest').length === 1 && of('lwtest')[0].severity === 'high' && /LEEWAY_OWNER_KEY_FILE names a key file/.test(of('lwtest')[0].what), JSON.stringify(of('lwtest')));
+  check('LW404 (machine scan): ...with a valid LEEWAY_OWNER_PUBKEY, a note only', of('lwkeyed').length === 1 && of('lwkeyed')[0].severity === 'info' && of('lwkeyed')[0].ruleId === 'LW900', JSON.stringify(of('lwkeyed')));
+}
+
 check('the real home folder was never scanned', !Object.values(reports).some((r) => r.home === path.resolve(realHome)) && path.resolve(realHome) !== path.resolve(cliHome));
 fs.rmSync(scratch, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall scan checks passed');

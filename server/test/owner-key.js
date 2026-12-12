@@ -199,6 +199,14 @@ const stillDefault = probe({ ...OPT, LEEWAY_UNKEYED_OWNER: '' }, `const { evalua
 check('opt-out only counts in the server\'s own environment: a server started without it ignores the grant the opted-out CLI wrote', stillDefault.decision !== 'allow' && !stillDefault.grant, JSON.stringify(stillDefault));
 const docOpt = run(OPT, 'doctor');
 check('opt-out: doctor flags it and says what it means', /! owner key +NONE, and LEEWAY_UNKEYED_OWNER=agent-can-approve is set: no owner key: anything running as your OS user, including the agent, can approve and grant/.test(docOpt.stdout), (docOpt.stdout.match(/owner key[^\n]*/) ?? [''])[0].slice(0, 300));
+check('opt-out on a testnet only (default LEEWAY_EXECUTION_CHAINS): a warning, not a problem', !/✗ owner key/.test(docOpt.stdout), (docOpt.stdout.match(/owner key[^\n]*/) ?? [''])[0].slice(0, 300));
+for (const chains of ['base-sepolia,base', 'ethereum', 'base-sepolia,not-a-chain']) {
+  const d = run({ ...OPT, LEEWAY_EXECUTION_CHAINS: chains }, 'doctor');
+  const nonTest = chains.split(',').filter((c) => c !== 'base-sepolia').join(', ');
+  check(`opt-out with a non-testnet in LEEWAY_EXECUTION_CHAINS (${chains}): doctor reports a problem, not a warning, and exits non-zero`, new RegExp(`✗ owner key +NONE, LEEWAY_UNKEYED_OWNER=agent-can-approve is set and LEEWAY_EXECUTION_CHAINS names a chain that is not a testnet \\(${nonTest}\\)`).test(d.stdout) && !/! owner key +NONE, and LEEWAY_UNKEYED_OWNER/.test(d.stdout) && /[1-9]\d* problems?/.test(d.stdout) && d.status !== 0, `${d.status} ${(d.stdout.match(/owner key[^\n]*/) ?? [''])[0].slice(0, 300)}`);
+}
+const docKeyedMain = run({ ...OPT, LEEWAY_EXECUTION_CHAINS: 'base', LEEWAY_OWNER_PUBKEY: publicKey }, 'doctor');
+check('opt-out with a mainnet but an owner key configured: no owner-key problem (the opt-out changes nothing then)', !/✗ owner key/.test(docKeyedMain.stdout) && /! owner key +LEEWAY_UNKEYED_OWNER is set but changes nothing/.test(docKeyedMain.stdout), (docKeyedMain.stdout.match(/owner key[^\n]*/g) ?? []).join(' | ').slice(0, 400));
 const bogus = run({ ...NK, LEEWAY_UNKEYED_OWNER: 'true' }, 'grant', 'uniswap', '50', '2');
 check('opt-out: any other value is a configuration error (nothing runs), never a silent yes', bogus.status === 1 && /LEEWAY_UNKEYED_OWNER="true" is invalid/.test(bogus.stderr), lastLine(bogus));
 const cfgFile = path.join(nk, 'config.env');

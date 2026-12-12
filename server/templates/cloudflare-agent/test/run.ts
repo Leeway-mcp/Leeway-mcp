@@ -1,7 +1,8 @@
 // `npm test`: the bridge in leeway-x402.ts against a fake Leeway (only Leeway pays: a parked, refused, unreachable,
 // unreadable or off-terms answer sends nothing; withX402Client used directly sends nothing; an option above the cap is
 // refused without asking Leeway), then the demo offline end to end against the real Leeway, with the owner approving
-// from another process and hostile LEEWAY_* variables in the environment; then the testnet check.
+// from another process and hostile LEEWAY_* variables in the environment; then the testnet and owner-key checks.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +13,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { LeewayPaymentError } from 'leeway-mcp/adapters/x402-mcp';
 import { startPaidServer, PAY_TO } from '../paid-server.ts';
 import { withLeeway } from '../leeway-x402.ts';
-import { assertChain, TESTNETS } from '../leeway.ts';
+import { assertChain, ownerKeySettings, validOwnerPubkey, TESTNETS } from '../leeway.ts';
 
 const PROJECT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -98,6 +99,23 @@ check('...and in no project file', ![...fs.readdirSync(PROJECT), ...fs.readdirSy
 check('TESTNETS: Base Sepolia, Sepolia, Polygon Amoy', JSON.stringify(TESTNETS) === '["base-sepolia","sepolia","polygon-amoy"]');
 const refused = (c: unknown, a: unknown) => { try { assertChain(c, a); return false; } catch { return true; } };
 check('a mainnet CHAIN is refused unless ALLOW_MAINNET is exactly true', refused('base', false) && refused('base', 'true') && refused('base', 1) && !refused('base', true) && !refused('base-sepolia', false) && refused('../x', true));
+
+let v2 = '';
+try { withLeeway({ callTool: () => 0, request: () => 0, getProtocolEra: () => 0 }, { leeway: { callTool: async () => ({}) } as any, serverUrl: 'http://127.0.0.1:9/mcp', network: 'base-sepolia' }); } catch (e: any) { v2 = String(e?.message); }
+check('an MCP SDK v2 client (getProtocolEra) is refused', /SDK v1 clients only/.test(v2), v2);
+
+/* ---------- 4. the owner-key opt-out: testnets only; a mainnet needs a valid OWNER_PUBKEY ---------- */
+{
+  const key = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const why = (fn: () => unknown) => { try { fn(); return ''; } catch (e: any) { return String(e?.message ?? e); } };
+  check('each testnet gets the demo opt-out only', TESTNETS.every((c) => JSON.stringify(ownerKeySettings(c, '')) === '{"LEEWAY_UNKEYED_OWNER":"agent-can-approve"}'));
+  const noKey = why(() => ownerKeySettings('base', ''));
+  check('a mainnet without a valid OWNER_PUBKEY is refused, naming "Before mainnet"', /OWNER_PUBKEY is empty/.test(noKey) && /Before mainnet/.test(noKey) && /LEEWAY_PAID_MCP_LOCAL/.test(noKey) && Boolean(why(() => ownerKeySettings('ethereum', 'x'))), noKey);
+  const keyed = ownerKeySettings('base', key, '/h');
+  check('with one: pinned, never the opt-out', keyed.LEEWAY_OWNER_PUBKEY === key && !('LEEWAY_UNKEYED_OWNER' in keyed) && validOwnerPubkey(key) === key);
+  const src = fs.readFileSync(path.join(PROJECT, 'leeway.ts'), 'utf8');
+  check('leewaySettings uses ownerKeySettings, the only place with the opt-out; settings.ts ships no key', /\.\.\.ownerKeySettings\(chain\),/.test(src) && (src.match(/agent-can-approve'/g) ?? []).length === 1 && /OWNER_PUBKEY: string = '';/.test(fs.readFileSync(path.join(PROJECT, 'settings.ts'), 'utf8')));
+}
 
 fs.rmSync(scratch, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall cloudflare-agent checks passed');

@@ -3,6 +3,7 @@ the end-to-end run also needs `npm install` (this project's leeway-mcp) and requ
 them. Nothing here reads or writes your ~/.leeway-mcp: every Leeway process gets its own temp home."""
 from __future__ import annotations
 
+import base64
 import os
 import subprocess
 import sys
@@ -42,6 +43,26 @@ def test_shipped_settings_are_testnet() -> None:
     import settings
 
     assert settings.CHAIN in TESTNETS and settings.ALLOW_MAINNET is False
+
+
+@pytest.mark.parametrize("chain", ["base", "ethereum", "robinhood"])
+@pytest.mark.parametrize("key", ["", None, "not-a-key", base64.b64encode(b"\x07" * 44).decode(), "MCowBQYDK2VwAyEA"])
+def test_owner_key_opt_out_on_testnets_only(chain: str, key: object) -> None:
+    assert all(leeway_setup.owner_key_settings(c, key) == {"LEEWAY_UNKEYED_OWNER": "agent-can-approve"} for c in TESTNETS)
+    with pytest.raises(ValueError, match="Before mainnet"):
+        leeway_setup.owner_key_settings(chain, key)
+
+
+def test_mainnet_with_owner_key_never_gets_the_opt_out(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    key = base64.b64encode(bytes.fromhex("302a300506032b6570032100") + os.urandom(32)).decode()
+    assert leeway_setup.owner_key_settings("base", key, str(tmp_path)) == {"LEEWAY_OWNER_PUBKEY": key, "LEEWAY_OWNER_KEY_FILE": str(tmp_path / ".leeway-mcp" / "owner-key.json")}
+    assert leeway_setup.valid_owner_pubkey(key.rstrip("=")) is None
+    monkeypatch.setattr(leeway_setup, "assert_chain", lambda: "base")  # CHAIN "base", ALLOW_MAINNET True, shipped OWNER_PUBKEY
+    with pytest.raises(ValueError, match="OWNER_PUBKEY is empty: nothing was started"):
+        leeway_setup.cli_env(str(tmp_path))
+    import settings
+
+    assert settings.OWNER_PUBKEY == ""
 
 
 def test_leeway_env_drops_the_shell(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

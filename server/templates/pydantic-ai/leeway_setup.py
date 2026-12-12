@@ -11,16 +11,19 @@
   LEEWAY_MCP_COMMAND in your shell (another Leeway server, possibly on a mainnet) are ignored.
 - Limits: leeway.config.env (the format `leeway-mcp init` writes) is copied to <state>/.leeway-mcp/config.env, where
   Leeway reads it as its config file. Leeway treats that file as untrusted: it can only make the defaults stricter.
-- No owner key: this throwaway demo runs its Leeway (the server and the owner's CLI) with
+- No owner key on a testnet: this throwaway demo runs its Leeway (the server and the owner's CLI) with
   LEEWAY_UNKEYED_OWNER=agent-can-approve, Leeway's explicit opt-out from the owner-key rule: the owner's CLI may
   approve and start a session without a passphrase, and the server accepts those decisions. Leeway warns at start and
   on each owner step. With it, the agent could approve too if it had a shell: never set it for real use; run
   `npx leeway-mcp owner-key init` instead ("Before mainnet" in the tutorial).
+- A mainnet never gets the opt-out: it needs OWNER_PUBKEY in settings.py, or nothing starts (owner_key_settings).
 - The wallet: `leeway-mcp init-wallet` makes a throwaway key in the state folder. It holds nothing, it is never
   printed, and it never enters this process: only the Leeway server reads it.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import os
 import re
@@ -30,7 +33,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from settings import ALLOW_MAINNET, CHAIN
+from settings import ALLOW_MAINNET, CHAIN, OWNER_PUBKEY
 
 HERE = Path(__file__).resolve().parent
 ENTRY = HERE / "node_modules" / "leeway-mcp" / "src" / "index.js"
@@ -51,6 +54,36 @@ def assert_chain(chain: object = CHAIN, allow_mainnet: object = ALLOW_MAINNET) -
     raise ValueError(f'settings.py: CHAIN is "{chain}", which is not a testnet ({", ".join(TESTNETS)}). This project is testnet only: nothing was started. To sign on a mainnet, set ALLOW_MAINNET = True in settings.py after reading "Before mainnet" in the tutorial.')
 
 
+_ED25519_SPKI = bytes.fromhex("302a300506032b6570032100")  # DER prefix of an Ed25519 SubjectPublicKeyInfo
+
+
+def valid_owner_pubkey(value: object) -> str | None:
+    """OWNER_PUBKEY if it is an Ed25519 public key as `leeway-mcp owner-key show` prints it (canonical base64 SPKI), else None."""
+    s = value.strip() if isinstance(value, str) else ""
+    try:
+        der = base64.b64decode(s, validate=True) if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", s) else b""
+    except (binascii.Error, ValueError):
+        return None
+    ok = len(der) == 44 and der.startswith(_ED25519_SPKI) and base64.b64encode(der).decode("ascii") == s
+    return s if ok else None
+
+
+def owner_key_settings(chain: str, owner_pubkey: object = OWNER_PUBKEY, home: str | None = None) -> dict[str, str]:
+    """The owner side: the opt-out on a testnet only; a mainnet needs a valid OWNER_PUBKEY (pinned), or nothing starts."""
+    if chain in TESTNETS:
+        return {"LEEWAY_UNKEYED_OWNER": "agent-can-approve"}
+    pub = valid_owner_pubkey(owner_pubkey)
+    if pub is None:
+        what = "is not a valid owner key" if owner_pubkey else "is empty"
+        raise ValueError(
+            f'settings.py: CHAIN "{chain}" is not a testnet and OWNER_PUBKEY {what}: nothing was started. A mainnet needs an owner key; '
+            "the demo's opt-out (LEEWAY_UNKEYED_OWNER=agent-can-approve) is for testnets only. Do \"Before mainnet\" in the tutorial: "
+            "1. `npx leeway-mcp owner-key init` in your own terminal, then OWNER_PUBKEY = what `owner-key show` prints; 2. your own wallet "
+            "or signer, a lasting state folder; 3. remove LEEWAY_SESSION_HTTP_LOOPBACK and the stub; 4. then CHAIN and ALLOW_MAINNET."
+        )
+    return {"LEEWAY_OWNER_PUBKEY": pub, "LEEWAY_OWNER_KEY_FILE": os.path.join(home or str(Path.home()), ".leeway-mcp", "owner-key.json")}
+
+
 def leeway_settings(state: str) -> dict[str, str]:
     """The Leeway settings of this project (environment of the Leeway processes), after the chain check."""
     chain = assert_chain()
@@ -58,7 +91,7 @@ def leeway_settings(state: str) -> dict[str, str]:
         "HOME": state, "USERPROFILE": state,  # ~/.leeway-mcp is <state>/.leeway-mcp
         "LEEWAY_EXECUTION": "on", "LEEWAY_EXECUTION_CHAINS": chain,
         "LEEWAY_SESSION_HTTP_LOOPBACK": "on",  # sessions may name the local stub (http on 127.0.0.1); off by default in Leeway
-        "LEEWAY_UNKEYED_OWNER": "agent-can-approve",  # throwaway demo state only: see the module docstring
+        **owner_key_settings(chain),
     }
 
 

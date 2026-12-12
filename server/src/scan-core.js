@@ -825,13 +825,17 @@ const SIGNER_FROM_KEY = /(privateKeyToAccount|mnemonicToAccount|hdKeyToAccount|n
 const SEND_CALL = /(sendTransaction|writeContract|sendRawTransaction|sendAndConfirmTransaction|send_transaction|send_raw_transaction|\.transfer\s*\(|wrapFetchWithPayment|withPaymentInterceptor|x402HttpxClient|x402_requests|x402_payment_hooks|createPaymentHeader)/;
 const LEEWAY_REF = /(leeway-mcp|leeway_guard|leeway-guard|["']@?leeway\b)/i;
 const LIMIT_WORDS = /(maxValue|max_value|maxAmount|max_amount|maxPayment|max_payment|spend(?:ing)?[_ -]?limit|SpendLimit|budget|LIMIT_USD|limit_usd|perTxLimit|dailyLimit|daily_limit|per_tx)/i;
+// LW405: the opt-out's value in a source file (a starter or script that sets it for the Leeway processes it starts).
+// Low, heuristic: the word is matched, the code is not followed.
+const OPT_OUT_IN_SOURCE = /agent-can-approve/;
 export const SOURCE_EXT = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx', '.py']);
 /**
- * One source file: { sdk: {line, what}|null, signer: line|null, send: line|null, leeway: boolean, limit: boolean }.
+ * One source file: { sdk: {line, what}|null, signer: line|null, send: line|null, leeway: boolean, limit: boolean,
+ * optOut: line|null (the first line with the owner-key opt-out's value, LW405) }.
  * Heuristic: it matches words, it does not follow the code.
  */
 export function analyzeSourceText(text, { tick } = {}) {
-  let sdk = null, signer = null, send = null, leeway = false, limit = false;
+  let sdk = null, signer = null, send = null, leeway = false, limit = false, optOut = null;
   String(text).split(/\r?\n/).forEach((line, n) => {
     tick?.();
     if (line.length > 2000) return; // minified or generated code: not read for this check
@@ -840,8 +844,9 @@ export function analyzeSourceText(text, { tick } = {}) {
     if (!send && SEND_CALL.test(line)) send = n + 1;
     if (LEEWAY_REF.test(line)) leeway = true;
     if (LIMIT_WORDS.test(line)) limit = true;
+    if (!optOut && OPT_OUT_IN_SOURCE.test(line)) optOut = n + 1;
   });
-  return { sdk, signer, send, leeway, limit };
+  return { sdk, signer, send, leeway, limit, optOut };
 }
 
 // Leeway settings that leave little in the way: limits far above the defaults ($25 per transaction, $50 a day, $500
@@ -853,6 +858,35 @@ const WIDE_SIGNING_TOOLS = ['send_transaction', 'execute_swap'];
 export function isOwnerPubkey(s) {
   if (!/^[A-Za-z0-9+/]{40,120}={0,2}$/.test(s)) return false;
   try { return crypto.createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ed25519'; } catch { return false; }
+}
+// The testnets of data.js (CHAINS entries with testnet: true). Kept here because scan must not load data.js (which
+// reads the config file); test/scan.js checks that the two lists agree. Any other chain name counts as a mainnet.
+export const SCAN_TESTNETS = Object.freeze(['base-sepolia', 'sepolia', 'polygon-amoy']);
+const UNKEYED_OPT_OUT = 'agent-can-approve';
+/**
+ * LW404: the owner-key opt-out (LEEWAY_UNKEYED_OWNER=agent-can-approve) in one config entry or env file. Without an owner
+ * key pinned by LEEWAY_OWNER_PUBKEY it lets anything running as Leeway's OS user, the agent included, approve and grant:
+ * high; critical when signing is on and LEEWAY_EXECUTION_CHAINS names a chain that is not a testnet. A named
+ * LEEWAY_OWNER_KEY_FILE does not count as an owner key (a file that is missing or moved means no owner key, and then
+ * the opt-out applies). With a valid pinned key the opt-out changes nothing: a note. Same arguments as leewayConfigChecks.
+ */
+export function leewayOptOutChecks(env) {
+  const get = (k) => (Object.prototype.hasOwnProperty.call(env, k) && typeof env[k] === 'string' ? env[k].trim() : '');
+  if (get('LEEWAY_UNKEYED_OWNER') !== UNKEYED_OPT_OUT) return [];
+  const pk = get('LEEWAY_OWNER_PUBKEY');
+  if (pk && isReference(pk)) return [{ kind: 'leeway-unkeyed-owner', severity: 'info', detail: `LEEWAY_UNKEYED_OWNER=${UNKEYED_OPT_OUT} is set and LEEWAY_OWNER_PUBKEY comes from ${pk.slice(0, 40)}: if that is empty where Leeway runs, anything running as its OS user, the agent included, can approve and grant` }];
+  if (pk && isOwnerPubkey(pk)) return [{ kind: 'leeway-unkeyed-owner', severity: 'info', detail: `LEEWAY_UNKEYED_OWNER=${UNKEYED_OPT_OUT} is set but changes nothing while LEEWAY_OWNER_PUBKEY pins an owner key: remove it` }];
+  const signing = !['off', 'false', '0', 'no'].includes(get('LEEWAY_EXECUTION').toLowerCase());
+  const chainsRaw = get('LEEWAY_EXECUTION_CHAINS');
+  const chainsElsewhere = Boolean(chainsRaw) && isReference(chainsRaw);
+  const mainnets = chainsElsewhere ? [] : chainsRaw.toLowerCase().split(',').map((c) => c.trim()).filter((c) => c && !SCAN_TESTNETS.includes(c));
+  const critical = signing && mainnets.length > 0;
+  const parts = [`LEEWAY_UNKEYED_OWNER=${UNKEYED_OPT_OUT}`, pk ? 'LEEWAY_OWNER_PUBKEY is not an Ed25519 public key (base64 SPKI)' : 'no LEEWAY_OWNER_PUBKEY'];
+  if (get('LEEWAY_OWNER_KEY_FILE')) parts.push('LEEWAY_OWNER_KEY_FILE names a key file, which does not count as an owner key here (if it is missing or moved, Leeway runs without one and the opt-out applies)');
+  if (critical) parts.push(`signing on ${mainnets.map((c) => c.slice(0, 32)).join(', ')} (LEEWAY_EXECUTION_CHAINS), not a testnet`);
+  else if (signing && chainsElsewhere) parts.push(`LEEWAY_EXECUTION_CHAINS comes from ${chainsRaw.slice(0, 40)}`);
+  else parts.push(signing ? `signing on ${chainsRaw ? 'testnets only' : 'base-sepolia (the default)'}` : 'signing off');
+  return [{ kind: 'leeway-unkeyed-owner', severity: critical ? 'critical' : 'high', detail: parts.join(', ') }];
 }
 /**
  * @param {object} env  the LEEWAY_* settings of one config entry or env file (values as written)
@@ -883,7 +917,11 @@ export function leewayConfigChecks(env, { always = false } = {}) {
   // is named; a LEEWAY_OWNER_PUBKEY that is not a key makes Leeway refuse to start, so it is reported, not trusted
   const pk = get('LEEWAY_OWNER_PUBKEY');
   const pkOk = Boolean(pk) && (isReference(pk) || isOwnerPubkey(pk));
-  if (signing && profile !== 'readonly' && !pkOk && !get('LEEWAY_OWNER_KEY_FILE')) out.push({ kind: 'leeway-no-owner-key', severity: 'low', detail: pk ? `signing ${exec || 'on (default)'}, profile ${profile}, LEEWAY_OWNER_PUBKEY is not an Ed25519 public key (base64 SPKI): Leeway refuses to start with it` : `signing ${exec || 'on (default)'}, profile ${profile}, no LEEWAY_OWNER_PUBKEY` });
+  // (a named LEEWAY_OWNER_KEY_FILE does not count: the scan cannot see the file, and a missing one means no owner key)
+  const optOut = leewayOptOutChecks(env);
+  out.push(...optOut);
+  const keyFile = get('LEEWAY_OWNER_KEY_FILE') ? ' (LEEWAY_OWNER_KEY_FILE names a key file the scan cannot check)' : '';
+  if (signing && profile !== 'readonly' && !pkOk && !optOut.some((f) => f.severity !== 'info')) out.push({ kind: 'leeway-no-owner-key', severity: 'low', detail: pk ? `signing ${exec || 'on (default)'}, profile ${profile}, LEEWAY_OWNER_PUBKEY is not an Ed25519 public key (base64 SPKI): Leeway refuses to start with it${keyFile}` : `signing ${exec || 'on (default)'}, profile ${profile}, no LEEWAY_OWNER_PUBKEY${keyFile}` });
   if (signing && profile === 'full') out.push({ kind: 'leeway-full-profile', severity: 'low', detail: `profile full${get('LEEWAY_PROFILE') ? '' : ' (LEEWAY_PROFILE not set)'}, signing ${exec || 'on (default)'}` });
   else if (signing && wide.length) out.push({ kind: 'leeway-full-profile', severity: 'low', detail: `LEEWAY_TOOLS includes ${wide.join(', ')} (swaps and sends, as in the full profile), signing ${exec || 'on (default)'}` });
   return out;

@@ -10,3 +10,7 @@ export const CHAIN: string = 'base-sepolia';
 // polygon-amoy), before Leeway or the agent run. Set it to true only when this project should move real money, after
 // you replaced the throwaway test wallet with your own setup (docs/tutorials/cloudflare-agent.md, "Before mainnet").
 export const ALLOW_MAINNET: boolean = false;
+
+// OWNER_PUBKEY: your owner key, as `npx leeway-mcp owner-key show` prints it. Required for a mainnet CHAIN (leeway.ts
+// refuses one without it); a testnet runs without an owner key (throwaway test state only, "Before mainnet").
+export const OWNER_PUBKEY: string = '';

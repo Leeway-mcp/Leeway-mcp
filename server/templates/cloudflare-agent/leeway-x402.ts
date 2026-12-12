@@ -38,6 +38,8 @@ const sameOption = (a: Option, b: any) => (['scheme', 'network', 'asset', 'payTo
  */
 export function withLeeway(client: any, { leeway, serverUrl, network, maxUsd = 1, timeoutMs = 120_000 }: { leeway: Pick<LeewayClient, 'callTool'>; serverUrl: string; network: string; maxUsd?: number; timeoutMs?: number }): LeewayX402Client {
   if (typeof client?.callTool !== 'function') throw new Error('withLeeway needs an MCP SDK client');
+  // SDK v2 clients (getProtocolEra) may send paid requests through request(), around the guard below: refused
+  if (typeof client.getProtocolEra === 'function') throw new Error('withLeeway supports MCP SDK v1 clients only (@modelcontextprotocol/sdk 1.x, as package.json pins)');
   if (!(maxUsd > 0 && maxUsd <= 1000)) throw new Error('withLeeway: maxUsd must be above 0 and at most 1000');
   const wanted = normalizeNetwork(network);
   const cap = BigInt(Math.round(maxUsd * 1e6)); // USDC: 6 decimals

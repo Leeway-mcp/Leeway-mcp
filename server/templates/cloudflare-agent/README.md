@@ -23,7 +23,7 @@ npm test             # the bridge against a fake Leeway, then the offline demo e
 
 | File | What it is |
 |---|---|
-| `leeway-x402.ts` | `withLeeway(client, { leeway, serverUrl, network, maxUsd })`: `withX402Client` with Leeway as the callback |
+| `leeway-x402.ts` | `withLeeway(client, { leeway, serverUrl, network, maxUsd })`: `withX402Client` with Leeway as the callback (MCP SDK v1 clients; v2 is refused) |
 | `agent.ts` | the demo |
 | `paid-server.ts` | the paid MCP server (`withX402`, `paidTool`) and its stub facilitator |
 | `leeway.ts` | starts Leeway: the testnet check, the Leeway processes' environment, the state folder, the owner's CLI |
@@ -37,4 +37,4 @@ npm test             # the bridge against a fake Leeway, then the offline demo e
 - **Only Leeway pays.** `withX402Client` gets a stand-in account with no key. The MCP client's `callTool` is wrapped before `withX402Client` binds it: a paid request goes out with Leeway's payment for that call, or not at all. Parked, refused, no answer, an unreadable answer or a payment for an option the server did not offer: nothing is sent.
 - **Testnet only.** A chain that is not a testnet is refused before anything starts unless `ALLOW_MAINNET` in `settings.ts` is `true`. The Leeway processes get only what `leeway.ts` builds: every `LEEWAY_*` variable of your shell is dropped for them.
 - **A throwaway wallet** per run, in a new state folder (`LEEWAY_DEMO_STATE` picks one; your home folder and `~/.leeway-mcp` are refused). It holds nothing and is never printed.
-- **No owner key here.** The demo's Leeway (the server and the owner's CLI) runs with `LEEWAY_UNKEYED_OWNER=agent-can-approve`, Leeway's explicit opt-out from the owner-key rule: the owner's steps need no passphrase, and Leeway warns at start and on each one. With it, an agent with a shell could approve too. Never set it for real use: before real money, set an owner key (`npx leeway-mcp owner-key init`) so approvals need your passphrase. See "Before mainnet" in the tutorial.
+- **No owner key on a testnet.** There the demo's Leeway (the server and the owner's CLI) runs with `LEEWAY_UNKEYED_OWNER=agent-can-approve`, Leeway's explicit opt-out from the owner-key rule: the owner's steps need no passphrase, and Leeway warns at start and on each one. With it, an agent with a shell could approve too, so a mainnet `CHAIN` never gets it: it needs `OWNER_PUBKEY` in `settings.ts` (`npx leeway-mcp owner-key init`), or nothing starts. See "Before mainnet" in the tutorial.

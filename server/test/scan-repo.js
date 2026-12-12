@@ -161,7 +161,7 @@ check('parseEnvFile: export, quotes, trailing comment', (() => { const e = core.
 check('redact: also the JSON-escaped form of a secret with a quote and a backslash', !core.redact(JSON.stringify({ v: S.quoted }), [S.quoted]).includes(S.quoted.slice(3, 15)));
 check('sarifText: no line break, no unescaped [..](..), no < >, no bidi', (() => { const t = sarifText(evilName); return !/[\n\r‮]/.test(t) && !/(?<!\\)\[[^\]]*(?<!\\)\]\(/.test(t) && !/[<>]/.test(t) && t.includes('\\[click\\]'); })());
 check('sarifUri: forward slashes, each segment percent-encoded', sarifUri('a b/[id]/x#y%.ts') === 'a%20b/%5Bid%5D/x%23y%25.ts');
-const RULE_IDS = ['LW001', 'LW002', 'LW003', 'LW004', 'LW101', 'LW102', 'LW103', 'LW104', 'LW105', 'LW201', 'LW202', 'LW301', 'LW401', 'LW402', 'LW403', 'LW900'];
+const RULE_IDS = ['LW001', 'LW002', 'LW003', 'LW004', 'LW101', 'LW102', 'LW103', 'LW104', 'LW105', 'LW201', 'LW202', 'LW301', 'LW401', 'LW402', 'LW403', 'LW404', 'LW405', 'LW900'];
 check('rule ids are the documented, stable list (an id is never renamed or reused)', JSON.stringify(RULES.map((r) => r.id)) === JSON.stringify(RULE_IDS));
 const scanMd = fs.readFileSync(path.join(here, '..', '..', 'docs', 'SCAN.md'), 'utf8');
 check('every SARIF rule has its own heading in docs/SCAN.md, exactly "### LWnnn" (GitHub anchor #lwnnn, the help link target)', SARIF_RULES.every((r) => new RegExp(`^### ${r.id}$`, 'm').test(scanMd)), SARIF_RULES.filter((r) => !new RegExp(`^### ${r.id}$`, 'm').test(scanMd)).map((r) => r.id).join(','));
@@ -294,7 +294,7 @@ if (validate) {
 const run = doc.runs[0];
 check('SARIF: version 2.1.0, one run, driver "Leeway scan" with the given version', doc.version === '2.1.0' && doc.runs.length === 1 && run.tool.driver.name === 'Leeway scan' && run.tool.driver.semanticVersion === '1.4.0');
 check('SARIF: deterministic (two scans give the same bytes)', sarif === sarif2);
-check('SARIF: driver rules are LW001..LW403 in order; every result points at its rule by id and index', JSON.stringify(run.tool.driver.rules.map((x) => x.id)) === JSON.stringify(RULE_IDS.slice(0, -1)) && run.results.every((x) => run.tool.driver.rules[x.ruleIndex].id === x.ruleId));
+check('SARIF: driver rules are LW001..LW405 in order; every result points at its rule by id and index', JSON.stringify(run.tool.driver.rules.map((x) => x.id)) === JSON.stringify(RULE_IDS.slice(0, -1)) && run.results.every((x) => run.tool.driver.rules[x.ruleIndex].id === x.ruleId));
 check('SARIF: every rule has a help link into docs/SCAN.md#lwNNN and a security-severity', run.tool.driver.rules.every((x) => x.helpUri.endsWith(`docs/SCAN.md#${x.id.toLowerCase()}`) && /^\d+\.\d$/.test(x.properties['security-severity'])));
 check('SARIF: one result per finding of severity low or above', run.results.length === F.filter((f) => f.severity !== 'info').length, `${run.results.length} vs ${F.filter((f) => f.severity !== 'info').length}`);
 check('SARIF: levels: critical/high error, medium warning, low note', run.results.every((x) => ({ critical: 'error', high: 'error', medium: 'warning', low: 'note' })[x.properties.severity] === x.level));
@@ -655,6 +655,53 @@ check('the machine scan still refuses SARIF and --sarif without --repo', cli(['-
     check('p20: an env file with only LEEWAY_OWNER_KEY_FILE gets the defaults checked (LW403); so does a Leeway entry with no LEEWAY_* at all; no LEEWAY_* in an env file: nothing', kinds({ LEEWAY_OWNER_KEY_FILE: '/x' }).includes('leeway-full-profile') && kinds({}, { always: true }).includes('leeway-full-profile') && kinds({}).length === 0);
     const p20 = mk('p20', { '.mcp.json': JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'] } } }) });
     check('p20: a Leeway server entry with no env at all: LW402 and LW403 (Leeway\'s defaults)', ['LW402', 'LW403'].every((x) => ids(runRepoScan(p20, { now: NOW })).includes(x)));
+  }
+}
+
+/* ---------- 9. the owner-key opt-out: LW404 (configs and env files), LW405 (source) ---------- */
+{
+  const work = path.join(scratch, 'optout');
+  const mk = (name, files) => { const d = path.join(work, name); for (const [rel, text] of Object.entries(files)) write(path.join(d, ...rel.split('/')), text); return d; };
+  const realKey = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const OPT = { LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
+  const lw404 = (env) => core.leewayOptOutChecks(env);
+  const sev = (env) => lw404(env).map((f) => f.severity).join(',');
+  check('LW404: no opt-out, nothing; another value is not this rule (Leeway refuses to start with it)', lw404({ LEEWAY_PROFILE: 'payments' }).length === 0 && lw404({ LEEWAY_UNKEYED_OWNER: 'yes' }).length === 0);
+  check('LW404: the opt-out without LEEWAY_OWNER_PUBKEY is high (default chain, testnets, signing off)', sev(OPT) === 'high' && sev({ ...OPT, LEEWAY_EXECUTION_CHAINS: 'base-sepolia,sepolia' }) === 'high' && sev({ ...OPT, LEEWAY_EXECUTION: 'off', LEEWAY_EXECUTION_CHAINS: 'base' }) === 'high');
+  check('LW404: ...critical when LEEWAY_EXECUTION_CHAINS names a chain that is not a testnet (an unknown name counts)', sev({ ...OPT, LEEWAY_EXECUTION_CHAINS: 'base' }) === 'critical' && sev({ ...OPT, LEEWAY_EXECUTION_CHAINS: 'base-sepolia, Ethereum' }) === 'critical' && sev({ ...OPT, LEEWAY_EXECUTION_CHAINS: 'basee' }) === 'critical' && /signing on base \(LEEWAY_EXECUTION_CHAINS\), not a testnet/.test(lw404({ ...OPT, LEEWAY_EXECUTION_CHAINS: 'base' })[0].detail));
+  check('LW404: LEEWAY_OWNER_KEY_FILE alone does not count as an owner key (still high / critical, and the detail says why)', sev({ ...OPT, LEEWAY_OWNER_KEY_FILE: '/k/owner-key.json' }) === 'high' && sev({ ...OPT, LEEWAY_OWNER_KEY_FILE: '/k/owner-key.json', LEEWAY_EXECUTION_CHAINS: 'base' }) === 'critical' && /does not count as an owner key/.test(lw404({ ...OPT, LEEWAY_OWNER_KEY_FILE: '/k' })[0].detail));
+  check('LW404: a LEEWAY_OWNER_PUBKEY that is not an Ed25519 key does not count either', sev({ ...OPT, LEEWAY_OWNER_PUBKEY: 'x', LEEWAY_EXECUTION_CHAINS: 'base' }) === 'critical');
+  check('LW404: with a valid pinned key, or a ${VAR} reference, a note only (info, LW900)', sev({ ...OPT, LEEWAY_OWNER_PUBKEY: realKey, LEEWAY_EXECUTION_CHAINS: 'base' }) === 'info' && sev({ ...OPT, LEEWAY_OWNER_PUBKEY: '${PK}' }) === 'info');
+  check('LW404: leewayConfigChecks reports it, and drops the weaker LW402 then; LEEWAY_OWNER_KEY_FILE alone no longer silences LW402', (() => { const k = core.leewayConfigChecks({ ...OPT, LEEWAY_PROFILE: 'payments' }).map((f) => f.kind); return k.includes('leeway-unkeyed-owner') && !k.includes('leeway-no-owner-key'); })() && core.leewayConfigChecks({ LEEWAY_PROFILE: 'payments', LEEWAY_OWNER_KEY_FILE: '/k' }).some((f) => f.kind === 'leeway-no-owner-key' && /cannot check/.test(f.detail)));
+  const D = await import('../src/data.js');
+  check('scan\'s testnet list is exactly the testnets of data.js', JSON.stringify([...core.SCAN_TESTNETS].sort()) === JSON.stringify(Object.entries(D.CHAINS).filter(([, c]) => c.testnet === true).map(([k]) => k).sort()));
+
+  const repoOpt = mk('cfg', {
+    '.mcp.json': JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'payments', ...OPT, LEEWAY_EXECUTION_CHAINS: 'base' } } } }, null, 2),
+    'deploy/leeway.env': 'LEEWAY_PROFILE=payments\nLEEWAY_UNKEYED_OWNER=agent-can-approve\nLEEWAY_OWNER_KEY_FILE=/srv/missing.json\n',
+    'src/start.ts': "const env = { LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };\n",
+  });
+  const rr = runRepoScan(repoOpt, { now: NOW });
+  const get = (file, id) => rr.findings.filter((f) => f.file === file && f.ruleId === id);
+  check('LW404 --repo: a committed .mcp.json with the opt-out on base: critical, at the server line', get('.mcp.json', 'LW404').length === 1 && get('.mcp.json', 'LW404')[0].severity === 'critical' && get('.mcp.json', 'LW404')[0].line > 0, JSON.stringify(rr.findings.map((f) => [f.file, f.ruleId, f.severity])));
+  check('LW404 --repo: an env file with the opt-out and only a key file: high', get('deploy/leeway.env', 'LW404').length === 1 && get('deploy/leeway.env', 'LW404')[0].severity === 'high');
+  check('LW405 --repo: agent-can-approve in a source file: low, at its line', get('src/start.ts', 'LW405').length === 1 && get('src/start.ts', 'LW405')[0].severity === 'low' && get('src/start.ts', 'LW405')[0].line === 1);
+  const fd = fs.openSync(path.join(scratch, 'optout.txt'), 'w');
+  const code = scanMain(['--repo', repoOpt], { stdout: fd, stderr: fd });
+  fs.closeSync(fd);
+  check('LW404 --repo: fails the default --fail-on high (exit 1)', code === 1);
+  const sar = JSON.parse(renderSarif(rr, { toolVersion: '1.4.0' }));
+  const rule = sar.runs[0].tool.driver.rules.find((x) => x.id === 'LW404');
+  check('LW404 SARIF: rule metadata (name, security-severity 8.5, help link) and results at level error', rule?.name === 'LeewayAgentCanApprove' && rule.properties['security-severity'] === '8.5' && rule.helpUri.endsWith('#lw404') && sar.runs[0].results.filter((x) => x.ruleId === 'LW404').every((x) => x.level === 'error'));
+
+  // the scaffolded templates still scan acceptably: a testnet demo is at most low (LW405 says why), never high
+  for (const tpl of ['x402-agent', 'cloudflare-agent', 'pydantic-ai', 'mcp-budget']) {
+    const dir = path.join(work, `tpl-${tpl}`);
+    const made = spawnSync(process.execPath, [path.join(here, '..', 'src', 'index.js'), 'new', tpl, dir], { env: { ...process.env }, encoding: 'utf8', cwd: work, timeout: 60000 });
+    const rep = made.status === 0 ? runRepoScan(dir, { now: NOW }) : null;
+    const worst = rep ? rep.findings.filter((f) => f.severity !== 'info').map((f) => `${f.ruleId}:${f.severity}:${f.file}`) : [made.stderr];
+    const ok = rep && rep.summary.complete !== false && !rep.findings.some((f) => ['critical', 'high', 'medium'].includes(f.severity)) && (tpl === 'mcp-budget' || rep.findings.some((f) => f.ruleId === 'LW405' && /testnet demo/.test(f.what)));
+    check(`template ${tpl} (scaffolded): scan --repo finds nothing above low${tpl === 'mcp-budget' ? '' : ', and LW405 explains the testnet-only opt-out'}`, ok, worst.join(' | '));
   }
 }
 

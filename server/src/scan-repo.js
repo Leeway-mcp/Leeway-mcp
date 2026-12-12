@@ -22,7 +22,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { parseJsonc, parseEnvLine, keyAssignments, scanLine, analyzeSourceText, leewayConfigChecks, SOURCE_EXT } from './scan-core.js';
 import {
-  FRONT_TEXT, SKILL_EXT, analyzeConfig, analyzeSkill, assignmentSecret, leewayCheckFinding, lineSecretFinding, recordSecret, summarize,
+  DOCS, FRONT_TEXT, SKILL_EXT, analyzeConfig, analyzeSkill, assignmentSecret, leewayCheckFinding, lineSecretFinding, recordSecret, summarize,
 } from './scan-analyze.js';
 
 export const REPO_DEFAULTS = {
@@ -375,6 +375,12 @@ export function runRepoScan(dir, o = {}) {
       if (t === 'source') {
         const a = analyzeSourceText(text, { tick });
         if ((a.sdk || (a.signer && a.send)) && !a.leeway && !a.limit) codeHits.push({ rel: c.rel, a });
+        if (a.optOut) add({
+          severity: 'low', kind: 'leeway-unkeyed-owner-source', client: null, file: c.rel, line: a.optOut,
+          title: 'Source sets Leeway\'s owner-key opt-out',
+          what: `This file contains agent-can-approve, the value of LEEWAY_UNKEYED_OWNER (line ${a.optOut}): where it reaches the Leeway processes and no owner key is pinned, anything running as Leeway's OS user, the agent included, can approve and grant (heuristic: it matches the word, it does not follow the code). Fine for a throwaway testnet demo that sets it for testnets only.`,
+          fix: `Set it only for testnet demos, never with a mainnet in LEEWAY_EXECUTION_CHAINS; for real use run \`leeway-mcp owner-key init\` and pin the key with LEEWAY_OWNER_PUBKEY (${DOCS}#lw405).`,
+        });
       }
     }
     return r;

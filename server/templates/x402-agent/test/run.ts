@@ -9,6 +9,7 @@
 //   - the merchant stub listens on 127.0.0.1 only and answers only its own host and port
 //   - testnet only: a mainnet CHAIN is refused unless ALLOW_MAINNET is exactly true; a payment request on a mainnet is
 //     refused by Leeway itself; the agent's tools cannot start a session or change a setting
+//   - the owner-key opt-out is for testnets only: a mainnet needs a valid OWNER_PUBKEY, or nothing starts
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +17,8 @@ import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startMerchant } from '../merchant.ts';
-import { assertChain, startLeeway, prepareState, TESTNETS, STATE_MARKER } from '../leeway.ts';
+import crypto from 'node:crypto';
+import { assertChain, leewaySettings, ownerKeySettings, validOwnerPubkey, startLeeway, prepareState, TESTNETS, STATE_MARKER } from '../leeway.ts';
 
 const PROJECT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -101,6 +103,18 @@ check('...in no other state file (ledger, approvals, sessions)', JSON.stringify(
   const settings = fs.readFileSync(path.join(PROJECT, 'settings.ts'), 'utf8');
   check('settings.ts ships testnet only: CHAIN base-sepolia, ALLOW_MAINNET false', /export const CHAIN: string = 'base-sepolia';/.test(settings) && /export const ALLOW_MAINNET: boolean = false;/.test(settings));
   check('leeway.ts reads no environment variable for the chain or the mainnet switch', !/process\.env\.(CHAIN|ALLOW_MAINNET|LEEWAY_EXECUTION_CHAINS)/.test(fs.readFileSync(path.join(PROJECT, 'leeway.ts'), 'utf8')));
+  // the owner-key opt-out: testnets only; a mainnet needs a valid OWNER_PUBKEY, or nothing starts
+  const ownerKey = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const why = (fn: () => unknown) => { try { fn(); return ''; } catch (e: any) { return String(e?.message ?? e); } };
+  check('ownerKeySettings: each testnet gets the demo opt-out only', TESTNETS.every((c) => JSON.stringify(ownerKeySettings(c, '')) === '{"LEEWAY_UNKEYED_OWNER":"agent-can-approve"}'));
+  const noKey = why(() => ownerKeySettings('base', ''));
+  check('...a mainnet without OWNER_PUBKEY is refused, naming "Before mainnet"', /OWNER_PUBKEY is empty: nothing was started/.test(noKey) && /Before mainnet/.test(noKey) && /owner-key init/.test(noKey), noKey);
+  check('...and with an invalid key', ['base', 'ethereum', 'robinhood'].every((c) => ['not-a-key', Buffer.alloc(44, 7).toString('base64'), `${ownerKey}AA`, ownerKey.replace(/=$/, '')].every((k) => why(() => ownerKeySettings(c, k)))));
+  const keyed = ownerKeySettings('base', ownerKey, '/h');
+  check('...with a valid key: pinned, the owner\'s key file, never the opt-out', keyed.LEEWAY_OWNER_PUBKEY === ownerKey && keyed.LEEWAY_OWNER_KEY_FILE === path.join('/h', '.leeway-mcp', 'owner-key.json') && !('LEEWAY_UNKEYED_OWNER' in keyed) && validOwnerPubkey(ownerKey) === ownerKey, JSON.stringify(keyed));
+  const src = fs.readFileSync(path.join(PROJECT, 'leeway.ts'), 'utf8');
+  check('leewaySettings takes the owner side from ownerKeySettings, the only place with the opt-out', leewaySettings(scratch).LEEWAY_UNKEYED_OWNER === 'agent-can-approve' && /\.\.\.ownerKeySettings\(chain\),/.test(src) && (src.match(/agent-can-approve'/g) ?? []).length === 1);
+  check('settings.ts ships no owner key', /export const OWNER_PUBKEY: string = '';/.test(settings));
   check('leeway.config.env (an untrusted Leeway config file) names no chain', !/EXECUTION_CHAINS|EXECUTION=/.test(fs.readFileSync(path.join(PROJECT, 'leeway.config.env'), 'utf8')));
 
   // a merchant asking for Base mainnet USDC: Leeway refuses to sign, whatever the agent asks
