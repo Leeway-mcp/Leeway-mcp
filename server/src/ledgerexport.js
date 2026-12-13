@@ -359,7 +359,7 @@ export function buildExport({ since = null, until = null, agent = null, spendsOn
   }
   const t = new Date(now).getTime();
   const from = parseWhen(since, { now: t }), to = parseWhen(until, { end: true, now: t }) ?? t;
-  if (from != null && from > to) throw new Error('the range is empty: --since is after --until');
+  if (from != null && from > to) throw new Error('the range is empty: its start (--since or --from) is after its end (--until or --to)');
   const ag = agent == null || agent === '' ? null : String(agent);
   // a broken ledger: each line as it is (an unreadable line becomes an "unreadable" row), seq = its line number; an entry
   // whose time cannot be read is kept in every range (it is evidence), the other filters still apply

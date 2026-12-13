@@ -842,7 +842,13 @@ function appendEntry(body) {
   fs.appendFileSync(logFile, (c.pend ? '\n' : '') + JSON.stringify(entry) + '\n');
   // head marker for other processes (doctor): only ever moves forward, so a later rebuild cannot hide
   const m = m0; // read above under the same lock: nobody moved it since
-  if (!wasRewound && !(m?.seq >= entry.seq)) { try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch { /* best effort */ } }
+  if (!wasRewound && !(m?.seq >= entry.seq)) {
+    // best effort: a marker that could not be written lags behind until the next append writes it; say so once per
+    // process (rewind detection only covers entries up to the marker meanwhile; doctor shows the lag; review 1.5.0 P3-10)
+    try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch (e) {
+      if (!markWarned) { markWarned = true; console.error(`[leeway-mcp] warning: ${headFile} could not be written (${e.code ?? e.message}); the head marker lags behind the ledger until a later write succeeds`); }
+    }
+  }
   const after = sync();
   // a spend this process wrote counts in the day's high-water mark at once (red team AB-2, stateSeen)
   if (typeof entry.valueUsd === 'number' && !badAmount(entry)) { const t = Date.parse(entry.at); if (Number.isFinite(t)) for (const a of new Set([undefined, entry.agentId ?? null])) stateSeen(after, t, [], a); }
@@ -852,6 +858,7 @@ function appendEntry(body) {
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
 // ledger.head.json is replaced in one step (a temp file renamed over it): a reader never sees it missing or half written
+let markWarned = false;
 function writeMark(m) {
   const tmp = `${headFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(m));

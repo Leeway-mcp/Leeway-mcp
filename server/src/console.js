@@ -575,6 +575,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const head = typeof ledger.ledgerHead === 'function' ? ledger.ledgerHead() : null;
     const legacy = head?.seq === 0 ? [head.legacyGrants && `${head.legacyGrants} grant(s)`, head.legacyApprovals && `${head.legacyApprovals} approved request(s)`].filter(Boolean) : [];
     if (head?.seq === 0) ok('ledger head', `head marker created on first start (empty ledger) (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
+    // the marker is written after every append: one behind the ledger means a write of ledger.head.json failed (a full
+    // disk, permissions) and a rewind to an entry after it would not be seen until it is written again (review 1.5.0 P3-10)
+    else if (head && v.ok && Number.isInteger(v.entries) && head.seq < v.entries) warn('ledger head', `entry ${head.seq}, but the ledger has ${v.entries} entries: the head marker is ${v.entries - head.seq} behind (ledger.head.json could not be written?); a truncation back to entry ${head.seq} would not be detected`, 'check free disk space and that this user can write ledger.head.json next to the ledger; the next spend writes it again');
     else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
   }
   // the pending-spend journal (policy.js journalSpend): spends made while the ledger lock was busy, not in the ledger yet;

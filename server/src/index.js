@@ -326,7 +326,9 @@ switch (cmd) {
       } catch (e) { console.error(e.message); process.exit(1); }
       break;
     }
-    const items = listApprovals();
+    let items;
+    // a damaged approvals.json is refused with a message that names it (hands-on review 1.5.0, P3-6): no stack trace
+    try { items = listApprovals(); } catch (e) { console.error(e.message); process.exit(1); }
     if (!items.length) console.log('No approval requests.');
     for (const a of items) {
       console.log(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.status).padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}${a.not_usable ? `\n    not usable: ${a.not_usable}` : ''}`);
@@ -650,7 +652,11 @@ switch (cmd) {
           }
           if (!signer && (signMode === 'owner' || (signMode === 'auto' && ownerKeyConfigured() && process.stdin.isTTY && process.stderr.isTTY))) {
             if (!ownerKeyConfigured()) throw new Error(`--sign owner: there is no owner key. ${OWNER_KEY_HINT}`);
-            signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the export manifest): '));
+            // since 1.5.0 --sign auto asks in a terminal: a wrong or empty answer stops the export (nothing written) and
+            // says how to export without signing (hands-on review 1.5.0, P3-3)
+            try { signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the export manifest; --sign none skips it): ')); } catch (e) {
+              throw new Error(`${e.message}: nothing was exported. Try again, or add --sign none to write the export with an unsigned manifest`);
+            }
             role = 'owner';
           }
         }
@@ -1213,6 +1219,9 @@ function banner(mode, agent = null) {
   for (const r of refusedChannels()) log(`warning: approval channel refused, nothing is sent to it: ${r} (use an https URL on a public host; LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine)`);
   log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), ...(ownerKeyConfigured() || unkeyedOwnerActions() || teamEnabled() ? ['cli'] : [])].join(' + ') || 'none (no owner key: run leeway-mcp owner-key init)'}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
   for (const l of noOwnerKeyLines()) log(l);
+  // an extra sanctions list skipped under LEEWAY_SANCTIONS_ON_ERROR=open (a pin mismatch means the file was replaced):
+  // said at start-up too, not only by doctor, sanctions status/check and the ledger (hands-on review 1.5.0, P3-1)
+  import('./sanctions.js').then((S) => { for (const w of S.sanctions.warnings ?? []) log(`warning: recipient screening: ${w}`); }).catch(() => {});
   if (mcpAppsSetting().preview) {
     // MCP Apps card with the decision-page button (preview since 1.5.0, card.js): say why no button will show, if so. The
     // same check the card makes (decisions.js checkDecisionPage), including the loopback challenge
