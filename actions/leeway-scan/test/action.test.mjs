@@ -315,7 +315,7 @@ function tarball(entries) {
 }
 const SERVER_SRC = path.resolve(here, '..', '..', '..', 'server', 'src');
 // the files of the scan only: if the scan needed any other module or an npm package, it would fail to start
-const SCAN_FILES = ['scan-entry.js', 'scan.js', 'scan-core.js', 'scan-analyze.js', 'scan-repo.js', 'scan-sarif.js', 'bip39-english.js'];
+const SCAN_FILES = ['scan-entry.js', 'scan.js', 'scan-core.js', 'scan-analyze.js', 'scan-repo.js', 'scan-sarif.js', 'scan-suggest.js', 'bip39-english.js'];
 const scanTarball = (version = '1.4.0', extra = []) => tarball([
   ['package/package.json', JSON.stringify({ name: 'leeway-mcp', version, type: 'module' })],
   ...SCAN_FILES.map((f) => [`package/src/${f}`, fs.readFileSync(path.join(SERVER_SRC, f))]),
