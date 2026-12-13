@@ -12,6 +12,7 @@
 //      with textContent only, every element the script uses exists, the overlay's verdict labels, the Guard version,
 //      "live in Chrome and Firefox", the links from index.html and the sitemap entry
 // The browser smoke test with screenshots is server/test/sign-or-dont-page.js.
+import { webcrypto } from 'node:crypto'; // Node 18 has no global crypto
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,7 +76,7 @@ check(`${CASES.length} cases, unique ids, each names its fixture in extension/te
 async function injectPayload(built) {
   let captured = null;
   const sandbox = {
-    location: { host: built.origin }, crypto: globalThis.crypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON,
+    location: { host: built.origin }, crypto: globalThis.crypto ?? webcrypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON,
     setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; }, setInterval: () => 0, clearInterval: () => {},
     addEventListener: () => {},
     postMessage(msg, _o, transfer) {
