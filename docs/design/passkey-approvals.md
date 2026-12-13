@@ -1,6 +1,6 @@
 # Passkey (WebAuthn) approvals (preview)
 
-Status: preview in 1.3.0 (merged into `next/1.3.0`, npm publish pending), after internal red team AH. A chat-client link (elicitation preview) never offers or takes a passkey. Off by default: `LEEWAY_PASSKEY=preview`, environment only. Written 2026-12-08.
+Status: preview since 1.3.0 (on npm since 1.4.0), after internal red team AH. A chat-client link (elicitation preview) never offers or takes a passkey. Off by default: `LEEWAY_PASSKEY=preview`, environment only. Written 2026-12-08.
 
 **Red team AH (2026-12-08, internal) found no P0 or P1**; its findings AH-1 to AH-6 and N-2 are fixed on this branch. The AH re-check (2026-12-12) confirmed those fixes and named N-1 (revocation anchored only in the ledger) and NEW-3 (a stored proof re-verified without its counter or nonce). 1.5.0 adds the owner-signed revocation (section 7.1) and the stored-proof checks (section 4, "When the approval is used"); both still need a red team look. Before this leaves preview it also needs a test with real authenticators. Nothing in this document is a claim that the design is secure; it states what the code is meant to do and what it cannot do.
 

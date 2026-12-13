@@ -79,7 +79,7 @@ Preview, off by default.
 
 #### Passkey approvals (preview): owner-signed revocations, stored-proof checks
 
-Preview, off by default (`LEEWAY_PASSKEY=preview`). The two code gaps the AH re-check named (N-1 and NEW-3). Not red-teamed yet; a test with real authenticators is still to do. Tools: unchanged; the `approval_status` description lists `used`. No new dependency.
+Preview, off by default (`LEEWAY_PASSKEY=preview`). The two code gaps the AH re-check named (N-1 and NEW-3). An internal red team of these changes and its re-check are done, their findings fixed; a test with real authenticators is still to do. Tools: unchanged; the `approval_status` description lists `used`. No new dependency.
 
 **Changed**
 - **`passkey revoke` asks for the owner passphrase when an owner key is set** (as `passkey add` does): the owner key signs the revocation (`leeway-passkey-revoke` v1: credential id hash, label, reason, time, and `anchor`, the seq and hash of the ledger entry it follows). The `passkey_revoked` entry carries `label`, `anchor` and `proof`, and a copy of the signed revocation is kept in `passkeys.json`. Without an owner key the entry is unsigned, as before.
