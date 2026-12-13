@@ -2,7 +2,10 @@
 // consume() writes approval_used to the ledger first (the single-use record), then approvals.json. When that second write
 // fails (read-only, held open by another program, a full disk), the use stands: consume() lets the spend go ahead, the
 // approval reads as used and is never used twice, and the server log says which file was not updated. Also: the write
-// errors tell a read-only file from one held open, and a lock file that cannot be created names the folder.
+// errors tell a read-only file from one held open, a lock file that cannot be created names the folder, and a ledger head
+// marker that could not be written is said once in the log and shown by doctor while it lags (P3-10).
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,6 +88,27 @@ try {
   }
 } finally { restore(); try { fs.chmodSync(approvalsFile, 0o644); } catch { /* */ } }
 if (!roTested) console.log('- read-only store: this user can write a read-only file (root?): not checked here');
+
+/* ---------- P3-10: a head marker that could not be written ---------- */
+const { record } = await import('../src/policy.js');
+const headFile = path.join(dir, 'ledger.head.json');
+const headSeq = () => JSON.parse(fs.readFileSync(headFile, 'utf8')).seq;
+const seq0 = headSeq();
+fs.renameSync = (from, to) => { if (String(to) === headFile) throw Object.assign(new Error('ENOSPC: no space left on device, rename'), { code: 'ENOSPC' }); return realRename(from, to); };
+const lag = capture(() => { record({ valueUsd: 0.01, counterparty: 'lag.example', memo: 'one' }); record({ valueUsd: 0.01, counterparty: 'lag.example', memo: 'two' }); });
+restore();
+check('the spends are written even though the head marker is not', !lag.error && headSeq() === seq0, lag.error?.message ?? `marker ${headSeq()} (was ${seq0})`);
+check('the server log says once that the head marker lags', lag.lines.filter((l) => l.includes('ledger.head.json could not be written (ENOSPC)') && /lags behind the ledger/.test(l)).length === 1, lag.lines.join(' | ').slice(0, 300));
+const doc = spawnSync(process.execPath, ['src/index.js', 'doctor'], { cwd: path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
+const headRow = (doc.stdout ?? '').split('\n').find((l) => l.includes('ledger head')) ?? '';
+check('doctor warns that the head marker is 2 entries behind the ledger', /the head marker is 2 behind/.test(headRow) && !/matches the ledger/.test(headRow), headRow || (doc.stderr ?? '').slice(0, 200));
+record({ valueUsd: 0.01, counterparty: 'lag.example', memo: 'three' });
+check('the next spend writes the marker again (it catches up)', headSeq() === seq0 + 3, String(headSeq()));
+let held1 = 0;
+fs.renameSync = (from, to) => { if (String(to) === headFile && held1++ < 3) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return realRename(from, to); };
+const brief = capture(() => record({ valueUsd: 0.01, counterparty: 'lag.example', memo: 'four' }));
+restore();
+check('a marker held open for a moment is retried and written (no ReferenceError, no lag)', !brief.error && headSeq() === seq0 + 4 && !brief.lines.some((l) => /is not defined/.test(l)), brief.error?.message ?? `${headSeq()} ${brief.lines.join(' | ').slice(0, 200)}`);
 
 /* ---------- P3-7: a lock file that cannot be created ---------- */
 const lockDir = path.join(dir, 'locked');

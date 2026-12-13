@@ -193,6 +193,9 @@ refused or missing names on both tools and paid MCP, the agent-view export).
 - **The empty-range message of `ledger export` names `--from` / `--to` as well as `--since` / `--until`.**
 - **A ledger head marker that could not be written is reported**: once in the server log, and by `doctor` as a warning
   while the marker is behind the ledger (a truncation back to the marker would not be detected until the next write).
+- **The ledger head marker is retried when Windows refuses its rename for a moment** (a reader holding it open). In
+  1.4.0 the retry referred to a set that no longer existed, so such a rename failed at once: after a spend the marker was
+  left behind silently, and `ledger acknowledge-rewind` stopped with an internal error.
 - **The rest of 64:ff9b::/32 is refused as reserved** (only the decoded /96 forms are judged by their IPv4 address).
   Network-specific NAT64 prefixes (RFC 6052) are not known to the guard: listed under "Not covered" in threat model S49.
 

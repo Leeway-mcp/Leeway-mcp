@@ -859,12 +859,15 @@ function appendEntry(body) {
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
 // ledger.head.json is replaced in one step (a temp file renamed over it): a reader never sees it missing or half written
 let markWarned = false;
+// a rename that Windows refuses for a moment (a reader holds the marker open): retried, as approvals.js does. The set was
+// lost when the lock code moved to lockfile.js, so such a rename threw a ReferenceError (hands-on review 1.5.0)
+const MARK_RETRY = new Set(['EPERM', 'EBUSY', 'EACCES']);
 function writeMark(m) {
   const tmp = `${headFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(m));
   for (let i = 0; ; i++) {
     try { fs.renameSync(tmp, headFile); return; } catch (e) {
-      if (!LOCK_BUSY.has(e.code) || i >= 50) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
+      if (!MARK_RETRY.has(e.code) || i >= 50) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // Windows: a reader holding it a moment
     }
   }
