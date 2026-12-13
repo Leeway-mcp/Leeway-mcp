@@ -12,6 +12,7 @@ import { TOKEN } from '../../burns/snapshot.mjs';
 import {
   DEPLOYER, POOL_ID, POOL_MANAGER, SWAP_TOPIC, CHART_URL, bar, classifyTrade, createBuyFeed, createBuyFeedFromEnv, decodeSwap, fmtEth,
   formatBatch, formatTrade, marketCapEth, parseBuyConfig, parseEth, animationFor,
+  FEE_TOPIC, POOL_HOOK, creatorShare, decodeFeeLog, fmtUsdApprox, formatRecent, tradeFees,
 } from '../buys.mjs';
 import { CAPTION_MAX, captionLength } from '../animations.mjs';
 import { createProBot } from '../bot.mjs';
@@ -63,14 +64,20 @@ function makeChain() {
    * A swap of the pool: eth/lw are the swapper's deltas (buy: eth < 0, lw > 0). The receipt carries the LEEWAY Transfer
    * (PoolManager -> recipient for a buy, trader -> PoolManager for a sell) unless transfers is given.
    */
-  c.swap = ({ block, eth, lw, from = addr(0xb0b), to = null, sqrt = SQRT_1E8, transfers = null, removed = false, poolId = POOL_ID, status = '0x1' }) => {
+  c.swap = ({ block, eth, lw, from = addr(0xb0b), to = null, sqrt = SQRT_1E8, transfers = null, removed = false, poolId = POOL_ID, status = '0x1', fee = null }) => {
     const tx = `0x${(++c.txn).toString(16).padStart(64, 'c')}`;
     const data = `0x${word(eth)}${word(lw)}${word(sqrt)}${word(123n)}${word(0n)}${word(0n)}`;
     c.logs.push({ address: POOL_MANAGER, topics: [SWAP_TOPIC, poolId, topicAddr(ROUTER)], data, blockNumber: hex(block), logIndex: '0x2', transactionHash: tx, removed });
     const who = to || from;
     const tr = transfers || (lw > 0n ? [[POOL_MANAGER, who, lw]] : lw < 0n ? [[who, POOL_MANAGER, -lw]] : []);
     c.receipts[tx] = { status, from, to: ROUTER, logs: tr.map(([a, b, v]) => ({ address: TOKEN, topics: [TRANSFER, topicAddr(a), topicAddr(b)], data: `0x${word(v)}` })) };
+    if (fee) c.fee({ tx, block, ...fee });
     return tx;
+  };
+  /** The hook's fee event in a swap's receipt: words [w0, hook fee, creator tax]. */
+  c.fee = ({ tx, block, w0 = 0n, hookFee, creatorTax, poolId = POOL_ID, address = POOL_HOOK }) => {
+    const l = { address, topics: [FEE_TOPIC, poolId], data: `0x${word(w0)}${word(hookFee)}${word(creatorTax)}`, blockNumber: hex(block), logIndex: '0x5', transactionHash: tx };
+    c.receipts[tx]?.logs.push(l);
   };
   return c;
 }
@@ -124,7 +131,7 @@ const tok = (n) => BigInt(n) * E18;
   check('off by default: no PROBOT_BUY_CHATS → enabled false, no chats', off.enabled === false && off.chats.length === 0);
   check('createBuyFeedFromEnv with an empty environment → null (no feed, no RPC)', createBuyFeedFromEnv({ env: {}, log }) === null);
   const c = parseBuyConfig({ PROBOT_BUY_CHATS: `${CHAT}, ${CHAT2} ${CHAT}` });
-  check('defaults: min 0.001 ETH, 2 confirmations, sells off, team buys labelled, batch above 4 a minute', c.enabled && c.chats.length === 2 && c.minWei === eth('0.001') && c.confirmations === 2 && c.sells === false && c.team === 'label' && c.batchPerMin === 4);
+  check('defaults: min 0.001 ETH, 2 confirmations, sells off, team buys labelled, one message per buy, at most 18 a minute, no batching', c.enabled && c.chats.length === 2 && c.minWei === eth('0.001') && c.confirmations === 2 && c.sells === false && c.team === 'label' && c.batchPerMin === 18 && c.batch === false);
   const bad = parseBuyConfig({ PROBOT_BUY_CHATS: '123456789 @leewaychat -12 abc', PROBOT_BUY_MIN_ETH: 'lots', PROBOT_BUY_CONFIRMATIONS: '-1' });
   check('never a user: positive ids, @names and junk are refused (no DM target can be configured)', bad.enabled === false && bad.chats.length === 0 && bad.errors.length >= 5 && bad.minWei === eth('0.001') && bad.confirmations === 2, JSON.stringify(bad.errors));
   const o = parseBuyConfig({ PROBOT_BUY_CHATS: CHAT, PROBOT_BUY_MIN_ETH: '0.05', PROBOT_BUY_SELLS: '1', PROBOT_BUY_TEAM: 'hide', PROBOT_BUY_CONFIRMATIONS: '5', PROBOT_BUY_BATCH_PER_MIN: '2', PROBOT_BUY_MAX_RANGE: '500' });
@@ -175,7 +182,7 @@ const htmlOk = (t) => {
   const lines = m.split('\n');
   check('buy message: bold first line with an emoji, then the bar', lines[0] === '🟢 <b>$LEEWAY buy</b>' && /^(?:🟢)+$/u.test(lines[1]), lines.slice(0, 2).join(' | '));
   check('buy message: ETH spent with ~USD, LEEWAY received, buyer short address → Blockscout, tx link', m.includes('💸 Spent: <b>0.25 ETH</b> (~$500)') && m.includes('🪙 Received: <b>24,000,123 LEEWAY</b>')
-    && m.includes(`👤 Buyer: <a href="https://robinhoodchain.blockscout.com/address/${addr(0xbeef)}">0x0000…beef</a>`) && m.includes(`<a href="https://robinhoodchain.blockscout.com/tx/0x${'ab'.repeat(32)}">Transaction</a>`), m);
+    && m.includes(`👤 Buyer: <a href="https://robinhoodchain.blockscout.com/address/${addr(0xbeef)}">0x0000\u2060…\u2060beef</a>`) && m.includes(`<a href="https://robinhoodchain.blockscout.com/tx/0x${'ab'.repeat(32)}">Transaction</a>`), m);
   check('buy message: market cap from pool price × (1B − dEaD), in USD and ETH', m.includes('📊 Market cap: <b>~$18,622</b> (9.31 ETH)'), m);
   const noUsd = formatTrade(t, { ...ctx, ethUsd: null }); feedTexts.push(noUsd);
   check('no ETH/USD price → no USD anywhere; market cap in ETH only', !/\$\d|~\$/.test(noUsd) && noUsd.includes('📊 Market cap: <b>9.31 ETH</b>'), noUsd);
@@ -350,11 +357,22 @@ const htmlOk = (t) => {
 /* ---------- 8. batching ---------- */
 {
   price.mode = 'ok';
-  const chain = makeChain(); const { feed, sent } = mkFeed(chain, { PROBOT_BUY_BATCH_PER_MIN: '4' });
+  {
+    // default: every buy is its own message; above the minute's limit the rest wait, never merged
+    const ch = makeChain(); const d = mkFeed(ch, { PROBOT_BUY_BATCH_PER_MIN: '4' });
+    await d.feed.tick(); const h0 = ch.head;
+    for (let i = 0; i < 6; i++) ch.swap({ block: h0 + 1 + i, eth: -eth(`0.0${i + 1}`), lw: tok(1_000_000 * (i + 1)), from: addr(0xe0 + i) });
+    ch.head = h0 + 10; await d.feed.tick();
+    check('default: 6 buys at once with a limit of 4 a minute → 4 single posts, oldest first, 2 waiting', d.sent.length === 4 && d.sent.every((s, i) => s.text.startsWith('🟢 <b>$LEEWAY buy</b>') && s.text.includes(`💸 Spent: <b>0.0${i + 1} ETH</b>`)) && d.feed.state().pending.length === 2, d.sent.map((s) => s.text.split('\n')[0]).join(' | '));
+    clock += 61_000; await d.feed.tick();
+    check('…and the 2 go out one by one the next minute (6 posts, no batch)', d.sent.length === 6 && /0\.05 ETH/.test(d.sent[4].text) && /0\.06 ETH/.test(d.sent[5].text) && !d.sent.some((s) => /\$LEEWAY buys/.test(s.text)) && d.feed.state().pending.length === 0);
+    feedTexts.push(...d.sent.map((s) => s.text));
+  }
+  const chain = makeChain(); const { feed, sent } = mkFeed(chain, { PROBOT_BUY_BATCH_PER_MIN: '4', PROBOT_BUY_BATCH: '1' });
   await feed.tick(); const h = chain.head;
   for (let i = 0; i < 6; i++) chain.swap({ block: h + 1 + i, eth: -eth(`0.0${i + 1}`), lw: tok(1_000_000 * (i + 1)), from: addr(0xf0 + i) });
   chain.head = h + 10; await feed.tick();
-  check('6 buys at once with a limit of 4 a minute → one batched message listing all 6', sent.length === 1 && /6 \$LEEWAY buys/.test(sent[0].text) && (sent[0].text.match(/^🟢 0\.0/gm) || []).length === 6, sent.map((s) => s.text).join(' | '));
+  check('6 buys at once with a limit of 4 a minute → one batched message listing all 6', sent.length === 1 && /6 \$LEEWAY buys/.test(sent[0].text) && (sent[0].text.match(/^🟢 <b>0\.0/gm) || []).length === 6 && (sent[0].text.match(/^↳ <a /gm) || []).length === 6, sent.map((s) => s.text).join(' | '));
   clock += 5_000;
   chain.swap({ block: h + 11, eth: -eth('0.07'), lw: tok(7_000_000), from: addr(0xf7) });
   chain.swap({ block: h + 12, eth: -eth('0.08'), lw: tok(8_000_000), from: addr(0xf8) });
@@ -748,6 +766,89 @@ function mkBotFeed(chain, env = {}, { tg = makeTgA(), cacheFile = null, stateFil
   check('Crew feed is off (null) without PROBOT_BUY_CHATS', (await createCrewBuyFeed({ env: {}, token: BOT_TOKEN, telegramFetch: makeTgA().fetch, log: () => {} })) === null);
   let refusedC = 0; for (const target of [OTHER, 606, '606', CHAT2]) { try { await crewFeed.post(target, 'x', { animation: 'buy' }); } catch { refusedC++; } }
   check('Crew feed post() refuses every chat that is not configured, and every user id (never a DM)', refusedC === 4);
+}
+
+/* ---------- 15. dev fee per trade (from the receipt), dollars first ---------- */
+{
+  price.mode = 'ok';
+  // a real fee event (tx 0x9c9a321e…, block 135,880,387: 0.048337 ETH into the pool, the fee 4% of the 0.050351 ETH paid)
+  const REAL_TX = '0x9c9a321ec4f9fea16b9d993f25583a81e920d32e7025db19d9fcd6fe94284fde';
+  const realFee = { address: POOL_HOOK, topics: [FEE_TOPIC, POOL_ID], data: `0x${word(0n)}${word(503514221690966n)}${word(1510542665072899n)}`, blockNumber: hex(135880387), logIndex: '0x13', transactionHash: REAL_TX };
+  const e = decodeFeeLog(realFee);
+  check('decodeFeeLog: the real fee event → [0, hook fee, creator tax]', e && e.w0 === 0n && e.hookFee === 503514221690966n && e.creatorTax === 1510542665072899n && e.block === 135880387 && e.tx === REAL_TX);
+  const buyer = addr(0x84ef);
+  const rcpt = (logs, lw = tok(6_207_642)) => ({ status: '0x1', from: buyer, logs: [lw > 0n ? { address: TOKEN, topics: [TRANSFER, topicAddr(POOL_MANAGER), topicAddr(buyer)], data: `0x${word(lw)}` } : { address: TOKEN, topics: [TRANSFER, topicAddr(buyer), topicAddr(POOL_MANAGER)], data: `0x${word(-lw)}` }, ...logs] });
+  const swap = [{ tx: REAL_TX, block: 135880387, logIndex: 17, amount0: -48337365282332777n, amount1: tok(6_207_642), sqrtPriceX96: SQRT_1E8 }];
+  const f = tradeFees(rcpt([realFee]));
+  check('tradeFees: fee = hook fee + creator tax (4% of the ETH paid, to the wei rounding); dev fee = creator tax + the hook fee − the protocol\'s 30% of it', f && f.feeWei === 2014056886763865n && f.devFeeWei === 1863002620256576n && f.devFeeWei === creatorShare(503514221690966n, 1510542665072899n) && (48337365282332777n + f.feeWei) - f.feeWei * 25n < 25n);
+  const t = classifyTrade(swap, rcpt([realFee]));
+  check('classifyTrade puts devFeeWei, feeWei and the computed share of the ETH paid (3.7%) on the trade', t?.devFeeWei === '1863002620256576' && t.feeWei === '2014056886763865' && t.devFeePct === '3.7', JSON.stringify(t));
+  const other = (o) => tradeFees(rcpt([{ ...realFee, ...o }]));
+  check('fee events of another pool, another contract, another event, or with a short data field are ignored', other({ topics: [FEE_TOPIC, `0x${'1'.repeat(64)}`] }) === null && other({ address: addr(5) }) === null && other({ address: POOL_MANAGER }) === null && other({ topics: [SWAP_TOPIC, POOL_ID] }) === null && other({ data: '0x1234' }) === null && other({ topics: [FEE_TOPIC] }) === null);
+  check('a fee event with a non-zero first word (a part with an unknown recipient) → no dev fee at all', other({ data: `0x${word(1n)}${word(503514221690966n)}${word(1510542665072899n)}` }) === null);
+  const none = classifyTrade(swap, rcpt([]));
+  check('no fee event in the receipt → no devFeeWei on the trade (never estimated)', none && none.devFeeWei === undefined && none.feeWei === undefined && none.devFeePct === undefined);
+  check('two fee events in one transaction (two swaps of the pool) → summed', tradeFees(rcpt([realFee, { ...realFee, logIndex: '0x20' }]))?.devFeeWei === creatorShare(2n * 503514221690966n, 2n * 1510542665072899n));
+  check('a buy and a sell in one transaction → the dev fee, but no percentage (no single base)', classifyTrade([swap[0], { ...swap[0], logIndex: 30, amount0: 1_000_000n, amount1: -tok(1) }], rcpt([realFee]))?.devFeePct === undefined);
+  // a real sell (tx 0xa2d6fb76…): 0.001577 ETH out of the pool, fee 4% of it
+  const sellFee = { ...realFee, data: `0x${word(0n)}${word(15770490789096n)}${word(47311472367288n)}` };
+  const st = classifyTrade([{ ...swap[0], amount0: 1577049078909622n, amount1: -tok(149_044) }], rcpt([sellFee], -tok(149_044)));
+  check('a sell pays the fee too (4% of the ETH out of the pool): dev fee 0.0000583 ETH, 3.7%', st?.side === 'sell' && st.devFeeWei === '58350815919656' && st.devFeePct === '3.7', JSON.stringify(st));
+
+  // formatting
+  const ctx = { ethUsd: 2000, circulatingWei: (10n ** 27n - DEAD_BAL).toString(), now: clock };
+  const tt = { ...t, time: clock };
+  const m = formatTrade(tt, ctx); feedTexts.push(m);
+  const lines = m.split('\n');
+  check('buy post: "🧑‍💻 Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)" (dollars first) right after "Spent"', lines[lines.findIndex((l) => l.startsWith('💸 Spent:')) + 1] === '🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH) · 3% tax + 0.7% hook share' && htmlOk(m), m);
+  check('buy post: "Spent" is what the buyer paid, the pool fee included (0.048337 + 0.002014 = 0.050351 ETH)', m.includes('💸 Spent: <b>0.0504 ETH</b> (~$101)'), m);
+  const noUsd = formatTrade(tt, { ...ctx, ethUsd: null }); feedTexts.push(noUsd);
+  check('no ETH/USD price → the dev fee in ETH only (no ≈, no $)', noUsd.includes('🧑‍💻 Dev fee: <b>0.00186 ETH</b> · 3% tax + 0.7% hook share\n') && !/~\$|≈|\$\d/.test(noUsd), noUsd);
+  check('no fee event → no dev fee line', !/Dev fee/.test(formatTrade({ ...none, time: clock }, ctx)));
+  const team = formatTrade({ ...tt, team: true, trader: DEPLOYER }, ctx); feedTexts.push(team);
+  check('team buy-and-burn: the dev fee is shown, marked as paid by the team wallet to itself, the team label kept', team.startsWith('🔥 <b>$LEEWAY buy &amp; burn (team)</b>') && team.includes('🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH) · 3% tax + 0.7% hook share, paid by the team wallet to itself') && htmlOk(team), team);
+  const sellMsg = formatTrade({ ...st, time: clock }, ctx); feedTexts.push(sellMsg);
+  const sl = sellMsg.split('\n');
+  check('sell post: the dev fee line right after "Got"', sl[sl.findIndex((l) => l.startsWith('💸 Got:')) + 1] === '🧑‍💻 Dev fee: <b>≈ $0.12</b> (0.00005835 ETH) · 3% tax + 0.7% hook share' && htmlOk(sellMsg), sellMsg);
+  const evil = formatTrade({ ...tt, devFeeWei: '<b>1</b>', devFeePct: '"><script>' }, ctx);
+  const evilPct = formatTrade({ ...tt, devFeePct: '3<i>' }, ctx);
+  check('escaping: a malformed dev fee is left out, a malformed percentage is not echoed', !/Dev fee/.test(evil) && !/<script|<i>/.test(evil + evilPct) && evilPct.includes('🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH)') && htmlOk(evil) && htmlOk(evilPct), evilPct);
+  const b3 = [{ ...tt, key: 'd1' }, { ...tt, key: 'd2', devFeeWei: eth('0.002').toString() }, { ...tt, key: 'd3', team: true, trader: DEPLOYER, devFeeWei: eth('0.001').toString() }];
+  const bm = formatBatch(b3, ctx); feedTexts.push(bm);
+  check('batch: the total dev fee of the batch, the team\'s own part named', bm.includes('🧑‍💻 Dev fee: <b>≈ $9.73</b> (0.00486 ETH), 0.001 ETH of it from the team buy &amp; burn, paid to itself') && htmlOk(bm), bm);
+  const bOrg = formatBatch(b3.slice(0, 2), { ...ctx, ethUsd: null });
+  check('batch without team buys or a price: just the total in ETH', bOrg.includes('🧑‍💻 Dev fee: <b>0.00386 ETH</b>\n'), bOrg);
+  check('batch with one trade whose fee event was not read → no batch dev fee (never a partial sum)', !/Dev fee/.test(formatBatch([...b3, { ...none, key: 'd4', time: clock }], ctx)));
+  const recent = formatRecent([{ ...tt, key: 'r1' }, { ...none, key: 'r2', time: clock }], ctx, { minWei: eth('0.001') });
+  feedTexts.push(recent);
+  check('/buys: "dev fee ≈ $3.73" per buy where it was read (ETH without a price), nothing for the other; no since-launch total', /· dev fee ≈ \$3\.73 ·/.test(recent) && /· dev fee 0\.00186 ETH ·/.test(formatRecent([{ ...tt, key: 'r1' }], { ...ctx, ethUsd: null })) && (recent.match(/dev fee/gi) || []).length === 1 && !/since launch|earned/i.test(recent) && htmlOk(recent), recent);
+  check('fmtUsdApprox: ≈ $4.85 · ≈ $1,234 · &lt; $0.01 · null without a price', fmtUsdApprox(eth('0.002425'), 2000) === '≈ $4.85' && fmtUsdApprox(eth('0.617'), 2000) === '≈ $1,234' && fmtUsdApprox(1000n, 2000) === '&lt; $0.01' && fmtUsdApprox(eth('1'), null) === null);
+
+  // the feed: the dev fee comes from the receipt it already reads (no extra RPC call), posts and batches carry it
+  const chain = makeChain(); const { feed, sent } = mkFeed(chain);
+  await feed.tick(); const h = chain.head;
+  chain.swap({ block: h + 1, eth: -48337365282332777n, lw: tok(6_207_642), from: addr(0xdf1), fee: { hookFee: 503514221690966n, creatorTax: 1510542665072899n } });
+  chain.swap({ block: h + 2, eth: -eth('0.02'), lw: tok(2_000_000), from: addr(0xdf2) }); // no fee event in its receipt
+  chain.head = h + 5; clock += 1000;
+  const calls0 = chain.calls.length; await feed.tick();
+  const perMethod = (m) => chain.calls.slice(calls0).filter((c) => c === m).length;
+  check('live buy: the post carries "Dev fee (3.7%): ≈ $3.73 (0.00186 ETH)"; the buy without a fee event has no line', sent.length === 2 && sent[0].text.includes('🧑‍💻 Dev fee: <b>≈ $3.73</b> (0.00186 ETH) · 3% tax + 0.7% hook share') && /0\.02 ETH/.test(sent[1].text) && !/Dev fee/.test(sent[1].text), sent.map((x) => x.text).join(' | '));
+  check('no extra RPC call for the dev fee: one eth_getLogs and one receipt per transaction, as before', perMethod('eth_getLogs') === 1 && perMethod('eth_getTransactionReceipt') === 2, chain.calls.slice(calls0).join(','));
+  feedTexts.push(...sent.map((x) => x.text));
+  const bc = makeChain(); const bf = mkFeed(bc, { PROBOT_BUY_BATCH_PER_MIN: '1', PROBOT_BUY_BATCH: '1' });
+  await bf.feed.tick(); const hb = bc.head;
+  for (let i = 0; i < 3; i++) bc.swap({ block: hb + 1 + i, eth: -eth('0.0483'), lw: tok(6_000_000), from: addr(0xdb0 + i), fee: { hookFee: eth('0.0005'), creatorTax: eth('0.0015') } });
+  bc.head = hb + 10; clock += 1000; await bf.feed.tick();
+  check('batched post: the dev fee total of the batch, dollars first (3 × 0.00185 = 0.00555 ETH ≈ $11.10)', bf.sent.length === 1 && bf.sent[0].text.includes('🧑‍💻 Dev fee: <b>≈ $11.10</b> (0.00555 ETH)') && htmlOk(bf.sent[0].text), bf.sent[0]?.text);
+  feedTexts.push(bf.sent[0].text);
+  const sc = makeChain(); const sf = mkFeed(sc, { PROBOT_BUY_SELLS: '1' });
+  await sf.feed.tick(); const hs = sc.head;
+  sc.swap({ block: hs + 1, eth: 1577049078909622n, lw: -tok(149_044), from: addr(0xd5e), fee: { hookFee: 15770490789096n, creatorTax: 47311472367288n } }); // the real sell 0xa2d6fb76…
+  sc.head = hs + 5; clock += 1000; await sf.feed.tick();
+  const sp = sf.sent[0]?.text || ''; const spl = sp.split('\n');
+  check('PROBOT_BUY_SELLS=1: a sell post carries its dev fee right after "Got" (3.7% of the ETH out of the pool)', sf.sent.length === 1 && spl[spl.findIndex((l) => l.startsWith('💸 Got:')) + 1] === '🧑‍💻 Dev fee: <b>≈ $0.12</b> (0.00005835 ETH) · 3% tax + 0.7% hook share' && htmlOk(sp), sp);
+  feedTexts.push(sp);
+  check('dev fee wording: plain facts (no rewards, yield, APY, profit, passive or income)', !/reward|yield|\bAPY\b|profit|passive|income/i.test(feedTexts.join('\n')) && feedTexts.some((x) => /Dev fee/.test(x)));
 }
 
 /* ---------- 11. wording: facts only ---------- */

@@ -107,7 +107,7 @@ First: an owner key (`npx -y leeway-mcp owner-key init`, in your own terminal) o
 claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
-**Claude Desktop**: a one-click `leeway-mcp.mcpb` bundle (double-click to install; it starts read-only, and the tool profile, limits, chains and Telegram are set in a settings form) is built for every server release from 1.1.0 on and is linked here once a release has it; no release has one yet. Until then, paste the JSON below into `claude_desktop_config.json` (Settings → Developer → Edit Config).
+**Claude Desktop**: download [`leeway-mcp.mcpb`](https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb) (the bundle attached to the latest release) and double-click it. It starts read-only (`readonly` profile, signing off); the tool profile, limits, chains and Telegram are set in a settings form. Or paste the JSON below into `claude_desktop_config.json`.
 
 **Any other MCP client** (Claude Desktop, Cursor's `.cursor/mcp.json`, Windsurf, ...): the Cursor and VS Code buttons above install exactly this server entry (VS Code keeps it under `"servers"` in `.vscode/mcp.json`, with `"type": "stdio"`).
 

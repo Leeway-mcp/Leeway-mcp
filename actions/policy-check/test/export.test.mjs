@@ -124,7 +124,7 @@ test('inside the exported layout, without an engine, the suite stops with a clea
 });
 
 test('the action\'s node --test suite passes inside the exported layout', { timeout: 15 * 60 * 1000 }, () => {
-  const r = spawnSync(process.execPath, ['--test', ...SUITE], { cwd: out, env: childEnv({ POLICY_CHECK_ENGINE: path.join(repoRoot, 'server') }), encoding: 'utf8', timeout: 14 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...SUITE], { cwd: out, env: childEnv({ POLICY_CHECK_ENGINE: path.join(repoRoot, 'server') }), encoding: 'utf8', timeout: 14 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 });
   const tail = `${r.stdout}\n${r.stderr}`.slice(-3000);
   assert.equal(r.status, 0, tail);
   const pass = Number(r.stdout.match(/^ℹ pass (\d+)$/m)?.[1] ?? 0);

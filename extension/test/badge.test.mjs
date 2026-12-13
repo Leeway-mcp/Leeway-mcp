@@ -115,7 +115,9 @@ check('fetch: leeway.icu unreachable → no NO_PROFILE code', !f.ok && /could no
 
 /* ---------- 4. background: the badge message, cached per slug ---------- */
 const store = {};
-let onMessage, fetches = 0, answer = () => json(profile(good)), lastUrl = null;
+// the background checks against the real clock, so its statement is dated from now, not from NOW
+const live = statement({ issued: Date.now() - DAY, expires: Date.now() + 7 * DAY });
+let onMessage, fetches = 0, answer = () => json(profile(live)), lastUrl = null;
 globalThis.fetch = async (url) => { fetches++; lastUrl = url; return answer(url); };
 globalThis.chrome = {
   storage: { local: { get: async (keys) => { const ks = keys == null ? Object.keys(store) : Array.isArray(keys) ? keys : [keys]; return Object.fromEntries(ks.filter((k) => k in store).map((k) => [k, structuredClone(store[k])])); }, set: async (o) => { Object.assign(store, structuredClone(o)); }, remove: async (k) => { delete store[k]; } } },
@@ -126,7 +128,7 @@ globalThis.chrome = {
 await import('../background.js');
 const send = (msg) => new Promise((res) => onMessage(msg, {}, res));
 let b = await send({ type: 'badge', slug: 'demo-agent' });
-check('background: badge → VALID with name, agent, fingerprint, expiry and summary, without the check list', b.status === 'VALID' && b.name === 'Demo Agent' && b.agent === 'demo' && b.fingerprint === good.fingerprint && b.summary && !('checks' in b) && fetches === 1 && lastUrl === 'https://leeway.icu/agent/demo-agent.json', `${b.status} ${b.reason ?? ''}`);
+check('background: badge → VALID with name, agent, fingerprint, expiry and summary, without the check list', b.status === 'VALID' && b.name === 'Demo Agent' && b.agent === 'demo' && b.fingerprint === live.fingerprint && b.summary && !('checks' in b) && fetches === 1 && lastUrl === 'https://leeway.icu/agent/demo-agent.json', `${b.status} ${b.reason ?? ''}`);
 b = await send({ type: 'badge', slug: 'demo-agent' });
 check('background: the second check of the same profile is served from the cache (one fetch)', b.status === 'VALID' && fetches === 1);
 answer = () => json({ detail: 'Not found.' }, 404);
