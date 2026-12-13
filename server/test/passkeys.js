@@ -44,6 +44,36 @@ const policy = await import('../src/policy.js');
 const { createApproval, getApproval, getApprovalRecord, consume, decide, approvalsFile, decisionPayload } = await import('../src/approvals.js');
 const { doctor } = await import('../src/console.js');
 
+// Every request this file makes goes over a new connection (Connection: close). The decision server runs in this
+// process, so a fetch issued right after more than its keepAliveTimeout (5 s) of synchronous work (the F6 and NF-4
+// set-ups, the full revocation reads) could reuse an idle socket whose server-side timer fires in the same loop turn:
+// the server then destroys it under the request and the fetch fails with ECONNRESET.
+const fetch = (url, opts = {}) => globalThis.fetch(url, { ...opts, headers: { ...opts.headers, Connection: 'close' } });
+// Work units for the F6 and NF-4 checks (red team AH-1.5): every signature check passkey state makes (owner.js
+// verifyProof, passkeys.js counter proofs, webauthn.js assertions) calls crypto.verify on the shared node:crypto object,
+// so counting the calls here counts them, also in the decision server (it runs in this process). Counts do not depend on
+// how loaded the machine is; wall-clock times are only compared with others taken in this process.
+const realVerify = crypto.verify;
+let verifies = 0;
+crypto.verify = function verify(...args) { verifies++; return realVerify.apply(this, args); };
+/** [ms, value, signature verifications] of `fn`. */
+const measure = async (fn) => { const v0 = verifies, t = process.hrtime.bigint(); const v = await fn(); return [Number(process.hrtime.bigint() - t) / 1e6, v, verifies - v0]; };
+const toMs = (x) => x.toFixed(0);
+// Ends the process without process.exit(). Node 24 on Windows can abort at process.exit() with libuv's
+// "Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, line 94" while V8 still tiers up
+// undici's WebAssembly HTTP parser (llhttp, compiled at the first fetch) on a background thread: the finished job posts
+// to the main loop's task handle, which process.exit() is closing. A normal exit drains those tasks first. So: close the
+// decision server and fetch's connection pool, set the exit code and let the loop empty.
+async function finish(srv) {
+  srv.closeAllConnections?.();
+  await new Promise((ok) => srv.close(ok));
+  await globalThis[Symbol.for('undici.globalDispatcher.1')]?.destroy?.().catch(() => {});
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exitCode = failed ? 1 : 0;
+  // a handle left open would keep a finished run from ending: say so and end anyway (an unref'd timer fires only then)
+  setTimeout(() => { console.error('passkeys.js: open handles kept the process alive 10 s after the last check'); process.exit(process.exitCode || 1); }, 10_000).unref();
+}
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest();
 const b64u = (b) => Buffer.from(b).toString('base64url');
 
@@ -149,12 +179,8 @@ if (DEFAULT_MODE) {
   let noKey = '';
   try { decide(r.id, 'approve', 'decision-link', { signer: v.signer }); } catch (e) { noKey = e.message; }
   check('default, no owner key: decide() refuses a valid passkey assertion (passkey approvals need an owner key)', v.ok && /passkey approvals need an owner key/.test(noKey) && getApproval(r.id).status === 'pending', noKey || v.error || '');
-  dsrv.closeAllConnections?.();
-  await new Promise((ok) => dsrv.close(ok)); // closed before exit (an exit while it closes can abort node on Windows)
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }
-  console.log(`\n${passed} passed, ${failed} failed`);
-  process.exit(failed ? 1 : 0);
-}
+  await finish(dsrv);
+} else { // the rest runs in the parent only (not indented, to keep it readable); the child ends above
 
 /* ---------- webauthn.js unit checks ---------- */
 {
@@ -1041,8 +1067,13 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
 
 {
   // F6: 20,000 forged revocation entries in the ledger and 5,000 forged copies in passkeys.json (signatures that do not
-  // verify): each signature is checked once, the copies are matched with a Set, and at most 500 copies are read
+  // verify): each signature is checked once, the copies are matched with a Set, and at most 500 copies are read.
+  // Measured in signature checks (crypto.verify calls) against the same reads before the forged records are written, and
+  // in time only against the first page load of this process (no fixed bound in ms: those failed on loaded machines)
   const N = 20000, M = 5000;
+  await openApprove(newReq(196));
+  const [, , pageBase] = await measure(() => openApprove(newReq(197)));
+  const [, , listBase] = await measure(() => passkeys.listPasskeys());
   const junk = Buffer.alloc(64, 9).toString('base64');
   let last = ledger().at(-1);
   const out = [];
@@ -1059,15 +1090,15 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   st.revocations = [...(st.revocations ?? []), ...Array.from({ length: M }, () => ({ cred: hex16(), at: 'x', proof: { via: 'owner', sig: junk } }))];
   fs.writeFileSync(passkeys.passkeysFile, JSON.stringify(st));
   check('F6 setup: the ledger with 20,000 more entries still verifies', policy.verifyLedger().ok);
-  const time = async (fn) => { const t = process.hrtime.bigint(); const v = await fn(); return [Number(process.hrtime.bigint() - t) / 1e6, v]; };
-  const [cold, g0] = await time(() => openApprove(newReq(200)));
-  const [warm, g1] = await time(() => openApprove(newReq(201)));
-  const [warm2] = await time(() => openApprove(newReq(202)));
-  const [list] = await time(() => passkeys.listPasskeys());
-  check('F6: with 20,000 forged ledger revocations and 5,000 forged copies, every decision page load stays under 1 s (the first one too)', g0.status === 200 && g1.status === 200 && g1.nonce !== null && cold < 1000 && warm < 600 && warm2 < 600 && list < 600, `first ${cold.toFixed(0)} ms, then ${warm.toFixed(0)} and ${warm2.toFixed(0)} ms; passkey list ${list.toFixed(0)} ms`);
-  const [full1] = await time(() => passkeys.passkeyRevocations());
-  const [full2] = await time(() => passkeys.passkeyRevocations());
-  check('F6: the full revocation list (doctor, `passkey list`) checks each signature once: the second read is fast', full2 < 600, `first ${full1.toFixed(0)} ms, then ${full2.toFixed(0)} ms`);
+  const [cold, g0, vCold] = await measure(() => openApprove(newReq(200)));
+  const [warm, g1, vWarm] = await measure(() => openApprove(newReq(201)));
+  const [warm2, , vWarm2] = await measure(() => openApprove(newReq(202)));
+  const [list, , vList] = await measure(() => passkeys.listPasskeys());
+  check('F6: with 20,000 forged ledger revocations and 5,000 forged copies, no decision page load (the first one too) and no passkey list checks a forged signature: each checks as many signatures as before they were written', g0.status === 200 && g1.status === 200 && g1.nonce !== null && vCold <= pageBase && vWarm <= pageBase && vWarm2 <= pageBase && vList <= listBase, `signature checks per page load ${vCold}, ${vWarm} and ${vWarm2} (${pageBase} before), passkey list ${vList} (${listBase} before)`);
+  check('F6: the page loads after the first, and the passkey list, take at most half its time (only the first reads the 20,000 new ledger lines)', Math.max(warm, warm2, list) * 2 <= cold, `first ${toMs(cold)} ms, then ${toMs(warm)} and ${toMs(warm2)} ms; passkey list ${toMs(list)} ms`);
+  const [full1, , vFull1] = await measure(() => passkeys.passkeyRevocations());
+  const [full2, , vFull2] = await measure(() => passkeys.passkeyRevocations());
+  check('F6: the full revocation list (doctor, `passkey list`) checks each signature once: the first read checks each forged ledger entry and at most 500 copies, the second checks none and takes at most a quarter of the time', vFull1 >= N && vFull1 <= N + 500 + genuine && vFull2 === 0 && full2 * 4 <= full1, `${vFull1} then ${vFull2} signature checks; first ${toMs(full1)} ms, then ${toMs(full2)} ms`);
   const recs = passkeys.passkeyRevocations();
   check('F6: at most 500 passkeys.json copies are read; the rest is reported once and revokes nothing', recs.filter((x) => x.source === 'store' && !x.skipped).length === 500 && recs.filter((x) => x.skipped === genuine + M - 500).length === 1 && /more revocation records than the 500/.test(recs.find((x) => x.skipped)?.note || ''));
   check('F6: the forged entries revoke nothing (the genuine owner-signed copies still count)', !recs.some((x) => x.counts && x.status === 'invalid') && recs.filter((x) => x.source === 'ledger' && x.status === 'invalid').length >= N);
@@ -1105,9 +1136,19 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
 
 {
   // re-check NF-4: 60,000 forged revocation entries aimed at a passkey that can approve (checked on the approval path, never
-  // counting): each signature is verified once and kept, so after the first load every page stays well under 1 s
+  // counting): each signature is verified once and kept, so after the first load no page checks them again. Measured as
+  // in F6: signature checks against the same page load and POST before the forged entries are written, time only against
+  // the first page load of this process
   const K6 = new SoftAuth(-7), en6 = await enroll(K6, 'nf4');
   const e6 = passkeys.confirmEnrollment(en6.token, { code: en6.code, signer });
+  await openApprove(newReq(216));
+  const [, , pageBase] = await measure(() => openApprove(newReq(217)));
+  // the second of two approvals is the baseline: each POST also checks, once, the assertion the previous approval of this
+  // passkey recorded in the ledger (its counter floor), as the POST after the forged entries does
+  const r4 = newReq(215), g4 = await openApprove(r4);
+  const p4 = await postPk(g4, K6.assert({ challenge: g4.challenge, rpId: 'localhost', origin: D }));
+  const r5 = newReq(218), g5 = await openApprove(r5);
+  const [, p5, postBase] = await measure(() => postPk(g5, K6.assert({ challenge: g5.challenge, rpId: 'localhost', origin: D })));
   const N = 60000, junk = Buffer.alloc(64, 7).toString('base64');
   let last = ledger().at(-1);
   const out = [];
@@ -1120,16 +1161,15 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   }
   fs.appendFileSync(ledgerFile, `${out.join('\n')}\n`);
   out.length = 0;
-  const time = async (fn) => { const t = process.hrtime.bigint(); const v = await fn(); return [Number(process.hrtime.bigint() - t) / 1e6, v]; };
-  const [cold, g0] = await time(() => openApprove(newReq(220)));
-  const [warm, g1] = await time(() => openApprove(newReq(221)));
-  const [warm2, g2] = await time(() => openApprove(newReq(222)));
-  const [warm3] = await time(() => openApprove(newReq(223)));
+  const [cold, g0, vCold] = await measure(() => openApprove(newReq(220)));
+  const [warm, g1, vWarm] = await measure(() => openApprove(newReq(221)));
+  const [warm2, g2, vWarm2] = await measure(() => openApprove(newReq(222)));
+  const [warm3, , vWarm3] = await measure(() => openApprove(newReq(223)));
   const heapMb = Math.round(process.memoryUsage().heapUsed / 1048576);
-  check('NF-4: with 60,000 forged revocations of a passkey that can approve, page loads after the first stay well under 1 s', g0.status === 200 && g1.status === 200 && g2.nonce !== null && warm < 500 && warm2 < 500 && warm3 < 500, `first ${cold.toFixed(0)} ms, then ${warm.toFixed(0)}, ${warm2.toFixed(0)} and ${warm3.toFixed(0)} ms; heap ${heapMb} MB`);
+  check('NF-4: with 60,000 forged revocations of a passkey that can approve, the first page load checks each once; the next ones check none of them again (as many signatures as a page load before they were written) and take at most a quarter of its time', p4.status === 200 && p5.status === 200 && g0.status === 200 && g1.status === 200 && g2.nonce !== null && vCold >= N && vWarm <= pageBase && vWarm2 <= pageBase && vWarm3 <= pageBase && Math.max(warm, warm2, warm3) * 4 <= cold, `signature checks ${vCold}, then ${vWarm}, ${vWarm2} and ${vWarm3} (${pageBase} before); first ${toMs(cold)} ms, then ${toMs(warm)}, ${toMs(warm2)} and ${toMs(warm3)} ms; heap ${heapMb} MB`);
   const r6 = newReq(224), g6 = await openApprove(r6);
-  const [post, p6] = await time(() => postPk(g6, K6.assert({ challenge: g6.challenge, rpId: 'localhost', origin: D })));
-  check('NF-4: the forged entries revoke nothing: that passkey still approves, at once', p6.status === 200 && post < 1000, `${p6.status} in ${post.toFixed(0)} ms`);
+  const [post, p6, vPost] = await measure(() => postPk(g6, K6.assert({ challenge: g6.challenge, rpId: 'localhost', origin: D })));
+  check('NF-4: the forged entries revoke nothing: that passkey still approves, at once (no more signature checks than its approval before they were written, at most a quarter of the first page load\'s time)', p6.status === 200 && vPost <= postBase && post * 4 <= cold, `${p6.status} in ${toMs(post)} ms with ${vPost} signature checks (${postBase} before)`);
   // what is kept between reads never vouches for a changed line: an earlier line edited in place fails verification
   const whole = fs.readFileSync(ledgerFile, 'utf8'), ls = whole.split('\n');
   const mid = Math.floor(ls.length / 2);
@@ -1148,7 +1188,5 @@ process.stdout.write(child.stdout || '');
 const childCounts = /(\d+) passed, (\d+) failed\s*$/.exec(child.stdout || '');
 check('the default checks (no opt-out, no owner key) ran in a child and passed', child.status === 0 && childCounts && Number(childCounts[1]) > 0 && childCounts[2] === '0', `${child.status ?? child.signal} ${(child.stderr || '').trim().slice(0, 300)}`);
 
-dsrv.close();
-try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+await finish(dsrv);
+} // the parent's run (no --no-opt-out)
