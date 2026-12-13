@@ -5,8 +5,8 @@
 // What it does: polls eth_getLogs for Uniswap v4 Swap events of the Pons LEEWAY/ETH pool on the v4 PoolManager (Robinhood
 // Chain), only for blocks with at least N confirmations, from a block cursor kept in the data dir (a restart neither
 // replays nor skips). A buy is ETH into the pool and LEEWAY out to the trader (the trader is read from the LEEWAY Transfer
-// logs of the same transaction). Each buy over the minimum is posted, in HTML, to the configured chats only; several buys
-// a minute are batched into one message. Sells are ignored unless PROBOT_BUY_SELLS=1. Buys by the deployer wallet are the
+// logs of the same transaction). Each buy over the minimum is posted, in HTML, to the configured chats only, one message
+// per buy (at most PROBOT_BUY_BATCH_PER_MIN a minute; the rest wait; PROBOT_BUY_BATCH=1 batches them instead). Sells are ignored unless PROBOT_BUY_SELLS=1. Buys by the deployer wallet are the
 // team's buy-and-burn and are labelled "🔥 buy & burn (team)" (or hidden with PROBOT_BUY_TEAM=hide).
 //
 // Each post asks the runner for an animation (send's third argument: { animation: 'buy' | 'burn' | null }): the gold "BUY"
@@ -16,9 +16,15 @@
 // next start, paced (one post every 3 s, at most 30 posts, the oldest batched); the state file records that it ran, so a
 // restart never repeats it.
 //
+// Dev fee: the Pons hook charges 4% of every trade in ETH (buys: of the ETH paid, sells: of the ETH out of the pool) and
+// logs it in the same transaction (FEE_TOPIC: [0, hook fee 1%, creator tax 3%]). The creator (the deployer) is credited the
+// creator tax plus the hook fee minus the protocol's 30% of it, so about 3.7% (the hook's sweeps and the fee vault's
+// credits show that split, see FEE_TOPIC). Each post shows that share for its trade, dollars first at today's cached
+// ETH/USD, read from the receipt the feed already fetches; no fee event, no line.
+//
 // Honesty rules (tests check them): only real swaps read from the chain, never a simulated or sample buy; no price talk
 // beyond the numbers (no predictions, no hype words); the team's buys are always marked; USD is shown only when a public
-// ETH/USD price was read (cached), otherwise left out.
+// ETH/USD price was read (cached), otherwise left out; the dev fee is read from the chain, never estimated.
 import path from 'node:path';
 import { readJson, writeJsonAtomic } from '../contest/lib.mjs';
 import { DEAD, RPC, TOKEN, TRANSFER } from '../burns/snapshot.mjs';
@@ -32,6 +38,17 @@ export const POOL_HOOK = '0xb496109611aafb4f4b3792fff19f7bc80e5d65cc'; // the Po
 export const DEPLOYER = '0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3'; // token deployer(): the team's buy-and-burn wallet
 /** keccak256("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)"): the v4 PoolManager Swap event. */
 export const SWAP_TOPIC = '0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f';
+/*
+ * Pons hook fee facts (verified on chain 2026-12-12 over the pool's whole history, blocks 129,188,988-136,311,142):
+ * - FEE_TOPIC, emitted by the hook in every trade's transaction, topic1 = pool id, data = 3 words [0, hook fee, creator
+ *   tax]: the two make 4% of the trade's ETH (3,094 events: 1,835 buys, 1,259 sells; the first word was always 0).
+ * - The hook's sweep event (topic0 0x2f3c4357…, topic1 = pool id, data [protocol, 0, creator, 0]): each of the 237 sweeps
+ *   paid out exactly the fee events since the previous one, protocol = floor(30% of the hook fees), creator = the rest;
+ *   the fee vault 0xbb7c…e95c credited the deployer exactly the creator words (4.633120796160609457 ETH), 15 claims took
+ *   4.565482677515048315 ETH and the vault's balanceOf(deployer) was the 0.067638118645561142 ETH difference.
+ */
+export const FEE_TOPIC = '0xc532c43b3423e14ef72748f1c8291238829ca0af8ba9b67975ad1483485a4b4d';
+export const PROTOCOL_SHARE_BPS = 3000n; // the protocol's share of the hook fee; the creator gets the rest
 export const TOTAL_SUPPLY_WEI = 1_000_000_000n * 10n ** 18n; // fixed supply, no mint
 export const CHART_URL = LINKS.chart; // https://www.geckoterminal.com/robinhood/pools/<POOL_ID> (a test checks it)
 export const PRICE_SOURCES = Object.freeze([
@@ -42,7 +59,8 @@ export const PRICE_SOURCES = Object.freeze([
 export const BUY_DEFAULTS = Object.freeze({
   minEth: '0.001', // smaller buys are not posted
   confirmations: 2, // blocks on top before a block is read (Robinhood Chain makes about 10 blocks a second)
-  batchPerMin: 4, // more messages than this a minute (per chat) and the waiting buys go out as one message
+  batchPerMin: 18, // at most this many messages a minute per chat (Telegram allows about 20); the rest wait for the next minute
+  batch: false, // PROBOT_BUY_BATCH=1: above the limit, the waiting buys go out together as one message instead of waiting
   pollMs: 15_000,
   maxRange: 10_000, // blocks per eth_getLogs call (about 17 minutes of chain)
   barStepEth: '0.01', // one emoji per 0.01 ETH
@@ -103,6 +121,7 @@ export function parseBuyConfig(env = {}) {
     sells: flag('PROBOT_BUY_SELLS'),
     team: team === 'hide' ? 'hide' : 'label',
     batchPerMin: int('PROBOT_BUY_BATCH_PER_MIN', BUY_DEFAULTS.batchPerMin, 1, 20),
+    batch: flag('PROBOT_BUY_BATCH'),
     pollMs: int('PROBOT_BUY_POLL_SEC', BUY_DEFAULTS.pollMs / 1000, 5, 600) * 1000,
     maxAgeMs: int('PROBOT_BUY_MAX_AGE_MIN', BUY_DEFAULTS.maxAgeMin, 1, 7 * 24 * 60) * 60_000,
     maxRange: int('PROBOT_BUY_MAX_RANGE', BUY_DEFAULTS.maxRange, 10, 100_000),
@@ -158,6 +177,37 @@ export function leewayDeltas(receipt) {
   return d;
 }
 
+/** The creator's part of hook fees: the creator tax plus the hook fee minus the protocol's share of it (rounded down). */
+export const creatorShare = (hookFee, creatorTax) => creatorTax + hookFee - (hookFee * PROTOCOL_SHARE_BPS) / 10_000n;
+
+/**
+ * One hook fee log of this pool -> { w0, hookFee, creatorTax, block, logIndex, tx, removed }, or null for anything else:
+ * another contract, event or pool, or a data field that is not exactly 3 words.
+ */
+export function decodeFeeLog(log) {
+  if (!log || String(log.address).toLowerCase() !== POOL_HOOK || !Array.isArray(log.topics)) return null;
+  if (String(log.topics[0]).toLowerCase() !== FEE_TOPIC || String(log.topics[1]).toLowerCase() !== POOL_ID) return null;
+  if (typeof log.data !== 'string' || !/^0x[0-9a-fA-F]{192}$/.test(log.data)) return null;
+  const w = (i) => BigInt(`0x${word(log.data, i)}`);
+  return { w0: w(0), hookFee: w(1), creatorTax: w(2), block: parseInt(log.blockNumber, 16), logIndex: parseInt(log.logIndex, 16), tx: isHash(log.transactionHash) ? log.transactionHash.toLowerCase() : null, removed: log.removed === true };
+}
+
+/**
+ * The hook fee events of this pool in one receipt -> { feeWei, devFeeWei } (summed over the transaction's swaps), or null
+ * when there is none, or when one has a non-zero first word (a part whose recipient is not known: no number then).
+ */
+export function tradeFees(receipt) {
+  let hookFee = 0n; let creatorTax = 0n; let n = 0;
+  for (const l of receipt?.logs || []) {
+    const e = decodeFeeLog(l);
+    if (!e || e.removed) continue;
+    if (e.w0 !== 0n) return null;
+    hookFee += e.hookFee; creatorTax += e.creatorTax; n++;
+  }
+  if (!n) return null;
+  return { feeWei: hookFee + creatorTax, devFeeWei: creatorShare(hookFee, creatorTax) };
+}
+
 /**
  * The swaps of this pool in one transaction (decoded), plus its receipt -> a classified trade or null.
  *   buy:   ETH into the pool, LEEWAY out, and an address other than the PoolManager ended up with more LEEWAY (the buyer:
@@ -185,7 +235,7 @@ export function classifyTrade(swaps, receipt) {
     else { let best = 0n; for (const [a, v] of deltas) if (v < best) { best = v; trader = a; } }
   }
   if (!side || !trader || !isAddr(trader)) return null;
-  return {
+  const t = {
     key: `${last.tx}:${last.logIndex}`,
     side,
     tx: last.tx,
@@ -197,6 +247,15 @@ export function classifyTrade(swaps, receipt) {
     team: trader === DEPLOYER || txFrom === DEPLOYER,
     sqrtPriceX96: last.sqrtPriceX96.toString(),
   };
+  const f = tradeFees(receipt);
+  if (f) {
+    t.feeWei = f.feeWei.toString(); t.devFeeWei = f.devFeeWei.toString();
+    // the share of what the trade moved: a buy pays the fee on top of the ETH into the pool, a sell pays it out of the
+    // ETH out of the pool. Only when every swap went the same way (a buy and a sell in one transaction have no one base).
+    const base = side === 'buy' ? -eth + f.feeWei : eth;
+    if (swaps.every((x) => (side === 'buy' ? x.amount0 < 0n : x.amount0 > 0n)) && base > 0n) t.devFeePct = (Number((f.devFeeWei * 10_000n) / base) / 100).toFixed(1).replace(/\.0$/, '');
+  }
+  return t;
 }
 
 /* ---------- formatting (pure; every dynamic value escaped) ---------- */
@@ -222,7 +281,9 @@ export function fmtUsd(n) {
   return `~$${commas(Math.round(n).toString())}`;
 }
 export const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const addrLink = (a) => (isAddr(a) ? `<a href="${EXPLORER}/address/${a}">${shortAddr(a)}</a>` : 'unknown');
+/** The short address with word joiners (U+2060) around the ellipsis, so Telegram never wraps it in the middle. */
+const WJ = '\u2060';
+const addrLink = (a) => (isAddr(a) ? `<a href="${EXPLORER}/address/${a}">${a.slice(0, 6)}${WJ}…${WJ}${a.slice(-4)}</a>` : 'unknown');
 const txLink = (h, label = 'Transaction') => (isHash(h) ? `<a href="${EXPLORER}/tx/${h.toLowerCase()}">${esc(label)}</a>` : '');
 
 /** Market cap in ETH from the pool price (sqrtPriceX96 of token1/token0 = LEEWAY per ETH) × circulating supply. */
@@ -252,13 +313,40 @@ function agoText(ctx, t) {
   if (m < 3) return null;
   return m < 120 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`;
 }
+/** The dev fee of one trade, when its fee event was read (a well-formed wei string), else null. */
+const devFeeOf = (t) => (/^\d{1,40}$/.test(String(t.devFeeWei ?? '')) ? BigInt(t.devFeeWei) : null);
+/** ≈ $4.85 · ≈ $1,234 · &lt; $0.01: a dev fee amount at today's ETH price (ctx.ethUsd), or null without a price. */
+export function fmtUsdApprox(wei, ethUsd) {
+  const n = (Number(BigInt(wei)) / 1e18) * ethUsd;
+  if (!ethUsd || !Number.isFinite(n) || n < 0) return null;
+  if (n < 0.01) return '&lt; $0.01';
+  return `≈ $${n >= 100 ? commas(Math.round(n).toString()) : n.toFixed(2)}`;
+}
+/** Dollars first when a price was read: "<b>≈ $4.85</b> (0.00151 ETH)", else "<b>0.00151 ETH</b>". */
+function usdFirst(wei, ctx) {
+  const u = ctx.ethUsd ? fmtUsdApprox(wei, ctx.ethUsd) : null;
+  return u ? `<b>${u}</b> (${fmtEth(wei)} ETH)` : `<b>${fmtEth(wei)} ETH</b>`;
+}
+function devFeeLine(t, ctx) {
+  const d = devFeeOf(t);
+  if (d === null) return null;
+  const p = /^\d{1,2}(\.\d)?$/.test(String(t.devFeePct ?? '')) ? t.devFeePct : null;
+  // Pons takes 4% of the trade: a 3% creator tax plus a 1% hook fee, of which the protocol keeps 30% and the creator
+  // gets 70%. So the dev's 3.7% is spelled out as its two parts, never as one unexplained number.
+  const pct = p === '3.7' ? ' · 3% tax + 0.7% hook share' : p ? ` · ${p}% of the trade` : '';
+  return `🧑‍💻 Dev fee: ${usdFirst(d, ctx)}${pct}${t.team ? ', paid by the team wallet to itself' : ''}`;
+}
 
 /**
  * One trade -> the HTML message. ctx: { ethUsd (number|null), circulatingWei (string|null), now, barStepWei, barMax }.
  * Layout (owner's style): a bold first line with one emoji, the size bar, then short lines.
  */
 export function formatTrade(t, ctx = {}) {
-  const usd = usdOf(ctx, t.ethWei);
+  // what the trader paid or got: a buy pays the pool fee on top of the ETH into the pool, a sell gets the ETH out of the
+  // pool minus the fee (when the fee event was read; else the pool amount, as before)
+  const fee = /^\d{1,40}$/.test(String(t.feeWei ?? '')) ? BigInt(t.feeWei) : 0n;
+  const gross = t.side === 'buy' ? BigInt(t.ethWei) + fee : BigInt(t.ethWei) - fee > 0n ? BigInt(t.ethWei) - fee : BigInt(t.ethWei);
+  const usd = usdOf(ctx, gross);
   const ago = agoText(ctx, t.time);
   const lines = [];
   if (t.side === 'buy' && t.team) {
@@ -269,10 +357,11 @@ export function formatTrade(t, ctx = {}) {
   } else {
     lines.push(`🔴 <b>$LEEWAY sell${t.team ? ' (team wallet)' : ''}</b>`, bar(t.ethWei, '🔴', ctx.barStepWei, ctx.barMax));
   }
+  const dev = devFeeLine(t, ctx);
   if (t.side === 'buy') {
-    lines.push(`💸 Spent: <b>${fmtEth(t.ethWei)} ETH</b>${usd ? ` (${usd})` : ''}`, `🪙 Received: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `👤 Buyer: ${addrLink(t.trader)}`);
+    lines.push(`💸 Spent: <b>${fmtEth(gross)} ETH</b>${usd ? ` (${usd})` : ''}`, ...(dev ? [dev] : []), `🪙 Received: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `👤 Buyer: ${addrLink(t.trader)}`);
   } else {
-    lines.push(`🪙 Sold: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `💸 Got: <b>${fmtEth(t.ethWei)} ETH</b>${usd ? ` (${usd})` : ''}`, `👤 Seller: ${addrLink(t.trader)}`);
+    lines.push(`🪙 Sold: <b>${fmtTokens(t.leewayWei)} LEEWAY</b>`, `💸 Got: <b>${fmtEth(gross)} ETH</b>${usd ? ` (${usd})` : ''}`, ...(dev ? [dev] : []), `👤 Seller: ${addrLink(t.trader)}`);
   }
   lines.push(`🔗 ${txLink(t.tx)}${ago ? ` · ${ago}` : ''}`);
   const mc = mcapLine(ctx, t.sqrtPriceX96);
@@ -300,10 +389,10 @@ export function formatBatch(trades, ctx = {}) {
   for (const t of trades.slice(0, MAX_BATCH_LINES)) {
     const who = addrLink(t.trader);
     const ago = agoText(ctx, t.time);
-    const tail = ` · ${who} · ${txLink(t.tx, 'tx')}${ago ? ` · ${ago}` : ''}`;
-    if (t.side === 'buy' && t.team) lines.push(`🔥 buy &amp; burn (team): ${fmtEth(t.ethWei)} ETH → ${fmtTokens(t.leewayWei)} LEEWAY${tail}`);
-    else if (t.side === 'buy') lines.push(`🟢 ${fmtEth(t.ethWei)} ETH → ${fmtTokens(t.leewayWei)} LEEWAY${tail}`);
-    else lines.push(`🔴 ${fmtTokens(t.leewayWei)} LEEWAY → ${fmtEth(t.ethWei)} ETH${t.team ? ' (team wallet)' : ''}${tail}`);
+    const tail = `↳ ${who} · ${txLink(t.tx, 'tx')}${ago ? ` · ${ago}` : ''}`; // second line, so the first never wraps
+    if (t.side === 'buy' && t.team) lines.push(`🔥 buy &amp; burn (team): <b>${fmtEth(t.ethWei)} ETH</b> → ${fmtTokens(t.leewayWei)} LEEWAY`, tail);
+    else if (t.side === 'buy') lines.push(`🟢 <b>${fmtEth(t.ethWei)} ETH</b> → ${fmtTokens(t.leewayWei)} LEEWAY`, tail);
+    else lines.push(`🔴 ${fmtTokens(t.leewayWei)} LEEWAY → <b>${fmtEth(t.ethWei)} ETH</b>${t.team ? ' (team wallet)' : ''}`, tail);
   }
   if (trades.length > MAX_BATCH_LINES) lines.push(`… and ${trades.length - MAX_BATCH_LINES} more`);
   const sum = (xs) => xs.reduce((s, t) => s + BigInt(t.ethWei), 0n);
@@ -311,6 +400,13 @@ export function formatBatch(trades, ctx = {}) {
   if (organic.length) { const s = sum(organic); const u = usdOf(ctx, s); lines.push(`💸 Bought: <b>${fmtEth(s)} ETH</b>${u ? ` (${u})` : ''}${teamBuys.length ? ' (without the team buy &amp; burn)' : ''}`); }
   if (teamBuys.length) lines.push(`🔥 Team buy &amp; burn: ${fmtEth(sum(teamBuys))} ETH, from the deployer wallet. Not organic demand.`);
   if (sells.length) { const s = sum(sells); const u = usdOf(ctx, s); lines.push(`💸 Sold for: <b>${fmtEth(s)} ETH</b>${u ? ` (${u})` : ''}`); }
+  // the batch's dev fee: only when every trade's fee event was read (never a partial sum)
+  const devs = trades.map(devFeeOf);
+  if (devs.every((d) => d !== null)) {
+    const total = devs.reduce((s, d) => s + d, 0n);
+    const team = trades.reduce((s, t, i) => (t.side === 'buy' && t.team ? s + devs[i] : s), 0n);
+    lines.push(`🧑‍💻 Dev fee: ${usdFirst(total, ctx)}${team > 0n ? `, ${fmtEth(team)} ETH of it from the team buy &amp; burn, paid to itself` : ''}`);
+  }
   const latest = trades.reduce((a, b) => (b.block > a.block || (b.block === a.block && b.key > a.key) ? b : a));
   const mc = mcapLine(ctx, latest.sqrtPriceX96);
   if (mc) lines.push(mc);
@@ -339,7 +435,8 @@ export function formatRecent(list, ctx = {}, { minWei, since } = {}) {
   for (const t of buys) {
     const ago = agoText({ ...ctx }, t.time) || (Number.isFinite(t.time) ? 'just now' : null);
     const usd = usdOf(ctx, t.ethWei);
-    lines.push(`${t.team ? '🔥 buy &amp; burn (team): ' : '🟢 '}${fmtEth(t.ethWei)} ETH${usd ? ` (${usd})` : ''} → ${fmtTokens(t.leewayWei)} LEEWAY · ${addrLink(t.trader)} · ${txLink(t.tx, 'tx')}${ago ? ` · ${ago}` : ''}`);
+    const dev = devFeeOf(t);
+    lines.push(`${t.team ? '🔥 buy &amp; burn (team): ' : '🟢 '}${fmtEth(t.ethWei)} ETH${usd ? ` (${usd})` : ''} → ${fmtTokens(t.leewayWei)} LEEWAY${dev !== null ? ` · dev fee ${(ctx.ethUsd && fmtUsdApprox(dev, ctx.ethUsd)) || `${fmtEth(dev)} ETH`}` : ''} · ${addrLink(t.trader)} · ${txLink(t.tx, 'tx')}${ago ? ` · ${ago}` : ''}`);
   }
   lines.push('', `<i>On-chain swaps in the Pons LEEWAY/ETH pool${min ? `, ${min} ETH or more` : ''}.</i>`, `<a href="${CHART_URL}">Chart</a>`);
   return lines.join('\n');
@@ -566,7 +663,7 @@ export function createBuyFeed(o) {
     const t = now(); const xs = (sentAt.get(chat) || []).filter((x) => t - x < 60_000); sentAt.set(chat, xs); return xs.length;
   };
 
-  /** Posts what is waiting, per chat: one message per trade while under the limit, else one batched message. */
+  /** Posts what is waiting, per chat: one message per trade, at most batchPerMin a minute (PROBOT_BUY_BATCH=1: above it, one batched message). */
   async function flush() {
     const t = now();
     const before = st.pending.length;
@@ -592,8 +689,11 @@ export function createBuyFeed(o) {
       const mine = st.pending.filter((p) => p.left.includes(chat));
       if (!mine.length) continue;
       const used = windowCount(chat);
-      if (used >= cfg.batchPerMin) continue; // the minute is full: wait, then batch
-      const groups = mine.length + used <= cfg.batchPerMin ? mine.map((p) => [p]) : [mine];
+      if (used >= cfg.batchPerMin) continue; // the minute is full: wait
+      // one message per trade, oldest first, up to the minute's limit; the rest wait for the next minute
+      // (PROBOT_BUY_BATCH=1: above the limit they go out together as one message instead)
+      const room = cfg.batchPerMin - used;
+      const groups = mine.length <= room ? mine.map((p) => [p]) : cfg.batch ? [mine] : mine.slice(0, room).map((p) => [p]);
       for (const g of groups) {
         const text = g.length === 1 ? formatTrade(g[0], c) : formatBatch(g, c);
         try {

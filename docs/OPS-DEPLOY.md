@@ -381,7 +381,7 @@ sudo stat -c '%U %a' /opt/leeway/probot/probot.env               # root 600
 ```
 
 Optional lines in the same file (defaults in brackets): `PROBOT_BUY_MIN_ETH` [0.001], `PROBOT_BUY_CONFIRMATIONS` [2],
-`PROBOT_BUY_SELLS=1` [off], `PROBOT_BUY_TEAM=hide` [label], `PROBOT_BUY_BATCH_PER_MIN` [4], `PROBOT_BUY_POLL_SEC` [15],
+`PROBOT_BUY_SELLS=1` [off], `PROBOT_BUY_TEAM=hide` [label], `PROBOT_BUY_BATCH_PER_MIN` [18], `PROBOT_BUY_BATCH=1` [off], `PROBOT_BUY_POLL_SEC` [15],
 `PROBOT_BUY_MAX_RANGE` [10000 blocks], `PROBOT_BUY_MAX_AGE_MIN` [60], `PROBOT_BUY_GIF=0` [animations on]. Several groups: ids separated by commas.
 
 **Animations and the one-shot backfill.** Each post goes out as an animation (`community/probot/assets/buy.mp4`, or
