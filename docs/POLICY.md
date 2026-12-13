@@ -491,8 +491,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Leeway-mcp/Leeway-mcp/actions/policy-check@v1.3.0
-        with: { leeway-version: 1.3.0, ledger: policy/sample-ledger.jsonl }
+      - uses: Leeway-mcp/Leeway-mcp/actions/policy-check@v1.4.0
+        with: { leeway-version: 1.4.0, ledger: policy/sample-ledger.jsonl }
 ```
 
 A loosening here means the file restricts less than before: it can never go below the environment policy, but it removes
