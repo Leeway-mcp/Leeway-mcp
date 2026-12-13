@@ -1,10 +1,13 @@
 // x402 / MPP merchant requests go only to public https addresses (THREAT_MODEL S49). x402_quote and x402_pay (and MPP,
 // and the paid MCP probe) refuse, before any request: loopback in every spelling, private, CGNAT, link-local and cloud
-// metadata addresses, IPv6 unique-local and link-local, IPv4-mapped / translated / NAT64 / 6to4 forms, *.localhost, a name
-// that resolves to any of them (every answer is checked, and the checked address is the one connected to, so a second
-// answer cannot rebind it), plain http to a public host, and any scheme but http(s). Redirects are never followed and
-// the Location is not echoed whole; the body is capped and the exchange has one deadline. LEEWAY_X402_ALLOW_LOOPBACK=on
-// (environment only) allows this machine for local testing, nothing else.
+// metadata addresses, IPv6 unique-local and link-local, IPv4-mapped / translated / 6to4 forms, NAT64 forms of any of them
+// (a NAT64 form of a public address passes, N3), *.localhost, a name that resolves to any of them (every answer is
+// checked, and the checked address is the one connected to, so a second answer cannot rebind it), plain http to a public
+// host, and any scheme but http(s). Redirects are never followed and the Location is not echoed whole; the body is capped
+// and the exchange has one deadline. LEEWAY_X402_ALLOW_LOOPBACK=on (environment only) allows this machine for local
+// testing, nothing else. Every refusal of a merchant or paid MCP target leaves an owner-visible outbound_refused entry
+// (host and class only, capped per class, N5); a name that does not resolve and one that resolves to a refused address
+// read the same to the agent, in the tool result and in its own ledger_export (N6).
 //
 // Offline: DNS is stubbed through outbound.js `resolver.lookup` (no name is ever resolved for real), and a socket fence
 // below refuses every connection to anything but a loopback address and records what each connection was given, so
@@ -44,6 +47,10 @@ const DNS = new Map(Object.entries({
   'mapped.example': ['::ffff:169.254.169.254'], 'nat64.example': ['64:ff9b::a9fe:a9fe'], 'sixto4.example': ['2002:a9fe:a9fe::1'],
   'mixed.example': ['93.184.215.14', '192.168.0.10'], // one public and one private answer: refused
   'zero.example': ['0.0.0.0'], 'unspec6.example': ['::'],
+  'loopmix.example': ['127.0.0.1', '10.0.0.5'], // this machine and a private network: the neutral refusal (N6)
+  'empty.example': [], // an answer with no address
+  'dns64.example': ['64:ff9b::5db8:d70e'], // DNS64: an IPv4-only merchant (93.184.215.14) behind NAT64 (N3)
+  'dns64-private.example': ['64:ff9b::a00:1'], 'dns64-meta.example': ['64:ff9b::a9fe:a9fe'],
 }));
 const lookups = [];
 let rebindCalls = 0;
@@ -54,6 +61,7 @@ const stubLookup = (host, opts, cb) => {
   let list;
   if (h === 'rebind.example') list = ++rebindCalls === 1 ? ['93.184.215.14'] : ['10.0.0.7']; // public first, private second
   else if (h === 'public.example') list = ['93.184.215.14'];
+  else if (h === 'tempfail.example') return process.nextTick(() => cb(Object.assign(new Error('stub DNS: try again'), { code: 'EAI_AGAIN' })));
   else list = DNS.get(h);
   if (!list) return process.nextTick(() => cb(Object.assign(new Error(`stub DNS: ${h} is not in the table`), { code: 'ENOTFOUND' })));
   const all = list.map((address) => ({ address, family: net.isIPv6(address) ? 6 : 4 }));
@@ -138,7 +146,8 @@ const fence = () => ({ hits: hits.length, connects: connects.length, outside: co
 const loopbackOn = (on) => { if (on) process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; else delete process.env.LEEWAY_X402_ALLOW_LOOPBACK; };
 
 // refused on BOTH tools, with nothing requested: the merchant sees nothing and no socket reaches anything but loopback
-async function refusedOnBoth(label, urls, want = /merchant URL refused|resolves to/) {
+const NEUTRAL = /merchant host \S+ does not resolve to a public address: nothing was requested/;
+async function refusedOnBoth(label, urls, want = /merchant URL refused|resolves to|does not resolve to a public address/) {
   const bad = [];
   for (const url of urls) {
     const f0 = fence();
@@ -150,6 +159,84 @@ async function refusedOnBoth(label, urls, want = /merchant URL refused|resolves 
     if (!qOk || !pOk || f1.hits !== f0.hits || f1.outside !== f0.outside) bad.push(`${url} -> quote ${q.text.slice(0, 160)} | pay ${p.text.slice(0, 160)} | hits +${f1.hits - f0.hits} outside +${f1.outside - f0.outside}`);
   }
   check(`${label}: refused by x402_quote and x402_pay, nothing requested (${urls.length} URLs)`, bad.length === 0, bad.join('\n    '));
+}
+
+/* ================= 0. N5: what the guard refuses is in the owner's ledger (host and class only) ================= */
+const Pol = await import('../src/policy.js');
+const R = await import('../src/radar.js');
+const X = await import('../src/ledgerexport.js');
+const ledgerLines = () => (fs.existsSync(process.env.LEEWAY_LEDGER_LOG) ? fs.readFileSync(process.env.LEEWAY_LEDGER_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const MCP_ACCEPTS = [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }];
+// one refusal, and the outbound_refused entries it added
+async function refusedEntry(run) {
+  const n0 = ledgerLines().length;
+  const out = await run();
+  return { out, added: ledgerLines().slice(n0) };
+}
+{
+  const cases = [
+    // [what, run, expected class, tool, host as named, stage, text that must not be in the entry]
+    ['x402_quote, private literal', () => call('x402_quote', { url: 'https://10.0.0.5/admin?key=PATH-CANARY' }), 'private', 'x402', '10.0.0.5', null, /PATH-CANARY|admin|key=/],
+    ['x402_pay, loopback literal', () => call('x402_pay', { url: `https://127.0.0.1:${P}/free?q=PATH-CANARY` }), 'loopback', 'x402', '127.0.0.1', null, /PATH-CANARY|\/free/],
+    ['x402_quote, metadata literal', () => call('x402_quote', { url: 'https://169.254.169.254/latest/meta-data/iam/' }), 'metadata', 'x402', '169.254.169.254', null, /latest|meta-data|iam/],
+    ['x402_quote, reserved literal', () => call('x402_quote', { url: 'https://0.0.0.0/x' }), 'reserved', 'x402', '0.0.0.0', null, null],
+    ['x402_pay, plain http to a public host', () => call('x402_pay', { url: 'http://example.com/paid?token=PATH-CANARY' }), 'not_https', 'x402', 'example.com', null, /PATH-CANARY|paid|token/],
+    ['x402_quote, file: URL', () => call('x402_quote', { url: 'file:///etc/passwd' }), 'not_https', 'x402', '', null, /passwd|etc/],
+    ['x402_quote, a name resolving to a private address', () => call('x402_quote', { url: 'https://intranet.example/secret/PATH-CANARY?x=1' }), 'private', 'x402', 'intranet.example', 'name', /PATH-CANARY|secret|10\.0\.0\.5/],
+    ['x402_pay, a name resolving to a metadata address', () => call('x402_pay', { url: 'https://metadata.google.internal/computeMetadata/v1/' }), 'metadata', 'x402', 'metadata.google.internal', 'name', /computeMetadata|169\.254/],
+    ['x402_quote, a name that does not resolve', () => call('x402_quote', { url: 'https://nope.example/x' }), 'dns', 'x402', 'nope.example', 'name', null],
+    ['MPP, private literal', () => payMPP({ evaluate }, { url: 'https://192.168.1.1/pay?PATH-CANARY', fetchImpl: async () => { throw new Error('not reached'); }, challenge: {}, f: {} }), 'private', 'mpp', '192.168.1.1', null, /PATH-CANARY|pay/],
+    ['paid MCP, private literal server_url', () => payMcpTool({ ...toolCtx }, { serverUrl: 'https://10.0.0.6/mcp/PATH-CANARY', tool: 'weather', args: {}, accepts: MCP_ACCEPTS }), 'private', 'x402_mcp', '10.0.0.6', null, /PATH-CANARY|mcp\//],
+    ['paid MCP, plain http server_url', () => payMcpTool({ ...toolCtx }, { serverUrl: 'http://mcp.example/mcp', tool: 'weather', args: {}, accepts: MCP_ACCEPTS }), 'not_https', 'x402_mcp', 'mcp.example', null, null],
+    ['paid MCP, a server name resolving to a private address', () => payMcpTool({ ...toolCtx }, { serverUrl: 'https://router.example/mcp?k=PATH-CANARY', tool: 'weather', args: {}, accepts: MCP_ACCEPTS }), 'private', 'x402_mcp', 'router.example', 'name', /PATH-CANARY|192\.168/],
+    ['paid MCP, a server name that does not resolve', () => payMcpTool({ ...toolCtx }, { serverUrl: 'https://nope-mcp.example/mcp', tool: 'weather', args: {}, accepts: MCP_ACCEPTS }), 'dns', 'x402_mcp', 'nope-mcp.example', 'name', null],
+  ];
+  const bad = [];
+  for (const [what, run, cls, tool, host, stage, secret] of cases) {
+    const { added } = await refusedEntry(run);
+    const g = added.filter((e) => e.kind === 'outbound_refused');
+    const e = g[0];
+    const text = JSON.stringify(e ?? {});
+    const ok = g.length === 1 && added.length === 1 && e.guard === cls && e.tool === tool && e.usd === 0 && (host ? e.counterparty === Pol.normCounterparty(host) : e.counterparty == null)
+      && (stage ? e.stage === stage && /^[0-9a-f]{16}$/.test(e.salt ?? '') : e.stage == null && e.salt == null)
+      && Array.isArray(e.reasons) && e.reasons.length === 1 && (!secret || !secret.test(text)) && e.valueUsd == null && (tool !== 'x402_mcp' || e.mcpTool === 'weather');
+    if (!ok) bad.push(`${what}: ${added.length} entries ${text}`);
+  }
+  check('N5: each refusal (private, loopback, metadata, reserved, not https, a refused or unresolvable name) adds one outbound_refused entry: class, tool, host as counterparty, $0, no spend', bad.length === 0, bad.join('\n    '));
+  check('N5: ...and the entry never holds the path, the query or the address a name resolved to (see the case list)', bad.length === 0);
+  const credsBefore = ledgerLines().length;
+  await call('x402_quote', { url: 'https://user:pw@shop.example/x' });
+  await call('x402_quote', { url: 'not a url' });
+  check('N5: credentials in the URL and a URL that does not parse are refused without an entry (not a destination the guard judged)', ledgerLines().length === credsBefore);
+
+  // redirects: the merchant's answer, refused; the entry names the target's host only
+  loopbackOn(true);
+  const rq = await refusedEntry(() => call('x402_quote', { url: `${L}/redir` }));
+  const rp = await refusedEntry(() => call('x402_pay', { url: `${L}/redir-long` }));
+  loopbackOn(false);
+  const rqe = rq.added.find((e) => e.kind === 'outbound_refused'), rpe = rp.added.find((e) => e.kind === 'outbound_refused');
+  check('N5: a redirect is recorded (class redirect), naming the status and the target host, never the Location path, query or fragment', rqe?.guard === 'redirect' && rqe.tool === 'x402' && /^127\.0\.0\.1:\d+ answered with a redirect \(HTTP 302\) to 127\.0\.0\.1:\d+$/.test(rqe.reasons?.[0] ?? '') && rpe?.guard === 'redirect' && /\(HTTP 307\) to far\.example$/.test(rpe.reasons?.[0] ?? '') && !/after-redirect|LOCATION-SECRET-CANARY|frag|ppp/.test(JSON.stringify([rqe, rpe])), JSON.stringify([rqe, rpe]));
+
+  // what the owner reads: the ledger export, `leeway-mcp radar`, the radar dashboard
+  const ownerRows = X.buildExport({}).rows.filter((x) => x.kind === 'outbound_refused');
+  const intranet = ownerRows.find((x) => x.counterparty === 'intranet.example'), nope = ownerRows.find((x) => x.counterparty === 'nope.example');
+  check('N5: the owner\'s ledger export lists them as refused, with the class and the precise reason', ownerRows.length >= 16 && ownerRows.every((x) => x.decision === 'refused' && /^refused \(outbound guard: /.test(x.approved_by)) && /host name, private/.test(intranet?.approved_by ?? '') && /intranet\.example resolves to a private or link-local address/.test(intranet?.policy_rules ?? '') && /host name, dns/.test(nope?.approved_by ?? '') && /nope\.example does not resolve \(ENOTFOUND\)/.test(nope?.policy_rules ?? ''), JSON.stringify([intranet, nope]));
+  const a = R.analyze({ days: 1 });
+  check('N5: `leeway-mcp radar` data counts them per class and host', a.guard?.refused >= 16 && a.guard.byClass.private >= 4 && a.guard.byClass.dns === 2 && a.guard.byClass.redirect === 2 && a.guard.byHost.some((h) => h.counterparty === 'intranet.example' && h.count === 1), JSON.stringify(a.guard));
+  const txt = R.formatRadar({ days: 1 }).text;
+  check('N5: ...and prints a guard line', /\n {2}guard {6}\d+ merchant target\(s\) refused \(.*private x\d+.*\): /.test(txt), txt.split('\n').filter((l) => /guard|denials/.test(l)).join(' / '));
+  check('N5: the radar dashboard gets the same numbers (GET /dashboard/radar/data)', R.radarDashboardData({ days: 1 }).guard?.refused === a.guard.refused);
+  const burst = R.radarAlerts({ hours: 1, cfg: { ...R.radarConfig, denialBurst: 3, denialWindowMin: 60 } }).alerts ?? [];
+  check('N5: not counted as denials: no denial_burst (threshold 3) from 16+ guard refusals, and no policy denial counted', !burst.some((x) => x.rule === 'denial_burst') && a.denials.byPolicy === 0, JSON.stringify(burst.map((x) => x.rule)));
+
+  // N6 in the agent's own view of the ledger (the ledger_export tool): a refused name and a missing name read the same
+  const agentJson = X.ledgerExportTool({ format: 'json', rateLimit: false });
+  const agentRows = (agentJson.json?.rows ?? []).filter((x) => x.kind === 'outbound_refused');
+  const ai = agentRows.find((x) => x.counterparty === 'intranet.example'), an = agentRows.find((x) => x.counterparty === 'nope.example');
+  const sameRow = (x, host) => JSON.stringify({ ...x, counterparty: '', policy_rules: String(x?.policy_rules).split(host).join('HOST'), time_utc: '', seq: 0, entry_hash: '' });
+  check('N6: in the agent\'s ledger_export a refused name and a name that does not resolve are the same row (host aside), with no class', ai && an && sameRow(ai, 'intranet.example') === sameRow(an, 'nope.example') && agentRows.filter((x) => /host name/.test(x.approved_by)).every((x) => !/private|metadata|dns|ENOTFOUND|link-local|reserved|loopback/.test(JSON.stringify({ ...x, counterparty: '', policy_rules: String(x.policy_rules).split(x.counterparty).join('HOST') }))), JSON.stringify([ai, an]));
+  check('N6: ...the salt that keeps the class out of reach of the entry hash is never exported', !/salt/.test(JSON.stringify(agentJson)) && !/salt/.test(JSON.stringify(ownerRows)));
+  check('N6: ...while a refusal the agent named itself (a literal, a scheme) keeps its class in its export', agentRows.some((x) => x.counterparty === '10.0.0.5' && /outbound guard: private/.test(x.approved_by)));
 }
 
 /* ================= 1. address classes, flag off (the default) ================= */
@@ -231,6 +318,39 @@ check('N7: MPP\'s own check uses the guard\'s idea of this machine (*.localhost,
   check('a public https name passes the guard: the socket is given exactly the checked public address (the fence stops it here)', c.length === 1 && c[0].host === 'public.example' && JSON.stringify(c[0].to) === '["93.184.215.14"]' && (q.isError || q.json?.status !== 'blocked') && /ETESTFENCE/.test(q.text), `${q.text.slice(0, 200)} ${JSON.stringify(c)}`);
 }
 
+/* ================= 3b. N3: a NAT64 address is judged by the IPv4 address it carries ================= */
+{
+  const pub = ['64:ff9b::5db8:d70e', '64:ff9b::93.184.215.14', '0064:ff9b:0000:0000:0000:0000:5db8:d70e', '[64:ff9b::808:808]', '64:ff9b:1::5db8:d70e', '64:ff9b:1::93.184.215.14', '64:ff9b:0:0:0:0:808:808'];
+  const pubBad = pub.filter((a) => O.addressError(a, { allowLoopback: false }) !== null);
+  check('N3: a NAT64 form of a public IPv4 address passes (64:ff9b::/96, and 64:ff9b:1::/96 in the local-use prefix; any spelling)', pubBad.length === 0, pubBad.join(', '));
+  check('N3: nat64Embedded decodes the well-known and local-use /96 forms only', O.nat64Embedded('64:ff9b::5db8:d70e') === '93.184.215.14' && O.nat64Embedded('[64:ff9b:1::808:808]') === '8.8.8.8' && O.nat64Embedded('64:ff9b:1:1::808:808') === null && O.nat64Embedded('64:ff9b:1:0:0:1:808:808') === null && O.nat64Embedded('2002:808:808::1') === null && O.nat64Embedded('::ffff:8.8.8.8') === null && O.nat64Embedded('8.8.8.8') === null);
+  const embedded = [['64:ff9b::a00:1', 'private'], ['64:ff9b::10.0.0.1', 'private'], ['64:ff9b::c0a8:101', 'private'], ['64:ff9b::ac10:1', 'private'], ['64:ff9b::6440:1', 'private'], ['64:ff9b::a9fe:1', 'private'],
+    ['64:ff9b::7f00:1', 'loopback'], ['64:ff9b::127.0.0.2', 'loopback'], ['64:ff9b::a9fe:a9fe', 'metadata'], ['64:ff9b::a9fe:aa02', 'metadata'], ['64:ff9b::6464:64c8', 'metadata'],
+    ['64:ff9b::0:0', 'reserved'], ['64:ff9b::e000:1', 'reserved'], ['64:ff9b::c000:201', 'reserved'], ['64:ff9b::ffff:ffff', 'reserved'],
+    ['64:ff9b:1::a00:1', 'private'], ['64:ff9b:1::7f00:1', 'loopback'], ['64:ff9b:1::a9fe:a9fe', 'metadata']];
+  const flags = [{ allowLoopback: false }, { allowLoopback: true }, { allowLoopback: true, allowPrivate: true }];
+  const embBad = embedded.filter(([a, cls]) => !flags.every((f) => O.addressVerdict(a, f)?.cls === cls && /NAT64/.test(O.addressVerdict(a, f).why)));
+  check('N3: a NAT64 form of a private, loopback, metadata or reserved address is refused with its class, with every flag (LEEWAY_X402_ALLOW_LOOPBACK, LEEWAY_PAID_MCP_LOCAL)', embBad.length === 0, embBad.map(([a]) => `${a}: ${JSON.stringify(O.addressVerdict(a, { allowLoopback: true, allowPrivate: true }))}`).join('; '));
+  const rest = ['64:ff9b:1:abcd::808:808', '64:ff9b:1:0:0:1:808:808', '64:ff9b:1:ffff:ffff:ffff:5db8:d70e'];
+  check('N3: the rest of 64:ff9b:1::/48 stays refused (where the IPv4 address sits depends on the operator\'s prefix length)', rest.every((a) => O.addressVerdict(a, { allowLoopback: true, allowPrivate: true })?.cls === 'reserved'));
+  // 6to4: the IPv4 address in 2002:AABB:CCDD::/48 is the 6to4 router of a site, not the destination: the IPv6 network
+  // behind a public 6to4 router (this host's own one included) is reached through it, so a public prefix proves nothing
+  const sixto4 = ['2002:5db8:d70e::1', '2002:808:808::', '2002:808:808:1::10', '2002:a00:1::1', '2002:7f00:1::'];
+  check('N3: 6to4 (2002::/16) stays refused whole, even with a public IPv4 address in it', sixto4.every((a) => O.addressVerdict(a, { allowLoopback: true, allowPrivate: true })?.cls === 'reserved'));
+  check('N3: a NAT64 form of loopback is not "this machine": no plain http to it, even with LEEWAY_X402_ALLOW_LOOPBACK=on', !O.isLoopbackIp('64:ff9b::7f00:1') && Boolean(O.merchantUrlError('http://[64:ff9b::7f00:1]:9/x', { LEEWAY_X402_ALLOW_LOOPBACK: 'on' })) && Boolean(O.merchantUrlError('https://[64:ff9b::7f00:1]/x', { LEEWAY_X402_ALLOW_LOOPBACK: 'on' })));
+  check('N3: IPv4-mapped forms are unmapped in any spelling (0:0:0:0:0:ffff:7f00:1 is loopback)', O.addressVerdict('0:0:0:0:0:ffff:7f00:1', { allowLoopback: false })?.cls === 'loopback' && O.addressVerdict('0:0:0:0:0:ffff:a9fe:a9fe', { allowPrivate: true })?.cls === 'metadata' && O.addressError('0:0:0:0:0:ffff:808:808', { allowLoopback: false }) === null);
+  // through the tools: the guard lets a public NAT64 merchant through (the fence stops the socket), as a literal and by name
+  const before = connects.length;
+  const lit = await call('x402_quote', { url: 'https://[64:ff9b::5db8:d70e]/paid' });
+  const lit1 = await call('x402_quote', { url: 'https://[64:ff9b:1::5db8:d70e]/paid' });
+  const byName = await call('x402_quote', { url: 'https://dns64.example/paid' });
+  const c = connects.slice(before);
+  check('N3: x402_quote on a public NAT64 literal and on a DNS64 name passes the guard (the socket is given the checked address; the test fence stops it)', /ETESTFENCE|test fence: no connection/.test(lit.text) && /ETESTFENCE|test fence: no connection/.test(lit1.text) && /ETESTFENCE/.test(byName.text) && c.some((x) => x.host === '64:ff9b::5db8:d70e') && c.some((x) => x.host === 'dns64.example' && JSON.stringify(x.to) === '["64:ff9b::5db8:d70e"]'), `${lit.text.slice(0, 160)} | ${byName.text.slice(0, 160)} | ${JSON.stringify(c)}`);
+  await refusedOnBoth('N3: a NAT64 form of a private, loopback or metadata address stays refused, as a literal and by name', ['https://[64:ff9b::a00:1]/', 'https://[64:ff9b::7f00:1]/', 'https://[64:ff9b::a9fe:a9fe]/', 'https://[64:ff9b:1::c0a8:101]/', 'https://dns64-private.example/', 'https://dns64-meta.example/']);
+  const on = { LEEWAY_PAID_MCP_LOCAL: 'on' };
+  check('N3: paid MCP: a public NAT64 server passes; a NAT64 form of a private network is refused even with LEEWAY_PAID_MCP_LOCAL=on, and the refusal does not suggest the flag', serverUrlProblem('https://[64:ff9b::5db8:d70e]/mcp', {}) === null && Boolean(serverUrlProblem('https://[64:ff9b::a00:1]/mcp', on)) && Boolean(serverUrlProblem('https://[64:ff9b::7f00:1]/mcp', on)) && !/allowed only with/.test(serverUrlProblem('https://[64:ff9b::a00:1]/mcp', {}) ?? '') && /allowed only with/.test(serverUrlProblem('https://10.0.0.5/mcp', {}) ?? ''), serverUrlProblem('https://[64:ff9b::a00:1]/mcp', {}));
+}
+
 /* ================= 4. DNS rebinding: the first answer public, the second private ================= */
 {
   rebindCalls = 0;
@@ -241,7 +361,7 @@ check('N7: MPP\'s own check uses the guard\'s idea of this machine (*.localhost,
   const c = connects.slice(before);
   const n = lookups.slice(l0).filter((h) => h === 'rebind.example').length;
   check('rebinding: the first (public) answer is what the first socket gets', c.length === 1 && JSON.stringify(c[0].to) === '["93.184.215.14"]' && /ETESTFENCE/.test(first.text), JSON.stringify(c));
-  check('rebinding: the second (private) answer is refused before any connection, on x402_quote and x402_pay', second.json?.status === 'blocked' && /rebind\.example resolves to a private, link-local or reserved address/.test(second.json?.reason ?? '') && third.json?.status === 'blocked' && /resolves to a private/.test(third.json?.reason ?? ''), `${second.text.slice(0, 200)} | ${third.text.slice(0, 200)}`);
+  check('rebinding: the second (private) answer is refused before any connection, on x402_quote and x402_pay (the neutral refusal, N6)', second.json?.status === 'blocked' && /merchant host rebind\.example does not resolve to a public address: nothing was requested/.test(second.json?.reason ?? '') && third.json?.status === 'blocked' && NEUTRAL.test(third.json?.reason ?? ''), `${second.text.slice(0, 200)} | ${third.text.slice(0, 200)}`);
   check('rebinding: one lookup per request, and the socket never resolves the name again (the checked address is the one connected to)', n === 3 && c.length === 1, `lookups ${n}, connects ${c.length}`);
   // the same at the lowest level: guardedLookup hands back exactly the answer it checked
   rebindCalls = 0;
@@ -249,6 +369,36 @@ check('N7: MPP\'s own check uses the guard\'s idea of this machine (*.localhost,
   const a1 = await new Promise((r) => gl('rebind.example', { all: true }, (e, a) => r(e ? e.code : a.map((x) => x.address).join())));
   const a2 = await new Promise((r) => gl('rebind.example', { all: true }, (e, a) => r(e ? e.code : a.map((x) => x.address).join())));
   check('guardedLookup: public answer passed through unchanged, private answer refused (ELEEWAYSSRF)', a1 === '93.184.215.14' && a2 === 'ELEEWAYSSRF', `${a1} ${a2}`);
+}
+
+/* ================= 4b. N6: a name that does not resolve and one that resolves to a refused address read the same ================= */
+{
+  const norm = (t, host) => String(t).split(host).join('HOST');
+  const base = { q: await call('x402_quote', { url: 'https://nope.example/p?x=1' }), p: await call('x402_pay', { url: 'https://nope.example/p?x=1' }) };
+  check('N6: a merchant name that does not resolve is a blocked result (not a tool error): "does not resolve to a public address, nothing was requested"', !base.q.isError && base.q.json?.status === 'blocked' && NEUTRAL.test(base.q.json?.reason ?? '') && !base.p.isError && base.p.json?.status === 'blocked' && NEUTRAL.test(base.p.json?.reason ?? ''), `${base.q.text.slice(0, 200)} | ${base.p.text.slice(0, 200)}`);
+  const hosts = ['intranet.example', 'router.example', 'carrier.example', 'meta.example', 'metadata.google.internal', 'alibaba-meta.example', 'ula.example', 'll6.example', 'mapped.example', 'nat64.example', 'sixto4.example', 'zero.example', 'unspec6.example', 'mixed.example', 'loopmix.example', 'empty.example', 'tempfail.example', 'dns64-private.example'];
+  const diff = [];
+  for (const host of hosts) {
+    const q = await call('x402_quote', { url: `https://${host}/p?x=1` });
+    const p = await call('x402_pay', { url: `https://${host}/p?x=1` });
+    if (norm(q.text, host) !== norm(base.q.text, 'nope.example') || norm(p.text, host) !== norm(base.p.text, 'nope.example')) diff.push(`${host}: ${q.text.slice(0, 160)} | ${p.text.slice(0, 160)}`);
+  }
+  check('N6: x402_quote and x402_pay answer exactly the same (host aside) for a missing name, a name with no address, a DNS failure, and names resolving to private, CGNAT, metadata, ULA, link-local, mapped, NAT64, 6to4, unspecified or mixed addresses', diff.length === 0, diff.join('\n    '));
+  const mcp = async (host) => (await payMcpTool({ ...toolCtx }, { serverUrl: `https://${host}/mcp`, tool: 'weather', args: {}, accepts: MCP_ACCEPTS })).reason;
+  const mBase = await mcp('nope.example');
+  const mDiff = [];
+  for (const host of ['intranet.example', 'meta.example', 'ula.example', 'empty.example', 'tempfail.example']) { const r = await mcp(host); if (norm(r, host) !== norm(mBase, 'nope.example')) mDiff.push(`${host}: ${r}`); }
+  process.env.LEEWAY_PAID_MCP_LOCAL = 'on';
+  const mBaseOn = await mcp('nope.example');
+  for (const host of ['meta.example', 'metadata.google.internal', 'mapped.example']) { const r = await mcp(host); if (norm(r, host) !== norm(mBaseOn, 'nope.example')) mDiff.push(`local on, ${host}: ${r}`); }
+  process.env.LEEWAY_PAID_MCP_LOCAL = '';
+  check('N6: paid MCP: the same reason for a missing server name and one resolving to a private or metadata address (also with LEEWAY_PAID_MCP_LOCAL=on)', mDiff.length === 0 && /does not resolve to a public address/.test(mBase) && /does not resolve to a public address/.test(mBaseOn), `${mBase} || ${mDiff.join(' || ')}`);
+  check('N1 still holds: a name that resolves only to this machine keeps the "local merchants are disabled" hint', /local merchants are disabled, see the docs/.test((await call('x402_quote', { url: 'https://loop.example/x' })).json?.reason ?? ''));
+  const e = await O.merchantFetch('https://intranet.example/x').then(() => null, (x) => x);
+  check('N6: the precise reason rides on the error as a non-enumerable `guard` (class and host, no address), never in its message or its JSON', e?.code === 'ELEEWAYSSRF' && e.guard?.cls === 'private' && e.guard.stage === 'name' && e.guard.reason === 'intranet.example resolves to a private or link-local address' && !/private|guard|10\.0/.test(JSON.stringify(e) + e.message), `${e?.message} ${JSON.stringify(e)} ${JSON.stringify(e?.guard)}`);
+  const hookErr = await O.postJson('https://intranet.example/hook', {}, { allowLoopback: false }).then(() => null, (x) => x);
+  const hookMissing = await O.postJson('https://nope.example/hook', {}, { allowLoopback: false }).then(() => null, (x) => x);
+  check('N6: the operator-facing webhook guard keeps its precise errors (not neutral)', /webhook host intranet\.example resolves to a private, link-local or reserved address/.test(hookErr?.message ?? '') && hookMissing?.code === 'ENOTFOUND', `${hookErr?.message} | ${hookMissing?.code}`);
 }
 
 /* ================= 5. LEEWAY_X402_ALLOW_LOOPBACK=on: this machine for local testing, nothing else ================= */
@@ -353,14 +503,14 @@ loopbackOn(false);
   const before = connects.length;
   const r = await payMcpTool({ ...toolCtx }, { serverUrl: 'https://intranet.example/mcp', tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
   const r2 = await payMcpTool({ ...toolCtx }, { serverUrl: 'https://metadata.google.internal/mcp', tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
-  check('paid MCP: a server NAME that resolves to a private or metadata address is refused when Leeway connects (the AJ-7 name gap)', r.status === 'blocked' && /intranet\.example resolves to a private, link-local or reserved address/.test(r.reason) && r2.status === 'blocked' && /resolves to a private/.test(r2.reason) && connects.length === before, `${r.reason} | ${r2.reason}`);
+  check('paid MCP: a server NAME that resolves to a private or metadata address is refused when Leeway connects (the AJ-7 name gap; the neutral refusal, N6)', r.status === 'blocked' && /paid MCP server host intranet\.example does not resolve to a public address/.test(r.reason) && r2.status === 'blocked' && /metadata\.google\.internal does not resolve to a public address/.test(r2.reason) && connects.length === before, `${r.reason} | ${r2.reason}`);
   process.env.LEEWAY_PAID_MCP_LOCAL = 'on';
   const r3 = await payMcpTool({ ...toolCtx }, { serverUrl: 'https://intranet.example/mcp', tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
   const c3 = connects.length;
   const metaNames = [];
   for (const name of ['meta.example', 'metadata.google.internal', 'alibaba-meta.example', 'mapped.example']) {
     const r4 = await payMcpTool({ ...toolCtx }, { serverUrl: `https://${name}/mcp`, tool: 'weather', args: {}, accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: USDC_SEPOLIA, payTo: PAY_TO, amount: '1000', maxTimeoutSeconds: 60 }] });
-    if (!(r4.status === 'blocked' && /resolves to a cloud metadata address/.test(r4.reason ?? ''))) metaNames.push(`${name}: ${r4.reason}`);
+    if (!(r4.status === 'blocked' && new RegExp(`${name.replace(/\./g, '\\.')} does not resolve to a public address`).test(r4.reason ?? ''))) metaNames.push(`${name}: ${r4.reason}`);
   }
   const c4 = connects.length;
   process.env.LEEWAY_PAID_MCP_LOCAL = '';
@@ -392,8 +542,38 @@ loopbackOn(false);
   check('try --yes --json: exit 0, merchants answered in process, nothing refused or sent out, payments made', r.status === 0 && t?.offline === true && t.network?.refused?.length === 0 && t.network?.merchant > 0 && /paid/.test(leeway), `${r.status} ${r.stderr.slice(0, 300)}`);
 }
 
+/* ================= 12. N5: the owner's entries are capped per class and hour (an agent cannot flood the ledger) ================= */
+{
+  // a time three hours ahead: the lanes this file filled in real time are an hour old there
+  const T = Date.now() + 3 * 3600_000;
+  const cap = Pol.OUTBOUND_REFUSED_MAX_PER_HOUR;
+  const since = ledgerLines().length;
+  for (let i = 0; i < cap + 5; i++) Pol.recordEvent('outbound_refused', { tool: 'x402', usd: 0, counterparty: `flood${i}.example`, guard: 'redirect', reasons: ['flood'] }, T + i);
+  const mid = ledgerLines().slice(since).filter((e) => e.kind === 'outbound_refused' && e.guard === 'redirect');
+  Pol.flushDroppedEvents(T + 2 * 3600_000);
+  const all = ledgerLines().slice(since).filter((e) => e.kind === 'outbound_refused' && e.guard === 'redirect');
+  const agg = all.filter((e) => e.aggregate);
+  const count = all.reduce((a, e) => a + (e.aggregate ? 0 : 1) + (e.dropped || 0), 0);
+  check(`N5 cap: ${cap + 5} refusals of one class in an hour write ${cap} entries and one more; the rest is counted, not written`, cap === 20 && mid.length === cap + 1, `${mid.length}`);
+  check('N5 cap: the count left over is written later as one aggregate entry naming its class (every refusal is accounted for)', agg.length === 1 && agg[0].guard === 'redirect' && agg[0].dropped === 4 && count === cap + 5, JSON.stringify(agg));
+  // every refusal of a host name shares one lane: a name that resolves to a private address and one that does not resolve
+  // are capped together, so how many entries were written cannot tell them apart either
+  const T2 = T + 6 * 3600_000;
+  const s2 = ledgerLines().length;
+  for (let i = 0; i < cap + 3; i++) Pol.recordEvent('outbound_refused', { tool: 'x402', usd: 0, counterparty: `n${i}.example`, guard: i % 2 ? 'dns' : 'private', stage: 'name', reasons: ['x'] }, T2 + i);
+  Pol.recordEvent('outbound_refused', { tool: 'x402', usd: 0, counterparty: '10.9.9.9', guard: 'private', reasons: ['x'] }, T2 + 100);
+  const names = ledgerLines().slice(s2).filter((e) => e.kind === 'outbound_refused' && e.stage === 'name' && !e.aggregate);
+  const lit = ledgerLines().slice(s2).filter((e) => e.kind === 'outbound_refused' && e.counterparty === '10.9.9.9');
+  check('N5 cap: refusals of host names share one lane whatever their class (dns or private), and a full lane does not stop another class', names.length === cap + 1 && names.some((e) => e.guard === 'dns') && names.some((e) => e.guard === 'private') && lit.length === 1, `${names.length} ${lit.length}`);
+  const n0 = ledgerLines().length;
+  const r1 = Pol.recordEvent('outbound_refused', { tool: 'x402', usd: 0, counterparty: 'x.example', guard: 'dns', reasons: ['x'] }, T2 + 200);
+  const r2 = Pol.recordEvent('outbound_refused', { tool: 'x402', usd: 0, counterparty: 'x.example', guard: 'credentials', reasons: ['x'] }, T2 + 300);
+  check('N5: an outbound_refused event without a recorded class (dns outside a name refusal, credentials) is not written', r1 === null && r2 === null && ledgerLines().length === n0);
+  check('N5: the ledger still verifies with every guard entry in it', Pol.verifyLedger().ok === true, JSON.stringify(Pol.verifyLedger()).slice(0, 200));
+}
+
 /* ================= totals ================= */
-check('the fence saw no connection to anything but loopback that the guard did not mean to allow', connects.filter((c) => !c.to.every(isLoopbackAddr)).every((c) => ['public.example', 'rebind.example', 'intranet.example'].includes(c.host)), JSON.stringify(connects.filter((c) => !c.to.every(isLoopbackAddr))));
+check('the fence saw no connection to anything but loopback that the guard did not mean to allow', connects.filter((c) => !c.to.every(isLoopbackAddr)).every((c) => ['public.example', 'rebind.example', 'intranet.example', 'dns64.example', '64:ff9b::5db8:d70e', '64:ff9b:1::5db8:d70e'].includes(c.host)), JSON.stringify(connects.filter((c) => !c.to.every(isLoopbackAddr))));
 await client.close();
 merchant.close();
 net.Socket.prototype.connect = realConnect;

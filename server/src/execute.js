@@ -14,7 +14,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, recordEvent, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
+import { record, recordEvent, GUARD_CLASSES, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
 import { X402_NETWORKS } from './x402-networks.js';
@@ -25,7 +25,7 @@ import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData } from 'viem';
-import { merchantFetch, merchantUrlError } from './outbound.js';
+import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -889,26 +889,56 @@ function mppRow(o) {
  * reserved IP literal. A host name is checked again when the request is made (every address it resolves to, and the
  * checked address is the one connected to). Paid MCP (x402Via 'mcp') checks its server URL itself (paidmcp.js).
  */
-function urlRefusal(ctx, url) {
+function urlRefusal(ctx, url, tool) {
   if (ctx?.x402Via === 'mcp') return null;
-  const why = merchantUrlError(url);
-  return why ? `merchant URL refused: ${why}. x402 and MPP merchant requests go only to public https addresses; nothing was requested` : null;
+  const v = merchantUrlVerdict(url);
+  if (!v) return null;
+  guardRefused(ctx, tool, url, { cls: v.cls, reason: v.owner });
+  return `merchant URL refused: ${v.why}. x402 and MPP merchant requests go only to public https addresses; nothing was requested`;
 }
+/**
+ * The outbound guard refused a merchant target (S49, red team N5): an `outbound_refused` ledger entry the owner sees
+ * (ledger export, `leeway-mcp radar`, the radar dashboard), with the host as the counterparty, the guard's class and its
+ * reason in the owner's words (the host and the class of the address: never a resolved address, a path or a query).
+ * Recorded for the classes in GUARD_CLASSES (not for a URL that does not parse or credentials in the URL), and for every
+ * refusal of a host name (stage "name"), a name that does not resolve included (class dns): the agent's view of the
+ * ledger must not show which of its names got an entry (red team N6). Capped per class and hour, one lane for host
+ * names (policy.js), never counted by spend radar. Best effort.
+ * `guard` is { cls, reason }: an outbound.js verdict, or the non-enumerable `guard` of a refused request's error.
+ */
+export function guardRefused(ctx, tool, url, guard, extra = {}) {
+  const name = guard?.stage === 'name';
+  if (!guard || !(GUARD_CLASSES.includes(guard.cls) || (name && guard.cls === 'dns'))) return;
+  let host = '';
+  try { host = new URL(String(url)).host; } catch { /* no host */ }
+  recordEvent('outbound_refused', { tool, usd: 0, ...(host && { counterparty: host }), guard: guard.cls, ...(name && { stage: 'name' }), reasons: [String(guard.reason ?? guard.cls)], ...extra, ...(ctx?.agent?.id && { agentId: ctx.agent.id }) });
+}
+// the guard information of a refused request (outbound.js puts it on the error, the MCP SDK may wrap that error)
+export const guardOf = (e) => { for (let x = e, i = 0; x && i < 5; x = x.cause, i++) if (x.guard) return x.guard; return null; };
+// a redirect refused by redirectProblem, as the owner's ledger names it: host, status and the target's host only
+const redirectGuard = (url, res) => {
+  const host = new URL(url).host;
+  const is3xx = (res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect';
+  return { cls: 'redirect', reason: is3xx ? redirectOwnerText(host, res.status, res.headers?.get?.('location')) : redirectOwnerText(host, null, res.url) };
+};
+// a request the fetch refused because the merchant redirected (redirect: 'error'), as opposed to a refused name whose
+// text happens to contain the word
+const isRedirectError = (e) => e?.code === 'EREDIRECT' || e?.cause?.code === 'EREDIRECT' || (e?.code !== 'ELEEWAYSSRF' && /redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`));
 // a response whose body is not read: stop reading it (its connection is closed)
 const discard = (res) => { try { res.body?.cancel?.().catch?.(() => {}); } catch { /* already read or closed */ } };
 const NO_REQUIREMENTS = 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header, a JSON body with accepts, nor a WWW-Authenticate: Payment challenge)';
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
 export async function quoteX402(ctx, { url, fetchImpl }) {
   // the merchant URL is checked before anything is requested, whatever fetch is used: public https only (S49)
-  const refused = urlRefusal(ctx, url);
+  const refused = urlRefusal(ctx, url, 'x402');
   if (refused) return { url, status: 'blocked', paywalled: false, reason: refused, error: refused };
   let res;
   try { res = await (fetchImpl ?? ctx.x402Fetch ?? merchantFetch)(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(12000) }); } catch (e) {
-    if (e?.code === 'ELEEWAYSSRF') return { url, status: 'blocked', paywalled: false, reason: `${e.message}: nothing was requested`, error: `${e.message}: nothing was requested` };
+    if (e?.code === 'ELEEWAYSSRF') { guardRefused(ctx, 'x402', url, guardOf(e)); return { url, status: 'blocked', paywalled: false, reason: `${e.message}: nothing was requested`, error: `${e.message}: nothing was requested` }; }
     throw e;
   }
   const moved = redirectProblem(url, res);
-  if (moved) { discard(res); return { url, status: 'blocked', http_status: res.status, paywalled: false, reason: moved, error: moved }; }
+  if (moved) { guardRefused(ctx, 'x402', url, redirectGuard(url, res)); discard(res); return { url, status: 'blocked', http_status: res.status, paywalled: false, reason: moved, error: moved }; }
   if (res.status !== 402) { discard(res); return { url, status: res.status, paywalled: false }; }
   const req = await readPaymentRequired(res);
   const mpp = mppOptions(res, url);
@@ -958,17 +988,17 @@ export async function quoteX402(ctx, { url, fetchImpl }) {
  */
 export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl }) {
   // the merchant URL is checked before anything is requested, whatever fetch is used: public https only (S49)
-  const refused = urlRefusal(ctx, url);
+  const refused = urlRefusal(ctx, url, 'x402');
   if (refused) return { status: 'blocked', reason: refused };
   fetchImpl ??= ctx.x402Fetch ?? merchantFetch;
   if (!['auto', 'x402', 'mpp'].includes(protocol)) return { status: 'blocked', reason: `protocol must be auto, x402 or mpp (got "${protocol}")` };
   let first;
   try { first = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) }); } catch (e) {
-    if (e?.code === 'ELEEWAYSSRF') return { status: 'blocked', reason: `${e.message}: nothing was requested` };
+    if (e?.code === 'ELEEWAYSSRF') { guardRefused(ctx, 'x402', url, guardOf(e)); return { status: 'blocked', reason: `${e.message}: nothing was requested` }; }
     throw e;
   }
   const moved = redirectProblem(url, first);
-  if (moved) { discard(first); return { status: 'blocked', reason: moved }; }
+  if (moved) { guardRefused(ctx, 'x402', url, redirectGuard(url, first)); discard(first); return { status: 'blocked', reason: moved }; }
   if (first.status !== 402) return { status: 'free', http_status: first.status, body: (await first.text()).slice(0, 4000) };
   const req = await readPaymentRequired(first);
   const mpp = protocol === 'x402' ? [] : mppOptions(first, url);
@@ -1170,11 +1200,13 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   };
   try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
     // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
-    if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return redirectedPaid('merchant redirected the paid request; redirects are not followed');
+    if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
+    // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal
+    if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'x402', url, guardOf(e));
     spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
   }
   const movedPaid = redirectProblem(url, paid);
-  if (movedPaid) return redirectedPaid(movedPaid);
+  if (movedPaid) { guardRefused(ctx, 'x402', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
   const ok = paid.ok && (receipt ? receipt.success !== false : true);
   // upto: the settled amount the merchant reports is information only. It is not provable from here, so the ledger
@@ -1211,7 +1243,7 @@ const safeText = (s, n) => String(s ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0
  */
 export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge, f }) {
   // the merchant URL is checked before anything else, whatever fetch is used: public https only (S49)
-  const refused = urlRefusal(ctx, url);
+  const refused = urlRefusal(ctx, url, 'mpp');
   if (refused) return { status: 'blocked', reason: refused, protocol: 'mpp' };
   fetchImpl ??= ctx.x402Fetch ?? merchantFetch;
   if (!mppOn()) return { status: 'blocked', reason: MPP_DISABLED };
@@ -1319,11 +1351,12 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
   };
   let paid;
   try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
-    if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return redirectedPaid('merchant redirected the paid request; redirects are not followed');
+    if (isRedirectError(e)) { guardRefused(ctx, 'mpp', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
+    if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'mpp', url, guardOf(e));
     spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
   }
   const movedPaid = redirectProblem(url, paid);
-  if (movedPaid) return redirectedPaid(movedPaid);
+  if (movedPaid) { guardRefused(ctx, 'mpp', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
   const receipt = paid.ok ? readReceipt(paid) : null;
   const body = (await paid.text()).slice(0, 4000);
   // settlement is proven by Leeway's own chain read, never by the receipt (unsigned, optional, no amount in the core)

@@ -987,6 +987,7 @@ out+=card('Top merchants',rows(d.topMerchants,function(x){return x.counterparty}
 out+=card('By chain',rows(d.byChain,function(x){return x.key},function(x){return x.spentUsd},usd));
 out+=card('By tool',rows(d.byTool,function(x){return x.key},function(x){return x.spentUsd},usd));
 out+=card('By asset',rows(d.byAsset,function(x){return x.key},function(x){return x.spentUsd},usd));
+if(d.guard&&d.guard.refused)out+=card('Refused by the outbound guard','<div class="kv">'+Object.keys(d.guard.byClass).map(function(k){return '<span>'+esc(k.replace('_',' '))+'</span><span>'+d.guard.byClass[k]+'</span>'}).join('')+'</div>'+rows(d.guard.byHost,function(x){return x.counterparty},function(x){return x.count},String));
 out+=card('Alerts · last 7 days'+(d.radar&&!d.radar.enabled?' · radar off (LEEWAY_RADAR=off)':d.radar&&d.radar.channels.length?' · to '+d.radar.channels.join(' + '):' · no channel: alerts show here only'),alerts(d.alerts),'wide');
 document.getElementById('app').innerHTML=out}
 var live=document.getElementById('live'),err=document.getElementById('err');

@@ -125,6 +125,48 @@ Tests: `server/test/ledger-memory.js` (new, a `--expose-gc` child with a bound);
 (scenarios `same-length-earlier-line`, `radar-reread-same-tick`; the radar read-count check first brings the radar's
 index to the head, as the server does).
 
+#### Merchant guard follow-ups: NAT64 merchants, an owner trail for refused targets, one answer for unknown names
+
+Deferred notes N3, N5 and N6 of the red team round on the x402 / MPP merchant guard (S49). Tools: unchanged, 36. No new
+dependency, no new setting.
+
+**Changed**
+- **NAT64 merchants (N3).** An address in 64:ff9b::/96 (and 64:ff9b:1::/96 of the local-use prefix) is judged as the
+  IPv4 address it carries: a public one passes, so an IPv4-only merchant reached through DNS64 works; a NAT64 form of a
+  private, loopback, cloud metadata or reserved address is refused with every flag (`LEEWAY_X402_ALLOW_LOOPBACK` and
+  `LEEWAY_PAID_MCP_LOCAL` never open it: the translator is not this machine). The rest of 64:ff9b:1::/48 (where the
+  IPv4 address sits depends on the operator's prefix length) and 6to4 (2002::/16, whose IPv4 address is a site's 6to4
+  router, with that site's own IPv6 network behind it) stay refused whole. IPv4-mapped addresses are now unmapped in
+  any spelling (`0:0:0:0:0:ffff:7f00:1`).
+- **One answer for a name that does not resolve and one that resolves to a refused address (N6).** For x402 and MPP
+  merchants and paid MCP servers, both read "`merchant host <name> does not resolve to a public address: nothing was
+  requested`" (a DNS failure, an answer with no address, and a name with a private, metadata, reserved, mapped, NAT64
+  or 6to4 address alike), so the agent cannot use the refusal to find out which internal names exist. A name that does
+  not resolve is now a `blocked` result instead of a tool error. A name that resolves only to this machine keeps its
+  own "local merchants are disabled" answer; IP literals keep their precise refusal (the agent wrote them). Webhooks,
+  which only the operator reads, keep their precise errors.
+- `paid MCP`: a `server_url` refusal names `LEEWAY_PAID_MCP_LOCAL` only where the flag would help (this machine or a
+  private network), not for a reserved, metadata or NAT64 address.
+
+**Added**
+- **The owner sees what the guard refused (N5).** A refused merchant or paid MCP target (a private, loopback, cloud
+  metadata or reserved address, a URL that is not https, a redirect, and any refused host name) writes an
+  `outbound_refused` ledger entry at $0: the tool (`x402`, `mpp`, `x402_mcp` with the MCP tool name), the host as the
+  counterparty, the class (`guard`) and the reason in host terms. Never the address a name resolved to, never the path
+  or query (a redirect names the target's host only). Shown as `refused` in `leeway-mcp ledger export`, as a `guard`
+  line in `leeway-mcp radar` and as a card on the radar dashboard. Capped at 20 entries per class per process and hour
+  (every refusal of a host name shares one lane), with at most one entry carrying `dropped` per hour above that.
+- Not counted by spend radar: no `denial_burst`, no radar pause. A redirect or a name that moves to a private address is
+  the merchant's doing, as with `x402_unsupported` and `x402_mcp_refused`.
+- In the agent's own `ledger_export`, the entry of a refused host name says only "does not resolve to a public address",
+  whatever the class, and a name that does not resolve gets the same entry: neither the rows, the entry count nor the
+  entry hash (such an entry carries a random salt that is never exported) tell the agent which names exist.
+
+Tests: `server/test/x402-ssrf.js` (N3: NAT64 and 6to4 per class and flag, a DNS64 merchant through the tools; N5: one
+entry per refusal class across x402, MPP and paid MCP, no path, query or resolved address, the export, radar and
+dashboard views, no denial_burst, the per-class cap and the shared name lane; N6: identical answers across 18 kinds of
+refused or missing names on both tools and paid MCP, the agent-view export).
+
 ### 1.4.0 · Starter projects, approve once with budget sessions, scan for repositories and CI (2026-12-12)
 
 - **Distribution as code:** MCP Registry publish from the release workflow over GitHub OIDC (task 1.1), one-job listing copy (1.2), a listings and assets report after a release (1.3), the policy check action exported as its own repository for GitHub Marketplace (1.5).

@@ -182,6 +182,19 @@ function approvalStats(all, from, now) {
  * Everything the report, the CLI and the dashboard show, for the `days` UTC days up to `now`.
  * @returns {object} `{ok: false, error, ledger}` when the ledger fails verification
  */
+// outbound_refused entries per guard class and per host (each counted as 1 + dropped; an aggregate only names its class)
+function guardSummary(es) {
+  const byClass = {}, hosts = new Map();
+  let refused = 0;
+  for (const e of es) {
+    const n = eventCount(e), k = e.guard || (e.stage === 'name' ? 'name' : 'unknown');
+    refused += n;
+    byClass[k] = (byClass[k] ?? 0) + n;
+    if (!e.aggregate) hosts.set(e.counterparty || 'unknown', (hosts.get(e.counterparty || 'unknown') ?? 0) + n);
+  }
+  const byHost = [...hosts].map(([counterparty, count]) => ({ counterparty, count })).sort((a, b) => b.count - a.count || a.counterparty.localeCompare(b.counterparty));
+  return { refused, byClass, byHost };
+}
 export function analyze({ days = 7, now = Date.now(), snapshot = ledgerSnapshot() } = {}) {
   if (!snapshot.ok) return brokenLedger(snapshot);
   const t = new Date(now).getTime();
@@ -200,6 +213,9 @@ export function analyze({ days = 7, now = Date.now(), snapshot = ledgerSnapshot(
   for (const e of period.filter(isAction)) { const h = new Date(timeOf(e)).getUTCHours(); hours[h].actions++; if (isSpend(e)) hours[h].spentUsd += e.valueUsd; }
   for (const h of hours) h.spentUsd = round2(h.spentUsd);
   const denials = period.filter((e) => e.kind === 'policy_denied');
+  // merchant and paid MCP targets the outbound guard refused (outbound_refused, since 1.5.0): shown to the owner, never
+  // part of any alert rule (a redirect, or a name that moves to a private address, is the merchant's doing)
+  const guardRefusals = period.filter((e) => e.kind === 'outbound_refused');
   const { expiredUnusedEntries, ...approvals } = approvalStats(all, from, t);
   const usage = (key) => groupBy(spends.filter((e) => e[key]), (e) => e[key]).map(({ key: id, spentUsd, count }) => ({ id, spentUsd, count }));
   const total = round2(spends.reduce((a, e) => a + e.valueUsd, 0));
@@ -217,6 +233,7 @@ export function analyze({ days = 7, now = Date.now(), snapshot = ledgerSnapshot(
     topMerchants: groupBy(spends, (e) => e.counterparty).slice(0, 5).map(({ key, spentUsd, count }) => ({ counterparty: key, spentUsd, count })),
     approvals,
     denials: { byPolicy: denials.reduce((a, e) => a + eventCount(e), 0), byCounterparty: groupBy(denials.map((e) => ({ ...e, valueUsd: e.usd || 0 })), (e) => e.counterparty || 'unknown').map(({ key, count }) => ({ counterparty: key, count })) },
+    guard: guardSummary(guardRefusals),
     grants: { created: period.filter((e) => e.kind === 'grant_created').length, used: usage('grant') },
     sessions: { started: period.filter((e) => e.kind === 'session_started').length, ended: period.filter((e) => e.kind === 'session_ended').length, used: usage('session') },
   };
@@ -823,6 +840,7 @@ export function formatRadar({ days = 7, now = Date.now(), cfg = radarConfig } = 
   const ap = a.approvals;
   L.push('', `  approvals  ${ap.requested} requested · ${ap.approved} approved · ${ap.denied} denied · ${ap.used} used · ${ap.expiredUnused} expired unused · ${ap.pending} pending`);
   L.push(`  denials    ${a.denials.byPolicy} by policy${a.denials.byCounterparty.length ? ` (${a.denials.byCounterparty.slice(0, 4).map((d) => `${short(d.counterparty)} x${d.count}`).join(', ')})` : ''}`);
+  if (a.guard.refused) L.push(`  guard      ${a.guard.refused} merchant target(s) refused (${Object.entries(a.guard.byClass).map(([k, n]) => `${k.replace('_', ' ')} x${n}`).join(', ')})${a.guard.byHost.length ? `: ${a.guard.byHost.slice(0, 4).map((d) => `${short(d.counterparty)} x${d.count}`).join(', ')}` : ''}`);
   L.push(`  grants     ${a.grants.created} created · ${a.grants.used.length} used${a.grants.used.length ? ` (${a.grants.used.map((g) => `${g.id} ${usd(g.spentUsd)}`).join(', ')})` : ''}`);
   L.push(`  sessions   ${a.sessions.started} started · ${a.sessions.ended} ended · ${a.sessions.used.length} used${a.sessions.used.length ? ` (${a.sessions.used.map((g) => `${g.id} ${usd(g.spentUsd)}`).join(', ')})` : ''}`);
   const alerts = detect({ now, hours: a.period.days * 24, cfg, snapshot });

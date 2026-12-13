@@ -65,7 +65,7 @@ All times are UTC. An ISO timestamp without an offset (`2026-11-12T10:00`) is re
 |---|---|
 | `time_utc` | When the entry was written (ISO 8601, UTC) |
 | `seq` | The entry's position in the ledger (1, 2, …) |
-| `kind` | `spend`, `mandate_used` (a spend an intent mandate covered), or the event: `policy_denied`, `x402_unsupported` (an x402 option Leeway does not pay, refused before signing; since 1.0.3), `approval_requested`, `approval_decided`, `approval_used`, `approval_vote`, `grant_created`, `session_started`, `session_ended`, `mandate_created`, `safe_proposed`, … |
+| `kind` | `spend`, `mandate_used` (a spend an intent mandate covered), or the event: `policy_denied`, `x402_unsupported` (an x402 option Leeway does not pay, refused before signing; since 1.0.3), `outbound_refused` (a merchant or paid MCP target the outbound guard refused: host and class only, approved_by `refused (outbound guard: <class>)`; in the agent's `ledger_export` a refused host name shows no class; since 1.5.0), `approval_requested`, `approval_decided`, `approval_used`, `approval_vote`, `grant_created`, `session_started`, `session_ended`, `mandate_created`, `safe_proposed`, … |
 | `agent` | The agent that acted (multi-agent mode or `LEEWAY_AGENT_ID`); empty in single-agent mode |
 | `chain` | The chain, from the entry, its action context, or (older entries) its memo |
 | `action` | The action type (`transfer`, `swap`, `x402`, `contract_call`, `revoke`, `permit`, …) or the tool (`tx`, `swap`, `x402`) |
