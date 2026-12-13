@@ -29,10 +29,13 @@ const HOST = os.hostname();
 const STARTED_AT = Date.now() - Math.round(process.uptime() * 1000); // when this process started
 const held = new Map(); // lock file -> { token, beat }
 const noLinkDirs = new Set(); // directories where a hard link failed: exclusive open and write there
+let lastBusy = null; // the code of the last failed create (EEXIST when held; EPERM/EACCES also when the folder denies writes)
 
 export class LockBusyError extends Error {
   // the ledger's lock says "ledger is locked" (callers and tests match it); any other lock names its own file
-  constructor(file) { super(`${/^ledger\b/.test(path.basename(String(file))) ? 'ledger' : path.basename(String(file)).replace(/\.lock$/, '')} is locked: ${file} is held by a running process (its heartbeat is fresh)`); this.code = 'ELOCKBUSY'; }
+  // `denied`: the lock file does not exist and creating it failed with EPERM/EACCES for the whole wait, so nobody holds
+  // it: this user cannot write that folder (hands-on review 1.5.0, P3-7). Still ELOCKBUSY: callers fail closed alike.
+  constructor(file, denied = null) { super(`${/^ledger\b/.test(path.basename(String(file))) ? 'ledger' : path.basename(String(file)).replace(/\.lock$/, '')} is locked: ${denied ? `the lock file ${file} cannot be created (${denied}, permission denied): check that this user can write to ${path.dirname(String(file))}` : `${file} is held by a running process (its heartbeat is fresh)`}`); this.code = 'ELOCKBUSY'; }
 }
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -117,12 +120,12 @@ function create(file, tmp, body) {
       return true;
     } catch (e) {
       const noLink = NOLINK.has(e.code) || ((e.code === 'EPERM' || e.code === 'EACCES') && inspect(file)?.gone === true);
-      if (!noLink) { if (BUSY.has(e.code)) return false; throw e; }
+      if (!noLink) { if (BUSY.has(e.code)) { lastBusy = e.code; return false; } throw e; }
       noLinkDirs.add(dir);
     }
   }
   let fd;
-  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (BUSY.has(e.code)) return false; throw e; }
+  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (BUSY.has(e.code)) { lastBusy = e.code; return false; } throw e; }
   try { fs.writeSync(fd, body); } catch (e) {
     try { fs.closeSync(fd); } catch { /* */ }
     try { fs.rmSync(file, { force: true }); } catch { /* an empty lock is broken after LOCK.emptyGraceMs */ }
@@ -145,10 +148,11 @@ export function withFileLock(fn, file, { waitMs = null } = {}) {
   if (tmp) { try { fs.writeFileSync(tmp, body, { flag: 'wx' }); } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* */ } tmp = null; } }
   const deadline = Date.now() + (Number.isFinite(waitMs) && waitMs >= 0 ? waitMs : LOCK.waitMs);
   try {
+    lastBusy = null;
     for (;;) {
       if (create(file, tmp, body)) break;
       const info = inspect(file);
-      if (Date.now() > deadline) throw new LockBusyError(file);
+      if (Date.now() > deadline) throw new LockBusyError(file, info?.gone && (lastBusy === 'EPERM' || lastBusy === 'EACCES') ? lastBusy : null);
       if (abandoned(info)) { breakLock(file, info); continue; }
       lockHeartbeat(); // locks this process already holds stay fresh while it waits for this one (approvals.js)
       sleep(LOCK.pollMs);

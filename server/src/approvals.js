@@ -126,6 +126,8 @@ function sweepTmp(now = Date.now()) {
     try { const p = path.join(dir, n); if (now - fs.statSync(p).mtimeMs > TMP_MAX_AGE_MS) fs.rmSync(p, { force: true }); } catch { /* gone, or in use */ }
   }
 }
+// a rename onto a read-only file fails with EPERM like one onto a file another program holds open: tell them apart
+const readOnly = (f) => { try { fs.accessSync(f, fs.constants.W_OK); return false; } catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; } };
 const write = (db) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   sweepTmp();
@@ -136,7 +138,7 @@ const write = (db) => {
     for (;;) {
       try { fs.renameSync(tmp, file); break; } catch (e) {
         if (!RENAME_RETRY.has(e.code)) throw e;
-        if (Date.now() >= until) throw Object.assign(new Error(`${file} could not be written (${e.code}): another program keeps it open (a backup tool, a virus scanner or an editor?). Close it and try again`), { code: 'EAPPROVALSWRITE', cause: e });
+        if (Date.now() >= until) throw Object.assign(new Error(`${file} could not be written (${e.code}): ${readOnly(file) ? 'the file is read-only (clear its read-only attribute or fix its permissions)' : 'another program keeps it open (a backup tool, a virus scanner or an editor?)'}`), { code: 'EAPPROVALSWRITE', cause: e });
         sleep(25);
       }
     }
@@ -554,7 +556,12 @@ export function consume(id, params, agentId = null) {
     a.used = true;
     a.usedAt = new Date().toISOString();
     usedHere.add(a.id);
-    write(db);
+    // The ledger entry above is the single-use record and it is written: the use stands even if approvals.json cannot
+    // be written now (read-only, held open, a full disk). Failing here would burn the approval with no spend, and the
+    // retry would be refused as used. The store's own `used` flag may stay behind: every read and every use takes the use
+    // from the ledger (approvalUsedInLedger, markApprovalUsed), so the approval still reads as used and is never used twice
+    // (hands-on review 1.5.0, P2-1).
+    try { write(db); } catch (e) { console.error(`[leeway-mcp] approval ${a.id}: used (recorded in the ledger); ${file} was not updated: ${e.message}`); }
     return null;
   });
 }
