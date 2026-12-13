@@ -27,7 +27,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_VERSION = '1.4.0';
+export const DEFAULT_VERSION = '1.5.0';
 export const DEFAULT_REGISTRY = 'https://registry.npmjs.org/';
 // The sha512 integrity (npm's dist.integrity: `npm view leeway-mcp@<version> dist.integrity`) of every leeway-mcp
 // tarball this release of the action accepts. A version is filled in once it is published (the release checklist):

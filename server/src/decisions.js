@@ -44,7 +44,7 @@
 // one-time nonce); it replaces the passphrase or the typed code, never the CSRF pair, the same-origin check, the team rule
 // (links only deny in team mode) or the attempt limits. With the preview off, the page and the POST are exactly as above.
 // Chat-client links (elicit.js, preview, LEEWAY_ELICIT=preview). A third kind of approve token, marked ch: "elicit", is
-// minted only for an MCP URL-mode elicitation or for the MCP Apps card's decision-page button (card.js, unreleased preview,
+// minted only for an MCP URL-mode elicitation or for the MCP Apps card's decision-page button (card.js, preview since 1.5.0,
 // LEEWAY_MCP_APPS=preview), that is a URL handed to the MCP client, which may be the agent itself.
 // So it is never a credential on its own: it is minted only with an owner key whose encrypted file is on this server, a
 // base URL that can take the passphrase (https, or a loopback http address), and outside team mode; its page always asks

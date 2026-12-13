@@ -186,7 +186,7 @@ function pinMismatchFix(errors) {
 }
 
 /**
- * The decision-page button on the MCP Apps card (unreleased preview, card.js). No row unless LEEWAY_MCP_APPS=preview.
+ * The decision-page button on the MCP Apps card (preview since 1.5.0, card.js). No row unless LEEWAY_MCP_APPS=preview.
  * `problem`: decisions.js checkDecisionPage, run by doctor (the card's own check; on a loopback base URL, the challenge
  * to whatever listens there now).
  */

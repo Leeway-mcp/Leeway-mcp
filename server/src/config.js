@@ -7,7 +7,7 @@ import { createCanon } from './hosts-core.js';
 export const configErrors = [];
 
 /**
- * LEEWAY_MCP_APPS (card.js): on | preview | off, default off. `on` is the read-only card (1.0.0). `preview` (unreleased)
+ * LEEWAY_MCP_APPS (card.js): on | preview | off, default off. `on` is the read-only card (1.0.0). `preview` (1.5.0)
  * is the same card plus a button to the owner's own decision page for a pending approval; that page approves only with
  * the owner passphrase (docs/design/mcp-apps-cards.md). `preview` implies `on`. Anything else is a configuration error
  * (the server refuses to start) and reads as off.

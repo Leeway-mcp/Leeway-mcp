@@ -1,4 +1,4 @@
-// MCP Apps approval card with a decision-page button (unreleased preview, LEEWAY_MCP_APPS=preview; src/card.js,
+// MCP Apps approval card with a decision-page button (preview since 1.5.0, LEEWAY_MCP_APPS=preview; src/card.js,
 // docs/design/mcp-apps-cards.md). Offline: test/fixtures/chain-stub.mjs answers RPC and APIs in-process and refuses
 // every broadcast; the MCP client is the official SDK client over an in-memory transport; the decision endpoint is the
 // real one (decisions.js) on a loopback port.

@@ -115,7 +115,7 @@ import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
@@ -1214,9 +1214,9 @@ function banner(mode, agent = null) {
   log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), ...(ownerKeyConfigured() || unkeyedOwnerActions() || teamEnabled() ? ['cli'] : [])].join(' + ') || 'none (no owner key: run leeway-mcp owner-key init)'}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
   for (const l of noOwnerKeyLines()) log(l);
   if (mcpAppsSetting().preview) {
-    // MCP Apps card with the decision-page button (unreleased preview, card.js): say why no button will show, if so. The
+    // MCP Apps card with the decision-page button (preview since 1.5.0, card.js): say why no button will show, if so. The
     // same check the card makes (decisions.js checkDecisionPage), including the loopback challenge
-    checkDecisionPage().catch(() => 'the check failed').then((why) => log(why ? `LEEWAY_MCP_APPS=preview: the approval card stays read-only (no decision-page button): ${why}` : 'LEEWAY_MCP_APPS=preview: approval cards link to your own decision page; opening it approves nothing, only your owner passphrase there does. Unreleased preview: tested against the SDK, not yet in Claude or ChatGPT.'));
+    checkDecisionPage().catch(() => 'the check failed').then((why) => log(why ? `LEEWAY_MCP_APPS=preview: the approval card stays read-only (no decision-page button): ${why}` : 'LEEWAY_MCP_APPS=preview: approval cards link to your own decision page; opening it approves nothing, only your owner passphrase there does. Preview: tested against the SDK, not yet in Claude or ChatGPT.'));
   }
 }
 

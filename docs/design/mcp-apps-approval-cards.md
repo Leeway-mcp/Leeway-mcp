@@ -2,7 +2,7 @@
 
 Status: built on `feat/mcp-apps`, off by default (`LEEWAY_MCP_APPS=on`, environment only). Research date: 2026-12-05. Tested against the MCP SDK only (offline, in a simulated host); not yet run in a real client such as Claude or ChatGPT.
 
-Update (unreleased preview): `LEEWAY_MCP_APPS=preview` adds an "Open decision page" button to the card of a pending approval. It uses the chat-client link of the elicitation preview, which approves only with the owner passphrase. Section 3 below still describes `on`. Also tested against the MCP SDK only, not yet run in a real client. See [mcp-apps-cards.md](mcp-apps-cards.md).
+Update (1.5.0, preview): `LEEWAY_MCP_APPS=preview` adds an "Open decision page" button to the card of a pending approval. It uses the chat-client link of the elicitation preview, which approves only with the owner passphrase. Section 3 below still describes `on`. Also tested against the MCP SDK only, not yet run in a real client. See [mcp-apps-cards.md](mcp-apps-cards.md).
 
 Roadmap rule this design is held to: **the approve button must never be something the model can call, and approving stays bound to the owner (owner key or team quorum).**
 

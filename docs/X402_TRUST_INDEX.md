@@ -1,6 +1,6 @@
-# x402 Trust Index (preview, unreleased)
+# x402 Trust Index (preview)
 
-> **Status:** preview, in 1.5.0 (the `next/1.5.0` branch). Not released, not on npm. Off by default. It builds on
+> **Status:** preview, since 1.5.0. Off by default. It builds on
 > [x402 Endpoint Facts](../community/x402-index/README.md) (shipped in 1.0.0 as an MVP) and adds what the probes
 > **observed over time** about each endpoint, plus four policy facts that use it.
 

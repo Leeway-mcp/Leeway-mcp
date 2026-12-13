@@ -22,7 +22,7 @@
 // under `icu.leeway/approval-card` (nothing in it is secret), and hosts without MCP Apps ignore the tools' `_meta.ui`.
 // With LEEWAY_MCP_APPS off (the default) nothing here is registered and tools/list is byte-for-byte what it was.
 //
-// LEEWAY_MCP_APPS=preview (unreleased, docs/design/mcp-apps-cards.md) adds one thing: for a pending approval the card
+// LEEWAY_MCP_APPS=preview (1.5.0, docs/design/mcp-apps-cards.md) adds one thing: for a pending approval the card
 // data carries `decide.page`, the owner's own decision page for that request, and the card shows an "Open decision page"
 // button that opens it in the browser through ui/open-link after a click. The URL is a chat-client approve link
 // (decisions.js elicitationLink, ch: "elicit"), the same one the elicitation preview hands to the MCP client, because

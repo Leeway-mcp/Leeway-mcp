@@ -73,7 +73,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `log`: where the elicitation answers are logged (never the URL).
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {} } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '1.4.0' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '1.5.0' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   const ctx = contextFor(agent);
@@ -85,7 +85,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // MCP Apps approval card (preview, card.js): only with LEEWAY_MCP_APPS=on. Card tools link ui://leeway/approval-card
   // and add the card data to their result `_meta` (the `content` text is unchanged); every tool that is not read-only
   // is model-only (`_meta.ui.visibility` ["model"]), so no app view can call it. No tool is added.
-  // LEEWAY_MCP_APPS=preview (unreleased) only adds a decision-page link to a pending approval's card data (card.js
+  // LEEWAY_MCP_APPS=preview (1.5.0) only adds a decision-page link to a pending approval's card data (card.js
   // decidePageFor): still no tool is added, and none decides. prepareCard first checks, on a loopback base URL, that
   // the decision page there is this Leeway's (decisions.js checkDecisionPage).
   const apps = mcpAppsSetting().on;

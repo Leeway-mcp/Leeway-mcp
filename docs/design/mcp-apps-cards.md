@@ -1,6 +1,6 @@
-# Approval cards in Claude and ChatGPT: a decision page from the card (preview, unreleased)
+# Approval cards in Claude and ChatGPT: a decision page from the card (preview, 1.5.0)
 
-Status: unreleased preview, merged into `next/1.5.0` (1.5.0), off by default (`LEEWAY_MCP_APPS=preview`, environment only). Internal red team done, its findings fixed on this branch; a re-check is pending. **Tested against the MCP SDK (1.32.2) and the MCP Apps message shapes in a simulated host, not yet in Claude or ChatGPT.** Research date: 2026-12-12.
+Status: preview since 1.5.0, off by default (`LEEWAY_MCP_APPS=preview`, environment only). Internal red team done, its findings fixed in 1.5.0; a re-check is pending. **Tested against the MCP SDK (1.32.2) and the MCP Apps message shapes in a simulated host, not yet in Claude or ChatGPT.** Research date: 2026-12-12.
 
 Roadmap item: "Approval cards in Claude and ChatGPT through MCP Apps, as a preview. The approve button must never be something the model can call, and approving stays bound to the owner key."
 
@@ -139,4 +139,4 @@ The 1.0 card's suite (`test/mcp-apps.js`) passes unchanged. The elicitation suit
 2. **Live hosts.** A run in Claude (web or Desktop, custom connector) and in ChatGPT: whether the button shows, how `ui/open-link` is confirmed, whether the page opens in the system browser, whether result `_meta` stays out of the model's context.
 3. **Setting values.** `preview` sits next to `on` in one variable. A separate variable would keep the 1.0 meaning of `on` untouched, at the cost of one more setting.
 4. **Red team re-check** of the fixes before any release, including the shared chat-client budget now that two features hand out those links.
-5. **Threat ID.** The new threat-model row is S50. It was S49 until 1.4.0 took S49 for the merchant request guard (the x402 and MPP SSRF fix) at the `next/1.5.0` integration; the other 1.5.0 rows moved up by one too (S51 to S53).
+5. **Threat ID.** The new threat-model row is S50. It was S49 until 1.4.0 took S49 for the merchant request guard (the x402 and MPP SSRF fix) when 1.4.0 was merged into 1.5.0; the other 1.5.0 rows moved up by one too (S51 to S53).
