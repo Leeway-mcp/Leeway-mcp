@@ -33,6 +33,7 @@ export const DEFAULT_REGISTRY = 'https://registry.npmjs.org/';
 // tarball this release of the action accepts. A version is filled in once it is published (the release checklist):
 // until then it can only run with the leeway-integrity input (or leeway-command).
 export const INTEGRITY = Object.freeze({
+  '1.4.0': 'sha512-9zbtNXV2LdF1ztxeydBNu5uwtWFCAXbPf7Ud+lD2X/WwZdy8qHddydVgHSEGkMpGEa83Em30RLD4VhQAdyacIg==',
 });
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const INTEGRITY_RE = /^sha512-[A-Za-z0-9+/]{86}==$/;

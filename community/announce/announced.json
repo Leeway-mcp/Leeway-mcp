@@ -1,4 +1,11 @@
 {
   "_comment": "Versions already announced in the Telegram channel by community/announce (a --send records here; the announcer refuses a version listed here). Commit this file after a manual --send.",
-  "announced": {}
+  "announced": {
+    "1.4.0": {
+      "at": "2026-12-13T00:00:00.000Z",
+      "chat": "@leewaymcp",
+      "message_id": null,
+      "manual": true
+    }
+  }
 }
