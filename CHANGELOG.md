@@ -142,8 +142,8 @@ dependency, no new setting.
 - **NAT64 merchants (N3).** An address in 64:ff9b::/96 (and 64:ff9b:1::/96 of the local-use prefix) is judged as the
   IPv4 address it carries: a public one passes, so an IPv4-only merchant reached through DNS64 works; a NAT64 form of a
   private, loopback, cloud metadata or reserved address is refused with every flag (`LEEWAY_X402_ALLOW_LOOPBACK` and
-  `LEEWAY_PAID_MCP_LOCAL` never open it: the translator is not this machine). The rest of 64:ff9b:1::/48 (where the
-  IPv4 address sits depends on the operator's prefix length) and 6to4 (2002::/16, whose IPv4 address is a site's 6to4
+  `LEEWAY_PAID_MCP_LOCAL` never open it: the translator is not this machine). The rest of 64:ff9b::/32 (64:ff9b:1::/48
+  included: where the IPv4 address sits depends on the operator's prefix length) and 6to4 (2002::/16, whose IPv4 address is a site's 6to4
   router, with that site's own IPv6 network behind it) stay refused whole. IPv4-mapped addresses are now unmapped in
   any spelling (`0:0:0:0:0:ffff:7f00:1`).
 - **One answer for a name that does not resolve and one that resolves to a refused address (N6).** For x402 and MPP
@@ -174,6 +174,34 @@ Tests: `server/test/x402-ssrf.js` (N3: NAT64 and 6to4 per class and flag, a DNS6
 entry per refusal class across x402, MPP and paid MCP, no path, query or resolved address, the export, radar and
 dashboard views, no denial_burst, the per-class cap and the shared name lane; N6: identical answers across 18 kinds of
 refused or missing names on both tools and paid MCP, the agent-view export).
+
+#### Fixes from the hands-on review of the release branch
+
+**Fixed**
+- **An approval used while `approvals.json` cannot be written stays used.** Once the ledger holds the use (the
+  single-use record), a failed write of `approvals.json` (read-only, held open by another program, a full disk) no
+  longer turns the spend into an error: the spend goes ahead as approved, the approval still reads as used (from the
+  ledger) and cannot be used again, and the server log names the file that was not updated. Tested in `server/test/approvals-write-failure.js`.
+- **Clearer write-failure messages.** A store that cannot be written says whether the file is read-only or held open by
+  another program (no "close it and try again" for a read-only file); a lock file that cannot be created for lack of
+  permission says so and names the folder, instead of reporting a busy lock.
+- **`leeway-mcp approvals` with a damaged store** prints the reason and exits 1, without a stack trace.
+- **The start-up log warns when an extra screening list is skipped** (`LEEWAY_SANCTIONS_ON_ERROR=open` with a list that
+  cannot be used or does not match `LEEWAY_SANCTIONS_FILE_SHA256`), as `doctor` and `sanctions status` already did.
+- **`ledger export` asks for the owner passphrase saying that `--sign none` skips it**; a wrong or empty answer says that
+  nothing was exported and how to export with an unsigned manifest.
+- **The empty-range message of `ledger export` names `--from` / `--to` as well as `--since` / `--until`.**
+- **A ledger head marker that could not be written is reported**: once in the server log, and by `doctor` as a warning
+  while the marker is behind the ledger (a truncation back to the marker would not be detected until the next write).
+- **The rest of 64:ff9b::/32 is refused as reserved** (only the decoded /96 forms are judged by their IPv4 address).
+  Network-specific NAT64 prefixes (RFC 6052) are not known to the guard: listed under "Not covered" in threat model S49.
+
+**Docs**
+- The site no longer says the export manifest is always signed: it is signed with the owner key (asked for in a terminal)
+  or the Leeway Verified issuer key, and written unsigned (and says so) without either.
+- Stale "npm publish pending" labels on features that are on npm since 1.4.0 are gone; `check-site-claims` now fails on
+  such a label for a version npm has (rule 11d).
+- MCP Apps design note: `/attest` on the decisions server answers whatever the card flag says (it mints nothing).
 
 ### 1.4.0 · Starter projects, approve once with budget sessions, scan for repositories and CI (2026-12-12)
 

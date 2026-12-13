@@ -334,7 +334,7 @@ node test/execution.js</code></pre></div>
       </section>
 
       <section id="try-demo" class="doc-sec">
-        <h2><code>leeway-mcp try</code> <span class="fade">(new in 1.2.0, npm publish pending)</span></h2>
+        <h2><code>leeway-mcp try</code> <span class="fade">(new in 1.2.0, on npm since 1.4.0)</span></h2>
         <p>A 60-second guided demo on your machine. A scripted agent calls Leeway's real MCP tools, Leeway's real policy engine decides, and you play the owner who approves or denies. No wallet, no network access, no configuration: the demo runs on a throwaway ledger in your temp folder, which is removed at the end.</p>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code><span class="c"># available from leeway-mcp 1.2.0; or run it from a clone of the repository</span>
@@ -1191,7 +1191,7 @@ npx leeway-mcp intent end M3F2A9C41D07B6E58</code></pre></div>
           <li><b>Fail-closed.</b> JSON only, duplicate and unknown keys refused; a missing or invalid file stops the server.</li>
           <li><b>Traceable.</b> Every decision names the rules that matched, in the approval request and in the ledger, with the file's hash. <a href="#t-policy_explain"><code>policy_explain</code></a> returns the rule trace for a proposed action.</li>
           <li><b>Reviewable.</b> <code>leeway-mcp policy check</code> prints the rules in canonical form with a sha256; <code>policy test &lt;dir&gt;</code> runs fixture cases (exit 1 on a mismatch, for CI); <code>policy replay --since 30d --policy candidate.json</code> re-evaluates your real ledger under a candidate and says how many spends it would have parked or refused, by rule, without touching any state.</li>
-          <li><b>Version 2 <span class="fade">(new in 1.1.0, npm publish pending)</span>.</b> With <code>"version": 2</code> every list condition takes <code>{ "not_in": [...] }</code>, so a <code>deny</code> rule refuses everything not on an allow-list (API hosts with <code>merchant</code>, recipients, tokens by address, chains); <code>agent</code> names the acting agent; <code>hours</code> and <code>tz</code> follow local time with daylight saving; budgets add <code>weekly_usd</code> and <code>monthly_usd</code>, per counterparty or per agent. Version 1 files load unchanged; a server older than 1.1.0 refuses a version 2 file as a whole.</li>
+          <li><b>Version 2 <span class="fade">(new in 1.1.0, on npm since 1.4.0)</span>.</b> With <code>"version": 2</code> every list condition takes <code>{ "not_in": [...] }</code>, so a <code>deny</code> rule refuses everything not on an allow-list (API hosts with <code>merchant</code>, recipients, tokens by address, chains); <code>agent</code> names the acting agent; <code>hours</code> and <code>tz</code> follow local time with daylight saving; budgets add <code>weekly_usd</code> and <code>monthly_usd</code>, per counterparty or per agent. Version 1 files load unchanged; a server older than 1.1.0 refuses a version 2 file as a whole.</li>
           <li><b>Templates <span class="fade">(new in 1.1.0)</span>.</b> Ten starting points with their test cases: <code>leeway-mcp policy templates</code> lists them, <code>leeway-mcp policy init --template &lt;name&gt;</code> copies one without overwriting anything. Starting points, not compliance or legal advice.</li>
         </ul>
         <p><b>Try a policy in the browser:</b> the <a href="playground.html">policy playground</a> loads each template, checks a payment you describe and shows the decision, the reasons and the budget left, with the same engine file the server runs (<code>policy-core.js</code>). It models the policy file layer only: no environment limits, ledger, approvals or simulation.</p>
@@ -1220,7 +1220,7 @@ LEEWAY_AGENT_ID=buyer npx leeway-mcp                      <span class="c"># or s
       </section>
 
       <section id="otel" class="doc-sec">
-        <h2>OpenTelemetry export <span class="fade">(new in 1.2.0, npm publish pending)</span></h2>
+        <h2>OpenTelemetry export <span class="fade">(new in 1.2.0, on npm since 1.4.0)</span></h2>
         <p>Teams that already trace their agents can send each Leeway decision to <b>their own</b> OpenTelemetry collector, as OTLP/HTTP JSON spans and a few counters. <b>Off by default:</b> the server sends no telemetry to anyone, Leeway runs no collector, and nothing is exported unless the owner sets <code>LEEWAY_OTEL_ENDPOINT</code> in the server's environment.</p>
         <div class="code"><div class="code__bar"><em>MCP client config · env</em></div>
 <pre><code><span class="k">"env"</span>: { <span class="k">"LEEWAY_OTEL_ENDPOINT"</span>: <span class="s">"http://127.0.0.1:4318"</span> }   <span class="c">// Leeway posts to /v1/traces and /v1/metrics</span></code></pre></div>

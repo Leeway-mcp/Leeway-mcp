@@ -106,6 +106,7 @@ Every text field is cleaned server-side (control, format, private-use, unassigne
 - **L2.** An agent with a shell as the server's OS user can read the decision-link secret and the encrypted owner key file. It still needs the passphrase. Run the server as a separate OS user ([ISOLATION.md](../ISOLATION.md)).
 - **Single-agent mode.** Without a registry every MCP client of the server is the same identity, so any of them gets card links for any pending request of that server. Each link still needs the owner passphrase. Use multi-agent mode to keep agents apart.
 - **Mixed versions.** Approval records made by this version carry `chain`, which is part of the link digest. An older `leeway-mcp decisions` process computes the digest without it and refuses those links (409, "changed after this link was issued"); an older decision server also has no `/attest`, so the card shows no button on a loopback base URL it serves. Upgrade every Leeway process that shares the approvals store together.
+- **`/attest` answers whatever the flag says.** `leeway-mcp decisions` answers `GET /attest` on an exact loopback bind even when `LEEWAY_MCP_APPS` is off in that process, because the flag is read by the MCP server, not by the decision listener, and the two can run with different settings. It mints and checks nothing: its key is derived under its own label (`leeway-decision-attest-v2`) and only proves that the listener holds the decision-link secret. "Off means off" holds for tools/list and resources/list, not for this route (hands-on review 1.5.0, P3-9).
 
 ## 8. Tests
 

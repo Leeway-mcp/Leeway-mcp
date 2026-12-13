@@ -384,14 +384,14 @@
         <header class="sec-head reveal">
           <p class="label">[ What's new · v1.5.0 ]</p>
           <h2 class="title" id="wn-title">A ledger export you can hand over <span class="fade">and check</span></h2>
-          <p class="sec-sub">Leeway 1.5.0 (available from 1.5.0): <code>leeway-mcp ledger export</code> writes NDJSON, four new columns and a signed manifest, and <code>leeway-mcp ledger verify-export</code> checks the file against it and a copy of your ledger. Pin your own sanctions list by its hash. Preview: x402 policy rules on what the probes observed over time. Coming from 1.4.0? Upgrade every Leeway process that shares a ledger together. Shipped items say shipped; previews are off by default and say so.</p>
+          <p class="sec-sub">Leeway 1.5.0 (available from 1.5.0): <code>leeway-mcp ledger export</code> writes NDJSON, four new columns and a manifest you can sign with your owner key, and <code>leeway-mcp ledger verify-export</code> checks the file against it and a copy of your ledger. Pin your own sanctions list by its hash. Preview: x402 policy rules on what the probes observed over time. Coming from 1.4.0? Upgrade every Leeway process that shares a ledger together. Shipped items say shipped; previews are off by default and say so.</p>
         </header>
         <div class="wn">
           <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/LEDGER_EXPORT.md" target="_blank" rel="noopener">
             <span class="wn__top"><span class="chip">Ledger export</span><em class="st st--done">Shipped</em></span>
             <span class="wn__ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 2h9l5 5v15H6V2Zm8 1.5V8h4.5L14 3.5ZM8.5 12v2h9v-2h-9Zm0 4v2h9v-2h-9Z"/></svg></span>
             <b class="wn__title">A statement your accountant can check</b>
-            <p><code>leeway-mcp ledger export --format ndjson --out november.ndjson</code> (available from 1.5.0) adds the decision, the approval method, what screening checked and the chain status to every row, with exact totals, and writes a signed manifest next to the file. <code>leeway-mcp ledger verify-export</code> checks the file, the signature and whose key signed it; with a copy of your ledger it rebuilds the export and the file must match it byte for byte.</p>
+            <p><code>leeway-mcp ledger export --format ndjson --out november.ndjson</code> (available from 1.5.0) adds the decision, the approval method, what screening checked and the chain status to every row, with exact totals, and writes a manifest next to the file, signed with your owner key (asked for in a terminal) or the Leeway Verified issuer key; without either it is written unsigned and says so. <code>leeway-mcp ledger verify-export</code> checks the file, the signature and whose key signed it; with a copy of your ledger it rebuilds the export and the file must match it byte for byte.</p>
             <span class="wn__btn">How export works →</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.0.md" target="_blank" rel="noopener">
@@ -403,7 +403,7 @@
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCREENING.md" target="_blank" rel="noopener">
             <span class="wn__top"><span class="chip">Screening</span><em class="st st--done">Shipped</em></span>
             <b class="wn__title">Pin your own sanctions list</b>
-            <p><code>LEEWAY_SANCTIONS_FILE_SHA256</code> (available from 1.5.0) pins your extra list by the hash of its bytes, so a swapped file is refused. By default the server does not start without it; <code>LEEWAY_SANCTIONS_ON_ERROR=open</code> screens with the bundled list alone and says so everywhere. Every spend now records what it was screened against. Screening is a convenience, not legal compliance advice.</p>
+            <p><code>LEEWAY_SANCTIONS_FILE_SHA256</code> (available from 1.5.0) pins your extra list by the hash of its bytes, so a swapped file is refused. By default the server does not start without it; <code>LEEWAY_SANCTIONS_ON_ERROR=open</code> screens with the bundled list alone and says so in the start-up log, <code>doctor</code>, <code>sanctions status</code>, <code>sanctions check</code> and every spend's ledger entry. Every spend now records what it was screened against. Screening is a convenience, not legal compliance advice.</p>
             <span class="wn__go">Recipient screening ↗</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/X402_TRUST_INDEX.md" target="_blank" rel="noopener">
@@ -1154,7 +1154,7 @@
             <span class="chip">Release</span>
             <div class="post__img" aria-hidden="true"><canvas class="post-art" data-art="net"></canvas></div>
             <h3>Leeway 1.5.0: ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview)</h3>
-            <p class="post__text"><code>leeway-mcp ledger export</code> writes NDJSON and four new columns, and with <code>--out</code> a signed manifest; <code>leeway-mcp ledger verify-export</code> checks the file against it and, with a copy of your ledger, rebuilds the export byte for byte (available from 1.5.0). Pin your own sanctions list by its SHA-256. Preview: x402 policy rules on what the probes observed over time, such as a pay-to never seen on that endpoint. Upgrade every Leeway process that shares a ledger together. Still 36 tools.</p>
+            <p class="post__text"><code>leeway-mcp ledger export</code> writes NDJSON and four new columns, and with <code>--out</code> a manifest you can sign with your owner key; <code>leeway-mcp ledger verify-export</code> checks the file against it and, with a copy of your ledger, rebuilds the export byte for byte (available from 1.5.0). Pin your own sanctions list by its SHA-256. Preview: x402 policy rules on what the probes observed over time, such as a pay-to never seen on that endpoint. Upgrade every Leeway process that shares a ledger together. Still 36 tools.</p>
             <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>
           </a>
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.4.0.md" target="_blank" rel="noopener">

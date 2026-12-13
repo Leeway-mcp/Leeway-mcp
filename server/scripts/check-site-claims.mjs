@@ -30,6 +30,9 @@
 //  11c. 1.5.0 features (ledger export NDJSON, the export manifest and `ledger verify-export`, the sanctions list pin,
 //      the x402 Trust Index facts): while no published leeway-mcp version is 1.5.0 or later, every section of a site
 //      page that names one of them also says "available from 1.5.0".
+//  11d. the reverse: a site page that labels a version "npm publish pending", "not on npm yet" (or says "Not in the
+//      version on npm today" next to a 1.5.0 feature) once npm has that version or a later one fails, so the labels go
+//      with the release (hands-on review 1.5.0, P3-4).
 //  12. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
 //      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
 //  13. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
@@ -206,6 +209,11 @@ const main = registry['leeway-mcp'];
     if (/npx\s+(?:-y\s+)?leeway-mcp\s+new\b/.test(html)) check(`${f}: npx -y leeway-mcp new is marked "available from 1.4.0" until it is on npm`, newOut || html.includes('available from 1.4.0'), newOut ? 'published' : 'not on npm yet');
     // per section (the text between two <section> or <h2>/<h3> openings), so a label elsewhere on the page does not count
     const unlabelled = html.split(/(?=<section\b|<h[23]\b)/).filter((part) => V15.test(part) && !part.includes('available from 1.5.0'));
+    // 11d: "pending" labels for versions npm already has (or a later one)
+    const published = (v) => { const [a, b, c] = v.split('.').map(Number); return Object.keys(main?.versions ?? {}).some((p) => { if (/-/.test(p)) return false; const [x, y, z] = p.split('.').map(Number); return x > a || (x === a && (y > b || (y === b && z >= c))); }); };
+    const stale = [...html.matchAll(/(\d+\.\d+\.\d+)[^<()]{0,40}?(?:npm publish pending|not on npm yet)/g)].map((m) => m[1]).filter(published);
+    if (v15Out && /Not in the version on npm today/.test(html)) stale.push('1.5.0 ("Not in the version on npm today")');
+    if (main?.versions) check(`${f}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.length ? `stale: ${[...new Set(stale)].join(', ')}` : '');
     if (V15.test(html)) check(`${f}: 1.5.0 features (NDJSON, manifest, verify-export, sanctions pin, Trust Index facts) are marked "available from 1.5.0" until it is on npm`, v15Out || unlabelled.length === 0, v15Out ? 'published' : unlabelled.length ? `${unlabelled.length} unlabelled: ${unlabelled.map((u) => u.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50)).join(' | ')}` : 'not on npm yet');
   }
 }
