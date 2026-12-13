@@ -4,5 +4,8 @@
   "description": "The leeway-mcp engine of the policy check action, locked (scripts/action-engine-lock.mjs)",
   "dependencies": {
     "leeway-mcp": "1.4.0"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

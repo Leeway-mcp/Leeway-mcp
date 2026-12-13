@@ -54,7 +54,7 @@ export function buildEngineLock({ version, serverPkg, serverLock, integrity = nu
     const { devOptional, ...rest } = v;
     packages[k] = devOptional ? { ...rest, optional: true } : rest;
   }
-  const pkg = { name: ENGINE_NAME, private: true, description: `The leeway-mcp engine of the policy check action, locked (scripts/action-engine-lock.mjs)`, dependencies: { 'leeway-mcp': version } };
+  const pkg = { name: ENGINE_NAME, private: true, description: `The leeway-mcp engine of the policy check action, locked (scripts/action-engine-lock.mjs)`, dependencies: { 'leeway-mcp': version }, ...(serverPkg.overrides ? { overrides: serverPkg.overrides } : {}) };
   const lock = { name: ENGINE_NAME, lockfileVersion: 3, requires: true, packages };
   return { pkg, lock };
 }

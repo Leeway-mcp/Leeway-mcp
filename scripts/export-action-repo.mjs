@@ -203,10 +203,12 @@ export function exportActionRepo({ outDir, name = 'policy-check', repo = `Leeway
 
   // the locked engine must pin exactly the default version (scripts/action-engine-lock.mjs writes it)
   let engineLock = null;
+  let engineOverrides = null; // the server's npm overrides: the engine lock was resolved under them, so `npm ci` needs them too
   if (leewayVersion) {
     if (!files.includes('engine/package.json') || !files.includes('engine/package-lock.json')) throw new Error(`actions/${name}/engine/ (package.json, package-lock.json) is missing: run node scripts/action-engine-lock.mjs`);
     const ep = JSON.parse(fs.readFileSync(path.join(src, 'engine', 'package.json'), 'utf8'));
     engineLock = JSON.parse(fs.readFileSync(path.join(src, 'engine', 'package-lock.json'), 'utf8'));
+    engineOverrides = ep.overrides ?? null;
     if (ep.dependencies?.['leeway-mcp'] !== leewayVersion || engineLock.packages?.['node_modules/leeway-mcp']?.version !== leewayVersion) throw new Error(`engine/ pins leeway-mcp ${ep.dependencies?.['leeway-mcp']}, the action defaults to ${leewayVersion}: run node scripts/action-engine-lock.mjs`);
   }
 
@@ -235,6 +237,7 @@ export function exportActionRepo({ outDir, name = 'policy-check', repo = `Leeway
     engines: { node: '>=18.17' },
     scripts: { test: `node --test ${tests.join(' ')}` },
     ...(leewayVersion ? { devDependencies: { 'leeway-mcp': leewayVersion } } : {}),
+    ...(engineOverrides ? { overrides: engineOverrides } : {}),
   };
   put('package.json', `${JSON.stringify(pkg, null, 2)}\n`);
   if (engineLock) put('package-lock.json', `${JSON.stringify(exportLock(engineLock, { pkgName: pkg.name, version: leewayVersion }), null, 2)}\n`);
