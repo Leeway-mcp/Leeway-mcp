@@ -333,6 +333,8 @@ check('N7: MPP\'s own check uses the guard\'s idea of this machine (*.localhost,
   check('N3: a NAT64 form of a private, loopback, metadata or reserved address is refused with its class, with every flag (LEEWAY_X402_ALLOW_LOOPBACK, LEEWAY_PAID_MCP_LOCAL)', embBad.length === 0, embBad.map(([a]) => `${a}: ${JSON.stringify(O.addressVerdict(a, { allowLoopback: true, allowPrivate: true }))}`).join('; '));
   const rest = ['64:ff9b:1:abcd::808:808', '64:ff9b:1:0:0:1:808:808', '64:ff9b:1:ffff:ffff:ffff:5db8:d70e'];
   check('N3: the rest of 64:ff9b:1::/48 stays refused (where the IPv4 address sits depends on the operator\'s prefix length)', rest.every((a) => O.addressVerdict(a, { allowLoopback: true, allowPrivate: true })?.cls === 'reserved'));
+  const rest32 = ['64:ff9b::ff:808:808', '64:ff9b:0:0:1::808:808', '64:ff9b:2::808:808', '64:ff9b:ffff:ffff:ffff:ffff:ffff:ffff'];
+  check('the rest of 64:ff9b::/32 (outside the decoded /96 forms) is refused as reserved, flags or not (hands-on review 1.5.0, P3-5)', rest32.every((a) => O.nat64Embedded(a) === null && O.addressVerdict(a, { allowLoopback: true, allowPrivate: true })?.cls === 'reserved' && O.addressVerdict(a)?.cls === 'reserved'), rest32.map((a) => `${a}: ${O.addressVerdict(a)?.cls}`).join(', '));
   // 6to4: the IPv4 address in 2002:AABB:CCDD::/48 is the 6to4 router of a site, not the destination: the IPv6 network
   // behind a public 6to4 router (this host's own one included) is reached through it, so a public prefix proves nothing
   const sixto4 = ['2002:5db8:d70e::1', '2002:808:808::', '2002:808:808:1::10', '2002:a00:1::1', '2002:7f00:1::'];

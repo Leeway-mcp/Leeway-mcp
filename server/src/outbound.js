@@ -12,8 +12,11 @@
 //     IPv6 unique-local / link-local / site-local, and IPv4-mapped and IPv4-translated forms of them are refused. A NAT64
 //     address (64:ff9b::/96, and 64:ff9b:1::/96 of the local-use 64:ff9b:1::/48) is judged as the IPv4 address it
 //     carries, with no flag: a public one passes (an IPv4-only merchant seen through DNS64), any other is refused. The
-//     rest of 64:ff9b:1::/48 (where the IPv4 address sits depends on the operator's prefix length) and 6to4 (2002::/16)
-//     stay refused whole. If ANY address of the name is refused, the request is not made. Loopback (127.0.0.0/8, ::1)
+//     rest of 64:ff9b::/32 (64:ff9b:1::/48 included: where the IPv4 address sits depends on the operator's prefix
+//     length) and 6to4 (2002::/16) stay refused whole. Not covered: a network-specific NAT64 prefix (RFC 6052) that an
+//     operator picks for its own DNS64 network is ordinary public IPv6 here, so a name that resolves to such a prefix
+//     with a private IPv4 address embedded reaches that address through the operator's translator (THREAT_MODEL S49).
+//     If ANY address of the name is refused, the request is not made. Loopback (127.0.0.0/8, ::1)
 //     only with the loopback flag; the other private ranges never (paid MCP's LEEWAY_PAID_MCP_LOCAL alone also allows private
 //     and link-local networks, as documented for it; cloud metadata addresses stay refused even then).
 //   - The address that was checked is the address connected to (the request's own DNS lookup is replaced), so a name
@@ -55,7 +58,7 @@ for (const [a, p] of [
   ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) blocked.addSubnet(a, p, 'ipv4');
 for (const [a, p] of [
-  ['::', 96], ['::ffff:0:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
+  ['::', 96], ['::ffff:0:0:0', 96], ['64:ff9b::', 32], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
   ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ]) blocked.addSubnet(a, p, 'ipv6');
 const loopback = new net.BlockList();
