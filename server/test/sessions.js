@@ -294,7 +294,9 @@ await new Promise((r) => redirSrv.listen(0, '127.0.0.1', r));
 const RKEY = `127.0.0.1:${redirSrv.address().port}`;
 const viaRedirect = `http://${RKEY}/r?to=${encodeURIComponent(evilUrl)}`;
 const sRedir = createSession({ merchants: [RKEY], budgetUsd: 1, perPaymentUsd: 0.05, hours: 1 });
-const ledgerLines = () => fs.readFileSync(log, 'utf8').trim().split('\n').length;
+// since 1.5.0 a refused redirect leaves a $0 outbound_refused entry for the owner (red team N5): count every other line
+const ledgerLines = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => !/"kind":"outbound_refused"/.test(l)).length;
+const refusedLines = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.kind === 'outbound_refused');
 const nLedger = ledgerLines();
 const rr = await payX402(ctx, { url: viaRedirect, fetchImpl: realFetch });
 check('A-H1: a redirect from a session merchant is blocked, never followed', rr.status === 'blocked' && /merchant redirected to http:\/\/localhost/.test(rr.reason ?? '') && /call again with the final URL/.test(rr.reason ?? '') && evilHits === 0 && ledgerLines() === nLedger, why(rr));
@@ -305,6 +307,7 @@ const rf = await payX402(ctx, { url: viaRedirect, fetchImpl: following });
 check('A-H1: a response that came from another host than requested is refused', rf.status === 'blocked' && /redirect/.test(rf.reason ?? '') && !rf.approved_by && evilPaid === 0 && ledgerLines() === nLedger, why(rf));
 const late = await payX402(ctx, { url: `http://${RKEY}/late`, fetchImpl: realFetch }).catch((e) => ({ status: 'threw', reason: e.message }));
 check('A-H1: a redirect answering the paid request is not followed', late.status !== 'paid' && evilPaid === 0, why(late));
+check('A-H1: the refused redirects are in the ledger as outbound_refused at $0, host only', refusedLines().length >= 2 && refusedLines().every((e) => e.usd === 0 && !JSON.stringify(e).includes('/x')), JSON.stringify(refusedLines()).slice(0, 300));
 endSession(sRedir.id, 'test');
 evilSrv.close(); redirSrv.close();
 

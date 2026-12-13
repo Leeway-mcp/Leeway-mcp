@@ -205,7 +205,7 @@ test('action.yml: pinned actions, no token in the scan step, fork-aware upload, 
   assert.ok(scanStep.length > 0 && !/token/i.test(scanStep.replace(/the token is not passed/, '')), 'the scan step gets no token');
   assert.ok(!/\$\{\{[^}]*\}\}/.test(ACTION_YML.slice(ACTION_YML.indexOf('run: node'), ACTION_YML.indexOf('run: node') + 60)), 'no expression in the script text');
   assert.match(ACTION_YML, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
-  assert.match(ACTION_YML, /default: "1\.4\.0"/);
+  assert.match(ACTION_YML, /default: "\d+\.\d+\.\d+"/);
   assert.equal(ACTION_YML.match(/default: "(\d+\.\d+\.\d+)"/)[1], DEFAULT_VERSION);
   const readme = fs.readFileSync(path.join(here, '..', 'README.md'), 'utf8');
   assert.match(readme, /security-events: write/);
