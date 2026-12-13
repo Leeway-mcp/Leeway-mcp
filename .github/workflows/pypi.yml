@@ -45,9 +45,9 @@ jobs:
           PY_VERSION: ${{ matrix.python }}
         run: |
           (cd server && npm ci)
-          python -m pip install -e "python/leeway-guard" "mcp==2.3.0" "pytest==9.2.0" "openai-agents==0.26.2" "langchain==1.5.2" "langgraph==1.2.25"
-          # Pydantic AI needs Python 3.11+: its binding tests skip on 3.10
-          if [ "$PY_VERSION" != "3.10" ]; then python -m pip install "pydantic-ai-slim==2.79.0"; fi
+          python -m pip install -e "python/leeway-guard" "mcp==2.3.0" "pytest==9.2.0" "openai-agents==0.26.2"
+          # Pydantic AI and LangChain 1.5 need Python 3.11+: their binding tests skip on 3.10
+          if [ "$PY_VERSION" != "3.10" ]; then python -m pip install "pydantic-ai-slim==2.79.0" "langchain==1.5.2" "langgraph==1.2.25"; fi
       - name: "Key vectors, package checks, then pytest (offline)"
         env:
           LEEWAY_PYTHON_GUARD: python
