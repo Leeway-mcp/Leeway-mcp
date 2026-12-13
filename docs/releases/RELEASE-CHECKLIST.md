@@ -8,7 +8,7 @@ Everything below runs on the owner's machine with the owner's accounts. Nothing 
 
 - [x] **1.4.0 is on npm and on `main`:** `npm view leeway-mcp version` printed `1.4.0` on 2026-12-13, and `origin/main` has the 1.4.0 release, the `INTEGRITY` entry for `'1.4.0'` in `actions/leeway-scan/src/main.mjs` and the 1.4.0 pins (`3450340`).
 - [ ] `git fetch origin`, then `git merge-base --is-ancestor origin/main release/1.5.0 && echo ok`. `origin/main` at `2fcdee8` is merged (no conflicts). If `main` moved since, merge `origin/main` into `release/1.5.0` again (keep the 1.5.0 heading on top of the dated 1.4.0 section in `CHANGELOG.md`; keep `main`'s `actions/` pins and its site pages apart from the 1.5.0 changes) and rerun the tests.
-- [ ] **Hands-on review:** a hands-on reviewer runs the release head before release, as for every release. The review of `e12089d` (`D:\leeway-review\release-150\report.md`) found P2 and P3 items; they are fixed on the branch (`33ca1ba` to `e2c69ac`, and `3f52026`). The merchant guard follow-ups (`d73783e`) were red-teamed afterwards: SHIP WITH NOTES (two P4 notes, R1 and R2, open). Nothing reviewed the merged head yet.
+- [ ] **Hands-on review:** a hands-on reviewer runs the release head before release, as for every release. The review of `e12089d` (`D:\leeway-review\release-150\hands-on-review-e12089d.md`) found P2 and P3 items; they are fixed on the branch (`33ca1ba` to `e2c69ac`, and `3f52026`). The merchant guard follow-ups (`d73783e`) were red-teamed afterwards: SHIP WITH NOTES (two P4 notes, R1 and R2, open). Nothing reviewed the merged head yet.
 - [ ] **Owner's call** to release 1.5.0.
 
 ## 1. Before release day
