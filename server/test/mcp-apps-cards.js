@@ -405,6 +405,15 @@ check('card data: bidi controls and zero-width characters are removed; markup st
   const rl = await at(RL);
   check('a squatter that relays the challenge to the real listener elsewhere gets no link (the answer is bound to the address and port it reached)', rl.page === null && /proved/.test(rl.why) && noToken(), rl.why);
   check('the challenge answer depends on the nonce: a replayed answer fits no other nonce', await (async () => { const a = await realFetch(`${LOCAL}/attest?n=${'A'.repeat(24)}`).then((r) => r.json()); const b = await realFetch(`${LOCAL}/attest?n=${'B'.repeat(24)}`).then((r) => r.json()); const bad = await realFetch(`${LOCAL}/attest?n=short`); return typeof a.mac === 'string' && a.mac !== b.mac && bad.status === 400 && !JSON.stringify(a).includes(SECRET_HEX); })());
+  // the challenge is answered only for the listener's own loopback address and port in Host, never with an Origin: a page
+  // that reaches the port under another name (DNS rebinding) or from another origin gets 403 (hands-on review 1.5.0, N4)
+  {
+    const http = await import('node:http');
+    const port = ds.address().port;
+    const get = (headers) => new Promise((ok) => { const r = http.get({ host: '127.0.0.1', port, path: `/attest?n=${'D'.repeat(24)}`, agent: false, headers }, (res) => { res.resume(); res.on('end', () => ok(res.statusCode)); }); r.on('error', () => ok(0)); });
+    const st = { own: await get({}), upper: await get({ Host: `127.0.0.1:${port}`.toUpperCase() }), rebound: await get({ Host: `evil.example:${port}` }), localhost: await get({ Host: `localhost:${port}` }), otherPort: await get({ Host: `127.0.0.1:${port + 1}` }), noPort: await get({ Host: '127.0.0.1' }), origin: await get({ Origin: 'http://evil.example' }), nullOrigin: await get({ Origin: 'null' }), ownOrigin: await get({ Origin: LOCAL }) };
+    check('/attest answers only its own Host (127.0.0.1:<port>) with no Origin: another host name, port or any Origin gets 403', st.own === 200 && st.upper === 200 && [st.rebound, st.localhost, st.otherPort, st.noPort, st.origin, st.nullOrigin, st.ownOrigin].every((x) => x === 403), JSON.stringify(st));
+  }
   let inUse = null;
   try { await decisions.startDecisionServer({ port: squatter.address().port }); } catch (e) { inUse = e.code; }
   const failed = await at(LOCAL);

@@ -356,7 +356,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
-    description: 'Recomputes the hash chain of the append-only spend ledger and checks it against the head marker (ledger.head.json). ok is false if any entry was edited, removed, reordered or inserted (firstBadSeq points at the first broken entry), or if the ledger went backwards: it is shorter than, or different at, the entry the head marker recorded (rewind says what was seen). head is the hash of the last valid entry.',
+    description: 'Recomputes the hash chain of the append-only spend ledger and checks it against the head marker (ledger.head.json). ok is false if any entry was edited, removed, reordered or inserted (firstBadSeq points at the first broken entry), or if the ledger went backwards: it is shorter than, or different at, the entry the head marker recorded (rewind says what was seen). head is the hash of the last valid entry. head_marker_behind > 0 (with warning) means ledger.head.json lags behind the ledger because a write of it failed: not a rewind, but a truncation back to the entry it records would not be detected until it is written again.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => verifyLedgerFull()));

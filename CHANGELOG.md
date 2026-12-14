@@ -2,6 +2,23 @@
 
 ## Server
 
+### 1.5.1 · Follow-up fixes to 1.5.0 (unreleased)
+
+Small fixes from the hands-on review of 1.5.0. Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); the `verify_ledger` description names its new `head_marker_behind` field. No new dependency, no setting, no format change: ledger entries, `approvals.json` and exports are written as in 1.5.0. Details: [docs/releases/v1.5.1.md](docs/releases/v1.5.1.md).
+
+**Fixed**
+- **A journalled spend keeps its owner approval.** Suppose `approvals.json` could not be written when an approval was used, and the ledger lock then stayed busy past its wait, so the spend went to the pending-spend journal (`ledger.pending.jsonl`). The journal drain then wrote that spend with `approvedBy: policy` instead of the approval. The drain now takes the approval from the ledger's own `approval_used` entry, with the same checks as before: the same agent, recorded before the spend, and carried by no other spend. It no longer reads the `used` flag in `approvals.json`. Limits were not affected: the spend counted the same either way.
+- **A used approval reads `used`, never `expired`.** An approval used while `approvals.json` could not be written read `expired` once its use-by time passed: in `leeway-mcp approvals`, `approval_status` and `list_approvals`. Every read now completes it from the ledger's `approval_used` entry. The next successful write stores `used` and the time the ledger records, as 1.5.0 does for decisions. A second use was refused before and still is.
+- **`leeway-mcp ledger verify` says when the head marker lags.** When `ledger.head.json` could not be written (a full disk, permissions, another program holding it open), `ledger verify` still said "head marker matches". It now says how many entries the marker is behind, as `doctor` does. In that case the MCP tool `verify_ledger` also returns `head_marker_behind` and a `warning`. `ok` is unchanged: a lagging marker is not a rewind, and the next ledger write retries it.
+
+**Changed**
+- **`/attest` on the decision listener** answers only a request that names the listener's own loopback address and port in its `Host` header and carries no `Origin` header. Any other request gets 403. The MCP server's own challenge sends exactly that, so chat-client links work as before. Upgrade `leeway-mcp decisions` together with the MCP server, as for 1.5.0.
+
+**Release checks**
+- `check-site-claims` rule 11d finds a "npm publish pending" or "not on npm yet" label in the text a reader sees: before or after its version, in parentheses, or inside a `<span>`. It now also checks the root `README.md` and `server/README.md`. The root README's OpenTelemetry lines no longer say "npm publish pending": they were added in 1.2.0 and are on npm since 1.4.0.
+
+Tests: `server/test/npm-label-claims.js` (new); `server/test/approvals-write-failure.js` (the journalled spend, the used approval after its use-by, `ledger verify` with a lagging marker), `server/test/mcp-apps-cards.js` (`/attest` with another `Host` or an `Origin`) and `server/test/redteam-ae.js` updated.
+
 ### 1.5.0 · Ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview) (2026-12-XX)
 
 - **Ledger export v2:** `--format ndjson`, `--from` / `--to`, four more columns (`decision`, `approval_method`, `screening`, `chain_status`), exact decimal totals, `--allow-broken` for a marked forensic copy (CLI only), and a signed export manifest that `leeway-mcp ledger verify-export` checks against the file and, with `--ledger`, against a copy of the ledger.

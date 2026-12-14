@@ -131,6 +131,7 @@
     "test:mpp-e2e-anvil": "node test/mpp-e2e/run.mjs --anvil",
     "test:image-claims": "node test/image-claims.js",
     "test:pypi-claims": "node test/pypi-claims.js",
+    "test:npm-label-claims": "node test/npm-label-claims.js",
     "test:templates-workflow": "node test/templates-workflow.js",
     "test:testnet-canary": "node test/testnet-canary.js",
     "test:approval-pattern": "node test/approval-pattern.js",

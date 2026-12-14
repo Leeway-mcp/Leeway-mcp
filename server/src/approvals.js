@@ -30,7 +30,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, ownerPublicKeyB64, attestTelegram, OWNER_KEY_HINT, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, ledgerApprovalUse, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
 import { withFileLock } from './lockfile.js';
@@ -87,7 +87,25 @@ function proofVerdict(a, d, keys) {
 }
 // the `by` and time of a decision taken from the ledger, cleaned as recordApprovalDecision writes them (round 4, R4-2)
 const byText = (v) => (typeof v === 'string' && v ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 64) : 'owner');
+// An approval the ledger records as used (its approval_used entry, the single-use record) while approvals.json still says
+// `used: false`: the store write of that use failed, and the use went ahead (consume, hands-on review 1.5.0 P2-1). It is
+// completed from the ledger here, in memory and on disk by the next write under the lock, like a decision below: marked
+// used, with the time the ledger records, so it reads as used and never as expired once its use-by passes (N3). An
+// approved request already turned to expired by such a write is the same request: the ledger shows it was used in time.
+function healUsed(db) {
+  for (const a of db.items) {
+    if (!a || typeof a.id !== 'string' || a.used === true) continue;
+    if (a.status !== 'approved' && !(a.status === 'expired' && a.decidedBy != null)) continue;
+    let use;
+    try { use = ledgerApprovalUse(a.id); } catch { return; }
+    if (!use) continue;
+    a.status = 'approved';
+    a.used = true;
+    if (!a.usedAt && Number.isFinite(use.at)) a.usedAt = new Date(use.at).toISOString();
+  }
+}
 function reconcile(db) {
+  healUsed(db);
   // team requests are left out: their status is derived from the votes in the ledger already (teamDecide, teamTally)
   const pending = db.items.filter((a) => a && a.status === 'pending' && typeof a.id === 'string' && !a.team && a.kind !== 'roster');
   if (!pending.length) return db;

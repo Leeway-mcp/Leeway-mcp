@@ -247,7 +247,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -539,8 +539,9 @@ function ingest(c, line, off = 0, end = 0) {
     }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
-  // a used owner approval (see markApprovalUsed): not a spend, never counted against limits
-  if (e?.kind === 'approval_used' && typeof e.approval === 'string') { c.consumed.add(e.approval); c.valid++; c.last = e; return; }
+  // a used owner approval (see markApprovalUsed): not a spend, never counted against limits. The first entry of an id is
+  // kept with its time and agent (the pending-spend journal drain and approvals.js read them: ledgerApprovalUse)
+  if (e?.kind === 'approval_used' && typeof e.approval === 'string') { if (!c.consumed.has(e.approval)) c.consumed.set(e.approval, Object.freeze({ at: Date.parse(e.at), agentId: e.agentId != null && e.agentId !== '' ? String(e.agentId) : null })); c.valid++; c.last = e; return; }
   // an ended budget session (see endSession): not a spend; the session stays ended whatever sessions.json says
   if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); endedSeen.add(e.session); c.valid++; c.last = e; return; }
   // a started budget session (see createSession): not a spend. Since 1.4 the entry also carries the terms the owner
@@ -1863,6 +1864,8 @@ export function recordVerifiedIssued({ statement, statementHash, agentId = null,
 export const ledgerVerifiedIssued = (id) => sync().verifiedIssued.get(String(id)) ?? null;
 /** True when the ledger records approval `id` as used. */
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
+/** The ledger's record that approval `id` was used ({at: epoch ms or NaN, agentId}: its first approval_used entry), or null. */
+export const ledgerApprovalUse = (id) => readLog().consumed.get(String(id)) ?? null;
 /** True when the ledger already records a decision (approve or deny) on approval `id`: decision links refuse a second one. */
 export const approvalDecidedInLedger = (id) => readLog().decided.has(String(id));
 
@@ -2341,8 +2344,8 @@ function recordLocked(spec, journaled = null) {
  * cannot be read (not JSON, too long, not a pending spend) is never skipped: it may be a spend that happened, so spending
  * stops until the owner checks it (journalProblem). The drain sets such lines aside in ledger.pending.jsonl.unreadable,
  * where they keep spending stopped until the owner moves that file away. And a journalled spend keeps the owner approval
- * it names (approval, approvedBy, confirmed) only when approvals.json shows that approval used by this spend
- * (journalTrusted): a line written into the file can never make an address known to the look-alike check.
+ * it names (approval, approvedBy, confirmed) only when the ledger's approval_used entry shows that approval used by this
+ * spend (journalTrusted): a line written into the file can never make an address known to the look-alike check.
  */
 const pendingFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.pending.jsonl');
 const drainingFile = `${pendingFile}.draining`;
@@ -2441,24 +2444,26 @@ function approvalItems() {
 }
 const APPROVAL_TAG_RE = /^approval:([A-Za-z0-9_-]{1,40})$/;
 const APPROVAL_CLOCK_SKEW_MS = 5000;
-// Whether approvals.json shows owner approval `id` used by this journalled spend: marked used, recorded as used in the
-// ledger (approval_used), by the same agent, before the spend was recorded, and carried by no spend entry yet.
-function approvalUsedBy(id, spec, items) {
-  const a = items.find((x) => x && String(x.id ?? '').toUpperCase() === id);
-  if (!a || a.used !== true) return false;
+// Whether the ledger shows owner approval `id` used by this journalled spend: its approval_used entry (the single-use
+// record, written under the ledger lock before anything was signed), by the same agent, before the spend was recorded,
+// and carried by no spend entry yet. The ledger's own entry is the record, not approvals.json: since 1.5.0 a use whose
+// approvals.json write failed goes ahead with the file's `used` flag behind (approvals.js consume), and its spend must
+// still carry the approval when it reaches the ledger through the journal (hands-on review 1.5.0, N1).
+function approvalUsedBy(id, spec) {
   const c = sync();
-  if (!c.consumed.has(String(a.id)) && !c.consumed.has(id)) return false;
+  const use = c.consumed.get(id); // ids are stored and used upper case (approvals.js only())
+  if (!use) return false;
   if (c.approvalSpent.has(id)) return false;
-  if ((a.agentId ?? null) !== (spec.agentId != null && spec.agentId !== '' ? String(spec.agentId) : null)) return false;
-  const used = Date.parse(a.usedAt), at = Date.parse(spec.at);
-  return Number.isFinite(used) && used <= at + APPROVAL_CLOCK_SKEW_MS;
+  if ((use.agentId ?? null) !== (spec.agentId != null && spec.agentId !== '' ? String(spec.agentId) : null)) return false;
+  const at = Date.parse(spec.at);
+  return Number.isFinite(use.at) && use.at <= at + APPROVAL_CLOCK_SKEW_MS;
 }
 // A journalled spend as the drain appends it: the owner approval it names (approval, approvedBy, confirmed) only when
 // approvalUsedBy holds; else those are dropped (approvedBy becomes the grant, session or mandate tag, or "policy").
-function journalTrusted(spec, approvals) {
+function journalTrusted(spec) {
   const tag = APPROVAL_TAG_RE.exec(String(spec.approvedBy ?? ''));
   const named = [...new Set([spec.approval, tag?.[1]].filter((x) => x != null && x !== '').map((x) => String(x).toUpperCase()))];
-  if (named.length === 1 && approvalUsedBy(named[0], spec, approvals())) return spec;
+  if (named.length === 1 && approvalUsedBy(named[0], spec)) return spec;
   const { approval, approvedBy, confirmed, ...rest } = spec;
   return { ...rest, approvedBy: approvedByTag({ grant: rest.grant, session: rest.session, mandate: rest.mandate }) };
 }
@@ -2474,8 +2479,6 @@ function drainJournal() {
   draining = true;
   try {
     if (!sync().lines) importLegacy();
-    let approvals = null; // approvals.json, read at most once per drain, and only when a journalled spend names an approval
-    const approvalsOnce = () => (approvals ??= approvalItems());
     for (let round = 0; round < 2; round++) {
       // the pending file is renamed first, so a spend journalled meanwhile goes to a new pending file and is never lost
       if (!fs.existsSync(drainingFile)) { try { fs.renameSync(pendingFile, drainingFile); } catch { /* none, or busy this instant */ } }
@@ -2487,7 +2490,7 @@ function drainJournal() {
       for (const p of items) {
         lockHeartbeat();
         if (sync().journaled.has(p.id)) continue;
-        try { recordLocked(journalTrusted(p.spec, approvalsOnce), p.id); } catch (e) {
+        try { recordLocked(journalTrusted(p.spec), p.id); } catch (e) {
           if (sync().journaled.has(p.id)) continue; // it landed (only its reservation was not dropped)
           if (e?.code) throw e; // the ledger cannot be written now: the next lock holder tries again
           if (own) refused.push({ file, why: `the ledger refused it (${String(e?.message ?? e).slice(0, 200)})`, raw: p.raw });
@@ -2542,14 +2545,20 @@ export function verifyLedger() {
  * (ledgerRewind). A chain that verifies but is shorter than, or different at, the entry ledger.head.json recorded is a
  * truncated or replaced ledger: ok is false, `rewind` says what was seen. A truncated tail whose marker was rewritten
  * too is only detectable against a copy of the head kept elsewhere (docs/LEDGER_EXPORT.md).
- * @returns {{ok: boolean, chain_ok: boolean, entries: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, kind?: string, detail?: string, fix?: string}}}
+ * A marker that is behind the ledger (its write failed) leaves ok true and says so: head_marker_behind (only then) and warning.
+ * @returns {{ok: boolean, chain_ok: boolean, entries: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, kind?: string, detail?: string, fix?: string}, head_marker: object|null, head_marker_behind?: number, warning?: string}}
  */
 export function verifyLedgerFull() {
   const v = verifyLedger();
   let rewind = { rewound: false };
   if (v.ok) { try { rewind = ledgerRewind(); } catch (e) { rewind = { rewound: true, kind: 'error', detail: `the head marker could not be checked (${e.message})` }; } }
   const ok = v.ok && !rewind.rewound;
-  return { ...v, ok, chain_ok: v.ok, ...(v.ok && rewind.rewound && { error: /^the ledger went backwards/.test(rewind.detail) ? rewind.detail : `the ledger went backwards: ${rewind.detail}` }), rewind, head_marker: v.ok ? ledgerHead() : null };
+  const mark = v.ok ? ledgerHead() : null;
+  // a marker behind the ledger (a write of ledger.head.json failed: a full disk, permissions, another program holding it)
+  // is not a rewind, but a truncation back to the entry it records would not be detected until it is written again: said
+  // here as doctor says it, never as "matches" (hands-on review 1.5.0, P3-10)
+  const behind = ok && mark && Number.isInteger(v.entries) && mark.seq < v.entries ? v.entries - mark.seq : 0;
+  return { ...v, ok, chain_ok: v.ok, ...(v.ok && rewind.rewound && { error: /^the ledger went backwards/.test(rewind.detail) ? rewind.detail : `the ledger went backwards: ${rewind.detail}` }), rewind, head_marker: mark, ...(behind > 0 && { head_marker_behind: behind, warning: `the head marker is ${behind} behind the ledger (it records entry ${mark.seq} of ${v.entries}): ledger.head.json could not be written; a truncation back to entry ${mark.seq} would not be detected until it is written again (the next ledger write retries it)` }) };
 }
 
 /**

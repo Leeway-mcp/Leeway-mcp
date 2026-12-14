@@ -599,6 +599,9 @@ export function setDecisionTransport(mode) { listenerState.transport = mode === 
  * Answers the decision-page challenge (GET /attest?n=<nonce>) of a listener whose socket is bound to `boundAt`
  * (server.address()): only when that is a loopback address equal to the address and port the request arrived on, with
  * an HMAC over the nonce, the bound address and the arrival address and port. A wildcard or other bind answers 403.
+ * The request must also name exactly that address and port in its Host header (the port may be left out only when it
+ * is 80, as HTTP clients do) and carry no Origin header: the server's own challenge (attest) sends exactly that, and a
+ * browser page reaching the port under another name (DNS rebinding) or from another origin gets 403.
  */
 export function handleAttest(req, res, url, boundAt) {
   const k = attestKey();
@@ -607,6 +610,8 @@ export function handleAttest(req, res, url, boundAt) {
   if (req.method !== 'GET' || !k || !/^[A-Za-z0-9_-]{22,64}$/.test(n)) { res.writeHead(k ? 400 : 503, head); return res.end('{"ok":false}'); }
   const bound = normAddr(boundAt?.address), addr = normAddr(req.socket?.localAddress), port = req.socket?.localPort;
   if (!loopbackIp(bound) || bound !== addr || boundAt?.port !== port) { res.writeHead(403, head); return res.end('{"ok":false,"error":"not bound to exactly this loopback address"}'); }
+  const hostForm = bound.includes(':') ? `[${bound}]` : bound, host = String(req.headers?.host ?? '').toLowerCase();
+  if (req.headers?.origin !== undefined || !(host === `${hostForm}:${port}` || (port === 80 && host === hostForm))) { res.writeHead(403, head); return res.end('{"ok":false,"error":"the challenge is answered only for this listener\'s own loopback address and port in Host, with no Origin"}'); }
   res.writeHead(200, head);
   return res.end(JSON.stringify({ v: 2, bound, mac: attestMac(k, n, bound, addr, port) }));
 }

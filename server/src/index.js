@@ -608,7 +608,8 @@ switch (cmd) {
       // that verifies but is shorter than ledger.head.json recorded is a truncated ledger, not an OK one
       const v = verifyLedgerFull();
       if (argv.includes('--json')) console.log(JSON.stringify(v, null, 2));
-      else if (v.ok) console.log(`ledger OK: ${v.entries} entries, hash chain intact, head ${v.head} (entry ${v.entries}), head marker matches\n  ${v.file}`);
+      // a marker behind the ledger is said, as doctor says it, never as "matches" (hands-on review 1.5.0, P3-10)
+      else if (v.ok) console.log(`ledger OK: ${v.entries} entries, hash chain intact, head ${v.head} (entry ${v.entries}), ${v.head_marker_behind > 0 ? `but ${v.warning}` : v.head_marker ? 'head marker matches' : 'no head marker yet (ledger.head.json is written with the next ledger entry)'}\n  ${v.file}`);
       else if (!v.chain_ok) console.error(`LEDGER FAILS VERIFICATION at entry ${v.firstBadSeq}: ${v.error}\n  ${v.file}\n  restore it from a backup; never edit it by hand`);
       else console.error(`LEDGER WENT BACKWARDS: ${v.rewind.detail}\n  ${v.file}\n  the chain of the ${v.entries} entries present verifies (head ${v.head}), but entries are missing or replaced.\n  ${v.rewind.fix ?? 'Restore the newest ledger.jsonl and ledger.head.json from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal'}\n  A truncated tail whose head marker was rewritten too is only detectable against a copy of the head kept elsewhere: compare with the head line you exported (docs/LEDGER_EXPORT.md)`);
       if (!v.ok) process.exitCode = 1;

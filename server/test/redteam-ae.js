@@ -383,7 +383,8 @@ async function scenario(name) {
       break;
     }
     case 'journal-trusted': {
-      // pre-release P3-2: a journalled spend keeps an owner approval only when approvals.json shows it used by that spend
+      // pre-release P3-2: a journalled spend keeps an owner approval only when the ledger shows it used by that spend (1.5.1: its
+      // approval_used entry, not the approvals.json flag; hands-on review 1.5.0, N1)
       const P = await import(srcUrl('policy.js'));
       const A = await import(srcUrl('approvals.js'));
       const pend = path.join(dir, 'ledger.pending.jsonl');
@@ -398,7 +399,7 @@ async function scenario(name) {
       check('a forged approval in the journal is dropped on drain (approval, confirmed; approvedBy is "policy")', f && !('approval' in f) && !('confirmed' in f) && f.approvedBy === 'policy' && f.valueUsd === 0.05, JSON.stringify(f).slice(0, 300));
       const l1 = P.evaluate({ valueUsd: 0.2, recipient: LOOK }), l2 = P.evaluate({ valueUsd: 0.2, recipient: '0xabcd' + '3'.repeat(32) + 'ef01' });
       check('… so it makes no address known: neither its counterparty nor its "confirmed" look-alike', !l1.lookalike && !l2.lookalike, JSON.stringify([l1.lookalike, l2.lookalike]));
-      // a genuine owner approval, used (approvals.json and the ledger's approval_used), then journalled: kept
+      // a genuine owner approval, used (the ledger's approval_used), then journalled: kept
       const REAL = '0x5678' + '3'.repeat(32) + 'abcd', REAL_LOOK = '0x5678' + '4'.repeat(32) + 'abcd';
       const a = A.createApproval({ kind: 'tx', params: { to: REAL }, summary: 'pay', valueUsd: 2, reasons: ['owner requires approval for non-micro spends'], counterparty: REAL });
       A.decide(a.id, 'approve', 'owner');
@@ -407,7 +408,7 @@ async function scenario(name) {
       fs.writeFileSync(pend, JSON.stringify({ id: J2, spec: { at: new Date().toISOString(), valueUsd: 2, counterparty: REAL, approvedBy: `approval:${a.id}`, approval: a.id } }) + '\n');
       drain();
       const g = entry(J2);
-      check('an approval approvals.json shows used by this spend is kept', used === null && g?.approval === a.id && g.approvedBy === `approval:${a.id}`, JSON.stringify({ used, g }).slice(0, 300));
+      check('an approval the ledger shows used by this spend is kept', used === null && g?.approval === a.id && g.approvedBy === `approval:${a.id}`, JSON.stringify({ used, g }).slice(0, 300));
       check('… and makes its counterparty known (a look-alike of it is held)', P.evaluate({ valueUsd: 0.2, recipient: REAL_LOOK }).lookalike?.length === 1);
       // the same approval named again by another journal line: another spend already carries it
       fs.writeFileSync(pend, JSON.stringify({ id: J3, spec: { at: new Date().toISOString(), valueUsd: 0.05, counterparty: FORGED, approvedBy: `approval:${a.id}`, approval: a.id } }) + '\n');

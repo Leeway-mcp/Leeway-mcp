@@ -555,7 +555,7 @@ leeway-mcp ledger verify                      # the head the export names, or a 
 
 Details and the re-verification steps: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md).
 
-**OpenTelemetry export (new in 1.2.0, npm publish pending, opt-in):** set `LEEWAY_OTEL_ENDPOINT` in the server's environment and each decision (outcome, tool, chain, USD amount, counterparty address or host, rules, reasons, approval id, agent, ledger seq) becomes an OTLP span in **your own** collector, joined to the agent's trace; off by default, no Leeway collector, never keys, memo text or URLs with their path and query ([docs/OTEL.md](docs/OTEL.md)).
+**OpenTelemetry export (added in 1.2.0, on npm since 1.4.0, opt-in):** set `LEEWAY_OTEL_ENDPOINT` in the server's environment and each decision (outcome, tool, chain, USD amount, counterparty address or host, rules, reasons, approval id, agent, ledger seq) becomes an OTLP span in **your own** collector, joined to the agent's trace; off by default, no Leeway collector, never keys, memo text or URLs with their path and query ([docs/OTEL.md](docs/OTEL.md)).
 
 ## Recipient screening (1.0)
 
@@ -702,7 +702,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |
-| `LEEWAY_OTEL_ENDPOINT` / `LEEWAY_OTEL_HEADERS` / `LEEWAY_OTEL_INCLUDE_MEMO` | (unset: off) / (empty) / off | New in 1.2.0 (npm publish pending): your own OTLP/HTTP collector for decision spans and counters, its headers, and whether ledger memo text is included. Environment only: a config file cannot set them. See [docs/OTEL.md](docs/OTEL.md) |
+| `LEEWAY_OTEL_ENDPOINT` / `LEEWAY_OTEL_HEADERS` / `LEEWAY_OTEL_INCLUDE_MEMO` | (unset: off) / (empty) / off | Added in 1.2.0 (on npm since 1.4.0): your own OTLP/HTTP collector for decision spans and counters, its headers, and whether ledger memo text is included. Environment only: a config file cannot set them. See [docs/OTEL.md](docs/OTEL.md) |
 | `LEEWAY_MPP` | `off` | `preview`: `x402_pay` also pays MPP `charge` challenges (Stripe / Tempo Machine Payments Protocol) in pinned Circle USDC through the same gate; see [docs/MPP.md](docs/MPP.md). Read from the client config env only: a config file can only set it to `off`; any other value stops the server |
 | `LEEWAY_PAID_MCP` / `LEEWAY_PAID_MCP_LOCAL` | `off` / `off` | Preview, new in 1.3.0. `preview` adds the tool `x402_mcp_pay` (37 tools): Leeway pays x402-priced MCP tool calls through `x402_pay`'s gate (limits, approvals, screening, the ledger) and pins each server's pay-to and prices. `LEEWAY_PAID_MCP_LOCAL=on` lets `server_url` name this machine or a private network (cloud metadata addresses stay refused). Any other value stops the server; a config file can only turn them off. [design note](docs/design/paid-mcp-tools.md) |
 | `LEEWAY_ONCHAIN_LIMITS` | `off` | `spend-permissions`: on-chain limits (0.8, opt-in, end-to-end test pending; adds `onchain_limits` to every profile and `revoke_onchain_permission` to `payments` / `full`); see [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md). The on-chain limit settings are read from the client config env only: an untrusted config file can only set `LEEWAY_SP_FALLBACK=block` or a lower `LEEWAY_SP_DAYS` |

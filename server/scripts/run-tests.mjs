@@ -146,6 +146,7 @@ export const STEPS = [
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
   "node test/pypi-claims.js",
+  "node test/npm-label-claims.js",
   "node test/templates-workflow.js",
   "node test/testnet-canary.js",
   "node test/approval-pattern.js",
