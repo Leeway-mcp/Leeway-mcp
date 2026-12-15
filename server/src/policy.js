@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
-import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, unsignedNoKeyWhy } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
@@ -229,7 +229,7 @@ const unreadable = (e) => ({ ok: false, entries: 0, firstBadSeq: 1, error: `the 
 
 // Cross-process lock so two writers never chain onto the same head (lockfile.js: owner pid and heartbeat; a lock whose
 // owner is alive with a fresh heartbeat is never broken; LockBusyError when it cannot be taken).
-function withLock(fn, lock = logFile + '.lock') {
+export function withLock(fn, lock = logFile + '.lock') {
   // the ledger lock: journalled spends (record after a busy lock) reach the ledger first, before anything else is written
   return withFileLock(lock === logFile + '.lock' ? () => { drainJournal(); return fn(); } : fn, lock);
 }
@@ -889,7 +889,7 @@ const readMark = () => { try { const m = JSON.parse(fs.readFileSync(headFile, 'u
 
 // What to tell the owner about a ledger that went backwards, per case. The recovery is the same for every case:
 // restore the newest copy from a backup, or accept the ledger as it is now (an owner-only terminal command).
-const REWIND_RECOVERY = 'or, if you changed it on purpose and accept the ledger as it is now, run `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server';
+const REWIND_RECOVERY = 'or, if you changed it on purpose and accept the ledger as it is now, run `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server. If you deleted the state folder on purpose to start over, or the owner key or its passphrase is lost, run `leeway-mcp owner-state reset` in your own terminal instead (it records the reset in the ledger)';
 const REWIND_FIX = {
   process: `this running server saw a ledger entry that is gone or different now: the ledger was truncated, rebuilt or replaced while it ran. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
   shorter: `the ledger was truncated or restored from an older copy after ledger.head.json recorded a later entry. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
@@ -1093,6 +1093,26 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file };
   });
 }
+/**
+ * The owner's reset (`leeway-mcp owner-state reset`, ownerstate.js resetOwnerState): appends `owner_state_reset` and moves
+ * the head marker and the copies outside the state folder to it, also when the ledger went backwards (a state folder
+ * deleted to start over, a lost owner passphrase: acknowledge-rewind needs the owner key). Not a boundary: anything
+ * running as this OS user can rewrite the marker and the copies; this way it is one loud ledger entry (and an alert).
+ */
+export function recordOwnerReset({ by = 'cli', now = Date.now() } = {}) {
+  return withLock(() => {
+    const v = verifyLedger();
+    if (!v.ok) throw new Error(`the ledger fails verification (${v.error}, entry ${v.firstBadSeq}): restore ${v.file} from a backup first`);
+    const rw = ledgerRewind();
+    const prev = readMark();
+    const at = new Date(now).toISOString();
+    const reason = `owner state and its copies outside the state folder reset (leeway-mcp owner-state reset)${rw.rewound ? `; the ledger is accepted as it is: ${rw.detail}` : ''}`.replace(/[\u0000-\u001f]/g, ' ').slice(0, 160);
+    const entry = appendEntry({ at, day: dayOf(at), kind: 'owner_state_reset', by: String(by).slice(0, 64), reason, previousHead: prev ? { seq: prev.seq, hash: prev.hash } : null });
+    writeMark({ seq: entry.seq, hash: entry.hash, at, acknowledged: true });
+    mark = { seq: entry.seq, hash: entry.hash };
+    return { entry, rewound: rw.rewound ? rw.detail : null };
+  });
+}
 // Free text and names on spend entries are bounded where they are written (red team AE): a counterparty (an address or a
 // host, which DNS caps at 253 characters) to CP_TEXT_MAX characters, a memo (it can quote a merchant's host or an error)
 // to MEMO_MAX characters without control characters. appendEntry (fitEntry) is the backstop for everything else.
@@ -1255,7 +1275,7 @@ export function pathKeyOf(url) {
 // owner state (ownerstate.js, 1.5.2): a looser owner state held, confirmed or rejected, a first owner key accepted without
 // confirmation, the owner state anchored on a used ledger or restored from its copy, the owner key file changed while a
 // server ran. Not spends; `leeway-mcp ledger export` lists them like other events
-export const OWNER_EVENT_KINDS = ['owner_change_held', 'owner_change_confirmed', 'owner_change_rejected', 'owner_key_anchored', 'owner_state_anchored', 'owner_state_restored', 'owner_key_file_changed'];
+export const OWNER_EVENT_KINDS = ['owner_change_held', 'owner_change_confirmed', 'owner_change_rejected', 'owner_key_anchored', 'owner_state_anchored', 'owner_state_changed', 'owner_state_restored', 'owner_state_reset', 'owner_key_file_changed'];
 const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'outbound_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed', ...OWNER_EVENT_KINDS]);
 const EVENT_AGG_MS = 60_000;
 // per-kind caps that differ from EVENT_MAX_PER_HOUR: `max` entries per lane and hour, and above it at most one entry per
@@ -2279,7 +2299,7 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   if (isX402 && !host) return not(`the URL is not a plain https URL (sessions and grants cover https only; plain http only for a loopback host with LEEWAY_SESSION_HTTP_LOOPBACK=on; no credentials in the URL)`);
   // each session and grant that names the merchant, with its own reason (the agent sees why every one of them did not apply)
   // a record signed with another key than the owner key Leeway trusts (a key file swapped or made by the agent) says so
-  const statusText = (x, label) => `${label} ${x.id} is ${x.status.replace('_', ' ')}${x.why ? ` (${x.why})` : x.status === 'unsigned' && ownerKeyConfigured() ? (x.signed_via === 'owner' ? ' (signed with a key that is not the owner key Leeway trusts)' : ' (no valid owner signature)') : ''}`;
+  const statusText = (x, label) => `${label} ${x.id} is ${x.status.replace('_', ' ')}${x.why ? ` (${x.why})` : x.status === 'unsigned' && ownerKeyConfigured() ? (ownerKeyRefusedWhy() && x.signed_via === 'owner' ? ' (key-signed records count for nothing while an owner key change is held: see `leeway-mcp owner-key changes`)' : x.signed_via === 'owner' ? ' (signed with a key that is not the owner key Leeway trusts)' : ' (no valid owner signature)') : ''}`;
   const sessionWhy = (s) => {
     if (host && !s.merchants.some((m) => sessionMerchantMatches(m, host))) return `session ${s.id} names ${s.merchants.join(', ')}, not ${host} (host and port must match exactly)`;
     if (s.status !== 'active') return statusText(s, 'session');

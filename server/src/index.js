@@ -94,7 +94,7 @@ import { initWallet, loadAccount, execution, keyFile, signerSettings } from './w
 import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
-import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile } from './ownerstate.js';
+import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -122,7 +122,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show|changes|confirm <change id> [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show|changes|confirm <change id> [--key-file <file>] | owner-state reset | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
 const TEAM_GRANT_USAGE = {
   grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
@@ -137,7 +137,7 @@ const USAGE = passkeyPreview() ? USAGE_TEAM.replace(' | decision-secret ', ` | $
 // USAGE as one alternative per line, and the lines of one command
 const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
 const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'help', 'version', 'team'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'help', 'version', 'team'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -166,11 +166,13 @@ const OWNER_STATE_CLI = ['approve', 'deny', 'approvals', 'grant', 'grants', 'rev
 let ownerEval = null;
 if (SERVER_CMDS.includes(cmd)) {
   try { ownerEval = evaluateOwnerState({ write: true }); applyOwnerState(ownerEval); } catch (e) {
-    console.error(`[leeway-mcp] refusing to start: the owner state (${ownerStateFile}) cannot be read or written: ${e.message}`);
+    console.error(`[leeway-mcp] refusing to start: the owner state (${ownerStateFile}) cannot be verified, read or written: ${e.message}`);
     process.exit(1);
   }
 } else if (OWNER_STATE_CLI.includes(cmd) && !verifyOnly) {
-  try { ownerEval = evaluateOwnerState(); applyOwnerState(ownerEval, { limits: false }); } catch { /* doctor reports it; the server refuses to start */ }
+  // fail closed: an owner state that cannot be verified lets no key-signed owner action count (doctor reports it; the
+  // server refuses to start)
+  try { ownerEval = evaluateOwnerState(); applyOwnerState(ownerEval, { limits: false }); } catch (e) { refuseOwnerKeyFor(`the owner state cannot be verified: ${e.message}`); }
 }
 // What the server says about the owner state at start, and the alerts it sends (held changes with Confirm buttons in Telegram)
 function ownerStateStartup(logf) {
@@ -578,6 +580,24 @@ switch (cmd) {
   case 'doctor': {
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION, health: argv.includes('--health'), probe: opt('probe') });
+    break;
+  }
+  case 'owner-state': {
+    // the owner's reset (hands-on review 1.5.2, P2-b): a terminal, a typed confirmation, and a loud ledger entry
+    try {
+      if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset   (start over: the next server start anchors the settings it starts with; `owner-key changes` shows the owner state)');
+      if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('owner-state reset is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
+      console.error(`This resets the owner state: ${ownerStateFile} is moved aside, and its copies outside the state folder (with the ledger head they keep) are cleared.`);
+      console.error('The next server start anchors the settings it starts with (owner key, Telegram owner chat, limits, chains), with a WARNING. A held owner change is dropped, not applied.');
+      console.error('The reset is recorded in the ledger and sent to the owner channels. If you did not mean to start over, press Ctrl+C.');
+      const answer = await promptLine('Type "reset owner state" to go on: ');
+      if (answer.trim().toLowerCase() !== 'reset owner state') throw new Error('not reset: nothing was changed');
+      const r = resetOwnerState({ by: 'cli' });
+      const text = `the owner state was reset with \`leeway-mcp owner-state reset\` (ledger entry ${r.entry.seq}). The next server start anchors the settings it starts with. If you did not do this, something running as your OS user (the agent?) did`;
+      await Promise.race([notifyOwner({ html: `<b>Leeway · owner state reset</b>\n${text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [text] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
+      console.log(`Reset: ledger entry ${r.entry.seq} (owner_state_reset) records it.${r.moved ? ` The old owner state is in ${r.moved}.` : ''}${r.cleared.length ? ` Cleared: ${r.cleared.join(', ')}.` : ''}`);
+      console.log('Restart your MCP client: the server anchors the settings it starts with. Create the owner key first if you want one (`leeway-mcp owner-key init`).');
+    } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
   case 'owner-key': {

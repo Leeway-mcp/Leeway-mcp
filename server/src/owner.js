@@ -67,6 +67,7 @@ const configuredPub = pub;
 let trustedFrom = null; // null: the configured key; else why another key (or none) is trusted (ownerstate.js)
 let telegramTrusted = true; // false while the Telegram bot or chat differs from the anchored one (ownerstate.js)
 let heldWhy = null; // why owner actions are refused while a change is held (ownerstate.js), or null
+let keyRefused = null; // why no owner key counts while an owner key change is held (ownerstate.js), or null
 
 // Owner actions without an owner key (1.3.0, after the "agent is also the owner" field test). Without an owner key there
 // is no secret that tells the owner apart from any other process running as the same OS user, so an agent with a shell
@@ -104,6 +105,7 @@ export const ownerProofRequired = () => Boolean(pub) || !unkeyedOptOut;
  * With an owner key, or with the opt-out, it returns (the caller then asks for the passphrase, or warns).
  */
 export function requireOwnerKey(what) {
+  if (keyRefused) throw new Error(`${what} refused: ${keyRefused}`);
   if (heldWhy && !pub && !unkeyedOptOut) throw new Error(`${what} refused: ${heldWhy}`);
   if (!pub && !unkeyedOptOut) throw new Error(`${what} refused: no owner key. ${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`);
 }
@@ -150,15 +152,18 @@ export const parseOwnerPublicKey = (b64) => parsePublic(b64);
  * `from`: where the trusted key comes from (shown by doctor and `owner-key show`); `held`: why owner actions are refused
  * while a change waits for confirmation (null when nothing is held); `telegram`: whether Telegram attestations count.
  */
-export function setTrustedOwner({ key = null, optOut = false, from = null, held = null, telegram = true } = {}) {
+export function setTrustedOwner({ key = null, optOut = false, from = null, held = null, refuseKey = null, telegram = true } = {}) {
   const k = key ? parsePublic(key) : null;
   if (key && !k) throw new Error('the anchored owner key is not a valid Ed25519 public key');
   pub = k;
   unkeyedOptOut = Boolean(optOut) && unkeyedOptOutConfigured;
   trustedFrom = from;
   heldWhy = held;
+  keyRefused = refuseKey ? String(refuseKey) : null;
   telegramTrusted = Boolean(telegram);
 }
+/** Why no owner key counts now (an owner key change is held, or the owner state cannot be verified), or null. */
+export const ownerKeyRefusedWhy = () => keyRefused;
 /** False while the Telegram bot or chat differs from the anchored one: its presses and attestations count for nothing. */
 export const telegramTrustedNow = () => telegramTrusted;
 /** True when decisions must be signed. */
@@ -199,12 +204,19 @@ export async function initOwnerKeyInteractive(prompt = promptPassphrase) {
   return initOwnerKey(pass);
 }
 
+// a key file that is gone says so, and how to recover (hands-on review 1.5.2, P2-b: not a raw ENOENT)
+function readKeyFile(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') throw new Error(`the owner key file ${file} does not exist${pub ? ` (the owner key Leeway trusts is ${ownerKeyFingerprint(ownerPublicKeyB64()).slice(0, 23)}…, from ${ownerKeySource()})` : ''}. Restore it from your backup (--key-file <file> where the command takes it); if the key or its passphrase is lost, run \`leeway-mcp owner-state reset\` in your own terminal to start over (docs/AGENT_PROOF.md)`);
+    throw e;
+  }
+}
 /**
  * Decrypts any key file in the owner key format (team approvals: an approver's own key) without comparing it with the
  * owner key. Throws on a wrong passphrase.
  */
 export function unlockKeyFile(passphrase, file) {
-  const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const d = JSON.parse(readKeyFile(file));
   const k = crypto.scryptSync(String(passphrase).normalize('NFKC'), Buffer.from(d.kdf.salt, 'base64'), 32, { N: d.kdf.N, r: d.kdf.r, p: d.kdf.p, maxmem: SCRYPT.maxmem });
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(d.cipher.iv, 'base64'));
@@ -216,7 +228,8 @@ export function unlockKeyFile(passphrase, file) {
 
 /** Decrypts the owner private key. Throws on a wrong passphrase. */
 export function unlockOwnerKey(passphrase, file = ownerKeyFile) {
-  const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (keyRefused) throw new Error(`refused: ${keyRefused}`);
+  const d = JSON.parse(readKeyFile(file));
   const k = crypto.scryptSync(String(passphrase).normalize('NFKC'), Buffer.from(d.kdf.salt, 'base64'), 32, { N: d.kdf.N, r: d.kdf.r, p: d.kdf.p, maxmem: SCRYPT.maxmem });
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(d.cipher.iv, 'base64'));
@@ -249,7 +262,7 @@ export function proofFor(signer, payload) {
 export function verifyProof(payload, proof) {
   if (!proof || typeof proof.sig !== 'string') return false;
   try {
-    if (proof.via === 'owner') return Boolean(pub) && crypto.verify(null, Buffer.from(canonical(payload)), pub, Buffer.from(proof.sig, 'base64'));
+    if (proof.via === 'owner') return Boolean(pub) && !keyRefused && crypto.verify(null, Buffer.from(canonical(payload)), pub, Buffer.from(proof.sig, 'base64'));
     if (proof.via === 'telegram') {
       const want = attestTelegram(payload);
       return Boolean(want) && want.length === proof.sig.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(proof.sig));

@@ -4,8 +4,9 @@
 //   Windows  %USERPROFILE%\AppData\Local\leeway-mcp  and  %USERPROFILE%\AppData\Roaming\leeway-mcp
 //   macOS    ~/Library/Application Support/leeway-mcp  and  ~/Library/Preferences/leeway-mcp
 //   Linux    ~/.local/state/leeway-mcp  and  ~/.config/leeway-mcp
-// Both are derived from the home folder (not from LOCALAPPDATA / XDG_* variables), one file per ledger, named after the
-// ledger's absolute path. Only the default ledger (no LEEWAY_LEDGER / LEEWAY_LEDGER_LOG) is anchored this way: a custom
+// Both are derived from the home folder (not from LOCALAPPDATA / XDG_* variables), one file per ledger and machine, named
+// after the ledger's absolute path and the host name (a roaming profile or a synced ~/.config carries a copy to another
+// machine, where a ledger with the same path is another ledger: hands-on review 1.5.2, P3-6). Only the default ledger (no LEEWAY_LEDGER / LEEWAY_LEDGER_LOG) is anchored this way: a custom
 // ledger path is a deliberate setup (a Docker volume, a test folder), and its folder is reset with it.
 //
 // What this is: defense in depth. A process that restarts no longer forgets the head it wrote, so a ledger truncated or
@@ -24,7 +25,7 @@ export function anchorDirs(home = os.homedir(), platform = process.platform) {
   return [path.join(home, '.local', 'state', 'leeway-mcp'), path.join(home, '.config', 'leeway-mcp')];
 }
 const norm = (f) => (process.platform === 'win32' ? path.resolve(f).toLowerCase() : path.resolve(f));
-const nameOf = (ledgerFile) => `anchor-${createHash('sha256').update(norm(ledgerFile)).digest('hex').slice(0, 16)}.json`;
+const nameOf = (ledgerFile) => `anchor-${createHash('sha256').update(`${os.hostname()}\n${norm(ledgerFile)}`).digest('hex').slice(0, 16)}.json`;
 /** The anchor files of one ledger. */
 export const anchorFiles = (ledgerFile) => anchorDirs().map((d) => path.join(d, nameOf(ledgerFile)));
 
@@ -56,7 +57,7 @@ function writeOne(f, update) {
   if (!next) return;
   fs.mkdirSync(path.dirname(f), { recursive: true });
   const tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ ...next, ledger: norm(next.ledger) }), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify({ ...next, ledger: norm(next.ledger), host: os.hostname() }), { mode: 0o600 });
   try { fs.renameSync(tmp, f); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
 }
 /**
@@ -81,4 +82,19 @@ export function writeOwnerCopy(ledgerFile, records) {
   for (const f of anchorFiles(ledgerFile)) {
     try { writeOne(f, (cur) => ({ ...cur, v: 1, ledger: ledgerFile, owner: { records } })); } catch { /* best effort */ }
   }
+}
+/**
+ * The owner's reset (`leeway-mcp owner-state reset`): drops the owner state from every copy and sets the head they hold to
+ * `hwm` (the ledger as it is now, the reset entry included). Returns the copies written.
+ */
+export function resetAnchorCopies(ledgerFile, hwm) {
+  const out = [];
+  for (const f of anchorFiles(ledgerFile)) {
+    try { writeOne(f, () => ({ v: 1, ledger: ledgerFile, hwm })); out.push(f); } catch { /* best effort */ }
+  }
+  return out;
+}
+/** Copies of `ledgerFile` that exist but cannot be read or parsed (doctor: a copy made unreadable hides nothing silently). */
+export function unreadableAnchors(ledgerFile) {
+  return anchorFiles(ledgerFile).filter((f) => { try { fs.statSync(f); } catch { return false; } return readOne(f) == null; });
 }

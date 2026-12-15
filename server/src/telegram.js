@@ -21,7 +21,7 @@ import { telegramTrustedNow } from './owner.js';
 import { evaluateOwnerState, applyOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
-const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
+const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID?.trim(); // trimmed like the anchored identity (ownerstate.js telegramIdentity)
 export const telegramEnabled = Boolean(token && chatId);
 const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(35_000),
