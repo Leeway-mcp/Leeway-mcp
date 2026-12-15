@@ -21,7 +21,14 @@ const ENV = {
   ...process.env, LEEWAY_AGENT_KEY: key, LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
   LEEWAY_EXECUTION_CHAINS: 'base-sepolia,base', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_ALLOWLIST: '',
   LEEWAY_APPROVAL_WEBHOOK_SECRET: 'whsec-test-secret',
+  // execution on a chain that is not a testnet (base): since 1.5.2 the owner-key opt-out is refused there (the server does
+  // not start), so this suite runs with a real owner key and signs its CLI decisions with the passphrase (fake terminal)
+  LEEWAY_UNKEYED_OWNER: '', LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'),
 };
+const OWNER_PASS = 'execution suite owner passphrase';
+execFileSync(process.execPath, ['--input-type=module', '-e', "const m = await import('./src/owner.js'); m.initOwnerKey(process.env.OWNER_PASS);"], { env: { ...ENV, OWNER_PASS } });
+const FAKE_TTY = './test/fixtures/fake-tty.mjs';
+const ownerCli = (...args) => execFileSync(process.execPath, ['--import', FAKE_TTY, 'src/index.js', ...args], { env: ENV, encoding: 'utf8', input: `${OWNER_PASS}\n` });
 const USDC_SEPOLIA = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const PAY_TO = '0x2222222222222222222222222222222222222222';
 let failed = 0;
@@ -116,7 +123,7 @@ check('approval_status: pending', st.status === 'pending');
 const early = await call('x402_pay', { url: `${base}/big`, approval_id: pending.approval_id });
 check('using an approval before the owner decides is refused', early.status === 'blocked' && /pending/.test(early.reason));
 
-execFileSync(process.execPath, ['src/index.js', 'approve', pending.approval_id], { env: ENV });
+ownerCli('approve', pending.approval_id);
 const st2 = await call('approval_status', { approval_id: pending.approval_id });
 check('owner approves from the CLI', st2.status === 'approved' && st2.decided_by === 'cli');
 
@@ -132,7 +139,7 @@ check('approval cannot be replayed', replay.status === 'blocked' && /already use
 // spend grant: an x402 approval offers none (the budget-session button is the narrow version), and a grant the owner
 // makes for the host from the CLI covers only https on the default port: never this plain-http merchant on another port
 check('an x402 approval offers no spend grant', st.grantable === false && st.counterparty === new URL(base).hostname);
-const grantOut = execFileSync(process.execPath, ['src/index.js', 'grant', new URL(base).host, '6', '1'], { env: ENV, encoding: 'utf8' });
+const grantOut = ownerCli('grant', new URL(base).host, '6', '1');
 const grantId = grantOut.match(/^(G[0-9A-F]{16})/)?.[1];
 const covered = await call('x402_pay', { url: `${base}/big?grant` });
 check('a grant for the host does not cover plain http on another port: it asks again', Boolean(grantId) && covered.status === 'pending_approval' && !covered.approved_by, `${covered.status} · ${covered.approved_by}`);

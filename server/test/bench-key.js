@@ -23,6 +23,7 @@ const BASE = {
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'),
   LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
   LEEWAY_EXECUTION_CHAINS: 'gnosis', LEEWAY_RPC_GNOSIS: 'http://100.fork.test/', LEEWAY_UNATTENDED: 'deny', STUB_LOG: path.join(dir, 'stub.jsonl'),
+  LEEWAY_UNKEYED_OWNER: '', // gnosis is not a testnet: since 1.5.2 the owner-key opt-out (npm test's default) is refused there; this suite needs no owner action
 };
 for (const k of Object.keys(BASE)) if (/^LEEWAY_(.*_USD|MAX_.*|REQUIRE_APPROVAL|LEDGER_LOG|ACCOUNT|POLICY_FILE|CONTRACT_ALLOWLIST)$/.test(k)) delete BASE[k];
 
