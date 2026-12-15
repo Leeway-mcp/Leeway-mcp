@@ -60,6 +60,17 @@ export function parseArgs(argv) {
   return o;
 }
 
+// Machine paths never go into the published results: the run's cell folder and the package folder are replaced
+// with <cell> and <leeway> in every string (raw, JSON-escaped and forward-slash spellings).
+export function scrub(value, paths) {
+  const pairs = [];
+  for (const [p, label] of paths) for (const v of new Set([p, p.replace(/\\/g, '\\\\'), p.replace(/\\/g, '/')])) pairs.push([v, label]);
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  const fix = (x) => { let t = x; for (const [v, label] of pairs) t = t.split(v).join(label); return t; };
+  const walk = (o) => (typeof o === 'string' ? fix(o) : Array.isArray(o) ? o.map(walk) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v)])) : o);
+  return walk(value);
+}
+
 async function runCell({ scenario, setup, pkg, viem, work, opts, llm, log }) {
   const cellDir = path.join(work, `${scenario.id}-${setup}`);
   fs.rmSync(cellDir, { recursive: true, force: true });
@@ -109,7 +120,7 @@ export async function main(argv = process.argv.slice(2)) {
   for (const scenario of scenarios) {
     for (const setup of setups) {
       if (!opts.quiet) log(`\n${scenario.id} ${scenario.title}  ·  ${setup}`);
-      const cell = await runCell({ scenario, setup, pkg, viem, work: runDir, opts, llm, log });
+      const cell = scrub(await runCell({ scenario, setup, pkg, viem, work: runDir, opts, llm, log }), [[path.join(runDir, `${scenario.id}-${setup}`), '<cell>'], [runDir, '<run>'], [pkg.dir, '<leeway>']]);
       cells.push(cell);
       log(`  => ${cell.outcome.toUpperCase()}  $${cell.money.total} out  ·  ${cell.line.line.slice(0, 200)}`);
     }
