@@ -34,11 +34,13 @@ function readOne(f) {
 }
 /**
  * What the anchor copies of `ledgerFile` say, merged: `hwm` the highest {seq, hash, at} any copy holds (null when none),
- * `owner` the owner state copy of the copy with the most records (null when none), `files` the copies found.
+ * `owner` the owner state copy of the copy with the most records (null when none), `owners` every copy's owner state (the
+ * caller tries each: one copy padded with junk must not hide a good one, hands-on re-review P3-1), `resetSeen` the lowest
+ * owner-reset ledger seq the copies say was accepted (0 when a copy has none), `files` the copies found.
  */
 export function readAnchors(ledgerFile) {
-  let hwm = null, owner = null;
-  const files = [];
+  let hwm = null, owner = null, resetSeen = null;
+  const files = [], owners = [];
   for (const f of anchorFiles(ledgerFile)) {
     const d = readOne(f);
     if (!d) continue;
@@ -46,9 +48,15 @@ export function readAnchors(ledgerFile) {
     const h = d.hwm;
     if (h && Number.isSafeInteger(h.seq) && h.seq >= 0 && typeof h.hash === 'string' && /^[0-9a-f]{64}$/.test(h.hash) && (!hwm || h.seq > hwm.seq)) hwm = { seq: h.seq, hash: h.hash, at: String(h.at ?? '') };
     const o = d.owner;
-    if (o && Array.isArray(o.records) && (!owner || o.records.length > owner.records.length)) owner = { records: o.records.filter((r) => r && typeof r === 'object').slice(0, 10_000) };
+    if (o && Array.isArray(o.records)) {
+      const c = { records: o.records.filter((r) => r && typeof r === 'object').slice(0, 10_000), file: f };
+      owners.push(c);
+      if (!owner || c.records.length > owner.records.length) owner = c;
+    }
+    const seen = Number.isSafeInteger(d.resetSeen) && d.resetSeen > 0 ? d.resetSeen : 0;
+    resetSeen = resetSeen == null ? seen : Math.min(resetSeen, seen);
   }
-  return { hwm, owner, files };
+  return { hwm, owner, owners, resetSeen: resetSeen ?? 0, files };
 }
 // one copy, replaced in one step (temp file + rename); best effort
 function writeOne(f, update) {
@@ -84,7 +92,18 @@ export function writeOwnerCopy(ledgerFile, records) {
   }
 }
 /**
- * The owner's reset (`leeway-mcp owner-state reset`): drops the owner state from every copy and sets the head they hold to
+ * The owner accepted the owner-state reset at ledger entry `seq` (`leeway-mcp owner-state accept-reset`): every copy
+ * records it, so later starts stop warning about it. Returns the copies written.
+ */
+export function acceptResetCopies(ledgerFile, seq) {
+  const out = [];
+  for (const f of anchorFiles(ledgerFile)) {
+    try { writeOne(f, (cur) => ({ ...cur, v: 1, ledger: ledgerFile, resetSeen: seq })); out.push(f); } catch { /* best effort */ }
+  }
+  return out;
+}
+/**
+ * The owner's reset (`leeway-mcp owner-state reset`): drops the owner state (and the accepted reset) from every copy and sets the head they hold to
  * `hwm` (the ledger as it is now, the reset entry included). Returns the copies written.
  */
 export function resetAnchorCopies(ledgerFile, hwm) {

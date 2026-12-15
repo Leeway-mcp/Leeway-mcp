@@ -33,7 +33,7 @@ import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
-import { evaluateOwnerState, heldLine, describe as describeOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState } from './ownerstate.js';
 import { unreadableAnchors } from './anchorstore.js';
 import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 import { otelSettings, otelSourceEnv, otelStats, readOtelStatus, otelActiveSettings } from './otel.js';
@@ -703,10 +703,13 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const ev = evaluateOwnerState();
     if (ev.anchoredNow) warn('owner state', `not anchored yet (the server anchors what it starts with at its first start, in ${ev.file}): ${describeOwnerState(ev.configured)}`, 'start the server once with the settings you chose, before the agent has a shell');
     else ok('owner state', `anchored ${String(ev.anchor?.at ?? '').slice(0, 16).replace('T', ' ')} UTC${ev.anchor?.onUsedLedger ? ' on a ledger that already had entries' : ''}${ev.corroborated ? ' · matches the ledger' : ' · not checked against the ledger (custom ledger path)'} · in force: ${describeOwnerState(ev.recorded?.accepted ?? ev.accepted)}${ev.history.length > 1 ? ` · ${ev.history.length - 1} change(s) since: ${ev.history.slice(1).map((x) => x.how).join(', ')}` : ''}`);
-    const fixHeld = 'confirm it with `leeway-mcp owner-key confirm <id>` (anchored owner key) or the Telegram owner chat, or put the settings back; if you did not make it, see docs/AGENT_PROOF.md';
     if (ev.history.some((x) => x.how === 'adopted')) warn('owner state', 'the first owner key was accepted without confirmation (this install had no owner key and no Telegram owner chat): if you did not create it, the agent is the owner', 'see docs/AGENT_PROOF.md: create the owner key yourself before the agent has a shell, pin LEEWAY_OWNER_PUBKEY, and isolate the agent');
     for (const w of ev.warnings) warn('owner state', w, 'if you did not reset or upgrade Leeway, see docs/AGENT_PROOF.md');
-    for (const h of ev.recordedHeld) bad('owner change', heldLine(h), fixHeld);
+    // a held change keeps the anchored settings in force: a problem to look at, but not what makes a container unhealthy
+    // (--health; hands-on re-review P2). A start with the anchored settings withdraws it
+    for (const h of ev.recordedHeld) (health ? warn : bad)('owner change', heldLine(h), heldAdvice(h));
+    // every owner-state reset stays visible (hands-on re-review P1): an agent can append one and anchor its own settings
+    if (ev.reset) warn('owner state reset', `${String(ev.reset.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${ev.reset.seq}${ev.reset.by ? `, by ${ev.reset.by}` : ''}); anchored after it: ${ev.recorded?.accepted ? describeOwnerState(ev.recorded.accepted) : 'nothing yet'} · ${ev.reset.accepted ? 'accepted with `owner-state accept-reset`' : 'NOT accepted yet: every server start warns about it'}`, ev.reset.accepted ? 'if you did not reset the owner state, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md' : 'if you reset it and these are your settings, run `leeway-mcp owner-state accept-reset` in your own terminal; if you did not, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md');
     // what this command's own settings (the terminal's, not the MCP client's) would change: shown, not a problem
     const mine = ev.held.filter((h) => !ev.recordedHeld.some((x) => x.nonce === h.nonce));
     if (mine.length && !ev.anchoredNow) warn('owner settings', `the settings this command sees differ from the anchored ones; a server started with them would hold: ${mine.flatMap((h) => h.items).join('; ')}`, 'nothing to do if the server runs with other settings (the MCP client config); otherwise see the owner change rows');

@@ -86,6 +86,7 @@ import './new-entry.js'; // `leeway-mcp new`: copy a starter template, offline, 
 import './load-config.js'; // first: the config file fills process.env before any module reads it
 import http from 'node:http';
 import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -95,7 +96,7 @@ import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor } from './ownerstate.js';
+import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -123,7 +124,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show|changes|confirm <change id> [--key-file <file>] | owner-state reset | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
 const TEAM_GRANT_USAGE = {
   grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
@@ -166,7 +167,9 @@ const SERVER_CMDS = ['stdio', 'http', 'proxy', 'firewall'];
 const OWNER_STATE_CLI = ['approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions'];
 let ownerEval = null;
 if (SERVER_CMDS.includes(cmd)) {
-  try { ownerEval = evaluateOwnerState({ write: true }); applyOwnerState(ownerEval); } catch (e) {
+  // read only here: a server that then refuses to start on its own settings writes nothing (hands-on re-review P3-3);
+  // commitOwnerState() records it once the server's settings passed their checks
+  try { ownerEval = evaluateOwnerState(); applyOwnerState(ownerEval); } catch (e) {
     console.error(`[leeway-mcp] refusing to start: the owner state (${ownerStateFile}) cannot be verified, read or written: ${e.message}`);
     process.exit(1);
   }
@@ -175,9 +178,22 @@ if (SERVER_CMDS.includes(cmd)) {
   // server refuses to start)
   try { ownerEval = evaluateOwnerState(); applyOwnerState(ownerEval, { limits: false }); } catch (e) { refuseOwnerKeyFor(`the owner state cannot be verified: ${e.message}`); }
 }
+// The server's start, once its own settings passed their checks: anchors, records tightenings and held changes, withdraws
+// held changes when it starts with the anchored settings. The firewall proxy (`follow`) only anchors a state folder nobody
+// anchored yet and otherwise records nothing (hands-on re-review P2: its firewall.env must not hold changes for everyone).
+function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
+  try { ownerEval = evaluateOwnerState({ write: true, follow }); applyOwnerState(ownerEval); } catch (e) {
+    console.error(`${prefix} refusing to start: the owner state (${ownerStateFile}) cannot be verified, read or written: ${e.message}`);
+    process.exit(1);
+  }
+}
 // What the server says about the owner state at start, and the alerts it sends (held changes with Confirm buttons in Telegram)
 function ownerStateStartup(logf) {
   if (!ownerEval) return;
+  // a ledger that went backwards is said at start too, not only per call and in doctor (hands-on re-review P3-4); the
+  // Telegram kind is said by startAnchor
+  const rw = ledgerRewind();
+  if (rw.rewound && rw.kind !== 'telegram') logf(`WARNING: LEDGER WENT BACKWARDS: ${rw.detail}. Spending stops until this is resolved: ${rw.fix}`);
   for (const w of ownerEval.warnings) logf(`WARNING: ${w}`);
   for (const h of ownerEval.held) logf(`WARNING: ${heldLine(h)}`);
   for (const n of ownerEval.notes) logf(n);
@@ -186,7 +202,7 @@ function ownerStateStartup(logf) {
     const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     notifyOwner({ html: `<b>Leeway · owner settings</b>\n${alerts.map(esc).join('\n\n')}`, webhook: { type: 'owner_alert', alerts } }).catch(() => {});
   }
-  for (const r of ownerEval.newlyHeld) notifyOwnerChange(ownerEval.held.find((h) => h.change === r.change) ?? r).catch(() => {});
+  for (const r of ownerEval.follow ? [] : ownerEval.newlyHeld) notifyOwnerChange(ownerEval.held.find((h) => h.change === r.change) ?? r).catch(() => {});
   watchOwnerKeyFile(ownerKeyFile, (t) => {
     logf(`WARNING: ${t}`);
     notifyOwner({ html: `<b>Leeway · owner key</b>\n${t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [t] } }).catch(() => {});
@@ -586,7 +602,33 @@ switch (cmd) {
   case 'owner-state': {
     // the owner's reset (hands-on review 1.5.2, P2-b): a terminal, a typed confirmation, and a loud ledger entry
     try {
-      if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset   (start over: the next server start anchors the settings it starts with; `owner-key changes` shows the owner state)');
+      if (argv[1] === 'accept-reset') {
+        // the owner accepts an owner-state reset the ledger records: until then every server start warns and alerts
+        // (hands-on re-review P1: a reset an agent appended is never silent)
+        if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('owner-state accept-reset is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
+        const ev = evaluateOwnerState();
+        if (!ev.reset) throw new Error('the ledger records no owner-state reset (or it uses a custom LEEWAY_LEDGER path): nothing to accept');
+        if (ev.reset.accepted) throw new Error(`the owner-state reset at ledger entry ${ev.reset.seq} was accepted already`);
+        const acc = ev.recorded?.accepted;
+        console.error(`The owner state was reset at ${String(ev.reset.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${ev.reset.seq}${ev.reset.by ? `, by ${ev.reset.by}` : ''}).`);
+        console.error(`Anchored after it, and in force: ${acc ? describeOwnerState(acc) : 'nothing yet (start the server first)'}`);
+        console.error('If you did not reset it yourself, or these are not your settings, press Ctrl+C: something running as your OS user (the agent?) did it (docs/AGENT_PROOF.md).');
+        if (!acc) throw new Error('nothing is anchored since the reset: start the server once with your settings, then run this again');
+        const answer = await promptLine('Type "accept reset" to go on: ');
+        if (answer.trim().toLowerCase() !== 'accept reset') throw new Error('not accepted: nothing was changed');
+        if (acc.owner.mode === 'key') {
+          const keyFile = opt('key-file') || ownerKeyFile;
+          const key = unlockKeyFile(await promptPassphrase(`Passphrase of the owner key anchored after the reset (${keyFile}): `), keyFile);
+          const pubB64 = crypto.createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64');
+          if (pubB64 !== acc.owner.key) throw new Error(`this key (${ownerKeyFingerprint(pubB64).slice(0, 23)}) is not the owner key anchored after the reset (${ownerKeyFingerprint(acc.owner.key).slice(0, 23)}): if that is not your key, the agent anchored its own; see docs/AGENT_PROOF.md`);
+        }
+        const r = acceptOwnerReset({ by: 'cli' });
+        const text = `the owner-state reset at ledger entry ${r.seq} was accepted with \`leeway-mcp owner-state accept-reset\`; in force: ${describeOwnerState(acc)}. If you did not do this, something running as your OS user (the agent?) did`;
+        await Promise.race([notifyOwner({ html: `<b>Leeway · owner state reset accepted</b>\n${text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [text] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
+        console.log(`Accepted: the reset at ledger entry ${r.seq} no longer warns at start (doctor keeps a row for it). Recorded in ${r.copies.join(' and ')} and in the ledger.`);
+        break;
+      }
+      if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset | accept-reset [--key-file <file>]   (reset: start over, the next server start anchors the settings it starts with; accept-reset: stop the start warning about a reset you made; `owner-key changes` shows the owner state)');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('owner-state reset is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       console.error(`This resets the owner state: ${ownerStateFile} is moved aside, and its copies outside the state folder (with the ledger head they keep) are cleared.`);
       console.error('The next server start anchors the settings it starts with (owner key, Telegram owner chat, limits, chains), with a WARNING. A held owner change is dropped, not applied.');
@@ -597,14 +639,31 @@ switch (cmd) {
       const text = `the owner state was reset with \`leeway-mcp owner-state reset\` (ledger entry ${r.entry.seq}). The next server start anchors the settings it starts with. If you did not do this, something running as your OS user (the agent?) did`;
       await Promise.race([notifyOwner({ html: `<b>Leeway · owner state reset</b>\n${text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [text] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
       console.log(`Reset: ledger entry ${r.entry.seq} (owner_state_reset) records it.${r.moved ? ` The old owner state is in ${r.moved}.` : ''}${r.cleared.length ? ` Cleared: ${r.cleared.join(', ')}.` : ''}`);
-      console.log('Restart your MCP client: the server anchors the settings it starts with. Create the owner key first if you want one (`leeway-mcp owner-key init`).');
+      console.log('Restart your MCP client: the server anchors the settings it starts with. Create the owner key first if you want one (`leeway-mcp owner-key init`). Every start then warns about the reset until you run `leeway-mcp owner-state accept-reset`.');
       if (anchorConfigured()) console.log('The ledger head pinned in your Telegram owner chat is not reset (anything running as your OS user could run this command): if it names a later entry than this ledger has, or another owner key, unpin the "Leeway ledger anchor" message there yourself before you restart.');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
   case 'owner-key': {
     try {
-      if (argv[1] === 'init') {
+      if (argv[1] === 'init' && argv.includes('--rotate')) {
+        // a new owner key next to the anchored one (hands-on re-review P3-2): the switch is a held owner change, confirmed
+        // with the OLD key or the Telegram owner chat; the old key stays trusted until then
+        const out = opt('out');
+        if (!out) throw new Error('usage: leeway-mcp owner-key init --rotate --out <new key file>   (a new file: the current key file stays, it confirms the switch)');
+        if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('the owner passphrase is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
+        const pass = await promptPassphrase('New owner passphrase (10+ chars): ');
+        if (pass !== await promptPassphrase('Repeat it: ')) throw new Error('the passphrases differ');
+        const k = initOwnerKey(pass, path.resolve(out));
+        console.log(`New owner key created: ${k.file}`);
+        console.log(`  public key ${k.publicKey}`);
+        console.log(`  fingerprint ${ownerKeyFingerprint(k.publicKey)}`);
+        console.log('To switch to it:');
+        console.log(`  1. In EVERY MCP client config (and firewall.env / leeway.env): LEEWAY_OWNER_KEY_FILE=${k.file} and LEEWAY_OWNER_PUBKEY=${k.publicKey}`);
+        console.log('  2. Restart: the server holds the key change (owner change C...; `leeway-mcp owner-key changes` lists it). Until it is confirmed, no owner key counts in a process with the new settings; Telegram buttons still work.');
+        console.log(`  3. Confirm it with the OLD key: leeway-mcp owner-key confirm <id> --key-file ${ownerKeyFile}  (or the Confirm button in the Telegram owner chat), then restart.`);
+        console.log('  4. Keep the old key file until the change is confirmed; then you may delete it.');
+      } else if (argv[1] === 'init') {
         const k = await initOwnerKeyInteractive();
         console.log(`Owner key created: ${k.file}`);
         console.log(`  public key ${k.publicKey}`);
@@ -636,7 +695,7 @@ switch (cmd) {
   fingerprint ${ownerKeyFingerprint(ownerPublicKeyB64())} (SHA-256 of the public key)` : unkeyedOwnerActions()
           ? `${NO_OWNER_KEY_WARNING} (${UNKEYED_ENV}=${UNKEYED_VALUE} is set). Run \`leeway-mcp owner-key init\` in your own terminal.`
           : `${NO_OWNER_KEY_WARNING} by editing Leeway's settings and files. Approve, grant and session start are refused without one: ${OWNER_KEY_HINT}.`);
-      } else throw new Error('usage: leeway-mcp owner-key init | show | changes | confirm <change id> [--key-file <file>]');
+      } else throw new Error('usage: leeway-mcp owner-key init [--rotate --out <new key file>] | show | changes | confirm <change id> [--key-file <file>]');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
@@ -1218,6 +1277,7 @@ switch (cmd) {
     const { proxySettings, startProxy } = await import('./firewall.js');
     const s = proxySettings(process.env, { upstream: opt('upstream'), host: opt('host'), port: opt('port'), chain: opt('chain') });
     if (s.errors.length) { console.error(`[leeway-firewall] refusing to start:\n  ${s.errors.join('\n  ')}`); process.exit(1); }
+    commitOwnerState('[leeway-firewall]', { follow: true });
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
     await startAnchor({ log: (l) => console.error(`[leeway-firewall] ${l}`) }); // tganchor.js, before the first request
     try { await startProxy(s, { version: VERSION }); } catch (e) { console.error(`[leeway-firewall] refusing to start: ${e.message}`); process.exit(1); }
@@ -1230,6 +1290,7 @@ switch (cmd) {
     // multi-agent mode: this stdio process is one registered agent (LEEWAY_AGENT_ID), with its own tools and limits
     let agent;
     try { agent = stdioAgent(); } catch (e) { console.error(`[leeway-mcp] refusing to start: ${e.message}`); process.exit(1); }
+    commitOwnerState();
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment; before the tools are registered
     // elicit: chat-client approvals (preview, elicit.js) are a stdio-only feature; HTTP mode never sends them
     const server = createServer({ agent, elicit: true, log });
@@ -1257,8 +1318,10 @@ function promptLine(question) {
     input.setRawMode(true); input.resume(); input.setEncoding('utf8');
     const done = (err) => { input.setRawMode(false); input.pause(); input.removeListener('data', on); process.stderr.write('\n'); err ? reject(err) : resolve(s); };
     const on = (ch) => {
-      for (const c of ch) {
-        if (c === '\r' || c === '\n') return done();
+      for (let i = 0; i < ch.length; i++) {
+        const c = ch[i];
+        // what follows the line (typed ahead, or pasted with it) stays for the next prompt
+        if (c === '\r' || c === '\n') { const rest = ch.slice(i + (c === '\r' && ch[i + 1] === '\n' ? 2 : 1)); done(); if (rest) input.unshift(rest, 'utf8'); return; }
         if (c === '\u0003') return done(new Error('cancelled'));
         if (c === '\u007f' || c === '\b') { if (s) { s = s.slice(0, -1); process.stderr.write('\b \b'); } } else { s += c; process.stderr.write(c); }
       }
@@ -1337,6 +1400,7 @@ async function serveHttp() {
   } else if (!agentToken || agentToken.length < 16) { log('refusing to start: set LEEWAY_HTTP_TOKEN (16+ chars) for agent access'); process.exit(1); }
   if (adminToken && agentToken && adminToken === agentToken) { log('refusing to start: LEEWAY_ADMIN_TOKEN must differ from LEEWAY_HTTP_TOKEN, or the agent could approve its own spends'); process.exit(1); }
   if (adminToken && adminToken.length < 16) { log('refusing to start: LEEWAY_ADMIN_TOKEN is shorter than 16 characters; use a long random token (openssl rand -hex 24) or unset it'); process.exit(1); }
+  commitOwnerState();
 
   const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '');

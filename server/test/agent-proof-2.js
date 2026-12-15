@@ -193,6 +193,29 @@ const CHECK = (extra = '') => `const { checkAnchor } = await import('SRC/tgancho
   check('the owner unpins the anchor message: no Telegram rewind any more', free.state === 'none' && free.rw?.kind !== 'telegram', JSON.stringify(free).slice(0, 200));
 }
 
+/* ---------- 3c. a forged reset + anchor under the same owner key shows up against the pin (re-review B4a) ---------- */
+{
+  // The agent keeps the owner key but raises the limits: it writes a one-line owner state with its settings and appends
+  // `owner_state_reset` and `owner_state_anchored` (naming that state) to the ledger. The pin names the owner state chain
+  // head the owner had: the start says, in the log and in the owner chat, that the owner settings were anchored anew.
+  const PASS = 'owner passphrase 4444';
+  const H = home('forged-reset');
+  fs.mkdirSync(H.d, { recursive: true });
+  script(H.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)})));`);
+  await serve(H.tg);
+  const line = pinnedLine(H) ?? '';
+  check('setup: the pin also names the owner state chain head (o + 16 hex)', / k[0-9a-f]{16} o[0-9a-f]{16} /.test(line), line.slice(0, 160));
+  const loose = { ...H.tg, LEEWAY_DAILY_LIMIT_USD: '5000', LEEWAY_PER_TX_LIMIT_USD: '1000', LEEWAY_REQUIRE_APPROVAL: 'false' };
+  script(loose, `import { configuredState, stateHash, fold, ownerStateFile } from 'SRC/ownerstate.js'; import fs from 'node:fs';
+    const s = configuredState(); const r = { v: 1, at: '2026-12-01T00:00:00.000Z', kind: 'anchor', state: s, hash: stateHash(s) };
+    fs.writeFileSync(ownerStateFile, JSON.stringify(r) + '\\n'); const p = await import('SRC/policy.js');
+    p.recordEvent('owner_state_reset', { by: 'cli', reason: 'reset' }); p.recordEvent('owner_state_anchored', { target: fold([r]).head, reason: 'anchored' }); console.log('{}');`);
+  const before = calls(H, 'sendMessage');
+  const s = await serve(loose);
+  const sent = mockState(H).calls.filter((c) => c.method === 'sendMessage').slice(before).map((c) => c.body.text).join('\n');
+  check('the start warns that the owner settings were anchored anew since the pin, in the log and in the owner chat', /WARNING: [^\n]*owner settings were anchored anew since the ledger head was pinned/.test(s.err) && /owner settings were anchored anew/.test(sent), `${(s.err.match(/WARNING: [^\n]*anchored anew[^\n]*/) ?? [''])[0].slice(0, 160)} · ${sent.slice(0, 120)}`);
+}
+
 /* ---------- 4. pins that do not count: another ledger, a bad MAC, another sender; a held Telegram change ---------- */
 {
   const H = home('foreign');

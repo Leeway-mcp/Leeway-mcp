@@ -26,12 +26,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { policy, recordEvent, stateFiles, HWM_ON, withLock, recordOwnerReset } from './policy.js';
 import { execution } from './wallet.js';
 import { CHAINS } from './data.js';
-import { readAnchors, writeOwnerCopy, anchorFiles, anchorDirs, resetAnchorCopies } from './anchorstore.js';
+import { readAnchors, writeOwnerCopy, anchorFiles, anchorDirs, resetAnchorCopies, acceptResetCopies } from './anchorstore.js';
 import {
-  configuredOwnerKeyB64, unkeyedOptOutConfiguredNow, parseOwnerPublicKey, setTrustedOwner, ownerKeyFingerprint, UNKEYED_ENV, UNKEYED_VALUE,
+  configuredOwnerKeyB64, unkeyedOptOutConfiguredNow, parseOwnerPublicKey, setTrustedOwner, setOwnerChain, ownerKeyFingerprint, UNKEYED_ENV, UNKEYED_VALUE,
 } from './owner.js';
 
 const env = process.env;
@@ -212,13 +213,16 @@ export function readRecords(file = ownerStateFile) {
  */
 export function fold(records, { tgNow = telegramIdentity() } = {}) {
   let acc = null, accHash = null, anchor = null, head = null, anchorHead = null;
-  const heldByNonce = new Map(), rejected = new Set(), used = new Set(), ignored = [], history = [], heads = new Set();
+  const heldByNonce = new Map(), rejected = new Set(), used = new Set(), withdrawn = new Set(), ignored = [], history = [], heads = new Set();
   const take = (r, s, how) => { acc = s; accHash = stateHash(s); head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null }); };
-  const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) ? h : null; };
+  const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) && !withdrawn.has(r.nonce) ? h : null; };
   for (const r of records) {
     const s = r.state;
     if (r.kind === 'anchor') { if (!acc && validState(s)) { anchor = r; take(r, s, 'anchored'); anchorHead = head; } else if (acc) ignored.push({ r, why: 'a second anchor' }); continue; }
     if (r.kind === 'held' && typeof r.change === 'string' && typeof r.nonce === 'string' && /^[0-9a-f]{16}$/.test(r.nonce)) { if (!heldByNonce.has(r.nonce)) heldByNonce.set(r.nonce, r); continue; }
+    // a held change withdrawn (a start with the anchored settings: whoever asked for it has put the settings back). Needs no
+    // proof: it only drops a pending loosening, and never moves the state (hands-on re-review P2)
+    if (r.kind === 'withdrawn' && typeof r.nonce === 'string' && heldByNonce.has(r.nonce)) { withdrawn.add(r.nonce); continue; }
     if (!acc) { ignored.push({ r, why: 'before the anchor' }); continue; }
     if (r.kind === 'rejected') { const h = answers(r); if (h && proofOk(acc, changePayload(h, 'reject'), r.proof, tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
     if (!validState(s) || r.from !== accHash || stateHash(s) !== r.to) { ignored.push({ r, why: 'does not follow the anchored state' }); continue; }
@@ -230,7 +234,7 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
   }
   // the held records that wait at the current head (a change held earlier, before the state moved, is stale)
   const held = new Map();
-  for (const h of heldByNonce.values()) if (h.base === head && h.from === accHash && !used.has(h.nonce)) held.set(h.nonce, h);
+  for (const h of heldByNonce.values()) if (h.base === head && h.from === accHash && !used.has(h.nonce) && !withdrawn.has(h.nonce)) held.set(h.nonce, h);
   return { accepted: acc, acceptedHash: accHash, anchor, anchorHead, head, heads, held, rejected, ignored, history };
 }
 
@@ -244,20 +248,35 @@ const ledgerEntries = () => { try { return fs.statSync(ledgerLog).size > 0; } ca
 // ledger recorded since the last owner reset, in order. The first is the anchor's.
 const CORROBORATE = HWM_ON;
 const HEAD_RE = /^[0-9a-f]{64}$/;
+// The ledger's lines that mention `needle`, read in 1 MiB chunks (not the whole file at once: the ledger can be large and
+// a container has 512 MB; hands-on re-review P3-5)
+function forEachLedgerLine(file, needle, fn) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return; }
+  try {
+    const buf = Buffer.alloc(1 << 20), dec = new StringDecoder('utf8'); // a character split between chunks stays whole
+    let rest = '';
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (!n) break;
+      const parts = (rest + dec.write(buf.subarray(0, n))).split('\n');
+      rest = parts.pop();
+      for (const l of parts) if (l.includes(needle)) fn(l);
+    }
+    if (rest && rest.includes(needle)) fn(rest);
+  } finally { fs.closeSync(fd); }
+}
 export function ledgerOwnerHeads(file = ledgerLog) {
-  let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch { /* no ledger yet */ }
-  let anchor = null, heads = [], resetAt = null;
-  for (const line of text.split('\n')) {
-    if (!line.includes('"owner_state_')) continue;
-    let e; try { e = JSON.parse(line); } catch { continue; }
-    if (e?.kind === 'owner_state_reset') { anchor = null; heads = []; resetAt = e.at ?? null; continue; }
+  let anchor = null, heads = [], resetAt = null, resetSeq = null, resetBy = null;
+  forEachLedgerLine(file, '"owner_state_', (line) => {
+    let e; try { e = JSON.parse(line); } catch { return; }
+    if (e?.kind === 'owner_state_reset') { anchor = null; heads = []; resetAt = e.at ?? null; resetSeq = Number.isSafeInteger(e.seq) ? e.seq : null; resetBy = e.by ?? null; return; }
     if ((e?.kind === 'owner_state_anchored' || e?.kind === 'owner_state_changed') && HEAD_RE.test(String(e.target ?? ''))) {
       if (e.kind === 'owner_state_anchored' && !anchor) anchor = e.target;
       if (anchor) heads.push(e.target);
     }
-  }
-  return { anchor, heads, resetAt };
+  });
+  return { anchor, heads, resetAt, resetSeq, resetBy };
 }
 // why `records` do not match what the ledger recorded, or null when they do
 function mismatch(records, L) {
@@ -285,21 +304,27 @@ function recordHead(kind, head, reason) {
 export function evaluateOwnerState(opts = {}) {
   return opts.write ? withLock(() => evaluateUnlocked(opts)) : evaluateUnlocked(opts);
 }
-function evaluateUnlocked({ write = false, now = Date.now(), file = ownerStateFile } = {}) {
+function evaluateUnlocked({ write = false, follow = false, now = Date.now(), file = ownerStateFile } = {}) {
   const cur = configuredState();
   const curHash = stateHash(cur);
   let { records, bad, missing } = readRecords(file);
   const notes = [], warnings = [];
   const at = new Date(now).toISOString();
   const copies = HWM_ON ? anchorFiles(ledgerLog) : [];
+  // `follow` (the firewall proxy): it anchors a state folder nobody anchored yet, and otherwise only reads: it runs with the
+  // stricter of anchored and its own settings and records nothing (a firewall.env that differs from leeway.env must not
+  // hold or tighten the owner state for every client: hands-on re-review P2)
+  const record = write && !follow;
+  const L = CORROBORATE ? ledgerOwnerHeads() : null;
+  let reset = null;
   if (CORROBORATE) {
-    const L = ledgerOwnerHeads();
     if (L.anchor) {
       const why = mismatch(records, L);
       if (why) {
-        // the copy outside the state folder, when it matches the ledger: restore it (a deleted, emptied or replaced file)
-        const copy = readAnchors(ledgerLog).owner;
-        if (copy && !mismatch(copy.records, L)) {
+        // a copy outside the state folder that matches the ledger: restore it (a deleted, emptied or replaced file). Every
+        // copy is tried, not only the longest (hands-on re-review P3-1)
+        const copy = readAnchors(ledgerLog).owners.find((c) => !mismatch(c.records, L));
+        if (copy) {
           warnings.push(`the owner state file ${file} was ${missing ? 'deleted' : `replaced or edited (${why})`}; Leeway restored it from its copy outside the state folder (${copies.join(', ')}), which matches the ledger. If you did not do this, something running as your OS user (the agent?) tried to change what the owner set up. To start over on purpose: ${RESET_HOW}`);
           records = copy.records;
           if (write) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 }); recordEvent('owner_state_restored', { reason: `owner state file ${missing ? 'deleted' : 'replaced or edited'}; restored from the copy outside the state folder` }); }
@@ -318,13 +343,13 @@ function evaluateUnlocked({ write = false, now = Date.now(), file = ownerStateFi
   let f = fold(records);
   let anchoredNow = false;
   const newlyHeld = [];
-  // a record this process only computed (it does not write: doctor, CLI commands) is marked, so doctor can tell what the
-  // server recorded from what its own settings would change
-  const add = (r) => { if (write) appendRecord(r, file); records.push(write ? r : { ...r, computedHere: true }); };
+  // a record this process only computed (it does not write: doctor, CLI commands, the firewall) is marked, so doctor can
+  // tell what the server recorded from what its own settings would change
+  const add = (r, w = record) => { if (w) appendRecord(r, file); records.push(w ? r : { ...r, computedHere: true }); };
   if (!f.accepted) {
     const used = ledgerEntries();
     anchoredNow = true;
-    add({ v: 1, at, kind: 'anchor', state: cur, hash: curHash, ...(used && { onUsedLedger: true }) });
+    add({ v: 1, at, kind: 'anchor', state: cur, hash: curHash, ...(used && { onUsedLedger: true }) }, write);
     f = fold(records);
     const others = otherAnchors();
     if (others.length) warnings.push(`a new owner state was anchored for ${ledgerLog}, but this OS user already has Leeway owner states anchored for ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` (+${others.length - 3})` : ''}. If you did not point Leeway at a new state folder (LEEWAY_LEDGER, HOME or USERPROFILE in the MCP client config), something running as your OS user (the agent?) did, possibly to leave the owner's settings behind`);
@@ -344,39 +369,64 @@ function evaluateUnlocked({ write = false, now = Date.now(), file = ownerStateFi
       add({ v: 1, at, kind: 'adopted', from: stateHash(acc), to: stateHash(s), state: s });
       warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it. If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md`);
       f = fold(records); acc = f.accepted; items = looser(acc, cur);
-      if (write) { recordEvent('owner_key_anchored', { reason: `first owner key ${fp(cur.owner.key)} accepted (no owner key or Telegram owner chat to confirm it)` }); recordHead('owner_state_changed', f.head, `adopted the first owner key ${fp(cur.owner.key)}`); }
+      if (record) { recordEvent('owner_key_anchored', { reason: `first owner key ${fp(cur.owner.key)} accepted (no owner key or Telegram owner chat to confirm it)` }); recordHead('owner_state_changed', f.head, `adopted the first owner key ${fp(cur.owner.key)}`); }
     }
     if (!items.length) {
       if (stateHash(acc) !== curHash) {
         add({ v: 1, at, kind: 'tightened', from: stateHash(acc), to: curHash, state: cur }); f = fold(records); acc = f.accepted;
-        if (write) recordHead('owner_state_changed', f.head, `tightened: ${describe(cur)}`);
+        if (record) recordHead('owner_state_changed', f.head, `tightened: ${describe(cur)}`);
       }
     } else if (acc.owner.mode === 'opt-out' && cur.owner.mode === 'opt-out') {
       add({ v: 1, at, kind: 'unprotected', from: stateHash(acc), to: curHash, state: cur });
       warnings.push(`applied without confirmation because ${UNKEYED_ENV}=${UNKEYED_VALUE} is anchored (nothing is protected): ${items.join('; ')}`);
       f = fold(records); acc = f.accepted;
-      if (write) recordHead('owner_state_changed', f.head, `unprotected (opt-out anchored): ${items.join('; ')}`);
+      if (record) recordHead('owner_state_changed', f.head, `unprotected (opt-out anchored): ${items.join('; ')}`);
     } else {
       const from = stateHash(acc), id = changeId(from, curHash);
       if (![...f.held.values()].some((h) => h.change === id && h.to === curHash)) {
         // held at this head with a fresh nonce: a change held again after the state moved on is a new held record (a new
         // ledger entry and alert, hands-on review P3-1), and only a confirmation of this record moves the state
         const r = { v: 1, at, kind: 'held', change: id, nonce: crypto.randomBytes(8).toString('hex'), base: f.head, from, to: curHash, state: cur, items };
-        add(r); newlyHeld.push(r); f = fold(records);
-        if (write) recordEvent('owner_change_held', { target: id, reason: items.join('; ').slice(0, 160) });
+        add(r); if (record) newlyHeld.push(r); f = fold(records);
+        if (record) recordEvent('owner_change_held', { target: id, reason: items.join('; ').slice(0, 160) });
       }
     }
   }
+  // A start with the anchored settings withdraws the held changes recorded at this state: whoever asked for them has put
+  // the settings back (a limit set back, a client given the owner key settings again), so "undone" means undone and no
+  // stale held change keeps doctor failing (hands-on re-review P2)
+  const withdrawnNow = [];
+  if (record && f.acceptedHash === curHash) {
+    for (const h of [...f.held.values()].filter((x) => !x.computedHere)) {
+      add({ v: 1, at, kind: 'withdrawn', change: h.change, nonce: h.nonce, base: h.base });
+      withdrawnNow.push(h);
+      recordEvent('owner_change_withdrawn', { target: h.change, reason: `this start has the anchored settings: ${(h.items ?? []).join('; ')}`.slice(0, 160) });
+    }
+    if (withdrawnNow.length) {
+      f = fold(records);
+      warnings.push(`held owner change${withdrawnNow.length > 1 ? 's' : ''} ${withdrawnNow.map((h) => h.change).join(', ')} (${withdrawnNow.flatMap((h) => h.items ?? []).join('; ')}) withdrawn: this server starts with the anchored settings. A start with other settings recorded ${withdrawnNow.length > 1 ? 'them' : 'it'}: if another MCP client, the firewall or a container shares this state folder, give it the same owner settings as this one (owner key, Telegram owner chat, limits); if you did not start one, something running as your OS user (the agent?) tried other settings`);
+    }
+  }
   // what the file holds (without the records this process only computed): the state a confirmation must answer
-  const fRec = write ? f : fold(records.filter((r) => !r.computedHere));
-  const view = (ff) => (r) => ({ change: r.change, nonce: r.nonce, base: r.base, at: r.at, items: looser(ff.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: ff.rejected.has(r.nonce), ...(noConfirmer(ff.accepted) && { noConfirmer: true }) });
+  const fRec = fold(records.filter((r) => !r.computedHere));
+  const view = (ff) => (r) => ({ change: r.change, nonce: r.nonce, base: r.base, at: r.at, items: looser(ff.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: ff.rejected.has(r.nonce), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) });
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
   const effective = held.length ? stricterOf(f.accepted, cur) : cur;
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
   // every held change recorded against the anchored state, whatever settings this process has (doctor runs with the
   // terminal's settings, not the MCP client's)
   const recordedHeld = fRec.accepted ? [...fRec.held.values()].filter((r) => !r.computedHere && validState(r.state)).map(view(fRec)) : [];
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head }, configured: cur, effective, held, recordedHeld, notes, warnings, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE };
+  // held changes another start recorded (other settings than this process's): said at start, never applied here
+  if (write) for (const h of recordedHeld.filter((x) => !held.some((y) => y.nonce === x.nonce))) warnings.push(`owner change ${h.change} is held, recorded by a start with other settings than this one (${h.items.join('; ')}); it is not in force. ${heldAdvice(h)}`);
+  // an owner-state reset in the ledger (default ledger path): loud at every start until the owner accepts it, whoever
+  // anchored after it (an agent can append the reset and an anchor of its own: hands-on re-review P1). The copies outside
+  // the state folder keep the reset seq the owner accepted; `owner-state reset` clears it
+  if (CORROBORATE && L.resetSeq) {
+    const seen = readAnchors(ledgerLog).resetSeen;
+    reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
+    if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)`);
+  }
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -410,10 +460,16 @@ export function describe(s) {
 }
 // nothing anchored can confirm a change: no owner key and no Telegram owner chat (a strict install without either)
 const noConfirmer = (acc) => acc.owner.mode !== 'key' && acc.telegram == null;
-const NO_CONFIRMER = (id) => `nothing on this install can confirm it (no owner key and no Telegram owner chat were anchored). If you made this change: run \`leeway-mcp owner-key init\` yourself (it is accepted as the first owner key, with a WARNING and a ledger entry), restart your MCP client, then confirm the change with \`leeway-mcp owner-key confirm <id>\` (\`owner-key changes\` lists it), or set the old value back; if you did not, something running as your OS user (the agent?) changed Leeway's settings (${id}): see docs/AGENT_PROOF.md`;
-const HOW_TO_CONFIRM = (id) => `if you made this change, confirm it with \`leeway-mcp owner-key confirm ${id}\` (your owner passphrase) or the button in the Telegram owner chat, then restart your MCP client; if you did not, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
+const NO_CONFIRMER = (id) => `nothing on this install can confirm it (no owner key and no Telegram owner chat were anchored). If you made this change: run \`leeway-mcp owner-key init\` yourself (it is accepted as the first owner key, with a WARNING and a ledger entry), restart your MCP client, then confirm the change with \`leeway-mcp owner-key confirm <id>\` (\`owner-key changes\` lists it), or set the old value back (the next start with the anchored settings withdraws it); if you did not, something running as your OS user (the agent?) changed Leeway's settings (${id}): see docs/AGENT_PROOF.md`;
+const HOW_TO_CONFIRM = (id) => `if you made this change, confirm it with \`leeway-mcp owner-key confirm ${id}\` (your owner passphrase) or the button in the Telegram owner chat, then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
+// a removed owner key is almost always a client or service started without the owner key settings: confirming it would
+// remove the owner key (hands-on re-review P2)
+const KEY_REMOVED = (id) => `if a client or service runs without your owner key settings (another MCP client, the Docker firewall service, a terminal): give it the same LEEWAY_OWNER_PUBKEY or LEEWAY_OWNER_KEY_FILE as the others and restart it (a start with the anchored settings withdraws ${id}). Do not confirm ${id} unless you mean to remove the owner key. If you did not start such a process, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md`;
+const FOLLOW = 'this firewall runs with the anchored settings and records nothing: give firewall.env the same owner settings as leeway.env (owner key, Telegram owner chat, limits; docs/AGENT_PROOF.md)';
+/** What to do about a held change. */
+export const heldAdvice = (h) => (h.follow ? FOLLOW : h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change) : h.noConfirmer ? NO_CONFIRMER(h.change) : HOW_TO_CONFIRM(h.change));
 /** The startup and doctor lines for held changes. */
-export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${h.noConfirmer ? NO_CONFIRMER(h.change) : HOW_TO_CONFIRM(h.change)}`;
+export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${heldAdvice(h)}`;
 
 /**
  * Applies an evaluation: the anchored owner key is the one trusted; while a change of the owner key is held (a swapped
@@ -425,10 +481,12 @@ export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.re
  */
 export function applyOwnerState(ev, { limits = true } = {}) {
   const eff = ev.effective;
-  // this process's own key differences, and those a server recorded (a CLI command run with the agent's settings still
-  // sees that the server holds a key change)
-  const keyHeldBy = allHeld(ev).find((h) => h.items.some((i) => /owner key|UNKEYED/.test(i)));
-  const why = keyHeldBy ? `owner change ${keyHeldBy.change} is held (${keyHeldBy.items.filter((i) => /owner key|UNKEYED/.test(i)).join('; ')}): no owner key counts until it is confirmed or undone; ${HOW_TO_CONFIRM(keyHeldBy.change)}` : null;
+  // this process's OWN key difference only: its settings carry another key, no key or the opt-out than the anchored ones
+  // (a CLI command run with the agent's settings computes its own). A held key change another start recorded does not
+  // refuse keys here: one client started without the key settings must not void every key-signed record for all of them
+  // (hands-on re-review P2); the anchored key stays the only one trusted either way
+  const keyHeldBy = ev.held.find((h) => h.items.some((i) => /owner key|UNKEYED/.test(i)));
+  const why = keyHeldBy ? `owner change ${keyHeldBy.change} is held (${keyHeldBy.items.filter((i) => /owner key|UNKEYED/.test(i)).join('; ')}): this process's settings name another owner key than the anchored one, so no owner key counts here until the change is confirmed or the settings are put back; ${heldAdvice(keyHeldBy)}` : null;
   const anchoredKey = eff.owner.mode === 'key' ? eff.owner.key : null;
   const fromAnchor = anchoredKey && anchoredKey !== configuredOwnerKeyB64();
   setTrustedOwner({
@@ -439,6 +497,8 @@ export function applyOwnerState(ev, { limits = true } = {}) {
     refuseKey: keyHeldBy && anchoredKey ? why : null,
     telegram: (ev.configured.telegram ?? null) === (eff.telegram ?? null),
   });
+  // the owner state chain (its head and history), for the head pinned in the Telegram owner chat (tganchor.js)
+  setOwnerChain(ev.recorded?.heads?.length ? { head: ev.recorded.head, heads: ev.recorded.heads } : null);
   if (!limits) return;
   for (const k of Object.keys(LOWER)) if (eff.limits[k] != null && k in policy) policy[k] = eff.limits[k];
   policy.requireApproval = eff.limits.requireApproval;
@@ -518,6 +578,25 @@ export function resetOwnerState({ by = 'cli', now = Date.now(), file = ownerStat
     try { moved = `${file}.reset-${now}`; fs.renameSync(file, moved); } catch (err) { if (err.code !== 'ENOENT') throw err; moved = null; }
     const cleared = HWM_ON ? resetAnchorCopies(ledgerLog, { seq: e.seq, hash: e.hash, at: e.at }) : [];
     return { entry: e, moved, cleared, rewound };
+  });
+}
+
+/**
+ * The owner accepts the owner-state reset the ledger records last (`leeway-mcp owner-state accept-reset`, a terminal, a typed
+ * confirmation and the owner passphrase when an owner key is anchored): the copies outside the state folder record it, so
+ * the start stops warning, and the ledger records `owner_state_reset_accepted`. Not a boundary either (anything running as
+ * this OS user can rewrite the copies); doctor keeps a row for every reset.
+ */
+export function acceptOwnerReset({ by = 'cli' } = {}) {
+  return withLock(() => {
+    if (!CORROBORATE) throw new Error('with LEEWAY_LEDGER or LEEWAY_LEDGER_LOG set there are no copies outside the state folder: nothing to accept');
+    const L = ledgerOwnerHeads();
+    if (!L.resetSeq) throw new Error('the ledger records no owner-state reset: nothing to accept');
+    if (readAnchors(ledgerLog).resetSeen >= L.resetSeq) throw new Error(`the owner-state reset at ledger entry ${L.resetSeq} was accepted already`);
+    const copies = acceptResetCopies(ledgerLog, L.resetSeq);
+    if (!copies.length) throw new Error(`the copies outside the state folder (${anchorFiles(ledgerLog).join(', ')}) cannot be written`);
+    recordEvent('owner_state_reset_accepted', { target: `entry-${L.resetSeq}`, by, reason: `owner-state reset at ledger entry ${L.resetSeq} accepted` });
+    return { seq: L.resetSeq, at: L.resetAt, copies };
   });
 }
 

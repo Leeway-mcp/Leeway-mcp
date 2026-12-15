@@ -1336,7 +1336,7 @@ export function pathKeyOf(url) {
 // owner state (ownerstate.js, 1.5.2): a looser owner state held, confirmed or rejected, a first owner key accepted without
 // confirmation, the owner state anchored on a used ledger or restored from its copy, the owner key file changed while a
 // server ran. Not spends; `leeway-mcp ledger export` lists them like other events
-export const OWNER_EVENT_KINDS = ['owner_change_held', 'owner_change_confirmed', 'owner_change_rejected', 'owner_key_anchored', 'owner_state_anchored', 'owner_state_changed', 'owner_state_restored', 'owner_state_reset', 'owner_key_file_changed'];
+export const OWNER_EVENT_KINDS = ['owner_change_held', 'owner_change_confirmed', 'owner_change_rejected', 'owner_key_anchored', 'owner_state_anchored', 'owner_state_changed', 'owner_state_restored', 'owner_state_reset', 'owner_key_file_changed', 'owner_change_withdrawn', 'owner_state_reset_accepted'];
 const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'outbound_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed', ...OWNER_EVENT_KINDS]);
 const EVENT_AGG_MS = 60_000;
 // per-kind caps that differ from EVENT_MAX_PER_HOUR: `max` entries per lane and hour, and above it at most one entry per

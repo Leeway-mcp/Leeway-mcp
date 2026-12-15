@@ -164,6 +164,11 @@ export function setTrustedOwner({ key = null, optOut = false, from = null, held 
 }
 /** Why no owner key counts now (an owner key change is held, or the owner state cannot be verified), or null. */
 export const ownerKeyRefusedWhy = () => keyRefused;
+let ownerChain = null; // {head, heads}: the owner state chain (ownerstate.js), for the Telegram pinned anchor (tganchor.js)
+/** Sets the owner state chain this process applied ({head, heads: [...]}, or null on a custom ledger path / unknown). */
+export const setOwnerChain = (c) => { ownerChain = c && typeof c.head === 'string' && Array.isArray(c.heads) ? Object.freeze({ head: c.head, heads: [...c.heads] }) : null; };
+/** The owner state chain this process applied, or null. */
+export const ownerChainNow = () => ownerChain;
 /** False while the Telegram bot or chat differs from the anchored one: its presses and attestations count for nothing. */
 export const telegramTrustedNow = () => telegramTrusted;
 /** True when decisions must be signed. */
@@ -293,8 +298,10 @@ export function promptPassphrase(question = 'Owner passphrase: ') {
     input.setRawMode(true); input.resume(); input.setEncoding('utf8');
     const done = (err) => { input.setRawMode(false); input.pause(); input.removeListener('data', on); process.stderr.write('\n'); err ? reject(err) : resolve(s); };
     const on = (ch) => {
-      for (const c of ch) {
-        if (c === '\r' || c === '\n') return done();
+      for (let i = 0; i < ch.length; i++) {
+        const c = ch[i];
+        // what follows the line (typed ahead, or pasted with it) stays for the next prompt
+        if (c === '\r' || c === '\n') { const rest = ch.slice(i + (c === '\r' && ch[i + 1] === '\n' ? 2 : 1)); done(); if (rest) input.unshift(rest, 'utf8'); return; }
         if (c === '\u0003') return done(new Error('cancelled'));
         if (c === '\u007f' || c === '\b') s = s.slice(0, -1); else s += c;
       }
