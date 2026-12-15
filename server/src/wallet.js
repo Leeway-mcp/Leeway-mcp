@@ -51,7 +51,7 @@ export const execution = {
 // Docker-isolated mode without an owner key, approve in the Telegram owner chat instead.
 {
   const mains = execution.enabled ? execution.chains.filter((c) => CHAINS[c]?.testnet !== true) : [];
-  if (unkeyedOptOutSet() && !ownerKeyConfigured() && mains.length) configErrors.push(`${UNKEYED_ENV}=${UNKEYED_VALUE} is set without an owner key while execution is on for a chain that is not a testnet (${mains.join(', ')}): the opt-out lets anything running as this OS user, including the agent, approve and grant, so it is refused where real funds move. Run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or keep LEEWAY_EXECUTION_CHAINS to testnets (or LEEWAY_EXECUTION=off)`);
+  if (unkeyedOptOutSet() && !ownerKeyConfigured() && mains.length) configErrors.push(`${UNKEYED_ENV}=${UNKEYED_VALUE} is set without an owner key while execution is on for a chain that is not a testnet (${mains.join(', ')}): the opt-out lets anything running as this OS user, including the agent, approve and grant, so it is refused while execution signs on such a chain (the firewall proxy on a mainnet only warns about it). Run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or keep LEEWAY_EXECUTION_CHAINS to testnets (or LEEWAY_EXECUTION=off)`);
 }
 
 let cached;

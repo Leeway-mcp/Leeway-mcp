@@ -75,9 +75,12 @@ Held changes include:
 - an address taken off the denylist;
 - execution turned on, or a new chain.
 
-While a key change is held, the anchored key stays the owner key. Grants signed with the new key count for nothing,
-and the reason says `signed with a key that is not the owner key Leeway trusts`. While a Telegram change is held,
-presses from the new bot or chat decide nothing.
+While a key change is held, no owner key counts: grants, sessions and approvals signed with the new key or the
+anchored one are refused, and owner commands that need the key say why. The Telegram owner chat still works, and the
+change is confirmed there or undone. While a Telegram change is held, presses from the new bot or chat decide nothing.
+
+Each confirmation is for one held change: it names the change's nonce and the owner state it was held at, and it is
+used once. A confirmation copied onto a later change of the same setting is ignored, and `doctor` names it.
 
 **The owner confirms a change:**
 - with the anchored owner key: `leeway-mcp owner-key confirm <id>`, in any terminal. For a rotated key, add
@@ -98,10 +101,21 @@ you did not create that key, the agent is the owner: start over with the setup a
 `owner_key_file_changed` ledger entry and an owner alert within 30 seconds. The change itself takes effect, or is held,
 at the next start.
 
-**Deleting the owner state file is caught.** The server restores it from its copy, prints a WARNING and records
-`owner_state_restored`. If the copies are deleted too, the server anchors again. On a ledger that already has
-entries, that gives a WARNING and an `owner_state_anchored` ledger entry, which the exported ledger shows. This is
-also what the first 1.5.2 start does on an existing install.
+**The owner state is checked against the ledger** (default ledger path). The anchor and every change are also recorded
+in the ledger (`owner_state_anchored`, `owner_state_changed`) with a hash of the owner state. At every start:
+- a deleted or replaced `ledger.owner.jsonl` is restored from a copy that matches the ledger, with a WARNING and an
+  `owner_state_restored` entry;
+- when no copy matches either, the server refuses to start, and doctor names the fix;
+- a file the ledger has no entry for is moved aside and the settings are anchored again, with a WARNING.
+
+On a ledger that already has entries, anchoring again gives a WARNING and an `owner_state_anchored` ledger entry, which
+the exported ledger shows. This is also what the first 1.5.2 start does on an existing install. A new owner state for a
+ledger path, when this OS user already has owner states anchored for another one, prints a WARNING naming them.
+
+**Starting over:** if you deleted the state folder on purpose, or lost the owner key or its passphrase, run
+`leeway-mcp owner-state reset` in your own terminal and type `reset owner state`. It records an `owner_state_reset`
+ledger entry, alerts the owner channels, and the next start anchors again, loudly. Anything running as your OS user can
+run it too: it is loud, not prevented. It does not touch the head pinned in the Telegram owner chat (below).
 
 **The ledger head is kept outside the state folder too**, for the default ledger path only. A ledger truncated with
 its head marker rewritten counts as a rewind after a restart: spending stops, even micro-payments, until the owner runs
@@ -112,6 +126,11 @@ with the ledger's entry number and hash (and a check code made from the bot toke
 anything. A ledger shorter than the pinned head, or different at its entry, counts as a rewind, even when the ledger,
 `ledger.head.json` and the head copies were all rewritten to match: spending stops until the owner runs
 `leeway-mcp ledger acknowledge-rewind`, which pins the new head. Keep that message pinned. Details:
+- The pin also names the owner key it was written under (a fingerprint), or none. An acknowledgement accepts it only
+  when it is signed with that key, so an agent that rewrites the owner state together with the ledger cannot accept it
+  with a key of its own. When the owner key changed on purpose, or after `owner-state reset`, unpin the message in the
+  owner chat yourself and restart: Leeway pins the current head again. A start under another owner key than the pin
+  names prints a WARNING and says so in the owner chat.
 - The pin follows ledger writes at most once a minute. Entries written in the last minute before a rewind may not be
   pinned yet.
 - If Telegram does not answer within 5 seconds, the server starts anyway, checks the local copies only, prints a warning
@@ -138,14 +157,25 @@ lock: the setup below is what keeps the agent out.
 owner key and execution on for a chain that is not a testnet.
 
 What still works for a same-user agent, and stays documented in [THREAT_MODEL.md](THREAT_MODEL.md) L2 and L3:
-- deleting the owner state file and its copies together (loud on a used ledger, as above);
-- rewriting the ledger, its head marker and the head copies consistently, when no Telegram owner chat is configured or
-  the agent can use the bot token or keep the server from reaching Telegram;
+- appending ledger entries: the ledger has no secret, so it orders the owner-state records but cannot prove who wrote
+  them. An appended `owner_state_reset` followed by a new anchor, or running `owner-state reset` itself, gives a new owner
+  state: loud (WARNING, ledger entry; the reset command also alerts), not prevented;
+- rewriting the ledger, its head marker, the head copies and the owner state consistently, when no Telegram owner chat
+  is configured or the agent can use the bot token or keep the server from reaching Telegram;
+- a custom `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` path: no head copies and no check of the owner state against the
+  ledger. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. A fresh custom path is anchored
+  anew, with a WARNING when this OS user already has owner states anchored elsewhere;
+- another `HOME` or `USERPROFILE` for the server: a fresh state folder, warned about only when the account's real profile
+  already has anchors;
+- running 1.5.1 or older on the same state folder: it does not read the owner state or the head copies;
 - reading the agent wallet key and signing without Leeway;
-- reading the Telegram bot token and forging an attestation;
+- reading the Telegram bot token: forging attestations and Telegram confirmations, editing or unpinning the pin;
+- changing the owner key file and resetting its modification time, so the 30-second watch misses it (the next start
+  still sees the change and holds it);
 - editing a policy file it can write (L15; the policy file is not anchored);
-- using a custom `LEEWAY_LEDGER` path, which gets no head copy;
-- creating the first owner key before the human does, on an install without a Telegram owner chat.
+- creating the first owner key before the human does, on an install without a Telegram owner chat;
+- the firewall (`leeway-firewall`) started by the agent with its own settings: the same anchors apply to the state
+  folder it uses, but an agent that controls its environment picks that folder.
 
 ## Setup for a retest (the agent has a full shell)
 

@@ -775,6 +775,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   log(`listening on http://${s.host.includes(':') ? `[${s.host}]` : s.host}:${port} · upstream ${showUrl(s.upstream)} · chain ${chain} (${chainId}) · auth ${s.multiAgent ? 'agent tokens required (multi-agent mode: each client sends its own agent token)' : s.tokens.length ? `${s.tokens.length} token(s): ${s.tokens.map((t) => t.name).join(', ')}` : 'none (loopback only)'} · personal_sign ${s.personalSign} · typed data ${s.typedData} · approvals ${[...channels, 'cli'].join(' + ')}`);
   for (const w of s.warnings) log(`warning: ${w}`);
   if (!CHAINS[chain].testnet) log(`warning: ${chain} is a mainnet: real funds move through this proxy`);
+  if (!CHAINS[chain].testnet) {
+    const o = await import('./owner.js').catch(() => null);
+    if (o?.unkeyedOptOutSet() && !o.ownerKeyConfigured()) log(`WARNING: ${o.UNKEYED_ENV}=${o.UNKEYED_VALUE} without an owner key on a mainnet: anything running as this OS user, including the agent, can approve the requests this proxy parks. Run \`leeway-mcp owner-key init\` in your own terminal and remove ${o.UNKEYED_ENV}`);
+  }
   return { server, port, chain, chainId, close };
 }
 
