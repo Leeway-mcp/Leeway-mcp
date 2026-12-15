@@ -73,7 +73,8 @@ services:
   # Same image, volume and ledger as `leeway`. Binding 0.0.0.0 inside the container needs client tokens
   # (LEEWAY_PROXY_CLIENT_TOKENS or LEEWAY_PROXY_TOKEN in firewall.env), and LEEWAY_PROXY_UPSTREAM names the RPC.
   # It reads its own minimal firewall.env (firewall.env.example): the limits, the proxy settings and the approval
-  # channel, never the admin, agent or signer secrets of leeway.env. Keep its limits the same as leeway.env.
+  # channel, never the admin, agent or signer secrets of leeway.env. Its owner settings (LEEWAY_OWNER_PUBKEY, the Telegram
+  # pair, the limits) must be the same as leeway.env: the owner state of /data is anchored once for both (docs/AGENT_PROOF.md).
   # The agent reaches it at http://firewall:8545 on agent-net; this host at 127.0.0.1:8545.
   firewall:
     image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-1.5.1}
