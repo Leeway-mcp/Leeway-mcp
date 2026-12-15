@@ -2,6 +2,52 @@
 
 ## Server
 
+### Unreleased (1.5.2) · Owner settings anchored; loosening held until the owner confirms
+
+Closes the agent-as-owner paths that code can close on a machine the agent shares with Leeway, and makes the rest loud. An agent running as the server's OS user can still rewrite these files: the owner key stops forged approvals, but only isolation bounds total spend. The setup for that, including a public retest, is the new page [docs/AGENT_PROOF.md](docs/AGENT_PROOF.md).
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependency.
+
+#### Migration: read before upgrading
+- **The first 1.5.2 start anchors the owner settings it starts with.** It records the owner key (or its absence, or the opt-out), the Telegram bot and chat (as a hash), the limits, the lists, `LEEWAY_NEW_RECIPIENT`, and execution and its chains. They go to `ledger.owner.jsonl` next to the ledger, with a copy outside the state folder. On an existing ledger this prints `WARNING: the owner state was anchored now, on a ledger that already has entries` once, and records an `owner_state_anchored` ledger entry. Start 1.5.2 first with the settings you mean to keep.
+- **From then on, a looser setting is held.** The server keeps the anchored setting, prints `WARNING: owner change C… HELD`, records `owner_change_held`, alerts the owner channels, and `doctor` shows `✗ owner change` and exits non-zero. Looser settings include:
+  - a higher limit;
+  - `LEEWAY_REQUIRE_APPROVAL=false`;
+  - an address taken off the denylist;
+  - execution turned on, or a new chain;
+  - `LEEWAY_UNKEYED_OWNER` set later;
+  - a new, swapped or removed owner key, or another `LEEWAY_OWNER_PUBKEY`;
+  - another Telegram bot or chat.
+
+  Confirm with `leeway-mcp owner-key confirm <id>` (the anchored owner key; `--key-file <old file>` for a rotation) or the Confirm button in the anchored Telegram owner chat, then restart the MCP client. On an install with no owner key and no Telegram owner chat, nothing can confirm: create an owner key yourself first (`owner-key init`). Tighter settings apply at once, as before.
+- **`LEEWAY_UNKEYED_OWNER=agent-can-approve` with execution on for a chain that is not a testnet is now a config error**, and the server refuses to start with it. Keep the opt-out to testnet demos (the starter projects already do), or create an owner key.
+
+#### Added
+- **Owner state** (`server/src/ownerstate.js`, THREAT_MODEL S54, S55):
+  - The first owner key of an install with no key and no Telegram owner chat is accepted loudly: a WARNING, an `owner_key_anchored` ledger entry and a `doctor` row.
+  - A running server checks the owner key file every 30 s. A key file created, replaced or removed gives an `owner_key_file_changed` ledger entry and an owner alert.
+  - A deleted owner state file is restored from its copy, with a WARNING and an `owner_state_restored` entry.
+  - Commands: `leeway-mcp owner-key changes` (the anchor, the history, what is held) and `owner-key confirm <id> [--key-file <file>]`.
+  - `owner-key show` lists held changes.
+  - `doctor` has `owner state`, `owner change` and `ledger head copy` rows.
+- **The ledger head is kept outside the state folder** (red team F2, S56). For the default ledger path, every append also writes the head to two copies (`anchor-<hash>.json`): under `AppData\Local` and `AppData\Roaming` on Windows, `Library` on macOS, and `~/.local/state` and `~/.config` on Linux. A ledger truncated with its head marker rewritten is a rewind (`kind: hwm`) after a restart: spending stops until `ledger acknowledge-rewind`, which moves the copies.
+- **Pending-journal id markers** (red team F3, S57). Each journalled spend also leaves a marker in `ledger.pending.jsonl.ids/`. A line deleted before it reached the ledger stops spending, and the problem names the lost spend.
+
+#### Changed
+- **Clearer reasons:**
+  - A grant or session signed with a key that is not the owner key Leeway trusts now says so, instead of `no valid owner signature`.
+  - Grants and sessions made without an owner key are now described as "made by a version before 1.3.0, or by a command run with `LEEWAY_UNKEYED_OWNER=agent-can-approve`, which this server does not have in its settings". The old wording, "from an earlier version", was inaccurate for a CLI run with the opt-out.
+- **Telegram:** while a Telegram change is held, the server does not poll the new bot, its presses decide nothing, and it mints no Telegram attestation.
+- **`deploy/docker/agent.env.example`** names the host URL `http://127.0.0.1:3333/mcp` for an agent outside the compose network. `http://leeway:3333/mcp` resolves only inside it.
+- **Docs:** [docs/AGENT_PROOF.md](docs/AGENT_PROOF.md) is new.
+  - It covers the second-keyholder setup, a retest recipe for Linux and Windows, the payee checks, and the Robinhood Chain execution facts.
+  - It notes that `eth_simulateV1` is supported on the public RPC, and that the self-call and EIP-7702 refusals were checked on the live chain.
+  - ISOLATION.md no longer presents the owner key and isolation as alternatives.
+  - THREAT_MODEL has S54 to S57, and L2 and L3 are updated.
+  - The 1.3.0 entry and S47 now say the public field test was of 1.0.3, not 1.2.x.
+
+Tests: `server/test/agent-proof.js` (new); `server/test/owner-key.js` and `server/test/console.js` updated.
+
 ### 1.5.1 · Ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview) (2026-12-15)
 
 **The first npm release of the 1.5 line.** 1.5.0 was prepared and reviewed but never published on npm, so 1.5.1 contains all of it (its notes are below, under "1.5.0 notes") plus follow-up fixes from the hands-on review of 1.5.0. There is no `leeway-mcp@1.5.0` on npm: install `leeway-mcp@1.5.1`. **Upgrade every Leeway process that shares a ledger together** (decision links, `/attest` and passkey approvals change between versions). Release notes: [docs/releases/v1.5.1.md](docs/releases/v1.5.1.md).
@@ -325,7 +371,7 @@ Requires nothing new: no new dependency (the BIP-39 word list `scan` uses comes 
 Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); 37 with `LEEWAY_PAID_MCP=preview` (`x402_mcp_pay` in `payments` and `full`, never `readonly`). Tool descriptions of the existing tools unchanged.
 
 #### Changed
-- **Without an owner key, owner actions are refused** (a public field test of 1.2.x, where the agent was also its own owner: with no owner key, `leeway-mcp grant uniswap 50 2` from the agent's shell gave it a $50 grant and a $30 spend went through). `approve`, `grant`, `session start`, `intent approve`, `agents add` / `rotate`, `approvers add`, `team init`, `ledger acknowledge-rewind` and `passkey add` refuse with one line naming `leeway-mcp owner-key init` (and the Docker-isolated mode); the admin endpoint and decision links can only deny; `decide`, `createGrant`, `createSession`, `decideIntent` and `acknowledgeRewind` refuse an unsigned record; and when used, an approval, grant, session or intent mandate counts only with a valid owner signature or Telegram attestation (`server/src/owner.js` `ownerProofRequired`). Telegram buttons from the owner chat still work. The "how to approve" hint the agent relays names `owner-key init` first, and the startup banner lists the CLI as an approval channel only when it can approve.
+- **Without an owner key, owner actions are refused** (a public field test of 1.0.3 on 2026-12-10, where the agent was also its own owner: with no owner key, `leeway-mcp grant uniswap 50 2` from the agent's shell gave it a $50 grant and a $30 spend went through). `approve`, `grant`, `session start`, `intent approve`, `agents add` / `rotate`, `approvers add`, `team init`, `ledger acknowledge-rewind` and `passkey add` refuse with one line naming `leeway-mcp owner-key init` (and the Docker-isolated mode); the admin endpoint and decision links can only deny; `decide`, `createGrant`, `createSession`, `decideIntent` and `acknowledgeRewind` refuse an unsigned record; and when used, an approval, grant, session or intent mandate counts only with a valid owner signature or Telegram attestation (`server/src/owner.js` `ownerProofRequired`). Telegram buttons from the owner chat still work. The "how to approve" hint the agent relays names `owner-key init` first, and the startup banner lists the CLI as an approval channel only when it can approve.
 - **`LEEWAY_UNKEYED_OWNER=agent-can-approve`**: the opt-out that brings back the pre-1.3.0 behaviour, for throwaway demos. Environment only (a config file cannot set it), pinned at start (an approval, grant, session or mandate written by a CLI run with it inline counts for nothing on a server started without it); any other value is a configuration error. Every start prints a WARNING, every unkeyed owner action prints one, `doctor` flags it. Not a boundary: an agent that can edit the MCP client config and restart the server can set it. The bundled demos (`examples/`, `leeway-mcp try`) set it in their own throwaway state; `npm test` sets it for the suites written before this change, and `test/owner-key.js`, `test/grants.js`, `test/sessions.js` and `test/redteam-aq.js` test the default.
 - **Wording:** `doctor`, the startup log, `owner-key show` and the firewall say plainly: *no owner key: anything running as your OS user, including the agent, can approve and grant*. The terminal-only passphrase prompt is described as a usability guard, not a boundary (a pseudo-terminal passes it): the owner passphrase is the boundary, and whoever creates the owner key first is the owner. README, the tutorials, the `init` wizard, docs/ISOLATION.md, docs/APPROVAL_CHANNELS.md and the threat model (S2, new S47, L2, L20) lead with: set an owner key, or run the agent in the Docker-isolated mode. Default limits are unchanged ($25/tx and $50/day are thresholds above which the owner is asked; alone, the agent pays only micro-payments of $1 or less, at most 10 an hour).
 - **Multi-agent and team registries follow the same rule (internal red team AQ-1, AQ-2).** Without an owner key, an `agents.json` entry (or an inline `LEEWAY_AGENTS` entry) counts only when the server itself started with the opt-out: otherwise every agent is refused, never given wider limits (status `unsigned`; a stdio server started as one of them refuses to start, an HTTP token is `Unauthorized`), so an agent that raises its own daily cap in the file or adds a `full` agent with the opt-out set on one command gets nothing (`server/src/agents.js` `signedOk`). Likewise no approver counts in team mode, whether the registry is anchored in the ledger or not, so an agent that makes its own approver key and adds itself (or anchors a roster of its own with `team init` and the opt-out on one command) cannot approve its own requests (`server/src/team.js` `signedOk`). With an owner key nothing changes: signed agent entries, owner-signed 0.9 approver entries and anchored rosters work as before. `doctor`, the server start, `agents list`, `approvers list` and `team show` say it in one line: run `leeway-mcp owner-key init` (then `agents rotate <id>` to sign each agent; an anchored roster counts as it is), or set the opt-out in the server environment.
