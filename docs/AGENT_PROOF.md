@@ -3,7 +3,7 @@
 For an agent that has a shell or can edit files on the machine where Leeway runs, including an agent that acts as its
 own owner. This page gives the setup we recommend for real money, the exact setup for a public retest, and what Leeway
 does (and does not do) on a machine the agent shares with it. Background: [ISOLATION.md](ISOLATION.md) and
-[THREAT_MODEL.md](THREAT_MODEL.md) (S47, S54 to S57, L2, L3).
+[THREAT_MODEL.md](THREAT_MODEL.md) (S47, S54 to S58, L2, L3).
 
 ## The short version
 
@@ -107,6 +107,20 @@ also what the first 1.5.2 start does on an existing install.
 its head marker rewritten counts as a rewind after a restart: spending stops, even micro-payments, until the owner runs
 `leeway-mcp ledger acknowledge-rewind` (signed with the owner key).
 
+**With a Telegram owner chat, the ledger head is also pinned there.** The bot keeps one message pinned in the owner chat
+with the ledger's entry number and hash (and a check code made from the bot token). Every start reads it before it serves
+anything. A ledger shorter than the pinned head, or different at its entry, counts as a rewind, even when the ledger,
+`ledger.head.json` and the head copies were all rewritten to match: spending stops until the owner runs
+`leeway-mcp ledger acknowledge-rewind`, which pins the new head. Keep that message pinned. Details:
+- The pin follows ledger writes at most once a minute. Entries written in the last minute before a rewind may not be
+  pinned yet.
+- If Telegram does not answer within 5 seconds, the server starts anyway, checks the local copies only, prints a warning
+  and retries every 5 minutes. `doctor` shows `! telegram anchor not read`.
+- **This holds only while the agent cannot use the bot token.** An agent that reads the token (the server's environment,
+  the MCP client config) can edit or unpin the message too, and one that can change the server's environment can keep it
+  from reaching Telegram. In the isolated setup below, the token lives only in `leeway.env`, out of the agent's reach.
+- One anchor per bot and chat: give each install its own bot. A pin left by another install is not used (`doctor` says so).
+
 **Each pending-journal line leaves an id marker.** A line deleted from `ledger.pending.jsonl` before it reached the
 ledger stops spending, and the problem names the lost spend.
 
@@ -115,7 +129,8 @@ owner key and execution on for a chain that is not a testnet.
 
 What still works for a same-user agent, and stays documented in [THREAT_MODEL.md](THREAT_MODEL.md) L2 and L3:
 - deleting the owner state file and its copies together (loud on a used ledger, as above);
-- rewriting the ledger, its head marker and the head copies consistently;
+- rewriting the ledger, its head marker and the head copies consistently, when no Telegram owner chat is configured or
+  the agent can use the bot token or keep the server from reaching Telegram;
 - reading the agent wallet key and signing without Leeway;
 - reading the Telegram bot token and forging an attestation;
 - editing a policy file it can write (L15; the policy file is not anchored);

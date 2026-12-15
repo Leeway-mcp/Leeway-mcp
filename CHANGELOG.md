@@ -21,6 +21,7 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
 
   Confirm with `leeway-mcp owner-key confirm <id>` (the anchored owner key; `--key-file <old file>` for a rotation) or the Confirm button in the anchored Telegram owner chat, then restart the MCP client. On an install with no owner key and no Telegram owner chat, nothing can confirm: create an owner key yourself first (`owner-key init`). Tighter settings apply at once, as before.
 - **Several MCP clients on one state folder with different settings:** the first server start anchors its settings. A client whose settings are looser runs with the anchored ones and warns at every start until the change is confirmed. Give every client the same owner settings (a stricter client tightens the anchor for all of them).
+- **With a Telegram owner chat, the bot pins a message in it** (the ledger head; S58). Keep it pinned. In a group the bot needs the right to pin messages, otherwise the start warns once and the local head copies are the only check. Give each install its own bot: a pin left by another install on the same bot and chat is not used. A start waits for Telegram at most 5 s.
 - **`LEEWAY_UNKEYED_OWNER=agent-can-approve` with execution on for a chain that is not a testnet is now a config error**, and the server refuses to start with it. Keep the opt-out to testnet demos (the starter projects already do), or create an owner key.
 
 #### Added
@@ -32,6 +33,10 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
   - `owner-key show` lists held changes.
   - `doctor` has `owner state`, `owner change` and `ledger head copy` rows.
 - **The ledger head is kept outside the state folder** (red team F2, S56). For the default ledger path, every append also writes the head to two copies (`anchor-<hash>.json`): under `AppData\Local` and `AppData\Roaming` on Windows, `Library` on macOS, and `~/.local/state` and `~/.config` on Linux. A ledger truncated with its head marker rewritten is a rewind (`kind: hwm`) after a restart: spending stops until `ledger acknowledge-rewind`, which moves the copies.
+- **The ledger head is pinned in the Telegram owner chat** (S58), when one is configured. The bot keeps one pinned message there with the ledger's entry number and hash and an HMAC keyed from the bot token. Every start reads it before serving (`getChat`). A ledger shorter than it, or different at its entry, is a rewind (`kind: telegram`), even when the ledger, `ledger.head.json` and the head copies were all rewritten to match. The pin follows ledger writes at most once a minute and never moves back.
+  - Telegram unreachable: the start waits at most 5 s, then checks the local copies only, prints a warning and retries every 5 minutes. `doctor` has a `telegram anchor` row and reads the pin too (not with `--health`); so does `ledger verify`.
+  - `ledger acknowledge-rewind` reads the pin, records the one it accepts in the `rewind_acknowledged` entry (`tgAnchor`, signed with the owner key when there is one) and pins the new head. An acknowledgement not signed with the configured owner key accepts no pin.
+  - Not a boundary against an agent that can use the bot token: it can edit or unpin the message too. Keep the token out of the agent's reach (docs/AGENT_PROOF.md).
 - **Pending-journal id markers** (red team F3, S57). Each journalled spend also leaves a marker in `ledger.pending.jsonl.ids/`. A line deleted before it reached the ledger stops spending, and the problem names the lost spend.
 
 #### Changed
@@ -45,10 +50,10 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
   - It covers the second-keyholder setup, a retest recipe for Linux and Windows, the payee checks, and the Robinhood Chain execution facts.
   - It notes that `eth_simulateV1` is supported on the public RPC, and that the self-call and EIP-7702 refusals were checked on the live chain.
   - ISOLATION.md no longer presents the owner key and isolation as alternatives.
-  - THREAT_MODEL has S54 to S57, and L2 and L3 are updated.
+  - THREAT_MODEL has S54 to S58, and L2 and L3 are updated.
   - The 1.3.0 entry and S47 now say the public field test was of 1.0.3, not 1.2.x.
 
-Tests: `server/test/agent-proof.js` (new); `server/test/owner-key.js`, `server/test/console.js` and `server/test/config-hardening.js` updated.
+Tests: `server/test/agent-proof.js` and `server/test/agent-proof-2.js` (new; the Telegram Bot API is a mock, `server/test/fixtures/tg-mock.mjs`); `server/test/owner-key.js`, `server/test/console.js` and `server/test/config-hardening.js` updated.
 
 ### 1.5.1 · Ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview) (2026-12-15)
 
