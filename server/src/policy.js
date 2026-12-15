@@ -20,6 +20,7 @@ import { sessionLeftText } from './sessiontext.js';
 import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
 import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
+import { readAnchors, writeHwm, anchorFiles } from './anchorstore.js';
 
 const env = process.env;
 // Canonical counterparty (lower case, IDN in ASCII, no trailing dots, no port, IPv6 in brackets): see config.js.
@@ -849,6 +850,7 @@ function appendEntry(body) {
     try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch (e) {
       if (!markWarned) { markWarned = true; console.error(`[leeway-mcp] warning: ${headFile} could not be written (${e.code ?? e.message}); the head marker lags behind the ledger until a later write succeeds`); }
     }
+    if (HWM_ON) writeHwm(logFile, { seq: entry.seq, hash: entry.hash, at: entry.at });
   }
   const after = sync();
   // a spend this process wrote counts in the day's high-water mark at once (red team AB-2, stateSeen)
@@ -873,6 +875,15 @@ function writeMark(m) {
     }
   }
 }
+// The ledger's high-water mark outside the state folder (anchorstore.js, 1.5.2, red team F2a): only for the default ledger
+// (no LEEWAY_LEDGER / LEEWAY_LEDGER_LOG). A restart no longer forgets the head this or another process wrote: a ledger
+// truncated or rebuilt together with ledger.head.json reads as a rewind at the next start. Defense in depth, not a
+// boundary: the same OS user can rewrite the copies too (docs/THREAT_MODEL.md L3).
+export const HWM_ON = !String(env.LEEWAY_LEDGER ?? '').trim() && !String(env.LEEWAY_LEDGER_LOG ?? '').trim();
+/** The high-water mark the anchor copies hold for this ledger, or null (none, or a custom ledger path). */
+export const ledgerHwm = () => (HWM_ON ? readAnchors(logFile).hwm : null);
+/** Where the anchor copies of this ledger live (empty for a custom ledger path). */
+export const ledgerAnchorFiles = () => (HWM_ON ? anchorFiles(logFile) : []);
 const readMark = () => { try { const m = JSON.parse(fs.readFileSync(headFile, 'utf8')); return Number.isInteger(m?.seq) && typeof m.hash === 'string' ? m : null; } catch { return null; } };
 
 // What to tell the owner about a ledger that went backwards, per case. The recovery is the same for every case:
@@ -883,6 +894,7 @@ const REWIND_FIX = {
   shorter: `the ledger was truncated or restored from an older copy after ledger.head.json recorded a later entry. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
   different: `the ledger was rebuilt or replaced after ledger.head.json recorded its head. Restore the matching ledger from a backup, ${REWIND_RECOVERY}`,
   'no-marker': `ledger.head.json was deleted (or the ledger comes from another setup). Restore ledger.head.json together with the ledger from a backup, ${REWIND_RECOVERY}`,
+  hwm: `the ledger was truncated, rebuilt or replaced together with ledger.head.json after a later entry was written (Leeway keeps a copy of the head outside the state folder since 1.5.2). Restore the newest copy of the ledger and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
   emptied: `the ledger was emptied or deleted (and ledger.head.json with it) while state that Leeway (0.7.5 and later) records in the ledger still exists. Restore ledger.jsonl and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
 };
 const rewound = (kind, detail) => ({ rewound: true, kind, detail, fix: REWIND_FIX[kind] });
@@ -955,7 +967,7 @@ function rewindOf(c, m = readMark()) {
     // entries were lost (1.0.3 recheck P2). A marker that merely lags after a crash never meets that.
     if (c.lines) {
       const miss = entriesMissing(c);
-      return miss ? rewound('emptied', `${miss}, but the ledger does not have it and its head marker records no entry (ledger.head.json at entry 0, ${c.lines} entries now)`) : { rewound: false };
+      return miss ? rewound('emptied', `${miss}, but the ledger does not have it and its head marker records no entry (ledger.head.json at entry 0, ${c.lines} entries now)`) : hwmRewind(c);
     }
     const s = stateNeedingEntries();
     const none = m ? 'its head marker records no entry' : 'there is no head marker';
@@ -970,7 +982,7 @@ function rewindOf(c, m = readMark()) {
     if (s.statements) return rewound('emptied', `the statement folder holds ${s.statements} unexpired Leeway Verified statement(s), but the ledger is empty and ${none}`);
     // every roster is recorded in the ledger (roster_changed) before the roster file is written
     if (s.roster) return rewound('emptied', `the approver registry carries roster v${s.roster}, but the ledger is empty and ${none}`);
-    return { rewound: false };
+    return hwmRewind(c);
   }
   if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
   // the marked entry's hash: from the verified chain hashes in the cache when it is among them, the last line's own hash
@@ -979,7 +991,20 @@ function rewindOf(c, m = readMark()) {
   if (m.seq >= 1 && m.seq <= c.vN) h = verifiedHash(c, m.seq - 1);
   else if (c.lines === m.seq) h = c.lastHash;
   else { try { h = JSON.parse(readLines()[m.seq - 1])?.hash; } catch { /* reported below */ } }
-  return h !== undefined && h === m.hash ? { rewound: false } : rewound('different', `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)`);
+  return h !== undefined && h === m.hash ? hwmRewind(c) : rewound('different', `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)`);
+}
+// The same comparison against the high-water mark kept outside the state folder (see HWM_ON): a ledger shorter than it, or
+// different at its seq, went backwards even when ledger.head.json was rewritten to match.
+function hwmRewind(c) {
+  const w = ledgerHwm();
+  if (!w || w.seq === 0) return { rewound: false };
+  const where = `the copy outside the state folder (${ledgerAnchorFiles()[0]})`;
+  if (c.lines < w.seq) return rewound('hwm', `the ledger has ${c.lines} entries, but entry ${w.seq} (${w.hash.slice(0, 12)}…) was written to it earlier (${where} records it; ledger.head.json was rewritten or removed with the ledger)`);
+  let h;
+  if (w.seq >= 1 && w.seq <= c.vN) h = verifiedHash(c, w.seq - 1);
+  else if (c.lines === w.seq) h = c.lastHash;
+  else { try { h = JSON.parse(readLines()[w.seq - 1])?.hash; } catch { /* reported below */ } }
+  return h !== undefined && h === w.hash ? { rewound: false } : rewound('hwm', `entry ${w.seq} of the ledger is not the one written earlier (${where} names ${w.hash.slice(0, 12)}…)`);
 }
 /** The head marker as stored (ledger.head.json), or null. For doctor. */
 export const ledgerHead = () => readMark();
@@ -1062,6 +1087,7 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     const entry = appendEntry({ at, day: dayOf(at), kind: 'rewind_acknowledged', by: String(by), detail: rw.detail, previousHead: prev ? { seq: prev.seq, hash: prev.hash } : null, ...(proof && { proof }) });
     // the marker only ever moves forward on append; here it is reset to the new head on purpose
     writeMark({ seq: entry.seq, hash: entry.hash, at, acknowledged: true });
+    if (HWM_ON) writeHwm(logFile, { seq: entry.seq, hash: entry.hash, at }, { force: true });
     mark = { seq: entry.seq, hash: entry.hash };
     return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file };
   });
@@ -2350,6 +2376,14 @@ function recordLocked(spec, journaled = null) {
 const pendingFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.pending.jsonl');
 const drainingFile = `${pendingFile}.draining`;
 const unreadableFile = `${pendingFile}.unreadable`;
+// Every journalled spend also gets an empty marker file named after its id in this folder (1.5.2, red team F3), written
+// after its line and removed once the spend is in the ledger (or set aside). A marker whose spend is neither in the ledger
+// nor in a journal file means its line was deleted: spending stops as for a line that cannot be read. Defense in depth:
+// the same OS user can delete the marker as well (docs/THREAT_MODEL.md L3).
+const journalIdsDir = `${pendingFile}.ids`;
+const journalIds = () => { try { return fs.readdirSync(journalIdsDir).filter((n) => JOURNAL_ID_RE.test(n)); } catch { return []; } };
+const dropJournalId = (id) => { try { fs.rmSync(path.join(journalIdsDir, id), { force: true }); } catch { /* the next drain tries again */ } };
+const idOfRaw = (raw) => /"id":"(P[0-9a-f]{16})"/.exec(String(raw ?? ''))?.[1] ?? null;
 const JOURNAL_RETRY_MS = 5000;
 const JOURNAL_ID_RE = /^P[0-9a-f]{16}$/;
 const JOURNAL_SET_ASIDE_MAX = 64 * 1024; // characters of an unreadable line kept in the .unreadable file
@@ -2370,6 +2404,7 @@ function journalSpend(spec) {
   const bounded = boundJournalSpec(spec);
   fs.mkdirSync(path.dirname(pendingFile), { recursive: true });
   fs.appendFileSync(pendingFile, JSON.stringify({ id, spec: bounded }, bigintSafe) + '\n');
+  try { fs.mkdirSync(journalIdsDir, { recursive: true }); fs.writeFileSync(path.join(journalIdsDir, id), '', { flag: 'wx' }); } catch { /* the line is written: the spend still counts */ }
   armJournalRetry();
   return { journaled: id, pending: true, at: bounded.at, valueUsd: bounded.valueUsd, counterparty: bounded.counterparty };
 }
@@ -2423,8 +2458,14 @@ function setAsideCount() {
 const JOURNAL_FIX = `compare the line(s) with the wallet's recent transactions (a spend the ledger lacks is not counted in today's limits). The next ledger write (any spend attempt) moves the readable journalled spends into the ledger and the unreadable lines into ${path.basename(unreadableFile)}; once you have checked them, move ${unreadableFile} out of the folder and spending resumes`;
 /** Why the pending-spend journal stops spending (a line that cannot be read, or lines a drain set aside), or null. */
 function journalProblem() {
-  const { bad } = journalPresent() ? readJournal() : { bad: [] };
+  const { bad, items } = journalPresent() ? readJournal() : { bad: [], items: [] };
   const aside = setAsideCount();
+  const ids = journalIds();
+  if (ids.length) {
+    const done = cache?.journaled ?? new Set();
+    const lost = ids.filter((id) => !done.has(id) && !items.some((p) => p.id === id) && !sync().journaled.has(id));
+    if (lost.length) return `the pending-spend journal (${pendingFile}) lost ${lost.length} line(s): spend ${lost.slice(0, 3).join(', ')}${lost.length > 3 ? ', ...' : ''} was journalled (${path.basename(journalIdsDir)}${path.sep}${lost[0]}) but its line is gone and it is not in the ledger. It may be a spend that already happened and is missing from today's limits, so spending stops until the owner checks: compare with the wallet's recent transactions, then remove ${path.join(journalIdsDir, lost[0])}${lost.length > 1 ? ' (and the other files named above)' : ''} to resume`;
+  }
   if (!bad.length && !aside) return null;
   const where = bad.length
     ? `${bad.length} line(s) of ${[...new Set(bad.map((b) => path.basename(b.file)))].join(' and ')} cannot be read (${bad[0].why})${aside ? `, and ${aside} more are set aside in ${path.basename(unreadableFile)}` : ''}`
@@ -2475,6 +2516,7 @@ function setAside(list) {
 // Under the ledger lock: every journalled spend into the ledger (see above). Each journal file is read once per drain,
 // and the lock's heartbeat is kept fresh while it runs. Never throws: a file error leaves the journal for the next holder.
 function drainJournal() {
+  if (!draining && !journalPresent() && fs.existsSync(journalIdsDir)) { const done = sync().journaled; for (const id of journalIds()) if (done.has(id)) dropJournalId(id); }
   if (draining || !journalPresent()) return;
   draining = true;
   try {
@@ -2489,15 +2531,17 @@ function drainJournal() {
       const refused = own ? [...bad] : [];
       for (const p of items) {
         lockHeartbeat();
-        if (sync().journaled.has(p.id)) continue;
-        try { recordLocked(journalTrusted(p.spec), p.id); } catch (e) {
-          if (sync().journaled.has(p.id)) continue; // it landed (only its reservation was not dropped)
+        if (sync().journaled.has(p.id)) { dropJournalId(p.id); continue; }
+        try { recordLocked(journalTrusted(p.spec), p.id); dropJournalId(p.id); } catch (e) {
+          if (sync().journaled.has(p.id)) { dropJournalId(p.id); continue; } // it landed (only its reservation was not dropped)
           if (e?.code) throw e; // the ledger cannot be written now: the next lock holder tries again
           if (own) refused.push({ file, why: `the ledger refused it (${String(e?.message ?? e).slice(0, 200)})`, raw: p.raw });
         }
       }
       if (!own) break;
       if (refused.length) setAside(refused);
+      // a line set aside keeps spending stopped from the .unreadable file now: its id marker has done its job
+      for (const b of refused) { const id = idOfRaw(b.raw); if (id) dropJournalId(id); }
       fs.rmSync(drainingFile, { force: true });
     }
   } catch { /* the next lock holder tries again */ } finally { draining = false; }

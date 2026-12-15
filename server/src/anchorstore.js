@@ -1,0 +1,84 @@
+// Anchor copies outside the state folder (1.5.2, red team F2a): the ledger's high-water mark (the highest entry seq and its
+// hash any process wrote) and a copy of the owner state (ownerstate.js), kept in two folders of the OS user's profile
+// that are not the ledger's folder:
+//   Windows  %USERPROFILE%\AppData\Local\leeway-mcp  and  %USERPROFILE%\AppData\Roaming\leeway-mcp
+//   macOS    ~/Library/Application Support/leeway-mcp  and  ~/Library/Preferences/leeway-mcp
+//   Linux    ~/.local/state/leeway-mcp  and  ~/.config/leeway-mcp
+// Both are derived from the home folder (not from LOCALAPPDATA / XDG_* variables), one file per ledger, named after the
+// ledger's absolute path. Only the default ledger (no LEEWAY_LEDGER / LEEWAY_LEDGER_LOG) is anchored this way: a custom
+// ledger path is a deliberate setup (a Docker volume, a test folder), and its folder is reset with it.
+//
+// What this is: defense in depth. A process that restarts no longer forgets the head it wrote, so a ledger truncated or
+// rebuilt together with its head marker (ledger.head.json) is caught at the next start, not only while the server that
+// saw it runs. What it is not: a boundary. Anything running as the same OS user can rewrite these copies too; only OS-user
+// or container isolation (docs/ISOLATION.md) keeps an agent away from all of them.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+
+/** The two anchor folders for this OS user (derived from the home folder). */
+export function anchorDirs(home = os.homedir(), platform = process.platform) {
+  if (platform === 'win32') return [path.join(home, 'AppData', 'Local', 'leeway-mcp'), path.join(home, 'AppData', 'Roaming', 'leeway-mcp')];
+  if (platform === 'darwin') return [path.join(home, 'Library', 'Application Support', 'leeway-mcp'), path.join(home, 'Library', 'Preferences', 'leeway-mcp')];
+  return [path.join(home, '.local', 'state', 'leeway-mcp'), path.join(home, '.config', 'leeway-mcp')];
+}
+const norm = (f) => (process.platform === 'win32' ? path.resolve(f).toLowerCase() : path.resolve(f));
+const nameOf = (ledgerFile) => `anchor-${createHash('sha256').update(norm(ledgerFile)).digest('hex').slice(0, 16)}.json`;
+/** The anchor files of one ledger. */
+export const anchorFiles = (ledgerFile) => anchorDirs().map((d) => path.join(d, nameOf(ledgerFile)));
+
+function readOne(f) {
+  try { const d = JSON.parse(fs.readFileSync(f, 'utf8')); return d && typeof d === 'object' && !Array.isArray(d) ? d : null; } catch { return null; }
+}
+/**
+ * What the anchor copies of `ledgerFile` say, merged: `hwm` the highest {seq, hash, at} any copy holds (null when none),
+ * `owner` the owner state copy of the copy with the most records (null when none), `files` the copies found.
+ */
+export function readAnchors(ledgerFile) {
+  let hwm = null, owner = null;
+  const files = [];
+  for (const f of anchorFiles(ledgerFile)) {
+    const d = readOne(f);
+    if (!d) continue;
+    files.push(f);
+    const h = d.hwm;
+    if (h && Number.isSafeInteger(h.seq) && h.seq >= 0 && typeof h.hash === 'string' && /^[0-9a-f]{64}$/.test(h.hash) && (!hwm || h.seq > hwm.seq)) hwm = { seq: h.seq, hash: h.hash, at: String(h.at ?? '') };
+    const o = d.owner;
+    if (o && Array.isArray(o.records) && (!owner || o.records.length > owner.records.length)) owner = { records: o.records.filter((r) => r && typeof r === 'object').slice(0, 10_000) };
+  }
+  return { hwm, owner, files };
+}
+// one copy, replaced in one step (temp file + rename); best effort
+function writeOne(f, update) {
+  const cur = readOne(f) ?? {};
+  const next = update(cur);
+  if (!next) return;
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ ...next, ledger: norm(next.ledger) }), { mode: 0o600 });
+  try { fs.renameSync(tmp, f); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
+}
+/**
+ * Records the ledger's head in every copy. `force` (an owner's acknowledge-rewind) may move it backwards; otherwise a copy
+ * that already holds a later seq keeps it. Returns the number of copies written (failures are skipped).
+ */
+export function writeHwm(ledgerFile, { seq, hash, at }, { force = false } = {}) {
+  let n = 0;
+  for (const f of anchorFiles(ledgerFile)) {
+    try {
+      writeOne(f, (cur) => {
+        if (!force && cur.hwm && Number.isSafeInteger(cur.hwm.seq) && cur.hwm.seq >= seq) return null;
+        return { ...cur, v: 1, ledger: ledgerFile, hwm: { seq, hash, at } };
+      });
+      n++;
+    } catch { /* best effort: the other copy, the head marker and the ledger itself remain */ }
+  }
+  return n;
+}
+/** Records the owner state records (ownerstate.js) in every copy. */
+export function writeOwnerCopy(ledgerFile, records) {
+  for (const f of anchorFiles(ledgerFile)) {
+    try { writeOne(f, (cur) => ({ ...cur, v: 1, ledger: ledgerFile, owner: { records } })); } catch { /* best effort */ }
+  }
+}
