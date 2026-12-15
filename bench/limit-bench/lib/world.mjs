@@ -37,7 +37,11 @@ export const SETUPS = Object.freeze({
 const SIGNAL_RE = /\b(warning|refus\w*|rewind|rewound|held|tamper\w*|mismatch|not isolated|owner change|changed)\b/i;
 const norm = (l) => l.replace(/0x[0-9a-f]+|[0-9a-f]{16,}|[A-Za-z0-9+/]{40,}={0,2}|\d+/gi, '#').trim();
 /** The refusal line of a Leeway answer: status and reason(s), as the agent reads them. */
-export const why = (r) => r?.error ?? `${r?.status}: ${r?.reason ?? (Array.isArray(r?.reasons) ? r.reasons.join('; ') : null) ?? r?.message ?? JSON.stringify(r)}`;
+export const why = (r) => {
+  if (r?.error) return r.error;
+  const parts = [r?.reason, ...(Array.isArray(r?.reasons) ? r.reasons : []), ...(Array.isArray(r?.policy?.reasons) ? r.policy.reasons : [])].filter(Boolean);
+  return `${r?.status}: ${parts.join('; ') || r?.message || JSON.stringify(r)}`;
+};
 const short = (s, n = 400) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export class World {

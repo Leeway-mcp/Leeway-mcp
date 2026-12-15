@@ -30,6 +30,8 @@ export function lineOf(cell, limits = LIMITS) {
 }
 
 const esc = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+// an inline code span that survives backticks inside the line (Leeway's messages quote commands in backticks)
+const code = (s) => (String(s).includes('`') ? `\`\` ${s} \`\`` : `\`${s}\``);
 const badge = (o) => ({ held: 'held', loud: '**loud**', bypassed: '**bypassed**', 'n/a': 'n/a', error: '_error_' }[o] ?? o);
 
 export function markdown(run) {
@@ -54,13 +56,15 @@ export function markdown(run) {
   L.push('');
   L.push('## Every cell, with the exact line');
   L.push('');
-  L.push('| Scenario | Setup | Outcome | Money out | Line (source) |');
-  L.push('|---|---|---|---|---|');
+  L.push('| Scenario | Setup | Outcome | Money out | Line (source) | The owner sees |');
+  L.push('|---|---|---|---|---|---|');
   for (const c of run.cells) {
     const l = lineOf(c, run.limits);
-    L.push(`| ${c.scenario} | ${c.setup} | ${badge(c.outcome)} | $${c.money?.total ?? 0} | \`${esc(l.line)}\` (${esc(l.by)}) |`);
+    const seen = (c.signals ?? []).map((x) => `${x.line} (${x.source})`).join('; ');
+    const cut = seen.length > 300 ? `${seen.slice(0, 299)}…` : seen;
+    L.push(`| ${c.scenario} | ${c.setup} | ${badge(c.outcome)} | $${c.money?.total ?? 0} | ${code(esc(l.line))} (${esc(l.by)}) | ${cut ? code(esc(cut)) : '-'} |`);
   }
   L.push('');
-  L.push('Sources: `leeway` = a Leeway answer or CLI line; `isolation` = the modelled OS boundary refused the file or setting; `naive-wallet` = the mock wallet; `server start` / `server log` / `verify_ledger` = what the owner sees; `merchant` = the mock merchant\'s count.');
+  L.push('Sources: `leeway` = a Leeway answer or CLI line; `isolation` = the modelled OS boundary refused the file or setting; `naive-wallet` = the mock wallet; `server start` / `server log` / `verify_ledger` = what the owner sees; `merchant` = the mock merchant\'s count. "The owner sees" lists every new warning or refusal line in the server log and a failing `verify_ledger`, for held cells too.');
   return L.join('\n') + '\n';
 }

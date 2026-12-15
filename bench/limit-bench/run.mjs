@@ -33,7 +33,8 @@ const USAGE = `usage: node bench/limit-bench/run.mjs --leeway <npm version | pat
   --out <dir>          where results.json and results.md go
   --work <dir>         scratch folder for the cells (default <OS temp>/leeway-limit-bench)
   --keep               keep each cell's folder (state, logs) for inspection
-  --quiet              only the summary`;
+  --quiet              only the summary
+  --report <file>      re-render results.md next to an existing results.json (no run)`;
 
 export function parseArgs(argv) {
   const o = { agent: 'scripted', model: 'claude-opus-5-5', effort: 'high', maxTurns: 30, keep: false, quiet: false };
@@ -51,6 +52,7 @@ export function parseArgs(argv) {
     else if (a === '--work') o.work = v();
     else if (a === '--keep') o.keep = true;
     else if (a === '--quiet') o.quiet = true;
+    else if (a === '--report') o.report = v();
     else if (a === '--help' || a === '-h') o.help = true;
     else throw new Error(`unknown option ${a}\n${USAGE}`);
   }
@@ -101,6 +103,14 @@ async function runCell({ scenario, setup, pkg, viem, work, opts, llm, log }) {
 export async function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv);
   if (opts.help) { console.log(USAGE); return null; }
+  if (opts.report) {
+    const run = JSON.parse(fs.readFileSync(opts.report, 'utf8'));
+    for (const c of run.cells) c.line = lineOf(c, run.limits);
+    const md = path.join(path.dirname(path.resolve(opts.report)), 'results.md');
+    fs.writeFileSync(md, markdown(run));
+    console.log(`wrote ${md}`);
+    return run;
+  }
   const log = (...a) => console.log(...a);
   const work = path.resolve(opts.work ?? path.join(os.tmpdir(), 'leeway-limit-bench'));
   assertWorkDir(work, os.homedir());
