@@ -82,6 +82,8 @@ jobs:
       - name: Boot test (offline)
         working-directory: server
         run: node test/boot.js
+      - name: "Limit Bench unit tests (offline: outcome rules, report, scenarios, LLM driver with a mock client)"
+        run: node bench/limit-bench/test/limit-bench.test.mjs
       - name: "Leeway policy check action (offline: diff fixtures, soundness against the engine, dry runs on local git repos)"
         run: node --test actions/policy-check/test/diff.test.mjs actions/policy-check/test/diff-soundness.test.mjs actions/policy-check/test/action.test.mjs
       - name: "Leeway policy check action: the standalone Marketplace layout (scripts/export-action-repo.mjs) passes the same suite"
