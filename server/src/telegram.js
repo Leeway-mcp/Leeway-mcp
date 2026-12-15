@@ -17,6 +17,8 @@ import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
 import { agentLine, chainLine, quorumLine, sessionsLine, formats, defang } from './content.js';
+import { telegramTrustedNow } from './owner.js';
+import { evaluateOwnerState, applyOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -158,8 +160,31 @@ export async function sendOwnerMessage(html) {
   try { const r = await api('sendMessage', { chat_id: chatId, text: String(html).slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true }); return Boolean(r?.ok); } catch { return false; }
 }
 
+/**
+ * A held owner change (ownerstate.js): what changed, what stays in force, and Confirm / Keep buttons bound to it. Sent only
+ * to the anchored owner chat (a held Telegram change sends nothing: the anchored bot is not this one).
+ */
+export async function notifyOwnerChange(h) {
+  if (!telegramEnabled || !telegramTrustedNow() || !h?.change) return false;
+  const text = [`<b>Leeway · owner settings changed</b>  <code>${esc(h.change)}</code>`, 'The server started with settings that loosen what you set up. They are <b>held</b>: the anchored settings stay in force until you confirm.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '', `After confirming: ${esc(describeOwnerState(h.state))}`, '', 'If you did not change this, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+  try {
+    const r = await api('sendMessage', { chat_id: chatId, text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '✅ Confirm the change', callback_data: `oc:${h.change}:${changeTag(h)}` }], [{ text: '✕ Keep the current settings', callback_data: `ox:${h.change}:${changeTag(h)}` }]] } });
+    return Boolean(r?.ok);
+  } catch { return false; }
+}
+// A press on a held owner change's button: recorded with the Telegram attestation; a confirmation applies at once here
+function handleOwnerChangeCallback(op, id, tag, by) {
+  const ev = evaluateOwnerState();
+  const h = ev.held.find((x) => x.change === id);
+  if (!h) return 'This owner change is not held any more (confirmed, or the settings changed again): see `leeway-mcp owner-key changes`';
+  if (tag !== changeTag(h)) return 'This button does not match the held change: use the latest message';
+  const r = decideChange(id, { signer: 'telegram', by, decision: op === 'oc' ? 'confirm' : 'reject', ev });
+  if (op === 'oc') { try { applyOwnerState(evaluateOwnerState({ write: true })); } catch { /* applied at the next start */ } return `✅ Confirmed owner change ${r.change}: in force now`; }
+  return `✕ Kept the current settings (owner change ${r.change} stays held)`;
+}
+
 export async function notifyApproval(a) {
-  if (!telegramEnabled) return false;
+  if (!telegramEnabled || !telegramTrustedNow()) return false;
   try {
     const r = await api('sendMessage', { chat_id: chatId, text: approvalText(a), parse_mode: 'HTML', reply_markup: { inline_keyboard: approvalButtons(a) } });
     if (r.ok) setMeta(a.id, { tgMessageId: r.result.message_id });
@@ -178,8 +203,11 @@ export async function notifyApproval(a) {
 const NO_TAG = 'This button carries no request tag: use the buttons of the latest approval message, or `leeway-mcp approve <id>`';
 export function handleCallback(q) {
   if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
+  // a Telegram bot or chat that differs from the anchored one (a held owner change, ownerstate.js) decides nothing
+  if (!telegramTrustedNow()) return 'Not authorised: this bot or chat is not the Telegram owner chat Leeway anchored (see `leeway-mcp owner-key changes`)';
   const [op, id, tag, ...rest] = String(q.data).split(':');
-  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id'].includes(op) || !id || rest.length) return 'Nothing to do';
+  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id', 'oc', 'ox'].includes(op) || !id || rest.length) return 'Nothing to do';
+  if (op === 'oc' || op === 'ox') { try { return handleOwnerChangeCallback(op, id, tag, `telegram:${q.from?.username || q.from?.id}`); } catch (e) { return e.message; } }
   if (teamEnabled()) return handleTeamCallback(q, op, id, tag);
   const by = `telegram:${q.from?.username || q.from?.id}`;
   if (op === 'ia' || op === 'id') { try { return handleIntentCallback(op, id, tag, by); } catch (e) { return e.message; } }
@@ -300,7 +328,7 @@ function handleIntentCallback(op, id, tag, by) {
 
 let polling = false;
 export function startTelegramPolling() {
-  if (!telegramEnabled || polling) return;
+  if (!telegramEnabled || polling || !telegramTrustedNow()) return;
   polling = true;
   if (mcpAppsSetting().on) {
     const getMe = (retry) => api('getMe', {}).then((r) => { const u = r?.ok ? r.result?.username : null; if (BOT_USERNAME_RE.test(String(u ?? ''))) botUsername = String(u); else throw new Error('no username'); })
@@ -322,7 +350,7 @@ export function startTelegramPolling() {
         if (!q) continue;
         const note = handleCallback(q);
         await api('answerCallbackQuery', { callback_query_id: q.id, text: note.slice(0, 200) });
-        if (/^[✅✕]|is already|^no approval|^no intent/.test(note))await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 64), callback_data: 'noop' }]] } });
+        if (/^[✅✕]|is already|^no approval|^no intent|not held any more/.test(note))await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 64), callback_data: 'noop' }]] } });
       }
       setTimeout(tick, 200);
     } catch { setTimeout(tick, 5000); }

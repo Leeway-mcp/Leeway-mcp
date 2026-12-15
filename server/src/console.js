@@ -33,6 +33,7 @@ import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
+import { evaluateOwnerState, heldLine, describe as describeOwnerState } from './ownerstate.js';
 import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 import { otelSettings, otelSourceEnv, otelStats, readOtelStatus, otelActiveSettings } from './otel.js';
 
@@ -659,6 +660,19 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else if (unkeyedOwnerActions()) warn('owner key', `NONE, and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: ${NO_OWNER_KEY_WARNING}, with nothing more than the CLI, the admin endpoint, a decision link or an edit of approvals.json / grants.json`, `run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or run the agent in the Docker-isolated mode (docs/ISOLATION.md)`);
   else warn('owner key', `NONE: ${NO_OWNER_KEY_WARNING} by changing Leeway's settings and files (threat model L2). Since 1.3.0 approve, grant and session start are refused without one and unsigned approvals and grants count for nothing; Telegram approvals still work`, 'run `leeway-mcp owner-key init` in your own terminal, then set LEEWAY_OWNER_PUBKEY to the printed key; or run the agent in the Docker-isolated mode (docs/ISOLATION.md)');
   if (ownerKeyConfigured() && unkeyedOptOutSet()) warn('owner key', `${UNKEYED_ENV} is set but changes nothing while an owner key is configured`, `remove ${UNKEYED_ENV} from the environment`);
+  // the owner state anchored at the server's first start (ownerstate.js, 1.5.2): a held change (another owner key, the
+  // opt-out, Telegram changed, a limit raised) is a problem until the owner confirms it or puts the settings back
+  try {
+    const ev = evaluateOwnerState();
+    if (ev.anchoredNow) warn('owner state', `not anchored yet (the server anchors what it starts with at its first start, in ${ev.file}): ${describeOwnerState(ev.configured)}`, 'start the server once with the settings you chose, before the agent has a shell');
+    else ok('owner state', `anchored ${String(ev.anchor?.at ?? '').slice(0, 16).replace('T', ' ')} UTC${ev.anchor?.onUsedLedger ? ' on a ledger that already had entries' : ''} · in force: ${describeOwnerState(ev.accepted)}${ev.history.length > 1 ? ` · ${ev.history.length - 1} change(s) since: ${ev.history.slice(1).map((x) => x.how).join(', ')}` : ''}`);
+    if (ev.history.some((x) => x.how === 'adopted')) warn('owner state', 'the first owner key was accepted without confirmation (this install had no owner key and no Telegram owner chat): if you did not create it, the agent is the owner', 'see docs/AGENT_PROOF.md: create the owner key yourself before the agent has a shell, pin LEEWAY_OWNER_PUBKEY, and isolate the agent');
+    for (const w of ev.warnings) warn('owner state', w);
+    for (const h of ev.recordedHeld) bad('owner change', heldLine(h));
+    if (ev.ignored.length) warn('owner state', `${ev.ignored.length} record(s) in ${ev.file} were ignored (${[...new Set(ev.ignored.map((x) => x.why))].join(', ')}): something wrote records Leeway cannot verify`);
+    const anchors = ledger.ledgerAnchorFiles();
+    if (anchors.length) { const w = ledger.ledgerHwm(); ok('ledger head copy', `${w ? `entry ${w.seq}` : 'none yet'} · kept outside the state folder in ${anchors.join(' and ')} (defense in depth: the same OS user can rewrite them)`); }
+  } catch (e) { bad('owner state', `cannot be read: ${e.message}`, 'the server refuses to start until it can read and write the owner state'); }
 
   // isolation: is the server separated from the agent's OS user? (docs/ISOLATION.md)
   const iso = isolationSignals({ env });

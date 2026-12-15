@@ -60,6 +60,13 @@ function loadPublic() {
   return k;
 }
 let pub = loadPublic(); // pinned at start: a key created or swapped later takes effect only after a restart
+// The key this process loaded from its own settings (LEEWAY_OWNER_PUBKEY or the key file), kept apart from `pub`: since
+// 1.5.2 the key Leeway trusts is the one anchored in the owner state (ownerstate.js), and a key that differs from it (a
+// swapped key file, a new pin in the client config) is held until the anchored key or the Telegram owner chat confirms it.
+const configuredPub = pub;
+let trustedFrom = null; // null: the configured key; else why another key (or none) is trusted (ownerstate.js)
+let telegramTrusted = true; // false while the Telegram bot or chat differs from the anchored one (ownerstate.js)
+let heldWhy = null; // why owner actions are refused while a change is held (ownerstate.js), or null
 
 // Owner actions without an owner key (1.3.0, after the "agent is also the owner" field test). Without an owner key there
 // is no secret that tells the owner apart from any other process running as the same OS user, so an agent with a shell
@@ -75,7 +82,8 @@ export const UNKEYED_ENV = 'LEEWAY_UNKEYED_OWNER';
 export const UNKEYED_VALUE = 'agent-can-approve';
 const unkeyedRaw = String(env[UNKEYED_ENV] ?? '').trim();
 if (unkeyedRaw && unkeyedRaw !== UNKEYED_VALUE) configErrors.push(`${UNKEYED_ENV}="${unkeyedRaw.slice(0, 40)}" is invalid: the only accepted value is ${UNKEYED_VALUE} (it lets anything running as this OS user, including the agent, approve and grant without an owner key); unset it and run \`leeway-mcp owner-key init\` instead`);
-const unkeyedOptOut = unkeyedRaw === UNKEYED_VALUE;
+const unkeyedOptOutConfigured = unkeyedRaw === UNKEYED_VALUE;
+let unkeyedOptOut = unkeyedOptOutConfigured;
 /** The one-line instruction every refused owner action prints. */
 export const OWNER_KEY_HINT = 'run `leeway-mcp owner-key init` in your own terminal first (or run the agent in the Docker-isolated mode, docs/ISOLATION.md)';
 /** What doctor and the startup log say when there is no owner key. */
@@ -83,7 +91,9 @@ export const NO_OWNER_KEY_WARNING = 'no owner key: anything running as your OS u
 /** True when there is no owner key and the owner opted out (LEEWAY_UNKEYED_OWNER=agent-can-approve): the pre-1.3.0 behaviour. */
 export const unkeyedOwnerActions = () => !pub && unkeyedOptOut;
 /** True when the opt-out variable is set, with or without an owner key (with one it changes nothing). */
-export const unkeyedOptOutSet = () => unkeyedOptOut;
+export const unkeyedOptOutSet = () => unkeyedOptOutConfigured;
+/** True when the opt-out is set but not honoured: it appeared after Leeway anchored an owner state without it (ownerstate.js). */
+export const unkeyedOptOutHeld = () => unkeyedOptOutConfigured && !unkeyedOptOut;
 /**
  * True when an owner action needs proof: an owner signature (owner key), or a Telegram attestation. That is the case
  * with an owner key, and without one unless the owner opted out.
@@ -94,6 +104,7 @@ export const ownerProofRequired = () => Boolean(pub) || !unkeyedOptOut;
  * With an owner key, or with the opt-out, it returns (the caller then asks for the passphrase, or warns).
  */
 export function requireOwnerKey(what) {
+  if (heldWhy && !pub && !unkeyedOptOut) throw new Error(`${what} refused: ${heldWhy}`);
   if (!pub && !unkeyedOptOut) throw new Error(`${what} refused: no owner key. ${OWNER_KEY_HINT[0].toUpperCase()}${OWNER_KEY_HINT.slice(1)}.`);
 }
 /** What to do when an owner key file exists on disk but this process started without one (it was created later). */
@@ -126,7 +137,30 @@ export const unkeyedActionWarning = (what) => `WARNING: ${what} without an owner
 /** SHA-256 of the SPKI DER of a base64 public key, as colon-separated hex: compare it out of band. */
 export const ownerKeyFingerprint = (b64) => crypto.createHash('sha256').update(Buffer.from(String(b64).trim(), 'base64')).digest('hex').toUpperCase().match(/../g).join(':');
 /** Where the pinned key came from: the environment pin or the key file path. */
-export const ownerKeySource = () => (env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY (environment)' : ownerKeyFile);
+export const ownerKeySource = () => (trustedFrom ?? (env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY (environment)' : ownerKeyFile));
+/** Base64 SPKI of the key this process loaded from its own settings (before the owner state applied), or null. */
+export const configuredOwnerKeyB64 = () => (configuredPub ? configuredPub.export({ format: 'der', type: 'spki' }).toString('base64') : null);
+/** True when the configured opt-out is set (LEEWAY_UNKEYED_OWNER=agent-can-approve), honoured or not. */
+export const unkeyedOptOutConfiguredNow = () => unkeyedOptOutConfigured;
+/** Parses a base64 SPKI Ed25519 public key; null when it is not one. */
+export const parseOwnerPublicKey = (b64) => parsePublic(b64);
+/**
+ * The owner state (ownerstate.js) decides which owner key is trusted, whether the opt-out is honoured and whether the
+ * Telegram owner chat counts. `key`: base64 SPKI or null; `optOut`: honour LEEWAY_UNKEYED_OWNER (only when it is set);
+ * `from`: where the trusted key comes from (shown by doctor and `owner-key show`); `held`: why owner actions are refused
+ * while a change waits for confirmation (null when nothing is held); `telegram`: whether Telegram attestations count.
+ */
+export function setTrustedOwner({ key = null, optOut = false, from = null, held = null, telegram = true } = {}) {
+  const k = key ? parsePublic(key) : null;
+  if (key && !k) throw new Error('the anchored owner key is not a valid Ed25519 public key');
+  pub = k;
+  unkeyedOptOut = Boolean(optOut) && unkeyedOptOutConfigured;
+  trustedFrom = from;
+  heldWhy = held;
+  telegramTrusted = Boolean(telegram);
+}
+/** False while the Telegram bot or chat differs from the anchored one: its presses and attestations count for nothing. */
+export const telegramTrustedNow = () => telegramTrusted;
 /** True when decisions must be signed. */
 export const ownerKeyConfigured = () => Boolean(pub);
 /** Base64 SPKI of the pinned owner public key, or null. */
@@ -149,7 +183,7 @@ export function initOwnerKey(passphrase, file = ownerKeyFile) {
   };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(out, null, 2), { mode: 0o600 });
-  if (file === ownerKeyFile && !env.LEEWAY_OWNER_PUBKEY) pub = loadPublic();
+  if (file === ownerKeyFile && !env.LEEWAY_OWNER_PUBKEY && !trustedFrom) pub = loadPublic();
   return { file, publicKey: out.publicKey };
 }
 
@@ -158,7 +192,7 @@ export function initOwnerKey(passphrase, file = ownerKeyFile) {
  * key. Used by the CLI command and by the `init` wizard. `prompt` is injectable for tests.
  */
 export async function initOwnerKeyInteractive(prompt = promptPassphrase) {
-  if (ownerKeyConfigured()) throw new Error(`an owner key is already configured (${env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})`);
+  if (ownerKeyConfigured()) throw new Error(`an owner key is already configured (${trustedFrom ?? (env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile)})`);
   const pass = await prompt('New owner passphrase (10+ chars): ');
   if (typeof pass !== 'string' || pass.length < 10) throw new Error('the passphrase must be at least 10 characters');
   if (pass !== await prompt('Repeat it: ')) throw new Error('the passphrases differ');
@@ -201,7 +235,7 @@ export const signAsOwner = (privateKey, payload) => crypto.sign(null, Buffer.fro
 
 // Telegram attestation: the server writes it when the configured owner chat pressed a button. Its key is
 // derived from the bot token, which an agent that can only edit files does not have.
-const tgKey = () => (env.LEEWAY_TELEGRAM_BOT_TOKEN ? crypto.createHmac('sha256', 'leeway-owner-telegram-v1').update(env.LEEWAY_TELEGRAM_BOT_TOKEN).digest() : null);
+const tgKey = () => (env.LEEWAY_TELEGRAM_BOT_TOKEN && telegramTrusted ? crypto.createHmac('sha256', 'leeway-owner-telegram-v1').update(env.LEEWAY_TELEGRAM_BOT_TOKEN).digest() : null);
 export const attestTelegram = (payload) => { const k = tgKey(); return k ? crypto.createHmac('sha256', k).update(canonical(payload)).digest('base64') : null; };
 
 /** Signs a payload for one decision channel: `signer` is an owner private key, or 'telegram'. */
