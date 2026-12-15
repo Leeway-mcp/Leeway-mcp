@@ -271,9 +271,11 @@ fs.rmSync(firstDir, { recursive: true, force: true });
   let keyedLog = '';
   keyedSrv.stderr.on('data', (c) => { keyedLog += c; });
   for (let i = 0; i < 100 && !/ready over/.test(keyedLog); i++) await new Promise((r) => setTimeout(r, 100));
-  for (let i = 0; i < 10 && !/owner key/.test(keyedLog); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 30 && !/HELD/.test(keyedLog); i++) await new Promise((r) => setTimeout(r, 100));
   keyedSrv.kill();
-  check('control: with the opt-out they still count, and no such line is printed', /ready over/.test(keyedLog) && !/no longer count/.test(keyedLog), keyedLog.split('\n').find((l) => /no longer count/.test(l))?.slice(0, 200));
+  // 1.5.2 (ownerstate.js): this server ran without the opt-out first, so the opt-out set afterwards is held (an agent could
+  // set it in the client config and restart): the old grants still count for nothing, and the start says so
+  check('the opt-out set after the server ran without it is held (1.5.2): the start says HELD and the old grants still count for nothing', /ready over/.test(keyedLog) && /HELD[^\n]*LEEWAY_UNKEYED_OWNER=agent-can-approve was set/.test(keyedLog) && /no longer count/.test(keyedLog), keyedLog.split('\n').find((l) => /HELD|no longer count/.test(l))?.slice(0, 200));
 }
 
 /* ---------- an owner key created after the server started: "restart your MCP client", not "run owner-key init" (P2-4) ---------- */
