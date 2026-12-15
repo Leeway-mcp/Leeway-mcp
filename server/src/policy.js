@@ -896,6 +896,7 @@ const REWIND_FIX = {
   different: `the ledger was rebuilt or replaced after ledger.head.json recorded its head. Restore the matching ledger from a backup, ${REWIND_RECOVERY}`,
   'no-marker': `ledger.head.json was deleted (or the ledger comes from another setup). Restore ledger.head.json together with the ledger from a backup, ${REWIND_RECOVERY}`,
   hwm: `the ledger was truncated, rebuilt or replaced together with ledger.head.json after a later entry was written (Leeway keeps a copy of the head outside the state folder since 1.5.2). Restore the newest copy of the ledger and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
+  telegram: `the ledger was truncated, rebuilt or replaced together with ledger.head.json and the head copies outside the state folder: the head Leeway pinned in the Telegram owner chat names a later or different entry. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
   emptied: `the ledger was emptied or deleted (and ledger.head.json with it) while state that Leeway (0.7.5 and later) records in the ledger still exists. Restore ledger.jsonl and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
 };
 const rewound = (kind, detail) => ({ rewound: true, kind, detail, fix: REWIND_FIX[kind] });
@@ -994,18 +995,69 @@ function rewindOf(c, m = readMark()) {
   else { try { h = JSON.parse(readLines()[m.seq - 1])?.hash; } catch { /* reported below */ } }
   return h !== undefined && h === m.hash ? hwmRewind(c) : rewound('different', `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)`);
 }
+// The hash of entry `seq` of the ledger: from the verified chain hashes in the cache when it is among them, the last line's
+// own hash when it is the last line, else read from the file (undefined when it cannot be read)
+function hashAtSeq(c, seq) {
+  if (seq >= 1 && seq <= c.vN) return verifiedHash(c, seq - 1);
+  if (c.lines === seq) return c.lastHash;
+  try { return JSON.parse(readLines()[seq - 1])?.hash; } catch { return undefined; }
+}
 // The same comparison against the high-water mark kept outside the state folder (see HWM_ON): a ledger shorter than it, or
-// different at its seq, went backwards even when ledger.head.json was rewritten to match.
+// different at its seq, went backwards even when ledger.head.json was rewritten to match. Then against the head pinned in
+// the Telegram owner chat (tganchor.js), when this process read one.
 function hwmRewind(c) {
   const w = ledgerHwm();
-  if (!w || w.seq === 0) return { rewound: false };
-  const where = `the copy outside the state folder (${ledgerAnchorFiles()[0]})`;
-  if (c.lines < w.seq) return rewound('hwm', `the ledger has ${c.lines} entries, but entry ${w.seq} (${w.hash.slice(0, 12)}…) was written to it earlier (${where} records it; ledger.head.json was rewritten or removed with the ledger)`);
-  let h;
-  if (w.seq >= 1 && w.seq <= c.vN) h = verifiedHash(c, w.seq - 1);
-  else if (c.lines === w.seq) h = c.lastHash;
-  else { try { h = JSON.parse(readLines()[w.seq - 1])?.hash; } catch { /* reported below */ } }
-  return h !== undefined && h === w.hash ? { rewound: false } : rewound('hwm', `entry ${w.seq} of the ledger is not the one written earlier (${where} names ${w.hash.slice(0, 12)}…)`);
+  if (w && w.seq > 0) {
+    const where = `the copy outside the state folder (${ledgerAnchorFiles()[0]})`;
+    if (c.lines < w.seq) return rewound('hwm', `the ledger has ${c.lines} entries, but entry ${w.seq} (${w.hash.slice(0, 12)}…) was written to it earlier (${where} records it; ledger.head.json was rewritten or removed with the ledger)`);
+    const h = hashAtSeq(c, w.seq);
+    if (h === undefined || h !== w.hash) return rewound('hwm', `entry ${w.seq} of the ledger is not the one written earlier (${where} names ${w.hash.slice(0, 12)}…)`);
+  }
+  return tgRewind(c);
+}
+
+// The ledger head pinned in the Telegram owner chat (tganchor.js, 1.5.2): out of band, so an agent that rewrites the ledger,
+// ledger.head.json and the copies outside the state folder together is still caught at the next start, unless it can also
+// use the bot token (keep the token out of the agent's reach). Null until this process read a pinned anchor that verifies.
+let tgAnchor = null;
+const tgAckSeen = new Map(); // `${seq}:${hash}` of an anchor -> whether an acknowledgement in the ledger accepted it (per ledger head)
+/** Sets the head the Telegram owner chat holds for this ledger ({seq, hash, at}, or null): compared on every rewind check. */
+export function setTelegramAnchor(a) {
+  tgAnchor = a && Number.isSafeInteger(a.seq) && a.seq >= 0 && typeof a.hash === 'string' && /^[0-9a-f]{64}$/.test(a.hash) ? Object.freeze({ seq: a.seq, hash: a.hash, at: String(a.at ?? '') }) : null;
+}
+/** The head the Telegram owner chat holds for this ledger, as this process read or wrote it last, or null. */
+export const telegramAnchor = () => tgAnchor;
+/** The ledger file (JSON lines) this process uses. */
+export const ledgerLogFile = () => logFile;
+// The payload an owner signed to acknowledge a rewind (acknowledgeRewind), rebuilt from its ledger entry
+const ackPayload = (e) => ({ t: 'leeway-rewind-ack', v: 1, detail: e.detail, entries: e.seq - 1, head: e.prev, at: e.at, ...(e.tgAnchor && { tgAnchor: e.tgAnchor }) });
+// Whether a rewind_acknowledged entry accepted the Telegram anchor `a` (the owner acknowledged the ledger while the owner
+// chat still pinned the older head). With an owner key configured only an acknowledgement signed with it counts: an entry
+// an agent wrote into a rebuilt ledger does not.
+function tgAcknowledged(c, a) {
+  const k = `${a.seq}:${a.hash}:${c.lines}:${c.prevHash}`;
+  if (tgAckSeen.has(k)) return tgAckSeen.get(k);
+  let ok = false;
+  try {
+    for (const l of readLines()) {
+      if (!l.includes('"rewind_acknowledged"') || !l.includes(a.hash)) continue;
+      let e; try { e = JSON.parse(l); } catch { continue; }
+      if (e?.kind !== 'rewind_acknowledged' || e.tgAnchor?.seq !== a.seq || e.tgAnchor?.hash !== a.hash) continue;
+      if (ownerKeyConfigured() && !(e.proof?.via === 'owner' && verifyProof(ackPayload(e), e.proof))) continue;
+      ok = true; break;
+    }
+  } catch { /* unreadable: not acknowledged */ }
+  if (tgAckSeen.size > 64) tgAckSeen.clear();
+  tgAckSeen.set(k, ok);
+  return ok;
+}
+function tgRewind(c) {
+  const a = tgAnchor;
+  if (!a || a.seq === 0) return { rewound: false };
+  const where = 'the head pinned in the Telegram owner chat';
+  if (c.lines < a.seq) return tgAcknowledged(c, a) ? { rewound: false } : rewound('telegram', `the ledger has ${c.lines} entries, but entry ${a.seq} (${a.hash.slice(0, 12)}…) was written to it earlier (${where} records it; the ledger, ledger.head.json and the copies outside the state folder were rewritten together)`);
+  const h = hashAtSeq(c, a.seq);
+  return h !== undefined && h === a.hash ? { rewound: false } : tgAcknowledged(c, a) ? { rewound: false } : rewound('telegram', `entry ${a.seq} of the ledger is not the one written earlier (${where} names ${a.hash.slice(0, 12)}…)`);
 }
 /** The head marker as stored (ledger.head.json), or null. For doctor. */
 export const ledgerHead = () => readMark();
@@ -1081,16 +1133,19 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     if (!rw.rewound) throw new Error('the ledger has not gone backwards: nothing to acknowledge');
     const prev = readMark();
     const at = new Date(now).toISOString();
-    const payload = { t: 'leeway-rewind-ack', v: 1, detail: rw.detail, entries: v.entries, head: v.head, at };
+    // the Telegram anchor this acknowledgement accepts (tganchor.js): a later start that still reads it from the owner chat
+    // (the new head could not be pinned yet) finds it accepted here
+    const tg = tgAnchor && tgAnchor.seq > 0 ? { seq: tgAnchor.seq, hash: tgAnchor.hash } : null;
+    const payload = { t: 'leeway-rewind-ack', v: 1, detail: rw.detail, entries: v.entries, head: v.head, at, ...(tg && { tgAnchor: tg }) };
     const proof = signer && signer !== 'telegram' ? proofFor(signer, payload) : null;
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: the acknowledgement must be signed with it (run `leeway-mcp ledger acknowledge-rewind` in a terminal and enter the owner passphrase)');
     if (ownerProofRequired() && !proof) throw new Error(`acknowledge-rewind refused: no owner key (it lets spending resume). ${noKeyHint}`);
-    const entry = appendEntry({ at, day: dayOf(at), kind: 'rewind_acknowledged', by: String(by), detail: rw.detail, previousHead: prev ? { seq: prev.seq, hash: prev.hash } : null, ...(proof && { proof }) });
+    const entry = appendEntry({ at, day: dayOf(at), kind: 'rewind_acknowledged', by: String(by), detail: rw.detail, previousHead: prev ? { seq: prev.seq, hash: prev.hash } : null, ...(tg && { tgAnchor: tg }), ...(proof && { proof }) });
     // the marker only ever moves forward on append; here it is reset to the new head on purpose
     writeMark({ seq: entry.seq, hash: entry.hash, at, acknowledged: true });
     if (HWM_ON) writeHwm(logFile, { seq: entry.seq, hash: entry.hash, at }, { force: true });
     mark = { seq: entry.seq, hash: entry.hash };
-    return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file };
+    return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file, ...(tg && { telegram_anchor: tg }) };
   });
 }
 // Free text and names on spend entries are bounded where they are written (red team AE): a counterparty (an address or a

@@ -565,6 +565,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (!tg && !chat && !hook && !linkChannels.length && chatPage.length) warn('approval channel', `your own decision page from ${chatPage.join(' and ')} (preview), and \`leeway-mcp approve <id>\` on this machine; nothing tells you about a request while the chat is closed`, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links');
   else if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', cliNeedsKey ? 'CLI only, and the CLI needs an owner key: `leeway-mcp approve <id>` is refused until you run `leeway-mcp owner-key init` in your own terminal, so nothing can approve a payment yet' : 'CLI only: `leeway-mcp approve <id>` on this machine', `${cliNeedsKey ? 'run `leeway-mcp owner-key init` in your own terminal (then restart your MCP client), and ' : ''}set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links`);
 
+  // the ledger head pinned in the Telegram owner chat (tganchor.js), read (never written) before the ledger head row, which
+  // compares the ledger with it; not with --health (nothing leaves the machine)
+  let tga = null;
+  if (tg && chat && !health) { try { const { checkAnchor } = await import('./tganchor.js'); tga = await checkAnchor(); } catch (e) { tga = { state: 'unreachable', detail: e.message }; } }
   // ledger and approvals store
   const v = verifyLedger();
   if (v.ok) ok('ledger', `${v.file} · ${v.entries} entries · chain intact · head ${v.head.slice(0, 12)}…`);
@@ -580,6 +584,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     // disk, permissions) and a rewind to an entry after it would not be seen until it is written again (review 1.5.0 P3-10)
     else if (head && v.ok && Number.isInteger(v.entries) && head.seq < v.entries) warn('ledger head', `entry ${head.seq}, but the ledger has ${v.entries} entries: the head marker is ${v.entries - head.seq} behind (ledger.head.json could not be written?); a truncation back to entry ${head.seq} would not be detected`, 'check free disk space and that this user can write ledger.head.json next to the ledger; the next spend writes it again');
     else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
+  }
+  if (tga) {
+    const local = 'the ledger head is checked against the local copies only, which the same OS user can rewrite';
+    if (tga.state === 'checked') ok('telegram anchor', `${tga.detail} in the owner chat · ${rw.rewound && rw.kind === 'telegram' ? 'the ledger does NOT match it (ledger head row)' : 'the ledger matches it'} · out of band, unless the agent can read the bot token (docs/AGENT_PROOF.md)`);
+    else if (tga.state === 'unreachable') warn('telegram anchor', `not read (${tga.detail}): ${local}`, 'check your network; a running server retries every 5 minutes');
+    else if (tga.state === 'none') warn('telegram anchor', `${tga.detail}: no ledger head is pinned yet`, 'start the server: it pins the ledger head in the owner chat after the first ledger entry (in a group, the bot needs the right to pin messages). Keep that message pinned');
+    else if (tga.state === 'unverified') warn('telegram anchor', `${tga.detail}: ${local}`, 'the server pins a new anchor at its next start; if you did not change the bot token or pin that message, see docs/AGENT_PROOF.md');
+    else if (tga.state === 'foreign') warn('telegram anchor', `${tga.detail}: ${local}`, 'give each install its own Telegram bot (docs/AGENT_PROOF.md)');
+    else if (tga.state === 'held') warn('telegram anchor', `${tga.detail}: ${local}`, 'confirm or undo the held Telegram change (owner change rows)');
   }
   // the pending-spend journal (policy.js journalSpend): spends made while the ledger lock was busy, not in the ledger yet;
   // a line that cannot be read stops spending until the owner checks it
