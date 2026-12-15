@@ -241,7 +241,9 @@ export function evaluateOwnerState({ write = false, now = Date.now(), file = own
   if (bad) warnings.push(`${bad} line(s) of ${file} cannot be read and were ignored`);
   let f = fold(records);
   let anchoredNow = false, newlyHeld = [];
-  const add = (r) => { records.push(r); if (write) appendRecord(r, file); };
+  // a record this process only computed (it does not write: doctor, CLI commands) is marked, so doctor can tell what the
+  // server recorded from what its own settings would change
+  const add = (r) => { if (write) appendRecord(r, file); records.push(write ? r : { ...r, computedHere: true }); };
   if (!f.accepted) {
     const used = ledgerEntries();
     anchoredNow = true;
@@ -282,7 +284,7 @@ export function evaluateOwnerState({ write = false, now = Date.now(), file = own
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records);
   // every held change recorded against the anchored state, whatever settings this process has (doctor runs with the
   // terminal's settings, not the MCP client's)
-  const recordedHeld = [...f.held.values()].filter((r) => r.from === f.acceptedHash && validState(r.state)).map((r) => ({ change: r.change, at: r.at, items: looser(f.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: f.rejected.has(r.change) }));
+  const recordedHeld = [...f.held.values()].filter((r) => !r.computedHere && r.from === f.acceptedHash && validState(r.state)).map((r) => ({ change: r.change, at: r.at, items: looser(f.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: f.rejected.has(r.change) }));
   return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, configured: cur, effective, held, recordedHeld, notes, warnings, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file };
 }
 

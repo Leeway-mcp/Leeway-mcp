@@ -666,10 +666,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const ev = evaluateOwnerState();
     if (ev.anchoredNow) warn('owner state', `not anchored yet (the server anchors what it starts with at its first start, in ${ev.file}): ${describeOwnerState(ev.configured)}`, 'start the server once with the settings you chose, before the agent has a shell');
     else ok('owner state', `anchored ${String(ev.anchor?.at ?? '').slice(0, 16).replace('T', ' ')} UTC${ev.anchor?.onUsedLedger ? ' on a ledger that already had entries' : ''} · in force: ${describeOwnerState(ev.accepted)}${ev.history.length > 1 ? ` · ${ev.history.length - 1} change(s) since: ${ev.history.slice(1).map((x) => x.how).join(', ')}` : ''}`);
+    const fixHeld = 'confirm it with `leeway-mcp owner-key confirm <id>` (anchored owner key) or the Telegram owner chat, or put the settings back; if you did not make it, see docs/AGENT_PROOF.md';
     if (ev.history.some((x) => x.how === 'adopted')) warn('owner state', 'the first owner key was accepted without confirmation (this install had no owner key and no Telegram owner chat): if you did not create it, the agent is the owner', 'see docs/AGENT_PROOF.md: create the owner key yourself before the agent has a shell, pin LEEWAY_OWNER_PUBKEY, and isolate the agent');
-    for (const w of ev.warnings) warn('owner state', w);
-    for (const h of ev.recordedHeld) bad('owner change', heldLine(h));
-    if (ev.ignored.length) warn('owner state', `${ev.ignored.length} record(s) in ${ev.file} were ignored (${[...new Set(ev.ignored.map((x) => x.why))].join(', ')}): something wrote records Leeway cannot verify`);
+    for (const w of ev.warnings) warn('owner state', w, 'if you did not reset or upgrade Leeway, see docs/AGENT_PROOF.md');
+    for (const h of ev.recordedHeld) bad('owner change', heldLine(h), fixHeld);
+    // what this command's own settings (the terminal's, not the MCP client's) would change: shown, not a problem
+    const mine = ev.held.filter((h) => !ev.recordedHeld.some((x) => x.change === h.change));
+    if (mine.length && !ev.anchoredNow) warn('owner settings', `the settings this command sees differ from the anchored ones; a server started with them would hold: ${mine.flatMap((h) => h.items).join('; ')}`, 'nothing to do if the server runs with other settings (the MCP client config); otherwise see the owner change rows');
+    if (ev.ignored.length) warn('owner state', `${ev.ignored.length} record(s) in ${ev.file} were ignored (${[...new Set(ev.ignored.map((x) => x.why))].join(', ')}): something wrote records Leeway cannot verify`, 'if you did not edit the file, something running as your OS user did: see docs/AGENT_PROOF.md');
     const anchors = ledger.ledgerAnchorFiles();
     if (anchors.length) { const w = ledger.ledgerHwm(); ok('ledger head copy', `${w ? `entry ${w.seq}` : 'none yet'} · kept outside the state folder in ${anchors.join(' and ')} (defense in depth: the same OS user can rewrite them)`); }
   } catch (e) { bad('owner state', `cannot be read: ${e.message}`, 'the server refuses to start until it can read and write the owner state'); }
