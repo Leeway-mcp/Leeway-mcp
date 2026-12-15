@@ -73,7 +73,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `log`: where the elicitation answers are logged (never the URL).
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {} } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '1.5.0' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '1.5.1' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   const ctx = contextFor(agent);

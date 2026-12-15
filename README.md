@@ -140,7 +140,7 @@ _Since 1.0.0 (the plugin starts the server from npm)._ It bundles the server wit
 
 Or in one step: `/plugin install leeway --marketplace Leeway-mcp/Leeway-mcp`. From a shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp`, then `claude plugin install leeway@leeway-mcp`. Add `--sparse .claude-plugin claude-plugin` to the first command to skip the rest of the repository.
 
-- **MCP server:** `npx -y leeway-mcp@1.5.0` (pinned, moved with each release) with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, so no tool can sign
+- **MCP server:** `npx -y leeway-mcp@1.5.1` (pinned, moved with each release) with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, so no tool can sign
 - **Skill `check-before-you-pay`:** before Claude pays, swaps, approves or sends, it runs `check_address`, `scan_token`, `swap_quote` or `simulate_tx`, `policy_check` and `x402_quote`. It never asks for a private key, treats "needs approval" as final until you decide, and explains refusals
 - **Skill `explain-refusal`:** when Leeway refuses or parks a spend, Claude explains each reason in plain words and what the owner can do (approve in Telegram or the CLI, a grant or session, the setting that decided), never a way around a limit
 - **Skill `policy-from-goal`:** a plain-English goal becomes a draft `leeway.policy.json` with `policy test` cases, using only conditions the engine supports; you check, test and apply it

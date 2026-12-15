@@ -2,36 +2,36 @@
 
 ## Server
 
-### 1.5.1 · Follow-up fixes to 1.5.0 (unreleased)
+### 1.5.1 · Ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview) (2026-12-15)
 
-Small fixes from the hands-on review of 1.5.0. Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); the `verify_ledger` description names its new `head_marker_behind` field. No new dependency, no setting, no format change: ledger entries, `approvals.json` and exports are written as in 1.5.0. Details: [docs/releases/v1.5.1.md](docs/releases/v1.5.1.md).
+**The first npm release of the 1.5 line.** 1.5.0 was prepared and reviewed but never published on npm, so 1.5.1 contains all of it (its notes are below, under "1.5.0 notes") plus follow-up fixes from the hands-on review of 1.5.0. There is no `leeway-mcp@1.5.0` on npm: install `leeway-mcp@1.5.1`. **Upgrade every Leeway process that shares a ledger together** (decision links, `/attest` and passkey approvals change between versions). Release notes: [docs/releases/v1.5.1.md](docs/releases/v1.5.1.md).
 
-**Fixed**
-- **A journalled spend keeps its owner approval.** Suppose `approvals.json` could not be written when an approval was used, and the ledger lock then stayed busy past its wait, so the spend went to the pending-spend journal (`ledger.pending.jsonl`). The journal drain then wrote that spend with `approvedBy: policy` instead of the approval. The drain now takes the approval from the ledger's own `approval_used` entry, with the same checks as before: the same agent, recorded before the spend, and carried by no other spend. It no longer reads the `used` flag in `approvals.json`. Limits were not affected: the spend counted the same either way.
-- **A used approval reads `used`, never `expired`.** An approval used while `approvals.json` could not be written read `expired` once its use-by time passed: in `leeway-mcp approvals`, `approval_status` and `list_approvals`. Every read now completes it from the ledger's `approval_used` entry. The next successful write stores `used` and the time the ledger records, as 1.5.0 does for decisions. A second use was refused before and still is.
-- **`leeway-mcp ledger verify` says when the head marker lags.** When `ledger.head.json` could not be written (a full disk, permissions, another program holding it open), `ledger verify` still said "head marker matches". It now says how many entries the marker is behind, as `doctor` does. In that case the MCP tool `verify_ledger` also returns `head_marker_behind` and a `warning`. `ok` is unchanged: a lagging marker is not a rewind, and the next ledger write retries it.
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); descriptions unchanged except `ledger_export` (the new columns), `approval_status` (the `used` status) and `verify_ledger` (the `head_marker_behind` field). No new dependency.
 
-**Changed**
-- **`/attest` on the decision listener** answers only a request that names the listener's own loopback address and port in its `Host` header and carries no `Origin` header. Any other request gets 403. The MCP server's own challenge sends exactly that, so chat-client links work as before. Upgrade `leeway-mcp decisions` together with the MCP server, as for 1.5.0.
-
-**Release checks**
-- `check-site-claims` rule 11d finds a "npm publish pending" or "not on npm yet" label in the text a reader sees: before or after its version, in parentheses, or inside a `<span>`. It now also checks the root `README.md` and `server/README.md`. The root README's OpenTelemetry lines no longer say "npm publish pending": they were added in 1.2.0 and are on npm since 1.4.0.
-
-Tests: `server/test/npm-label-claims.js` (new); `server/test/approvals-write-failure.js` (the journalled spend, the used approval after its use-by, `ledger verify` with a lagging marker), `server/test/mcp-apps-cards.js` (`/attest` with another `Host` or an `Origin`) and `server/test/redteam-ae.js` updated.
-
-### 1.5.0 · Ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview) (2026-12-XX)
-
+#### Added (from 1.5.0)
 - **Ledger export v2:** `--format ndjson`, `--from` / `--to`, four more columns (`decision`, `approval_method`, `screening`, `chain_status`), exact decimal totals, `--allow-broken` for a marked forensic copy (CLI only), and a signed export manifest that `leeway-mcp ledger verify-export` checks against the file and, with `--ledger`, against a copy of the ledger.
 - **Pinned screening lists:** `LEEWAY_SANCTIONS_FILE_SHA256` and `LEEWAY_SANCTIONS_ON_ERROR=closed|open` for the extra list (environment only; the bundled list always fails closed); every spend records what it was screened against. Bundled OFAC SDN list dated 2026-12-10.
 - **Approvals that survive a failed write:** `approvals.json` is written atomically under a cross-process lock with a heartbeat, completed from the ledger when a write failed, and refused rather than overwritten when damaged; a used approval reads `used`.
 - **Less memory for a long ledger:** the ledger cache keeps chain hashes and offsets instead of parsed entries (60k forged lines: 103 MB to 21 MB retained). No format change.
 - **Merchant guard follow-ups (S49):** NAT64 merchants judged by their IPv4 address, `outbound_refused` ledger entries for refused merchant targets, one answer for names that do not resolve to a public address.
 - **Previews, off by default:** the x402 Trust Index facts (index method 2.1.0, four policy facts, rollback check); a decision page from the MCP Apps approval card (`LEEWAY_MCP_APPS=preview`, tested against the MCP SDK only, not yet run in a real client); owner-signed passkey revocations and stored-proof checks (`LEEWAY_PASSKEY=preview`).
-- **Upgrade every Leeway process that shares a ledger together** (decision links, `/attest` and passkey approvals change between versions). Details: [docs/releases/v1.5.0.md](docs/releases/v1.5.0.md).
 
-Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); descriptions unchanged except `ledger_export` (the new columns) and `approval_status` (the `used` status). No new dependency.
+#### Fixed (1.5.1)
+- **A journalled spend keeps its owner approval.** Suppose `approvals.json` could not be written when an approval was used, and the ledger lock then stayed busy past its wait, so the spend went to the pending-spend journal (`ledger.pending.jsonl`). The journal drain then wrote that spend with `approvedBy: policy` instead of the approval. The drain now takes the approval from the ledger's own `approval_used` entry, with the same checks as before: the same agent, recorded before the spend, and carried by no other spend. It no longer reads the `used` flag in `approvals.json`. Limits were not affected: the spend counted the same either way.
+- **A used approval reads `used`, never `expired`.** An approval used while `approvals.json` could not be written read `expired` once its use-by time passed: in `leeway-mcp approvals`, `approval_status` and `list_approvals`. Every read now completes it from the ledger's `approval_used` entry. The next successful write stores `used` and the time the ledger records, as the 1.5.0 build does for decisions. A second use was refused before and still is.
+- **`leeway-mcp ledger verify` says when the head marker lags.** When `ledger.head.json` could not be written (a full disk, permissions, another program holding it open), `ledger verify` still said "head marker matches". It now says how many entries the marker is behind, as `doctor` does. In that case the MCP tool `verify_ledger` also returns `head_marker_behind` and a `warning`. `ok` is unchanged: a lagging marker is not a rewind, and the next ledger write retries it.
 
-#### Ledger export v2, signed export manifest, verify-export, pinned screening lists
+#### Changed (1.5.1)
+- **`/attest` on the decision listener** answers only a request that names the listener's own loopback address and port in its `Host` header and carries no `Origin` header. Any other request gets 403. The MCP server's own challenge sends exactly that, so chat-client links work as before. Upgrade `leeway-mcp decisions` together with the MCP server, as for 1.5.0.
+
+#### Release checks (1.5.1)
+- `check-site-claims` rule 11d finds a "npm publish pending" or "not on npm yet" label in the text a reader sees: before or after its version, in parentheses, or inside a `<span>`. It now also checks the root `README.md` and `server/README.md`. The root README's OpenTelemetry lines no longer say "npm publish pending": they were added in 1.2.0 and are on npm since 1.4.0.
+
+Tests: `server/test/npm-label-claims.js` (new); `server/test/approvals-write-failure.js` (the journalled spend, the used approval after its use-by, `ledger verify` with a lagging marker), `server/test/mcp-apps-cards.js` (`/attest` with another `Host` or an `Origin`) and `server/test/redteam-ae.js` updated.
+
+#### 1.5.0 notes (prepared, never published on npm on its own; everything here ships in 1.5.1)
+
+##### Ledger export v2, signed export manifest, verify-export, pinned screening lists
 
 Additions to the ledger export and to recipient screening, both shipped in 1.0.0. Tools: unchanged, 36; the `ledger_export` description now names the four new columns. No new dependency.
 
@@ -55,11 +55,11 @@ Additions to the ledger export and to recipient screening, both shipped in 1.0.0
 
 Tests: `server/test/ledger-export-manifest.js` and `server/test/screening-pin.js` (new); `server/test/ledger-export.js` updated for v2.
 
-#### x402 Trust Index (preview): index method 2.1.0, rollback check, endpoint, host and network facts as a policy input
+##### x402 Trust Index (preview): index method 2.1.0, rollback check, endpoint, host and network facts as a policy input
 
 Preview, off by default.
 
-- **x402 Trust Index (preview).** Facts the x402 Endpoint Facts probes observed over time, as an optional policy input ([docs/X402_TRUST_INDEX.md](docs/X402_TRUST_INDEX.md)). Facts, not ratings: no scores, no "safe" or "trusted" labels, no endorsement.
+- **x402 Trust Index (preview).** Facts the x402 Endpoint Facts probes observed over time, as an optional policy input ([docs/X402_TRUST_INDEX.md](docs/X402_TRUST_INDEX.md)). Facts, not ratings: no scores, no verdict labels such as "trusted", no endorsement.
   - **Index method 2.1.0** (`community/x402-index/`, additive: a 1.x server reads it as before). Per endpoint: `first_seen_at` / `last_seen_at` (readable 402s), `prices[]` (lowest and highest advertised amount per scheme, network and asset, atomic units), `pay_to_seen[]` (every network and pay-to advertised, first and last observation), `pay_to_last_changed_at` (`null`: no change observed), `tls` (protocol, leaf certificate fingerprint, issuer, validity, when it was first seen and last changed; recorded by `probe.mjs`). Carried from build to build; a 2.0.0 index is seeded from its options and history. New `index.csv` columns at the end. Signed and pinned as before (`sign.mjs`, `LEEWAY_X402_INDEX_PUBKEY`)
   - **Four policy facts** for `x402_index` rules: `pay_to_seen_for_endpoint` (the live pay-to, on its network, is one the index observed on this exact endpoint), `pay_to_seen_for_host` (the same on any endpoint of the origin; origin-wide, so on a multi-tenant origin it is true for any tenant's pay-to: the example rule uses the endpoint fact), `price_over_max_pct` (percent above the highest amount observed for this endpoint and option, rounded up, 0 only at or below it), `pay_to_changed_days` (days the index observed the origin's pay-to unchanged, from the later of the last change and the first observation up to the newest readable observation on the origin, floored to 0.1; a lower bound without an observed change, and a range it cannot decide is unknown; a live pay-to the index never observed on the origin, or one no longer in its current options, is a change now, 0; unknown when the origin's newest observation is more than two probe intervals (two days) older than the index, or when the live pay-to's network cannot be compared). Pay-to facts, `pay_to_matches` included, compare the network as well as the address. Unknown facts fail closed like every index fact; a stale, unsigned (with a pinned key) or unreadable index never decides looser than a working one, and the most favourable facts never lift a decision
   - **Rollback check:** the newest `generated_at` accepted per source and pinned key is kept in `x402-index-seen.json` in the state folder (atomic writes under a file lock, only ever raised, shared by several servers); an older index is stale (every fact unknown, category `rollback`), an unreadable record makes every fact unknown (`rollback_state`). `doctor` names both
@@ -77,7 +77,7 @@ Preview, off by default.
   - Tests: `test/x402-trust-index.js` (209 checks, offline; in `npm test`), including the security review fixes (rollback check, endpoint scope, network-aware pay-to, the lower bound, error categories, rounding) and the red-team fixes above (the live pay-to, the observation bound, the URL cap with a timing check, one-line approval texts on every channel, the held-lock rollback with a worker thread, ledger reasons, the network table); `test/x402-index.js` and the pipeline suite check the server and pipeline agree on keys and networks; `test/mpp.js` checks the MPP reason
   - Limits: the published index stays at method 2.0.0 until the next refresh (with it, `pay_to_changed_days` is unknown); `policy_explain` has no atomic amount, so `price_over_max_pct` is unknown there; the policy playground has no inputs for the new facts yet
 
-#### MCP Apps: a decision page from the approval card (preview), the /attest challenge, the chain on every decision surface
+##### MCP Apps: a decision page from the approval card (preview), the /attest challenge, the chain on every decision surface
 
 Preview, off by default.
 
@@ -94,14 +94,14 @@ Preview, off by default.
   - **Upgrade note.** Decision links for approval records made by this version are refused (409) by an older `leeway-mcp decisions` process, which computes the link digest without `chain`; an older decision server also does not answer `/attest`, so no card button shows on a loopback base URL it serves. Upgrade every Leeway process that shares the approvals store (stdio servers, `leeway-mcp http`, `leeway-mcp decisions`) together.
   - Tests: `server/test/mcp-apps-cards.js` (100 checks, in `npm test`): the setting, the link conditions, card data against the parked request, no secrets, the static resource and its CSP, the `/decide` headers, no approving tool, a model calling every tool with the id, the link and the passphrase approves nothing, the model holding the link approves nothing, the owner's passphrase does, and escaping of merchant, summary and reason strings.
 
-#### Passkey approvals (preview): owner-signed revocations, stored-proof checks
+##### Passkey approvals (preview): owner-signed revocations, stored-proof checks
 
 Preview, off by default (`LEEWAY_PASSKEY=preview`). The two code gaps the AH re-check named (N-1 and NEW-3). An internal red team of these changes and its re-check are done, their findings fixed; a test with real authenticators is still to do. Tools: unchanged; the `approval_status` description lists `used`. No new dependency.
 
 **Changed**
 - **`passkey revoke` asks for the owner passphrase when an owner key is set** (as `passkey add` does): the owner key signs the revocation (`leeway-passkey-revoke` v1: credential id hash, label, reason, time, and `anchor`, the seq and hash of the ledger entry it follows). The `passkey_revoked` entry carries `label`, `anchor` and `proof`, and a copy of the signed revocation is kept in `passkeys.json`. Without an owner key the entry is unsigned, as before.
 - **Emergency revoke without the passphrase:** `passkey revoke <id> --unsigned` writes an unsigned entry even with an owner key. It counts at once, and `doctor` warns that it is unsigned until `passkey revoke --resign <id>` (owner passphrase) adds the owner-signed record for the already revoked passkey (found by an id prefix also after it left `passkeys.json`).
-- **Which revocations count** (at load and when an approval is used): an owner-signed one, in the ledger or as the copy in `passkeys.json`; an unsigned ledger entry, as preview builds before 1.5.0 wrote (revoking more is safe); with no owner key loaded, any entry. An entry or copy whose owner signature does not verify (forged, moved onto another passkey) revokes nothing. Nothing un-revokes, a credential a running process saw revoked stays revoked, and any `passkey_revoked` entry for a credential still keeps it from being enrolled again. An unsigned or invalid entry does not stop the owner from recording a signed revocation.
+- **Which revocations count** (at load and when an approval is used): an owner-signed one, in the ledger or as the copy in `passkeys.json`; an unsigned ledger entry, as preview builds before 1.5.0 wrote (revoking more never loosens anything); with no owner key loaded, any entry. An entry or copy whose owner signature does not verify (forged, moved onto another passkey) revokes nothing. Nothing un-revokes, a credential a running process saw revoked stays revoked, and any `passkey_revoked` entry for a credential still keeps it from being enrolled again. An unsigned or invalid entry does not stop the owner from recording a signed revocation.
 - **A stored passkey proof is checked against the ledger when the approval is used** (`consume()`, `approval_status`): the first `approval_decided` of that approval must be an approval by the same passkey with the same signature counter; the counter must be above the floor as it stood before that entry (before, the re-check passed no counter); and `approval_decided` now records the challenge nonce the server issued (`passkey.n`), which the stored assertion must be over. Entries written before 1.5.0 have no nonce and skip that one comparison, but only until the ledger holds a passkey approval that records one: from then on, an entry without a nonce is refused at use. This cross-check holds while that ledger entry is the server's own record. It adds defence in depth; it is not a boundary against a process that can write the ledger (threat model L2), which can reach the decision page anyway.
 - **Only counters the ledger can prove raise the counter floor:** a passkey `approval_decided` now also records the assertion it approved with (`passkey.ad`, the authenticator data; `passkey.sig`, the signature; `passkey.cdjHash`, the SHA-256 of the client data), and when the approval is used the stored proof must be that assertion. A counter recorded in the ledger raises the floor only when that signature verifies with the passkey's enrolled key over authenticator data holding that counter. Entries without these fields (written before 1.5.0) still count, for a passkey enrolled before 1.5.0, until the ledger holds the first entry that records an assertion (a `passkey_enrolled` entry written since 1.5.0 carries `v: 2`, and such a passkey's floor never counts them); after it they count for nothing, and at use an approval whose entry lacks them is refused (a 1.5.0 server always writes them). This keeps the counter history of earlier approvals, and from the first 1.5.0 passkey approval on an entry nobody signed cannot raise the floor out of a passkey's reach.
 - **One approval decision per request in the ledger:** `decide()` refuses to approve a request when the ledger already holds an `approval_decided` for its id (checked under the ledger lock), so the entry the checks at use read is the one the server wrote when it approved. A deny is still recorded. Decision links already refused this case.
@@ -124,7 +124,7 @@ Preview, off by default (`LEEWAY_PASSKEY=preview`). The two code gaps the AH re-
 
 Tests: `server/test/passkeys.js` (forged, moved, replayed, unsigned and legacy revocations, the `passkeys.json` copy, doctor rows, the `--unsigned` emergency revoke blocking use and `--resign` clearing the warning; the recorded nonce, a nonce mismatch, the counter floor and counter at use).
 
-#### Ledger cache memory (red team round: +50 MB retained at 60k forged lines)
+##### Ledger cache memory (red team round: +50 MB retained at 60k forged lines)
 
 No ledger format change, no change to Leeway Verified. Every check stays as it was: the first load chain-checks every
 line, the prefix digest still decides whether ingested bytes are unchanged, any mismatch fails closed, and no cached
@@ -150,7 +150,7 @@ Tests: `server/test/ledger-memory.js` (new, a `--expose-gc` child with a bound);
 (scenarios `same-length-earlier-line`, `radar-reread-same-tick`; the radar read-count check first brings the radar's
 index to the head, as the server does).
 
-#### Merchant guard follow-ups: NAT64 merchants, an owner trail for refused targets, one answer for unknown names
+##### Merchant guard follow-ups: NAT64 merchants, an owner trail for refused targets, one answer for unknown names
 
 Deferred notes N3, N5 and N6 of the red team round on the x402 / MPP merchant guard (S49). Tools: unchanged, 36. No new
 dependency, no new setting.
@@ -192,7 +192,7 @@ entry per refusal class across x402, MPP and paid MCP, no path, query or resolve
 dashboard views, no denial_burst, the per-class cap and the shared name lane; N6: identical answers across 18 kinds of
 refused or missing names on both tools and paid MCP, the agent-view export).
 
-#### Fixes from the hands-on review of the release branch
+##### Fixes from the hands-on review of the release branch
 
 **Fixed**
 - **An approval used while `approvals.json` cannot be written stays used.** Once the ledger holds the use (the
