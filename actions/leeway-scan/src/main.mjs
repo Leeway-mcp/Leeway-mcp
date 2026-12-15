@@ -34,6 +34,7 @@ export const DEFAULT_REGISTRY = 'https://registry.npmjs.org/';
 // until then it can only run with the leeway-integrity input (or leeway-command).
 export const INTEGRITY = Object.freeze({
   '1.4.0': 'sha512-9zbtNXV2LdF1ztxeydBNu5uwtWFCAXbPf7Ud+lD2X/WwZdy8qHddydVgHSEGkMpGEa83Em30RLD4VhQAdyacIg==',
+  '1.5.1': 'sha512-Poji2++hn5m5KfVGgYR1EtCdOe//lcF4g3uaXJq2OSoBKb0PmkKLpQh/mpLxwitflfTQZvBW7exUwJS6iCjTuQ==',
 });
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const INTEGRITY_RE = /^sha512-[A-Za-z0-9+/]{86}==$/;
