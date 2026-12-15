@@ -20,6 +20,7 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
   - another Telegram bot or chat.
 
   Confirm with `leeway-mcp owner-key confirm <id>` (the anchored owner key; `--key-file <old file>` for a rotation) or the Confirm button in the anchored Telegram owner chat, then restart the MCP client. On an install with no owner key and no Telegram owner chat, nothing can confirm: create an owner key yourself first (`owner-key init`). Tighter settings apply at once, as before.
+- **Several MCP clients on one state folder with different settings:** the first server start anchors its settings. A client whose settings are looser runs with the anchored ones and warns at every start until the change is confirmed. Give every client the same owner settings (a stricter client tightens the anchor for all of them).
 - **`LEEWAY_UNKEYED_OWNER=agent-can-approve` with execution on for a chain that is not a testnet is now a config error**, and the server refuses to start with it. Keep the opt-out to testnet demos (the starter projects already do), or create an owner key.
 
 #### Added
