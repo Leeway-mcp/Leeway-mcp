@@ -124,6 +124,16 @@ anything. A ledger shorter than the pinned head, or different at its entry, coun
 **Each pending-journal line leaves an id marker.** A line deleted from `ledger.pending.jsonl` before it reached the
 ledger stops spending, and the problem names the lost spend.
 
+**Mainnet signing without isolation is loud.** When Leeway would sign on a chain that is not a testnet and sees no
+container and no separate OS user:
+- `leeway-mcp init` shows a `NOT ISOLATED` banner and enables signing only when you type `not isolated` (Enter or `y`
+  keeps testnet);
+- the server prints the banner at every start (under systemd, one line: the unit must run as its own OS user);
+- `leeway-mcp new` ends with a note that the starter project runs Leeway as the agent's own child process.
+
+HTTP mode as your own OS user does not count: the agent can still reach Leeway's files. The banner is a warning, not a
+lock: the setup below is what keeps the agent out.
+
 **The opt-out is refused on real money.** The server refuses to start with `LEEWAY_UNKEYED_OWNER=agent-can-approve`, no
 owner key and execution on for a chain that is not a testnet.
 
