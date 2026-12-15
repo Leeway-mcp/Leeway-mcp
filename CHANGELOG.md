@@ -37,6 +37,7 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
 - **Clearer reasons:**
   - A grant or session signed with a key that is not the owner key Leeway trusts now says so, instead of `no valid owner signature`.
   - Grants and sessions made without an owner key are now described as "made by a version before 1.3.0, or by a command run with `LEEWAY_UNKEYED_OWNER=agent-can-approve`, which this server does not have in its settings". The old wording, "from an earlier version", was inaccurate for a CLI run with the opt-out.
+- **`leeway-mcp init`, mainnet signing:** a WARNING says that Leeway set up this way runs as your OS user, and that only isolation bounds total spend against an agent with a shell. Enabling signing on a mainnet is now an explicit acknowledgement (default no), which points to the Docker-isolated mode.
 - **Telegram:** while a Telegram change is held, the server does not poll the new bot, its presses decide nothing, and it mints no Telegram attestation.
 - **`deploy/docker/agent.env.example`** names the host URL `http://127.0.0.1:3333/mcp` for an agent outside the compose network. `http://leeway:3333/mcp` resolves only inside it.
 - **Docs:** [docs/AGENT_PROOF.md](docs/AGENT_PROOF.md) is new.
@@ -46,7 +47,7 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
   - THREAT_MODEL has S54 to S57, and L2 and L3 are updated.
   - The 1.3.0 entry and S47 now say the public field test was of 1.0.3, not 1.2.x.
 
-Tests: `server/test/agent-proof.js` (new); `server/test/owner-key.js` and `server/test/console.js` updated.
+Tests: `server/test/agent-proof.js` (new); `server/test/owner-key.js`, `server/test/console.js` and `server/test/config-hardening.js` updated.
 
 ### 1.5.1 · Ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview) (2026-12-15)
 
