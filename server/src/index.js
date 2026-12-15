@@ -94,7 +94,7 @@ import { initWallet, loadAccount, execution, keyFile, signerSettings } from './w
 import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
-import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, describe as describeOwnerState, ownerStateFile } from './ownerstate.js';
+import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -606,8 +606,8 @@ switch (cmd) {
         console.log(`owner state ${ev.file}\n  ${ev.anchoredNow ? 'not anchored yet (the server anchors it at its first start)' : `anchored ${String(ev.anchor?.at ?? '').slice(0, 16).replace('T', ' ')} UTC${ev.anchor?.onUsedLedger ? ' (on a ledger that already had entries)' : ''}`}\n  in force: ${describeOwnerState(ev.effective)}`);
         for (const w of ev.warnings) console.log(`  WARNING: ${w}`);
         for (const x of ev.history.slice(1)) console.log(`  ${String(x.at).slice(0, 16).replace('T', ' ')} UTC ${x.how}${x.change ? ` (${x.change})` : ''}`);
-        for (const h of ev.held) console.log(`  HELD ${heldLine(h)}`);
-        if (!ev.held.length) console.log('  nothing is held: the settings this command sees match the anchored ones (the server compares its own settings at start)');
+        for (const h of allHeld(ev)) console.log(`  HELD ${heldLine(h)}`);
+        if (!allHeld(ev).length) console.log('  nothing is held: the settings this command sees match the anchored ones (the server compares its own settings at start)');
       } else if (argv[1] === 'show') {
         for (const h of ownerEval?.held ?? []) console.log(`HELD: ${heldLine(h)}`);
         console.log(ownerKeyConfigured() ? `owner key ${ownerPublicKeyB64()} (${ownerKeySource()})

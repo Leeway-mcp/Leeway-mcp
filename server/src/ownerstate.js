@@ -279,12 +279,12 @@ export function evaluateOwnerState({ write = false, now = Date.now(), file = own
     }
   }
   const cfgHash = curHash;
-  const held = [...f.held.values()].filter((r) => r.from === f.acceptedHash && r.to === cfgHash).map((r) => ({ change: r.change, at: r.at, items: looser(f.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: f.rejected.has(r.change) }));
+  const held = [...f.held.values()].filter((r) => r.from === f.acceptedHash && r.to === cfgHash).map((r) => ({ change: r.change, at: r.at, items: looser(f.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: f.rejected.has(r.change), ...(noConfirmer(f.accepted) && { noConfirmer: true }) }));
   const effective = held.length ? stricterOf(f.accepted, cur) : cur;
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records);
   // every held change recorded against the anchored state, whatever settings this process has (doctor runs with the
   // terminal's settings, not the MCP client's)
-  const recordedHeld = [...f.held.values()].filter((r) => !r.computedHere && r.from === f.acceptedHash && validState(r.state)).map((r) => ({ change: r.change, at: r.at, items: looser(f.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: f.rejected.has(r.change) }));
+  const recordedHeld = [...f.held.values()].filter((r) => !r.computedHere && r.from === f.acceptedHash && validState(r.state)).map((r) => ({ change: r.change, at: r.at, items: looser(f.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: f.rejected.has(r.change), ...(noConfirmer(f.accepted) && { noConfirmer: true }) }));
   return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, configured: cur, effective, held, recordedHeld, notes, warnings, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file };
 }
 
@@ -294,9 +294,12 @@ export function describe(s) {
   const l = s.limits ?? {};
   return `${o} · Telegram owner chat ${s.telegram ? 'on' : 'none'} · $${l.perTxLimitUsd}/tx, $${l.dailyLimitUsd}/day, micro $${l.microAllowanceUsd}, approval ${l.requireApproval ? 'required' : 'off'} · execution ${s.execution?.enabled ? (s.execution.chains.join(', ') || 'no chain') : 'off'}`;
 }
+// nothing anchored can confirm a change: no owner key and no Telegram owner chat (a strict install without either)
+const noConfirmer = (acc) => acc.owner.mode !== 'key' && acc.telegram == null;
+const NO_CONFIRMER = (id) => `nothing on this install can confirm it (no owner key and no Telegram owner chat were anchored). If you made this change: run \`leeway-mcp owner-key init\` yourself (it is accepted as the first owner key, with a WARNING and a ledger entry), restart your MCP client, then confirm the change with \`leeway-mcp owner-key confirm <id>\` (\`owner-key changes\` lists it), or set the old value back; if you did not, something running as your OS user (the agent?) changed Leeway's settings (${id}): see docs/AGENT_PROOF.md`;
 const HOW_TO_CONFIRM = (id) => `if you made this change, confirm it with \`leeway-mcp owner-key confirm ${id}\` (your owner passphrase) or the button in the Telegram owner chat, then restart your MCP client; if you did not, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
 /** The startup and doctor lines for held changes. */
-export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${HOW_TO_CONFIRM(h.change)}`;
+export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${h.noConfirmer ? NO_CONFIRMER(h.change) : HOW_TO_CONFIRM(h.change)}`;
 
 /**
  * Applies an evaluation: the anchored owner key is the one trusted (a held key change or removal leaves it in force), a held
@@ -329,10 +332,15 @@ export function applyOwnerState(ev, { limits = true } = {}) {
 
 /** The held change `id` in an evaluation, or a clear error. */
 export function heldChange(ev, id) {
-  const h = ev.held.find((x) => x.change === String(id).toUpperCase());
-  if (!h) throw new Error(ev.held.length ? `no held owner change ${id}: held now ${ev.held.map((x) => x.change).join(', ')}` : `no owner change is held (the settings in force are the anchored ones)`);
+  // this process's own differences, then the changes a server recorded with its settings (a limit raised in the MCP
+  // client config is confirmed from a terminal that does not have that config)
+  const all = allHeld(ev);
+  const h = all.find((x) => x.change === String(id).toUpperCase());
+  if (!h) throw new Error(all.length ? `no held owner change ${id}: held now ${all.map((x) => x.change).join(', ')}` : `no owner change is held (the settings in force are the anchored ones)`);
   return h;
 }
+/** Held changes: this process's own differences and the ones a server recorded, once each. */
+export const allHeld = (ev) => [...ev.held, ...(ev.recordedHeld ?? []).filter((r) => !ev.held.some((x) => x.change === r.change))];
 /**
  * Confirms (or rejects) a held change: `signer` is the anchored owner key's private key (CLI) or 'telegram' (the server,
  * for a press in the owner chat). Appends the record and a ledger entry; the caller re-evaluates and applies.
