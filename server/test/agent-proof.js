@@ -117,6 +117,14 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   check('a swapped owner key is held: WARNING "the owner key changed", ledger entry', Boolean(mk.publicKey) && /HELD[^\n]*the owner key changed from/.test(s.err) && ledgerLines(H).some((e) => e.kind === 'owner_change_held' && /owner key changed/.test(e.reason)), (s.err.match(/WARNING: owner change[^\n]*/) ?? [JSON.stringify(mk)])[0].slice(0, 200));
   const g = ttyCli(H.env, 'second passphrase 77\n', 'grant', 'uniswap', '50', '2');
   check('... `grant` signed with the swapped key fails: it is not the owner key Leeway trusts', g.status === 1 && /does not match the one the server trusts/.test(g.stderr) && !fs.existsSync(path.join(H.d, 'grants.json')), g.stderr.trim().split('\n').at(-1).slice(0, 160));
+  // a grant record signed with the swapped key (written by a module call, as an agent with the key file could): a
+  // payment it would cover says the grant was signed with a key that is not the owner key, not "no valid owner signature"
+  const sg = script(H.env, `import { evaluateOwnerState, applyOwnerState } from 'SRC/ownerstate.js'; applyOwnerState(evaluateOwnerState({ write: false }), { limits: false });
+    const { unlockKeyFile } = await import('SRC/owner.js'); const { createGrant, evaluate } = await import('SRC/policy.js');
+    const g = createGrant({ counterparty: 'shop.example', maxUsdTotal: 10, hours: 2, signer: unlockKeyFile(${JSON.stringify('second passphrase 77')}, ${JSON.stringify(path.join(H.d, 'owner-key.json'))}) });
+    const d = evaluate({ valueUsd: 30, merchant: 'shop.example' }); console.log(JSON.stringify({ status: g.status, via: g.signed_via, reasons: d.reasons }));`);
+  check('... a grant signed with the swapped key does not count, and the reason says it was signed with a key that is not the owner key', sg.status === 'unsigned' && sg.via === 'owner' && /grant G?[0-9A-Za-z]+ is unsigned \(signed with a key that is not the owner key Leeway trusts\)/.test(String(sg.reasons)), JSON.stringify(sg).slice(0, 300));
+  fs.rmSync(path.join(H.d, 'grants.json'), { force: true });
   const show = cli(H.env, 'owner-key', 'show');
   check('`owner-key show` names the anchored key and the held change', show.stdout.includes(firstPub) && /the owner state anchored/.test(show.stdout) && /HELD: owner change/.test(show.stdout), show.stdout.slice(0, 300));
   const id = /owner change (C[0-9A-F]{16}) HELD/.exec(s.err)?.[1];

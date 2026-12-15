@@ -2278,7 +2278,8 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   if (!c.chainOk || rewoundHere || ledgerRewind().rewound) return not('the spend ledger fails verification or went backwards, so no session or grant covers anything');
   if (isX402 && !host) return not(`the URL is not a plain https URL (sessions and grants cover https only; plain http only for a loopback host with LEEWAY_SESSION_HTTP_LOOPBACK=on; no credentials in the URL)`);
   // each session and grant that names the merchant, with its own reason (the agent sees why every one of them did not apply)
-  const statusText = (x, label) => `${label} ${x.id} is ${x.status.replace('_', ' ')}${x.why ? ` (${x.why})` : x.status === 'unsigned' && ownerKeyConfigured() ? ' (no valid owner signature)' : ''}`;
+  // a record signed with another key than the owner key Leeway trusts (a key file swapped or made by the agent) says so
+  const statusText = (x, label) => `${label} ${x.id} is ${x.status.replace('_', ' ')}${x.why ? ` (${x.why})` : x.status === 'unsigned' && ownerKeyConfigured() ? (x.signed_via === 'owner' ? ' (signed with a key that is not the owner key Leeway trusts)' : ' (no valid owner signature)') : ''}`;
   const sessionWhy = (s) => {
     if (host && !s.merchants.some((m) => sessionMerchantMatches(m, host))) return `session ${s.id} names ${s.merchants.join(', ')}, not ${host} (host and port must match exactly)`;
     if (s.status !== 'active') return statusText(s, 'session');

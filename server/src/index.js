@@ -1259,7 +1259,9 @@ function noOwnerKeyLines() {
   // grants and sessions that would still count but are unsigned (made before 1.3.0, an upgrade from 1.0.x): say how many
   let stale = 0;
   try { stale = unsignedWithoutKeyCount(); } catch { /* a broken file is reported where it is read */ }
-  const staleLine = stale ? [`warning: ${stale} grants / sessions from an earlier version no longer count (no owner key): run \`leeway-mcp owner-key init\` in your own terminal, restart your MCP client, and start them again (\`leeway-mcp grants\`, \`leeway-mcp session list\`)`] : [];
+  // made by an earlier version (before 1.3.0), or by a command run with LEEWAY_UNKEYED_OWNER that this server's own settings
+  // do not have (rehearsal 12-15: the old wording blamed an earlier version for a grant made a minute before)
+  const staleLine = stale ? [`warning: ${stale} grants / sessions made without an owner key count for nothing here (made by a version before 1.3.0, or by a command run with ${UNKEYED_ENV}=${UNKEYED_VALUE}, which this server ${unkeyedOptOutSet() ? 'does not honour now (see the owner change rows)' : 'does not have in its settings'}): run \`leeway-mcp owner-key init\` in your own terminal, restart your MCP client, and start them again (\`leeway-mcp grants\`, \`leeway-mcp session list\`)`] : [];
   return [...noOwnerKeyLines0(), ...staleLine, ...registries];
 }
 function noOwnerKeyLines0() {

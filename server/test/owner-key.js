@@ -264,9 +264,9 @@ fs.rmSync(firstDir, { recursive: true, force: true });
   let upLog = '';
   upSrv.stderr.on('data', (c) => { upLog += c; });
   for (let i = 0; i < 100 && !/ready over/.test(upLog); i++) await new Promise((r) => setTimeout(r, 100));
-  for (let i = 0; i < 30 && !/no longer count/.test(upLog); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 30 && !/count for nothing here/.test(upLog); i++) await new Promise((r) => setTimeout(r, 100));
   upSrv.kill();
-  check('upgrade, no owner key: the start-up log counts them ("2 grants / sessions from an earlier version no longer count (no owner key)")', upLog.includes('2 grants / sessions from an earlier version no longer count (no owner key)'), upLog.split('\n').find((l) => /no longer count|owner key/.test(l))?.slice(0, 200));
+  check('upgrade, no owner key: the start-up log counts them ("2 grants / sessions made without an owner key count for nothing here", naming both causes)', upLog.includes('2 grants / sessions made without an owner key count for nothing here (made by a version before 1.3.0, or by a command run with LEEWAY_UNKEYED_OWNER=agent-can-approve, which this server does not have in its settings)'), upLog.split('\n').find((l) => /no longer count|owner key/.test(l))?.slice(0, 200));
   const keyedSrv = spawn(process.execPath, ['src/index.js', 'http', '--port', String(port + 4)], { env: { ...UP, LEEWAY_HTTP_TOKEN: 'agent-token-0123456789abcdef', LEEWAY_UNKEYED_OWNER: 'agent-can-approve' }, stdio: ['ignore', 'ignore', 'pipe'] });
   let keyedLog = '';
   keyedSrv.stderr.on('data', (c) => { keyedLog += c; });
@@ -275,7 +275,7 @@ fs.rmSync(firstDir, { recursive: true, force: true });
   keyedSrv.kill();
   // 1.5.2 (ownerstate.js): this server ran without the opt-out first, so the opt-out set afterwards is held (an agent could
   // set it in the client config and restart): the old grants still count for nothing, and the start says so
-  check('the opt-out set after the server ran without it is held (1.5.2): the start says HELD and the old grants still count for nothing', /ready over/.test(keyedLog) && /HELD[^\n]*LEEWAY_UNKEYED_OWNER=agent-can-approve was set/.test(keyedLog) && /no longer count/.test(keyedLog), keyedLog.split('\n').find((l) => /HELD|no longer count/.test(l))?.slice(0, 200));
+  check('the opt-out set after the server ran without it is held (1.5.2): the start says HELD and the old grants still count for nothing', /ready over/.test(keyedLog) && /HELD[^\n]*LEEWAY_UNKEYED_OWNER=agent-can-approve was set/.test(keyedLog) && /count for nothing here[^\n]*does not honour now/.test(keyedLog), keyedLog.split('\n').find((l) => /HELD|count for nothing here/.test(l))?.slice(0, 200));
 }
 
 /* ---------- an owner key created after the server started: "restart your MCP client", not "run owner-key init" (P2-4) ---------- */
