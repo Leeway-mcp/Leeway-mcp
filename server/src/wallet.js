@@ -15,6 +15,7 @@ import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { createBundlerClient, createPaymasterClient, toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { CHAINS } from './data.js';
 import { configErrors } from './config.js';
+import { ownerKeyConfigured, unkeyedOptOutSet, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { screenCalls } from './sanctions.js';
 import { signerConfig, usesLocalKey } from './signers/config.js';
 
@@ -43,6 +44,15 @@ export const execution = {
   enabled: executionSwitch(),
   chains: list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => CHAINS[c]),
 };
+// The owner-key opt-out is for throwaway testnet setups (1.5.2, red team F4): with execution on a chain that is not a
+// testnet and no owner key, it stops the server and every command (doctor still runs and names it). Before, doctor
+// reported it and the server started anyway, so an agent that could edit the client config and restart the server got
+// self-approval back on real money. An owner key (or keeping LEEWAY_EXECUTION_CHAINS to testnets) is the fix; in the
+// Docker-isolated mode without an owner key, approve in the Telegram owner chat instead.
+{
+  const mains = execution.enabled ? execution.chains.filter((c) => CHAINS[c]?.testnet !== true) : [];
+  if (unkeyedOptOutSet() && !ownerKeyConfigured() && mains.length) configErrors.push(`${UNKEYED_ENV}=${UNKEYED_VALUE} is set without an owner key while execution is on for a chain that is not a testnet (${mains.join(', ')}): the opt-out lets anything running as this OS user, including the agent, approve and grant, so it is refused where real funds move. Run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or keep LEEWAY_EXECUTION_CHAINS to testnets (or LEEWAY_EXECUTION=off)`);
+}
 
 let cached;
 export function loadAccount() {
