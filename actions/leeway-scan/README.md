@@ -34,9 +34,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: Leeway-mcp/Leeway-mcp/actions/leeway-scan@v1.4.0
+      - uses: Leeway-mcp/Leeway-mcp/actions/leeway-scan@v1.5.1
         with:
-          leeway-version: 1.4.0      # must be an exact version, so a run is reproducible
+          leeway-version: 1.5.1      # must be an exact version, so a run is reproducible
           # fail-on: high            # critical, high (default), medium, low or none
           # path: .                  # a subfolder to scan instead of the whole checkout
 ```

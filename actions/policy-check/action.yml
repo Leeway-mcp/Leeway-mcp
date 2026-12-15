@@ -40,7 +40,7 @@ inputs:
     default: default
   leeway-version:
     description: The leeway-mcp version that checks the files. Default is the exact release this action is tested with; set another exact version (or latest / next, not recommended) to change it.
-    default: "1.4.0"
+    default: "1.5.1"
   leeway-command:
     description: Advanced. Run this leeway-mcp CLI instead of installing one (for example `node server/src/index.js` in a clone of leeway-mcp, or a JSON array for paths with spaces).
     default: ""
