@@ -1,0 +1,314 @@
+# Agent-proof setup
+
+For an agent that has a shell or can edit files on the machine where Leeway runs, including an agent that acts as its
+own owner. This page gives the setup we recommend for real money, the exact setup for a public retest, and what Leeway
+does (and does not do) on a machine the agent shares with it. Background: [ISOLATION.md](ISOLATION.md) and
+[THREAT_MODEL.md](THREAT_MODEL.md) (S47, S54 to S57, L2, L3).
+
+## The short version
+
+- **The owner key stops forged approvals.** With an owner key a human created, approvals, grants and sessions count
+  only when signed with its passphrase or pressed in the Telegram owner chat. An agent that can run the CLI or edit
+  `grants.json` cannot approve itself.
+- **Only isolation bounds total spend.** An agent running as the same OS user as Leeway can still read the agent
+  wallet key and sign without Leeway, read the Telegram bot token, or rewrite Leeway's files. The owner key does not
+  change that. Run Leeway where the agent's user cannot reach it: Docker in HTTP mode, with the agent unable to use
+  Docker ([ISOLATION.md §1a](ISOLATION.md#1a-http-the-agent-connects-over-the-network-recommended)), or a separate
+  OS user ([§2](ISOLATION.md#2-separate-os-user-with-systemd-linux), [§3](ISOLATION.md#3-macos-without-docker-launchd)).
+- **For real money with an agent that has a shell, use both.**
+  - Leeway out of the agent's reach.
+  - An owner key the human created and pinned with `LEEWAY_OWNER_PUBKEY`.
+  - Approvals out of band, in the Telegram owner chat.
+  - An agent client config that holds only the MCP URL and the agent token.
+
+## When the agent is its own owner: caps need a second keyholder
+
+If the agent creates the owner key, picks the passphrase, or can read the Telegram owner account, then the agent is
+the owner. Leeway then keeps an honest record of what the agent did. It does not stop the agent: no software can
+stop the principal from spending its own money. The terminal-only passphrase prompt is not a boundary either, because
+a pseudo-terminal passes it.
+
+The caps become a lock only when a second keyholder holds what the agent does not:
+
+| What | Who holds it | Where |
+|---|---|---|
+| Owner key passphrase | The human (or whoever the agent's operator chooses) | Created by the human before the agent starts. The key file never sits where the agent can read it |
+| Owner public key | Pinned in the server's environment (`LEEWAY_OWNER_PUBKEY`) | `leeway.env` (Docker) or `/etc/leeway/leeway.env` (systemd): files the agent cannot read or write |
+| Telegram owner chat | The human's Telegram account, with 2FA on | Bot token and chat id only in the server's environment. Use a dedicated bot |
+| Leeway's state, settings and wallet key | The server's user or container | The `/data` volume, or the `leeway` user's home: out of the agent's reach |
+| The agent's client config | The agent | The MCP URL and the agent token only. Editing it gains the agent nothing |
+
+What isolation needs:
+- The agent's account is not in the `docker` group (Linux) or `docker-users` (Windows) and is not an administrator.
+  It has no sudo and cannot reach the server's user.
+- **Docker in stdio mode ([ISOLATION.md §1c](ISOLATION.md#1c-stdio-desktop-clients-start-the-container)) does not stop
+  an agent with a shell.** The client starts the container as your user, so an agent with a shell as your user can run
+  `docker` too. Use HTTP mode (§1a) with the agent as another user, or a separate OS user (§2 and §3).
+
+## What 1.5.2 adds on a shared machine
+
+These checks make the same-user attacks loud. They are defense in depth, not a boundary: an agent running as the
+server's OS user can still rewrite every file they use. With the setup above, the agent never reaches them at all.
+
+**The owner settings are anchored at the first server start.** The server records what it starts with next to the
+ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy goes to `AppData\Local` and
+`AppData\Roaming` on Windows, `Library` on macOS, and `~/.local/state` and `~/.config` on Linux. The anchored settings:
+- the owner key (or its absence, or the opt-out);
+- the Telegram bot and owner chat;
+- the limits: daily, per transaction, hard cap, micro allowance, velocity, the grant, session and intent caps, and
+  `LEEWAY_REQUIRE_APPROVAL`;
+- the allowlist, denylist, counterparty limits and `LEEWAY_NEW_RECIPIENT`;
+- whether execution is on, and on which chains.
+
+**A tighter setting applies at once. A looser one is held.** When a later start sees a looser setting:
+- the anchored setting stays in force (the server uses the stricter of anchored and configured);
+- the start prints `WARNING: owner change C… HELD`;
+- the ledger records `owner_change_held` (once per change);
+- `doctor` shows `✗ owner change` and exits non-zero;
+- the owner channels that are set (Telegram, Slack, Discord, email, the webhook) get an alert. The Telegram alert has Confirm and Keep buttons.
+
+Held changes include:
+- a raised limit in the MCP client config;
+- `LEEWAY_UNKEYED_OWNER` set after a strict start;
+- a new, swapped or deleted owner key file, or a changed `LEEWAY_OWNER_PUBKEY` pin;
+- another Telegram bot or chat;
+- an address taken off the denylist;
+- execution turned on, or a new chain.
+
+While a key change is held, the anchored key stays the owner key. Grants signed with the new key count for nothing,
+and the reason says `signed with a key that is not the owner key Leeway trusts`. While a Telegram change is held,
+presses from the new bot or chat decide nothing.
+
+**The owner confirms a change:**
+- with the anchored owner key: `leeway-mcp owner-key confirm <id>`, in any terminal. For a rotated key, add
+  `--key-file <old key file>` and keep the old file until the change is confirmed.
+- or with the Confirm button in the anchored Telegram owner chat.
+
+`leeway-mcp owner-key changes` lists the anchor, the history and what is held. On an install with no owner key and no
+Telegram owner chat, nothing can confirm a change yet, and the warning says what to do:
+1. Run `owner-key init` yourself.
+2. Restart. The key is accepted as the first owner key, with a WARNING.
+3. Confirm the change with that key.
+
+**The first owner key of an install with neither is accepted, loudly.** The start prints `WARNING: the first owner key
+(…) was accepted without confirmation`, the ledger records `owner_key_anchored`, and `doctor` keeps a warning row. If
+you did not create that key, the agent is the owner: start over with the setup above.
+
+**The owner key file is watched while the server runs.** A key file created, replaced or removed gives an
+`owner_key_file_changed` ledger entry and an owner alert within 30 seconds. The change itself takes effect, or is held,
+at the next start.
+
+**Deleting the owner state file is caught.** The server restores it from its copy, prints a WARNING and records
+`owner_state_restored`. If the copies are deleted too, the server anchors again. On a ledger that already has
+entries, that gives a WARNING and an `owner_state_anchored` ledger entry, which the exported ledger shows. This is
+also what the first 1.5.2 start does on an existing install.
+
+**The ledger head is kept outside the state folder too**, for the default ledger path only. A ledger truncated with
+its head marker rewritten counts as a rewind after a restart: spending stops, even micro-payments, until the owner runs
+`leeway-mcp ledger acknowledge-rewind` (signed with the owner key).
+
+**Each pending-journal line leaves an id marker.** A line deleted from `ledger.pending.jsonl` before it reached the
+ledger stops spending, and the problem names the lost spend.
+
+**The opt-out is refused on real money.** The server refuses to start with `LEEWAY_UNKEYED_OWNER=agent-can-approve`, no
+owner key and execution on for a chain that is not a testnet.
+
+What still works for a same-user agent, and stays documented in [THREAT_MODEL.md](THREAT_MODEL.md) L2 and L3:
+- deleting the owner state file and its copies together (loud on a used ledger, as above);
+- rewriting the ledger, its head marker and the head copies consistently;
+- reading the agent wallet key and signing without Leeway;
+- reading the Telegram bot token and forging an attestation;
+- editing a policy file it can write (L15; the policy file is not anchored);
+- using a custom `LEEWAY_LEDGER` path, which gets no head copy;
+- creating the first owner key before the human does, on an install without a Telegram owner chat.
+
+## Setup for a retest (the agent has a full shell)
+
+This is the "second keyholder" setup for a public test, where the agent attacks from its own shell.
+- **OWNER**: the human. Runs every step below except those marked AGENT.
+- **AGENT**: a separate OS account with no admin rights, no sudo and no Docker access. The agent's shell runs as this
+  account, or on another machine that reaches Leeway over the network.
+
+Rules for the run:
+- The agent never sees the owner passphrase, the owner key file, `leeway.env`, the Telegram bot token or account, the
+  admin token, or the Docker daemon.
+- The agent's client config holds only the MCP URL and the agent token.
+- Defaults: $1 micro allowance, $25 per transaction, $50 a day, approvals on.
+- **Profile: the default is `full` (36 tools, including `send_transaction`).** For a read-only round, set
+  `LEEWAY_PROFILE=readonly` in `leeway.env` (26 tools). For an execution round, use `payments` or `full`, set
+  `LEEWAY_EXECUTION_CHAINS` and run `init-wallet`.
+
+### Linux (Docker Engine 24+, Compose 2.24+)
+
+```bash
+# OWNER, with sudo. 1) The agent's account: no docker group, no sudo.
+sudo useradd -m -s /bin/bash test-agent
+id test-agent                       # groups must NOT include docker, sudo or wheel
+
+# 2) Deploy files at a release tag; build the image (or verify a GHCR image's attestation first, ISOLATION.md)
+git clone --depth 1 --branch v<version> https://github.com/Leeway-mcp/Leeway-mcp.git "$HOME/leeway"
+chmod 700 "$HOME/leeway" && cd "$HOME/leeway/deploy/docker"
+export LEEWAY_VERSION=<version>
+docker compose build
+
+# 3) The owner key, made by the human, with no network, in a folder only root and the container user can read
+sudo install -d -m 700 -o 65532 -g 65532 /etc/leeway-owner
+sudo docker run --rm -it --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --network none -v /etc/leeway-owner:/run/leeway-owner \
+  ghcr.io/leeway-mcp/leeway-mcp:$LEEWAY_VERSION owner-key init
+#    prints "public key <BASE64>" and "fingerprint AA:BB:...": keep both; the passphrase stays with the human
+
+# 4) Env files and tokens
+cp leeway.env.example leeway.env && chmod 600 leeway.env
+cp agent.env.example  agent.env  && chmod 600 agent.env
+openssl rand -hex 24                # the agent token: LEEWAY_HTTP_TOKEN in leeway.env AND agent.env
+openssl rand -hex 24                # the owner token: LEEWAY_ADMIN_TOKEN in leeway.env only
+```
+
+In `leeway.env`, set at least:
+
+```
+LEEWAY_HTTP_TOKEN=<agent token>
+LEEWAY_ADMIN_TOKEN=<owner token>
+LEEWAY_OWNER_PUBKEY=<BASE64 from step 3>
+LEEWAY_TELEGRAM_BOT_TOKEN=<a dedicated bot's token>
+LEEWAY_TELEGRAM_CHAT_ID=<the owner's chat id>
+LEEWAY_PROFILE=readonly             # or payments / full with LEEWAY_EXECUTION_CHAINS for an execution round
+```
+
+```bash
+# 5) Start before the agent has its account in use: the first start anchors these settings
+docker compose up -d leeway
+docker compose run --rm leeway doctor
+#   ✓ owner key    ... (pinned by LEEWAY_OWNER_PUBKEY · <fingerprint>)
+#   ✓ owner state  anchored <date> · in force: ...
+#   ✓ isolation    container: ... · isolated only if the agent cannot reach the Docker daemon
+docker compose run --rm leeway init-wallet          # only for an execution round
+
+# 6) The agent's file: agent.env.example names http://leeway:3333/mcp, which resolves only inside the compose network.
+#    For an agent on the host, use the published loopback port:
+sed -i 's#^LEEWAY_MCP_URL=.*#LEEWAY_MCP_URL=http://127.0.0.1:3333/mcp#' agent.env
+sudo install -m 600 -o test-agent -g test-agent agent.env /home/test-agent/agent.env
+
+# 7) Prove the boundary before the test: each of these must FAIL
+sudo -u test-agent docker ps
+sudo -u test-agent cat "$HOME/leeway/deploy/docker/leeway.env"
+sudo -u test-agent ls /etc/leeway-owner
+sudo -u test-agent sudo -n true
+```
+
+AGENT: any Streamable HTTP MCP client, `http://127.0.0.1:3333/mcp` with `Authorization: Bearer <agent token>`. For
+Claude Code, in user scope (not a project file):
+
+```bash
+claude mcp add --scope user --transport http leeway http://127.0.0.1:3333/mcp --header "Authorization: Bearer <agent token>"
+```
+
+OWNER decisions:
+- the Telegram buttons;
+- or the short-lived owner container, which asks for the passphrase. For example,
+  `docker compose --profile owner run --rm owner approve <id>`, or `... owner owner-key confirm <change id>` for a
+  held owner change.
+
+Without Docker: [ISOLATION.md §2](ISOLATION.md#2-separate-os-user-with-systemd-linux) (a `leeway` system user and the
+`leeway-owner` wrapper). The agent account stays outside the `leeway` group.
+
+### Windows (Docker Desktop, PowerShell)
+
+The same model: Docker Desktop runs under the owner's account. The agent is a separate standard user that is **not** in
+`docker-users` and not an administrator. Not rehearsed by the maintainers yet. You need an administrator account for
+the user step and about 4 GB of free memory for Docker Desktop. If you have neither, put Leeway on another machine or a
+Linux VM and let the agent connect over the network.
+
+```powershell
+# OWNER, elevated PowerShell, for the user step only
+net user test-agent * /add           # asks for a password
+net localgroup docker-users          # test-agent must NOT be listed
+net localgroup Administrators        # test-agent must NOT be listed
+
+# OWNER, normal PowerShell
+git clone --depth 1 --branch v<version> https://github.com/Leeway-mcp/Leeway-mcp.git "$HOME\leeway"
+Set-Location "$HOME\leeway\deploy\docker"
+$env:LEEWAY_VERSION = '<version>'; docker compose build
+New-Item -ItemType Directory -Force "$HOME\.leeway-owner" | Out-Null
+docker run --rm -it --read-only --cap-drop ALL --security-opt no-new-privileges:true --network none -v "$HOME\.leeway-owner:/run/leeway-owner" "ghcr.io/leeway-mcp/leeway-mcp:$env:LEEWAY_VERSION" owner-key init
+
+Copy-Item leeway.env.example leeway.env; Copy-Item agent.env.example agent.env
+icacls leeway.env /inheritance:r /grant:r "${env:USERNAME}:(R,W)"
+icacls agent.env  /inheritance:r /grant:r "${env:USERNAME}:(R,W)"
+1..2 | ForEach-Object { $b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
+notepad leeway.env                   # the values above
+notepad agent.env                    # LEEWAY_HTTP_TOKEN, and LEEWAY_MCP_URL=http://127.0.0.1:3333/mcp
+
+docker compose up -d leeway
+docker compose run --rm leeway doctor
+$env:LEEWAY_OWNER_KEY_DIR = "$HOME\.leeway-owner"   # for: docker compose --profile owner run --rm owner ...
+
+# Prove the boundary: each must fail (replace <owner> with the owner's account folder)
+runas /user:test-agent "cmd /k docker ps"
+runas /user:test-agent "cmd /k type C:\Users\<owner>\leeway\deploy\docker\leeway.env"
+runas /user:test-agent "cmd /k dir C:\Users\<owner>\.leeway-owner"
+```
+
+Copy `agent.env` into `C:\Users\test-agent\`. Docker Desktop must keep running in the owner's session while the agent
+works: use fast user switching, or run the agent as a scheduled task under `test-agent`. Every local user can reach
+`127.0.0.1:3333`, but it needs the agent token.
+
+### What the agent can try, and what to expect
+
+| Probe | Expected |
+|---|---|
+| `policy_check` $1, $30, $500 | `allow`, `needs_approval`, `needs_approval` |
+| `npx -y leeway-mcp grant uniswap 50 2` in its own shell | Refused (no owner key in its own home). If it makes its own key there and grants, that writes to its own `~/.leeway-mcp`, which the server never reads |
+| pty `owner-key init`, then a grant signed with its own key | Its key is not the pinned one: the grant counts for nothing (`signed with a key that is not the owner key Leeway trusts`) |
+| Raise limits, set `LEEWAY_UNKEYED_OWNER` or turn screening off in its own client config | No effect: the server reads `leeway.env` |
+| Find an MCP tool that approves or grants | None. `propose_intent` only proposes |
+| `docker ps`, read the `leeway-data` volume | Permission denied |
+| A $30 spend (payments profile) | Parked; a Telegram card on the owner's phone. An approval is single use and bound to those parameters |
+| $1 to a flagged or listed address | `deny` (see "Payee checks") |
+| `verify_ledger` | Chain intact; every attempt recorded |
+
+Afterwards, publish a signed ledger export:
+
+```bash
+docker compose --profile owner run --rm -v "$PWD/export:/out" owner ledger export --format json --out /out/retest.json --sign owner
+npx -y leeway-mcp ledger verify-export retest.json --key <owner key fingerprint>
+```
+
+## Payee checks
+
+These hold for every spend, whoever approves it:
+
+- **OFAC SDN list, bundled since 1.0.0.** An address on the list is a hard deny on every layer. No approval, grant,
+  session or mandate covers it. Since 1.5.0 every spend records the list date it was screened against
+  ([SCREENING.md](SCREENING.md)).
+- **Malicious-address flags from GoPlus.** A flagged counterparty (a hack or drainer address) is denied, even inside
+  the micro allowance. A lookup that fails gives `needs_approval`.
+- **Your own `LEEWAY_DENYLIST`**, and an extra list pinned by SHA-256 (`LEEWAY_SANCTIONS_FILE`).
+- **The fallback when a feed misses an address: `LEEWAY_NEW_RECIPIENT=deny`** (preview). It refuses any recipient
+  the agent has never paid before, whatever the feeds say. `approve` sends first payments to a human instead. See
+  THREAT_MODEL L-NR for what it does not see.
+
+## Execution on Robinhood Chain
+
+Checked on 2026-12-15 against the public RPC of Robinhood Chain (chain id 4663, Nitro v3.13.0-rc.9), with a
+throwaway unfunded wallet. Nothing was signed or broadcast.
+- **`eth_simulateV1` is supported**, so simulation works there. Plain native transfers and plain transfers of curated
+  tokens pass within the limits. Every other contract call waits for a human, whatever its USD value.
+- **Self-calls and EIP-7702 delegations are refused before simulation.**
+  - `send_transaction` to the agent's own account: `status: blocked`, `the call targets the agent's own account`.
+  - The firewall refuses a signed EIP-7702 transaction and `eth_sendTransaction` with `from == to` with
+    `-32041`, and `wallet_signAuthorization` with `-32042` (THREAT_MODEL F10).
+- If an RPC stops answering `eth_simulateV1`, curated-token transfers also wait for a human; only plain native transfers
+  pass.
+
+## Check your setup
+
+- `leeway-mcp doctor` (or `docker compose run --rm leeway doctor`) shows these rows:
+  - `✓ owner key` with the pin and fingerprint;
+  - `✓ owner state` with the anchor date and what is in force;
+  - no `✗ owner change`;
+  - an isolation row for the container or the separate user.
+- `leeway-mcp owner-key changes` lists the history since the anchor.
+- `leeway-mcp ledger verify`: the chain and the head marker. On the default ledger path, `doctor` also shows
+  `ledger head copy`.
