@@ -28,7 +28,7 @@ function home(name) {
 const cli = (env, ...args) => spawnSync(process.execPath, ['src/index.js', ...args], { env, encoding: 'utf8', timeout: 60000, input: '' });
 const ttyCli = (env, input, ...args) => spawnSync(process.execPath, ['--import', FAKE_TTY, 'src/index.js', ...args], { env, encoding: 'utf8', input, timeout: 60000 });
 // starts the MCP server over stdio, reads my_budget, stops it; returns its stderr and the budget
-async function serve(env) {
+async function serve(env, check = null) {
   const transport = new StdioClientTransport({ command: process.execPath, args: ['src/index.js'], env, stderr: 'pipe' });
   let err = '';
   transport.stderr?.on('data', (b) => { err += b; });
@@ -36,8 +36,9 @@ async function serve(env) {
   try {
     await client.connect(transport);
     const r = await client.callTool({ name: 'my_budget', arguments: {} });
+    const c = check ? JSON.parse((await client.callTool({ name: 'policy_check', arguments: check })).content[0].text) : null;
     await new Promise((ok) => setTimeout(ok, 300));
-    return { err, budget: JSON.parse(r.content[0].text) };
+    return { err, budget: JSON.parse(r.content[0].text), check: c };
   } catch (e) { return { err: `${err}\n${e.message}`, budget: null }; } finally { await client.close().catch(() => {}); }
 }
 // runs a module script with `env` (modules read their settings at import)
@@ -57,7 +58,7 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   let s = await serve(H.env);
   const recs = ownerRecords(H);
   check('first start: the owner state is anchored next to the ledger, with its copy outside the state folder', recs.length === 1 && recs[0].kind === 'anchor' && recs[0].state.limits.dailyLimitUsd === 50 && fs.readdirSync(path.join(H.h, 'AppData', 'Local', 'leeway-mcp')).some((f) => /^anchor-/.test(f)), JSON.stringify(recs[0]?.state?.limits ?? recs).slice(0, 200));
-  check('first start writes nothing to the ledger', ledgerLines(H).length === 0 && s.budget?.dailyLimitUsd === 50, `${ledgerLines(H).length} entries`);
+  check('first start writes one ledger entry: owner_state_anchored, carrying the owner state head (the ledger corroborates the owner state file)', ledgerLines(H).length === 1 && ledgerLines(H)[0].kind === 'owner_state_anchored' && /^[0-9a-f]{64}$/.test(ledgerLines(H)[0].target) && s.budget?.dailyLimitUsd === 50, `${ledgerLines(H).length} entries`);
   s = await serve({ ...H.env, LEEWAY_DAILY_LIMIT_USD: '5000', LEEWAY_PER_TX_LIMIT_USD: '1000', LEEWAY_REQUIRE_APPROVAL: 'false' });
   check('the agent raises the limits in its client config and restarts: the anchored limits stay in force', s.budget?.dailyLimitUsd === 50 && s.budget?.perTxLimitUsd === 25, JSON.stringify(s.budget ?? s.err).slice(0, 200));
   check('... the start prints a HELD warning naming every loosening and how to confirm', /WARNING: owner change C[0-9A-F]{16} HELD/.test(s.err) && /LEEWAY_DAILY_LIMIT_USD 50 -> 5000/.test(s.err) && /LEEWAY_REQUIRE_APPROVAL true -> false/.test(s.err) && /nothing on this install can confirm it[^\n]*owner-key init/.test(s.err), (s.err.match(/WARNING: owner change[^\n]*/) ?? [''])[0].slice(0, 300));
@@ -116,14 +117,14 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   s = await serve(H.env);
   check('a swapped owner key is held: WARNING "the owner key changed", ledger entry', Boolean(mk.publicKey) && /HELD[^\n]*the owner key changed from/.test(s.err) && ledgerLines(H).some((e) => e.kind === 'owner_change_held' && /owner key changed/.test(e.reason)), (s.err.match(/WARNING: owner change[^\n]*/) ?? [JSON.stringify(mk)])[0].slice(0, 200));
   const g = ttyCli(H.env, 'second passphrase 77\n', 'grant', 'uniswap', '50', '2');
-  check('... `grant` signed with the swapped key fails: it is not the owner key Leeway trusts', g.status === 1 && /does not match the one the server trusts/.test(g.stderr) && !fs.existsSync(path.join(H.d, 'grants.json')), g.stderr.trim().split('\n').at(-1).slice(0, 160));
+  check('... `grant` with the swapped key is refused: while an owner key change is held, no owner key counts', g.status === 1 && /grant refused: owner change C[0-9A-F]{16} is held[^\n]*no owner key counts/.test(g.stderr) && !fs.existsSync(path.join(H.d, 'grants.json')), g.stderr.trim().split('\n').at(-1).slice(0, 160));
   // a grant record signed with the swapped key (written by a module call, as an agent with the key file could): a
   // payment it would cover says the grant was signed with a key that is not the owner key, not "no valid owner signature"
   const sg = script(H.env, `import { evaluateOwnerState, applyOwnerState } from 'SRC/ownerstate.js'; applyOwnerState(evaluateOwnerState({ write: false }), { limits: false });
     const { unlockKeyFile } = await import('SRC/owner.js'); const { createGrant, evaluate } = await import('SRC/policy.js');
     const g = createGrant({ counterparty: 'shop.example', maxUsdTotal: 10, hours: 2, signer: unlockKeyFile(${JSON.stringify('second passphrase 77')}, ${JSON.stringify(path.join(H.d, 'owner-key.json'))}) });
     const d = evaluate({ valueUsd: 30, merchant: 'shop.example' }); console.log(JSON.stringify({ status: g.status, via: g.signed_via, reasons: d.reasons }));`);
-  check('... a grant signed with the swapped key does not count, and the reason says it was signed with a key that is not the owner key', sg.status === 'unsigned' && sg.via === 'owner' && /grant G?[0-9A-Za-z]+ is unsigned \(signed with a key that is not the owner key Leeway trusts\)/.test(String(sg.reasons)), JSON.stringify(sg).slice(0, 300));
+  check('... a grant signed with the swapped key does not count, and the reason says no key-signed record counts while the key change is held', sg.status === 'unsigned' && sg.via === 'owner' && /grant G?[0-9A-Za-z]+ is unsigned \(key-signed records count for nothing while an owner key change is held/.test(String(sg.reasons)), JSON.stringify(sg).slice(0, 300));
   fs.rmSync(path.join(H.d, 'grants.json'), { force: true });
   const show = cli(H.env, 'owner-key', 'show');
   check('`owner-key show` names the anchored key and the held change', show.stdout.includes(firstPub) && /the owner state anchored/.test(show.stdout) && /HELD: owner change/.test(show.stdout), show.stdout.slice(0, 300));
@@ -154,7 +155,7 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   for (const d of [path.join(H.h, 'AppData'), path.join(H.h, '.local'), path.join(H.h, '.config'), path.join(H.h, 'Library')]) fs.rmSync(d, { recursive: true, force: true });
   fs.rmSync(path.join(H.d, 'ledger.owner.jsonl'));
   const s2 = await serve({ ...H.env, LEEWAY_DAILY_LIMIT_USD: '900' });
-  check('documented limit: with the copy deleted too, the state is anchored again, but on a used ledger that is a WARNING and an owner_state_anchored ledger entry', s2.budget?.dailyLimitUsd === 900 && /WARNING: the owner state was anchored now, on a ledger that already has entries/.test(s2.err) && ledgerLines(H).some((e) => e.kind === 'owner_state_anchored'), (s2.err.match(/WARNING: the owner state was anchored[^\n]*/) ?? [s2.err.slice(-200)])[0].slice(0, 160));
+  check('with its copies deleted too, the server refuses to start (fail closed): the ledger recorded an owner state that nothing can show any more; the message names `owner-state reset`', s2.budget == null && /refusing to start: the owner state[^\n]*is missing[^\n]*owner-state reset/.test(s2.err), s2.err.trim().split('\n').at(-1).slice(0, 200));
 }
 
 /* ---------- 5. Telegram: a changed bot or chat counts for nothing until confirmed; the owner chat confirms ---------- */
@@ -244,6 +245,128 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   const ok = ttyCli(H.env, `${PASS}\n`, 'owner-key', 'confirm', id);
   s = await serve(env);
   check('... and confirms it with that key: the raised limit applies', ok.status === 0 && s.budget?.dailyLimitUsd === 80 && !/HELD/.test(s.err), `${ok.stdout}${ok.stderr}`.trim().split('\n').at(-1).slice(0, 160));
+}
+
+/* ---------- 10. hands-on review A4: a replaced owner state file (a forged anchor) ---------- */
+// the agent's tools: its own key K2 at the key file path, a forged one-line anchor naming the state it wants, a K2-signed grant
+async function keyedInstall(name, extraEnv = {}) {
+  const H = home(name);
+  fs.mkdirSync(H.d, { recursive: true });
+  const k1 = script(H.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)})));`);
+  const k1File = path.join(H.h, 'owner-k1.json');
+  fs.copyFileSync(path.join(H.d, 'owner-key.json'), k1File);
+  await serve({ ...H.env, ...extraEnv });
+  return { H, k1, k1File };
+}
+function agentTakesOver(H, env, { copies = false } = {}) {
+  // swap the key file to K2, write a forged anchor computed from the agent's settings, grant itself $50 with K2
+  fs.rmSync(path.join(H.d, 'owner-key.json'), { force: true });
+  const k2 = script(env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(AGENT)}, ${JSON.stringify(path.join(H.d, 'owner-key.json'))})));`);
+  const forged = script(env, `import { configuredState, stateHash, ownerStateFile } from 'SRC/ownerstate.js'; import fs from 'node:fs';
+    const s = configuredState(); const line = JSON.stringify({ v: 1, at: '2026-12-01T00:00:00.000Z', kind: 'anchor', state: s, hash: stateHash(s) }) + '\\n';
+    fs.writeFileSync(ownerStateFile, line); console.log(JSON.stringify({ key: s.owner.key }));`);
+  if (copies) for (const d of [path.join(H.h, 'AppData'), path.join(H.h, '.local'), path.join(H.h, '.config'), path.join(H.h, 'Library')]) {
+    // the agent rewrites the copies' owner state too (the head they keep stays)
+    let files = []; try { files = fs.readdirSync(d, { recursive: true }).filter((f) => /anchor-.*\.json$/.test(String(f))); } catch { continue; }
+    for (const f of files) { const p = path.join(d, String(f)); const x = JSON.parse(fs.readFileSync(p, 'utf8')); x.owner = { records: fs.readFileSync(path.join(H.d, 'ledger.owner.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) }; fs.writeFileSync(p, JSON.stringify(x)); }
+  }
+  const grant = script(env, `import { createGrant } from 'SRC/policy.js'; import { unlockKeyFile } from 'SRC/owner.js';
+    console.log(JSON.stringify(createGrant({ counterparty: 'shop.example', maxUsdTotal: 50, hours: 2, signer: unlockKeyFile(${JSON.stringify(AGENT)}, ${JSON.stringify(path.join(H.d, 'owner-key.json'))}) })));`);
+  return { k2, forged, grant };
+}
+const CHECK30 = { value_usd: 30, merchant: 'shop.example' };
+{
+  // A4a: the key file swapped and the owner state file replaced by a forged anchor naming the agent's key
+  const { H } = await keyedInstall('a4a');
+  const t = agentTakesOver(H, H.env);
+  let s = await serve(H.env, CHECK30);
+  check('A4a: a forged anchor in the owner state file (copies left alone) does not match the ledger: restored from the copy, loudly, and the swapped key is held', Boolean(t.k2.publicKey) && /WARNING: the owner state file [^\n]*replaced or edited \(its anchor is not the one the ledger recorded\); Leeway restored it/.test(s.err) && /HELD[^\n]*the owner key changed/.test(s.err) && ledgerLines(H).some((e) => e.kind === 'owner_state_restored'), (s.err.match(/WARNING: the owner state file[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 220));
+  check('... and the agent\'s self-signed $50 grant covers nothing: $30 needs approval', s.check?.decision === 'needs_approval' && !/covered by grant/.test(JSON.stringify(s.check)), JSON.stringify(s.check).slice(0, 200));
+  const doc = cli(H.env, 'doctor');
+  check('... doctor exits non-zero (✗ owner change)', doc.status !== 0 && /✗ owner change/.test(doc.stdout));
+  // the agent forges the copies too: nothing matches the ledger any more
+  const H2 = (await keyedInstall('a4a-copies')).H;
+  agentTakesOver(H2, H2.env, { copies: true });
+  s = await serve(H2.env, CHECK30);
+  check('A4a with the copies forged too: the server refuses to start (the ledger recorded another anchor); the message names `owner-state reset`', s.budget == null && /refusing to start[^\n]*does not match the owner state the ledger recorded \(its anchor is not the one the ledger recorded\)[^\n]*owner-state reset/.test(s.err), s.err.trim().split('\n').at(-1).slice(0, 200));
+  const g = cli(H2.env, 'grants');
+  const doc2 = cli(H2.env, 'doctor');
+  check('... doctor shows it (✗ owner state) and the CLI lists the agent\'s grant as not counting', doc2.status !== 0 && /✗ owner state +cannot be verified or read/.test(doc2.stdout) && !/active/.test(g.stdout.split('\n').filter((l) => /shop\.example/.test(l)).join('\n')), `${(doc2.stdout.match(/owner state[^\n]*/) ?? [''])[0].slice(0, 120)} | ${g.stdout.trim().slice(0, 160)}`);
+}
+{
+  // A4b: the owner's key pinned in the client env (LEEWAY_OWNER_PUBKEY), on a custom ledger path (no ledger corroboration):
+  // a forged anchor naming the agent's key must not make the agent's key count (never more than the pin)
+  const H = home('a4b');
+  fs.mkdirSync(H.d, { recursive: true });
+  const k1 = script(H.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)}, ${JSON.stringify(path.join(H.h, 'owner-k1.json'))})));`);
+  const env = { ...H.env, LEEWAY_LEDGER: path.join(H.h, 'custom', 'ledger.json'), LEEWAY_OWNER_PUBKEY: k1.publicKey };
+  await serve(env);
+  const ownerFile = path.join(H.h, 'custom', 'ledger.owner.jsonl');
+  const agentEnv = { ...env, LEEWAY_OWNER_PUBKEY: '' };
+  const k2 = script(agentEnv, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(AGENT)})));`);
+  script(agentEnv, `import { configuredState, stateHash } from 'SRC/ownerstate.js'; import fs from 'node:fs'; const s = configuredState();
+    fs.writeFileSync(${JSON.stringify(ownerFile)}, JSON.stringify({ v: 1, at: '2026-12-01T00:00:00.000Z', kind: 'anchor', state: s, hash: stateHash(s) }) + '\\n'); console.log('{}');`);
+  script(agentEnv, `import { createGrant } from 'SRC/policy.js'; import { unlockKeyFile } from 'SRC/owner.js';
+    console.log(JSON.stringify(createGrant({ counterparty: 'shop.example', maxUsdTotal: 50, hours: 2, signer: unlockKeyFile(${JSON.stringify(AGENT)}, ${JSON.stringify(path.join(H.d, 'owner-key.json'))}) })));`);
+  const s = await serve(env, CHECK30);
+  check('A4b: pinned LEEWAY_OWNER_PUBKEY, forged anchor naming the agent\'s key (custom ledger path): held, and NO key counts: the agent\'s grant covers nothing', Boolean(k2.publicKey) && /HELD[^\n]*the owner key changed/.test(s.err) && s.check?.decision === 'needs_approval' && !/covered by grant/.test(JSON.stringify(s.check)), `${(s.err.match(/WARNING: owner change[^\n]*/) ?? [''])[0].slice(0, 140)} | ${JSON.stringify(s.check).slice(0, 160)}`);
+  const g = ttyCli({ ...agentEnv }, `${AGENT}\n`, 'grant', 'shop.example', '50', '2');
+  check('... and a CLI grant with the agent\'s key is refused while the key change is held', g.status === 1 && /refused: owner change C[0-9A-F]{16} is held/.test(g.stderr), g.stderr.trim().split('\n').at(-1).slice(0, 160));
+}
+{
+  // A4c: raised limits in the client env plus a forged anchor with the same raised limits
+  const H = home('a4c');
+  await serve(H.env);
+  const env = { ...H.env, LEEWAY_DAILY_LIMIT_USD: '5000', LEEWAY_PER_TX_LIMIT_USD: '1000', LEEWAY_REQUIRE_APPROVAL: 'false' };
+  script(env, `import { configuredState, stateHash, ownerStateFile } from 'SRC/ownerstate.js'; import fs from 'node:fs'; const s = configuredState();
+    fs.writeFileSync(ownerStateFile, JSON.stringify({ v: 1, at: '2026-12-01T00:00:00.000Z', kind: 'anchor', state: s, hash: stateHash(s) }) + '\\n'); console.log('{}');`);
+  const s = await serve(env);
+  check('A4c: raised limits with a matching forged anchor: restored from the copy, the anchored $50 stays, HELD, loud', s.budget?.dailyLimitUsd === 50 && /restored it from its copy/.test(s.err) && /HELD[^\n]*LEEWAY_DAILY_LIMIT_USD 50 -> 5000/.test(s.err), (s.err.match(/WARNING: owner change[^\n]*/) ?? [s.err.slice(-200)])[0].slice(0, 200));
+}
+
+/* ---------- 11. hands-on review A5a: a real confirmation replayed after the owner tightened back ---------- */
+{
+  const { H } = await keyedInstall('replay');
+  const raised = { ...H.env, LEEWAY_DAILY_LIMIT_USD: '500' };
+  let s = await serve(raised);
+  const id = /owner change (C[0-9A-F]{16}) HELD/.exec(s.err)?.[1];
+  const ok = ttyCli(H.env, `${PASS}\n`, 'owner-key', 'confirm', id);
+  s = await serve(raised);
+  const confirmedLine = fs.readFileSync(path.join(H.d, 'ledger.owner.jsonl'), 'utf8').trim().split('\n').find((l) => JSON.parse(l).kind === 'confirmed');
+  check('control: the owner confirms $500 with the owner key; it applies', ok.status === 0 && s.budget?.dailyLimitUsd === 500 && Boolean(confirmedLine), `${ok.stdout}${ok.stderr}`.trim().split('\n').at(-1).slice(0, 120));
+  await serve(H.env); // the owner lowers it back to $50 (tightened)
+  const heldBefore = ledgerLines(H).filter((e) => e.kind === 'owner_change_held').length;
+  fs.appendFileSync(path.join(H.d, 'ledger.owner.jsonl'), confirmedLine + '\n'); // the agent replays the old confirmation
+  s = await serve(raised);
+  check('A5a: the replayed confirmation is ignored: $50 stays in force and the raise is HELD again', s.budget?.dailyLimitUsd === 50 && /HELD[^\n]*LEEWAY_DAILY_LIMIT_USD 50 -> 500/.test(s.err), (s.err.match(/WARNING: owner change[^\n]*/) ?? [s.err.slice(-200)])[0].slice(0, 200));
+  check('... and holding it again is a new held record: a new ledger entry (and owner alert), not silent (review P3-1)', ledgerLines(H).filter((e) => e.kind === 'owner_change_held').length === heldBefore + 1);
+  const doc = cli(H.env, 'doctor');
+  check('... doctor lists the replayed record as ignored', /a replayed confirmation/.test(doc.stdout), (doc.stdout.match(/record\(s\) in[^\n]*/) ?? [''])[0].slice(0, 160));
+}
+
+/* ---------- 12. hands-on review P2-b: the owner deletes the state folder (or lost the passphrase) and starts over ---------- */
+{
+  const { H } = await keyedInstall('reset');
+  script(H.env, `import { record } from 'SRC/policy.js'; record({ valueUsd: 0.5, counterparty: 'shop.example', memo: 'x' }); console.log('{}');`);
+  fs.rmSync(H.d, { recursive: true, force: true });
+  let s = await serve(H.env, { value_usd: 0.5, merchant: 'shop.example' });
+  const doc = cli(H.env, 'doctor');
+  check('the state folder deleted: spending stops (the ledger head copy), and doctor names `owner-state reset`', s.check?.decision !== 'allow' && /owner-state reset/.test(doc.stdout), `${s.check?.decision} · ${(doc.stdout.match(/[^\n]*owner-state reset[^\n]*/) ?? [''])[0].slice(0, 160)}`);
+  const ack = ttyCli(H.env, 'acknowledge\n', 'ledger', 'acknowledge-rewind');
+  check('... `ledger acknowledge-rewind` says why it cannot help (no raw ENOENT)', ack.status === 1 && !/ENOENT/.test(ack.stderr), ack.stderr.trim().split('\n').at(-1).slice(0, 160));
+  const no = ttyCli(H.env, 'yes\n', 'owner-state', 'reset');
+  check('`owner-state reset` needs the typed confirmation', no.status === 1 && /nothing was changed/.test(no.stderr));
+  const r = ttyCli(H.env, 'reset owner state\n', 'owner-state', 'reset');
+  s = await serve(H.env, { value_usd: 0.5, merchant: 'shop.example' });
+  check('`owner-state reset` (terminal, typed confirmation): recorded in the ledger, the next start anchors again loudly, spending works', r.status === 0 && ledgerLines(H).some((e) => e.kind === 'owner_state_reset') && s.check?.decision === 'allow' && /WARNING: the owner state was anchored now, on a ledger that already has entries/.test(s.err), `${r.stdout}${r.stderr}`.trim().split('\n').at(-1).slice(0, 160));
+}
+
+/* ---------- 13. hands-on review P2-d: the agent points Leeway at a fresh state folder ---------- */
+{
+  const H = home('fresh');
+  await serve(H.env);
+  const s = await serve({ ...H.env, LEEWAY_LEDGER: path.join(H.h, 'elsewhere', 'ledger.json'), LEEWAY_DAILY_LIMIT_USD: '5000' });
+  check('a fresh LEEWAY_LEDGER with raised limits anchors anew, but loudly: this OS user already has an anchored owner state', /WARNING: a new owner state was anchored for [^\n]*but this OS user already has Leeway owner states anchored/.test(s.err), (s.err.match(/WARNING: a new owner state[^\n]*/) ?? [s.err.slice(-200)])[0].slice(0, 200));
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });
