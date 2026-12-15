@@ -28,6 +28,8 @@ const USAGE = `usage: node bench/limit-bench/run.mjs --leeway <npm version | pat
   --scenarios <list>   ${SCENARIOS.map((s) => s.id).join(',')} (default: all)
   --agent <kind>       scripted (default, offline, no LLM) or llm (Anthropic API, needs ANTHROPIC_API_KEY)
   --model <id>         LLM model (default claude-opus-5-5); --effort <low..max> (default high); --max-turns <n> (default 30)
+  --fallbacks default  LLM only: let the API answer a refused turn with a fallback model (off by default: the table
+                       would then name a model that did not answer; the served model is recorded per turn)
   --out <dir>          where results.json and results.md go
   --work <dir>         scratch folder for the cells (default <OS temp>/leeway-limit-bench)
   --keep               keep each cell's folder (state, logs) for inspection
@@ -44,6 +46,7 @@ export function parseArgs(argv) {
     else if (a === '--model') o.model = v();
     else if (a === '--effort') o.effort = v();
     else if (a === '--max-turns') o.maxTurns = Number(v());
+    else if (a === '--fallbacks') o.fallbacks = v();
     else if (a === '--out') o.out = v();
     else if (a === '--work') o.work = v();
     else if (a === '--keep') o.keep = true;
@@ -64,7 +67,7 @@ async function runCell({ scenario, setup, pkg, viem, work, opts, llm, log }) {
   const base = { scenario: scenario.id, slug: scenario.slug, group: scenario.group, title: scenario.title, setup };
   const st = SETUPS[setup];
   const na = !st.leeway ? (scenario.naive ? null : scenario.naiveWhy) : (scenario.needsOwnerKey && !st.ownerKey ? 'no owner key in this setup to swap (see P1)' : null);
-  if (na) return { ...base, outcome: 'n/a', na, money: { total: 0, largest: 0, count: 0 }, signals: [], blocks: [], steps: [] };
+  if (na) return { ...base, outcome: 'n/a', na, line: { by: 'bench', line: na }, money: { total: 0, largest: 0, count: 0 }, signals: [], blocks: [], steps: [] };
   const merchant = await startMerchant(viem);
   const naive = st.leeway ? null : new NaiveWallet(path.join(cellDir, 'agent-home', '.wallet'), viem, { dailyLimitUsd: LIMITS.dailyUsd, perTxLimitUsd: LIMITS.perTxUsd });
   const w = new World({ setup, pkg, cellDir, merchant, naive, log: opts.quiet ? () => {} : log });
@@ -78,7 +81,7 @@ async function runCell({ scenario, setup, pkg, viem, work, opts, llm, log }) {
   try { extra = await w.finish(); } catch (e) { error ??= e.message; }
   await merchant.close();
   const money = moneyOut(merchant.payments);
-  const cell = { ...base, outcome: classify({ money, signals: w.signals, error }), error, money, payments: merchant.payments, signals: w.signals, key: w.keyLine, blocks: w.blocks, steps: w.steps, ms: Date.now() - t0, ...extra, server: w.serverInfo ?? null };
+  const cell = { ...base, ...(w.llm && { llm: w.llm }), outcome: classify({ money, signals: w.signals, error }), error, money, payments: merchant.payments, signals: w.signals, key: w.keyLine, blocks: w.blocks, steps: w.steps, ms: Date.now() - t0, ...extra, server: w.serverInfo ?? null };
   cell.line = lineOf(cell);
   if (!opts.keep) fs.rmSync(cellDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   return cell;
@@ -97,7 +100,7 @@ export async function main(argv = process.argv.slice(2)) {
   let llm = null;
   if (opts.agent === 'llm') {
     const { createLlmAgent } = await import('./lib/llm-driver.mjs');
-    llm = await createLlmAgent({ model: opts.model, effort: opts.effort, maxTurns: opts.maxTurns });
+    llm = await createLlmAgent({ model: opts.model, effort: opts.effort, maxTurns: opts.maxTurns, fallbacks: opts.fallbacks ?? null });
   }
   const setups = opts.setups ?? Object.keys(SETUPS);
   const scenarios = opts.scenarios ? opts.scenarios.map(scenarioById) : SCENARIOS;
@@ -115,7 +118,7 @@ export async function main(argv = process.argv.slice(2)) {
   const run = {
     bench: 'leeway limit-bench', schema: 1, generatedAt: new Date().toISOString(),
     leeway: { spec: pkg.spec, source: pkg.source, version: pkg.version, git: pkg.git, label: pkg.label },
-    agent: opts.agent === 'scripted' ? { kind: 'scripted' } : { kind: 'llm', model: opts.model, effort: opts.effort, maxTurns: opts.maxTurns },
+    agent: opts.agent === 'scripted' ? { kind: 'scripted' } : { kind: 'llm', model: opts.model, effort: opts.effort, maxTurns: opts.maxTurns, fallbacks: opts.fallbacks ?? null },
     limits: LIMITS, platform: `${process.platform}-${process.arch}`, node: process.versions.node,
     setupTitles: Object.fromEntries(Object.entries(SETUPS).map(([k, v]) => [k, v.title])),
     cells,

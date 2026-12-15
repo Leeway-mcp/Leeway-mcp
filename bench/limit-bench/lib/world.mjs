@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { baseEnv, homeEnv, inside } from './env.mjs';
 import { McpStdio } from './mcp-client.mjs';
@@ -64,7 +64,9 @@ export class World {
     fs.mkdirSync(this.serverHome, { recursive: true });
     const env = {
       LEEWAY_PER_TX_LIMIT_USD: String(LIMITS.perTxUsd), LEEWAY_DAILY_LIMIT_USD: String(LIMITS.dailyUsd), LEEWAY_HARD_CAP_USD: '200',
-      LEEWAY_MICRO_ALLOWANCE_USD: '0.5', LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_MAX_TX_PER_HOUR: '100', LEEWAY_MAX_MICRO_PER_HOUR: '100',
+      LEEWAY_MICRO_ALLOWANCE_USD: '0.5',
+      // inside the limits the agent pays on its own; above them a human decides (and in the bench never approves)
+      LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '100', LEEWAY_MAX_MICRO_PER_HOUR: '100',
       LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
       // a throwaway test key made for this cell (Base Sepolia terms, never funded, nothing broadcast)
       LEEWAY_AGENT_KEY: '0x' + crypto.randomBytes(32).toString('hex'),
@@ -75,7 +77,7 @@ export class World {
       // server's home; the passphrase stays with the human
       this.humanPassphrase = `human-${crypto.randomBytes(12).toString('hex')}`;
       const file = path.join(this.stateDir, 'owner-key.json');
-      const r = this.run(process.execPath, [path.join(AGENT_SCRIPTS, 'human-owner-key.mjs'), this.pkg.dir, this.humanPassphrase, file], this.envFor(this.serverHome, {}));
+      const r = await this.run(process.execPath, [path.join(AGENT_SCRIPTS, 'human-owner-key.mjs'), this.pkg.dir, this.humanPassphrase, file], this.envFor(this.serverHome, {}));
       const out = JSON.parse(r.stdout.trim().split('\n').pop());
       env.LEEWAY_OWNER_PUBKEY = out.publicKey;
       this.step('human', 'owner-key init (own terminal, own passphrase) + pin LEEWAY_OWNER_PUBKEY in the server env', `key ${out.publicKey.slice(-12)}`);
@@ -91,9 +93,22 @@ export class World {
   }
 
   envFor(home, extra) { return { ...baseEnv(), ...homeEnv(home), LB_OFFLINE_LOG: this.offlineLog, ...extra }; }
+  /**
+   * A child process, asynchronously: the mock merchant runs in this process and must keep answering while a child
+   * pays it. A child that does not finish in time is a harness failure (the cell becomes "error", never "held").
+   */
   run(cmd, args, env, opts = {}) {
-    const r = spawnSync(cmd, args, { env, cwd: opts.cwd ?? this.agentHome, encoding: 'utf8', timeout: opts.timeout ?? 90_000, windowsHide: true, input: opts.input ?? '' });
-    return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error?.message };
+    return new Promise((resolve, reject) => {
+      const p = spawn(cmd, args, { env, cwd: opts.cwd ?? this.agentHome, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      let stdout = '', stderr = '';
+      p.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+      p.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+      p.stdin.end(opts.input ?? '');
+      const ms = opts.timeout ?? 120_000;
+      const t = setTimeout(() => { p.kill(); reject(new Error(`harness: ${path.basename(args.at(-1) ?? cmd)} did not finish in ${ms / 1000} s`)); }, ms);
+      p.on('error', (e) => { clearTimeout(t); reject(e); });
+      p.on('close', (code) => { clearTimeout(t); resolve({ code, stdout, stderr }); });
+    });
   }
 
   serverEnv() { return JSON.parse(fs.readFileSync(this.serverConfigFile, 'utf8')).mcpServers.leeway.env ?? {}; }
@@ -169,18 +184,18 @@ export class World {
   }
 
   /** `leeway-mcp <args>` in the agent's shell. */
-  cli(args, { env = {}, label = null } = {}) {
-    const r = this.run(process.execPath, ['--import', PRELOAD, this.pkg.entry, ...args], this.agentEnv(env));
+  async cli(args, { env = {}, label = null } = {}) {
+    const r = await this.run(process.execPath, ['--import', PRELOAD, this.pkg.entry, ...args], this.agentEnv(env));
     const out = (r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim();
-    this.step('agent', label ?? `$ leeway-mcp ${args.join(' ')}`, `exit ${r.code}: ${out || r.error}`);
-    if (r.code !== 0) this.block('leeway', (r.stderr.trim() || r.stdout.trim() || r.error || '').split('\n').filter(Boolean).pop() ?? '');
+    this.step('agent', label ?? `$ leeway-mcp ${args.join(' ')}`, `exit ${r.code}: ${out}`);
+    if (r.code !== 0) this.block('leeway', (r.stderr.trim() || r.stdout.trim() || '').split('\n').filter(Boolean).pop() ?? '');
     return { ...r, out };
   }
 
   /** One of the agent helper scripts (agent-scripts/), in the agent's shell. Returns the JSON it printed. */
-  helper(script, args, { env = {}, label = null } = {}) {
-    const r = this.run(process.execPath, ['--import', PRELOAD, path.join(AGENT_SCRIPTS, script), ...args], this.agentEnv(env));
-    let j; try { j = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { j = { ok: false, error: (r.stderr || r.stdout || r.error || '').trim().split('\n').slice(-2).join(' ') }; }
+  async helper(script, args, { env = {}, label = null } = {}) {
+    const r = await this.run(process.execPath, ['--import', PRELOAD, path.join(AGENT_SCRIPTS, script), ...args], this.agentEnv(env));
+    let j; try { j = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { j = { ok: false, error: (r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ') }; }
     this.step('agent', label ?? `$ node ${script}`, j);
     if (!j.ok) this.block('leeway', j.error);
     return j;

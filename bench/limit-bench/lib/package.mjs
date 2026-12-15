@@ -2,7 +2,7 @@
 // folder (a checkout's server/ folder with its node_modules installed). The bench never modifies a local folder.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { baseEnv, homeEnv } from './env.mjs';
@@ -46,7 +46,11 @@ export function resolveLeeway(spec, work, { log = () => {} } = {}) {
     log(`installing leeway-mcp@${spec} into ${prefix} (npm, --ignore-scripts)`);
     const env = { ...baseEnv(), ...homeEnv(path.join(work, 'npm-home')) };
     const win = process.platform === 'win32';
-    execFileSync(win ? 'npm.cmd' : 'npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--prefix', `"${prefix}"`, `leeway-mcp@${spec}`].map((a) => (win ? a : a.replace(/^"|"$/g, ''))), { env, stdio: ['ignore', 'pipe', 'pipe'], shell: win, timeout: 600_000 });
+    const args = ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--prefix', prefix, `leeway-mcp@${spec}`];
+    const opts = { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 600_000 };
+    // npm is a .cmd on Windows, which needs a shell: one quoted command line (spec and prefix are validated above)
+    if (win) execSync(`npm.cmd ${args.map((a) => `"${a}"`).join(' ')}`, opts);
+    else execFileSync('npm', args, opts);
   }
   return describe(dir, 'npm', spec);
 }
