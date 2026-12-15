@@ -166,6 +166,7 @@ const desk = JSON.parse(res.snippets['Claude Desktop'].text).mcpServers.leeway;
 check('the owner key pin is in the client config env, not in config.env', !/OWNER_PUBKEY/.test(ftext) && desk.env?.LEEWAY_OWNER_PUBKEY === created.publicKey && res.snippets['Claude Code'].text.includes(`-e LEEWAY_OWNER_PUBKEY=${created.publicKey}`));
 check('widening choices (mainnet chain, daily $100) go to the client env; tightening ones (per-tx $10) to the file', desk.env.LEEWAY_EXECUTION_CHAINS === 'base' && desk.env.LEEWAY_DAILY_LIMIT_USD === '100' && /LEEWAY_PER_TX_LIMIT_USD=10/.test(ftext) && !/LEEWAY_DAILY_LIMIT_USD/.test(ftext));
 check('the bot token is in neither the file nor any printed snippet (placeholder instead)', !ftext.includes(TOKEN) && !all.includes(TOKEN) && /LEEWAY_TELEGRAM_BOT_TOKEN/.test(res.snippets['Claude Desktop'].text) && desk.env.LEEWAY_TELEGRAM_CHAT_ID === '4242');
+check('mainnet signing: the wizard warns that Leeway runs as your OS user, steers to isolation, and makes running that way an explicit yes', /WARNING: set up this way, Leeway runs as your OS user/.test(all) && /only isolation does/.test(all) && /docs\/AGENT_PROOF\.md/.test(all));
 check('the wizard shows the SHA-256 fingerprint and where the key came from, and asks to compare', all.includes(fp) && all.includes(created.file) && /owner-key show/.test(all));
 // declining the fingerprint match: no pin
 const lines2 = []; let j = 0; const s2 = ['full', '', '', '', '', 'n', 'n', 'n', '', ''];

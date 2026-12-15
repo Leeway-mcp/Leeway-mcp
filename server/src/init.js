@@ -134,7 +134,12 @@ export async function runWizard(io) {
         return bad.length || !list.length ? { ok: false, why: `unknown chain: ${bad.join(', ') || '(none)'}` } : { ok: true, value: list };
       });
       out('  Real funds can move on mainnet. Keep the limits small until they are proven.');
-      if (!await yes(`Enable signing on ${chains.join(', ')}?`, false)) v.LEEWAY_EXECUTION_CHAINS = 'base-sepolia';
+      // real spend: steer to isolation, and make running as this OS user an explicit acknowledgement (AGENT_PROOF.md)
+      out('  WARNING: set up this way, Leeway runs as your OS user. An agent with a shell or file tools as your user can read');
+      out('  the agent wallet key and sign without Leeway, or rewrite Leeway\'s files. An owner key stops forged approvals but');
+      out('  does not bound total spend against such an agent: only isolation does. For an agent with a shell, answer no here');
+      out('  and run Leeway in the Docker-isolated mode or as a separate OS user (docs/AGENT_PROOF.md, docs/ISOLATION.md).');
+      if (!await yes(`Enable signing on ${chains.join(', ')} with Leeway running as your OS user (the agent has no shell or file access as you)?`, false)) v.LEEWAY_EXECUTION_CHAINS = 'base-sepolia';
       else v.LEEWAY_EXECUTION_CHAINS = chains.join(',');
     }
   }
