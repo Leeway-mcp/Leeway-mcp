@@ -199,7 +199,36 @@ const CHECK = (extra = '') => `const { checkAnchor } = await import('SRC/tgancho
   check('a restart reads the pin it left (seq 7) and finds the ledger matches', t.rw?.rewound === false && pinnedSeq(H) === 7, JSON.stringify(t).slice(0, 160));
 }
 
-/* ---------- 6. nothing landed in the real profile ---------- */
+/* ---------- 6. NOT ISOLATED banner: init, the server start, `new` ---------- */
+{
+  const H = home('isolation');
+  // the wizard with scripted answers: profile full, network mainnet, chain base, then the answer to the acknowledgement
+  const wizard = (ack, iso) => script(H.env, `import { runWizard } from 'SRC/init.js';
+    const answers = ['full', 'mainnet', 'base', ${JSON.stringify(ack)}]; const lines = [];
+    const res = await runWizard({ ask: async (q) => (lines.push(String(q)), answers.length ? answers.shift() : String(q).includes('[y/n]') ? 'n' : ''), askSecret: async () => '', out: (s) => lines.push(String(s)), file: 'unused.env',
+      readFile: () => null, writeFile: () => {}, sendTelegram: async () => {}, isolation: () => (${JSON.stringify(iso)}),
+      ownerKey: { configured: () => false, publicKey: () => null, source: () => null, init: async () => { throw new Error('no'); } } });
+    console.log(JSON.stringify({ chains: res.clientEnv?.LEEWAY_EXECUTION_CHAINS ?? res.values?.LEEWAY_EXECUTION_CHAINS ?? null, out: lines.join('\\n') }));`);
+  const none = { container: null, separateUser: null };
+  const y = wizard('y', none);
+  check('init, mainnet, no isolation seen: a NOT ISOLATED banner pointing to docs/AGENT_PROOF.md, and "y" does not enable signing', /NOT ISOLATED: Leeway signs on base \(real funds\)/.test(y.out) && /docs\/AGENT_PROOF\.md/.test(y.out) && /Type "not isolated"/.test(y.out) && y.chains === 'base-sepolia' && /Not enabled: signing stays on testnet/.test(y.out), `${y.chains} · ${String(y.error ?? '').slice(0, 200)}`);
+  const ack = wizard('not isolated', none);
+  check('... only the typed words "not isolated" enable it', ack.chains === 'base' && /NOT ISOLATED/.test(ack.out), String(ack.chains ?? ack.error).slice(0, 200));
+  const box = wizard('y', { container: 'docker (/.dockerenv)', separateUser: null });
+  check('... in a container: no banner, the isolation signal is named, and an explicit yes enables it', box.chains === 'base' && !/NOT ISOLATED/.test(box.out) && /Isolation signal: container docker/.test(box.out), String(box.chains ?? box.error).slice(0, 200));
+  const main = { ...H.env, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base' };
+  let s = await serve({ ...main, TG_MOCK_STATE: H.mock });
+  check('the server, signing on a mainnet with no isolation seen: the NOT ISOLATED banner at start', s.budget != null && /NOT ISOLATED: Leeway signs on base \(real funds\) as your OS user/.test(s.err) && /docs\/AGENT_PROOF\.md/.test(s.err), (s.err.match(/[^\n]*NOT ISOLATED[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 200));
+  s = await serve({ ...main, INVOCATION_ID: 'abc', TG_MOCK_STATE: H.mock });
+  check('... started by systemd: one line that says the unit must run as its own OS user', /started by systemd: Leeway is isolated only if the unit runs as its own OS user/.test(s.err) && !/NOT ISOLATED/.test(s.err), (s.err.match(/[^\n]*systemd[^\n]*/) ?? [''])[0].slice(0, 200));
+  const H2 = home('isolation-testnet');
+  s = await serve({ ...H2.env, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', TG_MOCK_STATE: H2.mock });
+  check('... on a testnet: no banner', s.budget != null && !/NOT ISOLATED/.test(s.err), s.err.slice(-160));
+  const made = cli({ ...H.env, TG_MOCK_STATE: H.mock }, 'new', 'mcp-budget', path.join(H.h, 'proj'));
+  check('`leeway-mcp new`: after the copy, the note that the project runs Leeway as the agent\'s own OS user, with docs/AGENT_PROOF.md', made.status === 0 && /starts Leeway as a child process of the agent, as your OS user\. That is not/.test(made.stdout) && /docs\/AGENT_PROOF\.md/.test(made.stdout), `${made.status} ${made.stderr.slice(0, 160)}`);
+}
+
+/* ---------- 7. nothing landed in the real profile ---------- */
 {
   const real = path.join(os.homedir(), '.leeway-mcp');
   const dirs = fs.readdirSync(ROOT);

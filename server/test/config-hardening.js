@@ -153,11 +153,11 @@ console.log('— wizard placement');
 const { runWizard } = await import('../src/init.js');
 const TOKEN = '7712345678:AAH-secretTokenValue_0123456789abcdef';
 const lines = [], files = {};
-const script = ['full', 'mainnet', 'base', 'y', '100', '10', '', 'y', TOKEN, '4242', 'n', 'y', 'n', 'n', '', ''];
+const script = ['full', 'mainnet', 'base', 'not isolated', '100', '10', '', 'y', TOKEN, '4242', 'n', 'y', 'n', 'n', '', ''];
 let i = 0;
 const res = await runWizard({
   ask: async () => script[i++], askSecret: async () => script[i++], out: (s) => lines.push(String(s)), file: path.join(dir, 'wiz.env'),
-  readFile: () => null, writeFile: (f, t) => { files[f] = t; }, sendTelegram: async () => {},
+  readFile: () => null, writeFile: (f, t) => { files[f] = t; }, sendTelegram: async () => {}, isolation: () => ({ container: null, separateUser: null }),
   ownerKey: { configured: () => true, publicKey: () => created.publicKey, source: () => created.file, init: async () => { throw new Error('no'); } },
 });
 const ftext = files[path.join(dir, 'wiz.env')] || '';

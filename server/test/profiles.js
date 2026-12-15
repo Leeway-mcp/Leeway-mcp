@@ -165,6 +165,7 @@ function harness(script, extra = {}) {
     readFile: (f) => files[f] ?? null,
     writeFile: (f, t) => { files[f] = t; },
     sendTelegram: async () => {},
+    isolation: () => ({ container: null, separateUser: null }), // no isolation seen: mainnet signing needs the typed words
     ownerKey: { configured: () => false, publicKey: () => null, init: async () => ({ publicKey: 'MCowBQYDK2VwAyEAownerpubkey', file: '/x/owner-key.json' }) },
     ...extra,
   };
@@ -227,7 +228,7 @@ check('payments: strict-call question skipped (no tool makes arbitrary calls), n
 h = harness(['payments', 'mainnet', 'base,nowhere', 'base', 'n', '', '', '', 'n', 'n', 'n']);
 res = await runWizard(h.io);
 check('mainnet: unknown chains re-asked; declining the confirmation falls back to testnet', res.values.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && res.clientEnv.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && h.lines.some((l) => /unknown chain: nowhere/.test(l)));
-h = harness(['full', 'mainnet', 'base', 'y', '', '', '', 'n', 'n', 'n', '', '']);
+h = harness(['full', 'mainnet', 'base', 'not isolated', '', '', '', 'n', 'n', 'n', '', '']);
 res = await runWizard(h.io);
 check('mainnet: confirmed chains go to the client env (a file can only narrow the testnet default)', res.clientEnv.LEEWAY_EXECUTION_CHAINS === 'base' && !res.values.LEEWAY_EXECUTION_CHAINS && JSON.parse(res.snippets['Claude Desktop'].text).mcpServers.leeway.env.LEEWAY_EXECUTION_CHAINS === 'base');
 

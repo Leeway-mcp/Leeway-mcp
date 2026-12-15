@@ -290,6 +290,29 @@ export function isolationSignals({ env = process.env, exists = fs.existsSync, re
 }
 
 /**
+ * The loud lines `init` and the server start show when Leeway would sign on a chain that is not a testnet while no
+ * isolation signal is seen (no container, no separate OS user: isolationSignals), or null. HTTP mode alone does not count:
+ * served as your own OS user, an agent with a shell still reaches Leeway's files and key (docs/AGENT_PROOF.md).
+ */
+export function notIsolatedLines({ chains = [], iso = isolationSignals() } = {}) {
+  const mains = [...new Set(chains)].filter((c) => CHAINS[c]?.testnet !== true);
+  if (!mains.length || iso?.container || iso?.separateUser) return null;
+  const rule = '='.repeat(78);
+  return [
+    rule,
+    `NOT ISOLATED: Leeway signs on ${mains.join(', ')} (real funds) as your OS user, the same user as your agent.`,
+    rule,
+    'No container and no separate OS user was detected. An agent with a shell or file tools as this user can read the',
+    'agent wallet key and sign without Leeway, rewrite Leeway\'s files and settings, and restart it. An owner key stops',
+    'forged approvals; it does not bound total spend against such an agent. Only isolation does. HTTP mode as your own',
+    'user does not change that.',
+    'Run Leeway where the agent cannot reach it: Docker in HTTP mode with the agent unable to use Docker, or a separate',
+    'OS user. See docs/AGENT_PROOF.md (https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/AGENT_PROOF.md).',
+    rule,
+  ];
+}
+
+/**
  * Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise.
  * `health` (`leeway-mcp doctor --health`, the Docker HEALTHCHECK): the same checks without anything that leaves the
  * machine (RPC, Telegram getMe, on-chain limits, smart account address), plus a probe of this server's own /health

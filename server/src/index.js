@@ -97,7 +97,7 @@ import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
 import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
-import { doctor, serveDashboard, ownerAuthGate } from './console.js';
+import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
@@ -1286,6 +1286,10 @@ function banner(mode, agent = null) {
   for (const r of refusedChannels()) log(`warning: approval channel refused, nothing is sent to it: ${r} (use an https URL on a public host; LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine)`);
   log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), ...(ownerKeyConfigured() || unkeyedOwnerActions() || teamEnabled() ? ['cli'] : [])].join(' + ') || 'none (no owner key: run leeway-mcp owner-key init)'}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
   for (const l of noOwnerKeyLines()) log(l);
+  // signing on a chain that is not a testnet with no isolation seen (no container, no separate OS user): loud, every start
+  const ni = execution.enabled ? notIsolatedLines({ chains: execution.chains }) : null;
+  if (ni && process.env.INVOCATION_ID) log(`warning: signing on ${execution.chains.join(', ')} (real funds), started by systemd: Leeway is isolated only if the unit runs as its own OS user (User=), not the agent's (docs/AGENT_PROOF.md)`);
+  else if (ni) for (const l of ni) log(l);
   // an extra sanctions list skipped under LEEWAY_SANCTIONS_ON_ERROR=open (a pin mismatch means the file was replaced):
   // said at start-up too, not only by doctor, sanctions status/check and the ledger (hands-on review 1.5.0, P3-1)
   import('./sanctions.js').then((S) => { for (const w of S.sanctions.warnings ?? []) log(`warning: recipient screening: ${w}`); }).catch(() => {});
