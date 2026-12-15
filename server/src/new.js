@@ -77,6 +77,13 @@ export const BUILD_PREFIX = (base) => `.${base}.leeway-new-`;
 export const VERSION_PLACEHOLDER = '0.0.0-set-by-leeway-mcp-new';
 
 export const NEW_USAGE = 'usage: leeway-mcp new [<template>] [<dir>]';
+/** Printed after every copy: a starter project runs Leeway as the agent's own child process, so never isolated. */
+export const ISOLATION_NOTE = Object.freeze([
+  'Before real money: this project starts Leeway as a child process of the agent, as your OS user. That is not',
+  'isolation: an agent with a shell as your user can read the wallet key and rewrite Leeway\'s files. On a mainnet the',
+  'server prints a NOT ISOLATED banner at every start. Run Leeway in Docker (HTTP mode) or as a separate OS user first:',
+  'https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/AGENT_PROOF.md',
+]);
 const HELP = `${NEW_USAGE}
 
 Copies a starter project that ships inside leeway-mcp into a new or empty folder.
@@ -422,6 +429,8 @@ export function newMain(args, { stdout = 1, stderr = 2, cwd = process.cwd(), hom
     '',
     'Next:',
     ...next.map((c) => `  ${c}`),
+    '',
+    ...ISOLATION_NOTE,
     '',
   ].join('\n'));
   return 0;

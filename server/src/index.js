@@ -94,9 +94,10 @@ import { initWallet, loadAccount, execution, keyFile, signerSettings } from './w
 import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
+import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
 import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
-import { doctor, serveDashboard, ownerAuthGate } from './console.js';
+import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
@@ -679,7 +680,9 @@ switch (cmd) {
   case 'ledger': {
     if (argv[1] === 'verify') {
       // the hash chain, recomputed, and the head marker (the MCP tool verify_ledger); exit 1 when either fails: a chain
-      // that verifies but is shorter than ledger.head.json recorded is a truncated ledger, not an OK one
+      // that verifies but is shorter than ledger.head.json recorded is a truncated ledger, not an OK one. With a Telegram
+      // owner chat, the head pinned there too (tganchor.js; read only)
+      if (anchorConfigured()) { const a = await checkAnchor(); if (a.state !== 'checked' && !argv.includes('--json')) console.error(`[leeway-mcp] Telegram ledger anchor: ${a.state}: ${a.detail}${a.state === 'unreachable' ? ' (checked against the local head copies only)' : ''}`); }
       const v = verifyLedgerFull();
       if (argv.includes('--json')) console.log(JSON.stringify(v, null, 2));
       // a marker behind the ledger is said, as doctor says it, never as "matches" (hands-on review 1.5.0, P3-10)
@@ -798,6 +801,8 @@ switch (cmd) {
     try {
       if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind | verify [--json] | export --format csv|json|ndjson|pdf [--since|--from] [--until|--to] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken] | verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned]');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('acknowledge-rewind is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
+      // the head pinned in the Telegram owner chat counts too (tganchor.js): a rewind only it shows is acknowledged here
+      if (anchorConfigured()) { const a = await checkAnchor(); if (a.state !== 'checked') console.error(`Telegram ledger anchor: ${a.state}: ${a.detail}${a.state === 'unreachable' ? ' (checked against the local head copies only)' : ''}`); }
       const rw = ledgerRewind();
       if (!rw.rewound) { console.log('The ledger has not gone backwards: nothing to acknowledge.'); break; }
       ownerGate('acknowledge-rewind');
@@ -808,6 +813,7 @@ switch (cmd) {
       if (answer.trim().toLowerCase() !== 'acknowledge') throw new Error('not acknowledged: nothing was changed');
       const r = acknowledgeRewind({ by: 'cli', signer: await ownerSigner() });
       console.log(`Acknowledged: ledger entry ${r.seq} (rewind_acknowledged${r.signed_via ? `, signed: ${r.signed_via}` : ''}) records it, and the head marker now names it.`);
+      if (anchorConfigured()) console.log(await publishAnchor({ force: true }) ? `The head pinned in the Telegram owner chat now names entry ${r.seq}.` : 'The Telegram owner chat could not be updated now: the server pins the new head at its next start (this acknowledgement names the old pin, so it is accepted until then).');
       console.log('Restart the server: a running server keeps refusing approvals until it restarts.');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
@@ -1212,6 +1218,7 @@ switch (cmd) {
     const s = proxySettings(process.env, { upstream: opt('upstream'), host: opt('host'), port: opt('port'), chain: opt('chain') });
     if (s.errors.length) { console.error(`[leeway-firewall] refusing to start:\n  ${s.errors.join('\n  ')}`); process.exit(1); }
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
+    await startAnchor({ log: (l) => console.error(`[leeway-firewall] ${l}`) }); // tganchor.js, before the first request
     try { await startProxy(s, { version: VERSION }); } catch (e) { console.error(`[leeway-firewall] refusing to start: ${e.message}`); process.exit(1); }
     startTelegramPolling();
     for (const l of noOwnerKeyLines()) console.error(`[leeway-firewall] ${l}`);
@@ -1225,6 +1232,7 @@ switch (cmd) {
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment; before the tools are registered
     // elicit: chat-client approvals (preview, elicit.js) are a stdio-only feature; HTTP mode never sends them
     const server = createServer({ agent, elicit: true, log });
+    await startAnchor({ log }); // the ledger head pinned in the Telegram owner chat, read before any tool call (tganchor.js)
     await server.connect(new StdioServerTransport());
     startTelegramPolling();
     startRadar();
@@ -1298,6 +1306,10 @@ function banner(mode, agent = null) {
   for (const r of refusedChannels()) log(`warning: approval channel refused, nothing is sent to it: ${r} (use an https URL on a public host; LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine)`);
   log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), ...(ownerKeyConfigured() || unkeyedOwnerActions() || teamEnabled() ? ['cli'] : [])].join(' + ') || 'none (no owner key: run leeway-mcp owner-key init)'}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''}${otelActive() ? ` · otel → ${otelSettings(otelSourceEnv()).shown}` : ''} · ${tools}`);
   for (const l of noOwnerKeyLines()) log(l);
+  // signing on a chain that is not a testnet with no isolation seen (no container, no separate OS user): loud, every start
+  const ni = execution.enabled ? notIsolatedLines({ chains: execution.chains }) : null;
+  if (ni && process.env.INVOCATION_ID) log(`warning: signing on ${execution.chains.join(', ')} (real funds), started by systemd: Leeway is isolated only if the unit runs as its own OS user (User=), not the agent's (docs/AGENT_PROOF.md)`);
+  else if (ni) for (const l of ni) log(l);
   // an extra sanctions list skipped under LEEWAY_SANCTIONS_ON_ERROR=open (a pin mismatch means the file was replaced):
   // said at start-up too, not only by doctor, sanctions status/check and the ledger (hands-on review 1.5.0, P3-1)
   import('./sanctions.js').then((S) => { for (const w of S.sanctions.warnings ?? []) log(`warning: recipient screening: ${w}`); }).catch(() => {});
@@ -1389,6 +1401,7 @@ async function serveHttp() {
       if (!res.headersSent) send(res, 400, { error: e.message });
     }
   });
+  await startAnchor({ log }); // the ledger head pinned in the Telegram owner chat, read before any request (tganchor.js)
   await new Promise((ok) => srv.listen(port, host, ok));
   startTelegramPolling();
   startRadar();

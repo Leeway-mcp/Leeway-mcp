@@ -17,7 +17,7 @@ import { CHAINS, CHAIN_NAMES } from './data.js';
 import { parseContractAllowlist } from './config.js';
 import { DEFAULT_CONFIG_FILE, configFilePath, parseConfig, formatConfig, writeConfigFile, splitForUntrustedFile } from './configfile.js';
 import { ownerKeyFingerprint } from './owner.js';
-import { redactUrls } from './console.js';
+import { redactUrls, isolationSignals, notIsolatedLines } from './console.js';
 import { normSessionMerchant } from './hosts.js';
 
 /** Keys the wizard owns: re-running it replaces them; any other LEEWAY_* line in the file is kept. */
@@ -25,6 +25,8 @@ export const MANAGED_KEYS = ['LEEWAY_PROFILE', 'LEEWAY_EXECUTION', 'LEEWAY_EXECU
 const SECRET_KEYS = ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_AGENT_KEY', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_APPROVAL_WEBHOOK_SECRET'];
 /** Written into the client snippets instead of the bot token, which the wizard never prints. */
 export const TOKEN_PLACEHOLDER = 'PASTE_YOUR_BOT_TOKEN_HERE';
+/** What `init` asks the owner to type to enable signing on a mainnet with no isolation seen (notIsolatedLines). */
+export const NOT_ISOLATED_ACK = 'not isolated';
 const NEVER_IN_FILE = ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE', 'LEEWAY_CONFIG'];
 /** Tightening choices also written to the client env snippets, so removing config.env does not loosen them. */
 export const TIGHTEN_IN_ENV = ['LEEWAY_PROFILE', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_STRICT_CONTRACT_CALLS'];
@@ -74,7 +76,7 @@ export function clientSnippets({ file = DEFAULT_CONFIG_FILE, env: extra = {} } =
  * @returns {Promise<{written: boolean, file: string, values?: Record<string,string>, clientEnv?: Record<string,string>, snippets?: object}>}
  */
 export async function runWizard(io) {
-  const { ask, askSecret, file = DEFAULT_CONFIG_FILE, readFile = readIfExists, writeFile = writeConfigFile, sendTelegram = sendTelegramMessage, ownerKey } = io;
+  const { ask, askSecret, file = DEFAULT_CONFIG_FILE, readFile = readIfExists, writeFile = writeConfigFile, sendTelegram = sendTelegramMessage, ownerKey, isolation = () => isolationSignals() } = io;
   const secrets = new Set();
   const scrub = (s) => [...secrets].reduce((a, x) => a.split(x).join('[hidden]'), String(s));
   const out = (s = '') => io.out(scrub(s)); // nothing the wizard prints can contain a secret it read
@@ -139,8 +141,21 @@ export async function runWizard(io) {
       out('  the agent wallet key and sign without Leeway, or rewrite Leeway\'s files. An owner key stops forged approvals but');
       out('  does not bound total spend against such an agent: only isolation does. For an agent with a shell, answer no here');
       out('  and run Leeway in the Docker-isolated mode or as a separate OS user (docs/AGENT_PROOF.md, docs/ISOLATION.md).');
-      if (!await yes(`Enable signing on ${chains.join(', ')} with Leeway running as your OS user (the agent has no shell or file access as you)?`, false)) v.LEEWAY_EXECUTION_CHAINS = 'base-sepolia';
-      else v.LEEWAY_EXECUTION_CHAINS = chains.join(',');
+      // no container and no separate OS user seen: a loud banner, and only the typed words enable signing (not Enter, not y)
+      const iso = isolation();
+      const banner = notIsolatedLines({ chains, iso });
+      let enable;
+      if (banner) {
+        out('');
+        for (const l of banner) out(`  ${l}`);
+        const a = String(await ask(`Type "${NOT_ISOLATED_ACK}" to enable signing on ${chains.join(', ')} with Leeway running as your OS user, or press Enter to stay on testnet: `, '')).trim().toLowerCase();
+        enable = a === NOT_ISOLATED_ACK;
+        if (!enable) out(`  Not enabled: signing stays on testnet (base-sepolia).${a ? ` (You typed "${a.slice(0, 40)}", not "${NOT_ISOLATED_ACK}".)` : ''}`);
+      } else {
+        out(`  Isolation signal: ${iso.container ? `container ${iso.container}` : `separate OS user (uid ${iso.separateUser.uid})`}. That isolates Leeway only while the agent cannot reach the Docker daemon, root or this user (docs/AGENT_PROOF.md).`);
+        enable = await yes(`Enable signing on ${chains.join(', ')} (the agent cannot reach this container or user)?`, false);
+      }
+      v.LEEWAY_EXECUTION_CHAINS = enable ? chains.join(',') : 'base-sepolia';
     }
   }
 
