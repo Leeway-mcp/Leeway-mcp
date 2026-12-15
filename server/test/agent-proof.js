@@ -217,6 +217,19 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   check('its line deleted: spending stops and the problem names the lost spend', /lost 1 line\(s\): spend P00000000000000aa/.test(String(r2.s?.problem)) && r2.d !== 'allow', JSON.stringify(r2).slice(0, 240));
 }
 
+/* ---------- 8. the owner key file changed while the server runs: ledger entry and alert at once ---------- */
+{
+  const H = home('watch');
+  fs.mkdirSync(H.d, { recursive: true });
+  const kf = path.join(H.d, 'owner-key.json');
+  const r = script(H.env, `import { watchOwnerKeyFile } from 'SRC/ownerstate.js'; import { initOwnerKey } from 'SRC/owner.js'; import fs from 'node:fs';
+    const alerts = []; const stop = watchOwnerKeyFile(${JSON.stringify(kf)}, (m) => alerts.push(m), 50);
+    initOwnerKey(${JSON.stringify(AGENT)}, ${JSON.stringify(kf)}); await new Promise((ok) => setTimeout(ok, 300));
+    fs.rmSync(${JSON.stringify(kf)}); await new Promise((ok) => setTimeout(ok, 300)); stop(); console.log(JSON.stringify({ alerts }));`);
+  const ev = ledgerLines(H).filter((e) => e.kind === 'owner_key_file_changed');
+  check('a key file created, then removed, while the server runs: an owner_key_file_changed ledger entry and an owner alert each time', r.alerts?.length === 2 && /was created while Leeway was running/.test(r.alerts[0]) && /was removed/.test(r.alerts[1]) && ev.length === 2, JSON.stringify(r).slice(0, 240));
+}
+
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall agent-proof checks passed');
 process.exit(failed ? 1 : 0);
