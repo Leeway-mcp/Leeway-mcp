@@ -32,19 +32,37 @@ also runs as **your** user, then the agent can, without using any Leeway tool:
 - rewrite the ledger (`ledger.jsonl`) to reset today's spend (rewind detection catches a ledger that goes backwards
   while the server runs, not a consistent rebuild: L3);
 - edit the pending-spend journal (`ledger.pending.jsonl`, next to the ledger, not hashed: spends recorded while the
-  ledger lock was busy). Removing a line there drops a spend from the limits until it reaches the ledger; a line that
+  ledger lock was busy). Removing a line there drops a spend from the limits until it reaches the ledger (since 1.5.2 each line also leaves
+  an id marker, so a deleted line stops spending, but the marker folder belongs to this user too); a line that
   cannot be read stops spending, and a journalled spend keeps an owner approval only when `approvals.json` shows it
   used, but `approvals.json` is a file this user can edit too;
 - read the Telegram bot token and forge the server's Telegram attestation, or read the decision-link secret and mint a
   decision link;
 - without an owner key: approve its own requests and grant itself room. Before 1.3.0 that took one command
-  (`leeway-mcp grant uniswap 50 2`, reported in a public field test where the agent was also its own owner); since
+  (`leeway-mcp grant uniswap 50 2`, reported in a public field test of 1.0.3 where the agent was also its own owner); since
   1.3.0 those commands refuse without an owner key and unsigned records count for nothing, but the agent can still set
   the `LEEWAY_UNKEYED_OWNER` opt-out in your MCP client config and restart the server, or create the owner key itself
   if you have not (whoever creates it first is the owner; a pseudo-terminal passes the terminal-only prompt).
 
-So there are two real boundaries, and you need at least one: **the owner passphrase** (an owner key you created, whose
-passphrase the agent does not know) and **an OS boundary** (this guide). A terminal check is not one of them.
+So there are two real boundaries, and they do different jobs:
+
+- **The owner passphrase** (an owner key a human created, whose passphrase the agent does not know) stops forged
+  approvals, grants and sessions. It does **not** bound what an agent running as the server's OS user can spend: that
+  agent can still read the agent wallet key and sign without Leeway, read the Telegram bot token, or rewrite Leeway's
+  files and settings.
+- **An OS boundary** (this guide) is what bounds total spend against such an agent: it cannot read the wallet key, the
+  state or the settings, and reaches Leeway only through MCP.
+
+For real money and an agent with a shell, use both: the OS boundary for the caps, the owner key and the Telegram owner
+chat for the decisions. A terminal check is neither. [AGENT_PROOF.md](AGENT_PROOF.md) is the exact setup, including
+the case where the agent is its own owner.
+
+Since 1.5.2 Leeway also makes the same-user attacks above loud, as defense in depth (not a boundary): the owner
+settings are anchored at the first start, and a loosening (higher limits, the opt-out, a new or swapped owner key, another
+Telegram bot or chat) is held until the anchored owner key or Telegram owner chat confirms it, with a WARNING, a ledger
+entry and a failing `doctor`. A ledger truncated together with its head marker is caught by a copy of the head kept
+outside the state folder, and a deleted pending-journal line by its id marker. An agent that rewrites all of these
+(they are its own user's files) still is not stopped: [AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine).
 
 The [owner key](#the-owner-key-where-the-private-key-lives) closes self-approval, but not the others. This is
 limitation **L2** in the [threat model](THREAT_MODEL.md#5-known-limitations). The fix is to run Leeway where the
@@ -211,8 +229,10 @@ Notes:
   approve from your phone; nobody needs a shell in the container.
 - **Without an owner key** the server refuses CLI approvals, grants and sessions (1.3.0): approve from Telegram, or
   create an owner key (below). If the agent truly cannot reach this host's Docker daemon, the container is the
-  boundary and you may set `LEEWAY_UNKEYED_OWNER=agent-can-approve` in `leeway.env` instead; the server then warns at
-  every start, and `doctor` flags it.
+  boundary and you may set `LEEWAY_UNKEYED_OWNER=agent-can-approve` in `leeway.env` instead, for testnets only: the
+  server then warns at every start, `doctor` flags it, and since 1.5.2 the server refuses to start with the opt-out
+  when execution is on for a chain that is not a testnet. Set it from the first start: set later, it is an owner change
+  that stays held ([AGENT_PROOF.md](AGENT_PROOF.md)).
 - **Slack, Discord or email with decision links**: create the link secret once with
   `docker compose --profile owner run --rm owner decision-secret init` (it lands in `/data/decision-link.key`, readable
   only by the server user), set the channel and `LEEWAY_DECISION_BASE_URL` in `leeway.env`, and open links on
@@ -396,8 +416,9 @@ Be clear about what remains, even with a correct setup:
   limited by it.
 - **The agent key is still a normal key** (L1). Anyone who breaks into the server process or its volume can spend the
   agent wallet. Fund it only with what you are willing to lose; on-chain limits (0.8, opt-in) are the structural fix.
-- **The ledger has no external anchor** (L3). Someone with access to `/data` can rewrite it consistently. Back it up
-  and compare the head hash.
+- **The ledger has no external anchor** (L3). Someone with access to `/data` can rewrite it consistently (the head copy
+  of 1.5.2 lives outside the state folder only for the default ledger path, and the same user can rewrite it too). Back
+  it up and compare the head hash, or publish a signed `ledger export`.
 - **Owner credentials are only as safe as where they live.** A Telegram account without 2FA, a Slack channel or
   mailbox others can read (L20), an owner token pasted into a chat, or an owner key file next to the agent undoes the
   separation.
