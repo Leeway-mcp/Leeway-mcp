@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
-import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
@@ -896,7 +896,7 @@ const REWIND_FIX = {
   different: `the ledger was rebuilt or replaced after ledger.head.json recorded its head. Restore the matching ledger from a backup, ${REWIND_RECOVERY}`,
   'no-marker': `ledger.head.json was deleted (or the ledger comes from another setup). Restore ledger.head.json together with the ledger from a backup, ${REWIND_RECOVERY}`,
   hwm: `the ledger was truncated, rebuilt or replaced together with ledger.head.json after a later entry was written (Leeway keeps a copy of the head outside the state folder since 1.5.2). Restore the newest copy of the ledger and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
-  telegram: `the ledger was truncated, rebuilt or replaced together with ledger.head.json and the head copies outside the state folder: the head Leeway pinned in the Telegram owner chat names a later or different entry. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
+  telegram: `the ledger was truncated, rebuilt or replaced together with ledger.head.json and the head copies outside the state folder: the head Leeway pinned in the Telegram owner chat names a later or different entry. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}. An acknowledgement accepts the pin only under the owner key it names: if the owner key changed since, or you reset the owner state or started over on purpose, unpin the "Leeway ledger anchor" message in your Telegram owner chat yourself and restart (Leeway pins the current head again)`,
   emptied: `the ledger was emptied or deleted (and ledger.head.json with it) while state that Leeway (0.7.5 and later) records in the ledger still exists. Restore ledger.jsonl and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
 };
 const rewound = (kind, detail) => ({ rewound: true, kind, detail, fix: REWIND_FIX[kind] });
@@ -1023,7 +1023,7 @@ let tgAnchor = null;
 const tgAckSeen = new Map(); // `${seq}:${hash}` of an anchor -> whether an acknowledgement in the ledger accepted it (per ledger head)
 /** Sets the head the Telegram owner chat holds for this ledger ({seq, hash, at}, or null): compared on every rewind check. */
 export function setTelegramAnchor(a) {
-  tgAnchor = a && Number.isSafeInteger(a.seq) && a.seq >= 0 && typeof a.hash === 'string' && /^[0-9a-f]{64}$/.test(a.hash) ? Object.freeze({ seq: a.seq, hash: a.hash, at: String(a.at ?? '') }) : null;
+  tgAnchor = a && Number.isSafeInteger(a.seq) && a.seq >= 0 && typeof a.hash === 'string' && /^[0-9a-f]{64}$/.test(a.hash) ? Object.freeze({ seq: a.seq, hash: a.hash, at: String(a.at ?? ''), owner: typeof a.owner === 'string' && /^(k[0-9a-f]{16}|u|n)$/.test(a.owner) ? a.owner : null }) : null;
 }
 /** The head the Telegram owner chat holds for this ledger, as this process read or wrote it last, or null. */
 export const telegramAnchor = () => tgAnchor;
@@ -1032,10 +1032,15 @@ export const ledgerLogFile = () => logFile;
 // The payload an owner signed to acknowledge a rewind (acknowledgeRewind), rebuilt from its ledger entry
 const ackPayload = (e) => ({ t: 'leeway-rewind-ack', v: 1, detail: e.detail, entries: e.seq - 1, head: e.prev, at: e.at, ...(e.tgAnchor && { tgAnchor: e.tgAnchor }) });
 // Whether a rewind_acknowledged entry accepted the Telegram anchor `a` (the owner acknowledged the ledger while the owner
-// chat still pinned the older head). With an owner key configured only an acknowledgement signed with it counts: an entry
-// an agent wrote into a rebuilt ledger does not.
+// chat still pinned the older head). Only under the owner trust the pin names (`a.owner`, owner.js ownerTrustTag): an
+// agent that rebuilds the ledger can also rewrite the owner state (its own key, or no key with the opt-out) and sign its
+// own acknowledgement, but it cannot change who the pin says decides. Then a valid owner signature counts (none while an
+// owner key change is held: verifyProof), or, with the opt-out honoured when the pin was written, any entry. A pin from
+// another owner key (a key change confirmed since) is accepted by unpinning it in the owner chat (REWIND_FIX.telegram).
+export const tgAnchorOwnerMatches = (a = tgAnchor) => Boolean(a?.owner) && a.owner === ownerTrustTag();
 function tgAcknowledged(c, a) {
-  const k = `${a.seq}:${a.hash}:${c.lines}:${c.prevHash}`;
+  if (!tgAnchorOwnerMatches(a)) return false;
+  const k = `${a.seq}:${a.hash}:${a.owner}:${c.lines}:${c.prevHash}`;
   if (tgAckSeen.has(k)) return tgAckSeen.get(k);
   let ok = false;
   try {
@@ -1043,7 +1048,7 @@ function tgAcknowledged(c, a) {
       if (!l.includes('"rewind_acknowledged"') || !l.includes(a.hash)) continue;
       let e; try { e = JSON.parse(l); } catch { continue; }
       if (e?.kind !== 'rewind_acknowledged' || e.tgAnchor?.seq !== a.seq || e.tgAnchor?.hash !== a.hash) continue;
-      if (ownerKeyConfigured() && !(e.proof?.via === 'owner' && verifyProof(ackPayload(e), e.proof))) continue;
+      if (ownerProofRequired() && !(e.proof?.via === 'owner' && verifyProof(ackPayload(e), e.proof))) continue;
       ok = true; break;
     }
   } catch { /* unreadable: not acknowledged */ }
@@ -1136,6 +1141,7 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     // the Telegram anchor this acknowledgement accepts (tganchor.js): a later start that still reads it from the owner chat
     // (the new head could not be pinned yet) finds it accepted here
     const tg = tgAnchor && tgAnchor.seq > 0 ? { seq: tgAnchor.seq, hash: tgAnchor.hash } : null;
+    if (tg && rw.kind === 'telegram' && !tgAnchorOwnerMatches()) throw new Error(`acknowledge-rewind refused: the head pinned in the Telegram owner chat was written while ${tgAnchor.owner ? 'another owner key (or none) was trusted' : 'Leeway did not record which owner key was trusted'}, so an acknowledgement made here does not accept it. If the owner key changed on purpose, or you reset the owner state or started over, unpin the "Leeway ledger anchor" message in your Telegram owner chat yourself and restart: Leeway pins the current head again`);
     const payload = { t: 'leeway-rewind-ack', v: 1, detail: rw.detail, entries: v.entries, head: v.head, at, ...(tg && { tgAnchor: tg }) };
     const proof = signer && signer !== 'telegram' ? proofFor(signer, payload) : null;
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: the acknowledgement must be signed with it (run `leeway-mcp ledger acknowledge-rewind` in a terminal and enter the owner passphrase)');

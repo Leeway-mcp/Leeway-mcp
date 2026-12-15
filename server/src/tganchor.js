@@ -17,7 +17,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { onLedgerAppend, ledgerChainState, ledgerRewind, setTelegramAnchor, telegramAnchor, ledgerLogFile } from './policy.js';
-import { telegramTrustedNow } from './owner.js';
+import { telegramTrustedNow, ownerTrustTag } from './owner.js';
 
 const env = process.env;
 const token = () => String(env.LEEWAY_TELEGRAM_BOT_TOKEN ?? '').trim();
@@ -29,7 +29,9 @@ export const MIN_INTERVAL_MS = 60_000;
 /** How long the start waits for Telegram before it goes on with the local head copies only. */
 export const START_TIMEOUT_MS = 5_000;
 const RETRY_MS = 5 * 60_000;
-const LINE_RE = /^LWA1 ([0-9a-f]{16}) (\d{1,15}) ([0-9a-f]{64}) (\S{1,40}) ([A-Za-z0-9_-]{43})$/m;
+// the anchor line: ledger id, entry seq, entry hash, time, who could make owner decisions when it was pinned
+// (owner.js ownerTrustTag), MAC
+const LINE_RE = /^LWA1 ([0-9a-f]{16}) (\d{1,15}) ([0-9a-f]{64}) (\S{1,40})(?: (k[0-9a-f]{16}|u|n))? ([A-Za-z0-9_-]{43})$/m;
 
 const api = async (method, body, timeoutMs = 15_000) => {
   const r = await fetch(`https://api.telegram.org/bot${token()}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
@@ -41,9 +43,9 @@ export const ledgerId = (file = ledgerLogFile()) => crypto.createHash('sha256').
 // the key: an HMAC of the bot token, apart from the one Telegram attestations use (owner.js)
 const key = () => crypto.createHmac('sha256', 'leeway-ledger-anchor-v1').update(token()).digest();
 const macOf = (body) => crypto.createHmac('sha256', key()).update(body).digest('base64url');
-const lineBody = (a) => `LWA1 ${a.ledgerId} ${a.seq} ${a.hash} ${a.at}`;
+const lineBody = (a) => `LWA1 ${a.ledgerId} ${a.seq} ${a.hash} ${a.at}${a.owner ? ` ${a.owner}` : ''}`;
 
-/** The pinned message's text for head {ledgerId, seq, hash, at}: a few words for the owner, then the anchor line. */
+/** The pinned message's text for head {ledgerId, seq, hash, at, owner}: a few words for the owner, then the anchor line. */
 export function formatAnchor(a) {
   const body = lineBody(a);
   return [
@@ -53,13 +55,13 @@ export function formatAnchor(a) {
     `${body} ${macOf(body)}`,
   ].join('\n');
 }
-/** The anchor a message text carries ({ledgerId, seq, hash, at, macOk}), or null when it holds none. */
+/** The anchor a message text carries ({ledgerId, seq, hash, at, owner, macOk}), or null when it holds none. */
 export function parseAnchor(text) {
   const m = LINE_RE.exec(String(text ?? ''));
   if (!m) return null;
-  const a = { ledgerId: m[1], seq: Number(m[2]), hash: m[3], at: m[4] };
+  const a = { ledgerId: m[1], seq: Number(m[2]), hash: m[3], at: m[4], owner: m[5] ?? null };
   const want = macOf(lineBody(a));
-  return { ...a, macOk: Number.isSafeInteger(a.seq) && want.length === m[5].length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(m[5])) };
+  return { ...a, macOk: Number.isSafeInteger(a.seq) && want.length === m[6].length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(m[6])) };
 }
 
 // What the last check found: state is off | held | unreachable | none | unverified | foreign | checked | published |
@@ -105,9 +107,10 @@ export function publishAnchor({ force = false } = {}) {
     const c = ledgerChainState();
     if (!c.chainOk || !c.lines) return false;
     const cur = telegramAnchor();
-    if (cur && cur.seq === c.lines && cur.hash === c.head && status.messageId) return true;
+    const owner = ownerTrustTag();
+    if (cur && cur.seq === c.lines && cur.hash === c.head && cur.owner === owner && status.messageId) return true;
     if (!force && cur && c.lines < cur.seq) return false;
-    const a = { ledgerId: ledgerId(), seq: c.lines, hash: c.head, at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') };
+    const a = { ledgerId: ledgerId(), seq: c.lines, hash: c.head, at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), owner };
     const text = formatAnchor(a);
     try {
       let done = false;
@@ -136,6 +139,18 @@ export function publishAnchor({ force = false } = {}) {
   return p;
 }
 
+const tagText = (t) => (t?.[0] === 'k' ? `owner key ${t.slice(1, 9)}…` : t === 'u' ? 'no owner key, the opt-out honoured' : 'no owner key');
+// The pin names who could make owner decisions when it was written (owner.js ownerTrustTag). A different one now is
+// normal after a confirmed owner key change or an owner-state reset, and is also what an owner state rewritten by an
+// agent looks like: say so in the log and in the owner chat, once (the pin then moves to the current one).
+async function ownerTrustChanged(log) {
+  const a = telegramAnchor(), now = ownerTrustTag();
+  if (!a?.owner || a.owner === now) return;
+  const what = `the owner key Leeway trusts changed since the ledger head was pinned (${tagText(a.owner)} -> ${tagText(now)})`;
+  log(`WARNING: ${what}. If you did not confirm an owner key change or reset the owner state, the owner state may have been rewritten by something running as your OS user: stop the agent and run \`leeway-mcp doctor\``);
+  try { await api('sendMessage', { chat_id: chatId(), text: `⚠️ Leeway: ${what}. If you did not change the owner key or reset the owner state yourself, stop the agent and run leeway-mcp doctor.` }, START_TIMEOUT_MS); } catch { /* the log says it */ }
+}
+
 let started = false;
 /**
  * The server's start: reads the pinned anchor (waits at most `timeoutMs`), says what it found through `log`, pins the
@@ -150,6 +165,7 @@ export async function startAnchor({ log = (l) => console.error(`[leeway-mcp] ${l
     if (rw.rewound && rw.kind === 'telegram') log(`WARNING: LEDGER WENT BACKWARDS: ${rw.detail}. Spending stops until this is resolved: ${rw.fix}`);
     else if (s.state === 'held') log(`warning: Telegram ledger anchor not read: ${s.detail}; the ledger head is checked against the local copies only`);
     else if (s.state === 'foreign' || s.state === 'unverified') log(`warning: Telegram ledger anchor: ${s.detail}; the ledger head is checked against the local copies only${s.state === 'unverified' ? ' (a new anchor is pinned)' : ''}`);
+    if (s.state === 'checked') await ownerTrustChanged(log);
     if (!rw.rewound && s.state !== 'foreign' && s.state !== 'held') {
       const ok = await publishAnchor();
       if (!ok && status.state === 'pin-failed') log(`warning: Telegram ledger anchor not pinned: ${status.detail}`);

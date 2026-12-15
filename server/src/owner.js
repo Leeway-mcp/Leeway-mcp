@@ -168,6 +168,13 @@ export const ownerKeyRefusedWhy = () => keyRefused;
 export const telegramTrustedNow = () => telegramTrusted;
 /** True when decisions must be signed. */
 export const ownerKeyConfigured = () => Boolean(pub);
+/**
+ * A short tag for who can make an owner decision now: `k` + 16 hex of the SHA-256 of the trusted owner key (SPKI DER),
+ * `u` (no owner key, the opt-out honoured: anything running as this OS user) or `n` (no owner key, proof required). The
+ * ledger head pinned in the Telegram owner chat carries it (tganchor.js): an acknowledgement that accepts that pin counts
+ * only under the same tag, so an owner state rewritten together with the ledger cannot vouch for its own acknowledgement.
+ */
+export const ownerTrustTag = () => (pub ? `k${crypto.createHash('sha256').update(pub.export({ format: 'der', type: 'spki' })).digest('hex').slice(0, 16)}` : unkeyedOptOut ? 'u' : 'n');
 /** Base64 SPKI of the pinned owner public key, or null. */
 export const ownerPublicKeyB64 = () => (pub ? pub.export({ format: 'der', type: 'spki' }).toString('base64') : null);
 

@@ -80,11 +80,13 @@ const CHECK = (extra = '') => `const { checkAnchor } = await import('SRC/tgancho
 /* ---------- 1. the head is pinned in the owner chat; a full local rewind is caught at the next start ---------- */
 {
   const H = home('pin');
-  const r = script(H.tg, `${SPEND3} const { startAnchor, parseAnchor, ledgerId } = await import('SRC/tganchor.js'); const logs = []; const s = await startAnchor({ log: (l) => logs.push(l) });
+  // this install runs with the opt-out (no owner key here), so the owner's CLI can acknowledge below: the pin names that
+  const O = { ...H.tg, LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
+  const r = script(O, `${SPEND3} const { startAnchor, parseAnchor, ledgerId } = await import('SRC/tganchor.js'); const logs = []; const s = await startAnchor({ log: (l) => logs.push(l) });
     const fs = await import('node:fs'); const st = JSON.parse(fs.readFileSync(process.env.TG_MOCK_STATE, 'utf8')); const p = parseAnchor(st.pinned?.text);
     console.log(JSON.stringify({ state: s.state, logs, p, id: ledgerId() }));`);
   const L = ledgerLines(H);
-  check('with a Telegram owner chat, the start pins the ledger head there (seq and hash of the last entry, HMAC that verifies, this ledger\'s id)', r.state === 'published' && r.p?.seq === 3 && r.p.hash === L[2]?.hash && r.p.macOk === true && r.p.ledgerId === r.id && calls(H, 'pinChatMessage') === 1, JSON.stringify(r).slice(0, 300));
+  check('with a Telegram owner chat, the start pins the ledger head there (seq and hash of the last entry, HMAC that verifies, this ledger\'s id, who decides: u)', r.state === 'published' && r.p?.seq === 3 && r.p.hash === L[2]?.hash && r.p.macOk === true && r.p.ledgerId === r.id && r.p.owner === 'u' && calls(H, 'pinChatMessage') === 1, JSON.stringify(r).slice(0, 300));
   const rw = rewindAll(H, 1);
   check('setup: the agent truncates the ledger to entry 1 and rewrites ledger.head.json and both head copies outside the state folder', rw.lines === 3 && rw.copies === 2, JSON.stringify(rw));
   const local = script(H.env, `import { ledgerRewind } from 'SRC/policy.js'; console.log(JSON.stringify(ledgerRewind()));`);
@@ -92,8 +94,6 @@ const CHECK = (extra = '') => `const { checkAnchor } = await import('SRC/tgancho
   const after = script(H.tg, CHECK());
   check('with the owner chat\'s pinned head: a rewind (kind telegram) for a fresh process', after.state === 'checked' && after.rw?.rewound === true && after.rw.kind === 'telegram' && /entry 3/.test(after.rw.detail) && /acknowledge-rewind/.test(after.rw.fix), JSON.stringify(after.rw ?? after).slice(0, 300));
   check('... and spending stops, a micro-payment included', after.decision !== 'allow' && /went backwards|acknowledge-rewind/.test(String(after.reasons)), `${after.decision}: ${String(after.reasons).slice(0, 160)}`);
-  // the owner state of this install is anchored with the opt-out (no owner key here), so the owner's CLI can acknowledge below
-  const O = { ...H.tg, LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
   const pinBefore = pinnedLine(H);
   const s = await serve(O);
   check('the MCP server start says so (WARNING: LEDGER WENT BACKWARDS) and leaves the pinned head where it was', /WARNING: LEDGER WENT BACKWARDS: [^\n]*Telegram owner chat/.test(s.err) && pinnedLine(H) === pinBefore && pinnedSeq(H) === 3, (s.err.match(/WARNING: LEDGER[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 240));
@@ -140,8 +140,13 @@ const CHECK = (extra = '') => `const { checkAnchor } = await import('SRC/tgancho
   rewindAll(H, 1);
   // the agent writes its own acknowledgement (no owner key in its environment, the opt-out set), naming the pinned head
   const agentEnv = { ...H.tg, LEEWAY_OWNER_KEY_FILE: path.join(H.h, 'no-such-key.json'), LEEWAY_UNKEYED_OWNER: 'agent-can-approve' };
-  const fake = script(agentEnv, `import { checkAnchor } from 'SRC/tganchor.js'; import { acknowledgeRewind } from 'SRC/policy.js'; await checkAnchor(); const a = acknowledgeRewind({ by: 'agent' }); console.log(JSON.stringify(a));`);
+  // acknowledgeRewind refuses it (the pin names the owner key, the agent's process trusts none); the agent then fakes the
+  // pin's owner tag in its own memory and writes the entry anyway
+  const fake = script(agentEnv, `import { checkAnchor } from 'SRC/tganchor.js'; import { acknowledgeRewind, telegramAnchor, setTelegramAnchor } from 'SRC/policy.js'; import { ownerTrustTag } from 'SRC/owner.js'; await checkAnchor();
+    let refused = null; try { acknowledgeRewind({ by: 'agent' }); } catch (e) { refused = e.message; }
+    setTelegramAnchor({ ...telegramAnchor(), owner: ownerTrustTag() }); const a = acknowledgeRewind({ by: 'agent' }); console.log(JSON.stringify({ ...a, refused }));`);
   const r = script(H.tg, CHECK());
+  check('the agent\'s unkeyed acknowledge-rewind is refused: the pin names the owner key', /another owner key \(or none\)/.test(String(fake.refused)) && /unpin/.test(String(fake.refused)), String(fake.refused ?? fake.error).slice(0, 200));
   check('an unsigned acknowledgement naming the pinned head (written by the agent) does not count while an owner key is configured', fake.telegram_anchor?.seq === 3 && r.rw?.rewound === true && r.rw.kind === 'telegram' && r.decision !== 'allow', `${JSON.stringify(fake).slice(0, 120)} · ${JSON.stringify(r.rw).slice(0, 160)}`);
   // the owner acknowledges with the owner key while Telegram is down: the pin cannot move
   const own = script(H.tg, `import { checkAnchor, publishAnchor } from 'SRC/tganchor.js'; import { acknowledgeRewind } from 'SRC/policy.js'; import { unlockOwnerKey } from 'SRC/owner.js'; import fs from 'node:fs';
@@ -152,6 +157,40 @@ const CHECK = (extra = '') => `const { checkAnchor } = await import('SRC/tgancho
   check('the owner\'s signed acknowledgement, made while Telegram was down, accepts the old pin at the next start', own.a?.signed_via === 'owner' && own.pinned === false && pinnedSeq(H) === 3 && r2.state === 'checked' && r2.rw?.rewound === false && r2.decision === 'allow', `${JSON.stringify(own).slice(0, 160)} · ${JSON.stringify(r2.rw)}`);
   const s = script(H.tg, `import { startAnchor } from 'SRC/tganchor.js'; const a = await startAnchor({ log: () => {} }); console.log(JSON.stringify(a));`);
   check('... and that start pins the new head', s.state === 'published' && pinnedSeq(H) === ledgerLines(H).length, `${s.state} · pinned ${pinnedSeq(H)} of ${ledgerLines(H).length}`);
+}
+
+/* ---------- 3b. a rewritten owner state cannot vouch for its own acknowledgement (re-review: the tgAnchor path) ---------- */
+{
+  // The agent rebuilds the ledger and the head copies, and also makes its own owner key K2 the trusted one (the worst case:
+  // the forged owner state is accepted, here by the agent's own key file in the environment). It signs an acknowledgement
+  // with K2. The pin in the owner chat names K1, so the acknowledgement does not accept it, under K2 or under K1.
+  const PASS = 'owner passphrase 4343', PASS2 = 'agent passphrase 9999';
+  const H = home('forged-owner');
+  fs.mkdirSync(H.d, { recursive: true });
+  const k1 = script(H.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)})));`);
+  script(H.tg, `${SPEND3} const { startAnchor } = await import('SRC/tganchor.js'); await startAnchor({ log: () => {} }); console.log('{}');`);
+  const tag1 = /^LWA1 \S+ \d+ \S+ \S+ (k[0-9a-f]{16}) /.exec(pinnedLine(H) ?? '')?.[1];
+  check('setup: the pin names the owner key it was written under (K1)', Boolean(k1.publicKey) && pinnedSeq(H) === 3 && Boolean(tag1), pinnedLine(H)?.slice(0, 140));
+  rewindAll(H, 1);
+  const agentEnv = { ...H.tg, LEEWAY_OWNER_KEY_FILE: path.join(H.h, 'agent-key.json') };
+  const k2 = script(agentEnv, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS2)})));`);
+  const fake = script(agentEnv, `import { checkAnchor } from 'SRC/tganchor.js'; import { acknowledgeRewind, telegramAnchor, setTelegramAnchor } from 'SRC/policy.js'; import { ownerTrustTag, unlockOwnerKey } from 'SRC/owner.js'; await checkAnchor();
+    const sk = unlockOwnerKey(${JSON.stringify(PASS2)}); let refused = null; try { acknowledgeRewind({ by: 'agent', signer: sk }); } catch (e) { refused = e.message; }
+    setTelegramAnchor({ ...telegramAnchor(), owner: ownerTrustTag() }); const a = acknowledgeRewind({ by: 'agent', signer: sk }); console.log(JSON.stringify({ ...a, refused, tag: ownerTrustTag() }));`);
+  check('the agent\'s acknowledge-rewind signed with its own key K2 is refused (the pin names K1)', Boolean(k2.publicKey) && fake.tag !== tag1 && /another owner key/.test(String(fake.refused)), String(fake.refused ?? fake.error).slice(0, 200));
+  const underK2 = script(agentEnv, CHECK());
+  check('a K2-signed acknowledgement written anyway does not accept the pin, even where K2 is the trusted key', fake.signed_via === 'owner' && fake.telegram_anchor?.seq === 3 && underK2.rw?.rewound === true && underK2.rw.kind === 'telegram' && underK2.decision !== 'allow' && /unpin/.test(underK2.rw.fix), `${JSON.stringify(underK2.rw).slice(0, 200)}`);
+  const underK1 = script(H.tg, CHECK());
+  check('... nor where K1 is trusted', underK1.rw?.rewound === true && underK1.rw.kind === 'telegram' && underK1.decision !== 'allow', JSON.stringify(underK1.rw).slice(0, 160));
+  // a start under K2: the log and the owner chat say the trusted owner key changed since the pin; the pin does not move
+  const before = calls(H, 'sendMessage');
+  const st = script(agentEnv, `import { startAnchor } from 'SRC/tganchor.js'; const logs = []; const a = await startAnchor({ log: (l) => logs.push(l) }); console.log(JSON.stringify({ state: a.state, logs }));`);
+  const sent = mockState(H).calls.filter((c) => c.method === 'sendMessage').slice(before).map((c) => c.body.text).join('\n');
+  check('a start under another owner key warns in the log and in the owner chat, and the pin stays', (st.logs ?? []).some((l) => /owner key Leeway trusts changed/.test(l)) && /owner key Leeway trusts changed/.test(sent) && pinnedSeq(H) === 3, `${JSON.stringify(st).slice(0, 220)} · ${sent.slice(0, 120)}`);
+  // the owner's way out when the owner key changed on purpose: unpin the anchor in the owner chat, restart
+  setMock(H, { pinned: null });
+  const free = script(H.tg, CHECK());
+  check('the owner unpins the anchor message: no Telegram rewind any more', free.state === 'none' && free.rw?.kind !== 'telegram', JSON.stringify(free).slice(0, 200));
 }
 
 /* ---------- 4. pins that do not count: another ledger, a bad MAC, another sender; a held Telegram change ---------- */

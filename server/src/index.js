@@ -598,6 +598,7 @@ switch (cmd) {
       await Promise.race([notifyOwner({ html: `<b>Leeway · owner state reset</b>\n${text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [text] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
       console.log(`Reset: ledger entry ${r.entry.seq} (owner_state_reset) records it.${r.moved ? ` The old owner state is in ${r.moved}.` : ''}${r.cleared.length ? ` Cleared: ${r.cleared.join(', ')}.` : ''}`);
       console.log('Restart your MCP client: the server anchors the settings it starts with. Create the owner key first if you want one (`leeway-mcp owner-key init`).');
+      if (anchorConfigured()) console.log('The ledger head pinned in your Telegram owner chat is not reset (anything running as your OS user could run this command): if it names a later entry than this ledger has, or another owner key, unpin the "Leeway ledger anchor" message there yourself before you restart.');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
