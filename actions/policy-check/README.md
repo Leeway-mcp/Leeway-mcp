@@ -39,9 +39,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Leeway-mcp/Leeway-mcp/actions/policy-check@v1.5.1
+      - uses: Leeway-mcp/Leeway-mcp/actions/policy-check@v1.5.2
         with:
-          # leeway-version: 1.5.1                   # default: the exact release this action is tested with
+          # leeway-version: 1.5.2                   # default: the exact release this action is tested with
           ledger: policy/sample-ledger.jsonl        # optional: replay before and after
           # label: policy-loosen-approved           # the label that approves a loosening
           # tests: policy/leeway.policy.json=policy/tests
@@ -64,7 +64,7 @@ re-runs the check (`labeled` in the trigger) and the comment changes to "passed,
 | `fail-on-loosen` | `true` | `false`: report a loosening, never fail on it |
 | `comment` | `true` | Post and update the comment |
 | `comment-key` | `default` | Keeps two uses of the action in one pull request in separate comments |
-| `leeway-version` | `1.5.1` | The leeway-mcp that checks the files: an exact version (the default is the release this action is tested with; `latest` and `next` work but let a new npm release change your check). The default is installed with `npm ci --ignore-scripts --omit=dev` from the action's `engine/package-lock.json` (leeway-mcp and every dependency locked, with integrity) into the runner's temp folder; another version with `npm install --ignore-scripts --omit=dev` (only leeway-mcp itself pinned) |
+| `leeway-version` | `1.5.2` | The leeway-mcp that checks the files: an exact version (the default is the release this action is tested with; `latest` and `next` work but let a new npm release change your check). The default is installed with `npm ci --ignore-scripts --omit=dev` from the action's `engine/package-lock.json` (leeway-mcp and every dependency locked, with integrity) into the runner's temp folder; another version with `npm install --ignore-scripts --omit=dev` (only leeway-mcp itself pinned) |
 | `leeway-command` | none | Advanced: run this CLI instead (`node server/src/index.js`, or a JSON array for paths with spaces) |
 | `base-ref` | the pull request's base | The commit to compare with. With the default checkout (the merge commit) it is the merge commit's first parent, so the diff is exactly what merging changes |
 | `node-version` | runner's node | Run `actions/setup-node` first. leeway-mcp needs Node 18.17 or later |
@@ -119,7 +119,7 @@ node actions/policy-check/src/anonymise.mjs ~/.leeway-mcp/ledger.jsonl policy/sa
 # a throwaway repository with a policy change, checked with this clone's engine; prints the comment
 node actions/policy-check/test/dry-run.mjs
 # your own repository: compare the working tree with main
-node actions/policy-check/src/main.mjs --dry-run --base main     # installs leeway-mcp@1.5.1 (the default) into a temp folder
+node actions/policy-check/src/main.mjs --dry-run --base main     # installs leeway-mcp@1.5.2 (the default) into a temp folder
 ```
 
 `--dry-run` takes `--base`, `--head` (a commit; default the working tree), `--policy-files`, `--tests`, `--ledger`,

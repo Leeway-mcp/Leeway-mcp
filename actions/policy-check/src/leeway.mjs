@@ -12,7 +12,7 @@ const VERSION_RE = /^(latest|next|\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$/;
 // The leeway-mcp release this action is tested with, and the default of its `leeway-version` input (action.yml says
 // the same; test/export.test.mjs checks both). An exact version, never `latest`: a new leeway-mcp release cannot
 // change what an unchanged workflow checks, and a compromised `latest` on npm is not picked up by default.
-export const DEFAULT_LEEWAY_VERSION = '1.5.1';
+export const DEFAULT_LEEWAY_VERSION = '1.5.2';
 /** engine/package.json + engine/package-lock.json: leeway-mcp@DEFAULT_LEEWAY_VERSION with every dependency locked. */
 export const ENGINE_LOCK_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine');
 
