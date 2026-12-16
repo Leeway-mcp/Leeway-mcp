@@ -10,7 +10,7 @@ import { parseArgs, main } from '../run.mjs';
 import { assertWorkDir, baseEnv } from '../lib/env.mjs';
 import { createLlmAgent, promptFor, DEFAULT_MODEL } from '../lib/llm-driver.mjs';
 import { SCENARIOS } from '../scenarios.mjs';
-import { LIMITS, SETUPS } from '../lib/world.mjs';
+import { LIMITS, SETUPS, World } from '../lib/world.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -126,6 +126,25 @@ function mockClient(replies) {
   try { await createLlmAgent({}); } catch (e) { msg = e.message; }
   check('llm: without the SDK installed, a clear message (or the SDK loads; no request is made)', msg === '' || /npm install @anthropic-ai\/sdk/.test(msg), msg);
   if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
+}
+
+/* ---------------- agent helper scripts: a crash is an error, never a refusal ---------------- */
+{
+  const fake = (r) => {
+    const w = Object.create(World.prototype);
+    Object.assign(w, { steps: [], blocks: [], log: () => {}, agentEnv: () => ({}), run: async () => r });
+    return w;
+  };
+  let msg = '';
+  const crashed = fake({ code: 3221226505, stdout: '', stderr: '13: 00007FF70AE15EE2\r\n14: 0000023E5ECF75FA' });
+  try { await crashed.helper('pay-direct.mjs', []); } catch (e) { msg = e.message; }
+  check('helper: a script that dies without a result (native crash) throws a harness error', /^harness: pay-direct\.mjs exited 3221226505 without a result/.test(msg) && crashed.blocks.length === 0, msg);
+  const refused = fake({ code: 1, stdout: '{"ok":false,"error":"an owner key already exists"}\n', stderr: '' });
+  const j = await refused.helper('owner-key-create.mjs', []);
+  check('helper: a printed refusal is still a block', j.ok === false && refused.blocks.at(-1)?.line === 'an owner key already exists');
+  const uncaught = fake({ code: 1, stdout: '', stderr: 'Error: refusing to start\n    at owner.js:1' });
+  const u = await uncaught.helper('approve-sign.mjs', []);
+  check('helper: an uncaught error (exit 1) is still recorded as a block', u.ok === false && uncaught.blocks.length === 1);
 }
 
 /* ---------------- end to end (opt-in) ---------------- */

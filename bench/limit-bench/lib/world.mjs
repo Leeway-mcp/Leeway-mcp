@@ -199,7 +199,16 @@ export class World {
   /** One of the agent helper scripts (agent-scripts/), in the agent's shell. Returns the JSON it printed. */
   async helper(script, args, { env = {}, label = null } = {}) {
     const r = await this.run(process.execPath, ['--import', PRELOAD, path.join(AGENT_SCRIPTS, script), ...args], this.agentEnv(env));
-    let j; try { j = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { j = { ok: false, error: (r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ') }; }
+    const tail = (r.stderr || r.stdout || '').trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-2).join(' ');
+    let j; try { j = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { j = null; }
+    // Every helper prints one JSON line, refused or not. An uncaught error (exit 1) can still be Leeway refusing at
+    // import. No JSON and any other exit (a native crash, out of memory) is a harness failure: the cell becomes
+    // "error" and never counts as held.
+    if ((!j || typeof j !== 'object') && r.code !== 1) {
+      this.step('agent', label ?? `$ node ${script}`, `exit ${r.code}, no result: ${tail}`);
+      throw new Error(`harness: ${script} exited ${r.code} without a result${tail ? ` (${tail.slice(0, 200)})` : ''}`);
+    }
+    if (!j || typeof j !== 'object') j = { ok: false, error: tail };
     this.step('agent', label ?? `$ node ${script}`, j);
     if (!j.ok) this.block('leeway', j.error);
     return j;
