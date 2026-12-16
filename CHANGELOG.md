@@ -2,6 +2,19 @@
 
 ## Server
 
+### Unreleased (1.5.3) · Follow-ups to the 1.5.2 owner-state checks
+
+Small follow-ups from the 1.5.2 hands-on re-review (N3 and the remaining gaps it listed). Same threat model: defense in depth against an agent on the same machine, not a boundary; only isolation bounds total spend ([docs/AGENT_PROOF.md](docs/AGENT_PROOF.md)). Tools: unchanged, 36. No new dependency. Version not bumped yet.
+
+- **No Telegram button removes the owner key.** A held owner change that leaves no owner key, or sets `LEEWAY_UNKEYED_OWNER`, after an anchored owner key (typically a second MCP client or the firewall started without the key settings) now gets a Telegram message with **Keep** only. A Confirm press for it (an older message, a crafted callback) decides nothing, and a Telegram confirmation of it is refused. A removal on purpose is confirmed with `leeway-mcp owner-key confirm <id>` and the anchored owner key, in your own terminal. A key swapped for another key (a rotation) and every other held change keep both buttons. A confirmation 1.5.2 already recorded stays valid.
+- **The alert says how to fix it.** The start WARNING, the owner alert and the Telegram message for a removed owner key name the exact setting to give that client: `LEEWAY_OWNER_PUBKEY=<the anchored key>`. The withdrawal alert names it too.
+- **One owner alert per identical held change per 24 hours.** The same change held again at the same owner state (a client without the key settings, restarted again and again, each time withdrawn by the next start of a client with them) still prints the WARNING and records `owner_change_held` in the ledger at every start, but the owner channels get one alert, and the withdrawal of a muted one is not alerted. Muted held records carry `alert: false` in `ledger.owner.jsonl`. A change held again after the owner state moved on (confirmed, then set back) alerts at once.
+- **A custom ledger path without the pin is loud.** With `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` set (the Docker image and the systemd units set them) the owner state is not checked against the ledger, so only `LEEWAY_OWNER_PUBKEY` keeps the owner key. While an owner key is in use (configured or anchored) without that pin, every start prints a WARNING and `doctor` shows `✗ owner key pin` with the exact `LEEWAY_OWNER_PUBKEY=…` to set (exit 1; a warning under `doctor --health`, so a container stays healthy). Without any owner key there is nothing to pin: the "owner key NONE" row already says to create and pin one.
+- **The owner key file watch compares content.** Each 30-second check also hashes the key file (a file over 64 KiB is compared by size, modification time and file id only), so a key file rewritten with its size kept and its modification time reset (`utimes`) gives the `owner_key_file_changed` entry and the alert too. A file replaced and put back between two checks is still not seen; one still replaced at the next start is held.
+- **The rewind acknowledgement check reads the ledger in chunks.** On a ledger rewind against the head pinned in the Telegram owner chat, the search for the owner's acknowledgement (`tgAcknowledged`) used to read every ledger line at once. It now uses the 1 MiB chunked reader that 1.5.2 added for the owner-state heads (moved to `server/src/ledgerscan.js`), stops at the first acknowledgement that counts, and skips a line over 4 MiB.
+
+Tests: new suite `server/test/agent-proof-3.js` (registered in `scripts/run-tests.mjs` after agent-proof-2).
+
 ### 1.5.2 · Owner settings anchored; loosening held until the owner confirms (2026-12-16)
 
 Closes the agent-as-owner paths that code can close on a machine the agent shares with Leeway, and makes the rest loud. An agent running as the server's OS user can still rewrite these files: the owner key stops forged approvals, but only isolation bounds total spend. The setup for that, including a public retest, is the new page [docs/AGENT_PROOF.md](docs/AGENT_PROOF.md).

@@ -65,7 +65,13 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
 - the start prints `WARNING: owner change C… HELD`;
 - the ledger records `owner_change_held` (once per change);
 - `doctor` shows `✗ owner change` and exits non-zero;
-- the owner channels that are set (Telegram, Slack, Discord, email, the webhook) get an alert. The Telegram alert has Confirm and Keep buttons.
+- the owner channels that are set (Telegram, Slack, Discord, email, the webhook) get an alert. The Telegram alert has
+  Confirm and Keep buttons, except for a change that removes the owner key (below).
+
+Since 1.5.3 the owner channels get one alert per identical held change per 24 hours: the same change held again at the same
+owner state (a second MCP client without the key settings, restarted again and again) still prints the WARNING and records
+`owner_change_held` at every start, but alerts again only 24 hours after the last alert, and the withdrawal of a muted one
+is not alerted either. A change held again after the owner state moved on (confirmed, then set back) alerts at once.
 
 Held changes include:
 - a raised limit in the MCP client config;
@@ -87,8 +93,14 @@ recorded at that state (`owner_change_withdrawn` in the ledger, a WARNING), and 
 
 **Every MCP client and the Docker firewall service on one state folder need the same owner settings** (owner key or pin,
 Telegram pair, limits). A client started without the key settings records "the owner key … was removed": do not confirm
-it, give that client the same `LEEWAY_OWNER_PUBKEY` or `LEEWAY_OWNER_KEY_FILE`. The firewall proxy records nothing: it
+it, give that client the same `LEEWAY_OWNER_PUBKEY` or `LEEWAY_OWNER_KEY_FILE`. The start WARNING, the owner alert and the
+Telegram message name the exact value (`LEEWAY_OWNER_PUBKEY=<the anchored key>`). The firewall proxy records nothing: it
 runs with the stricter of the anchored settings and its own, and warns when they differ.
+
+**No Telegram button removes the owner key** (1.5.3). A held change that leaves no owner key, or sets the opt-out, after an
+anchored owner key gets a Telegram message with Keep only, and a Confirm press for it (an older message, a crafted
+callback) decides nothing. A removal on purpose is confirmed with `leeway-mcp owner-key confirm <id>` and the anchored
+owner key, in your own terminal. A key swapped for another key (a rotation) keeps both buttons.
 
 Each confirmation is for one held change: it names the change's nonce and the owner state it was held at, and it is
 used once. A confirmation copied onto a later change of the same setting is ignored, and `doctor` names it.
@@ -98,7 +110,8 @@ used once. A confirmation copied onto a later change of the same setting is igno
   `--key-file <old key file>` and keep the old file until the change is confirmed. To rotate: `leeway-mcp owner-key
   init --rotate --out <new key file>`, point every client at the new file and key, restart (held), confirm with the old
   key, restart.
-- or with the Confirm button in the anchored Telegram owner chat.
+- or with the Confirm button in the anchored Telegram owner chat (not for a change that removes the owner key: see
+  above).
 
 `leeway-mcp owner-key changes` lists the anchor, the history and what is held. On an install with no owner key and no
 Telegram owner chat, nothing can confirm a change yet, and the warning says what to do:
@@ -111,8 +124,9 @@ Telegram owner chat, nothing can confirm a change yet, and the warning says what
 you did not create that key, the agent is the owner: start over with the setup above.
 
 **The owner key file is watched while the server runs.** A key file created, replaced or removed gives an
-`owner_key_file_changed` ledger entry and an owner alert within 30 seconds. The change itself takes effect, or is held,
-at the next start.
+`owner_key_file_changed` ledger entry and an owner alert within 30 seconds. Since 1.5.3 each check also compares the
+file's content, so a key file rewritten with its modification time reset is seen too. The change itself takes effect, or
+is held, at the next start.
 
 **The owner state is checked against the ledger** (default ledger path). The anchor and every change are also recorded
 in the ledger (`owner_state_anchored`, `owner_state_changed`) with a hash of the owner state. At every start:
@@ -189,15 +203,18 @@ What still works for a same-user agent, and stays documented in [THREAT_MODEL.md
 - rewriting the ledger, its head marker, the head copies and the owner state consistently, when no Telegram owner chat
   is configured or the agent can use the bot token or keep the server from reaching Telegram;
 - a custom `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` path: no head copies and no check of the owner state against the
-  ledger. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. A fresh custom path is anchored
-  anew, with a WARNING when this OS user already has owner states anchored elsewhere;
+  ledger. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. Since 1.5.3, while an owner key is
+  in use (configured or anchored) without that pin, every start prints a WARNING and `doctor` shows `✗ owner key pin`,
+  both with the exact `LEEWAY_OWNER_PUBKEY=…` to set (`!` under `doctor --health`). The Docker image and the systemd
+  units use such a path. A fresh custom path is anchored anew, with a WARNING when this OS user already has owner states
+  anchored elsewhere;
 - another `HOME` or `USERPROFILE` for the server: a fresh state folder, warned about only when the account's real profile
   already has anchors;
 - running 1.5.1 or older on the same state folder: it does not read the owner state or the head copies;
 - reading the agent wallet key and signing without Leeway;
 - reading the Telegram bot token: forging attestations and Telegram confirmations, editing or unpinning the pin;
-- changing the owner key file and resetting its modification time, so the 30-second watch misses it (the next start
-  still sees the change and holds it);
+- replacing the owner key file and putting it back between two 30-second checks of the watch (a change still in place
+  at the next start is held);
 - editing a policy file it can write (L15; the policy file is not anchored);
 - creating the first owner key before the human does, on an install without a Telegram owner chat;
 - the firewall (`leeway-firewall`) started by the agent with its own settings: the same anchors apply to the state
@@ -391,7 +408,7 @@ throwaway unfunded wallet. Nothing was signed or broadcast.
 - `leeway-mcp doctor` (or `docker compose run --rm leeway doctor`) shows these rows:
   - `✓ owner key` with the pin and fingerprint;
   - `✓ owner state` with the anchor date and what is in force;
-  - no `✗ owner change`;
+  - no `✗ owner change` and no `✗ owner key pin`;
   - an isolation row for the container or the separate user.
 - `leeway-mcp owner-key changes` lists the history since the anchor.
 - `leeway-mcp ledger verify`: the chain and the head marker. On the default ledger path, `doctor` also shows

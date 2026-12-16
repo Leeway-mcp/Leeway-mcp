@@ -184,7 +184,6 @@ function proofOk(acc, payload, proof, tgNow) {
   } catch { /* malformed */ }
   return false;
 }
-// The first owner key of an install that has no key and no Telegram owner chat (nothing else may loosen with it)
 /**
  * Whether going from `acc` (anchored) to `s` removes the owner key: an anchored owner key and no key, or the opt-out, after
  * it (1.5.3). Such a change is never confirmed with a Telegram button, only with the anchored owner key in a terminal
@@ -207,6 +206,7 @@ const lastAlertAt = (records, id, base, now) => {
   return t;
 };
 const alertedRecently = (records, id, base, now) => { const t = lastAlertAt(records, id, base, now); return t != null && now - t < ALERT_EVERY_MS; };
+// The first owner key of an install that has no key and no Telegram owner chat (nothing else may loosen with it)
 const adoptable = (acc, s) => acc.owner.mode === 'strict' && acc.telegram == null && s.owner.mode === 'key';
 
 // The owner state chain: every record that moves the state (anchor, tightened, adopted, unprotected, confirmed) extends a
@@ -645,7 +645,7 @@ export function acceptOwnerReset({ by = 'cli' } = {}) {
 // The owner key file, watched while a server runs: one created, replaced or removed meanwhile is recorded in the ledger and
 // reported at once (the key itself takes effect, or is held, at the next start). Since 1.5.3 each check also hashes the
 // file's content (a key file is a few hundred bytes): a file rewritten with its modification time reset (utimes) is seen
-// too (hands-on re-review 1.5.2, remaining gap). A file over 64 KiB is not a key file: its size and times are compared.
+// too (hands-on re-review 1.5.2, remaining gap). A file over 64 KiB is not a key file: its size, modification time and file id are compared.
 let watchSig = null;
 const KEY_HASH_MAX = 64 * 1024;
 const keySig = (f) => {
