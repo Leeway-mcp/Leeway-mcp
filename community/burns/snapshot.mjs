@@ -53,7 +53,13 @@ export async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.f
 /** All burns (Transfer to dEaD), oldest first, with block time. Logs are never pruned on this RPC. */
 export async function readBurns({ rpcUrl = RPC, fetchImpl = globalThis.fetch } = {}) {
   const head = parseInt(await rpc('eth_blockNumber', [], rpcUrl, fetchImpl), 16);
-  const logs = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + DEPLOY_BLOCK.toString(16), toBlock: '0x' + head.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl, fetchImpl);
+  // The RPC caps one eth_getLogs query at 10,000,000 blocks, so read in windows.
+  const SPAN = 9_000_000;
+  const logs = [];
+  for (let from = DEPLOY_BLOCK; from <= head; from += SPAN) {
+    const to = Math.min(head, from + SPAN - 1);
+    logs.push(...await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl, fetchImpl));
+  }
   logs.sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16) || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
   const times = {};
   for (const b of [...new Set(logs.map((l) => l.blockNumber))]) times[b] = parseInt((await rpc('eth_getBlockByNumber', [b, false], rpcUrl, fetchImpl)).timestamp, 16);
