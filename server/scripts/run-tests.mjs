@@ -53,6 +53,7 @@ export const STEPS = [
   "node test/agent-proof.js",
   "node test/agent-proof-2.js",
   "node test/agent-proof-3.js",
+  "node test/micro-daily.js",
   "node test/telegram-poll.js",
   "node test/approvals-write-failure.js",
   "node test/profiles.js",

@@ -1,0 +1,158 @@
+// The micro-payment daily cap (1.5.3, LEEWAY_MICRO_DAILY_USD): what the micro-allowance lets the agent pay without a
+// human, summed per UTC day. Without an owner key (and without the opt-out) the default is $5 (five $1 micro-payments a day, not $50 of them); with
+// an owner key the default is the daily limit (unchanged behaviour). A spend over it needs a human; spends an owner
+// approval, grant, session or mandate covered do not count; LEEWAY_REQUIRE_APPROVAL=false leaves it out (the owner said
+// no approval is needed up to the per-transaction limit). It is an anchored limit: raising it after the first start is
+// held until the owner confirms; a config file can only lower it. Offline.
+import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-micro-daily-'));
+const SRC = path.resolve('src');
+let failed = 0, passed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${String(extra).slice(0, 300)}` : ''}`); if (cond) passed++; else failed++; };
+const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_')));
+const pub = generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+function scratch(name) {
+  const h = path.join(ROOT, name);
+  fs.mkdirSync(h, { recursive: true });
+  return { h, env: { ...base, HOME: h, USERPROFILE: h, APPDATA: path.join(h, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(h, 'AppData', 'Local'), LEEWAY_CONFIG: 'none', LEEWAY_EXECUTION: 'off', LEEWAY_RADAR: 'off' } };
+}
+// runs policy code in a fresh process with `env` (modules read their settings at import); returns the last JSON line
+function script(env, code) {
+  const f = path.join(ROOT, `s${Math.random().toString(36).slice(2)}.mjs`);
+  fs.writeFileSync(f, code.replaceAll('SRC/', pathToFileURL(SRC).href + '/'));
+  const r = spawnSync(process.execPath, [f], { env, encoding: 'utf8', timeout: 60000 });
+  try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `${r.stdout}${r.stderr}`.slice(-600) }; }
+}
+// five $1 micro-payments at 01:00..05:00 UTC, then the question at 06:00 (and the next day)
+const DAY = `
+  const P = await import('SRC/policy.js');
+  const at = (h, d = '2026-12-20') => Date.parse(\`\${d}T\${String(h).padStart(2, '0')}:00:00Z\`);
+  const out = { cap: P.microDailyCapUsd() };
+  const q = (v, h, d) => { const r = P.evaluate({ valueUsd: v, recipient: '0x' + '2'.repeat(40), now: at(h, d) }); return { d: r.decision, r: r.reasons.join('; ') }; };
+`;
+
+/* ---------- the rule, unkeyed default ---------- */
+{
+  const H = scratch('unkeyed');
+  const r = script(H.env, `${DAY}
+    out.first = q(1, 1);
+    for (let i = 1; i <= 5; i++) P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'micro ' + i, policy: { decision: 'allow' }, now: at(i) });
+    out.sixth = q(1, 6); out.half = q(0.5, 6); out.zero = q(0, 6);
+    out.nextDay = q(1, 1, '2026-12-21');
+    out.budget = P.agentBudget(null, at(6));
+    console.log(JSON.stringify(out));`);
+  check('no owner key, no setting: the micro daily cap defaults to $5', r.cap === 5, JSON.stringify(r).slice(0, 200));
+  check('the first $1 micro-payment of the day is allowed', r.first?.d === 'allow' && /within micro-payment allowance/.test(r.first.r));
+  check('after five $1 micro-payments ($5) a sixth needs a human, and says why', r.sixth?.d === 'needs_approval' && /^micro-payments today: \$5\.00 of the \$5 micro daily cap \(LEEWAY_MICRO_DAILY_USD\)/.test(r.sixth.r), r.sixth?.r);
+  check('... a smaller one that would pass the cap too', r.half?.d === 'needs_approval');
+  check('... a $0 action is not a micro-payment and is unaffected', r.zero?.d === 'allow', r.zero?.r);
+  check('the next UTC day starts again', r.nextDay?.d === 'allow');
+  check('my_budget shows the cap and what was paid under it today', r.budget?.microDailyUsd === 5 && r.budget?.microSpentTodayUsd === 5, JSON.stringify(r.budget).slice(0, 300));
+}
+{
+  const H = scratch('covered');
+  const r = script(H.env, `${DAY}
+    for (let i = 1; i <= 4; i++) P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'micro ' + i, policy: { decision: 'allow' }, now: at(i) });
+    P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'approved', approval: 'ABCDEF12', approvedBy: 'telegram:ABCDEF12', policy: { decision: 'allow' }, now: at(5) });
+    P.record({ valueUsd: 0.75, counterparty: '0x' + '2'.repeat(40), memo: 'granted', grant: 'G1', policy: { decision: 'allow' }, now: at(5) + 60000 });
+    out.after = q(1, 6); out.over = q(1.01, 6);
+    console.log(JSON.stringify(out));`);
+  check('spends an owner approval or a grant covered do not count toward the cap ($4 counted, a fifth $1 still allowed)', r.after?.d === 'allow', JSON.stringify(r).slice(0, 300));
+}
+{
+  const H = scratch('explicit');
+  const r = script({ ...H.env, LEEWAY_MICRO_DAILY_USD: '2' }, `${DAY}
+    P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'm', policy: { decision: 'allow' }, now: at(1) });
+    P.record({ valueUsd: 0.5, counterparty: '0x' + '2'.repeat(40), memo: 'm', policy: { decision: 'allow' }, now: at(2) });
+    out.ok = q(0.5, 3); out.over = q(0.51, 3);
+    console.log(JSON.stringify(out));`);
+  check('LEEWAY_MICRO_DAILY_USD=2: $1.50 paid, $0.50 more fits exactly, $0.51 does not', r.cap === 2 && r.ok?.d === 'allow' && r.over?.d === 'needs_approval', JSON.stringify(r).slice(0, 300));
+}
+{
+  const H = scratch('keyed');
+  const r = script({ ...H.env, LEEWAY_OWNER_PUBKEY: pub }, `${DAY}
+    for (let i = 1; i <= 8; i++) P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'm', policy: { decision: 'allow' }, now: at(i) });
+    out.ninth = q(1, 9);
+    console.log(JSON.stringify(out));`);
+  check('with an owner key and no setting: the default is the daily limit ($50, as before 1.5.3)', r.cap === 50 && r.ninth?.d === 'allow', JSON.stringify(r).slice(0, 300));
+  const r2 = script({ ...H.env, LEEWAY_OWNER_PUBKEY: pub, LEEWAY_MICRO_DAILY_USD: '3', LEEWAY_LEDGER: path.join(H.h, 'k2', 'ledger.json') }, `${DAY}
+    for (let i = 1; i <= 3; i++) P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'm', policy: { decision: 'allow' }, now: at(i) });
+    out.fourth = q(1, 4);
+    console.log(JSON.stringify(out));`);
+  check('with an owner key, an explicit LEEWAY_MICRO_DAILY_USD applies', r2.cap === 3 && r2.fourth?.d === 'needs_approval', JSON.stringify(r2).slice(0, 300));
+}
+{
+  const H = scratch('optout');
+  const r = script({ ...H.env, LEEWAY_UNKEYED_OWNER: 'agent-can-approve' }, `${DAY}
+    console.log(JSON.stringify(out));`);
+  check('no owner key but the LEEWAY_UNKEYED_OWNER opt-out (the agent can grant itself anything): the default is the daily limit', r.cap === 50, JSON.stringify(r).slice(0, 200));
+}
+{
+  const H = scratch('noapproval');
+  const r = script({ ...H.env, LEEWAY_REQUIRE_APPROVAL: 'false' }, `${DAY}
+    for (let i = 1; i <= 5; i++) P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'm', policy: { decision: 'allow' }, now: at(i) });
+    out.sixth = q(1, 6);
+    console.log(JSON.stringify(out));`);
+  check('LEEWAY_REQUIRE_APPROVAL=false: the cap does not park a $1 spend (no approval was asked for up to the per-transaction limit)', r.sixth?.d === 'allow', JSON.stringify(r).slice(0, 300));
+}
+{
+  const H = scratch('invalid');
+  const r = script({ ...H.env, LEEWAY_MICRO_DAILY_USD: 'lots' }, `${DAY}
+    const C = await import('SRC/config.js');
+    out.errors = C.configErrors.filter((e) => /LEEWAY_MICRO_DAILY_USD/.test(e));
+    out.first = q(1, 1);
+    console.log(JSON.stringify(out));`);
+  check('an invalid LEEWAY_MICRO_DAILY_USD is a configuration error and fails closed ($0: every micro-payment needs a human)', r.errors?.length === 1 && r.cap === 0 && r.first?.d === 'needs_approval', JSON.stringify(r).slice(0, 300));
+}
+
+/* ---------- config file: only lower ---------- */
+{
+  const C = await import('../src/configfile.js');
+  const merge = (values, env = {}) => { const e = { ...env }; const st = C.mergeConfig(e, values, { trusted: false }); return { e, st }; };
+  const up = merge({ LEEWAY_MICRO_DAILY_USD: '20' });
+  check('untrusted config file: LEEWAY_MICRO_DAILY_USD above the $5 default is refused (the default is pinned)', up.e.LEEWAY_MICRO_DAILY_USD === '5' && up.st.ignored.some((x) => x.key === 'LEEWAY_MICRO_DAILY_USD'), JSON.stringify(up));
+  check('untrusted config file: a lower value applies; the key is known', merge({ LEEWAY_MICRO_DAILY_USD: '3' }).e.LEEWAY_MICRO_DAILY_USD === '3' && C.KNOWN_KEYS.has('LEEWAY_MICRO_DAILY_USD'));
+}
+
+/* ---------- anchored: raising it after the first start is held ---------- */
+async function serve(env) {
+  const transport = new StdioClientTransport({ command: process.execPath, args: ['src/index.js'], env, stderr: 'pipe' });
+  let err = '';
+  transport.stderr?.on('data', (b) => { err += b; });
+  const client = new Client({ name: 'micro-daily', version: '1' });
+  try {
+    await client.connect(transport);
+    const r = await client.callTool({ name: 'my_budget', arguments: {} });
+    await new Promise((ok) => setTimeout(ok, 300));
+    return { err, budget: JSON.parse(r.content[0].text) };
+  } catch (e) { return { err: `${err}\n${e.message}`, budget: null }; } finally { await client.close().catch(() => {}); }
+}
+const ownerRecords = (h) => { try { return fs.readFileSync(path.join(h, '.leeway-mcp', 'ledger.owner.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+{
+  const H = scratch('anchored');
+  let s = await serve(H.env);
+  check('first start without an owner key: the $5 cap is anchored with the owner state', s.budget?.microDailyUsd === 5 && ownerRecords(H.h)[0]?.state?.limits?.microDailyUsd === 5, JSON.stringify(s.budget ?? s.err).slice(0, 200));
+  s = await serve({ ...H.env, LEEWAY_MICRO_DAILY_USD: '100' });
+  check('the agent raises LEEWAY_MICRO_DAILY_USD in its client config and restarts: held, the anchored $5 stays in force', s.budget?.microDailyUsd === 5 && /WARNING: owner change C[0-9A-F]{16} HELD[^\n]*LEEWAY_MICRO_DAILY_USD 5 -> 100/.test(s.err), (s.err.match(/WARNING: owner change[^\n]*/) ?? [s.err.slice(-200)])[0].slice(0, 240));
+  s = await serve({ ...H.env, LEEWAY_MICRO_DAILY_USD: '2' });
+  check('lowering it is free: $2 applies at once', s.budget?.microDailyUsd === 2 && ownerRecords(H.h).some((r) => r.kind === 'tightened' && r.state.limits.microDailyUsd === 2), JSON.stringify(s.budget).slice(0, 200));
+}
+{
+  const H = scratch('adopt');
+  let s = await serve(H.env);
+  const pinEnv = { ...H.env, LEEWAY_OWNER_PUBKEY: pub };
+  s = await serve(pinEnv);
+  check('the first owner key of an unkeyed install: the default follows it to the daily limit without a held change of its own', s.budget?.microDailyUsd === 50 && !/LEEWAY_MICRO_DAILY_USD/.test(s.err), `${JSON.stringify(s.budget?.microDailyUsd)} ${(s.err.match(/[^\n]*MICRO_DAILY[^\n]*/) ?? [''])[0].slice(0, 200)}`);
+}
+
+fs.rmSync(ROOT, { recursive: true, force: true });
+console.log(failed ? `\n${failed} of ${passed + failed} micro daily cap checks FAILED` : `\nall ${passed} micro daily cap checks passed`);
+process.exit(failed ? 1 : 0);

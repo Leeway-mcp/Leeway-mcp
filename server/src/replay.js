@@ -52,6 +52,7 @@ const RULES = [
   [/could not be priced/, 'unpriced', 'unpriced value', 'simulation', 'needs_approval'],
   [/^grants a token allowance|^changes ownership/, 'allowance_or_authority', 'allowance or authority change', 'simulation', 'needs_approval'],
   [/could not measure|could not be traced|not every recipient|reputation unavailable|dropped by more than/, 'simulation_unknown', 'unknown outflow', 'simulation', 'needs_approval'],
+  [/^micro-payments today: .* micro daily cap/, 'micro_daily', 'micro daily cap', 'LEEWAY_MICRO_DAILY_USD', 'needs_approval'],
   [/^within micro-payment allowance/, 'micro_allowance', 'micro-payment allowance', 'LEEWAY_MICRO_ALLOWANCE_USD', 'allow'],
   [/^moves no priced value/, 'no_value', 'no priced value', '-', 'allow'],
   [/^within all limits/, 'within_limits', 'within all limits', '-', 'allow'],

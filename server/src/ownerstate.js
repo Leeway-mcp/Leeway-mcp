@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { forEachLedgerLine } from './ledgerscan.js';
-import { policy, recordEvent, stateFiles, HWM_ON, withLock, recordOwnerReset } from './policy.js';
+import { policy, recordEvent, stateFiles, HWM_ON, withLock, recordOwnerReset, microDailyDefault } from './policy.js';
 import { execution } from './wallet.js';
 import { CHAINS } from './data.js';
 import { readAnchors, writeOwnerCopy, anchorFiles, anchorDirs, resetAnchorCopies, acceptResetCopies } from './anchorstore.js';
@@ -52,7 +52,7 @@ export const LOWER = {
   microAllowanceUsd: 'LEEWAY_MICRO_ALLOWANCE_USD', maxTxPerHour: 'LEEWAY_MAX_TX_PER_HOUR', maxMicroPerHour: 'LEEWAY_MAX_MICRO_PER_HOUR',
   grantMaxHours: 'LEEWAY_GRANT_MAX_HOURS', grantMaxUsd: 'LEEWAY_GRANT_MAX_USD', sessionMaxHours: 'LEEWAY_SESSION_MAX_HOURS',
   sessionDailyCapUsd: 'LEEWAY_SESSION_DAILY_CAP_USD', intentMaxHours: 'LEEWAY_INTENT_MAX_HOURS', intentMaxUsd: 'LEEWAY_INTENT_MAX_USD',
-  intentDailyCapUsd: 'LEEWAY_INTENT_DAILY_CAP_USD',
+  intentDailyCapUsd: 'LEEWAY_INTENT_DAILY_CAP_USD', microDailyUsd: 'LEEWAY_MICRO_DAILY_USD',
 };
 const NEW_RECIPIENT_ORDER = ['deny', 'approve', 'off']; // strictest first
 // caps whose default is the daily limit (policy.js)
@@ -83,6 +83,11 @@ export function configuredState() {
   const key = configuredOwnerKeyB64();
   const lim = {};
   for (const k of Object.keys(LOWER)) if (policy[k] != null) lim[k] = Number(policy[k]);
+  // the micro daily cap (1.5.3): its default follows the owner mode (the daily limit with a key or the opt-out, $5 without
+  // either); `microDailyDefault`
+  // says it was not set, so a default that moves with an owner key or the daily limit is not a loosening of its own
+  lim.microDailyUsd = policy.microDailyUsd ?? microDailyDefault(!key && !unkeyedOptOutConfiguredNow(), Number(policy.dailyLimitUsd));
+  lim.microDailyDefault = policy.microDailyUsd == null;
   lim.requireApproval = Boolean(policy.requireApproval);
   lim.counterpartyLimits = Object.fromEntries(Object.entries(policy.counterpartyLimits ?? {}).sort());
   lim.allowlist = [...new Set(policy.allowlist ?? [])].sort();
@@ -113,6 +118,9 @@ export function looser(a, b) {
     if (x == null && y == null) continue;
     // a cap that follows the daily limit in both states (its default) moves with it: the daily line says it (review P3-3)
     if (DERIVED.includes(k) && x === la.dailyLimitUsd && y === lb.dailyLimitUsd) continue;
+    // the micro daily cap at its default in both states moves with the owner key and the daily limit, whose own changes are
+    // held or (the first owner key of an install with no key and no Telegram) adopted (1.5.3)
+    if (k === 'microDailyUsd' && la.microDailyDefault === true && lb.microDailyDefault === true) continue;
     if (x != null && (y == null || y > x)) out.push(`${name} ${x} -> ${y ?? 'unset'}`);
   }
   if (la.requireApproval && !lb.requireApproval) out.push('LEEWAY_REQUIRE_APPROVAL true -> false');
@@ -142,6 +150,7 @@ export function stricterOf(a, b) {
     if (la[k] == null && lb[k] == null) continue;
     lim[k] = la[k] == null ? lb[k] : lb[k] == null ? la[k] : Math.min(la[k], lb[k]);
   }
+  if (la.microDailyDefault != null || lb.microDailyDefault != null) lim.microDailyDefault = la.microDailyDefault !== false && lb.microDailyDefault !== false;
   lim.requireApproval = Boolean(la.requireApproval || lb.requireApproval);
   const cp = { ...(lb.counterpartyLimits ?? {}) };
   for (const [n, v] of Object.entries(la.counterpartyLimits ?? {})) cp[n] = cp[n] == null ? v : Math.min(cp[n], v);

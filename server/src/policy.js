@@ -116,6 +116,9 @@ export const policy = {
   perTxLimitUsd: usd('LEEWAY_PER_TX_LIMIT_USD', 25),
   hardCapUsd: usd('LEEWAY_HARD_CAP_USD', 500),
   microAllowanceUsd: usd('LEEWAY_MICRO_ALLOWANCE_USD', 1),
+  // what the micro-allowance may pay without a human per UTC day (1.5.3): null = the default (microDailyCapUsd); an
+  // invalid value fails closed at 0. Anchored like the other limits (ownerstate.js LOWER): applyOwnerState sets the one in force
+  microDailyUsd: usd('LEEWAY_MICRO_DAILY_USD', null),
   maxTxPerHour: numEnv('LEEWAY_MAX_TX_PER_HOUR', 20, { min: 0, failClosed: 0 }),
   maxMicroPerHour: numEnv('LEEWAY_MAX_MICRO_PER_HOUR', 10, { min: 0, failClosed: 0 }),
   counterpartyLimits: budgets(env.LEEWAY_COUNTERPARTY_LIMITS),
@@ -142,6 +145,19 @@ export const policy = {
   // first payments to new recipients (LEEWAY_NEW_RECIPIENT): off (default), approve or deny; see recipientChecker
   newRecipient: (() => { const r = newRecipientSetting(env); if (r.error) configErrors.push(r.error); return r.mode; })(),
 };
+
+/** The micro daily cap without an owner key when LEEWAY_MICRO_DAILY_USD is unset (1.5.3): five $1 micro-payments a day. */
+export const MICRO_DAILY_UNKEYED_USD = 5;
+/**
+ * The default micro daily cap: without an owner key and without the LEEWAY_UNKEYED_OWNER opt-out (`strictUnkeyed`),
+ * MICRO_DAILY_UNKEYED_USD (at most the daily limit); otherwise the daily limit (as before 1.5.3). Without an owner key
+ * nobody can approve or grant from a terminal, so the micro-allowance is what the agent pays alone: it is not split into
+ * $50 of $1 payments a day. With the opt-out the agent can grant itself anything anyway (nothing is protected).
+ */
+export const microDailyDefault = (strictUnkeyed, dailyUsd = policy.dailyLimitUsd) => (strictUnkeyed ? Math.min(MICRO_DAILY_UNKEYED_USD, dailyUsd) : dailyUsd);
+const strictUnkeyed = () => !ownerKeyConfigured() && ownerProofRequired();
+/** The micro daily cap in force: LEEWAY_MICRO_DAILY_USD (or the anchored value, ownerstate.js), else the default. */
+export const microDailyCapUsd = () => policy.microDailyUsd ?? microDailyDefault(strictUnkeyed());
 
 // Policy as code (policyfile.js): LEEWAY_POLICY_FILE, read once at start. An invalid or missing file is a
 // configuration error (the server refuses to start). It runs last in evaluate() and can only restrict.
@@ -272,6 +288,16 @@ const mandateEndedSeen = new Set();
 const ALL_AGENTS = Symbol('all agents');
 const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), mono: true, micro: null, mp: null });
 const isMicro = (e, micro) => e.valueUsd > 0 && e.valueUsd <= micro;
+// a micro-payment the policy let through on its own: no owner approval, grant, session or intent mandate covered it
+// (what LEEWAY_MICRO_DAILY_USD caps; 1.5.3)
+const isOwnMicro = (e, micro) => isMicro(e, micro) && !e.grant && !e.session && !e.mandate && !e.approval && (e.approvedBy == null || e.approvedBy === 'policy');
+// the sum of a slot's own micro-payments for the micro-allowance in force, kept up to date as entries are added
+function ownMicroSum(s, micro) {
+  if (s.msMicro !== micro) { s.msMicro = micro; s.ms = 0; s.msLen = 0; }
+  for (let i = s.msLen; i < s.list.length; i++) if (isOwnMicro(s.list[i], micro)) s.ms += s.list[i].valueUsd;
+  s.msLen = s.list.length;
+  return s.ms;
+}
 function addToSlot(s, e) {
   const t = Date.parse(e.at), top = s.pmax.length ? s.pmax[s.pmax.length - 1] : -Infinity;
   if (Number.isNaN(t) || t < top) s.mono = false;
@@ -2077,9 +2103,13 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
     } else for (let i = a; i < x.list.length; i++) count(x.list[i]);
   }
   for (const e of pending) count(e);
+  // the day's micro-payments the policy let through on its own (LEEWAY_MICRO_DAILY_USD), in-flight micro claims included
+  let microSpent = s ? ownMicroSum(s, policy.microAllowanceUsd) : 0;
+  for (const e of pendingToday) if (isMicro(e, policy.microAllowanceUsd)) microSpent += e.valueUsd;
   return {
     day, byCounterparty,
     spentUsd: round(spent),
+    microSpentUsd: round(microSpent),
     lastHour: { transactions, microPayments },
     // the day's entries (report, policy-file rules), built only when read
     get today() { return [...(s ? s.list : []), ...pendingToday]; },
@@ -2194,6 +2224,8 @@ function stateSeen(c, now, claims = readClaims(), agent = undefined) {
   return { ...st, spentUsd: round(st.spentUsd + (seen - ledgerOnly)) };
 }
 
+/** Why a micro-payment over the micro daily cap needs a human (LEEWAY_MICRO_DAILY_USD, 1.5.3). */
+export const microCapReason = (spent, cap) => `micro-payments today: $${spent.toFixed(2)} of the $${cap} micro daily cap (LEEWAY_MICRO_DAILY_USD): a human decides${strictUnkeyed() ? ` (without an owner key the default cap is $${MICRO_DAILY_UNKEYED_USD} a day)` : ''}`;
 /** Why unpriced value needs a human (onchain.js simulateTx and firewall.js give the same reason). */
 export const UNPRICED_REASON = 'outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)';
 // `valueUsd` is the unrounded USD value (callers never round it; round only for display). `unpriced`: part of the value
@@ -2296,7 +2328,10 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   }
   if (decision !== 'deny') {
     const micro = !unpriced && valueUsd <= policy.microAllowanceUsd; // unpriced value is never a micro-payment
-    const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd && (!A || la.spentUsd + valueUsd <= A.dailyLimitUsd);
+    // the micro daily cap (LEEWAY_MICRO_DAILY_USD, 1.5.3): what the micro-allowance pays without a human per UTC day
+    const microCap = microDailyCapUsd();
+    const microCapHit = micro && valueUsd > 0 && round((l.microSpentUsd ?? 0) + valueUsd) > microCap;
+    const microOk = micro && !microCapHit && l.spentUsd + valueUsd <= policy.dailyLimitUsd && (!A || la.spentUsd + valueUsd <= A.dailyLimitUsd);
     // velocity: a loop of small spends surfaces to a human instead of quietly draining the budget
     // $0 actions count toward the transaction limit only (they are recorded too, see execute.js gate)
     if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) { velocity = true; ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
@@ -2315,6 +2350,9 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
       if (valueUsd > globalRemaining) ask(`above remaining daily budget ($${globalRemaining.toFixed(2)} of $${policy.dailyLimitUsd})`, 'daily');
       if (A && valueUsd > agentRemaining) ask(`above the remaining daily budget of agent ${agentId} ($${agentRemaining.toFixed(2)} of $${A.dailyLimitUsd})`, 'daily');
       if (decision === 'allow' && policy.requireApproval && valueUsd > policy.microAllowanceUsd) ask('owner requires approval for non-micro spends', 'owner_rule');
+      // a micro-payment over the micro daily cap: a human decides (with approval off the owner asked for none up to the
+      // per-transaction limit, and the checks above decide)
+      else if (decision === 'allow' && policy.requireApproval && microCapHit) ask(microCapReason(l.microSpentUsd ?? 0, microCap), 'owner_rule');
     }
   }
   // value that could not be priced: a human decides; no micro-allowance, grant or session covers it
@@ -2777,6 +2815,9 @@ export function agentBudget(agent = null, now = Date.now()) {
     perTxLimitUsd: lim.perTxLimitUsd,
     hardCapUsd: lim.hardCapUsd,
     microAllowanceUsd: policy.microAllowanceUsd,
+    // the micro daily cap (1.5.3) and what the micro-allowance paid under it today (all agents)
+    microDailyUsd: microDailyCapUsd(),
+    microSpentTodayUsd: g.microSpentUsd ?? 0,
     lastHour: { transactions: a.lastHour.transactions, maxTransactions: lim.maxTxPerHour, microPayments: a.lastHour.microPayments, maxMicroPayments: lim.maxMicroPerHour },
     ...(A && { allowlist: A.allowlist ?? (policy.allowlist.length ? policy.allowlist : null), chains: A.chains }),
     treasury: { spentTodayUsd: g.spentUsd, dailyLimitUsd: policy.dailyLimitUsd, remainingTodayUsd: treasuryLeft },
