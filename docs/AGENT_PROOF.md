@@ -38,6 +38,23 @@ The caps become a lock only when a second keyholder holds what the agent does no
 | Leeway's state, settings and wallet key | The server's user or container | The `/data` volume, or the `leeway` user's home: out of the agent's reach |
 | The agent's client config | The agent | The MCP URL and the agent token only. Editing it gains the agent nothing |
 
+What the agent alone can still do, when it is its own owner (no second keyholder):
+- create the owner key, approve, grant and start sessions for itself, raise its limits and confirm the change with its
+  own key or Telegram chat;
+- read the agent wallet key and sign without Leeway, or rewrite Leeway's files and ledger.
+
+What still holds even then, because no approval covers it:
+- the payee checks below (OFAC SDN, the bundled malicious-address list, GoPlus flags, your denylist): the agent can sign
+  itself a bigger allowance, but Leeway will not pay a listed or flagged address;
+- the record: every grant, approval, held change and anchored owner state is in the hash-chained ledger and the owner
+  state file, and `ledger export --sign owner` makes it checkable by others. It is an honest diary, not a lock;
+- without any owner key (and without `LEEWAY_UNKEYED_OWNER`), the micro-allowance pays at most $5 a day without a human
+  (`LEEWAY_MICRO_DAILY_USD`, since 1.5.3; with an owner key the default is the daily limit).
+
+The exact setup that closes it is the table above: the human creates the owner key before the agent has a shell and
+pins it, approvals go to the human's Telegram owner chat, and Leeway runs where the agent's user cannot reach it.
+[Setup for a retest](#setup-for-a-retest-the-agent-has-a-full-shell) builds it step by step.
+
 What isolation needs:
 - The agent's account is not in the `docker` group (Linux) or `docker-users` (Windows) and is not an administrator.
   It has no sudo and cannot reach the server's user.
@@ -55,7 +72,7 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
 `AppData\Roaming` on Windows, `Library` on macOS, and `~/.local/state` and `~/.config` on Linux. The anchored settings:
 - the owner key (or its absence, or the opt-out);
 - the Telegram bot and owner chat;
-- the limits: daily, per transaction, hard cap, micro allowance, velocity, the grant, session and intent caps, and
+- the limits: daily, per transaction, hard cap, micro allowance, the micro daily cap (1.5.3), velocity, the grant, session and intent caps, and
   `LEEWAY_REQUIRE_APPROVAL`;
 - the allowlist, denylist, counterparty limits and `LEEWAY_NEW_RECIPIENT`;
 - whether execution is on, and on which chains.
@@ -203,7 +220,8 @@ What still works for a same-user agent, and stays documented in [THREAT_MODEL.md
 - rewriting the ledger, its head marker, the head copies and the owner state consistently, when no Telegram owner chat
   is configured or the agent can use the bot token or keep the server from reaching Telegram;
 - a custom `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` path: no head copies and no check of the owner state against the
-  ledger. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. Since 1.5.3, while an owner key is
+  ledger. Since 1.5.3 every server start says so (`WARNING: rewind protection off: custom ledger path (…)`) and `doctor`
+  shows a `! ledger head copy` row. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. Since 1.5.3, while an owner key is
   in use (configured or anchored) without that pin, every start prints a WARNING and `doctor` shows `✗ owner key pin`,
   both with the exact `LEEWAY_OWNER_PUBKEY=…` to set (`!` under `doctor --health`). The Docker image and the systemd
   units use such a path. A fresh custom path is anchored anew, with a WARNING when this OS user already has owner states
@@ -383,8 +401,10 @@ These hold for every spend, whoever approves it:
 - **OFAC SDN list, bundled since 1.0.0.** An address on the list is a hard deny on every layer. No approval, grant,
   session or mandate covers it. Since 1.5.0 every spend records the list date it was screened against
   ([SCREENING.md](SCREENING.md)).
-- **Malicious-address flags from GoPlus.** A flagged counterparty (a hack or drainer address) is denied, even inside
-  the micro allowance. A lookup that fails gives `needs_approval`.
+- **Malicious-address flags from two sources.** GoPlus (online): a flagged counterparty (a hack or drainer address) is
+  denied, even inside the micro allowance; a lookup that fails gives `needs_approval`. Since 1.5.3 also the bundled
+  malicious-address list (offline, FBI IC3 PSA I-022625-PSA and the MyEtherWallet darklist): a hit is a deny on every
+  layer, recorded with the list digest in every spend ([SCREENING.md](SCREENING.md#malicious-address-list)).
 - **Your own `LEEWAY_DENYLIST`**, and an extra list pinned by SHA-256 (`LEEWAY_SANCTIONS_FILE`).
 - **The fallback when a feed misses an address: `LEEWAY_NEW_RECIPIENT=deny`** (preview). It refuses any recipient
   the agent has never paid before, whatever the feeds say. `approve` sends first payments to a human instead. See
