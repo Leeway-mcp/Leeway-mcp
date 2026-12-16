@@ -33,7 +33,7 @@ import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
-import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger } from './ownerstate.js';
 import { unreadableAnchors } from './anchorstore.js';
 import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 import { otelSettings, otelSourceEnv, otelStats, readOtelStatus, otelActiveSettings } from './otel.js';
@@ -708,6 +708,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     // a held change keeps the anchored settings in force: a problem to look at, but not what makes a container unhealthy
     // (--health; hands-on re-review P2). A start with the anchored settings withdraws it
     for (const h of ev.recordedHeld) (health ? warn : bad)('owner change', heldLine(h), heldAdvice(h));
+    // a custom ledger path with an owner key and no LEEWAY_OWNER_PUBKEY pin (1.5.3): only the pin keeps the key there. Not
+    // what makes a container unhealthy (--health: `!`), like a held change
+    const pin = unpinnedCustomLedger(ev, env);
+    if (pin) (health ? warn : bad)('owner key pin', pin.text, pin.fix);
     // every owner-state reset stays visible (hands-on re-review P1): an agent can append one and anchor its own settings
     if (ev.reset) warn('owner state reset', `${String(ev.reset.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${ev.reset.seq}${ev.reset.by ? `, by ${ev.reset.by}` : ''}); anchored after it: ${ev.recorded?.accepted ? describeOwnerState(ev.recorded.accepted) : 'nothing yet'} · ${ev.reset.accepted ? 'accepted with `owner-state accept-reset`' : 'NOT accepted yet: every server start warns about it'}`, ev.reset.accepted ? 'if you did not reset the owner state, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md' : 'if you reset it and these are your settings, run `leeway-mcp owner-state accept-reset` in your own terminal; if you did not, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md');
     // what this command's own settings (the terminal's, not the MCP client's) would change: shown, not a problem

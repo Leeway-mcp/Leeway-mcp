@@ -166,11 +166,27 @@ export async function sendOwnerMessage(html) {
  */
 export async function notifyOwnerChange(h) {
   if (!telegramEnabled || !telegramTrustedNow() || !h?.change) return false;
-  const text = [`<b>Leeway · owner settings changed</b>  <code>${esc(h.change)}</code>`, 'The server started with settings that loosen what you set up. They are <b>held</b>: the anchored settings stay in force until you confirm.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '', `After confirming: ${esc(describeOwnerState(h.state))}`, '', 'If you did not change this, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
   try {
-    const r = await api('sendMessage', { chat_id: chatId, text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '✅ Confirm the change', callback_data: `oc:${h.change}:${changeTag(h)}` }], [{ text: '✕ Keep the current settings', callback_data: `ox:${h.change}:${changeTag(h)}` }]] } });
+    const r = await api('sendMessage', { chat_id: chatId, ...ownerChangeMessage(h) });
     return Boolean(r?.ok);
   } catch { return false; }
+}
+/**
+ * The owner chat's message for a held owner change: {text, parse_mode, reply_markup}. A change that removes the owner key
+ * (keyDowngrade: no key, or the opt-out, after an anchored owner key) gets no Confirm button (1.5.3, N3): it says how to
+ * fix the client that started without the key settings (the exact LEEWAY_OWNER_PUBKEY), and that a removal on purpose is
+ * confirmed with `leeway-mcp owner-key confirm <id>` and the anchored owner key. Keep stays.
+ */
+export function ownerChangeMessage(h) {
+  const keep = [{ text: '✕ Keep the current settings', callback_data: `ox:${h.change}:${changeTag(h)}` }];
+  if (h.keyDowngrade) {
+    const text = [`<b>Leeway · owner key missing in a client</b>  <code>${esc(h.change)}</code>`, 'A server started without your owner key settings. The change is <b>held</b>: your anchored owner key stays in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
+      '<b>To fix it:</b> give that client or service (another MCP client, the Docker firewall service, a terminal) the same owner key settings as the others and restart it:', h.ownerKey ? `<code>LEEWAY_OWNER_PUBKEY=${esc(h.ownerKey)}</code>` : '<code>LEEWAY_OWNER_PUBKEY</code> (the anchored owner key)', 'Its next start with these settings withdraws this change.', '',
+      `To remove the owner key on purpose, run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal with the anchored owner key. There is no Confirm button for this.`, '', 'If you did not start such a client, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md.'].join('\n');
+    return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
+  }
+  const text = [`<b>Leeway · owner settings changed</b>  <code>${esc(h.change)}</code>`, 'The server started with settings that loosen what you set up. They are <b>held</b>: the anchored settings stay in force until you confirm.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '', `After confirming: ${esc(describeOwnerState(h.state))}`, '', 'If you did not change this, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+  return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '✅ Confirm the change', callback_data: `oc:${h.change}:${changeTag(h)}` }], keep] } };
 }
 // A press on a held owner change's button: recorded with the Telegram attestation; a confirmation applies at once here
 function handleOwnerChangeCallback(op, id, tag, by) {
@@ -178,6 +194,9 @@ function handleOwnerChangeCallback(op, id, tag, by) {
   const h = ev.held.find((x) => x.change === id);
   if (!h) return 'This owner change is not held any more (confirmed, or the settings changed again): see `leeway-mcp owner-key changes`';
   if (tag !== changeTag(h)) return 'This button does not match the held change: use the latest message';
+  // a removal of the owner key is confirmed only with the anchored owner key, in a terminal (1.5.3, N3): a Confirm press
+  // from an older message or a crafted callback decides nothing (decideChange refuses it too)
+  if (op === 'oc' && h.keyDowngrade) return `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY${h.ownerKey ? ` (${h.ownerKey})` : ''} and restart it: that withdraws ${h.change}. To remove the owner key on purpose: leeway-mcp owner-key confirm ${h.change}, in your own terminal`;
   const r = decideChange(id, { signer: 'telegram', by, decision: op === 'oc' ? 'confirm' : 'reject', ev });
   if (op === 'oc') { try { applyOwnerState(evaluateOwnerState({ write: true })); } catch { /* applied at the next start */ } return `✅ Confirmed owner change ${r.change}: in force now`; }
   return `✕ Kept the current settings (owner change ${r.change} stays held)`;

@@ -96,7 +96,7 @@ import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset } from './ownerstate.js';
+import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -197,12 +197,19 @@ function ownerStateStartup(logf) {
   for (const w of ownerEval.warnings) logf(`WARNING: ${w}`);
   for (const h of ownerEval.held) logf(`WARNING: ${heldLine(h)}`);
   for (const n of ownerEval.notes) logf(n);
-  const alerts = [...ownerEval.warnings, ...ownerEval.newlyHeld.map((r) => heldLine({ ...r, rejected: false }))];
+  // a custom ledger path without the LEEWAY_OWNER_PUBKEY pin (1.5.3): said at every start, and a ✗ row in doctor
+  const pin = unpinnedCustomLedger(ownerEval);
+  if (pin) logf(`WARNING: ${pin.text}. Fix: ${pin.fix}`);
+  // one alert per identical held change per 24 hours (1.5.3, N3): a held change re-recorded within that time (a second MCP
+  // client without the owner key settings, restarted again and again) is said in the log and recorded in the ledger, but
+  // not sent to the owner channels again
+  const fresh = ownerEval.newlyHeld.filter((r) => r.alert !== false).map((r) => ownerEval.held.find((h) => h.nonce === r.nonce) ?? r);
+  const alerts = [...ownerEval.warnings.filter((w) => !(ownerEval.muted ?? []).includes(w)), ...fresh.map((h) => heldLine({ ...h, rejected: false }))];
   if (alerts.length) {
     const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     notifyOwner({ html: `<b>Leeway · owner settings</b>\n${alerts.map(esc).join('\n\n')}`, webhook: { type: 'owner_alert', alerts } }).catch(() => {});
   }
-  for (const r of ownerEval.follow ? [] : ownerEval.newlyHeld) notifyOwnerChange(ownerEval.held.find((h) => h.change === r.change) ?? r).catch(() => {});
+  for (const h of ownerEval.follow ? [] : fresh) notifyOwnerChange(h).catch(() => {});
   watchOwnerKeyFile(ownerKeyFile, (t) => {
     logf(`WARNING: ${t}`);
     notifyOwner({ html: `<b>Leeway · owner key</b>\n${t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [t] } }).catch(() => {});

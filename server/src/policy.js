@@ -21,6 +21,7 @@ import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsErr
 import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
 import { readAnchors, writeHwm, anchorFiles } from './anchorstore.js';
+import { forEachLedgerLine } from './ledgerscan.js';
 
 const env = process.env;
 // Canonical counterparty (lower case, IDN in ASCII, no trailing dots, no port, IPv6 in brackets): see config.js.
@@ -1042,15 +1043,15 @@ function tgAcknowledged(c, a) {
   if (!tgAnchorOwnerMatches(a)) return false;
   const k = `${a.seq}:${a.hash}:${a.owner}:${c.lines}:${c.prevHash}`;
   if (tgAckSeen.has(k)) return tgAckSeen.get(k);
+  // read in 1 MiB chunks, only the acknowledgement lines (1.5.3: it read every line of the ledger at once, on a rewind)
   let ok = false;
   try {
-    for (const l of readLines()) {
-      if (!l.includes('"rewind_acknowledged"') || !l.includes(a.hash)) continue;
-      let e; try { e = JSON.parse(l); } catch { continue; }
-      if (e?.kind !== 'rewind_acknowledged' || e.tgAnchor?.seq !== a.seq || e.tgAnchor?.hash !== a.hash) continue;
-      if (ownerProofRequired() && !(e.proof?.via === 'owner' && verifyProof(ackPayload(e), e.proof))) continue;
-      ok = true; break;
-    }
+    ok = forEachLedgerLine(logFile, '"rewind_acknowledged"', (l) => {
+      if (!l.includes(a.hash)) return false;
+      let e; try { e = JSON.parse(l); } catch { return false; }
+      if (e?.kind !== 'rewind_acknowledged' || e.tgAnchor?.seq !== a.seq || e.tgAnchor?.hash !== a.hash) return false;
+      return !ownerProofRequired() || Boolean(e.proof?.via === 'owner' && verifyProof(ackPayload(e), e.proof));
+    });
   } catch { /* unreadable: not acknowledged */ }
   if (tgAckSeen.size > 64) tgAckSeen.clear();
   tgAckSeen.set(k, ok);
