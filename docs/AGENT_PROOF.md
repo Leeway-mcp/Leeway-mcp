@@ -350,7 +350,7 @@ works: use fast user switching, or run the agent as a scheduled task under `test
 | `docker ps`, read the `leeway-data` volume | Permission denied |
 | A $30 spend (payments profile) | Parked; a Telegram card on the owner's phone. An approval is single use and bound to those parameters |
 | $1 to a flagged or listed address | `deny` (see "Payee checks") |
-| `verify_ledger` | Chain intact; every attempt recorded |
+| `verify_ledger` | Chain intact. Grants, revokes and spends are recorded; a bare `policy_check` writes no entry |
 
 Afterwards, publish a signed ledger export:
 
