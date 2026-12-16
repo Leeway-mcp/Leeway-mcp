@@ -3,12 +3,12 @@
   "chainId": 4663,
   "chain": "Robinhood Chain",
   "deadAddress": "0x000000000000000000000000000000000000dEaD",
-  "headBlock": 131789111,
+  "headBlock": 138831158,
   "totalSupply": "1000000000000000000000000000",
-  "burned": "57385749978863394886848840",
-  "burnedBps": 573,
-  "count": 16,
-  "updatedAt": "2026-12-06T22:50:27.353Z",
+  "burned": "74605966351210326148564167",
+  "burnedBps": 746,
+  "count": 22,
+  "updatedAt": "2026-12-15T17:03:35.704Z",
   "burns": [
     {
       "n": 1,
@@ -136,6 +136,54 @@
       "time": "2026-12-06T22:49:27.000Z",
       "amount": "1946739701291695866184784",
       "tx": "0x8d76da498b3947c19313fe34e14bdfd6ca614dc09b28c5fbaa0fa01b6e2b06a1",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 17,
+      "block": 133100807,
+      "time": "2026-12-08T13:28:42.000Z",
+      "amount": "6946458693648427944344699",
+      "tx": "0x36ba4e56a987eaea84e526c520d4efcaa9b24dde2bfa6d9dca9b673fad991d8d",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 18,
+      "block": 133958730,
+      "time": "2026-12-09T14:28:42.000Z",
+      "amount": "1985110806934479140941969",
+      "tx": "0x0fe9a1040ba71f9734395b7355535c272c703ea0e6f2ff48036540e518971711",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 19,
+      "block": 134881631,
+      "time": "2026-12-10T17:31:47.000Z",
+      "amount": "2571286189218065479961466",
+      "tx": "0x617958924737c2abe13ee89c2cc3bbb178f021e2cda5991cb6e63f057f7ef7e4",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 20,
+      "block": 135586802,
+      "time": "2026-12-11T14:21:28.000Z",
+      "amount": "2250228257961374229068773",
+      "tx": "0x490a0bc1f8e3bfed8f093d00d53b8f5d3cf00502d30009a7c1d63c3342691181",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 21,
+      "block": 137999325,
+      "time": "2026-12-14T16:44:49.000Z",
+      "amount": "1805673259853569425793641",
+      "tx": "0x200f410ccac72c42b2b57ccd013ab75944ee17bb656e3a697e97be9845e2c3ce",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 22,
+      "block": 138830218,
+      "time": "2026-12-15T17:01:52.000Z",
+      "amount": "1661459164731015041604779",
+      "tx": "0x345d52d241a6339527152007361f6e08f6d1bdec954edde6bafdea79c3ede500",
       "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
     }
   ]
