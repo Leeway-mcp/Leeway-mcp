@@ -2,6 +2,10 @@
 // here from a JSON state file (TG_MOCK_STATE), so several processes of one test see the same chat; any other URL is
 // refused (the tests that use it run offline). Never contacts Telegram, whatever token is configured.
 //   state: { down: bool, pinRefused: bool, pinned: <message>|null, messages: {<id>: <message>}, nextId, calls: [{method, body}] }
+// getUpdates is opt-in: with neither `pollError` nor `updates` in the state it waits 500 ms and returns nothing, and
+// writes nothing. With them (telegram-poll.js): `pollError: 409` answers like Telegram does when another process polls
+// the same token (any other number is that HTTP error), `updates: [...]` are delivered once (update_id >= offset), and
+// every poll is counted in `polls` with its offset in `pollOffsets`.
 import fs from 'node:fs';
 
 const FILE = process.env.TG_MOCK_STATE;
@@ -15,7 +19,24 @@ globalThis.fetch = async (url, init = {}) => {
   if (!m) throw new Error(`offline test: ${u.slice(0, 60)} refused`);
   const method = m[2];
   const body = init.body ? JSON.parse(String(init.body)) : {};
-  if (method === 'getUpdates') { await new Promise((ok) => setTimeout(ok, 500)); return answer({ ok: true, result: [] }); }
+  if (method === 'getUpdates') {
+    const s = FILE ? read() : null;
+    if (s && (s.pollError != null || s.updates)) {
+      s.polls = (s.polls ?? 0) + 1;
+      (s.pollOffsets ??= []).push(body.offset ?? 0);
+      if (s.pollError != null) {
+        write(s);
+        const description = s.pollError === 409 ? 'Conflict: terminated by other getUpdates request; make sure that only one bot instance is running' : 'Bad Gateway';
+        return new Response(JSON.stringify({ ok: false, error_code: s.pollError, description }), { status: s.pollError, headers: { 'content-type': 'application/json' } });
+      }
+      const due = (s.updates ?? []).filter((u) => u.update_id >= (body.offset ?? 0));
+      s.updates = [];
+      write(s);
+      if (due.length) return answer({ ok: true, result: due });
+    }
+    await new Promise((ok) => setTimeout(ok, 500));
+    return answer({ ok: true, result: [] });
+  }
   if (!FILE) throw new Error('TG_MOCK_STATE is not set');
   const s = read();
   s.calls.push({ method, body: method === 'getUpdates' ? {} : body });

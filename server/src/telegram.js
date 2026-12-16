@@ -326,6 +326,16 @@ function handleIntentCallback(op, id, tag, by) {
   return `✅ Approved mandate ${i.id}: ${usd(i.scope.max_total_usd)} for ${i.scope.action} on ${i.scope.chain} until ${String(i.valid_until).slice(0, 16).replace('T', ' ')} UTC`;
 }
 
+// A getUpdates answer that is not ok is not an empty result. 409 means another process polls this bot token: Telegram
+// answers the older poll with "409 Conflict: terminated by other getUpdates request" (the leeway server and the
+// firewall proxy share the owner's bot). Anything else (401, 429, 5xx) is an error. Re-polling 200 ms later would let
+// two pollers displace each other several times a second, and risk a 429 that delays approval messages (the rate limit
+// is per bot), so wait 30 s after a 409 and 5 s after any other error. Only one process then polls at a time (they may
+// take turns), and a press applies whichever process receives it, because both decide from the same state.
+export const POLL_CONFLICT_MS = 30_000;
+export const POLL_ERROR_MS = 5_000;
+export const pollRetryMs = (r) => (r?.ok === true ? 200 : r?.error_code === 409 ? POLL_CONFLICT_MS : POLL_ERROR_MS);
+
 let polling = false;
 export function startTelegramPolling() {
   if (!telegramEnabled || polling || !telegramTrustedNow()) return;
@@ -336,9 +346,17 @@ export function startTelegramPolling() {
     getMe(true);
   }
   let offset = 0;
+  let conflictSeen = false;
   const tick = async () => {
     try {
       const r = await api('getUpdates', { offset, timeout: 25, allowed_updates: OL_ON ? ['callback_query', 'message'] : ['callback_query'] });
+      if (r?.ok !== true) {
+        const conflict = r?.error_code === 409;
+        if (conflict && !conflictSeen) console.error(`Telegram: another process polls this bot token (409 Conflict); polling again every ${POLL_CONFLICT_MS / 1000} s while it does`);
+        conflictSeen = conflict;
+        return setTimeout(tick, pollRetryMs(r));
+      }
+      conflictSeen = false;
       for (const u of r.result || []) {
         offset = u.update_id + 1;
         if (OL_ON && u.message && String(u.message.chat?.id) === String(chatId) && /^\/limits\b/.test(u.message.text || '')) {

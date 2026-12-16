@@ -170,9 +170,12 @@ Its health check is `doctor --health --probe http://127.0.0.1:8545/health`. The 
 goes through it (threat model L18): put the agent's key behind it (the upstream signs) or give the agent container no
 other route out.
 
-Both containers poll the same Telegram bot when one is configured: Telegram hands each button press to one of them, and
-either can decide it because they share `/data`. If you see presses answered late, give the firewall its own bot, or
-decide firewall requests with decision links (served by `leeway` on port 3333).
+Give the firewall the same Telegram bot and owner chat as `leeway.env`: they are part of the owner settings. A
+different bot or chat is a held owner change: the firewall then turns its Telegram off (it neither announces nor polls)
+and warns at every start. With the same bot both containers poll it, and Telegram does not share the presses between
+them: it answers the older poll with `409 Conflict`. Since 1.5.2 a poller that gets a `409` waits 30 s before it polls
+again, so only one container polls at a time (they may take turns); a press is decided by whichever receives it, from
+`/data`. To avoid two pollers, decide firewall requests with decision links (served by `leeway` on port 3333).
 
 ### 1c. stdio: desktop clients start the container
 

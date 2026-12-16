@@ -52,6 +52,7 @@ export const STEPS = [
   "node test/owner-key.js",
   "node test/agent-proof.js",
   "node test/agent-proof-2.js",
+  "node test/telegram-poll.js",
   "node test/approvals-write-failure.js",
   "node test/profiles.js",
   "node test/config-hardening.js",
