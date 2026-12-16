@@ -882,6 +882,21 @@ function writeMark(m) {
 // truncated or rebuilt together with ledger.head.json reads as a rewind at the next start. Defense in depth, not a
 // boundary: the same OS user can rewrite the copies too (docs/THREAT_MODEL.md L3).
 export const HWM_ON = !String(env.LEEWAY_LEDGER ?? '').trim() && !String(env.LEEWAY_LEDGER_LOG ?? '').trim();
+/**
+ * With a custom ledger path (LEEWAY_LEDGER or LEEWAY_LEDGER_LOG, 1.5.3) the rewind defense above is off: no ledger head or
+ * owner state copy outside the state folder, no check of the owner state against the ledger. Said at every server start
+ * and in doctor (`!`), not only in the docs (adversary emulation W1). Returns {vars, text, fix}, or null on the default path.
+ * Expected in the Docker image and the systemd units, where the agent cannot reach the state folder (the boundary there).
+ */
+export function rewindProtectionOff() {
+  if (HWM_ON) return null;
+  const vars = ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG'].filter((k) => String(env[k] ?? '').trim());
+  return {
+    vars,
+    text: `rewind protection off: custom ledger path (${vars.join(', ')}). For a custom ledger path Leeway keeps no copy of the ledger head or the owner state outside the state folder and does not check the owner state against the ledger, so a ledger cut back or rebuilt together with its head marker by something running as your OS user (the agent?) is not detected after a restart`,
+    fix: 'unset LEEWAY_LEDGER and LEEWAY_LEDGER_LOG to use the default ledger path, or keep the state folder out of the agent\'s reach (Docker HTTP mode or a separate OS user, docs/ISOLATION.md; the official image and systemd units set a custom path on purpose)',
+  };
+}
 /** The high-water mark the anchor copies hold for this ledger, or null (none, or a custom ledger path). */
 export const ledgerHwm = () => (HWM_ON ? readAnchors(logFile).hwm : null);
 /** Where the anchor copies of this ledger live (empty for a custom ledger path). */

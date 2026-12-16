@@ -123,6 +123,7 @@ export const STEPS = [
   "node test/screening.js",
   "node test/screening-pin.js",
   "node test/malicious-list.js",
+  "node test/rewind-custom-ledger.js",
   "node test/lookalike.js",
   "node test/claude-plugin.js",
   "node test/release-workflow.js",

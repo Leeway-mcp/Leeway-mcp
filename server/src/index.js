@@ -93,7 +93,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval } from './approvals.js';
-import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
+import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
 import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger } from './ownerstate.js';
@@ -197,6 +197,10 @@ function ownerStateStartup(logf) {
   for (const w of ownerEval.warnings) logf(`WARNING: ${w}`);
   for (const h of ownerEval.held) logf(`WARNING: ${heldLine(h)}`);
   for (const n of ownerEval.notes) logf(n);
+  // a custom ledger path turns the rewind defense off (1.5.3, adversary emulation W1): said at every start, a `!` row in doctor.
+  // Not sent to the owner channels on every start: the first start on a new state folder already alerts (owner state anchored)
+  const rp = rewindProtectionOff();
+  if (rp) logf(`WARNING: ${rp.text}. Fix: ${rp.fix}`);
   // a custom ledger path without the LEEWAY_OWNER_PUBKEY pin (1.5.3): said at every start, and a ✗ row in doctor
   const pin = unpinnedCustomLedger(ownerEval);
   if (pin) logf(`WARNING: ${pin.text}. Fix: ${pin.fix}`);

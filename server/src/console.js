@@ -726,6 +726,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const anchors = ledger.ledgerAnchorFiles();
     const unreadable = unreadableAnchors(ledger.stateFiles.ledgerLog);
     if (unreadable.length) bad('ledger head copy', `${unreadable.join(' and ')} cannot be read: the ledger head and owner state copies there count for nothing`, 'if you did not change their permissions, something running as your OS user did; fix the permissions, or run `leeway-mcp owner-state reset` to start over (docs/AGENT_PROOF.md)');
+    // a custom ledger path (1.5.3): the rewind defense is off; a warning, not a failure (the Docker image and systemd units
+    // set one on purpose, and isolation is the boundary there)
+    const rp = typeof ledger.rewindProtectionOff === 'function' ? ledger.rewindProtectionOff() : null;
+    if (rp) warn('ledger head copy', rp.text, rp.fix);
     if (anchors.length) { const w = ledger.ledgerHwm(); ok('ledger head copy', `${w ? `entry ${w.seq}` : 'none yet'} · kept outside the state folder in ${anchors.join(' and ')} (defense in depth: the same OS user can rewrite them)`); }
   } catch (e) { bad('owner state', `cannot be verified or read: ${e.message}`, 'the server refuses to start until the owner state is restored or reset (`leeway-mcp owner-state reset`, in your own terminal)'); }
 
