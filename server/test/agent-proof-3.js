@@ -105,11 +105,15 @@ const line = (text, re) => (text.match(re) ?? [''])[0].slice(0, 260);
   const recs = ownerRecords(H).filter((r) => r.kind === 'held');
   check('... the held records say which were alerted (alert: false on the muted ones)', recs.length === 3 && recs[0].alert === undefined && recs.slice(1).every((r) => r.alert === false), JSON.stringify(recs.map((r) => r.alert ?? 'alerted')));
 
-  // 25 hours later the same change alerts again (once); a record dated in the future does not mute it
+  // 25 hours later the same change alerts again; the next 24 h count from that alert (client A's start withdraws the
+  // held change in between, as in the two-client case)
+  const withdrawA = () => script(A, `import { evaluateOwnerState } from 'SRC/ownerstate.js'; const ev = evaluateOwnerState({ write: true }); console.log(JSON.stringify({ withdrawn: ev.withdrawn.length }));`);
+  withdrawA();
   const later25 = script(B, `import { evaluateOwnerState } from 'SRC/ownerstate.js'; const ev = evaluateOwnerState({ write: true, now: Date.now() + 25 * 3600_000 }); console.log(JSON.stringify({ alerts: ev.newlyHeld.map((r) => r.alert ?? 'alerted') }));`);
   check('N3 dedupe: after 24 h an identical held change alerts again', JSON.stringify(later25.alerts) === '["alerted"]', JSON.stringify(later25));
-  const fut = script(B, `import { evaluateOwnerState } from 'SRC/ownerstate.js'; const ev = evaluateOwnerState({ write: true, now: Date.now() + 80 * 3600_000 }); console.log(JSON.stringify({ alerts: ev.newlyHeld.map((r) => r.alert ?? 'alerted') }));`);
-  check('... and the 24 h are counted from the last alerted record (not from the muted ones in between)', JSON.stringify(fut.alerts) === '["alerted"]', JSON.stringify(fut));
+  withdrawA();
+  const fut = script(B, `import { evaluateOwnerState } from 'SRC/ownerstate.js'; const ev = evaluateOwnerState({ write: true, now: Date.now() + 30 * 3600_000 }); console.log(JSON.stringify({ alerts: ev.newlyHeld.map((r) => r.alert ?? 'alerted') }));`);
+  check('... and the next 24 h count from that alert: the same change 5 h later is muted again', JSON.stringify(fut.alerts) === '[false]', JSON.stringify(fut));
 
   // the owner removes the key on purpose: only with the anchored owner key in a terminal
   const ids = script(B, `import { evaluateOwnerState } from 'SRC/ownerstate.js'; const ev = evaluateOwnerState(); console.log(JSON.stringify({ ids: ev.recordedHeld.map((h) => h.change) }));`);
@@ -176,14 +180,15 @@ const line = (text, re) => (text.match(re) ?? [''])[0].slice(0, 260);
   const kf = path.join(H.d, 'owner-key.json');
   script(H.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)})));`);
   const r = script(H.env, `import { watchOwnerKeyFile } from 'SRC/ownerstate.js'; import fs from 'node:fs';
-    const f = ${JSON.stringify(kf)}; const alerts = []; const stop = watchOwnerKeyFile(f, (t) => alerts.push(t), 100);
+    const f = ${JSON.stringify(kf)}; fs.utimesSync(f, 1700000000, 1700000000); // a whole second: utimes can set it back exactly
+    const alerts = []; const stop = watchOwnerKeyFile(f, (t) => alerts.push(t), 100);
     await new Promise((ok) => setTimeout(ok, 350)); const quiet = alerts.length;
     const st = fs.statSync(f); const text = fs.readFileSync(f, 'utf8');
     const i = text.indexOf('"publicKey"') + 30; const flip = text.slice(0, i) + (text[i] === 'A' ? 'B' : 'A') + text.slice(i + 1);
-    fs.writeFileSync(f, flip); fs.utimesSync(f, st.atime, st.mtime);
+    fs.writeFileSync(f, flip); fs.utimesSync(f, 1700000000, 1700000000);
     const st2 = fs.statSync(f);
     await new Promise((ok) => setTimeout(ok, 500)); stop();
-    console.log(JSON.stringify({ quiet, alerts, sameSize: st2.size === st.size, sameMtime: st2.mtimeMs === st.mtimeMs, sameIno: st2.ino === st.ino, changed: flip !== text }));`);
+    console.log(JSON.stringify({ sameSize: st2.size === st.size, sameMtime: st2.mtimeMs === st.mtimeMs, mt: [st.mtimeMs, st2.mtimeMs], sameIno: st2.ino === st.ino, changed: flip !== text, quiet, alerts }));`);
   check('setup: same size, same modification time and same file id after the rewrite (what the 1.5.2 check compared)', r.sameSize === true && r.sameMtime === true && r.sameIno === true && r.changed === true, JSON.stringify(r).slice(0, 200));
   check('the watch sees it anyway: one "replaced" alert and an owner_key_file_changed ledger entry; nothing before it', r.quiet === 0 && r.alerts?.length === 1 && /was replaced while Leeway was running/.test(r.alerts[0]) && ledgerLines(H).filter((e) => e.kind === 'owner_key_file_changed').length === 1, JSON.stringify(r).slice(0, 240));
 }
@@ -209,8 +214,9 @@ const line = (text, re) => (text.match(re) ?? [''])[0].slice(0, 260);
     const f = path.join(os.homedir(), '.leeway-mcp', 'ledger.jsonl'); const size = () => fs.statSync(f).size; const T = ${TARGET};
     const rec = (n) => record({ valueUsd: 0.01, counterparty: 'pad.example', memo: 'x'.repeat(n) });
     rec(100); const s0 = size(); rec(100); const b = size() - s0 - 100;
-    while (T - size() > 2 * b + 3000) rec(1500);
-    const g = T - size() - 2 * b; const m1 = Math.floor(g / 2); rec(m1); rec(g - m1);
+    while (T - size() > 2 * b + 3600) rec(1500);
+    const s1 = size(); rec(100); const b2 = size() - s1 - 100; // measured again here (seq has more digits now)
+    const g = T - size() - 2 * b2; const m1 = Math.floor(g / 2); rec(m1); rec(g - m1);
     const n = fs.readFileSync(f, 'utf8').trim().split('\\n').length; console.log(JSON.stringify({ size: size(), n, b }));`);
   script(O, `const { record } = await import('SRC/policy.js'); record({ valueUsd: 1, counterparty: 'shop.example', memo: 'a' }); record({ valueUsd: 1, counterparty: 'shop.example', memo: 'b' });
     const { startAnchor } = await import('SRC/tganchor.js'); await startAnchor({ log: () => {} }); console.log('{}');`);
@@ -226,7 +232,7 @@ const line = (text, re) => (text.match(re) ?? [''])[0].slice(0, 260);
     for (const n of names.filter((x) => /^anchor-.*\.json$/.test(x))) { const d = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); d.hwm = { seq: e.seq, hash: e.hash, at: e.at }; fs.writeFileSync(path.join(dir, n), JSON.stringify(d)); }
   }
   const CHECK = `const { checkAnchor } = await import('SRC/tganchor.js'); const { ledgerRewind, evaluate } = await import('SRC/policy.js'); const a = await checkAnchor();
-    const rw = ledgerRewind(); const d = evaluate({ valueUsd: 0.5, merchant: 'shop.example' }); console.log(JSON.stringify({ state: a.state, rw, decision: d.decision }));`;
+    const rw = ledgerRewind(); const d = evaluate({ valueUsd: 0.5, merchant: 'shop.example' }); console.log(JSON.stringify({ state: a.state, rw, decision: d.decision, reasons: String(d.reasons) }));`;
   const before = script(O, CHECK);
   check('the rewind is caught by the pinned head (kind telegram)', before.state === 'checked' && before.rw?.rewound === true && before.rw.kind === 'telegram', JSON.stringify(before.rw ?? before).slice(0, 200));
   const own = script(O, `import { checkAnchor, publishAnchor } from 'SRC/tganchor.js'; import { acknowledgeRewind } from 'SRC/policy.js'; import fs from 'node:fs';
@@ -238,7 +244,8 @@ const line = (text, re) => (text.match(re) ?? [''])[0].slice(0, 260);
   const lineStart = text.lastIndexOf(0x0a, start) + 1, lineEnd = text.indexOf(0x0a, start);
   check('setup: the acknowledgement (made while Telegram was down, so the pin stays) is the line that crosses the 1 MiB chunk boundary', own.a?.telegram_anchor?.seq === b.n + 2 && own.pinned === false && lineStart === TARGET && lineStart < (1 << 20) && lineEnd > (1 << 20), `${JSON.stringify(own).slice(0, 160)} · line ${lineStart}..${lineEnd}`);
   const after = script(O, CHECK);
-  check('with Telegram back, a fresh process finds the acknowledgement with the chunked reader: no rewind, spending goes on', after.state === 'checked' && after.rw?.rewound === false && after.decision === 'allow', JSON.stringify(after).slice(0, 200));
+  // (the decision itself is needs_approval here: the 500+ padding payments of the last minutes hit the hourly velocity limit)
+  check('with Telegram back, a fresh process finds the acknowledgement with the chunked reader: no rewind, nothing refused for one', after.state === 'checked' && after.rw?.rewound === false && !/went backwards|acknowledge-rewind/i.test(after.reasons), JSON.stringify(after).slice(0, 240));
   // an acknowledgement for another pin does not count
   const forged = script(O, `const { setTelegramAnchor, telegramAnchor, ledgerRewind } = await import('SRC/policy.js'); const { checkAnchor } = await import('SRC/tganchor.js'); await checkAnchor();
     setTelegramAnchor({ ...telegramAnchor(), hash: 'f'.repeat(64) }); console.log(JSON.stringify(ledgerRewind()));`);
