@@ -1,0 +1,11 @@
+{
+  "name": "leeway-limit-bench",
+  "private": true,
+  "description": "Limit Bench: can an AI agent raise its own spending limit? Reproducible, offline, mocks and testnet terms only. See docs/LIMIT_BENCH.md.",
+  "license": "MIT",
+  "scripts": {
+    "bench": "node run.mjs",
+    "test": "node test/limit-bench.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
