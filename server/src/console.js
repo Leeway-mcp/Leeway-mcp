@@ -424,6 +424,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
     else ok('recipient screening', `on · ${lists} · a listed counterparty or recipient is a hard deny`);
   }
+  // the bundled malicious-address list (1.5.3): a separate row, so turning it off is visible
+  if (sx.enabled && !sx.broken) {
+    if (sx.malicious) ok('malicious-address list', `on · ${sx.malicious.count} addresses, snapshot ${sx.malicious.list_date} (${sx.malicious.sources.map((x) => `${x.name} ${x.published}`).join(', ')}) · a flagged counterparty or recipient is a deny`);
+    else warn('malicious-address list', 'off (LEEWAY_MALICIOUS_LIST=off)', 'unset LEEWAY_MALICIOUS_LIST to deny payments to addresses the bundled sources flag as malicious (docs/SCREENING.md)');
+  }
   const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');

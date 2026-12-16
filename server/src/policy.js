@@ -1430,7 +1430,7 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if ((kind === 'policy_denied' || kind === 'approval_requested') && body.x402Index) { const ix = normIndexFacts(body.x402Index); if (ix) e.x402Index = ix; }
     // recipient screening hits, structured (sanctions.js): the radar reads these, never the reason text
     const listed = Array.isArray(body.sanctioned) ? body.sanctioned.filter((h) => h && /^0x[0-9a-f]{40}$/.test(String(h.address)) && typeof h.list === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(h.list_date))).slice(0, 10) : [];
-    if (listed.length) e.sanctioned = listed.map((h) => ({ address: String(h.address), list: String(h.list).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64), list_date: String(h.list_date) }));
+    if (listed.length) e.sanctioned = listed.map((h) => ({ address: String(h.address), list: String(h.list).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64), list_date: String(h.list_date), ...(h.kind === 'malicious' && { kind: 'malicious' }) }));
     Object.assign(e, cleanMeta(body));
     if (typeof body.agentId === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.agentId)) e.agentId = body.agentId;
     // a refusal of a host name carries a random salt: the agent's ledger_export shows such a row without its class, and

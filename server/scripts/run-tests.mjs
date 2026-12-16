@@ -122,6 +122,7 @@ export const STEPS = [
   "node test/ledger-export-manifest.js",
   "node test/screening.js",
   "node test/screening-pin.js",
+  "node test/malicious-list.js",
   "node test/lookalike.js",
   "node test/claude-plugin.js",
   "node test/release-workflow.js",

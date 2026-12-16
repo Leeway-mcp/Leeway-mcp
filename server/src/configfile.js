@@ -30,7 +30,8 @@
 //     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
 //     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
 //   - recipient screening (sanctions.js): LEEWAY_SANCTIONS can only be turned on by any config file (trusted or not);
-//     LEEWAY_SANCTIONS_FILE (a custom list), its pin LEEWAY_SANCTIONS_FILE_SHA256 and LEEWAY_SANCTIONS_ON_ERROR are env-only
+//     LEEWAY_SANCTIONS_FILE (a custom list), its pin LEEWAY_SANCTIONS_FILE_SHA256 and LEEWAY_SANCTIONS_ON_ERROR are env-only;
+//     LEEWAY_MALICIOUS_LIST (the bundled malicious-address list, 1.5.3) can only be turned on, like LEEWAY_SANCTIONS
 //   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
 //     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -267,7 +268,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SAFE_KEY_SIGNER', 'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
   'LEEWAY_CDP_API_KEY_ID', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET', 'LEEWAY_CDP_ACCOUNT', 'LEEWAY_CDP_API_URL', 'LEEWAY_CDP_BROADCAST',
   // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
-  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_SANCTIONS_ON_ERROR',
+  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_SANCTIONS_ON_ERROR', 'LEEWAY_MALICIOUS_LIST',
   // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
   // OpenTelemetry export (otel.js): env-only (ENV_ONLY), trusted file or not
@@ -376,6 +377,12 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
     // recipient screening: any config file, trusted or not, can only turn it on (an unknown word turns it on too)
     if (k === 'LEEWAY_SANCTIONS') {
       if (OFF_WORDS.includes(fv.toLowerCase())) ignore(k, 'a config file can only turn recipient screening on (LEEWAY_SANCTIONS=off belongs in the MCP client config env)');
+      else set(k, 'on', how);
+      continue;
+    }
+    // the bundled malicious-address list (sanctions.js, 1.5.3): the same rule, a config file can only turn it on
+    if (k === 'LEEWAY_MALICIOUS_LIST') {
+      if (OFF_WORDS.includes(fv.toLowerCase())) ignore(k, 'a config file can only turn the malicious-address list on (LEEWAY_MALICIOUS_LIST=off belongs in the MCP client config env)');
       else set(k, 'on', how);
       continue;
     }

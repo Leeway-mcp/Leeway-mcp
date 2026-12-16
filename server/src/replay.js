@@ -39,6 +39,7 @@ const RULES = [
   [/is not on the allowlist/, 'allowlist', 'allowlist', 'LEEWAY_ALLOWLIST', 'deny'],
   [/is on the denylist/, 'denylist', 'denylist', 'LEEWAY_DENYLIST', 'deny'],
   [/sanctions|OFAC|SDN/i, 'screening', 'recipient screening', 'LEEWAY_SANCTIONS', 'deny'],
+  [/^counterparty is flagged as malicious \(.*bundled malicious-address list/, 'malicious_list', 'malicious-address list', 'LEEWAY_MALICIOUS_LIST', 'deny'],
   [/^counterparty is flagged/, 'reputation', 'reputation', 'GoPlus address security', 'deny'],
   [/^the spend ledger/, 'ledger', 'ledger integrity', 'ledger', 'deny'],
   [/^above per-transaction limit/, 'per_tx', 'per-transaction limit', 'LEEWAY_PER_TX_LIMIT_USD', 'needs_approval'],

@@ -202,11 +202,14 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
   // written since 1.4.0; empty for older entries)
   const screeningOf = (e) => {
     const hits = Array.isArray(e.sanctioned) ? e.sanctioned.filter((h) => h && typeof h === 'object') : [];
-    if (hits.length) return `LISTED ${hits.map((h) => `${clean(h.address, 42)} (${clean(h.list, 64)} ${clean(h.list_date, 10)})`).join('; ')}`;
+    // a hit of the bundled malicious-address list (1.5.3) is FLAGGED, a sanctions hit LISTED
+    const one = (h) => `${clean(h.address, 42)} (${clean(h.list, 64)} ${clean(h.list_date, 10)})`;
+    const listed = hits.filter((h) => h.kind !== 'malicious'), flagged = hits.filter((h) => h.kind === 'malicious');
+    if (hits.length) return [...(listed.length ? [`LISTED ${listed.map(one).join('; ')}`] : []), ...(flagged.length ? [`FLAGGED ${flagged.map(one).join('; ')}`] : [])].join('; ');
     const sc = e.screened;
     if (!sc || typeof sc !== 'object') return '';
     if (sc.on === false) return 'off';
-    const lists = (Array.isArray(sc.lists) ? sc.lists : []).filter((l) => l && typeof l === 'object').map((l) => `${clean(l.list, 64)} ${clean(l.date, 10)}`).join(' + ');
+    const lists = [...(Array.isArray(sc.lists) ? sc.lists : []), ...(sc.malicious && typeof sc.malicious === 'object' ? [sc.malicious] : [])].filter((l) => l && typeof l === 'object').map((l) => `${clean(l.list, 64)} ${clean(l.date, 10)}`).join(' + ');
     return `${lists || 'no list'}${Array.isArray(sc.skipped) && sc.skipped.length ? ` (skipped: ${sc.skipped.map((x) => clean(x, 40)).join(', ')})` : ''}${sc.broken ? ' (failing closed)' : ''}`;
   };
   const decisionOf = (e, spend) => {
