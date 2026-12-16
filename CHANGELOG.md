@@ -2,11 +2,25 @@
 
 ## Server
 
-### Unreleased (1.5.2) · Owner settings anchored; loosening held until the owner confirms
+### 1.5.2 · Owner settings anchored; loosening held until the owner confirms (2026-12-16)
 
 Closes the agent-as-owner paths that code can close on a machine the agent shares with Leeway, and makes the rest loud. An agent running as the server's OS user can still rewrite these files: the owner key stops forged approvals, but only isolation bounds total spend. The setup for that, including a public retest, is the new page [docs/AGENT_PROOF.md](docs/AGENT_PROOF.md).
 
-Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependency.
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependency. Release notes: [docs/releases/v1.5.2.md](docs/releases/v1.5.2.md).
+
+#### Release notes in brief
+1. Owner settings are anchored at the first server start (owner key or its absence, Telegram identity as a hash, limits, lists, new-recipient rule, execution and chains) in `<ledger>.owner.jsonl`, with copies outside the state folder.
+2. Tighter settings apply at once. Looser ones (raised limits, opt-out, a new, swapped or removed owner key, another bot or chat) are HELD: a WARNING, an `owner_change_held` ledger entry, an owner alert with Confirm / Keep, and `doctor` `✗` with a non-zero exit. Only the anchored owner key (`owner-key confirm <id>`) or the anchored Telegram owner chat confirms. Confirmations are bound to the change's nonce and base, and are used once.
+3. Putting a setting back withdraws its held change (`owner_change_withdrawn`, with an owner alert). Held changes recorded by another start are a WARNING (`!` under `doctor --health`). A held key change stops owner keys only in the process that holds it.
+4. Default ledger path: the owner state is checked against `owner_state_*` ledger entries. A deleted or replaced owner file is restored from a matching copy (every copy is tried), and the server refuses to start when none matches.
+5. `owner-state reset` (terminal, typed confirmation) to start over. Every reset in the ledger, whoever wrote it, gives a start WARNING and an owner alert until `owner-state accept-reset` (typed phrase plus the passphrase of the owner key anchored after the reset), and a permanent `doctor` row.
+6. `owner-key init --rotate --out <file>`: the new key is held until confirmed with the old key (`owner-key confirm <id> --key-file <old>`).
+7. The Telegram pinned ledger head now carries the owner-key tag and the owner-state chain head (`o…`). A different key or an owner state anchored anew since the pin is reported in the log and in the owner chat.
+8. The firewall proxy follows the anchored owner state. It records nothing but a first anchor and runs with the stricter of the anchored settings and its own. `firewall.env.example` now has `LEEWAY_OWNER_PUBKEY` and the same Telegram bot and chat as `leeway.env`, both uncommented.
+9. A server that refuses to start writes no owner state. Every start prints `LEDGER WENT BACKWARDS` after a rewind. Typed-ahead prompt input is kept. The ledger is read in chunks.
+10. Upgrading from 1.5.1: the first 1.5.2 start anchors the current settings with one WARNING. Existing grants and approvals keep working.
+11. **Pin `LEEWAY_OWNER_PUBKEY` in every MCP client and in the firewall.** With a custom `LEEWAY_LEDGER`/`LEEWAY_LEDGER_LOG` there is no ledger check, and the pin is what keeps the key.
+12. Limits (stated in AGENT_PROOF / THREAT_MODEL S54): the same OS user can still append a reset and a new anchor (loud: start WARNINGs, an alert, the doctor row), and can quiet later starts only by also rewriting the copies outside the state folder or accepting the reset with a key it anchored. The doctor row remains, and so does the Telegram message when the bot token is out of its reach. Only OS-level isolation bounds total spend.
 
 #### Migration: read before upgrading
 - **The first 1.5.2 start anchors the owner settings it starts with.** It records the owner key (or its absence, or the opt-out), the Telegram bot and chat (as a hash), the limits, the lists, `LEEWAY_NEW_RECIPIENT`, and execution and its chains. They go to `ledger.owner.jsonl` next to the ledger, with a copy outside the state folder. On an existing ledger this prints `WARNING: the owner state was anchored now, on a ledger that already has entries` once, and records an `owner_state_anchored` ledger entry. Start 1.5.2 first with the settings you mean to keep.
@@ -31,6 +45,7 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
   - The firewall proxy (`leeway-mcp proxy`) only follows: it runs with the stricter of the anchored settings and its own, and records nothing, except the first anchor of a state folder nobody anchored yet. `deploy/docker/firewall.env.example` now carries `LEEWAY_OWNER_PUBKEY`, the Telegram pair and the same limits as `leeway.env`.
 - **With a Telegram owner chat, the bot pins a message in it** (the ledger head; S58). Keep it pinned. In a group the bot needs the right to pin messages, otherwise the start warns once and the local head copies are the only check. Give each install its own bot: a pin left by another install on the same bot and chat is not used. A start waits for Telegram at most 5 s.
 - **`LEEWAY_UNKEYED_OWNER=agent-can-approve` with execution on for a chain that is not a testnet is now a config error**, and the server refuses to start with it. Keep the opt-out to testnet demos (the starter projects already do), or create an owner key. The firewall proxy on a mainnet with the opt-out and no owner key only warns.
+- **The Docker `firewall` service uses the same Telegram bot and owner chat as `leeway.env`.** A different bot or chat is a held owner change: the firewall's Telegram is then off (it neither announces nor polls) and every firewall start warns. With the same bot both containers poll it; since 1.5.2 a poller that Telegram answers with `409 Conflict` waits 30 s, so only one polls at a time. To have a single poller, decide firewall requests with the decision links (`leeway`, port 3333). docs/ISOLATION.md § 1b.
 - **This is defense in depth against an agent running as your OS user, not a boundary.** Such an agent can still rewrite the ledger, the owner state and the copies together; then the start warnings, the alerts and (with a Telegram owner chat whose bot token it cannot read) the pin are what show it. Only isolation (the Docker HTTP mode or a separate OS user, docs/ISOLATION.md) bounds total spend.
 
 #### Added
@@ -56,6 +71,9 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
   - Not a boundary against an agent that can use the bot token: it can edit or unpin the message too. Keep the token out of the agent's reach (docs/AGENT_PROOF.md).
 - **Pending-journal id markers** (red team F3, S57). Each journalled spend also leaves a marker in `ledger.pending.jsonl.ids/`. A line deleted before it reached the ledger stops spending, and the problem names the lost spend.
 
+#### Fixed
+- **Telegram polling backs off when Telegram refuses a poll.** A `getUpdates` answer that was not ok was treated as an empty result and polled again 200 ms later. Two processes polling one bot token (the leeway server and the firewall proxy with the same bot, which 1.5.2's `firewall.env.example` makes the default) then displaced each other several times a second with `409 Conflict`, at the risk of a `429` from Telegram that also delays approval and owner-change messages. Now a `409` waits 30 s (one stderr line says another process polls this token) and any other error 5 s. Presses still apply whichever process receives them. The same loop was there in 1.5.1 when both were configured with one bot.
+
 #### Changed
 - **Clearer reasons:**
   - A grant or session signed with a key that is not the owner key Leeway trusts now says so, instead of `no valid owner signature`.
@@ -69,11 +87,14 @@ Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependenc
 - **Docs:** [docs/AGENT_PROOF.md](docs/AGENT_PROOF.md) is new.
   - It covers the second-keyholder setup, a retest recipe for Linux and Windows, the payee checks, and the Robinhood Chain execution facts.
   - It notes that `eth_simulateV1` is supported on the public RPC, and that the self-call and EIP-7702 refusals were checked on the live chain.
-  - ISOLATION.md no longer presents the owner key and isolation as alternatives.
+  - ISOLATION.md no longer presents the owner key and isolation as alternatives. Its firewall section says to use the same Telegram bot and owner chat as `leeway.env` (a different bot is a held change that turns the firewall's Telegram off), that Telegram answers a second poller with `409` rather than sharing presses between them, and that decision links avoid two pollers.
   - THREAT_MODEL has S54 to S58, and L2 and L3 are updated.
   - The 1.3.0 entry and S47 now say the public field test was of 1.0.3, not 1.2.x.
 
-Tests: `server/test/agent-proof.js` and `server/test/agent-proof-2.js` (new; the Telegram Bot API is a mock, `server/test/fixtures/tg-mock.mjs`); `server/test/owner-key.js`, `server/test/console.js`, `server/test/config-hardening.js` and `server/test/profiles.js` updated. `server/test/execution.js` and `server/test/bench-key.js` no longer rely on the opt-out that `npm test` sets (the execution fixture has an owner key, as the opt-out is refused on a chain that is not a testnet), and both new suites are in `npm test`.
+Tests: `server/test/agent-proof.js` and `server/test/agent-proof-2.js` (new; the Telegram Bot API is a mock, `server/test/fixtures/tg-mock.mjs`); `server/test/owner-key.js`, `server/test/console.js`, `server/test/config-hardening.js` and `server/test/profiles.js` updated. `server/test/execution.js` and `server/test/bench-key.js` no longer rely on the opt-out that `npm test` sets (the execution fixture has an owner key, as the opt-out is refused on a chain that is not a testnet), and both new suites are in `npm test`. `server/test/telegram-poll.js` (new, in `npm test`): the poll back-off on a `409` and on other errors, and a single poller receiving, deciding and answering an Approve press.
+
+#### Known issues
+- **Two MCP clients on one state folder, one without the owner key settings.** Each start of the client that has no `LEEWAY_OWNER_PUBKEY` / `LEEWAY_OWNER_KEY_FILE` holds "the owner key … was removed" again and sends a new owner alert with a Confirm button; the next start of the client with the key withdraws it. **Do not press Confirm**: it would apply the key removal. Give that client the same `LEEWAY_OWNER_PUBKEY` instead. Not changed in 1.5.2.
 
 ### 1.5.1 · Ledger export v2 with a signed manifest, pinned screening lists, x402 Trust Index (preview) (2026-12-15)
 
