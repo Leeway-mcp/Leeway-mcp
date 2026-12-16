@@ -56,9 +56,11 @@ export async function readBurns({ rpcUrl = RPC, fetchImpl = globalThis.fetch } =
   // The RPC caps one eth_getLogs query at 10,000,000 blocks, so read in windows.
   const SPAN = 9_000_000;
   const logs = [];
-  for (let from = DEPLOY_BLOCK; from <= head; from += SPAN) {
+  // At least one query, even when the head is below the deploy block (as before the windows).
+  for (let from = DEPLOY_BLOCK; ; from += SPAN) {
     const to = Math.min(head, from + SPAN - 1);
     logs.push(...await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl, fetchImpl));
+    if (to >= head) break;
   }
   logs.sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16) || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
   const times = {};
