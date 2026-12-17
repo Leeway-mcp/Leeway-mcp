@@ -347,8 +347,11 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
   const notified = await notifyApproval({ ...a, details, ...(a.agent_id == null && label && { agent_label: String(label) }) });
-  if (next) return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: next(a.id) } };
-  return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: `Ask ${approverWord()} to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
+  // x402 after a budget session: what that session already bought, as data (policy.js sessionRecap: counts, amounts,
+  // times and cleaned merchant labels; no text for the agent to follow), the recap the owner's message shows
+  const recap = Array.isArray(a.sessions) ? a.sessions.find((s) => s?.recap)?.recap ?? null : null;
+  if (next) return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), ...(recap && { session_recap: recap }), notified_via: notified, next: next(a.id) } };
+  return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), ...(recap && { session_recap: recap }), notified_via: notified, next: `Ask ${approverWord()} to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
 }
 
 /**

@@ -11,7 +11,7 @@
 // Every channel names the agent that asked (multi-agent mode, or the LEEWAY_AGENT_ID label) and, in team mode, shows
 // the quorum line (quorumLine), Telegram included.
 import { formatRule } from './team.js';
-import { sessionLine } from './sessiontext.js';
+import { sessionLine, approvalRecapText, RECAP_LINE_MAX } from './sessiontext.js';
 import { CHAINS } from './data.js';
 
 const htmlEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -62,6 +62,7 @@ export function approvalLines(a, f = formats.plain) {
     d.risk ? `Risk: ${f.esc(cut(d.risk, 250))}${d.warnings?.length ? ` · ${f.esc(cut(cutList(d.warnings, 160, 3, d.warnings_total), 250))}` : ''}` : null,
     a.reasons?.length ? `Why: ${f.esc(cut(cutList(a.reasons, 300), 800))}` : null,
     sessionsLine(a, f),
+    recapLine(a, f),
     quorumLine(a, f),
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,
   ].filter((l) => l != null);
@@ -79,6 +80,27 @@ export function sessionsLine(a, f = formats.plain) {
   if (!ss.length) return null;
   return `Not covered by your ${ss.length > 1 ? 'sessions' : 'session'} for this merchant (see Why): ${f.esc(cut(ss.map(sessionLine).join('; '), 600))}`;
 }
+
+/**
+ * A pending x402 request after a budget session: what that session already bought (count, total, the last items with
+ * merchant, amount and time, then "+N more"), the same line on every channel (Telegram renders it too), so the owner
+ * decides with that in view. Merchant labels are cleaned (sessiontext.js recapText) and
+ * escaped for the channel like any request text. Null when no listed session made a payment.
+ */
+export function recapLine(a, f = formats.plain) {
+  const t = recapFor(a);
+  return t ? f.esc(cut(t, RECAP_LINE_MAX)) : null;
+}
+
+/**
+ * Whether a recap line fits RECAP_LINE_MAX characters after every channel's escaping (Telegram's sanitising and
+ * escaping give the Slack form: the recap holds no character it removes). One test for every surface, so a long
+ * recap drops the same oldest items everywhere (sessiontext.js recapText) and reads the same on every channel, with its
+ * count, total and "+N more" tail, and no channel's own cut ever applies to it.
+ */
+export const recapFits = (t) => Object.values(formats).every((f) => f.esc(t).length <= RECAP_LINE_MAX);
+/** The recap line of approval `a`, unescaped, sized by recapFits (each surface escapes it for its own markup), or null. */
+export const recapFor = (a) => approvalRecapText(a, { fits: recapFits });
 
 /**
  * The chain or network of the request (approvals.js `chain`: the tx or swap chain, the x402 network, the chain a

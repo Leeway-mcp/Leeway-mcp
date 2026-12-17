@@ -43,6 +43,13 @@ check('site/try/transcript.json matches a fresh --yes and --no run (ids, times, 
   const sid = committed.runs.approve.steps.find((s) => s.n === '7/8').events.find((e) => e.tool === 'session start').result.id;
   const reSid = JSON.parse(JSON.stringify(committed).split(sid).join('S0123456789ABCDEF'));
   check('the sync check ignores a different session id', /^S[0-9A-F]{16}$/.test(sid) && checkSync(reSid, committed) === null);
+  // the session recap line: its item minutes differ by run (and the ten calls can cross a minute), its count and total do not
+  const recapEv = (doc) => doc.runs.approve.steps.find((s) => s.n === '7/8').events.find((e) => e.source);
+  const ri = recapEv(committed).lines.findIndex((l) => l.startsWith('Bought under '));
+  const withRecap = (f) => { const d = structuredClone(committed); const ls = recapEv(d).lines; ls[ri] = f(ls[ri]); return d; };
+  const crossed = withRecap((l) => l.replace(/(\(UTC\): ).*?((?:; \+\d+ more)?)$/, (_, a, tail) => `${a}news.example $0.25 23:59 ×3; news.example $0.25 12-16 23:58 ×6${tail}`));
+  check('the sync check ignores the recap\'s item minutes, also when the covered calls cross a minute', ri >= 0 && checkSync(crossed, committed) === null);
+  check('the sync check fails when the recap\'s payment count, total, items or "+N more" differ', ['10 payments', '$2.50 in all', 'news.example $0.25', '+1 more'].every((from) => { const d = withRecap((l) => l.replace(from, from.replace(/\d/, '7'))); return recapEv(d).lines[ri] !== recapEv(committed).lines[ri] && checkSync(d, committed) !== null; }));
   const extra = structuredClone(committed); extra.runs.approve.steps[1].events.push({ role: 'leeway', tool: 'x402_pay', lines: ['status: paid'] });
   check('the sync check fails when an event is added', checkSync(extra, fresh) !== null);
 }
@@ -243,7 +250,10 @@ async function walk(browser, origin, { width, height, decision, via, reduced, sh
   check(`${name}: every terminal line is a string of the ${decision} run (or fields joined as src/try.js prints them)`, dom.lines.length > 30 && bad.length === 0, bad.slice(0, 3).join(' | '));
   check(`${name}: headings are the run's step titles`, JSON.stringify(dom.heads) === JSON.stringify(run.steps.map((s) => (s.n ? `${s.n}  ${s.title}` : s.title))));
   const card = step(run, '3/8').events.find((e) => e.source);
-  check(`${name}: the approval request is the run's approval text`, dom.cards.length === 1 && JSON.stringify(dom.cards[0]) === JSON.stringify(card.lines.filter(Boolean)) && dom.src[0] === card.source);
+  check(`${name}: the approval request is the run's approval text`, dom.cards.length === 2 && JSON.stringify(dom.cards[0]) === JSON.stringify(card.lines.filter(Boolean)) && dom.src[0] === card.source);
+  // step 7: the request after the used-up session, with what the session already bought (session recap)
+  const card7 = step(run, '7/8').events.find((e) => e.source);
+  check(`${name}: the step 7 request (session recap) is the run's approval text`, Boolean(card7) && JSON.stringify(dom.cards[1]) === JSON.stringify(card7.lines.filter(Boolean)) && dom.src[1] === card7.source && dom.cards[1].some((l) => l.startsWith('Bought under ')));
   const id = answer(run, '2/8').approval_id, otherId = answer(other, '2/8').approval_id;
   check(`${name}: every id on screen is the ${decision} run's (${id})`, dom.all.includes(id) && !dom.all.includes(otherId));
   const four = dom.lines.filter((l) => l.startsWith('status: ')).map((l) => l.split(' · ')[0]);

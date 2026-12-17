@@ -154,6 +154,12 @@ if (tA) {
   const ten = pays7.slice(1, 11);
   check('A: step 7: ten calls paid, each covered by that session (no owner decision per call)', ten.length === 10 && ten.every((r) => r.status === 'paid' && r.amount_usd === 0.25 && r.approved_by === `session:${sess.id}` && !r.approval_id), JSON.stringify(ten.map((r) => r.approved_by)));
   check('A: step 7: the eleventh call is outside the session (used up) and waits for the owner', pays7.length === 12 && pays7[11].status === 'pending_approval' && pays7[11].reasons.some((r) => r.includes(sess.id)), JSON.stringify(pays7[11]));
+  // session recap: the first call the session does not cover shows what it already bought
+  const rc7 = pays7[11]?.session_recap ?? {};
+  check('A: step 7: the eleventh call\'s answer carries the session recap as data (10 payments, $2.50, last 9 items, +1 more)', rc7.session === sess.id && rc7.payments === 10 && rc7.spent_usd === 2.5 && rc7.items?.length === 9 && rc7.more === 1 && rc7.items.every((x) => x.merchant === 'news.example' && x.usd === 0.25 && /^\d{4}-\d\d-\d\dT/.test(x.at)), JSON.stringify(rc7));
+  const card7 = s7.find((e) => e.source)?.lines ?? [];
+  const recap7 = card7.find((l) => l.startsWith('Bought under')) ?? '';
+  check('A: step 7: the approval request for it is shown, with the recap line (count, total, the last 9, +1 more)', card7[0]?.includes(pays7[11]?.approval_id) && recap7.startsWith(`Bought under ${sess.id}: 10 payments, $2.50 in all · last 9, newest first (UTC): news.example $0.25 `) && recap7.endsWith('; +1 more'), recap7 || JSON.stringify(card7));
   const ls7 = s7.find((e) => e.tool === 'list_sessions')?.result?.sessions?.[0] ?? {};
   check('A: step 7: list_sessions: the session is used up, nothing left', ls7.id === sess.id && ls7.status === 'used_up' && ls7.left === '$0.00 of $2.50 left (0 of 10 payments left)', JSON.stringify(ls7));
   const sum7 = tA.steps.find((s) => s.n === '7/8').events.filter((e) => e.role === 'demo').at(-1)?.text ?? '';
@@ -181,6 +187,12 @@ if (tA) {
   const a = getApproval(big.approval_id);
   const card = leeways(tA, '3/8').find((e) => e.source)?.lines ?? [];
   check('engine: the approval request shown is the text approvals.js and content.js give for that approval', a && JSON.stringify(approvalLines(a, formats.cli)) === JSON.stringify(card), JSON.stringify(card));
+  const after7 = leeways(tA, '7/8').filter((e) => e.tool === 'x402_pay').at(-1)?.result ?? {};
+  const card7e = leeways(tA, '7/8').find((e) => e.source)?.lines ?? [];
+  // (the recap line only: this process has no LEEWAY_UNKEYED_OWNER, so the session's own status line reads differently here)
+  const recapOf = (ls) => ls.find((l) => l.startsWith('Bought under')) ?? null;
+  const engine7 = after7.approval_id ? approvalLines(getApproval(after7.approval_id), formats.cli) : [];
+  check('engine: the step 7 recap line shown is the one approvals.js and content.js give for that request', Boolean(recapOf(card7e)) && recapOf(engine7) === recapOf(card7e), `${recapOf(engine7)} vs ${recapOf(card7e)}`);
   check('engine: the denylist reason shown is the engine\'s', JSON.stringify(evaluate({ valueUsd: 0.05, merchant: 'drain.example' }).reasons) === JSON.stringify(drain.policy.reasons), JSON.stringify(drain.policy.reasons));
   check('engine: the per-payment reason shown is the engine\'s', evaluate({ valueUsd: 4, merchant: 'data.example' }).reasons[0] === big.reasons[0], big.reasons[0]);
 }
@@ -196,6 +208,7 @@ check('B --no: exit 0', B.status === 0, `${B.status} ${B.stderr}`);
 check('B: the owner line says deny (--no)', hB.rows.some((r) => r.role === 'you' && r.text === 'deny (--no)'));
 check('B: the retry after the denial is blocked', /4\/8[\s\S]*leeway status: blocked[\s\S]*5\/8/.test(B.stdout));
 check('B: 80 columns', hB.lines.every((l) => l.length <= 80), hB.lines.filter((l) => l.length > 80).join(' | '));
+check('B: --no shows the session recap on the first call the session does not cover (10 payments, $2.50, +1 more)', hB.rows.some((r) => r.role === 'leeway' && /^Bought under S[0-9A-F]{16}: 10 payments, \$2\.50 in all · last 9, newest first \(UTC\): news\.example \$0\.25 .*; \+1 more$/.test(r.text)), hB.rows.filter((r) => /Bought/.test(r.text)).map((r) => r.text).join(' | '));
 check('B: the state folder is removed (and the output says so)', /demo +Removed(\s|$)/m.test(B.stdout) && leftovers().length === 0, leftovers().join(','));
 
 /* ---------- C: --yes --json ---------- */

@@ -41,7 +41,8 @@ import { elicitationLink, decisionPageProblem, checkDecisionPage, DECIDE_PAGE_SO
 import { getApproval, getApprovalRecord, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
 import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './telegram.js';
 import { teamEnabled, linkCanApprove } from './team.js';
-import { sessionLine } from './sessiontext.js';
+import { sessionLine, RECAP_LINE_MAX } from './sessiontext.js';
+import { recapFor } from './content.js';
 
 export const CARD_URI = 'ui://leeway/approval-card';
 export const CARD_MIME = 'text/html;profile=mcp-app';
@@ -161,6 +162,9 @@ export function approvalCard(a, { notified = null, visible = null, tg } = {}) {
     quorum: quorumOf(a.quorum),
     // x402: the owner's budget sessions for this merchant and what each has left (approvals.js `sessions`, display only)
     sessions: Array.isArray(a.sessions) && a.sessions.length ? a.sessions.slice(0, 3).filter((s) => s && typeof s === 'object').map((s) => cardText(sessionLine(s), 300)) : null,
+    // x402 after a budget session: what it already bought (content.js recapFor: cleaned labels, sized like every
+    // channel's line, so the same items), display only
+    recap: ((t) => (t ? cardText(t, RECAP_LINE_MAX) : null))(recapFor(a)),
     notified: Array.isArray(notified) ? notified.filter((c) => ['telegram', 'slack', 'discord', 'email', 'webhook'].includes(c)) : null,
     decide: { ...decideFor(tg ? { tg } : undefined), ...(page && { page }) },
     refresh: visible?.has('approval_status') && ID16.test(id) ? { tool: 'approval_status', arguments: { approval_id: id } } : null,
@@ -524,6 +528,7 @@ function render() {
     row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk', moreOf(m, 'warnings'));
     row(dl, 'Why (may quote the agent or merchant)', strings(m.reasons), null, moreOf(m, 'reasons'));
     row(dl, 'Budget session for this merchant (did not cover this request)', strings(m.sessions).length ? strings(m.sessions) : null, 'mono');
+    row(dl, 'Already bought under that session', typeof m.recap === 'string' ? m.recap : null, 'mono');
   }
   row(dl, 'Agent', m.agent && m.agent.id ? (m.agent.name && m.agent.name !== m.agent.id ? m.agent.name + ' (' + m.agent.id + ')' : m.agent.id) : null);
   if (m.status === 'pending') row(dl, 'Expires', when(m.expires_at));

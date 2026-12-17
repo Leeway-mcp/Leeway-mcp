@@ -3420,10 +3420,52 @@ export function sessionsForHost(host, agentId = null, now = Date.now()) {
   const key = typeof host === 'string' ? host : '';
   if (!key) return [];
   const rank = (s) => (s.status === 'active' ? 0 : s.status === 'used_up' ? 1 : 2);
-  return listSessions({ now, agent: agentId == null || agentId === '' ? null : String(agentId) })
+  const found = listSessions({ now, agent: agentId == null || agentId === '' ? null : String(agentId) })
     .filter((s) => Array.isArray(s.merchants) && s.merchants.some((m) => { try { return sessionMerchantMatches(m, key); } catch { return false; } }))
-    .sort((a, b) => rank(a) - rank(b) || Date.parse(a.expiresAt) - Date.parse(b.expiresAt)).slice(0, 3)
-    .map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left }));
+    .sort((a, b) => rank(a) - rank(b) || Date.parse(a.expiresAt) - Date.parse(b.expiresAt)).slice(0, 3);
+  // the first listed session that made payments carries what it bought (one recap per request keeps every message bounded)
+  const recapOf = found.find((s) => s.payments > 0) ?? null;
+  return found.map((s) => {
+    const { id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left } = s;
+    const recap = s === recapOf ? sessionRecap(s, now) : null;
+    return { id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, remainingUsd, paymentsLeft, payments, expiresAt, left, ...(recap && { recap }) };
+  });
+}
+
+/** Items a session recap lists (newest first); older payments are counted in `more`. */
+export const SESSION_RECAP_ITEMS = 9;
+const RECAP_LABEL_MAX = 64;
+// A merchant label in a recap: the ledger entry's counterparty, cleaned like a memo (memoText: control characters become
+// spaces) and further to one bounded line with no format (bidi, zero-width), C1 control or line-separator characters.
+// Data only: every channel escapes it again for its own markup.
+const recapLabel = (v) => memoText(v).replace(/[\p{Cf}\p{Zl}\p{Zp}\u0080-\u009f]/gu, '').replace(/\s+/g, ' ').trim().slice(0, RECAP_LABEL_MAX) || '?';
+/**
+ * What budget session `s` (a sessionView) already bought, for the approval request that comes after it:
+ * its payments and their total (the ledger sums sessionView reads) and its last SESSION_RECAP_ITEMS
+ * spends, newest first, as { session, payments, spent_usd, items: [{ merchant, usd, at }], more }. Read from the ledger
+ * already loaded, over the UTC days from the session's start to now. Display only: it never decides anything. Null when
+ * the session made no payment.
+ */
+function sessionRecap(s, now = Date.now()) {
+  const from = Date.parse(s.createdAt), t = new Date(now).getTime();
+  if (!Number.isFinite(from) || !Number.isFinite(t)) return null;
+  const c = readLog();
+  const first = dayOf(Math.min(from, t));
+  const items = [];
+  // newest day first, newest entry first. A session lasts at most LEEWAY_GRANT_MAX_HOURS and is listed for a day after it
+  // ends, so this reads a few days; the day count is bounded anyway
+  for (let d = dayOf(t), n = 0; items.length < SESSION_RECAP_ITEMS && n < 400; n++) {
+    const es = c.byDay.get(d) ?? [];
+    for (let k = es.length - 1; k >= 0 && items.length < SESSION_RECAP_ITEMS; k--) {
+      const e = es[k];
+      if (e.session === s.id) items.push({ merchant: recapLabel(e.counterparty), usd: round(e.valueUsd), at: typeof e.at === 'string' ? e.at.slice(0, 24) : null });
+    }
+    if (d <= first) break;
+    d = dayOf(Date.parse(`${d}T00:00:00Z`) - HOUR_MS);
+  }
+  const payments = Math.max(Number(s.payments) || 0, items.length);
+  if (!payments) return null;
+  return { session: s.id, payments, spent_usd: round(Number(s.spentUsd) || 0), items, more: payments - items.length };
 }
 
 /**

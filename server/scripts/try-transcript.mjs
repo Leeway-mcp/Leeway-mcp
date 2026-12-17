@@ -11,7 +11,8 @@
 //   node scripts/try-transcript.mjs           record both runs and write site/try/transcript.json
 //   node scripts/try-transcript.mjs --check   record both runs and fail if the committed file differs from them,
 //                                             after normalising what changes on every run (ids, times, hashes, the
-//                                             random agent address, temp folder names, elapsed time)
+//                                             random agent address, temp folder names, elapsed time, the minutes
+//                                             in the session recap's item list)
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -64,9 +65,26 @@ export function buildDoc(runs) {
 
 export const recordDoc = () => buildDoc({ approve: record('approve'), deny: record('deny') });
 
+// The item list of a session recap line ("Bought under S…: 10 payments, $2.50 in all · last 9, newest first (UTC):
+// news.example $0.25 14:33 ×9; +1 more", sessiontext.js recapText) carries the UTC minute of each payment, and the demo's
+// ten covered calls can cross a minute boundary (one run reads "… 14:33 ×9", another "… 14:33 ×3; … 14:32 ×6"). The list
+// is compared as the items it names in order, each merchant and amount with its count and no minute; the head (payment
+// count and total, how many listed) and the "+N more" tail are compared as they are.
+export function stableRecapList(list) {
+  const runs = [];
+  for (const item of list.split('; ')) {
+    const m = /^(.*?) (\$\S+)(?: (?:\d\d-\d\d )?\d\d:\d\d)?(?: ×(\d+))?$/.exec(item);
+    const t = m ? `${m[1]} ${m[2]} <hh:mm>` : item, k = m?.[3] ? Number(m[3]) : 1;
+    if (runs.at(-1)?.t === t) runs.at(-1).k += k; else runs.push({ t, k });
+  }
+  return runs.map((r) => `${r.t} ×${r.k}`).join('; ');
+}
+const recapLine = (x) => (x.startsWith('Bought under ') ? x.replace(/( newest first \(UTC\): )(.*?)((?:; \+\d+ more)?)$/, (_, a, list, tail) => `${a}${stableRecapList(list)}${tail}`) : x);
+
 // What changes on every run, replaced by placeholders numbered in order of appearance (per run, so the two runs and a
 // fresh recording line up): approval and session ids, 64-hex hashes and their 16-hex prefixes, ISO times, dates, "HH:MM UTC",
-// the agent address (a key made for each run), temp folder names and elapsed_ms.
+// the minutes in a session recap's item list (stableRecapList), the agent address (a key made for each run), temp
+// folder names and elapsed_ms.
 export function normalise(doc) {
   const out = structuredClone(doc);
   for (const [name, run] of Object.entries(out.runs ?? {})) {
@@ -75,7 +93,7 @@ export function normalise(doc) {
     const maps = { id: new Map(), hash: new Map(), hex: new Map(), addr: new Map() };
     const tok = (kind, v) => { const m = maps[kind]; if (!m.has(v)) m.set(v, m.size + 1); return `<${kind}${m.get(v)}>`; };
     const s = (str) => {
-      let x = str;
+      let x = recapLine(str);
       for (const p of payers) x = x.split(p).join(tok('addr', p));
       x = x.replace(/\b[0-9a-f]{64}\b/g, (h) => tok('hash', h));
       x = x.replace(/\b[0-9a-f]{16}\b/g, (h) => { for (const full of maps.hash.keys()) if (full.startsWith(h)) return `${tok('hash', full)}:16`; return tok('hex', h); });

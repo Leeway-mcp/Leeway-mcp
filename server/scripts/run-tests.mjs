@@ -36,6 +36,7 @@ export const STEPS = [
   "node test/x402-ssrf.js",
   "node test/sessions.js",
   "node test/session-visibility.js",
+  "node test/session-recap.js",
   "node test/session-suggest.js",
   "node test/init-sessions.js",
   "node test/redteam-sessions-14.js",

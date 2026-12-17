@@ -42,3 +42,56 @@ export function sessionLine(s) {
   const end = typeof s.expiresAt === 'string' ? `ends ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC` : '';
   return `${s.id}: ${sessionLeftText(s)}, max ${usdText(s.maxUsdPerPayment)} per payment${end ? `, ${end}` : ''}`;
 }
+
+// A merchant label in a recap, cleaned again wherever it is shown (a recap can also come from another server's answer,
+// `approve --remote`): control, format (bidi, zero-width) and line-separator characters removed, one bounded line.
+const recapLabel = (v) => { const s = String(v ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim(); return (s.length > 40 ? `${s.slice(0, 39)}…` : s) || '?'; };
+/** Items a recap line lists at most (policy.js SESSION_RECAP_ITEMS); the rest read "+N more". */
+export const RECAP_LINE_ITEMS = 9;
+/** Characters a recap line takes at most (after a channel's escaping, when the caller's `fits` measures that). */
+export const RECAP_LINE_MAX = 600;
+
+/**
+ * What a budget session already bought, as one line every approval surface shows the same way (the recap policy.js
+ * sessionsForHost attaches to a session): "Bought under S0123…: 10 payments, $2.50 in all ·
+ * last 9, newest first (UTC): news.example $0.25 14:05 ×9; +1 more". Times are UTC (HH:MM, with MM-DD when an item is on
+ * an earlier day than the newest one); consecutive items that read the same are written once with a count. Null when
+ * there is nothing to show.
+ *
+ * Bounded without losing its meaning: while the line does not `fit` (default: at most RECAP_LINE_MAX characters), the
+ * oldest listed item is dropped and counted in "+N more", so the count, the total and the "+N more" tail are always
+ * shown and no channel has to cut the line. A surface that escapes the line passes a `fits` that measures the escaped
+ * form (content.js recapFits).
+ */
+export function recapText(r, { fits = (t) => t.length <= RECAP_LINE_MAX } = {}) {
+  if (!r || typeof r !== 'object') return null;
+  const n = Number(r.payments);
+  if (!Number.isSafeInteger(n) || n <= 0) return null;
+  const items = (Array.isArray(r.items) ? r.items : []).filter((x) => x && typeof x === 'object').slice(0, RECAP_LINE_ITEMS);
+  const iso = (x) => (typeof x?.at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x.at) ? x.at : null);
+  const day0 = iso(items[0])?.slice(0, 10) ?? null;
+  const when = (x) => { const t = iso(x); return t ? ` ${t.slice(0, 10) === day0 ? '' : `${t.slice(5, 10)} `}${t.slice(11, 16)}` : ''; };
+  const id = typeof r.session === 'string' && /^S[0-9A-F]{16}$/.test(r.session) ? r.session : 'this session';
+  const head = `Bought under ${id}: ${n} payment${n === 1 ? '' : 's'}, ${usdText(r.spent_usd)} in all`;
+  const texts = items.map((x) => `${recapLabel(x.merchant)} ${usdText(x.usd)}${when(x)}`);
+  // the line with the newest k items: consecutive items that read the same (merchant, amount and minute) are written
+  // once with a count ("news.example $0.25 14:05 ×9"); the rest are counted in "+N more"
+  const line = (k) => {
+    const more = Math.max(0, n - k);
+    if (!k) return items.length && more ? `${head} · +${more} more` : head;
+    const runs = [];
+    for (const t of texts.slice(0, k)) { if (runs.at(-1)?.t === t) runs.at(-1).k++; else runs.push({ t, k: 1 }); }
+    return `${head} · last ${k}, newest first (UTC): ${runs.map((x) => (x.k > 1 ? `${x.t} ×${x.k}` : x.t)).join('; ')}${more ? `; +${more} more` : ''}`;
+  };
+  for (let k = items.length; k > 0; k--) { const t = line(k); if (fits(t)) return t; }
+  return line(0);
+}
+
+/**
+ * The recap line of an approval request (approvals.js `sessions`: the one session that carries a recap), or null.
+ * `opts.fits` as in recapText.
+ */
+export function approvalRecapText(a, opts) {
+  const s = Array.isArray(a?.sessions) ? a.sessions.slice(0, 3).find((x) => x && typeof x === 'object' && x.recap) : null;
+  return s ? recapText(s.recap, opts) : null;
+}

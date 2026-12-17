@@ -16,7 +16,8 @@ import { createGrant, createSession, normSessionMerchant, policy, recordEvent } 
 import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, chainLine, quorumLine, sessionsLine, formats, defang } from './content.js';
+import { agentLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang } from './content.js';
+import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow } from './owner.js';
 import { evaluateOwnerState, applyOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
 
@@ -120,6 +121,10 @@ export function approvalText(a) {
     a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
     // x402: the budget sessions for this merchant and what each has left, the line every channel shows (content.js)
     sessionsLine(a, formats.telegram),
+    // x402 after a budget session: what it already bought, the line every channel shows (content.js recapLine); merchant
+    // labels sanitised and defanged like request text; sized so it fits after escaping (oldest items dropped into
+    // "+N more"), so the cut after escaping is only a backstop
+    ((t) => (t ? rcut(t, RECAP_LINE_MAX) : null))(recapFor(a)),
     // team mode: the same quorum line as Slack, Discord, email and the webhook (content.js)
     quorumLine(a, formats.telegram),
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,

@@ -229,7 +229,7 @@ async function call(tool, args = {}) {
     try { return JSON.parse(text); } catch { return { text }; }
   } catch (e) { return { error: e.message }; }
 }
-const PAY = ['status', 'amount_usd', 'approved_by', 'approval_id', 'reasons', 'reason', 'policy.decision', 'policy.reasons', 'expires_at'];
+const PAY = ['status', 'amount_usd', 'approved_by', 'approval_id', 'reasons', 'reason', 'policy.decision', 'policy.reasons', 'session_recap.payments', 'session_recap.spent_usd', 'expires_at'];
 async function pay(url, extra = {}) {
   const args = { url, ...extra };
   const r = await call('x402_pay', args);
@@ -330,6 +330,14 @@ const covered = [];
 for (let i = 1; i <= SESSION_TERMS.max_payments; i++) { covered.push(await pay(`https://${SESSION_TERMS.merchant}/headlines?page=${i}`)); await pace(80); }
 script('One more call.');
 const after = await pay(`https://${SESSION_TERMS.merchant}/headlines?page=${SESSION_TERMS.max_payments + 1}`);
+// the first call the session does not cover: the owner is asked again, and the request shows what the session already
+// bought (count, total, the last items) so the decision is made with that in view
+if (after.approval_id) {
+  demo('The owner is asked again for the first call the session does not cover. The request shows what the session already bought (in this demo it is left pending):');
+  const recapCard = approvalLines(getApproval(after.approval_id), formats.cli);
+  event({ role: 'leeway', source: 'approval request (the text every approval channel shows)', lines: recapCard });
+  for (const l of recapCard) if (l !== '') say('leeway', l);
+}
 const sessions = await call('list_sessions');
 leeway('list_sessions', {}, sessions, fieldLines(sessions, ['sessions.0.id', 'sessions.0.status', 'sessions.0.left']));
 const bySession = covered.filter((r) => r.approved_by === `session:${session.id}`).length;
