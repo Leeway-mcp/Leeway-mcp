@@ -24,7 +24,9 @@ const multiSend = (to) => '0x8d80ff0a' + num(0x20) + num(85) + '00' + to.slice(2
 const packedPath = (a, b) => '0xc04b8d59' + num(0xa0) + pad(FROM) + num(9999999999) + num(1) + num(1) + num(43) + a.slice(2) + '000bb8' + b.slice(2) + '00'.repeat(21);
 const multicall = (data) => '0xac9650d8' + num(0x20) + num(1) + num(0x20) + bytes(data);
 
-const sameList = SANCTIONS.addresses.length === server.sanctions.map.size && SANCTIONS.addresses.every((a) => server.sanctions.map.has(a));
+// The server map also holds the bundled malicious-address list (1.5.3, kind 'malicious'); the extension carries the OFAC list only.
+const serverOfac = [...server.sanctions.map].filter(([, h]) => h.kind !== 'malicious').map(([a]) => a);
+const sameList = SANCTIONS.addresses.length === serverOfac.length && SANCTIONS.addresses.every((a) => server.sanctions.map.has(a) && server.sanctions.map.get(a).kind !== 'malicious');
 check('the extension list is the server list (same addresses, same date)', sameList && server.sanctions.lists[0].list_date === SANCTIONS.list_date, `${SANCTIONS.count} addresses, ${SANCTIONS.list_date}`);
 
 /* ---------- calls ---------- */
