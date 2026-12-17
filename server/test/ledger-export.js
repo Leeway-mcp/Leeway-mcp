@@ -214,16 +214,21 @@ const { tools } = await client.listTools();
 const tool = tools.find((t) => t.name === 'ledger_export');
 check('MCP: ledger_export is listed under the readonly profile with readOnlyHint', tool?.annotations?.readOnlyHint === true && tools.length === 26, String(tools.length));
 const callTool = async (args) => JSON.parse((await client.callTool({ name: 'ledger_export', arguments: args })).content[0].text);
+// since 1.5.2 the server's first start on this used ledger anchors the owner state and records it (owner_state_anchored):
+// the head the server reports is then that entry's, and nothing but owner-state entries was added to the fixture
+const liveEntries = fs.readFileSync(LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const HEAD_NOW = liveEntries.at(-1).hash;
+check('MCP: the server start added only owner-state entries to the fixture ledger (1.5.2 anchoring)', liveEntries.length > entries.length && liveEntries.slice(entries.length).every((e) => /^owner_state_/.test(e.kind)) && liveEntries[entries.length - 1].hash === HEAD, liveEntries.slice(entries.length).map((e) => e.kind).join(', '));
 const m1 = await callTool({ format: 'json', max_rows: 3, since: '2026-11-01' });
-check('MCP: ledger_export pages (max_rows 3) and returns the head', m1.ok && m1.rows === 3 && m1.truncated && m1.next_from_seq === 4 && m1.head.hash === HEAD && m1.json.rows.length === 3, JSON.stringify(m1).slice(0, 300));
+check('MCP: ledger_export pages (max_rows 3) and returns the head', m1.ok && m1.rows === 3 && m1.truncated && m1.next_from_seq === 4 && m1.head.hash === HEAD_NOW && m1.json.rows.length === 3, JSON.stringify(m1).slice(0, 300));
 const v1 = JSON.parse((await client.callTool({ name: 'verify_ledger', arguments: {} })).content[0].text);
-check('MCP: verify_ledger reports ok with the head marker', v1.ok === true && v1.chain_ok === true && v1.rewind.rewound === false && v1.head === HEAD, JSON.stringify(v1).slice(0, 200));
+check('MCP: verify_ledger reports ok with the head marker', v1.ok === true && v1.chain_ok === true && v1.rewind.rewound === false && v1.head === HEAD_NOW, JSON.stringify(v1).slice(0, 200));
 writeLedger(entries.slice(0, 8)); // truncated, marker intact
 const v2 = JSON.parse((await client.callTool({ name: 'verify_ledger', arguments: {} })).content[0].text);
 check('MCP: verify_ledger on a truncated ledger: ok false, chain_ok true, rewind reported', v2.ok === false && v2.chain_ok === true && v2.rewind.rewound === true && /went backwards/.test(v2.error), JSON.stringify(v2).slice(0, 300));
 const m2 = await callTool({ format: 'csv' });
 check('MCP: ledger_export on a truncated ledger refuses over stdio (ok false, no rows)', m2.ok === false && /WENT BACKWARDS/.test(m2.error) && !m2.csv, JSON.stringify(m2).slice(0, 200));
-writeLedger(entries);
+writeLedger(entries); writeHead(entries.at(-1)); // the fixture again with its own head marker (the owner-state entry the server added is dropped)
 
 /* ---------------- a tampered ledger is refused everywhere ---------------- */
 const bad = entries.map((e) => ({ ...e }));
