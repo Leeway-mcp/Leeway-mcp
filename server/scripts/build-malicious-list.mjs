@@ -70,7 +70,7 @@ try {
       },
       {
         id: 'mew-darklist', name: 'MyEtherWallet darklist', published: mewLast, url: `https://github.com/MyEtherWallet/ethereum-lists/blob/${commit}/src/addresses/addresses-darklist.json`,
-        description: 'Addresses MyEtherWallet lists as phishing, scam and stolen-funds addresses (last changed upstream on the published date)',
+        description: 'Addresses MyEtherWallet marks for a warning: phishing, scam and stolen-funds reports, 2017-2020 (MyEtherWallet says it may occasionally get one wrong; last changed upstream on the published date)',
         license: 'MIT', license_text: license, commit, file_sha256: sha(mewBuf), upstream_entries: mewDoc.length,
         count: mewAddrs.length, addresses_sha256: digestOf(mewAddrs),
       },

@@ -93,6 +93,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval } from './approvals.js';
+import { screeningOffWarning } from './sanctions.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
@@ -204,6 +205,9 @@ function ownerStateStartup(logf) {
   // a custom ledger path without the LEEWAY_OWNER_PUBKEY pin (1.5.3): said at every start, and a ✗ row in doctor
   const pin = unpinnedCustomLedger(ownerEval);
   if (pin) logf(`WARNING: ${pin.text}. Fix: ${pin.fix}`);
+  // a bundled screening list turned off in the environment (1.5.3, review P3-7): not anchored, so said at every start
+  const so = screeningOffWarning();
+  if (so) logf(`WARNING: ${so}`);
   // one alert per identical held change per 24 hours (1.5.3, N3): a held change re-recorded within that time (a second MCP
   // client without the owner key settings, restarted again and again) is said in the log and recorded in the ledger, but
   // not sent to the owner channels again

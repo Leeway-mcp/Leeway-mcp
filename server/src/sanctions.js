@@ -332,6 +332,16 @@ export function sanctionedEntry(address, s = sanctions) {
 // ERC-20 set and the simulation's revoke confirmations.
 /** Why a spend is refused for a listed address: names the list and its date (the text every channel and the agent see). */
 export const sanctionsReason = core.sanctionsReason;
+/**
+ * The start WARNING when a bundled list is turned off in the environment (1.5.3, review P3-7), or null. These are
+ * environment settings, recorded in every spend (`screened`) but not anchored with the owner state: an agent that can
+ * change the server's environment can turn them off, so a start says so every time.
+ */
+export function screeningOffWarning(s = sanctions) {
+  if (!s.enabled) return `recipient screening is off (${s.why}): neither the OFAC SDN list nor the malicious-address list is checked, and nothing holds this setting. If you did not set it, something that can change the server's environment (the agent?) did. Fix: remove LEEWAY_SANCTIONS=off from the MCP client config env`;
+  if (s.maliciousMode === 'off') return "the malicious-address list is off (LEEWAY_MALICIOUS_LIST=off): addresses it flags are not refused (the OFAC SDN list is still checked), and nothing holds this setting. If you did not set it, something that can change the server's environment (the agent?) did. Fix: remove LEEWAY_MALICIOUS_LIST=off from the MCP client config env";
+  return null;
+}
 /** Why everything is refused while the list cannot be used. */
 export const brokenReason = (s = sanctions) => core.brokenReason(s);
 
