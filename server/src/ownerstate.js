@@ -103,6 +103,20 @@ export function configuredState() {
   return configured;
 }
 
+// The micro daily cap of state `s` is at its default: not set (`microDailyDefault`) and equal to the default that the
+// state's own owner mode and daily limit imply. The flag alone is not taken as proof: a record carries it, and an older
+// record inherits it (inheritMissing), so a value the flag calls a default is checked against the default itself.
+export function microAtDefault(s) {
+  const l = s?.limits ?? {};
+  return l.microDailyDefault === true && l.microDailyUsd != null && l.microDailyUsd === microDailyDefault(s.owner?.mode === 'strict', Number(l.dailyLimitUsd));
+}
+// `acc` with the owner `owner`: a micro daily cap at its default follows the owner mode (an adoption, see adoptable)
+function withOwner(acc, owner) {
+  const s = { ...acc, owner };
+  if (microAtDefault(acc)) s.limits = { ...acc.limits, microDailyUsd: microDailyDefault(owner.mode === 'strict', Number(acc.limits.dailyLimitUsd)) };
+  return s;
+}
+
 /** How state `b` is looser than `a`, as sentences (empty when it is the same or stricter in every part). */
 export function looser(a, b) {
   const out = [];
@@ -119,8 +133,9 @@ export function looser(a, b) {
     // a cap that follows the daily limit in both states (its default) moves with it: the daily line says it (review P3-3)
     if (DERIVED.includes(k) && x === la.dailyLimitUsd && y === lb.dailyLimitUsd) continue;
     // the micro daily cap at its default in both states moves with the owner key and the daily limit, whose own changes are
-    // held or (the first owner key of an install with no key and no Telegram) adopted (1.5.3)
-    if (k === 'microDailyUsd' && la.microDailyDefault === true && lb.microDailyDefault === true) continue;
+    // held or (the first owner key of an install with no key and no Telegram) adopted (1.5.3). Both values must be the
+    // defaults their own states imply (microAtDefault): a record that only says "default" is compared like any other
+    if (k === 'microDailyUsd' && microAtDefault(a) && microAtDefault(b)) continue;
     if (x != null && (y == null || y > x)) out.push(`${name} ${x} -> ${y ?? 'unset'}`);
   }
   if (la.requireApproval && !lb.requireApproval) out.push('LEEWAY_REQUIRE_APPROVAL true -> false');
@@ -281,7 +296,7 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
     const { state: m, fields } = inheritMissing(acc, s);
     const how = (x) => (fields.length ? `${x} (written by an older version; kept: ${fields.join(', ')})` : x);
     if (r.kind === 'tightened' && !looser(acc, m).length) take(r, m, how('tightened'), r.to);
-    else if (r.kind === 'adopted' && adoptable(acc, m) && !looser({ ...acc, owner: m.owner }, m).length) take(r, m, how('adopted'), r.to);
+    else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length) take(r, m, how('adopted'), r.to);
     else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && m.owner.mode === 'opt-out') take(r, m, how('unprotected'), r.to);
     else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && proofOk(acc, changePayload(answers(r)), r.proof, tgNow)) { used.add(r.nonce); take(r, m, how(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`), r.to); }
     else ignored.push({ r, why: r.kind === 'confirmed' && used.has(r.nonce) ? 'a replayed confirmation' : `an unproven ${r.kind ?? 'record'}` });
@@ -409,7 +424,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
       // the micro daily cap at its default follows the owner key (1.5.3): recorded in the adoption itself, not as a
       // "tightened" record (review P3-2), and never above the anchored daily limit
       const la = acc.limits ?? {}, lc = cur.limits ?? {};
-      const microMoves = la.microDailyDefault === true && lc.microDailyDefault === true && lc.microDailyUsd != null
+      const microMoves = microAtDefault(acc) && lc.microDailyDefault === true && lc.microDailyUsd != null
         && Math.min(lc.microDailyUsd, la.dailyLimitUsd ?? Infinity) !== la.microDailyUsd;
       if (microMoves) s.limits = { ...la, microDailyUsd: Math.min(lc.microDailyUsd, la.dailyLimitUsd ?? Infinity) };
       add({ v: 1, at, kind: 'adopted', from: f.acceptedHash, to: stateHash(s), state: s });

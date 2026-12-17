@@ -165,6 +165,24 @@ const ownerRecords = (h) => { try { return fs.readFileSync(path.join(h, '.leeway
   const recs = ownerRecords(H.h);
   check('... the move is recorded in the "adopted" record and said in its WARNING, not labelled "tightened" (review P3-2)', recs.some((r) => r.kind === 'adopted' && r.state.limits.microDailyUsd === 50) && !recs.some((r) => r.kind === 'tightened' && r.state.limits.microDailyUsd === 50) && /first owner key[^\n]*micro daily cap \(LEEWAY_MICRO_DAILY_USD\) moves from \$5 to \$50/.test(s.err), recs.map((r) => `${r.kind}:${r.state?.limits?.microDailyUsd}`).join(' '));
 }
+// A "tightened" record whose micro daily cap is above the accepted one is not a tightening, whether it calls its value
+// the default or says nothing about it: the default is checked against what the state's owner mode and daily limit
+// imply, so the record is ignored and a later raise of LEEWAY_MICRO_DAILY_USD is still held (re-review P2-A)
+for (const [label, drop] of [['default flag kept', ''], ['default flag left out', 'delete s.limits.microDailyDefault;']]) {
+  const H = scratch(`raised-record-${label.replace(/ /g, '-')}`);
+  await serve(H.env);
+  const o = script(H.env, `import fs from 'node:fs';
+    const O = await import('SRC/ownerstate.js');
+    const { records } = O.readRecords(); const f = O.fold(records);
+    const s = JSON.parse(JSON.stringify(f.accepted)); s.limits.microDailyUsd = 1000; ${drop}
+    const r = { v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(s), state: s };
+    fs.appendFileSync(O.ownerStateFile, JSON.stringify(r) + '\\n');
+    const g = O.fold([...records, r]);
+    console.log(JSON.stringify({ cap: g.accepted.limits.microDailyUsd, ignored: g.ignored.length, moved: g.acceptedHash !== f.acceptedHash }));`);
+  check(`[${label}] a "tightened" record that raises the micro daily cap is not accepted`, o.cap === 5 && o.ignored === 1 && o.moved === false, JSON.stringify(o));
+  const s = await serve({ ...H.env, LEEWAY_MICRO_DAILY_USD: '1000' });
+  check(`[${label}] ... and raising LEEWAY_MICRO_DAILY_USD after it is held: the anchored $5 stays in force`, s.budget?.microDailyUsd === 5 && /WARNING: owner change C[0-9A-F]{16} HELD[^\n]*LEEWAY_MICRO_DAILY_USD 5 -> 1000/.test(s.err), `${s.budget?.microDailyUsd} ${(s.err.match(/[^\n]*(HELD|WARNING)[^\n]*/) ?? [''])[0].slice(0, 240)}`);
+}
 
 /* ---------- an older version's start on a folder 1.5.3 anchored (review P1-1) ---------- */
 // What a 1.5.2 start writes: a `tightened` record whose state lacks the fields 1.5.2 does not know (the micro daily cap),
