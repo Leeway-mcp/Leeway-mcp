@@ -38,6 +38,29 @@ The caps become a lock only when a second keyholder holds what the agent does no
 | Leeway's state, settings and wallet key | The server's user or container | The `/data` volume, or the `leeway` user's home: out of the agent's reach |
 | The agent's client config | The agent | The MCP URL and the agent token only. Editing it gains the agent nothing |
 
+What the agent alone can still do, when it is its own owner (no second keyholder):
+- create the owner key, approve, grant and start sessions for itself, raise its limits and confirm the change with its
+  own key or Telegram chat;
+- read the agent wallet key and sign without Leeway, or rewrite Leeway's files and ledger;
+- turn the bundled payee lists off in the server's environment (`LEEWAY_SANCTIONS=off`, `LEEWAY_MALICIOUS_LIST=off`):
+  recorded in every spend and said at every start, not held.
+
+What still holds even then:
+- the record: every grant, approval, held change and anchored owner state is in the hash-chained ledger and the owner
+  state file; `ledger export --sign owner` makes it checkable. It is an honest diary, not a lock;
+- your anchored denylist;
+- the payee lists (OFAC SDN, the bundled malicious-address list) only while the agent cannot change the server's
+  environment: `LEEWAY_SANCTIONS=off` and `LEEWAY_MALICIOUS_LIST=off` are environment settings, recorded in every
+  spend but not held (since 1.5.3 every start prints a WARNING while one is off). A GoPlus flag is a deny; a GoPlus
+  lookup that fails asks a human, which a self-owning agent can be;
+- without any owner key (and without `LEEWAY_UNKEYED_OWNER`), the micro-allowance pays at most $5 a day without a human
+  (`LEEWAY_MICRO_DAILY_USD`, since 1.5.3), until something creates the first owner key: that key is accepted with a
+  WARNING, and the default becomes the daily limit.
+
+The exact setup that closes it is the table above: the human creates the owner key before the agent has a shell and
+pins it, approvals go to the human's Telegram owner chat, and Leeway runs where the agent's user cannot reach it.
+[Setup for a retest](#setup-for-a-retest-the-agent-has-a-full-shell) builds it step by step.
+
 What isolation needs:
 - The agent's account is not in the `docker` group (Linux) or `docker-users` (Windows) and is not an administrator.
   It has no sudo and cannot reach the server's user.
@@ -55,7 +78,7 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
 `AppData\Roaming` on Windows, `Library` on macOS, and `~/.local/state` and `~/.config` on Linux. The anchored settings:
 - the owner key (or its absence, or the opt-out);
 - the Telegram bot and owner chat;
-- the limits: daily, per transaction, hard cap, micro allowance, velocity, the grant, session and intent caps, and
+- the limits: daily, per transaction, hard cap, micro allowance, the micro daily cap (1.5.3), velocity, the grant, session and intent caps, and
   `LEEWAY_REQUIRE_APPROVAL`;
 - the allowlist, denylist, counterparty limits and `LEEWAY_NEW_RECIPIENT`;
 - whether execution is on, and on which chains.
@@ -65,7 +88,13 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
 - the start prints `WARNING: owner change C… HELD`;
 - the ledger records `owner_change_held` (once per change);
 - `doctor` shows `✗ owner change` and exits non-zero;
-- the owner channels that are set (Telegram, Slack, Discord, email, the webhook) get an alert. The Telegram alert has Confirm and Keep buttons.
+- the owner channels that are set (Telegram, Slack, Discord, email, the webhook) get an alert. The Telegram alert has
+  Confirm and Keep buttons, except for a change that removes the owner key (below).
+
+Since 1.5.3 the owner channels get one alert per identical held change per 24 hours: the same change held again at the same
+owner state (a second MCP client without the key settings, restarted again and again) still prints the WARNING and records
+`owner_change_held` at every start, but alerts again only 24 hours after the last alert, and the withdrawal of a muted one
+is not alerted either. A change held again after the owner state moved on (confirmed, then set back) alerts at once.
 
 Held changes include:
 - a raised limit in the MCP client config;
@@ -87,8 +116,14 @@ recorded at that state (`owner_change_withdrawn` in the ledger, a WARNING), and 
 
 **Every MCP client and the Docker firewall service on one state folder need the same owner settings** (owner key or pin,
 Telegram pair, limits). A client started without the key settings records "the owner key … was removed": do not confirm
-it, give that client the same `LEEWAY_OWNER_PUBKEY` or `LEEWAY_OWNER_KEY_FILE`. The firewall proxy records nothing: it
+it, give that client the same `LEEWAY_OWNER_PUBKEY` or `LEEWAY_OWNER_KEY_FILE`. The start WARNING, the owner alert and the
+Telegram message name the exact value (`LEEWAY_OWNER_PUBKEY=<the anchored key>`). The firewall proxy records nothing: it
 runs with the stricter of the anchored settings and its own, and warns when they differ.
+
+**No Telegram button removes the owner key** (1.5.3). A held change that leaves no owner key, or sets the opt-out, after an
+anchored owner key gets a Telegram message with Keep only, and a Confirm press for it (an older message, a crafted
+callback) decides nothing. A removal on purpose is confirmed with `leeway-mcp owner-key confirm <id>` and the anchored
+owner key, in your own terminal. A key swapped for another key (a rotation) keeps both buttons.
 
 Each confirmation is for one held change: it names the change's nonce and the owner state it was held at, and it is
 used once. A confirmation copied onto a later change of the same setting is ignored, and `doctor` names it.
@@ -98,7 +133,8 @@ used once. A confirmation copied onto a later change of the same setting is igno
   `--key-file <old key file>` and keep the old file until the change is confirmed. To rotate: `leeway-mcp owner-key
   init --rotate --out <new key file>`, point every client at the new file and key, restart (held), confirm with the old
   key, restart.
-- or with the Confirm button in the anchored Telegram owner chat.
+- or with the Confirm button in the anchored Telegram owner chat (not for a change that removes the owner key: see
+  above).
 
 `leeway-mcp owner-key changes` lists the anchor, the history and what is held. On an install with no owner key and no
 Telegram owner chat, nothing can confirm a change yet, and the warning says what to do:
@@ -111,8 +147,9 @@ Telegram owner chat, nothing can confirm a change yet, and the warning says what
 you did not create that key, the agent is the owner: start over with the setup above.
 
 **The owner key file is watched while the server runs.** A key file created, replaced or removed gives an
-`owner_key_file_changed` ledger entry and an owner alert within 30 seconds. The change itself takes effect, or is held,
-at the next start.
+`owner_key_file_changed` ledger entry and an owner alert within 30 seconds. Since 1.5.3 each check also compares the
+file's content, so a key file rewritten with its modification time reset is seen too. The change itself takes effect, or
+is held, at the next start.
 
 **The owner state is checked against the ledger** (default ledger path). The anchor and every change are also recorded
 in the ledger (`owner_state_anchored`, `owner_state_changed`) with a hash of the owner state. At every start:
@@ -189,15 +226,19 @@ What still works for a same-user agent, and stays documented in [THREAT_MODEL.md
 - rewriting the ledger, its head marker, the head copies and the owner state consistently, when no Telegram owner chat
   is configured or the agent can use the bot token or keep the server from reaching Telegram;
 - a custom `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` path: no head copies and no check of the owner state against the
-  ledger. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. A fresh custom path is anchored
-  anew, with a WARNING when this OS user already has owner states anchored elsewhere;
+  ledger. Since 1.5.3 every server start says so (`WARNING: rewind protection off: custom ledger path (…)`) and `doctor`
+  shows a `! ledger head copy` row. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. Since 1.5.3, while an owner key is
+  in use (configured or anchored) without that pin, every start prints a WARNING and `doctor` shows `✗ owner key pin`,
+  both with the exact `LEEWAY_OWNER_PUBKEY=…` to set (`!` under `doctor --health`). The Docker image and the systemd
+  units use such a path. A fresh custom path is anchored anew, with a WARNING when this OS user already has owner states
+  anchored elsewhere;
 - another `HOME` or `USERPROFILE` for the server: a fresh state folder, warned about only when the account's real profile
   already has anchors;
 - running 1.5.1 or older on the same state folder: it does not read the owner state or the head copies;
 - reading the agent wallet key and signing without Leeway;
 - reading the Telegram bot token: forging attestations and Telegram confirmations, editing or unpinning the pin;
-- changing the owner key file and resetting its modification time, so the 30-second watch misses it (the next start
-  still sees the change and holds it);
+- replacing the owner key file and putting it back between two 30-second checks of the watch (a change still in place
+  at the next start is held);
 - editing a policy file it can write (L15; the policy file is not anchored);
 - creating the first owner key before the human does, on an install without a Telegram owner chat;
 - the firewall (`leeway-firewall`) started by the agent with its own settings: the same anchors apply to the state
@@ -366,8 +407,12 @@ These hold for every spend, whoever approves it:
 - **OFAC SDN list, bundled since 1.0.0.** An address on the list is a hard deny on every layer. No approval, grant,
   session or mandate covers it. Since 1.5.0 every spend records the list date it was screened against
   ([SCREENING.md](SCREENING.md)).
-- **Malicious-address flags from GoPlus.** A flagged counterparty (a hack or drainer address) is denied, even inside
-  the micro allowance. A lookup that fails gives `needs_approval`.
+- **Malicious-address flags from two sources.** GoPlus (online): a flagged counterparty (a hack or drainer address) is
+  denied, even inside the micro allowance; a lookup that fails gives `needs_approval`. Since 1.5.3 also the bundled
+  malicious-address list (offline, FBI IC3 PSA I-022625-PSA and the MyEtherWallet darklist): a hit is a deny on every
+  layer, recorded with the list digest in every spend ([SCREENING.md](SCREENING.md#malicious-address-list)).
+  Both bundled lists are environment settings, not anchored with the owner state: `LEEWAY_SANCTIONS=off` or
+  `LEEWAY_MALICIOUS_LIST=off` applies at the next start, with a WARNING at every start while it is off.
 - **Your own `LEEWAY_DENYLIST`**, and an extra list pinned by SHA-256 (`LEEWAY_SANCTIONS_FILE`).
 - **The fallback when a feed misses an address: `LEEWAY_NEW_RECIPIENT=deny`** (preview). It refuses any recipient
   the agent has never paid before, whatever the feeds say. `approve` sends first payments to a human instead. See
@@ -391,7 +436,7 @@ throwaway unfunded wallet. Nothing was signed or broadcast.
 - `leeway-mcp doctor` (or `docker compose run --rm leeway doctor`) shows these rows:
   - `✓ owner key` with the pin and fingerprint;
   - `✓ owner state` with the anchor date and what is in force;
-  - no `✗ owner change`;
+  - no `✗ owner change` and no `✗ owner key pin`;
   - an isolation row for the container or the separate user.
 - `leeway-mcp owner-key changes` lists the history since the anchor.
 - `leeway-mcp ledger verify`: the chain and the head marker. On the default ledger path, `doctor` also shows

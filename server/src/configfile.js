@@ -30,7 +30,8 @@
 //     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
 //     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
 //   - recipient screening (sanctions.js): LEEWAY_SANCTIONS can only be turned on by any config file (trusted or not);
-//     LEEWAY_SANCTIONS_FILE (a custom list), its pin LEEWAY_SANCTIONS_FILE_SHA256 and LEEWAY_SANCTIONS_ON_ERROR are env-only
+//     LEEWAY_SANCTIONS_FILE (a custom list), its pin LEEWAY_SANCTIONS_FILE_SHA256 and LEEWAY_SANCTIONS_ON_ERROR are env-only;
+//     LEEWAY_MALICIOUS_LIST (the bundled malicious-address list, 1.5.3) can only be turned on, like LEEWAY_SANCTIONS
 //   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
 //     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -151,7 +152,7 @@ export const SP_ENV_ONLY = ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SP_ACCOUNT', 'LEEWA
 // numeric settings where a lower value is stricter, with their defaults (null: the effective daily limit)
 const NUM = {
   LEEWAY_DAILY_LIMIT_USD: 50, LEEWAY_PER_TX_LIMIT_USD: 25, LEEWAY_HARD_CAP_USD: 500, LEEWAY_MICRO_ALLOWANCE_USD: 1,
-  LEEWAY_MAX_TX_PER_HOUR: 20, LEEWAY_MAX_MICRO_PER_HOUR: 10, LEEWAY_GRANT_MAX_HOURS: 24, LEEWAY_GRANT_MAX_USD: null,
+  LEEWAY_MAX_TX_PER_HOUR: 20, LEEWAY_MAX_MICRO_PER_HOUR: 10, LEEWAY_MICRO_DAILY_USD: 5, LEEWAY_GRANT_MAX_HOURS: 24, LEEWAY_GRANT_MAX_USD: null,
   LEEWAY_APPROVAL_TTL_MIN: 15, LEEWAY_APPROVAL_USE_MIN: 15, LEEWAY_EQ_MAX_TRADE_USD: 100, LEEWAY_EQ_MAX_POSITION_USD: 500,
   LEEWAY_EQ_PARITY_BAND_PCT: 0.5, LEEWAY_EQ_FEED_MAX_AGE_S: Infinity,
   // budget sessions widen what passes without a prompt, so an untrusted file may only lower them
@@ -237,7 +238,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_EQ_MAX_POSITION_USD', 'LEEWAY_EQ_MAX_TRADE_USD', 'LEEWAY_EQ_PARITY_BAND_PCT', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS',
   'LEEWAY_GRANTS', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_HTTP_HOST', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_IDEMPOTENCY',
   'LEEWAY_INTENTS', 'LEEWAY_INTENT_DAILY_CAP_USD', 'LEEWAY_INTENT_MAX_HOURS', 'LEEWAY_INTENT_MAX_USD', 'LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG',
-  'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',
+  'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_MICRO_DAILY_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',
   'LEEWAY_OWNER_PUBKEY', 'LEEWAY_PAYMASTER_URL', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_POLICY_FILE', 'LEEWAY_PROFILE',
   'LEEWAY_PROXY_ALLOWED_ORIGINS', 'LEEWAY_PROXY_CHAIN', 'LEEWAY_PROXY_CLIENT_TOKENS', 'LEEWAY_PROXY_HOST', 'LEEWAY_PROXY_PERSONAL_SIGN',
   'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN', 'LEEWAY_MPP', 'LEEWAY_PAID_MCP', 'LEEWAY_PAID_MCP_LOCAL', 'LEEWAY_PAID_MCP_PINS',
@@ -267,7 +268,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SAFE_KEY_SIGNER', 'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
   'LEEWAY_CDP_API_KEY_ID', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET', 'LEEWAY_CDP_ACCOUNT', 'LEEWAY_CDP_API_URL', 'LEEWAY_CDP_BROADCAST',
   // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
-  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_SANCTIONS_ON_ERROR',
+  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_SANCTIONS_ON_ERROR', 'LEEWAY_MALICIOUS_LIST',
   // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
   // OpenTelemetry export (otel.js): env-only (ENV_ONLY), trusted file or not
@@ -376,6 +377,12 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
     // recipient screening: any config file, trusted or not, can only turn it on (an unknown word turns it on too)
     if (k === 'LEEWAY_SANCTIONS') {
       if (OFF_WORDS.includes(fv.toLowerCase())) ignore(k, 'a config file can only turn recipient screening on (LEEWAY_SANCTIONS=off belongs in the MCP client config env)');
+      else set(k, 'on', how);
+      continue;
+    }
+    // the bundled malicious-address list (sanctions.js, 1.5.3): the same rule, a config file can only turn it on
+    if (k === 'LEEWAY_MALICIOUS_LIST') {
+      if (OFF_WORDS.includes(fv.toLowerCase())) ignore(k, 'a config file can only turn the malicious-address list on (LEEWAY_MALICIOUS_LIST=off belongs in the MCP client config env)');
       else set(k, 'on', how);
       continue;
     }

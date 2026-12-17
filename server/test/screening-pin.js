@@ -101,7 +101,7 @@ check('ledger: a spend recorded with the bundled list names it', e3?.screened?.l
 check('ledger: the entries still verify (the tag is part of the hashed entry)', P.verifyLedger().ok && P.verifyLedger().entries === 3, JSON.stringify(P.verifyLedger()));
 const E = await import('../src/ledgerexport.js');
 const x = E.buildExport({ snapshot: P.ledgerSnapshot() });
-check('export: the screening column shows the lists, the skipped list and "off"', x.rows[0].screening === `OFAC SDN ${S.BUNDLED_PIN.list_date} (skipped: LEEWAY_SANCTIONS_FILE)` && x.rows[1].screening === 'off' && x.rows[2].screening === `OFAC SDN ${S.BUNDLED_PIN.list_date}`, JSON.stringify(x.rows.map((r) => r.screening)));
+check('export: the screening column shows the lists, the skipped list and "off"', x.rows[0].screening === `OFAC SDN ${S.BUNDLED_PIN.list_date} + Leeway malicious-address list ${S.MALICIOUS_PIN.list_date} (skipped: LEEWAY_SANCTIONS_FILE)` && x.rows[1].screening === 'off' && x.rows[2].screening === `OFAC SDN ${S.BUNDLED_PIN.list_date} + Leeway malicious-address list ${S.MALICIOUS_PIN.list_date}`, JSON.stringify(x.rows.map((r) => r.screening)));
 
 /* ---------------- CLI ---------------- */
 const cli = (args, env) => spawnSync(process.execPath, [SERVER, ...args], { env: { ...BASE, ...env }, encoding: 'utf8', timeout: 60000 });

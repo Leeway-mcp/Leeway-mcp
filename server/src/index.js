@@ -93,10 +93,11 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval } from './approvals.js';
-import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
+import { screeningOffWarning } from './sanctions.js';
+import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset } from './ownerstate.js';
+import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -197,12 +198,26 @@ function ownerStateStartup(logf) {
   for (const w of ownerEval.warnings) logf(`WARNING: ${w}`);
   for (const h of ownerEval.held) logf(`WARNING: ${heldLine(h)}`);
   for (const n of ownerEval.notes) logf(n);
-  const alerts = [...ownerEval.warnings, ...ownerEval.newlyHeld.map((r) => heldLine({ ...r, rejected: false }))];
+  // a custom ledger path turns the rewind defense off (1.5.3, adversary emulation W1): said at every start, a `!` row in doctor.
+  // Not sent to the owner channels on every start: the first start on a new state folder already alerts (owner state anchored)
+  const rp = rewindProtectionOff();
+  if (rp) logf(`WARNING: ${rp.text}. Fix: ${rp.fix}`);
+  // a custom ledger path without the LEEWAY_OWNER_PUBKEY pin (1.5.3): said at every start, and a ✗ row in doctor
+  const pin = unpinnedCustomLedger(ownerEval);
+  if (pin) logf(`WARNING: ${pin.text}. Fix: ${pin.fix}`);
+  // a bundled screening list turned off in the environment (1.5.3, review P3-7): not anchored, so said at every start
+  const so = screeningOffWarning();
+  if (so) logf(`WARNING: ${so}`);
+  // one alert per identical held change per 24 hours (1.5.3, N3): a held change re-recorded within that time (a second MCP
+  // client without the owner key settings, restarted again and again) is said in the log and recorded in the ledger, but
+  // not sent to the owner channels again
+  const fresh = ownerEval.newlyHeld.filter((r) => r.alert !== false).map((r) => ownerEval.held.find((h) => h.nonce === r.nonce) ?? r);
+  const alerts = [...ownerEval.warnings.filter((w) => !(ownerEval.muted ?? []).includes(w)), ...fresh.map((h) => heldLine({ ...h, rejected: false }))];
   if (alerts.length) {
     const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     notifyOwner({ html: `<b>Leeway · owner settings</b>\n${alerts.map(esc).join('\n\n')}`, webhook: { type: 'owner_alert', alerts } }).catch(() => {});
   }
-  for (const r of ownerEval.follow ? [] : ownerEval.newlyHeld) notifyOwnerChange(ownerEval.held.find((h) => h.change === r.change) ?? r).catch(() => {});
+  for (const h of ownerEval.follow ? [] : fresh) notifyOwnerChange(h).catch(() => {});
   watchOwnerKeyFile(ownerKeyFile, (t) => {
     logf(`WARNING: ${t}`);
     notifyOwner({ html: `<b>Leeway · owner key</b>\n${t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [t] } }).catch(() => {});
@@ -888,6 +903,8 @@ switch (cmd) {
         if (argv.includes('--json')) { console.log(JSON.stringify(st, null, 2)); break; }
         console.log(`recipient screening: ${st.enabled ? (st.broken ? 'ON, FAILING CLOSED (every spend is refused)' : 'on') : 'off'} (${st.why})`);
         for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}\n    file sha256 ${l.file_sha256}${l.pinned ? ' (pinned by LEEWAY_SANCTIONS_FILE_SHA256)' : ''} · addresses sha256 ${l.addresses_sha256}${!l.pinned && l.label === 'LEEWAY_SANCTIONS_FILE' ? `\n    not pinned: set LEEWAY_SANCTIONS_FILE_SHA256=${l.file_sha256} in the MCP client config env (environment only), so another file at that path is refused` : ''}`);
+        if (st.malicious) console.log(`  ${st.malicious.list}, snapshot ${st.malicious.list_date}: ${st.malicious.count} addresses flagged as malicious · ${st.malicious.file}\n    ${st.malicious.sources.map((x) => `${x.name} (${x.published}, ${x.count} addresses, ${x.license})`).join('; ')}\n    addresses sha256 ${st.malicious.addresses_sha256} · a hit is a deny (LEEWAY_MALICIOUS_LIST=off in the environment turns it off)`);
+        else if (st.enabled) console.log('  malicious-address list: off (LEEWAY_MALICIOUS_LIST=off)');
         if (st.enabled) console.log(`  if the extra list cannot be used: ${st.onError === 'open' ? 'OPEN (LEEWAY_SANCTIONS_ON_ERROR=open: skipped, screening with the bundled list only)' : 'closed (the server refuses to start)'}; the bundled list always fails closed`);
         for (const x of st.skipped) console.log(`  SKIPPED: ${x.label} ${x.file}: ${S.skippedWhy(x)}`);
         for (const e of st.errors) console.log(`  error: ${e}`);
@@ -904,7 +921,8 @@ switch (cmd) {
         // answer says which list was not checked and exits 2 (not 0): a script never reads it as a full check
         const skipped = S.sanctions.skipped ?? [];
         const skippedLines = skipped.map((x) => `extra list ${x.file} SKIPPED: LEEWAY_SANCTIONS_ON_ERROR=open (${S.skippedWhy(x)}); it was not checked`);
-        if (h) { console.log(`LISTED: ${h.address} · ${h.list}, list dated ${h.list_date}${h.types?.length ? ` · ${h.types.join(', ')}` : ''}${h.name ? ` · ${h.name}` : ''}${h.sdn_uid ? ` · SDN entry ${h.sdn_uid}` : ''}`); process.exitCode = 3; }
+        if (h?.kind === 'malicious') { console.log(`LISTED: ${h.address} · flagged as malicious · ${h.list}, ${h.list_date} (the bundled malicious-address list)`); process.exitCode = 3; }
+        else if (h) { console.log(`LISTED: ${h.address} · ${h.list}, list dated ${h.list_date}${h.types?.length ? ` · ${h.types.join(', ')}` : ''}${h.name ? ` · ${h.name}` : ''}${h.sdn_uid ? ` · SDN entry ${h.sdn_uid}` : ''}`); process.exitCode = 3; }
         else {
           console.log(`not listed: ${a.toLowerCase()} (${S.sanctions.map.size} addresses checked${skipped.length ? ', the bundled list only' : ''})`);
           if (skipped.length) process.exitCode = 2;

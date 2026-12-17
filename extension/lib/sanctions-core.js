@@ -11,12 +11,18 @@
 export const ADDR = /^0x[0-9a-f]{40}$/;
 const lc = (s) => String(s ?? '').toLowerCase();
 
-/** Why a spend is refused for a listed address: names the list and its date (the text every channel and the agent see). */
-export const sanctionsReason = (h) => `sanctioned address (${h.list}, list dated ${h.list_date}): ${h.address} is on the list; hard deny: no approval, grant, session or mandate covers it`;
+/**
+ * Why a spend is refused for a listed address: names the list and its date (the text every channel and the agent see).
+ * An entry of the bundled malicious-address list (`kind: 'malicious'`, server/src/malicious-addresses.json) reads like a
+ * GoPlus malicious flag and names its source.
+ */
+export const sanctionsReason = (h) => (h.kind === 'malicious'
+  ? `counterparty is flagged as malicious (${h.list}, ${h.list_date}): ${h.address} is on the bundled malicious-address list; deny: no approval, grant, session or mandate covers it`
+  : `sanctioned address (${h.list}, list dated ${h.list_date}): ${h.address} is on the list; hard deny: no approval, grant, session or mandate covers it`);
 /** Why everything is refused while the list cannot be used (the first error, up to 400 characters: a pin mismatch names a path and two hashes). */
 export const brokenReason = (s) => `recipient screening is on but its list cannot be used (${(s.errors?.[0] ?? 'unknown error').slice(0, 400)}): every spend is refused until the list is fixed or refreshed (fail closed)`;
-/** The structured record of the hits a refusal carries (ledger `sanctioned`, radar): [{address, list, list_date}]. */
-export const hitList = (hits, s) => [...hits].map((a) => { const h = s.map.get(a); return { address: a, list: h.list, list_date: h.list_date }; });
+/** The structured record of the hits a refusal carries (ledger `sanctioned`, radar): [{address, list, list_date, kind?}]. */
+export const hitList = (hits, s) => [...hits].map((a) => { const h = s.map.get(a); return { address: a, list: h.list, list_date: h.list_date, ...(h.kind === 'malicious' && { kind: 'malicious' }) }; });
 
 /**
  * Policy reasons for a set of addresses (the counterparty and every party), with the structured hits: one

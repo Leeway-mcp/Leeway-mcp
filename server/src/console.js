@@ -33,7 +33,7 @@ import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
-import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger } from './ownerstate.js';
 import { unreadableAnchors } from './anchorstore.js';
 import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 import { otelSettings, otelSourceEnv, otelStats, readOtelStatus, otelActiveSettings } from './otel.js';
@@ -424,6 +424,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
     else ok('recipient screening', `on · ${lists} · a listed counterparty or recipient is a hard deny`);
   }
+  // the bundled malicious-address list (1.5.3): a separate row, so turning it off is visible
+  if (sx.enabled && !sx.broken) {
+    if (sx.malicious) ok('malicious-address list', `on · ${sx.malicious.count} addresses, snapshot ${sx.malicious.list_date} (${sx.malicious.sources.map((x) => `${x.name} ${x.published}`).join(', ')}) · a flagged counterparty or recipient is a deny`);
+    else warn('malicious-address list', 'off (LEEWAY_MALICIOUS_LIST=off)', 'unset LEEWAY_MALICIOUS_LIST to deny payments to addresses the bundled sources flag as malicious (docs/SCREENING.md)');
+  }
   const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
@@ -708,6 +713,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     // a held change keeps the anchored settings in force: a problem to look at, but not what makes a container unhealthy
     // (--health; hands-on re-review P2). A start with the anchored settings withdraws it
     for (const h of ev.recordedHeld) (health ? warn : bad)('owner change', heldLine(h), heldAdvice(h));
+    // a custom ledger path with an owner key and no LEEWAY_OWNER_PUBKEY pin (1.5.3): only the pin keeps the key there. Not
+    // what makes a container unhealthy (--health: `!`), like a held change
+    const pin = unpinnedCustomLedger(ev, env);
+    if (pin) (health ? warn : bad)('owner key pin', pin.text, pin.fix);
     // every owner-state reset stays visible (hands-on re-review P1): an agent can append one and anchor its own settings
     if (ev.reset) warn('owner state reset', `${String(ev.reset.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${ev.reset.seq}${ev.reset.by ? `, by ${ev.reset.by}` : ''}); anchored after it: ${ev.recorded?.accepted ? describeOwnerState(ev.recorded.accepted) : 'nothing yet'} · ${ev.reset.accepted ? 'accepted with `owner-state accept-reset`' : 'NOT accepted yet: every server start warns about it'}`, ev.reset.accepted ? 'if you did not reset the owner state, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md' : 'if you reset it and these are your settings, run `leeway-mcp owner-state accept-reset` in your own terminal; if you did not, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md');
     // what this command's own settings (the terminal's, not the MCP client's) would change: shown, not a problem
@@ -717,6 +726,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const anchors = ledger.ledgerAnchorFiles();
     const unreadable = unreadableAnchors(ledger.stateFiles.ledgerLog);
     if (unreadable.length) bad('ledger head copy', `${unreadable.join(' and ')} cannot be read: the ledger head and owner state copies there count for nothing`, 'if you did not change their permissions, something running as your OS user did; fix the permissions, or run `leeway-mcp owner-state reset` to start over (docs/AGENT_PROOF.md)');
+    // a custom ledger path (1.5.3): the rewind defense is off; a warning, not a failure (the Docker image and systemd units
+    // set one on purpose, and isolation is the boundary there)
+    const rp = typeof ledger.rewindProtectionOff === 'function' ? ledger.rewindProtectionOff() : null;
+    if (rp) warn('ledger head copy', rp.text, rp.fix);
     if (anchors.length) { const w = ledger.ledgerHwm(); ok('ledger head copy', `${w ? `entry ${w.seq}` : 'none yet'} · kept outside the state folder in ${anchors.join(' and ')} (defense in depth: the same OS user can rewrite them)`); }
   } catch (e) { bad('owner state', `cannot be verified or read: ${e.message}`, 'the server refuses to start until the owner state is restored or reset (`leeway-mcp owner-state reset`, in your own terminal)'); }
 

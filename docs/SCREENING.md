@@ -1,8 +1,15 @@
-# Recipient screening (OFAC SDN)
+# Recipient screening (OFAC SDN and the malicious-address list)
 
-_Since 1.0.0, on by default._ Leeway refuses any spend whose counterparty, or any recipient the simulation sees, is on a sanctions list. The list it ships is the **U.S. Treasury OFAC Specially Designated Nationals (SDN) list's digital currency addresses in 0x form** (ETH and the EVM entries listed under USDT, USDC, ETC, ARB, BSC …).
+_Since 1.0.0, on by default._ Leeway refuses any spend whose counterparty, or any recipient the simulation sees, is on a list it ships. Two lists ship with the package, both offline:
 
-> **Screening is a convenience, not legal compliance advice.** It checks addresses against one public list at the date the list was published. It does not make you compliant with any law, does not screen people, entities, jurisdictions or indirect exposure (an address that received funds from a listed one), and does not cover addresses the list does not name or names in another form. Lists change: refresh regularly, and ask a lawyer what your obligations are.
+| List | What it holds | A hit |
+|---|---|---|
+| **OFAC SDN** (since 1.0.0) | The **U.S. Treasury OFAC Specially Designated Nationals (SDN) list's digital currency addresses in 0x form** (ETH and the EVM entries listed under USDT, USDC, ETC, ARB, BSC …) | Hard deny: `sanctioned address (OFAC SDN, list dated …)` |
+| **Malicious-address list** (since 1.5.3) | Addresses two public sources name as holding stolen funds or collecting for scams: FBI IC3 PSA I-022625-PSA and the MyEtherWallet darklist ([below](#malicious-address-list)) | Deny: `counterparty is flagged as malicious (<source>, <date>)` |
+
+GoPlus address security (`check_address`, and the reputation lookup of `policy_check` and the spend tools) is a third, online source of malicious flags. It is separate from these lists and can be unavailable.
+
+> **Screening is a convenience, not legal compliance advice.** It checks addresses against public lists at the dates they were published. It does not make you compliant with any law, does not screen people, entities, jurisdictions or indirect exposure (an address that received funds from a listed one), and does not cover addresses the list does not name or names in another form. Lists change: refresh regularly, and ask a lawyer what your obligations are.
 
 ## What happens
 
@@ -30,7 +37,8 @@ Screened, each on its own:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `LEEWAY_SANCTIONS` | on | `on` or `off`. **A config file can only turn it on**, trusted or not; `off` belongs in the MCP client config env. An unknown value is a configuration error and screening stays on |
+| `LEEWAY_SANCTIONS` | on | `on` or `off`. **A config file can only turn it on**, trusted or not; `off` belongs in the MCP client config env. An unknown value is a configuration error and screening stays on. `off` turns off both bundled lists |
+| `LEEWAY_MALICIOUS_LIST` | on | _(since 1.5.3)_ `on` or `off`: the bundled malicious-address list. The same rules as `LEEWAY_SANCTIONS`: a config file can only turn it on, an unknown value is a configuration error and the list stays on. `off` leaves OFAC screening on |
 | `LEEWAY_SANCTIONS_FILE` | unset | A list of your own in the same format (below). **Environment only.** Its addresses are added to the bundled list; it never removes one |
 | `LEEWAY_SANCTIONS_FILE_SHA256` | unset | _(since 1.5.0)_ The SHA-256 of that file's bytes (`leeway-mcp sanctions status` prints it as `file sha256`). **Environment only.** Any other file at that path, even a well-formed list, cannot be used: a writable file swapped for a shorter list is caught. The bytes are hashed and parsed in one read. A malformed pin, or a pin without `LEEWAY_SANCTIONS_FILE`, is a configuration error |
 | `LEEWAY_SANCTIONS_ON_ERROR` | `closed` | _(since 1.5.0)_ `closed` or `open`. **Environment only.** What happens when the **extra** list cannot be used (missing, unreadable, malformed, not the pinned file): `closed` is a configuration error (the server refuses to start); `open` screens with the bundled list alone, and says so in `doctor` (⚠), `sanctions status` (`SKIPPED`), `sanctions check` (`extra list <file> SKIPPED: LEEWAY_SANCTIONS_ON_ERROR=open`, exit 2) and every spend's ledger entry (`screened.skipped`). It never applies to the bundled list. An unknown value is a configuration error and stays closed |
@@ -39,6 +47,35 @@ Screened, each on its own:
 
 **Offline.** Screening calls no service: the bundled list ships in the package, an extra list is a local file, and `leeway-mcp sanctions update` is the only command that downloads (from OFAC, on request). No paid screening API is used.
 
+
+## Malicious-address list
+
+_Since 1.5.3, on by default._ A second source of "malicious" flags, next to GoPlus, that works offline. It ships in the package as `server/src/malicious-addresses.json` (about 38 KB) and is pinned like the OFAC list: its snapshot date, address count, the SHA-256 of its addresses and the SHA-256 of its address-to-source pairs are pinned in `server/src/sanctions.js` (`MALICIOUS_PIN`). An edited, truncated, missing or swapped file is a configuration error (fail closed), whatever `LEEWAY_SANCTIONS_ON_ERROR` says.
+
+| Source | Addresses | Licence | Snapshot |
+|---|---|---|---|
+| [FBI IC3 PSA I-022625-PSA](https://www.ic3.gov/PSA/2025/PSA250226) (2025-02-26): the Ethereum addresses FBI lists as holding or having held assets from the Bybit theft | 51 | A work of the U.S. federal government, not subject to copyright in the United States (17 U.S.C. 105) | Page fetched 2026-12-16; its SHA-256 is in the file |
+| [MyEtherWallet ethereum-lists](https://github.com/MyEtherWallet/ethereum-lists), `src/addresses/addresses-darklist.json`: addresses MyEtherWallet marks for a warning (phishing, scam and stolen-funds reports, 2017-2020; MyEtherWallet says it may occasionally get one wrong) | 652 (715 entries, duplicates removed) | MIT, Copyright (c) 2020 MyEtherWallet (the licence text is carried in the file) | Commit `8f86cba9b58db79608ece8fa784775b3c41e2e26`; the list itself last changed in November 2020 |
+
+**What a hit does.** The same as a GoPlus malicious flag, on every layer that screens for OFAC (policy, executors before the approval gate, the Leeway Firewall, every signer, grants and intents): a deny that no approval, grant, budget session, intent mandate or micro-allowance covers. The agent and every channel see:
+
+```
+DO_NOT_SIGN: policy denied: counterparty is flagged as malicious (FBI IC3 PSA I-022625-PSA, 2025-02-26): 0x… is on the bundled malicious-address list; deny: no approval, grant, session or mandate covers it
+```
+
+An address on a sanctions list as well keeps the sanctions reason. Revokes are treated as for OFAC: `approve(flagged, 0)` on a known ERC-20 goes through.
+
+**Recorded.** Every spend's ledger entry records the list next to the OFAC list: `screened: {on: true, lists: […], malicious: {list, date, digest}}` (the snapshot date and the first 16 hex of the addresses digest). A refusal is a `policy_denied` entry whose `sanctioned` hits carry `kind: "malicious"`; the ledger export's `screening` column shows `FLAGGED <address> (<source> <date>)`, and the spend radar raises its `sanctioned_address` alert with the text "address flagged as malicious".
+
+**Checking it.** `leeway-mcp sanctions status` lists the sources, their licences and the digest; `leeway-mcp sanctions check 0x…` prints `LISTED: 0x… · flagged as malicious · <source>` (exit 3); `doctor` has a `malicious-address list` row (`!` when it is off).
+
+**Limits.**
+- It is short and static: 703 addresses from two sources, with no scheduled refresh (`doctor` does not call it stale). An address that is not on it is not cleared. The MyEtherWallet darklist has not changed since November 2020.
+- The Bybit exploiter's first address (`0x47666Fab8bd0Ac7003bce3f5C3585383F09486E2`) is not on either source; GoPlus flags it (checked 2026-12-16). The FBI list holds the addresses the funds moved to.
+- A source can be wrong. A false flag is a deny that no approval, grant, session or mandate covers, and 1.5.3 has no per-address override (one the agent could set would undo the list; an owner-anchored one is planned). The way out is `LEEWAY_MALICIOUS_LIST=off` in the environment: it turns the whole list off (the OFAC SDN list stays on), every spend records it (no `malicious` in `screened`), and every start prints a WARNING while it is off. It is not anchored with the owner state: an agent that can change the server's environment can turn it off too (`LEEWAY_SANCTIONS=off` turns both lists off, with the same WARNING).
+- Leeway's own fallback when every feed misses an address is `LEEWAY_NEW_RECIPIENT=deny` (below).
+
+**Refreshing (maintainers).** Download the sources yourself, read their licence text, then `node scripts/build-malicious-list.mjs --fbi <page.html> --fbi-fetched <date> --mew <addresses-darklist.json> --mew-commit <commit> --mew-license <LICENSE>` (in `server/`) rewrites the file and `MALICIOUS_PIN` together; commit both and review the diff. A new source needs a licence that allows redistribution (public domain, CC0, MIT, Apache-2.0 or similar).
 
 ## Look-alike recipients (address poisoning)
 
@@ -238,4 +275,4 @@ The pinned file records the source URL, the list's publish date (`list_date`), w
 - Only what the node traces. Within the simulated transaction every `from` and `to` of every traced transfer log is screened, so a contract that forwards value to a listed address in the same transaction is caught. Not seen: a node without `eth_simulateV1`, or one that returns no logs for a call (the transaction is then untraced and goes to the owner, with its forwarded recipients unknown to screening: approve only what you can account for); native value moved without `traceTransfers` logs; value moved by a contract that emits no standard transfer event; a recipient reached in a later transaction (a contract that forwards funds afterwards); funds an agent moves with a key outside Leeway (threat model L1, L18).
 - Encodings. In calldata and typed data an address is found at any byte offset, with or without `0x`, and as the low 160 bits of a uint field (decimal strings included); a `personal_sign` message is screened as text and as its raw hex bytes. Not found: an address nibble-shifted (odd hex offset in calldata), XOR-ed or otherwise encoded, split across fields, compressed, or given in a non-EVM form (base58, bech32, …). The simulation still screens where the value really goes.
 - A listed address can still send to the agent wallet: screening stops outgoing value and grants, not incoming transfers.
-- `check_address` (GoPlus reputation, which has its own sanctions flag) is separate and can be unavailable; the bundled list works offline.
+- `check_address` (GoPlus reputation, which has its own sanctions flag) is separate and can be unavailable; the bundled lists work offline.

@@ -9,6 +9,12 @@
 //   LEEWAY_SANCTIONS_FILE=path  an extra list in the same format (environment only). Its addresses are ADDED to the
 //                               bundled list; it never removes one.
 //   LEEWAY_SANCTIONS_FILE_SHA256=<hex>  the SHA-256 of that file's bytes (environment only): any other file is refused.
+//   LEEWAY_MALICIOUS_LIST=on|off  default: on (1.5.3). The bundled malicious-address list (malicious-addresses.json:
+//                               addresses public sources name as holding stolen funds or collecting for scams, each with
+//                               its source), pinned like the OFAC list (MALICIOUS_PIN). A hit is a deny that reads like a
+//                               GoPlus malicious flag ("counterparty is flagged as malicious (<source>)") on every layer
+//                               below. A config file can only turn it on; `off` belongs in the environment. It is part of
+//                               recipient screening: LEEWAY_SANCTIONS=off turns it off too.
 //   LEEWAY_SANCTIONS_ON_ERROR=closed|open  default closed (environment only). What happens when the EXTRA list cannot be
 //                               used (missing, unreadable, malformed, not the pinned file): closed is a configuration
 //                               error (the server refuses to start); open screens with the bundled list alone and says
@@ -55,6 +61,20 @@ export const BUNDLED_PIN = {
   count: 127,
   sha256: '741826d2ddc3ec608c71eaa76b39031020dfd82808036b88aaff607ade464682',
   addresses_sha256: '6ec2fbc563843e93a197e132d867979385caaa29f1397fbbe534817c2964ed31',
+};
+/** The bundled malicious-address list (1.5.3): its sources, licences and digests are in the file itself (docs/SCREENING.md). */
+export const MALICIOUS_FILE = fileURLToPath(new URL('./malicious-addresses.json', import.meta.url));
+export const MALICIOUS_FORMAT = 'leeway-malicious/v1';
+/**
+ * What the bundled malicious-address list must say about itself: its snapshot date, address count, the digest of its
+ * addresses and of its address-to-source pairs. Rewritten by scripts/build-malicious-list.mjs together with the file; a
+ * file that says anything else was edited, truncated or replaced, and screening fails closed.
+ */
+export const MALICIOUS_PIN = {
+  list_date: '2026-12-16',
+  count: 703,
+  addresses_sha256: '612ec8fa689708de2b53c830f1bf1e0c302a1a9f9d444215f66063d95a8bcdc2',
+  entries_sha256: '5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4',
 };
 const MAX_BYTES = 8 * 1024 * 1024;
 const ADDR = /^0x[0-9a-f]{40}$/;
@@ -117,6 +137,66 @@ export function parseList(text, file = 'list', { now = Date.now(), required = fa
   };
 }
 
+/**
+ * Parses and checks the bundled malicious-address list: { format: "leeway-malicious/v1", list, list_date, count,
+ * addresses_sha256, entries_sha256, sources: [{id, name, published, url, license, …}], addresses: {<source id>: ["0x…"]} }.
+ * Every address belongs to exactly one source; count and both digests are required and must match; `pin` (MALICIOUS_PIN):
+ * list_date, count and both digests must equal it. Each entry carries kind 'malicious', its source's name and date.
+ * @returns {{list: object|null, errors: string[]}}
+ */
+export function parseMaliciousList(text, file = 'list', { now = Date.now(), pin = null } = {}) {
+  const fail = (why) => ({ list: null, errors: [`${file}: ${why}`] });
+  if (Buffer.byteLength(String(text)) > MAX_BYTES) return fail(`larger than ${MAX_BYTES / 1024 / 1024} MB`);
+  let d;
+  try { d = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch (e) { return fail(`not valid JSON (${String(e.message).split('\n')[0].slice(0, 120)})`); }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return fail('not a JSON object');
+  if (d.format !== MALICIOUS_FORMAT) return fail(`format must be "${MALICIOUS_FORMAT}"`);
+  const dateOk = (x) => { const t = DATE.test(String(x ?? '')) ? Date.parse(`${x}T00:00:00Z`) : NaN; return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === x && t <= now + 2 * DAY_MS; };
+  const name = typeof d.list === 'string' ? d.list.trim() : '';
+  if (!name || name.length > 64 || /[\u0000-\u001f]/.test(name)) return fail('"list" must name the list (at most 64 characters)');
+  if (!dateOk(d.list_date)) return fail('"list_date" must be the snapshot date as YYYY-MM-DD, not in the future');
+  if (!Array.isArray(d.sources) || !d.sources.length || d.sources.length > 16) return fail('"sources" must list 1 to 16 sources');
+  const errors = [];
+  const sources = new Map();
+  for (const [i, x] of d.sources.entries()) {
+    const id = String(x?.id ?? ''), sn = typeof x?.name === 'string' ? x.name.trim() : '';
+    if (!/^[a-z0-9-]{1,40}$/.test(id) || sources.has(id)) { errors.push(`sources[${i}].id must be a unique lower-case id`); continue; }
+    if (!sn || sn.length > 64 || /[\u0000-\u001f]/.test(sn)) errors.push(`sources[${i}].name must name the source (at most 64 characters)`);
+    if (!dateOk(x?.published)) errors.push(`sources[${i}].published must be a date as YYYY-MM-DD`);
+    if (typeof x?.url !== 'string' || !/^https:\/\/[^\s]+$/.test(x.url)) errors.push(`sources[${i}].url must be an https URL`);
+    if (typeof x?.license !== 'string' || !x.license.trim()) errors.push(`sources[${i}].license must say under what terms the addresses are used`);
+    sources.set(id, { id, name: sn, published: String(x?.published ?? ''), url: x?.url ?? null, license: String(x?.license ?? '').slice(0, 200) });
+  }
+  for (const k of ['count', 'addresses_sha256', 'entries_sha256']) if (d[k] == null) errors.push(`"${k}" is missing (the bundled list must carry it)`);
+  if (!d.addresses || typeof d.addresses !== 'object' || Array.isArray(d.addresses)) return fail('"addresses" must map each source id to its addresses');
+  const entries = new Map(), pairs = [];
+  for (const [id, xs] of Object.entries(d.addresses)) {
+    const src = sources.get(id);
+    if (!src) { errors.push(`addresses.${id} names no source`); continue; }
+    if (!Array.isArray(xs)) { errors.push(`addresses.${id} must be an array`); continue; }
+    xs.forEach((x, i) => {
+      const a = lc(String(x ?? '').trim());
+      if (!ADDR.test(a)) { if (errors.length < 5) errors.push(`addresses.${id}[${i}] is not a 0x address`); return; }
+      if (entries.has(a)) { if (errors.length < 5) errors.push(`${a} is listed twice (each address belongs to one source)`); return; }
+      entries.set(a, { kind: 'malicious', list: src.name, list_date: src.published, source: id });
+      pairs.push(`${a} ${id}`);
+    });
+  }
+  if (!entries.size) errors.push('"addresses" is empty');
+  if (d.count != null && d.count !== entries.size) errors.push(`"count" says ${d.count} addresses, the file lists ${entries.size}`);
+  if (d.addresses_sha256 != null && d.addresses_sha256 !== addressesDigest([...entries.keys()])) errors.push('"addresses_sha256" does not match the addresses (the file was edited or truncated)');
+  const entriesSha = createHash('sha256').update(pairs.sort().join('\n')).digest('hex');
+  if (d.entries_sha256 != null && d.entries_sha256 !== entriesSha) errors.push('"entries_sha256" does not match the addresses and their sources (the file was edited)');
+  if (pin) for (const k of ['list_date', 'count', 'addresses_sha256', 'entries_sha256']) if (d[k] !== pin[k]) errors.push(`"${k}" is ${JSON.stringify(d[k] ?? null)}, the pinned bundled list has ${JSON.stringify(pin[k])} (the file was edited or replaced: reinstall the package)`);
+  if (errors.length) return { list: null, errors: errors.map((e) => `${file}: ${e}`) };
+  const counts = {};
+  for (const e of entries.values()) counts[e.source] = (counts[e.source] ?? 0) + 1;
+  return {
+    list: { list: name, list_date: String(d.list_date), count: entries.size, addresses_sha256: d.addresses_sha256, entries_sha256: entriesSha, sources: [...sources.values()].map((x) => ({ ...x, count: counts[x.id] ?? 0 })), entries },
+    errors: [],
+  };
+}
+
 // `fileSha256`: the SHA-256 the file's bytes must have (LEEWAY_SANCTIONS_FILE_SHA256). The bytes are read once, hashed,
 // and the same bytes are parsed: a file swapped between the check and the parse is never used.
 function readListFile(file, label, { fileSha256 = null, ...opts } = {}) {
@@ -140,12 +220,13 @@ function readListFile(file, label, { fileSha256 = null, ...opts } = {}) {
  * @returns {{enabled: boolean, mode: 'on'|'off', why: string, broken: boolean, errors: string[], lists: object[], map: Map<string, object>, files: string[]}}
  *   `broken`: on, but a list could not be loaded (fail closed: every spend is denied, and the errors stop the server)
  */
-export function loadSanctions(env = process.env, { bundledFile = BUNDLED_FILE, pin = bundledFile === BUNDLED_FILE ? BUNDLED_PIN : null } = {}) {
+export function loadSanctions(env = process.env, { bundledFile = BUNDLED_FILE, pin = bundledFile === BUNDLED_FILE ? BUNDLED_PIN : null, maliciousFile = MALICIOUS_FILE, maliciousPin = maliciousFile === MALICIOUS_FILE ? MALICIOUS_PIN : null } = {}) {
   const raw = lc(String(env.LEEWAY_SANCTIONS ?? '').trim());
   const custom = String(env.LEEWAY_SANCTIONS_FILE ?? '').trim();
   const customPin = lc(String(env.LEEWAY_SANCTIONS_FILE_SHA256 ?? '').trim());
   const onErrorRaw = lc(String(env.LEEWAY_SANCTIONS_ON_ERROR ?? '').trim());
-  const off = (why) => ({ enabled: false, mode: 'off', why, broken: false, errors: [], warnings: [], skipped: [], onError: 'closed', lists: [], map: new Map(), files: [] });
+  const maliciousRaw = lc(String(env.LEEWAY_MALICIOUS_LIST ?? '').trim());
+  const off = (why) => ({ enabled: false, mode: 'off', why, broken: false, errors: [], warnings: [], skipped: [], onError: 'closed', lists: [], malicious: null, maliciousMode: 'off', map: new Map(), files: [] });
   if (OFF.includes(raw)) return off('LEEWAY_SANCTIONS=off');
   const errors = [], warnings = [], skipped = [];
   if (raw && !ON.includes(raw)) errors.push(`LEEWAY_SANCTIONS="${env.LEEWAY_SANCTIONS}" is invalid: expected on or off (screening stays on and fails closed)`);
@@ -168,15 +249,36 @@ export function loadSanctions(env = process.env, { bundledFile = BUNDLED_FILE, p
   if (fs.existsSync(bundledFile)) load(bundledFile, 'the bundled sanctions list', { required: true, pin });
   else errors.push(`the bundled sanctions list ${bundledFile} is missing (reinstall the package; LEEWAY_SANCTIONS=off in the environment turns screening off)`);
   if (custom && !(customPin && !/^[0-9a-f]{64}$/.test(customPin))) load(custom, 'LEEWAY_SANCTIONS_FILE', { fileSha256: customPin || null }, { failOpen: onError === 'open' });
+  // the bundled malicious-address list (1.5.3): on unless LEEWAY_MALICIOUS_LIST=off; like the bundled OFAC list it always
+  // fails closed (missing, unreadable, edited or not the pinned file is a configuration error)
+  let malicious = null;
+  if (maliciousRaw && !ON.includes(maliciousRaw) && !OFF.includes(maliciousRaw)) errors.push(`LEEWAY_MALICIOUS_LIST="${env.LEEWAY_MALICIOUS_LIST}" is invalid: expected on or off (the malicious-address list stays on)`);
+  const maliciousMode = OFF.includes(maliciousRaw) ? 'off' : 'on';
+  if (maliciousMode === 'on') {
+    let text = null;
+    try {
+      const st = fs.statSync(maliciousFile);
+      if (!st.isFile() || st.size > MAX_BYTES) errors.push(`the bundled malicious-address list ${maliciousFile} is not a file of at most ${MAX_BYTES / 1024 / 1024} MB`);
+      else text = fs.readFileSync(maliciousFile, 'utf8');
+    } catch (e) { errors.push(`the bundled malicious-address list ${maliciousFile} ${e.code === 'ENOENT' ? 'is missing (reinstall the package; LEEWAY_MALICIOUS_LIST=off in the environment turns it off)' : `cannot be read (${e.code ?? e.message})`}`); }
+    if (text != null) {
+      const r = parseMaliciousList(text, `the bundled malicious-address list ${maliciousFile}`, { pin: maliciousPin });
+      if (r.list) malicious = { ...r.list, file: maliciousFile };
+      else errors.push(...r.errors);
+    }
+  }
   // one entry per address: the list with the newest date wins (its date is the one a deny names)
   const map = new Map();
   for (const l of [...lists].sort((a, b) => a.list_date.localeCompare(b.list_date))) {
     for (const [a, e] of l.entries) map.set(a, { address: a, list: l.list, list_date: l.list_date, ...e });
   }
+  // an address on a sanctions list keeps its sanctions entry (the stronger, never-covered reason)
+  if (malicious) for (const [a, e] of malicious.entries) if (!map.has(a)) map.set(a, { address: a, ...e });
   const why = raw ? `LEEWAY_SANCTIONS=${raw}` : custom ? 'default on, plus LEEWAY_SANCTIONS_FILE' : 'default: on with the bundled list';
   // each list's addresses digest (the one it carries, else computed): what a ledger entry names as "screened against"
   const meta = lists.map(({ entries, ...m }) => ({ ...m, addresses_sha256: addressesDigest([...entries.keys()]) }));
-  return { enabled: true, mode: 'on', why, broken: errors.length > 0, errors, warnings, skipped, onError, lists: meta, map, files };
+  const maliciousMeta = malicious && (({ entries, ...m }) => m)(malicious);
+  return { enabled: true, mode: 'on', why, broken: errors.length > 0, errors, warnings, skipped, onError, lists: meta, malicious: maliciousMeta, maliciousMode, map, files };
 }
 
 /** Why an extra list was skipped, without its label and path (the line that shows it names them already). */
@@ -195,6 +297,8 @@ export function screeningTag(s = sanctions) {
   return {
     on: true,
     lists: s.lists.map((l) => ({ list: l.list, date: l.list_date, digest: String(l.addresses_sha256 ?? '').slice(0, 16) })),
+    // the bundled malicious-address list (1.5.3): its snapshot date and the first 16 hex of its addresses digest
+    ...(s.malicious && { malicious: { list: s.malicious.list, date: s.malicious.list_date, digest: String(s.malicious.addresses_sha256 ?? '').slice(0, 16) } }),
     ...(s.skipped?.length && { skipped: s.skipped.map((x) => String(x.label)) }),
     ...(s.broken && { broken: true }),
   };
@@ -228,6 +332,16 @@ export function sanctionedEntry(address, s = sanctions) {
 // ERC-20 set and the simulation's revoke confirmations.
 /** Why a spend is refused for a listed address: names the list and its date (the text every channel and the agent see). */
 export const sanctionsReason = core.sanctionsReason;
+/**
+ * The start WARNING when a bundled list is turned off in the environment (1.5.3, review P3-7), or null. These are
+ * environment settings, recorded in every spend (`screened`) but not anchored with the owner state: an agent that can
+ * change the server's environment can turn them off, so a start says so every time.
+ */
+export function screeningOffWarning(s = sanctions) {
+  if (!s.enabled) return `recipient screening is off (${s.why}): neither the OFAC SDN list nor the malicious-address list is checked, and nothing holds this setting. If you did not set it, something that can change the server's environment (the agent?) did. Fix: remove LEEWAY_SANCTIONS=off from the MCP client config env`;
+  if (s.maliciousMode === 'off') return "the malicious-address list is off (LEEWAY_MALICIOUS_LIST=off): addresses it flags are not refused (the OFAC SDN list is still checked), and nothing holds this setting. If you did not set it, something that can change the server's environment (the agent?) did. Fix: remove LEEWAY_MALICIOUS_LIST=off from the MCP client config env";
+  return null;
+}
 /** Why everything is refused while the list cannot be used. */
 export const brokenReason = (s = sanctions) => core.brokenReason(s);
 
@@ -309,5 +423,7 @@ export function sanctionsStatus(now = Date.now(), s = sanctions) {
   const lists = s.lists.map(({ list, list_date, url, sha256, fetched_at, count, file, label, file_sha256, pinned, addresses_sha256 }) => ({ list, list_date, url, sha256, fetched_at, count, file, label, file_sha256, pinned: Boolean(pinned), addresses_sha256, ageDays: age(list_date), stale: age(list_date) > STALE_DAYS }));
   const newest = lists.reduce((m, l) => (!m || l.list_date > m ? l.list_date : m), null);
   const staleLists = lists.filter((l) => l.stale).map((l) => l.list);
-  return { enabled: s.enabled, mode: s.mode, why: s.why, broken: s.broken, errors: s.errors, warnings: s.warnings ?? [], skipped: s.skipped ?? [], onError: s.onError ?? 'closed', addresses: s.map.size, lists, newest, ageDays: newest ? age(newest) : null, stale: staleLists.length > 0, staleLists, staleDays: STALE_DAYS };
+  // the malicious-address list is a snapshot of sources that do not refresh on a schedule: it is never "stale"
+  const malicious = s.malicious ? { list: s.malicious.list, list_date: s.malicious.list_date, count: s.malicious.count, file: s.malicious.file, addresses_sha256: s.malicious.addresses_sha256, entries_sha256: s.malicious.entries_sha256, sources: s.malicious.sources.map(({ name, published, count, license, url }) => ({ name, published, count, license, url })) } : null;
+  return { enabled: s.enabled, mode: s.mode, why: s.why, broken: s.broken, errors: s.errors, warnings: s.warnings ?? [], skipped: s.skipped ?? [], onError: s.onError ?? 'closed', addresses: s.map.size, lists, malicious, maliciousMode: s.maliciousMode ?? 'off', newest, ageDays: newest ? age(newest) : null, stale: staleLists.length > 0, staleLists, staleDays: STALE_DAYS };
 }
