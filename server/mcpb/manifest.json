@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "leeway",
   "display_name": "Leeway",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Spending limits, approvals and a verifiable ledger for AI agents that pay, in front of your wallet.",
   "long_description": "Leeway puts spending limits, your approval and a verifiable ledger between Claude and money. Every spend is simulated first, checked by limits enforced in code (per-transaction limit, daily budget, hard cap, allowlist), parked for your approval in Telegram when it matters, and written to a hash-chained ledger that `verify_ledger` checks. The private key never reaches the model.\n\nThe bundle starts with the **readonly** tool profile, the one the docs recommend: only the read-only tools are listed and none can sign. They work with no keys and no wallet: prices, gas, balances, token risk scans, address reputation, swap quotes, transaction simulation, policy checks and tokenized-stock quotes. Signing is **off by default** too. Set *Tool profile* to payments (x402 payments only) or full and turn on *Allow signing* to let the agent send transactions, swap and pay x402 invoices under those limits. The agent signs only on the chains you list (default: Base Sepolia testnet).\n\nCreate the agent wallet once with `npx -y leeway-mcp init-wallet`; the key stays in `~/.leeway-mcp` on this machine. To keep the wallet you already use, run Leeway Firewall (`npx leeway-mcp proxy`), a local JSON-RPC proxy that puts the same checks in front of it and holds no key (see the docs).",
   "author": {

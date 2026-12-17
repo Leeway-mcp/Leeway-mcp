@@ -13,8 +13,8 @@ inputs:
     description: Fail the job when a finding is at this severity or above (critical, high, medium, low), or never (none).
     default: high
   leeway-version:
-    description: The exact leeway-mcp version that scans (for example 1.5.2). A moving tag such as latest is refused, so every run is reproducible. Its tarball is checked against the sha512 integrity this action pins for it (or leeway-integrity).
-    default: "1.5.2"
+    description: The exact leeway-mcp version that scans (for example 1.5.3). A moving tag such as latest is refused, so every run is reproducible. Its tarball is checked against the sha512 integrity this action pins for it (or leeway-integrity).
+    default: "1.5.3"
   leeway-integrity:
     description: For a leeway-version this action does not pin, its tarball's sha512 integrity (npm view leeway-mcp@<version> dist.integrity). The tarball must match it or the scan does not run.
     default: ""

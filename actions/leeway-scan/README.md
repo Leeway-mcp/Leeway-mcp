@@ -64,7 +64,7 @@ read the report in the log.
 |---|---|---|
 | `path` | `.` | The folder to scan, relative to the checkout. SARIF paths stay relative to the repository root |
 | `fail-on` | `high` | Fail the job when a finding is at this severity or above: `critical`, `high`, `medium`, `low`; `none` never fails |
-| `leeway-version` | `1.5.2` | The exact leeway-mcp version that scans. `latest`, `next` and ranges are refused. Its tarball must match the sha512 integrity this release of the action pins for it |
+| `leeway-version` | `1.5.3` | The exact leeway-mcp version that scans. `latest`, `next` and ranges are refused. Its tarball must match the sha512 integrity this release of the action pins for it |
 | `leeway-integrity` | | For a version the action does not pin: the tarball's sha512 integrity (`npm view leeway-mcp@<version> dist.integrity`) |
 | `npm-registry` | `https://registry.npmjs.org/` | Where `npm pack` fetches the tarball (an `https://` URL; a mirror is safe, the integrity is checked) |
 | `allow-incomplete` | `false` | `true` accepts an incomplete scan (`result` is still `incomplete`) |

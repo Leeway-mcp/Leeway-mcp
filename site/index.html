@@ -32,7 +32,7 @@
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
   <meta name="twitter:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.5.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
+  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.5.3","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
   </script>
 </head>
 <body>
@@ -378,13 +378,13 @@
       </div>
     </section>
 
-    <!-- ============ WHAT'S NEW (1.5.2) ============ -->
+    <!-- ============ WHAT'S NEW (1.5.3) ============ -->
     <section class="section section--wn" id="whats-new" aria-labelledby="wn-title">
       <div class="container">
         <header class="sec-head reveal">
-          <p class="label">[ What's new · v1.5.2 ]</p>
+          <p class="label">[ What's new · v1.5.3 ]</p>
           <h2 class="title" id="wn-title">A ledger export you can hand over <span class="fade">and check</span></h2>
-          <p class="sec-sub">Leeway 1.5.2: the owner settings (owner key, Telegram owner chat, limits, lists) are anchored at the first start, and a looser setting is held until your owner key or Telegram owner chat confirms it. Defense in depth against an agent on the same machine, not a boundary: only isolation bounds total spend. From 1.5.1, the first npm release with the 1.5.0 work (available from 1.5.0; 1.5.0 itself was not published on npm): <code>leeway-mcp ledger export</code> writes NDJSON, four new columns and a manifest you can sign with your owner key, and <code>leeway-mcp ledger verify-export</code> checks the file against it and a copy of your ledger. Pin your own sanctions list by its hash. Preview: x402 policy rules on what the probes observed over time. Coming from 1.4.0? Upgrade every Leeway process that shares a ledger together. Shipped items say shipped; previews are off by default and say so.</p>
+          <p class="sec-sub">Leeway 1.5.3: an approval request after a budget session shows what the session already bought; a bundled malicious-address list flags known theft addresses offline; and what the policy lets through without a human has a daily cap (<code>LEEWAY_MICRO_DAILY_USD</code>, $5 a day by default on an install without an owner key). From 1.5.2: the owner settings (owner key, Telegram owner chat, limits, lists) are anchored at the first start, and a looser setting is held until your owner key or Telegram owner chat confirms it. Defense in depth against an agent on the same machine, not a boundary: only isolation bounds total spend. From 1.5.1, the first npm release with the 1.5.0 work (available from 1.5.0; 1.5.0 itself was not published on npm): <code>leeway-mcp ledger export</code> writes NDJSON, four new columns and a manifest you can sign with your owner key, and <code>leeway-mcp ledger verify-export</code> checks the file against it and a copy of your ledger. Pin your own sanctions list by its hash. Preview: x402 policy rules on what the probes observed over time. Coming from 1.4.0? Upgrade every Leeway process that shares a ledger together. Shipped items say shipped; previews are off by default and say so.</p>
         </header>
         <div class="wn">
           <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/LEDGER_EXPORT.md" target="_blank" rel="noopener">
@@ -394,10 +394,10 @@
             <p><code>leeway-mcp ledger export --format ndjson --out november.ndjson</code> (available from 1.5.0) adds the decision, the approval method, what screening checked and the chain status to every row, with exact totals, and writes a manifest next to the file, signed with your owner key (asked for in a terminal) or the Leeway Verified issuer key; without either it is written unsigned and says so. <code>leeway-mcp ledger verify-export</code> checks the file, the signature and whose key signed it; with a copy of your ledger it rebuilds the export and the file must match it byte for byte.</p>
             <span class="wn__btn">How export works →</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.2.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.5.2</em></span>
-            <b class="wn__title">1.5.2: release notes</b>
-            <p>Still 36 tools. No new dependency. <b>Upgrading:</b> start 1.5.2 first with the settings you mean to keep, and give every MCP client and the firewall the same <code>LEEWAY_OWNER_PUBKEY</code> and Telegram bot. <b>Coming from 1.4.0:</b> upgrade every Leeway process that shares a ledger together; the CSV export gained four columns after the old 14, and the summary line of <code>--out</code> changed. Nothing in the ledger, the policy file or the config has to change.</p>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.3.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.5.3</em></span>
+            <b class="wn__title">1.5.3: release notes</b>
+            <p>Still 36 tools. No new dependency. <b>Upgrading:</b> on an install without an owner key, micro-payments past $5 a day now ask for approval: set <code>LEEWAY_MICRO_DAILY_USD</code> before the first 1.5.3 start to keep more, and upgrade every process that shares a state folder together. <b>From 1.5.2:</b> start it first with the settings you mean to keep, and give every MCP client and the firewall the same <code>LEEWAY_OWNER_PUBKEY</code> and Telegram bot. <b>Coming from 1.4.0:</b> upgrade every Leeway process that shares a ledger together; the CSV export gained four columns after the old 14, and the summary line of <code>--out</code> changed. Nothing in the ledger, the policy file or the config has to change.</p>
             <span class="wn__go">Release notes ↗</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCREENING.md" target="_blank" rel="noopener">
@@ -875,7 +875,7 @@
           </div>
           <div class="glass glass--c" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" fill="currentColor"/></svg>
-            <b>36</b><span>MCP tools in v1.5.2</span>
+            <b>36</b><span>MCP tools in v1.5.3</span>
           </div>
           <div class="glass glass--r" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z" fill="currentColor"/></svg>
@@ -984,7 +984,7 @@
         <div class="ascent-stats reveal">
           <div><b>Phases 3, 4 + 6</b><span>in progress</span></div>
           <div><b id="msDone">0</b><span>of <span id="msTotal">0</span> listed milestones shipped</span></div>
-          <div><b>v1.5.2</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
+          <div><b>v1.5.3</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
           <div class="ascent-stats__bar"><span>Milestones checked off below</span><i><em id="msBar" style="--p:0%"></em></i><small id="msPct">0%</small></div>
         </div>
 
@@ -1150,9 +1150,15 @@
           <p class="sec-sub">What actually shipped, newest first. Every entry links to the source.</p>
         </header>
         <div class="news news--log corners-outer reveal">
-          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.2.md" target="_blank" rel="noopener">
+          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.3.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
             <div class="post__img" aria-hidden="true"><canvas class="post-art" data-art="net"></canvas></div>
+            <h3>Leeway 1.5.3: session recap in approval requests, a malicious-address list, a daily cap on what passes without a human</h3>
+            <p class="post__text">When a payment after a budget session needs you, the request shows what that session already bought: the count, the total and the last items. A bundled malicious-address list (FBI IC3 and the MyEtherWallet darklist) denies a flagged payee offline, next to the OFAC list. <code>LEEWAY_MICRO_DAILY_USD</code> caps what the policy lets through without a human each UTC day: $5 by default on an install without an owner key, anchored with the owner settings. Follow-ups to 1.5.2: a removed owner key cannot be confirmed from Telegram, one owner alert per identical held change a day, and a custom ledger path says at every start that rewind protection is off. Still 36 tools.</p>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>
+          </a>
+          <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.2.md" target="_blank" rel="noopener">
+            <span class="chip">Release</span>
             <h3>Leeway 1.5.2: owner settings anchored; loosening held until the owner confirms</h3>
             <p class="post__text">The first start anchors the owner settings: the owner key, the Telegram owner chat, the limits and the lists. A tighter setting applies at once; a looser one, such as a raised limit or a swapped owner key, is held until your owner key or Telegram owner chat confirms it, with a warning, an owner alert and a failing <code>doctor</code>. The owner state is checked against the ledger, a reset stays loud until you accept it, and with a Telegram owner chat the ledger head is pinned there. Defense in depth against an agent on the same machine, not a boundary: only isolation bounds total spend. Pin <code>LEEWAY_OWNER_PUBKEY</code> in every MCP client and the firewall. Still 36 tools.</p>
             <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-16">[December 16, 2026]</time></div>
