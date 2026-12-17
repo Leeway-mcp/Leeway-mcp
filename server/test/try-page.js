@@ -10,7 +10,8 @@
 //   - in a real browser, when puppeteer-core and Chrome are on this machine (D:\leeway-tmp\shot): both paths clicked
 //     through (mouse and keyboard, with and without reduced motion), every terminal line derivable from the chosen run,
 //     the ids switched to that run, no request outside the page's own server, no script error, no horizontal scroll at
-//     390 px. Screenshots go to $TRY_PAGE_SHOTS when it is set.
+//     390 px. Screenshots go to $TRY_PAGE_SHOTS when it is set; $TRY_PAGE_CHROME names
+//     the browser (for example chrome-headless-shell) when the installed Chrome refuses remote debugging.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -134,7 +135,11 @@ for (const [name, src] of [['index.html', index], ['docs.html', docs]]) check(`$
 /* ---------------- in a browser ---------------- */
 let puppeteer = null;
 try { puppeteer = createRequire('D:/leeway-tmp/shot/package.json')('puppeteer-core'); } catch { puppeteer = null; }
-const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'].find((p) => fs.existsSync(p));
+// TRY_PAGE_CHROME picks the browser: branded Chrome 136 and later can refuse --remote-debugging-port ("DevTools remote
+// debugging requires a non-default data directory", even with --user-data-dir), so the launch waits for a WS endpoint that
+// never comes; chrome-headless-shell (Chrome for Testing) has no such rule
+const chrome = [process.env.TRY_PAGE_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'].find((p) => p && fs.existsSync(p));
+const headless = /headless[-_]shell/i.test(chrome ?? '') ? 'shell' : true;
 if (!puppeteer || !chrome) console.log('  (no browser run: puppeteer-core or Chrome not found)');
 else await browserRun();
 
@@ -169,7 +174,7 @@ async function browserRun() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-try-page-chrome-'));
   try {
     await withRenderLock(async () => {
-      const browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: profile, args: ['--no-first-run', '--no-sandbox', '--disable-gpu', '--disable-extensions'], timeout: 60_000 });
+      const browser = await puppeteer.launch({ executablePath: chrome, headless, userDataDir: profile, args: ['--no-first-run', '--no-sandbox', '--disable-gpu', '--disable-extensions'], timeout: 60_000 });
       try {
         await walk(browser, origin, { width: 1440, height: 900, decision: 'approve', via: 'click', reduced: false, shots });
         await walk(browser, origin, { width: 390, height: 844, decision: 'deny', via: 'keyboard', reduced: true, shots });
