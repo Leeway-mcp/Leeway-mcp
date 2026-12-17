@@ -288,13 +288,15 @@ const mandateEndedSeen = new Set();
 const ALL_AGENTS = Symbol('all agents');
 const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), mono: true, micro: null, mp: null });
 const isMicro = (e, micro) => e.valueUsd > 0 && e.valueUsd <= micro;
-// a micro-payment the policy let through on its own: no owner approval, grant, session or intent mandate covered it
-// (what LEEWAY_MICRO_DAILY_USD caps; 1.5.3)
-const isOwnMicro = (e, micro) => isMicro(e, micro) && !e.grant && !e.session && !e.mandate && !e.approval && (e.approvedBy == null || e.approvedBy === 'policy');
-// the sum of a slot's own micro-payments for the micro-allowance in force, kept up to date as entries are added
-function ownMicroSum(s, micro) {
-  if (s.msMicro !== micro) { s.msMicro = micro; s.ms = 0; s.msLen = 0; }
-  for (let i = s.msLen; i < s.list.length; i++) if (isOwnMicro(s.list[i], micro)) s.ms += s.list[i].valueUsd;
+// a spend the policy let through on its own: no owner approval, grant, session or intent mandate covered it (what
+// LEEWAY_MICRO_DAILY_USD caps; 1.5.3). Counted whatever the micro-allowance is now: lowering the allowance must not empty
+// the day's count (review P2-1). With approval required, each was a micro-payment when it was made; one made while
+// approval was off counts too (stricter)
+const isOwnSpend = (e) => e.valueUsd > 0 && !e.grant && !e.session && !e.mandate && !e.approval && (e.approvedBy == null || e.approvedBy === 'policy');
+// the sum of a slot's own spends, kept up to date as entries are added
+function ownMicroSum(s) {
+  if (s.ms == null) { s.ms = 0; s.msLen = 0; }
+  for (let i = s.msLen; i < s.list.length; i++) if (isOwnSpend(s.list[i])) s.ms += s.list[i].valueUsd;
   s.msLen = s.list.length;
   return s.ms;
 }
@@ -2104,7 +2106,7 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   }
   for (const e of pending) count(e);
   // the day's micro-payments the policy let through on its own (LEEWAY_MICRO_DAILY_USD), in-flight micro claims included
-  let microSpent = s ? ownMicroSum(s, policy.microAllowanceUsd) : 0;
+  let microSpent = s ? ownMicroSum(s) : 0;
   for (const e of pendingToday) if (isMicro(e, policy.microAllowanceUsd)) microSpent += e.valueUsd;
   return {
     day, byCounterparty,

@@ -96,6 +96,17 @@ const DAY = `
   check('no owner key but the LEEWAY_UNKEYED_OWNER opt-out (the agent can grant itself anything): the default is the daily limit', r.cap === 50, JSON.stringify(r).slice(0, 200));
 }
 {
+  // review P2-1: lowering the micro-allowance (a tightening, applied at once) must not empty the day's count
+  const H = scratch('stepdown');
+  const r1 = script(H.env, `${DAY}
+    for (let i = 1; i <= 5; i++) P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'm', policy: { decision: 'allow' }, now: at(i) });
+    console.log(JSON.stringify(out));`);
+  const r2 = script({ ...H.env, LEEWAY_MICRO_ALLOWANCE_USD: '0.99' }, `${DAY}
+    out.next = q(0.99, 6); out.budget = P.agentBudget(null, at(6));
+    console.log(JSON.stringify(out));`);
+  check('$5 of $1 micro-payments, then the micro-allowance lowered to $0.99: the day still counts $5 and a $0.99 micro-payment needs a human', !r1.error && r2.next?.d === 'needs_approval' && r2.budget?.microSpentTodayUsd === 5, JSON.stringify(r2).slice(0, 300));
+}
+{
   const H = scratch('noapproval');
   const r = script({ ...H.env, LEEWAY_REQUIRE_APPROVAL: 'false' }, `${DAY}
     for (let i = 1; i <= 5; i++) P.record({ valueUsd: 1, counterparty: '0x' + '2'.repeat(40), memo: 'm', policy: { decision: 'allow' }, now: at(i) });
@@ -150,7 +161,56 @@ const ownerRecords = (h) => { try { return fs.readFileSync(path.join(h, '.leeway
   let s = await serve(H.env);
   const pinEnv = { ...H.env, LEEWAY_OWNER_PUBKEY: pub };
   s = await serve(pinEnv);
-  check('the first owner key of an unkeyed install: the default follows it to the daily limit without a held change of its own', s.budget?.microDailyUsd === 50 && !/LEEWAY_MICRO_DAILY_USD/.test(s.err), `${JSON.stringify(s.budget?.microDailyUsd)} ${(s.err.match(/[^\n]*MICRO_DAILY[^\n]*/) ?? [''])[0].slice(0, 200)}`);
+  check('the first owner key of an unkeyed install: the default follows it to the daily limit without a held change of its own', s.budget?.microDailyUsd === 50 && !/HELD[^\n]*LEEWAY_MICRO_DAILY_USD/.test(s.err), `${JSON.stringify(s.budget?.microDailyUsd)} ${(s.err.match(/[^\n]*MICRO_DAILY[^\n]*/) ?? [''])[0].slice(0, 200)}`);
+  const recs = ownerRecords(H.h);
+  check('... the move is recorded in the "adopted" record and said in its WARNING, not labelled "tightened" (review P3-2)', recs.some((r) => r.kind === 'adopted' && r.state.limits.microDailyUsd === 50) && !recs.some((r) => r.kind === 'tightened' && r.state.limits.microDailyUsd === 50) && /first owner key[^\n]*micro daily cap \(LEEWAY_MICRO_DAILY_USD\) moves from \$5 to \$50/.test(s.err), recs.map((r) => `${r.kind}:${r.state?.limits?.microDailyUsd}`).join(' '));
+}
+
+/* ---------- an older version's start on a folder 1.5.3 anchored (review P1-1) ---------- */
+// What a 1.5.2 start writes: a `tightened` record whose state lacks the fields 1.5.2 does not know (the micro daily cap),
+// the ledger entry with its head, and the copies outside the state folder. 1.5.3 must start after it, keep what it
+// anchored, and its next record must follow the older record's hash (so the older version still folds the chain).
+const OLDER_START = `
+  const O = await import('SRC/ownerstate.js'); const P = await import('SRC/policy.js'); const A = await import('SRC/anchorstore.js');
+  const { records } = O.readRecords(); const f = O.fold(records);
+  const s = JSON.parse(JSON.stringify(f.accepted)); delete s.limits.microDailyUsd; delete s.limits.microDailyDefault; DROP
+  const r = { v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(s), state: s };
+  fs.appendFileSync(O.ownerStateFile, JSON.stringify(r) + '\\n');
+  const g = O.fold([...records, r]);
+  P.recordEvent('owner_state_changed', { target: g.head, reason: 'tightened (older version)' });
+  A.writeOwnerCopy(P.stateFiles.ledgerLog, [...records, r]);
+  console.log(JSON.stringify({ to: r.to, head: g.head, folded: g.heads.has(g.head) }));`;
+const olderStart = (env, drop = '') => script(env, `import fs from 'node:fs';\n${OLDER_START.replace('DROP', drop)}`);
+for (const [label, extra, first, again, want] of [
+  ['default unkeyed', {}, {}, {}, 5],
+  ['default keyed', { LEEWAY_OWNER_PUBKEY: pub }, {}, {}, 50],
+  ['explicit 2', {}, { LEEWAY_MICRO_DAILY_USD: '2' }, { LEEWAY_MICRO_DAILY_USD: '2' }, 2],
+  ['keyed explicit 20', { LEEWAY_OWNER_PUBKEY: pub }, { LEEWAY_MICRO_DAILY_USD: '20' }, { LEEWAY_MICRO_DAILY_USD: '20' }, 20],
+]) {
+  const H = scratch(`older-${label.replace(/ /g, '-')}`);
+  const env = { ...H.env, ...extra };
+  await serve({ ...env, ...first });
+  const o = olderStart(env);
+  const s = await serve({ ...env, ...again });
+  const recs = ownerRecords(H.h), last = recs.at(-1);
+  check(`[${label}] 1.5.3, then an older version's start, then 1.5.3: it starts, the cap stays $${want}, its next record follows the older record`, !o.error && s.budget?.microDailyUsd === want && !/refusing to start/.test(s.err) && (last.to === o.to || last.from === o.to), `${o.error ?? ''} ${JSON.stringify(s.budget?.microDailyUsd)} ${(s.err.match(/[^\n]*(refusing|does not match)[^\n]*/) ?? [''])[0].slice(0, 300)}`);
+  if (label === 'explicit 2') {
+    // the explicit cap survives the older start: dropping the setting afterwards is a raise (2 -> 5), held
+    const d = await serve(H.env);
+    check(`[${label}] ... the explicit cap survives the older start: dropping LEEWAY_MICRO_DAILY_USD after it is held (2 -> 5)`, d.budget?.microDailyUsd === 2 && /HELD[^\n]*LEEWAY_MICRO_DAILY_USD 2 -> 5/.test(d.err), (d.err.match(/[^\n]*(HELD|refusing)[^\n]*/) ?? [''])[0].slice(0, 300));
+  }
+}
+{
+  // generic: a field added by any later version is inherited the same way (a future anchored limit, a future top-level part)
+  const r = script(scratch('future').env, `
+    const O = await import('SRC/ownerstate.js');
+    const base = { v: 1, owner: { mode: 'strict', key: null }, telegram: null, limits: { dailyLimitUsd: 50, futureCapUsd: 3, denylist: [] }, execution: { enabled: false, chains: [] }, future: { on: true } };
+    const older = { v: 1, owner: { mode: 'strict', key: null }, telegram: null, limits: { dailyLimitUsd: 40, denylist: [] }, execution: { enabled: false, chains: [] } };
+    const a = { v: 1, at: 'x', kind: 'anchor', state: base, hash: O.stateHash(base) };
+    const t = { v: 1, at: 'y', kind: 'tightened', from: O.stateHash(base), to: O.stateHash(older), state: older };
+    const f = O.fold([a, t]);
+    console.log(JSON.stringify({ heads: f.heads.size, hash: f.acceptedHash === t.to, cap: f.accepted.limits.futureCapUsd, daily: f.accepted.limits.dailyLimitUsd, future: f.accepted.future, ignored: f.ignored.length }));`);
+  check('fold: a record without a field a later version added keeps the accepted value (limits and top level), applies what it does change, and keeps its own hash', r.heads === 2 && r.hash && r.cap === 3 && r.daily === 40 && r.future?.on === true && r.ignored === 0, JSON.stringify(r));
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });

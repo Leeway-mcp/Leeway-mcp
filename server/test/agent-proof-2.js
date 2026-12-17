@@ -55,7 +55,9 @@ function script(env, code) {
   try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `${r.stdout}${r.stderr}`.slice(-800) }; }
 }
 const ledgerLines = (H) => { try { return fs.readFileSync(path.join(H.d, 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-const SPEND3 = `import { record } from 'SRC/policy.js'; for (let i = 0; i < 3; i++) record({ valueUsd: 5, counterparty: 'shop.example', memo: 'x' });`;
+// three $1 spends the policy let through on its own: they stay under the $5 micro daily cap an unkeyed install has since
+// 1.5.3, so the later "spending goes on" checks test the rewind, not the cap
+const SPEND3 = `import { record } from 'SRC/policy.js'; for (let i = 0; i < 3; i++) record({ valueUsd: 1, counterparty: 'shop.example', memo: 'x' });`;
 // The red team's rewind, done thoroughly: keep entry `keep`, rewrite ledger.head.json AND the head copies outside the state
 // folder to it (everything a same-user agent can reach without the bot token)
 function rewindAll(H, keep = 1) {

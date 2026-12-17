@@ -202,7 +202,7 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   const journal = (H, id) => {
     fs.mkdirSync(H.d, { recursive: true });
     const pending = path.join(H.d, 'ledger.pending.jsonl');
-    fs.writeFileSync(pending, JSON.stringify({ id, spec: { at: new Date().toISOString(), valueUsd: 20, counterparty: 'shop.example', memo: 'journalled' } }) + '\n');
+    fs.writeFileSync(pending, JSON.stringify({ id, spec: { at: new Date().toISOString(), valueUsd: 4, counterparty: 'shop.example', memo: 'journalled' } }) + '\n');
     fs.mkdirSync(`${pending}.ids`, { recursive: true });
     fs.writeFileSync(path.join(`${pending}.ids`, id), '');
     return pending;
@@ -210,7 +210,7 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   const H1 = home('journal-ok');
   const p1 = journal(H1, 'P0123456789abcdef');
   const r1 = script(H1.env, `import { journalStatus, evaluate } from 'SRC/policy.js'; const d = evaluate({ valueUsd: 0.5, merchant: 'shop.example' }); console.log(JSON.stringify({ s: journalStatus(), d: d.decision }));`);
-  check('control: a journalled spend with its line in place reaches the ledger, its id marker is removed, spending goes on', r1.s?.problem === null && ledgerLines(H1).some((e) => e.journaled === 'P0123456789abcdef' && e.valueUsd === 20) && !fs.existsSync(path.join(`${p1}.ids`, 'P0123456789abcdef')) && r1.d === 'allow', JSON.stringify(r1).slice(0, 200));
+  check('control: a journalled spend with its line in place reaches the ledger, its id marker is removed, spending goes on', r1.s?.problem === null && ledgerLines(H1).some((e) => e.journaled === 'P0123456789abcdef' && e.valueUsd === 4) && !fs.existsSync(path.join(`${p1}.ids`, 'P0123456789abcdef')) && r1.d === 'allow', JSON.stringify(r1).slice(0, 200));
   const H2 = home('journal-cut');
   const p2 = journal(H2, 'P00000000000000aa');
   fs.writeFileSync(p2, ''); // the agent deletes the line before any process drained it

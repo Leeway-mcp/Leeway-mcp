@@ -242,10 +242,31 @@ export function readRecords(file = ownerStateFile) {
  * unprotected change (opt-out anchored) or a proven confirmation of a held record (once, at the head it was held at)
  * moves it; anything else is ignored (and listed).
  */
+// A record written by an older Leeway (1.5.3 review P1-1): its state lacks the fields added since (the micro daily cap in
+// 1.5.3, and any later anchored setting). A field the state lacks entirely, at the top level or inside `limits` or
+// `execution`, is taken from the state accepted before it, for the comparison and for the limits in force: an older
+// version cannot have changed a setting it does not know, and the value an owner anchored survives (a plain skip would
+// let one start of an older version drop an anchored cap). The record keeps its own hash (`to`), so the chain the older
+// version wrote, and the next record's `from`, still match. Never looser than the accepted state.
+const NESTED = ['limits', 'execution'];
+export function inheritMissing(acc, s) {
+  if (!acc || !s || typeof s !== 'object') return { state: s, fields: [] };
+  const out = { ...s }, fields = [];
+  for (const k of Object.keys(acc)) if (!(k in s)) { out[k] = acc[k]; fields.push(k); }
+  for (const n of NESTED) {
+    const a = acc[n], b = s[n];
+    if (!a || typeof a !== 'object' || Array.isArray(a) || !b || typeof b !== 'object' || Array.isArray(b) || !(n in s)) continue;
+    const miss = Object.keys(a).filter((k) => !(k in b));
+    if (miss.length) { out[n] = { ...b, ...Object.fromEntries(miss.map((k) => [k, a[k]])) }; fields.push(...miss.map((k) => `${n}.${k}`)); }
+  }
+  return { state: fields.length ? out : s, fields };
+}
+
 export function fold(records, { tgNow = telegramIdentity() } = {}) {
   let acc = null, accHash = null, anchor = null, head = null, anchorHead = null;
   const heldByNonce = new Map(), rejected = new Set(), used = new Set(), withdrawn = new Set(), ignored = [], history = [], heads = new Set();
-  const take = (r, s, how) => { acc = s; accHash = stateHash(s); head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null }); };
+  // `hash`: the hash the record wrote (`to`), which differs from stateHash(s) when fields were inherited (inheritMissing)
+  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null }); };
   const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) && !withdrawn.has(r.nonce) ? h : null; };
   for (const r of records) {
     const s = r.state;
@@ -257,10 +278,12 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
     if (!acc) { ignored.push({ r, why: 'before the anchor' }); continue; }
     if (r.kind === 'rejected') { const h = answers(r); if (h && proofOk(acc, changePayload(h, 'reject'), r.proof, tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
     if (!validState(s) || r.from !== accHash || stateHash(s) !== r.to) { ignored.push({ r, why: 'does not follow the anchored state' }); continue; }
-    if (r.kind === 'tightened' && !looser(acc, s).length) take(r, s, 'tightened');
-    else if (r.kind === 'adopted' && adoptable(acc, s) && !looser({ ...acc, owner: s.owner }, s).length) take(r, s, 'adopted');
-    else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && s.owner.mode === 'opt-out') take(r, s, 'unprotected');
-    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && proofOk(acc, changePayload(answers(r)), r.proof, tgNow)) { used.add(r.nonce); take(r, s, `confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`); }
+    const { state: m, fields } = inheritMissing(acc, s);
+    const how = (x) => (fields.length ? `${x} (written by an older version; kept: ${fields.join(', ')})` : x);
+    if (r.kind === 'tightened' && !looser(acc, m).length) take(r, m, how('tightened'), r.to);
+    else if (r.kind === 'adopted' && adoptable(acc, m) && !looser({ ...acc, owner: m.owner }, m).length) take(r, m, how('adopted'), r.to);
+    else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && m.owner.mode === 'opt-out') take(r, m, how('unprotected'), r.to);
+    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && proofOk(acc, changePayload(answers(r)), r.proof, tgNow)) { used.add(r.nonce); take(r, m, how(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`), r.to); }
     else ignored.push({ r, why: r.kind === 'confirmed' && used.has(r.nonce) ? 'a replayed confirmation' : `an unproven ${r.kind ?? 'record'}` });
   }
   // the held records that wait at the current head (a change held earlier, before the state moved, is stale)
@@ -379,27 +402,33 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     }
   }
   let acc = f.accepted;
-  if (stateHash(acc) !== curHash) {
+  if (f.acceptedHash !== curHash) {
     let items = looser(acc, cur);
     if (items.length && adoptable(acc, cur)) {
       const s = { ...acc, owner: cur.owner };
-      add({ v: 1, at, kind: 'adopted', from: stateHash(acc), to: stateHash(s), state: s });
-      warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it. If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md`);
+      // the micro daily cap at its default follows the owner key (1.5.3): recorded in the adoption itself, not as a
+      // "tightened" record (review P3-2), and never above the anchored daily limit
+      const la = acc.limits ?? {}, lc = cur.limits ?? {};
+      const microMoves = la.microDailyDefault === true && lc.microDailyDefault === true && lc.microDailyUsd != null
+        && Math.min(lc.microDailyUsd, la.dailyLimitUsd ?? Infinity) !== la.microDailyUsd;
+      if (microMoves) s.limits = { ...la, microDailyUsd: Math.min(lc.microDailyUsd, la.dailyLimitUsd ?? Infinity) };
+      add({ v: 1, at, kind: 'adopted', from: f.acceptedHash, to: stateHash(s), state: s });
+      warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it.${microMoves ? ` With it, the default micro daily cap (LEEWAY_MICRO_DAILY_USD) moves from $${la.microDailyUsd} to $${s.limits.microDailyUsd}.` : ''} If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md`);
       f = fold(records); acc = f.accepted; items = looser(acc, cur);
       if (record) { recordEvent('owner_key_anchored', { reason: `first owner key ${fp(cur.owner.key)} accepted (no owner key or Telegram owner chat to confirm it)` }); recordHead('owner_state_changed', f.head, `adopted the first owner key ${fp(cur.owner.key)}`); }
     }
     if (!items.length) {
-      if (stateHash(acc) !== curHash) {
-        add({ v: 1, at, kind: 'tightened', from: stateHash(acc), to: curHash, state: cur }); f = fold(records); acc = f.accepted;
+      if (f.acceptedHash !== curHash) {
+        add({ v: 1, at, kind: 'tightened', from: f.acceptedHash, to: curHash, state: cur }); f = fold(records); acc = f.accepted;
         if (record) recordHead('owner_state_changed', f.head, `tightened: ${describe(cur)}`);
       }
     } else if (acc.owner.mode === 'opt-out' && cur.owner.mode === 'opt-out') {
-      add({ v: 1, at, kind: 'unprotected', from: stateHash(acc), to: curHash, state: cur });
+      add({ v: 1, at, kind: 'unprotected', from: f.acceptedHash, to: curHash, state: cur });
       warnings.push(`applied without confirmation because ${UNKEYED_ENV}=${UNKEYED_VALUE} is anchored (nothing is protected): ${items.join('; ')}`);
       f = fold(records); acc = f.accepted;
       if (record) recordHead('owner_state_changed', f.head, `unprotected (opt-out anchored): ${items.join('; ')}`);
     } else {
-      const from = stateHash(acc), id = changeId(from, curHash);
+      const from = f.acceptedHash, id = changeId(from, curHash);
       if (![...f.held.values()].some((h) => h.change === id && h.to === curHash)) {
         // held at this head with a fresh nonce: a change held again after the state moved on is a new held record (a new
         // ledger entry and alert, hands-on review P3-1), and only a confirmation of this record moves the state
@@ -430,7 +459,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   }
   // what the file holds (without the records this process only computed): the state a confirmation must answer
   const fRec = fold(records.filter((r) => !r.computedHere));
-  const view = (ff) => (r) => ({ change: r.change, nonce: r.nonce, base: r.base, at: r.at, items: looser(ff.accepted, r.state), from: r.from, to: r.to, state: r.state, rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) });
+  const view = (ff) => (r) => ({ change: r.change, nonce: r.nonce, base: r.base, at: r.at, items: looser(ff.accepted, inheritMissing(ff.accepted, r.state).state), from: r.from, to: r.to, state: r.state, rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) });
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
   const effective = held.length ? stricterOf(f.accepted, cur) : cur;
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
@@ -503,7 +532,7 @@ export function unpinnedCustomLedger(ev = null, e = env) {
 export function describe(s) {
   const o = s.owner.mode === 'key' ? `owner key ${fp(s.owner.key)}` : s.owner.mode === 'opt-out' ? `no owner key, ${UNKEYED_ENV}=${UNKEYED_VALUE}` : 'no owner key';
   const l = s.limits ?? {};
-  return `${o} · Telegram owner chat ${s.telegram ? 'on' : 'none'} · $${l.perTxLimitUsd}/tx, $${l.dailyLimitUsd}/day, micro $${l.microAllowanceUsd}, approval ${l.requireApproval ? 'required' : 'off'} · execution ${s.execution?.enabled ? (s.execution.chains.join(', ') || 'no chain') : 'off'}`;
+  return `${o} · Telegram owner chat ${s.telegram ? 'on' : 'none'} · $${l.perTxLimitUsd}/tx, $${l.dailyLimitUsd}/day, micro $${l.microAllowanceUsd}${l.microDailyUsd != null ? ` (≤ $${l.microDailyUsd}/day)` : ''}, approval ${l.requireApproval ? 'required' : 'off'} · execution ${s.execution?.enabled ? (s.execution.chains.join(', ') || 'no chain') : 'off'}`;
 }
 // nothing anchored can confirm a change: no owner key and no Telegram owner chat (a strict install without either)
 const noConfirmer = (acc) => acc.owner.mode !== 'key' && acc.telegram == null;
