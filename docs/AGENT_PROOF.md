@@ -41,15 +41,21 @@ The caps become a lock only when a second keyholder holds what the agent does no
 What the agent alone can still do, when it is its own owner (no second keyholder):
 - create the owner key, approve, grant and start sessions for itself, raise its limits and confirm the change with its
   own key or Telegram chat;
-- read the agent wallet key and sign without Leeway, or rewrite Leeway's files and ledger.
+- read the agent wallet key and sign without Leeway, or rewrite Leeway's files and ledger;
+- turn the bundled payee lists off in the server's environment (`LEEWAY_SANCTIONS=off`, `LEEWAY_MALICIOUS_LIST=off`):
+  recorded in every spend and said at every start, not held.
 
-What still holds even then, because no approval covers it:
-- the payee checks below (OFAC SDN, the bundled malicious-address list, GoPlus flags, your denylist): the agent can sign
-  itself a bigger allowance, but Leeway will not pay a listed or flagged address;
+What still holds even then:
 - the record: every grant, approval, held change and anchored owner state is in the hash-chained ledger and the owner
-  state file, and `ledger export --sign owner` makes it checkable by others. It is an honest diary, not a lock;
+  state file; `ledger export --sign owner` makes it checkable. It is an honest diary, not a lock;
+- your anchored denylist;
+- the payee lists (OFAC SDN, the bundled malicious-address list) only while the agent cannot change the server's
+  environment: `LEEWAY_SANCTIONS=off` and `LEEWAY_MALICIOUS_LIST=off` are environment settings, recorded in every
+  spend but not held (since 1.5.3 every start prints a WARNING while one is off). A GoPlus flag is a deny; a GoPlus
+  lookup that fails asks a human, which a self-owning agent can be;
 - without any owner key (and without `LEEWAY_UNKEYED_OWNER`), the micro-allowance pays at most $5 a day without a human
-  (`LEEWAY_MICRO_DAILY_USD`, since 1.5.3; with an owner key the default is the daily limit).
+  (`LEEWAY_MICRO_DAILY_USD`, since 1.5.3), until something creates the first owner key: that key is accepted with a
+  WARNING, and the default becomes the daily limit.
 
 The exact setup that closes it is the table above: the human creates the owner key before the agent has a shell and
 pins it, approvals go to the human's Telegram owner chat, and Leeway runs where the agent's user cannot reach it.
@@ -405,6 +411,8 @@ These hold for every spend, whoever approves it:
   denied, even inside the micro allowance; a lookup that fails gives `needs_approval`. Since 1.5.3 also the bundled
   malicious-address list (offline, FBI IC3 PSA I-022625-PSA and the MyEtherWallet darklist): a hit is a deny on every
   layer, recorded with the list digest in every spend ([SCREENING.md](SCREENING.md#malicious-address-list)).
+  Both bundled lists are environment settings, not anchored with the owner state: `LEEWAY_SANCTIONS=off` or
+  `LEEWAY_MALICIOUS_LIST=off` applies at the next start, with a WARNING at every start while it is off.
 - **Your own `LEEWAY_DENYLIST`**, and an extra list pinned by SHA-256 (`LEEWAY_SANCTIONS_FILE`).
 - **The fallback when a feed misses an address: `LEEWAY_NEW_RECIPIENT=deny`** (preview). It refuses any recipient
   the agent has never paid before, whatever the feeds say. `approve` sends first payments to a human instead. See
