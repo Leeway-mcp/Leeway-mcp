@@ -6,6 +6,13 @@
       "chat": "@leewaymcp",
       "message_id": null,
       "manual": true
+    },
+    "1.5.1": {
+      "at": "2026-12-15T17:33:56.000Z",
+      "chat": "@leewaymcp",
+      "message_id": 36,
+      "manual": true,
+      "note": "no separate release post: the burn post (message 36) says leeway-mcp 1.5.1 is on npm"
     }
   }
 }
