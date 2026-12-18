@@ -158,8 +158,12 @@ in the ledger (`owner_state_anchored`, `owner_state_changed`) with a hash of the
 - when no copy matches either, the server refuses to start, and doctor names the fix;
 - a file the ledger has no entry for is moved aside and the settings are anchored again, with a WARNING;
 - a record with a setting Leeway never writes (a limit that is not a number or is out of range, a flag, list or mode of
-  another type) is never taken. Since 1.5.3 the start moves it to `ledger.owner.jsonl.invalid`, with a WARNING and an
-  `owner_state_restored` entry, so 1.5.2 (which took such records) does not read it either.
+  another type) is never taken. 1.5.3 and 1.6.0 check the same settings with the same ranges, so they take the same
+  records and agree on the owner state head. Since 1.5.3 the start moves such a record to `ledger.owner.jsonl.invalid`,
+  with a WARNING and an `owner_state_restored` entry, so 1.5.2 (which took such records) does not read it either. If
+  the move cannot be made, the record stays ignored and the WARNING names the path and the error. If 1.5.2 recorded a
+  change on top of such a record, the server refuses to start: stop running 1.5.2 on that state folder and run
+  `leeway-mcp owner-state reset` (a backup of the owner state file lacks that change too).
 
 On a ledger that already has entries, anchoring again gives a WARNING and an `owner_state_anchored` ledger entry, which
 the exported ledger shows. This is also what the first 1.5.2 start does on an existing install. A new owner state for a
