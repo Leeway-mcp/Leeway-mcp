@@ -231,6 +231,71 @@ for (const [label, extra, first, again, want] of [
   check('fold: a record without a field a later version added keeps the accepted value (limits and top level), applies what it does change, and keeps its own hash', r.heads === 2 && r.hash && r.cap === 3 && r.daily === 40 && r.future?.on === true && r.ignored === 0, JSON.stringify(r));
 }
 
+/* ---------- two processes sharing a ledger: a decision taken after waiting for the ledger lock (1.5.3) ---------- */
+// A hold another process opens while this one waits for the ledger lock is stamped later than the `now` read before the
+// wait; the decision under the lock must still count it (micro daily cap, daily limit, counterparty budget, Safe hourly cap).
+for (const [label, limits, why] of [
+  ['micro daily cap', { LEEWAY_DAILY_LIMIT_USD: '5', LEEWAY_PER_TX_LIMIT_USD: '1', LEEWAY_MICRO_ALLOWANCE_USD: '0.5', LEEWAY_MICRO_DAILY_USD: '0.6', LEEWAY_REQUIRE_APPROVAL: 'true' }, /micro daily cap/],
+  ['daily limit', { LEEWAY_DAILY_LIMIT_USD: '0.6', LEEWAY_PER_TX_LIMIT_USD: '1', LEEWAY_MICRO_ALLOWANCE_USD: '0', LEEWAY_REQUIRE_APPROVAL: 'false' }, /daily budget/],
+]) {
+  const H = scratch(`lockwait-${label.replace(/ /g, '-')}`);
+  const env = { ...H.env, ...limits, LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_HARD_CAP_USD: '5', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_NEW_RECIPIENT: 'off', LEEWAY_COUNTERPARTY_LIMITS: 'cp.example=0.6' };
+  const r = script(env, `
+    import fs from 'node:fs';
+    import { spawn } from 'node:child_process';
+    const P = await import('SRC/policy.js');
+    const claimsFile = process.env.HOME + '/.leeway-mcp/ledger.claims.json';
+    const claims = () => { try { return JSON.parse(fs.readFileSync(claimsFile, 'utf8')).claims; } catch { return []; } };
+    const out = {};
+    const prior = P.evaluate({ valueUsd: 0.4, merchant: 'api.example' });
+    out.prior = prior.decision;
+    // a real wait: a second process holds the ledger lock, reserves $0.40 (stamped after this one's now) and lets go
+    const holder = process.argv[1] + '.holder.mjs';
+    fs.writeFileSync(holder, "const P = await import('SRC/policy.js'); P.withLock(() => { process.stdout.write('held\\\\n'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); const r = P.reserveSpend(P.evaluate({ valueUsd: 0.4, merchant: 'api.example' }), 0.4); process.stdout.write((r.claim ? 'claimed' : 'refused') + '\\\\n'); });");
+    const h = spawn(process.execPath, [holder], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] });
+    let hout = '';
+    const closed = new Promise((ok) => h.on('close', ok));
+    await new Promise((ok) => h.stdout.on('data', (d) => { hout += d; if (/held/.test(hout)) ok(); }));
+    const asked = Date.now();
+    const w = P.reserveSpend(prior, 0.4);
+    out.waitedMs = Date.now() - asked;
+    await closed;
+    out.holder = hout.trim().split(/\\s+/).at(-1);
+    out.waited = { claim: Boolean(w.claim), decision: w.policy?.decision, reasons: w.policy?.reasons };
+    for (const c of claims()) P.releaseClaim(c.id);
+    // the same with a now read before another reservation was made (the form the hands-on review reproduced)
+    const t0 = Date.now() - 50;
+    const tA = Date.now();
+    const a = P.reserveSpend(prior, 0.4, tA);
+    const b = P.reserveSpend(prior, 0.4, t0);
+    out.stale = { a: Boolean(a.claim), b: Boolean(b.claim), decision: b.policy?.decision };
+    out.stamp = claims().find((c) => c.id === a.claim)?.at === tA; // a hold keeps the time it was asked with
+    for (const c of claims()) P.releaseClaim(c.id);
+    // an intent mandate's reservation: the counterparty budget (never waived) sees the hold opened meanwhile
+    const cpPrior = P.evaluate({ valueUsd: 0.4, merchant: 'cp.example' });
+    const t1 = Date.now() - 50;
+    const c1 = P.reserveSpend(cpPrior, 0.4, Date.now());
+    const m = P.claimMandate({ prior: cpPrior, valueUsd: 0.4, now: t1, pick: () => ({ mandate: 'MTEST', reason: 'covered' }) });
+    out.mandate = { first: Boolean(c1.claim), claim: Boolean(m.claim), why: m.refused?.[0]?.why ?? '' };
+    for (const c of claims()) P.releaseClaim(c.id);
+    // a Safe proposal slot: the hourly cap counts a proposal recorded after this one's now
+    const safe = '0x' + '5'.repeat(40);
+    const t2 = Date.now() - 50;
+    P.recordSafeProposal({ safeTxHash: '0x' + 'ab'.repeat(32), safe, chain: 'base', nonce: 0, usd: 0, decision: 'allow', now: Date.now() });
+    const s = P.reserveSafeProposal({ safe, chain: 'base', onchainNonce: 1, maxPerHour: 1, now: t2 });
+    out.safe = s.refused ? 'refused' : 'slot';
+    if (s.slot) P.releaseSafeSlot(s.slot);
+    out.verified = P.verifyLedger().ok;
+    console.log(JSON.stringify(out));`);
+  check(`[${label}] the first $0.40 is allowed`, r.prior === 'allow', JSON.stringify(r).slice(0, 400));
+  check(`[${label}] a reservation decided after waiting for the ledger lock sees the $0.40 hold another process opened meanwhile: $0.80 against $0.60 is not reserved`, r.holder === 'claimed' && r.waitedMs >= 300 && r.waited?.claim === false && r.waited.decision === 'needs_approval' && r.waited.reasons.some((x) => why.test(x)), JSON.stringify(r).slice(0, 600));
+  check(`[${label}] ... and with a now read before the other hold was opened`, r.stale?.a === true && r.stale.b === false && r.stale.decision === 'needs_approval', JSON.stringify(r.stale));
+  check(`[${label}] ... a hold keeps the time it was asked with`, r.stamp === true, JSON.stringify(r).slice(0, 300));
+  check(`[${label}] ... an intent mandate's reservation counts it against the counterparty budget too`, r.mandate?.first === true && r.mandate.claim === false && /never waives:.*above daily budget for cp\.example/.test(r.mandate.why), JSON.stringify(r.mandate));
+  check(`[${label}] ... a Safe proposal slot counts a proposal recorded meanwhile against the hourly cap`, r.safe === 'refused', JSON.stringify(r).slice(0, 300));
+  check(`[${label}] ... the ledger verifies`, r.verified === true);
+}
+
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${passed + failed} micro daily cap checks FAILED` : `\nall ${passed} micro daily cap checks passed`);
 process.exit(failed ? 1 : 0);

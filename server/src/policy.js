@@ -2947,19 +2947,37 @@ function matchGrant(c, key, valueUsd, now, agentId = null) {
     .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0] ?? null;
 }
 
+// The time a decision taken under the ledger lock is made at (1.5.3: two processes sharing one ledger). stateAt,
+// policyHistory and recentSafeProposals count only what is stamped at or before the decision time, and a hold another
+// process opened while this one waited for the lock is stamped with that process's time, later than a `now` read before
+// the wait: deciding at that `now` missed it, so both could pass the same limit. The decision time therefore moves on by
+// the wait (`entered`: the clock when the caller asked, before the lock), and a `now` near the clock (what every caller
+// passes outside tests) is never earlier than the clock read once the lock is held. A `now` far from the clock (a test
+// replaying another day) keeps its place, moved on by the wait only. What is written keeps the `now` it was asked with
+// (a hold's stamp, a ledger entry's time): an earlier stamp is only counted sooner by the decisions after it.
+const NEAR_CLOCK_MS = 30_000;
+function lockedNow(now, entered) {
+  const n = new Date(now ?? NaN).getTime(), clock = Date.now();
+  if (!Number.isFinite(n)) return clock;
+  const t = n + Math.max(0, clock - entered);
+  return Math.abs(entered - n) <= NEAR_CLOCK_MS ? Math.max(t, clock) : t;
+}
+
 /**
  * Re-checks a grant right before signing and reserves `valueUsd` of its room. The check and the reservation
  * happen under the cross-process ledger lock, against the ledger and every process's open claims.
  * @returns {string|false} a claim id to pass to record() (or releaseClaim()), or false if the grant no longer covers it
  */
 export function claimGrant(id, valueUsd, now = Date.now(), agentId = null) {
+  const entered = Date.now();
   const g = readGrants().find((x) => x.id === id);
   if (!g || !(valueUsd > 0) || !sameAgent(g, agentId)) return false; // another agent's grant is never claimed
   if (!(Date.now() < Date.parse(g.expiresAt))) return false; // the real clock, whatever `now` says
   return withLock(() => {
     if (!sync().lines) importLegacy();
+    if (!(Date.now() < Date.parse(g.expiresAt))) return false; // again once the lock is held: it may have ended meanwhile
     const claims = readClaims();
-    const v = grantView(g, sync(), now, claims);
+    const v = grantView(g, sync(), lockedNow(now, entered), claims);
     if (v.status !== 'active' || v.remainingUsd < valueUsd || (v.maxUsdPerTx != null && valueUsd > v.maxUsdPerTx)) return false;
     const claim = { id: 'C' + randomBytes(6).toString('hex'), grant: id, ...(agentId != null && { agent: String(agentId) }), usd: Number(valueUsd), who: g.counterparty, at: Date.now(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
@@ -2976,19 +2994,21 @@ export function claimGrant(id, valueUsd, now = Date.now(), agentId = null) {
  * @returns {{claim?: string, grant?: string, policy: object}} `claim` when it is still allowed, otherwise the new evaluation
  */
 export function reserveSpend(prior, valueUsd, now = Date.now()) {
-  try { return reserveLocked(prior, valueUsd, now); } catch (e) {
+  try { return reserveLocked(prior, valueUsd, now, Date.now()); } catch (e) {
     if (e?.code !== 'ELOCKBUSY') throw e;
     // the ledger lock could not be taken: refused, never reserved without it (fail closed)
     return { policy: { ...(prior && typeof prior === 'object' ? prior : {}), grant: undefined, session: undefined, mandate: undefined, decision: 'deny', reasons: [...(Array.isArray(prior?.reasons) ? prior.reasons : []), `${e.message}: the spend was refused rather than reserved without the lock; retry`] } };
   }
 }
-function reserveLocked(prior, valueUsd, now) {
+function reserveLocked(prior, valueUsd, now, entered) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
+    // decided at the time the lock was taken (lockedNow): holds other processes opened while this one waited count
+    const t = lockedNow(now, entered);
     // multi-agent mode: re-evaluated for the same agent (its own budget, velocity and grants), never without one
     // the parties of the original decision (x402 pay-to, token recipients), for the policy file's party budgets; screening
     // stays as it was here (screen: the counterparty only: the original decision screened the parties it had to)
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], screen: [], ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], screen: [], ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now: t };
     // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
@@ -3568,8 +3588,13 @@ export const mandateLedgerOk = () => sessionLedgerOk(readLog());
  * @returns {{claim?: string, mandate?: string, policy?: object, refused?: {mandate?: string, why: string}[]}}
  */
 export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
+  const entered = Date.now();
   return withLock(() => {
     if (!sync().lines) importLegacy();
+    // decided at the time the lock was taken (lockedNow): holds other processes opened while this one waited count. The
+    // hold below keeps the time it was asked with
+    const asked = now;
+    now = lockedNow(asked, entered);
     const c = sync();
     if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
     // the re-evaluation below sees only the counterparty: a look-alike the first evaluation found among the parties
@@ -3593,13 +3618,13 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     const day = dayOf(new Date(now).getTime());
     const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
     if (round(today + (Number(valueUsd) || 0)) > policy.intentDailyCapUsd) return { refused: [{ why: `$${Number(valueUsd) || 0} is above what is left today of the daily cap for mandate-covered spending ($${today.toFixed(2)} of $${policy.intentDailyCapUsd}, LEEWAY_INTENT_DAILY_CAP_USD)` }], policy: p };
-    const r = pick((id) => mandateUsageIn(c, claims, String(id)));
+    const r = pick((id) => mandateUsageIn(c, claims, String(id)), now);
     if (!r?.mandate) return { refused: r?.refused?.length ? r.refused : [{ why: 'no active mandate covers this' }], policy: p };
     const covered = { ...p, decision: 'allow', reasons: [r.reason], ...(p.decision === 'needs_approval' && { coveredReasons: p.reasons }), mandate: r.mandate };
     // layers 2 and 3 (tighten only): the policy file and the radar pause apply to the mandate's decision as well
     const layered = radarLayer(policyLayer(covered, args), args);
     if (layered.decision !== 'allow') return { refused: [{ mandate: r.mandate, why: `the mandate covers it, but ${layered.radarPause ? 'the spend radar pause' : 'the policy file'} tightens the decision: ${layered.reasons.filter((x) => !p.reasons.includes(x)).join('; ') || layered.reasons.join('; ')}` }], policy: layered };
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, mandate: r.mandate, policy: layered };
   });
@@ -3629,11 +3654,13 @@ const writeSlots = (slots) => fs.writeFileSync(slotsFile, JSON.stringify({ slots
  * @returns {{slot: string, nonce: number} | {refused: string}}
  */
 export function reserveSafeProposal({ safe, chain, onchainNonce, pendingNonces = [], maxPerHour, now = Date.now() }) {
+  const entered = Date.now();
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const t = new Date(now).getTime();
     const slots = readSlots();
-    if (recentSafeProposals(HOUR_MS, t) + slots.length >= maxPerHour) return { refused: `more than ${maxPerHour} Safe proposals in the last hour (LEEWAY_MAX_TX_PER_HOUR): nothing was proposed` };
+    // counted at the time the lock was taken (lockedNow): a proposal another process recorded while this one waited counts
+    if (recentSafeProposals(HOUR_MS, lockedNow(now, entered)) + slots.length >= maxPerHour) return { refused: `more than ${maxPerHour} Safe proposals in the last hour (LEEWAY_MAX_TX_PER_HOUR): nothing was proposed` };
     const sf = String(safe).toLowerCase(), base = BigInt(onchainNonce);
     let nonce = base;
     const above = (n) => { try { const b = BigInt(n); if (b >= base && b + 1n > nonce) nonce = b + 1n; } catch { /* not a nonce */ } };

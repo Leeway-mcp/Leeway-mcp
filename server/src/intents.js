@@ -477,11 +477,12 @@ export function coverByMandate(fact, prior, now = Date.now()) {
   const value = Number(fact.valueUsd) || 0; // unrounded: the spend is re-evaluated and charged at its exact value
   return claimMandate({
     prior, valueUsd: value, now,
-    pick: (usage) => {
+    // `at`: the time claimMandate decides at, once it holds the ledger lock (later than `now` by the wait)
+    pick: (usage, at = now) => {
       const refused = [];
       for (const i of cands.sort((a, b) => Date.parse(a.validUntil) - Date.parse(b.validUntil))) {
         const u = usage(i.id);
-        const st = statusOf(i, now, u);
+        const st = statusOf(i, at, u);
         if (st !== 'active') { refused.push({ mandate: i.id, why: `mandate is ${st}` }); continue; }
         const miss = scopeMismatch(i.scope, fact);
         if (miss) { refused.push({ mandate: i.id, why: miss }); continue; }
