@@ -231,8 +231,9 @@ jobs:
           npm run test:crew-watch
           npm run test:crew-m45
           npm run test:ops
-      - name: "Burn payment and Radar bot tests (offline: fake Robinhood Chain RPC and Bot API)"
+      - name: "Burn snapshot, burn payment and Radar bot tests (offline: the homepage burn figures, fake Robinhood Chain RPC and Bot API)"
         working-directory: community
         run: |
+          npm run test:burns
           npm run test:payments
           npm run test:radar-bot

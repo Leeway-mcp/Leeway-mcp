@@ -76,6 +76,33 @@ export async function readBurns({ rpcUrl = RPC, fetchImpl = globalThis.fetch } =
   };
 }
 
+/**
+ * The homepage's static burn figures (shown before its script runs) for a burns.json document, computed exactly as
+ * server/scripts/check-site-claims.mjs (check 4) computes them: the percent of totalSupply (to 0.01%), whole tokens
+ * burned and the number of burns.
+ */
+export function indexFallback(d) {
+  const pct = (Number(BigInt(d.burned) * 1000000n / BigInt(d.totalSupply)) / 10000).toFixed(2) + '%';
+  return { pct, total: (BigInt(d.burned) / 10n ** 18n).toLocaleString('en-US'), count: String(d.count) };
+}
+/** site/index.html with its five static burn figures set from `d`. Throws unless each one is found exactly once. */
+export function withIndexFallback(html, d) {
+  const f = indexFallback(d);
+  const spots = [
+    ['heroBurnPct', /(id="heroBurnPct">)[^<]*(<)/, f.pct],
+    ['burnTotal', /(id="burnTotal">)[^<]*(<)/, f.total],
+    ['burnPct', /(id="burnPct">)[^<]*(<)/, f.pct],
+    ['burnCount', /(id="burnCount">)[^<]*(<)/, f.count],
+    ['burns__bar', /(class="burns__bar"[^>]*><span style="--p:)[^"]*(")/, f.pct],
+  ];
+  for (const [name, re, value] of spots) {
+    const n = (html.match(new RegExp(re.source, 'g')) ?? []).length;
+    if (n !== 1) throw new Error(`site/index.html: the burn figure ${name} appears ${n} times (expected once): update it by hand`);
+    html = html.replace(re, (_, a, b) => `${a}${value}${b}`);
+  }
+  return html;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const i = process.argv.indexOf('--out');
@@ -85,4 +112,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(out, JSON.stringify(d, null, 2) + '\n');
   const tok = (w) => (Number(BigInt(w) / 10n ** 14n) / 1e4).toLocaleString('en-US');
   console.log(`${d.count} burns · ${tok(d.burned)} LEEWAY · ${(d.burnedBps / 100).toFixed(2)}% of supply → ${path.relative(root, out)}`);
+  // the site's own snapshot: the homepage's static figures go with it in the same commit (check-site-claims check 4
+  // fails CI on main when only burns.json moves, as it did for burn #22)
+  if (i < 0) {
+    const index = path.join(root, 'site', 'index.html');
+    const before = fs.readFileSync(index, 'utf8'), after = withIndexFallback(before, d);
+    if (after !== before) { fs.writeFileSync(index, after); console.log(`static burn figures in ${path.relative(root, index)} updated: commit it with burns.json`); }
+  }
 }
