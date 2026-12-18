@@ -9,6 +9,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     strategy:
+      # both Node versions run to the end: a failure on one must not cancel the other and hide its result
+      fail-fast: false
       matrix:
         node: [18, 22]
     steps:
@@ -95,6 +97,13 @@ jobs:
         run: node test/scan-repo.js
       - name: "Leeway scan action (offline: throwaway repositories with this checkout's engine)"
         run: node --test actions/leeway-scan/test/action.test.mjs
+      - name: "Workflow static checks (offline: release and registry jobs, id-token allowlist, nightly templates)"
+        # these pin the exact action SHAs, so an action bump (Dependabot) fails here and not first at release time
+        working-directory: server
+        run: |
+          node test/release-workflow.js
+          node test/workflow-id-token.js
+          node test/templates-workflow.js
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
   policy-check-pinned-engine:
@@ -148,6 +157,7 @@ jobs:
   python-guard:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
     steps:
