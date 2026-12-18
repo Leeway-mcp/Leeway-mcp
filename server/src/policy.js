@@ -2049,7 +2049,13 @@ function readLog() {
 }
 
 // In-flight spends (claims) at or before `t`, shaped like ledger entries (the agent a claim was made for included).
-const pendingOf = (claims, t, agent = undefined) => claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(x.agent != null && { agentId: String(x.agent) }) }));
+// `open`: a hold (a reservation, not a journalled spend) that is still open. record() writes its spend at the time it is
+// called, which is after now, so an open hold is a spend of today whatever day it was asked on (1.5.3 review r2, F1): a
+// hold asked before 00:00 UTC and decided after it, or decided before it and recorded after it, counts in today's totals.
+// A journalled spend keeps its own time in the ledger (journalSpend), so it counts on its own day.
+const pendingOf = (claims, t, agent = undefined) => claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(x.agent != null && { agentId: String(x.agent) }), ...(!x.journal && { open: true }) }));
+// The in-flight spends that count on UTC day `day`: the open holds, and the journalled spends of that day
+const pendingOn = (pending, day) => pending.filter((e) => e.open || e.day === day);
 
 /**
  * The spends the policy file's budgets look at for a decision at `t`: every ledger spend on the last `days` UTC days
@@ -2058,7 +2064,10 @@ const pendingOf = (claims, t, agent = undefined) => claims.filter((x) => typeof 
  */
 function policyHistory(c, t, days, claims = readClaims()) {
   const keys = new Set(Array.from({ length: Math.max(1, days) }, (_, i) => dayOf(t - i * 24 * HOUR_MS)));
-  return [...[...keys].flatMap((d) => c.byDay.get(d) ?? []), ...pendingOf(claims, t).filter((e) => keys.has(e.day))];
+  // an open hold counts at the decision time: its spend is recorded at or after it (pendingOf), so a hold asked before
+  // 00:00 UTC (or a policy file's local midnight) counts in the day, week or month the decision is made in
+  const at = new Date(t).toISOString(), day = dayOf(t);
+  return [...[...keys].flatMap((d) => c.byDay.get(d) ?? []), ...pendingOf(claims, t).map((e) => (e.open ? { ...e, at, day } : e)).filter((e) => keys.has(e.day))];
 }
 const contexts = [new WeakMap(), new WeakMap()]; // [single-agent, multi-agent]: ledger entry -> its action context
 const contextOf = (e, multiAgent) => {
@@ -2078,10 +2087,12 @@ export const policyMultiAgent = () => { try { return Boolean(agentRegistryOn());
 function stateAt(c, now, claims = readClaims(), agent = undefined) {
   const t = new Date(now).getTime(), day = dayOf(t);
   const key = agent === undefined ? ALL_AGENTS : agentOf({ agentId: agent === '' ? null : agent });
-  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }) }));
+  const pending = pendingOf(claims, t, agent).map(({ agentId, ...e }) => e); // eslint-disable-line no-unused-vars
   const slotOf = (d) => c.dayAgg.get(d)?.get(key);
   const s = slotOf(day);
-  const pendingToday = pending.filter((e) => e.day === day);
+  // every open hold counts today, whatever day it was asked on (pendingOf): a decision after 00:00 UTC sees the holds of
+  // requests asked before it (lockedNow) and of spends decided before it and recorded after it
+  const pendingToday = pendingOn(pending, day);
   let spent = s ? s.sum : 0;
   for (const e of pendingToday) spent += e.valueUsd;
   const byCounterparty = {};
@@ -2957,7 +2968,8 @@ function matchGrant(c, key, valueUsd, now, agentId = null) {
 // the wait (`entered`: the clock when the caller asked, before the lock), and a `now` near the clock (what every caller
 // passes outside tests) is never earlier than the clock read once the lock is held. A `now` far from the clock (a test
 // replaying another day) keeps its place, moved on by the wait only. What is written keeps the `now` it was asked with
-// (a hold's stamp, a ledger entry's time): an earlier stamp is only counted sooner by the decisions after it.
+// (a hold's stamp, a ledger entry's time): an earlier stamp is only counted sooner by the decisions after it, and an open
+// hold stamped on an earlier UTC day still counts in today's totals (pendingOf: review r2, F1).
 const NEAR_CLOCK_MS = 30_000;
 function lockedNow(now, entered) {
   const n = new Date(now ?? NaN).getTime(), clock = Date.now();
