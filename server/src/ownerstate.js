@@ -61,19 +61,20 @@ export const LOWER = {
   sessionDailyCapUsd: 'LEEWAY_SESSION_DAILY_CAP_USD', intentMaxHours: 'LEEWAY_INTENT_MAX_HOURS', intentMaxUsd: 'LEEWAY_INTENT_MAX_USD',
   intentDailyCapUsd: 'LEEWAY_INTENT_DAILY_CAP_USD', microDailyUsd: 'LEEWAY_MICRO_DAILY_USD',
 };
-// 1.6.0's setting where a HIGHER value is stricter: the reservation TTL (LEEWAY_RESERVATION_TTL_SECONDS, default 900 s; a
+// 1.6.0's setting where a HIGHER value is stricter: the reservation TTL (a 1.6.0 setting, default 900 s; a
 // state holds it only when it differs from the default). This version neither applies nor shows it, and never writes it:
 // it reads it in a record only to take exactly the records 1.6.0 takes, so both stay on the same owner state head on one
 // state folder (review r3, R3-1). A record 1.6.0 writes names the fields it leaves out at their default in `knows`
 // (there a missing TTL is the default); a record without `knows` (1.5.x) cannot have changed it (readState). The same
 // code as 1.6.0's HIGHER, KNOWS, keepUnknown and readState; only 1.6.0 compares it in `looser` (higherLooser here)
 const RESERVATION_TTL_DEFAULT_SECONDS = 900; // 1.6.0 policy.js
-export const HIGHER = { reservationTtlSeconds: { env: 'LEEWAY_RESERVATION_TTL_SECONDS', def: RESERVATION_TTL_DEFAULT_SECONDS } };
+// (its setting is not named here: this version does not read it, and config.env would refuse it as an unknown key)
+export const HIGHER = { reservationTtlSeconds: { name: "1.6.0's reservation TTL", def: RESERVATION_TTL_DEFAULT_SECONDS } };
 const higherOf = (l, k) => { const v = l?.[k]; return typeof v === 'number' && Number.isFinite(v) ? v : HIGHER[k].def; };
 export const KNOWS = Object.keys(HIGHER).map((k) => `limits.${k}`);
 const knownOf = (r) => (Array.isArray(r?.knows) ? r.knows.filter((x) => KNOWS.includes(x)) : []);
 // how `b` lowers a HIGHER setting of `a` (what 1.6.0's `looser` says of it), as sentences
-const higherLooser = (a, b) => Object.entries(HIGHER).filter(([k]) => higherOf(b?.limits, k) < higherOf(a?.limits, k)).map(([k, { env: name }]) => `${name} ${higherOf(a?.limits, k)} -> ${higherOf(b?.limits, k)}`);
+const higherLooser = (a, b) => Object.entries(HIGHER).filter(([k]) => higherOf(b?.limits, k) < higherOf(a?.limits, k)).map(([k, { name }]) => `${name} ${higherOf(a?.limits, k)} -> ${higherOf(b?.limits, k)}`);
 const NEW_RECIPIENT_ORDER = ['deny', 'approve', 'off']; // strictest first
 // caps whose default is the daily limit (policy.js)
 const DERIVED = ['grantMaxUsd', 'sessionDailyCapUsd', 'intentMaxUsd', 'intentDailyCapUsd'];

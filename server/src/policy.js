@@ -157,8 +157,8 @@ export const policy = {
 // value an invalid setting fails closed to (0) is in it too. An owner state record with a number outside its range or of
 // another type is not accepted (ownerstate.js invalidSetting), and applyOwnerState never puts such a value in force: it
 // fails closed (failClosed). The same ranges as 1.6.0, so both versions accept the same owner state records (review r2,
-// F2), including the one 1.6.0 anchors and this version does not use: the reservation TTL (LEEWAY_RESERVATION_TTL_SECONDS,
-// whole seconds from 60 to 86400 in 1.6.0). This version only checks it in a record, so that a record 1.6.0 sets aside
+// F2), including the one 1.6.0 anchors and this version does not use: the reservation TTL (a 1.6.0
+// setting, whole seconds from 60 to 86400). This version only checks it in a record, so that a record 1.6.0 sets aside
 // is set aside here too and both stay on the same owner state head (review r3, R3-1).
 export const ANCHORED_RANGES = Object.freeze({
   dailyLimitUsd: USD_RANGE, perTxLimitUsd: USD_RANGE, hardCapUsd: USD_RANGE, microAllowanceUsd: USD_RANGE, microDailyUsd: USD_RANGE,
