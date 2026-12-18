@@ -1,6 +1,6 @@
 # Release checklist: Leeway MCP 1.5.3 (owner steps, in order)
 
-Prepared on branch `release/1.5.3` (`2986e3d`), on top of `main` `4e08556` (the 1.5.2 release with its `INTEGRITY` pin `ab5e9eb`, tag `v1.5.2`, the post-publish pins `cb430e1` and the 1.5.1 `announced.json` entry). On it: the 1.5.3 fixes and additions (merge of `fix/fight-walls`, `2b8c6c6`), the session recap in approval requests (`b8f544d`), the release commit "Release 1.5.3 (unreleased)" (`231f4df`) and three release-candidate fixes (`26d1935` try transcript, `25b4068` try-page browser, `2986e3d` site copy of sanctions-core and the parity test). npm `latest` is **1.5.2** (published 2026-12-16). The version fields say **1.5.3**; the dates are still placeholders (`2026-12-XX`, `(unreleased)`) and are filled in at step 2.
+Prepared on branch `release/1.5.3` (release candidate `2986e3d`, then the review fixes named below), on top of `main` `4e08556` (the 1.5.2 release with its `INTEGRITY` pin `ab5e9eb`, tag `v1.5.2`, the post-publish pins `cb430e1` and the 1.5.1 `announced.json` entry). On it: the 1.5.3 fixes and additions (merge of `fix/fight-walls`, `2b8c6c6`), the session recap in approval requests (`b8f544d`), the release commit "Release 1.5.3 (unreleased)" (`231f4df`), three release-candidate fixes (`26d1935` try transcript, `25b4068` try-page browser, `2986e3d` site copy of sanctions-core and the parity test), this checklist (`da3eae7`), and the fixes from the hands-on reviews of 2026-12-17 and 2026-12-18: `14b1a16` (ledger-lock limits decided at the time the lock was taken), `a6d0932` (the micro daily cap kept on 1.5.2 confirmations; non-finite counterparty budgets refused), and the round-2 fixes listed in step 0 (open holds counted across 00:00 UTC, owner state records with a setting Leeway never writes ignored and set aside, owner-facing wording). npm `latest` is **1.5.2** (published 2026-12-16). The version fields say **1.5.3**; the dates are still placeholders (`2026-12-XX`, `(unreleased)`) and are filled in at step 2.
 
 Everything below runs on the owner's machine with the owner's accounts. Nothing here has been pushed, tagged, published or deployed. Ship only on the owner's explicit call, after a hands-on review (step 0).
 
@@ -20,13 +20,16 @@ The 1.5.2 run is recorded in `D:\leeway-review\review-152\PUBLISH-NOW-1.5.2.md`,
   - keep `main`'s `actions/` pins and its site data apart from the 1.5.3 changes.
 
   Then rerun `check-site-claims` and the community supply and digest tests.
-- [ ] **Hands-on review** of the release candidate by a reviewer agent that runs it, not only one that reads the diff. The 2026-12-17 run in `D:\leeway-review\final-153` (suites, claims, an upgrade from a 1.5.2 state folder, the pack dry run) has logs but no written verdict yet. Record the verdict and any notes here. Fix blockers on this branch and rerun.
+- [ ] **Hands-on review** of the release candidate by a reviewer agent that runs it, not only one that reads the diff.
+  - Round 1 (2026-12-17, `D:\leeway-review\final-153`): fixed in `14b1a16` and `a6d0932`.
+  - Round 2 (2026-12-18, `D:\leeway-review\final-153\r2\REVIEW-153-r2.md`, on `a6d0932`): NEEDS FIXES, F1 (holds across 00:00 UTC), F2 (an owner state record with limits that are not numbers), F3 (owner-facing text). Fixed on this branch after `a6d0932`: `5b727da` (open holds counted in today's totals across 00:00 UTC), `89ea1f8` (owner state records with a setting Leeway never writes ignored and set aside; limits fail closed; owner-facing wording) and the commit with these notes (CHANGELOG, v1.5.3.md, AGENT_PROOF.md, THREAT_MODEL.md, this checklist); the fix run and its logs are in `D:\leeway-review\fix153b`.
+  - A new hands-on review of the branch head is still needed: record its verdict here. Fix blockers on this branch and rerun.
 - [ ] **Owner's call** to release 1.5.3.
 
 ## 1. Before release day
 
 - [ ] **Tests on the release commit** (rerun after any change). From `server/`, run the suites of `node scripts/run-tests.mjs --list` one at a time, with `LEEWAY_CONFIG=none` and `LEEWAY_UNKEYED_OWNER=agent-can-approve`. On a small machine, run at least these:
-  - `micro-daily`, `allowlist-micro`, `malicious-list`, `session-recap`;
+  - `micro-daily`, `day-boundary`, `owner-state-invalid`, `allowlist-micro`, `malicious-list`, `session-recap`;
   - `agent-proof`, `agent-proof-2`, `agent-proof-3`, `owner-key`, `config-hardening`;
   - `channels`, `mcp-apps-cards`, `ledger-export`, `ledger-export-manifest`;
   - `execution`, `grants`, `firewall`, `claude-plugin`, `scan`;
