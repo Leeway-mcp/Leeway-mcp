@@ -31,7 +31,7 @@ Safety rules built in:
 
    Then delete any repository-level `TELEGRAM_BOT_TOKEN` (Settings > Secrets and variables > Actions), so the token is only available to jobs the environment admits. A repository secret still works, without that restriction.
 
-Without the secret the workflow prints a notice ("TELEGRAM_BOT_TOKEN is not set") and succeeds, so nothing fails.
+Without the secret the workflow **fails** on a release that should be announced ("Telegram announcement NOT posted", also in the job summary), so a missing token is never a green run that posted nothing (1.5.2 went unannounced that way). A version announced by hand is listed in `community/announce/announced.json` in the tagged commit: the run skips it (green, "announced by hand" in the summary) without looking at the token. Pre-release versions are skipped as before.
 
 ## Release flow (automatic)
 

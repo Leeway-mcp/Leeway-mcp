@@ -10,7 +10,10 @@ name: Announce release on Telegram
 #
 # The job runs in the GitHub environment "telegram": the owner can restrict that environment to v* tags (and main,
 # for manual runs) and keep TELEGRAM_BOT_TOKEN there instead of in the repository secrets (community/announce/README.md).
-# No secret TELEGRAM_BOT_TOKEN: the job prints a notice and succeeds (nothing posted).
+# No secret TELEGRAM_BOT_TOKEN on a release that should be announced: the job FAILS with "Telegram announcement NOT
+# posted" (a red run, not a green one that posted nothing: 1.5.2 went unannounced that way). A version announced by hand
+# is listed in community/announce/announced.json in the tagged commit and is skipped before the token is looked at;
+# pre-release versions are skipped too. Every outcome (posted, skipped and why, not posted) is one line in the job summary.
 # Optional secret TELEGRAM_CHAT (a @channel or a numeric chat id) overrides the channel.
 #
 # Double posts: this workflow writes nothing to the repository (contents: read). After a post it uploads an artifact
@@ -55,13 +58,12 @@ jobs:
       contents: read
       actions: read # list this repository's artifacts and runs: the marker an earlier run left after posting
     steps:
-      - name: "Version and token check"
+      - name: "Version check"
         id: v
         env:
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
-          HAS_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
         run: |
           if [ "$EVENT" = "push" ]; then V="${REF_NAME#v}"; else V="${INPUT_VERSION#v}"; fi
           if ! printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
@@ -72,22 +74,44 @@ jobs:
           case "$V" in
             *-*)
               echo "::notice title=Telegram announcement skipped::$V is a pre-release; only versions that become npm latest are announced."
+              echo "Telegram: skipped, $V is a pre-release." >> "$GITHUB_STEP_SUMMARY"
               echo "go=false" >> "$GITHUB_OUTPUT"
               exit 0 ;;
           esac
-          if [ "$HAS_TOKEN" != "true" ]; then
-            echo "::notice title=Telegram announcement skipped::The secret TELEGRAM_BOT_TOKEN is not set, so nothing was posted for $V. Add it to the \"telegram\" environment (or the repository secrets); see community/announce/README.md."
-            echo "go=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           echo "go=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.v.outputs.go == 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # the main check below needs the history of main
-      - name: "The commit is on main"
+      - name: "Announced by hand, or token missing?"
+        # A version listed in community/announce/announced.json (of the tagged commit) was announced by hand: skipped,
+        # green. Otherwise the token must be there: a release that should be announced and cannot be fails the run, so
+        # a missing secret is never a green run that posted nothing.
+        id: gate
         if: steps.v.outputs.go == 'true'
+        env:
+          V: ${{ steps.v.outputs.version }}
+          HAS_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
+        run: |
+          if node -e '
+            const [v] = process.argv.slice(1);
+            const a = JSON.parse(require("fs").readFileSync("community/announce/announced.json", "utf8")).announced || {};
+            process.exit(Object.prototype.hasOwnProperty.call(a, v) ? 0 : 1);
+          ' "$V"; then
+            echo "::notice title=Telegram announcement skipped::$V is listed in community/announce/announced.json (announced by hand)."
+            echo "Telegram: skipped, $V is listed in community/announce/announced.json (announced by hand)." >> "$GITHUB_STEP_SUMMARY"
+            echo "post=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::error title=Telegram announcement NOT posted::The secret TELEGRAM_BOT_TOKEN is not set, so leeway-mcp $V was not announced. Add it to the \"telegram\" environment (or the repository secrets) and re-run this job, or announce by hand and list $V in community/announce/announced.json (community/announce/README.md)."
+            echo "**Telegram: NOT posted.** TELEGRAM_BOT_TOKEN is not set, so leeway-mcp $V was not announced. Add the secret and re-run, or announce by hand and list $V in community/announce/announced.json." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "post=true" >> "$GITHUB_OUTPUT"
+      - name: "The commit is on main"
+        if: steps.gate.outputs.post == 'true'
         run: |
           git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
@@ -95,12 +119,12 @@ jobs:
             exit 1
           fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: steps.v.outputs.go == 'true'
+        if: steps.gate.outputs.post == 'true'
         with:
           node-version: 22
       - name: "Already announced by an earlier run?"
         id: seen
-        if: steps.v.outputs.go == 'true'
+        if: steps.gate.outputs.post == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
@@ -110,6 +134,7 @@ jobs:
           case "$S" in
             seen=posted)
               echo "::notice title=Telegram announcement skipped::$V was already posted by an earlier run of this workflow (artifact telegram-announced-v$V)."
+              echo "Telegram: skipped, $V was already posted by an earlier run (artifact telegram-announced-v$V)." >> "$GITHUB_STEP_SUMMARY"
               echo "seen=true" >> "$GITHUB_OUTPUT" ;;
             seen=maybe)
               if [ "$FORCE" = "true" ]; then
@@ -118,6 +143,7 @@ jobs:
                 echo "force=true" >> "$GITHUB_OUTPUT"
               else
                 echo "::warning title=Telegram announcement skipped::An earlier run may have posted $V (its answer was lost, artifact telegram-maybe-sent-v$V). Check the channel; to post anyway, run this workflow by hand with force."
+                echo "Telegram: skipped, an earlier run may have posted $V (outcome unknown). Check the channel." >> "$GITHUB_STEP_SUMMARY"
                 echo "seen=true" >> "$GITHUB_OUTPUT"
               fi ;;
             seen=none)
@@ -128,7 +154,7 @@ jobs:
           esac
       - name: "Post to Telegram (waits up to 30 min for npm latest)"
         id: post
-        if: steps.v.outputs.go == 'true' && steps.seen.outputs.seen == 'false'
+        if: steps.gate.outputs.post == 'true' && steps.seen.outputs.seen == 'false'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
@@ -146,7 +172,8 @@ jobs:
           node community/announce/announce.mjs "$@" || code=$?
           case "$code" in
             0) echo "posted=true" >> "$GITHUB_OUTPUT" ;;
-            3) echo "::notice title=Telegram announcement skipped::$V is listed in community/announce/announced.json; nothing posted." ;;
+            3) echo "::notice title=Telegram announcement skipped::$V is listed in community/announce/announced.json; nothing posted."
+               echo "Telegram: skipped, $V is listed in community/announce/announced.json." >> "$GITHUB_STEP_SUMMARY" ;;
             4) echo "posted=maybe" >> "$GITHUB_OUTPUT" ;;
             *) exit "$code" ;;
           esac
