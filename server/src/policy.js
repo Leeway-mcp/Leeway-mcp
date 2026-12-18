@@ -48,6 +48,9 @@ function budgets(v) {
       continue;
     }
     const n = Number(raw);
+    // a budget too large to be a number (hundreds of digits) is an error too: it would be written to the owner state as
+    // null, which is not a budget (ownerstate.js accepts only finite numbers there)
+    if (!Number.isFinite(n)) { configErrors.push(`LEEWAY_COUNTERPARTY_LIMITS entry "${p}" is invalid: expected <merchant host or 0x address>=<USD>`); continue; }
     out[name] = name in out ? Math.min(out[name], n) : n;
   }
   return out; // no prototype: a counterparty named "constructor" has no budget unless one is set

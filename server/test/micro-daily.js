@@ -231,6 +231,93 @@ for (const [label, extra, first, again, want] of [
   check('fold: a record without a field a later version added keeps the accepted value (limits and top level), applies what it does change, and keeps its own hash', r.heads === 2 && r.hash && r.cap === 3 && r.daily === 40 && r.future?.on === true && r.ignored === 0, JSON.stringify(r));
 }
 
+/* ---------- a 1.5.2 confirmation never puts an unseen micro daily cap raise in force (1.6.0 re-review P2-1) ---------- */
+// 1.5.2 has no micro daily cap: its CLI and Telegram button never show a raise of it, but its v2 signature binds the whole
+// target state. A decision 1.5.3 writes also carries a signature over the v2 payload plus `shows` (proof.sigShows); one
+// without it is read with the micro daily cap never looser than the accepted one, on the same owner state head.
+{
+  const kp = generateKeyPairSync('ed25519');
+  const kpub = kp.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const kpem = kp.privateKey.export({ format: 'pem', type: 'pkcs8' });
+  const H = scratch('shows');
+  const keyed = { ...H.env, LEEWAY_OWNER_PUBKEY: kpub, LEEWAY_MICRO_DAILY_USD: '5' };
+  const raised = { ...keyed, LEEWAY_DAILY_LIMIT_USD: '100', LEEWAY_MICRO_DAILY_USD: '100' };
+  await serve(keyed);
+  let s = await serve(raised);
+  check('[shows] daily 50 -> 100 and micro 5 -> 100 are held', /HELD[^\n]*LEEWAY_DAILY_LIMIT_USD 50 -> 100; LEEWAY_MICRO_DAILY_USD 5 -> 100/.test(s.err) && s.budget?.microDailyUsd === 5, (s.err.match(/[^\n]*HELD[^\n]*/) ?? [''])[0].slice(0, 240));
+  // the confirmation 1.5.2's CLI writes: the v2 signature only, its record shape, its ledger head and copies
+  const CANON = `const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? \`{\${Object.keys(v).sort().map((k) => \`\${JSON.stringify(k)}:\${canonical(v[k])}\`).join(',')}}\` : JSON.stringify(v ?? null));`;
+  const c = script(raised, `import fs from 'node:fs'; import crypto from 'node:crypto';
+    const O = await import('SRC/ownerstate.js'); const P = await import('SRC/policy.js'); const A = await import('SRC/anchorstore.js');
+    ${CANON}
+    const { records } = O.readRecords(); const f = O.fold(records);
+    const h = [...f.held.values()].at(-1);
+    const key = crypto.createPrivateKey(${JSON.stringify(kpem)});
+    const sig = crypto.sign(null, Buffer.from(canonical(O.changePayload(h))), key).toString('base64');
+    const r = { v: 1, at: new Date().toISOString(), kind: 'confirmed', change: h.change, nonce: h.nonce, from: h.from, to: h.to, state: h.state, via: 'owner', by: 'cli', proof: { via: 'owner', sig } };
+    const forged = { ...r, shows: O.SHOWS, proof: { ...r.proof, sigShows: sig } };
+    const shown = { ...r, shows: O.SHOWS, proof: { ...r.proof, sigShows: crypto.sign(null, Buffer.from(canonical(O.shownPayload(h))), key).toString('base64') } };
+    const g = O.fold([...records, r]), gf = O.fold([...records, forged]), gs = O.fold([...records, shown]);
+    fs.appendFileSync(O.ownerStateFile, JSON.stringify(r) + '\\n');
+    P.recordEvent('owner_state_changed', { target: g.head, reason: 'confirmed (older version)' });
+    A.writeOwnerCopy(P.stateFiles.ledgerLog, [...records, r]);
+    console.log(JSON.stringify({ micro: g.accepted.limits.microDailyUsd, daily: g.accepted.limits.dailyLimitUsd, hash: g.acceptedHash === r.to, moved: g.head !== f.head, how: g.history.at(-1).how, forged: gf.accepted.limits.microDailyUsd, shown: gs.accepted.limits.microDailyUsd }));`);
+  check('[shows] a confirmation without the SHOWS signature (1.5.2) is taken with its own hash, daily 100 in force, the micro daily cap kept at $5', c.micro === 5 && c.daily === 100 && c.hash && c.moved && /confirmed with an older version that cannot show it; kept: limits\.microDailyUsd/.test(c.how), JSON.stringify(c));
+  check('[shows] ... a SHOWS signature that does not verify reads the same; a valid one puts $100 in force', c.forged === 5 && c.shown === 100, JSON.stringify(c));
+  s = await serve(raised);
+  const recs = ownerRecords(H.h), hd = recs.filter((r) => r.kind === 'held').at(-1);
+  check('[shows] the next 1.5.3 start: daily 100, micro $5, the raise held again (from == to), and the WARNING says why', s.budget?.dailyLimitUsd === 100 && s.budget?.microDailyUsd === 5 && hd?.from === hd?.to && /HELD \(not applied; confirmed with an older version that cannot show the micro daily cap\): LEEWAY_MICRO_DAILY_USD 5 -> 100/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 300));
+  const d = script(raised, `import crypto from 'node:crypto';
+    const O = await import('SRC/ownerstate.js');
+    const ev = O.evaluateOwnerState();
+    const h = ev.recordedHeld.at(-1);
+    const res = O.decideChange(h.change, { signer: crypto.createPrivateKey(${JSON.stringify(kpem)}) });
+    const r = O.readRecords().records.at(-1);
+    console.log(JSON.stringify({ res: Boolean(res), shows: r.shows, sigShows: typeof r.proof?.sigShows === 'string', micro: O.fold(O.readRecords().records).accepted.limits.microDailyUsd }));`);
+  check('[shows] confirmed with this version: the record carries `shows` and the SHOWS signature, and $100 is in force', d.res && JSON.stringify(d.shows) === '["limits.microDailyUsd"]' && d.sigShows && d.micro === 100, JSON.stringify(d));
+  s = await serve(raised);
+  check('[shows] ... the next start applies it, nothing held', s.budget?.microDailyUsd === 100 && !/HELD/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [''])[0].slice(0, 200));
+  // a held change whose only difference is a setting this version does not know (a newer version's): said in words, not
+  // offered for confirmation here
+  const u = script(raised, `import fs from 'node:fs'; import crypto from 'node:crypto';
+    const O = await import('SRC/ownerstate.js');
+    const { records } = O.readRecords(); const f = O.fold(records);
+    const st = JSON.parse(JSON.stringify(f.accepted)); st.limits.reservationTtlSeconds = 60;
+    const to = O.stateHash(st);
+    fs.appendFileSync(O.ownerStateFile, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'held', change: O.changeId(f.acceptedHash, to), nonce: crypto.randomBytes(8).toString('hex'), base: f.head, from: f.acceptedHash, to, state: st, items: [] }) + '\\n');
+    const ev = O.evaluateOwnerState();
+    const h = ev.recordedHeld.at(-1);
+    let refused = '';
+    try { O.decideChange(h.change, { signer: crypto.createPrivateKey(${JSON.stringify(kpem)}) }); } catch (e) { refused = e.message; }
+    console.log(JSON.stringify({ items: h.items, unshown: h.unshown === true, line: O.heldLine(h), refused }));`);
+  check('[shows] a held change with only a setting this version cannot show: a readable item, not an empty list, and no confirmation here', u.unshown && /cannot show/.test(u.items?.[0]) && !/\): \./.test(u.line) && /cannot show: confirm it with the version that recorded it/.test(u.refused), JSON.stringify(u).slice(0, 500));
+}
+
+/* ---------- a counterparty budget too large to be a number (1.6.0 re-review P2-2) ---------- */
+{
+  const H = scratch('cp-huge');
+  const r = script({ ...H.env, LEEWAY_COUNTERPARTY_LIMITS: `api.example.com=${'9'.repeat(400)},b.example=2` }, `
+    const C = await import('SRC/config.js'); const P = await import('SRC/policy.js');
+    console.log(JSON.stringify({ errors: C.configErrors.filter((e) => /LEEWAY_COUNTERPARTY_LIMITS/.test(e)).length, cp: Object.keys(P.policy.counterpartyLimits) }));`);
+  check('a counterparty budget of 400 digits is a configuration error (never Infinity, never written to the owner state as null)', r.errors === 1 && JSON.stringify(r.cp) === '["b.example"]', JSON.stringify(r));
+  // what 1.5.2 records for one: a `tightened` record with the budget as null. 1.5.3 takes it and applies $0
+  await serve(H.env);
+  const o = script(H.env, `import fs from 'node:fs';
+    const O = await import('SRC/ownerstate.js'); const P = await import('SRC/policy.js'); const A = await import('SRC/anchorstore.js');
+    const { records } = O.readRecords(); const f = O.fold(records);
+    const s = JSON.parse(JSON.stringify(f.accepted)); delete s.limits.microDailyUsd; delete s.limits.microDailyDefault; s.limits.counterpartyLimits = { 'api.example.com': null };
+    const r = { v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(s), state: s };
+    fs.appendFileSync(O.ownerStateFile, JSON.stringify(r) + '\\n');
+    const g = O.fold([...records, r]);
+    P.recordEvent('owner_state_changed', { target: g.head, reason: 'tightened (older version)' });
+    A.writeOwnerCopy(P.stateFiles.ledgerLog, [...records, r]);
+    const ev = O.evaluateOwnerState(); O.applyOwnerState(ev);
+    console.log(JSON.stringify({ taken: g.head !== f.head, cp: P.policy.counterpartyLimits['api.example.com'], d: P.evaluate({ valueUsd: 0.5, merchant: 'api.example.com' }).decision }));`);
+  check('a 1.5.2 record with a counterparty budget of null is taken (same head) and applied as $0: a payment there asks the owner', o.taken && o.cp === 0 && o.d === 'needs_approval', JSON.stringify(o));
+  const s = await serve(H.env);
+  check('... and the server still starts', s.budget != null && !/refusing to start/.test(s.err), s.err.slice(-300));
+}
+
 /* ---------- two processes sharing a ledger: a decision taken after waiting for the ledger lock (1.5.3) ---------- */
 // A hold another process opens while this one waits for the ledger lock is stamped later than the `now` read before the
 // wait; the decision under the lock must still count it (micro daily cap, daily limit, counterparty budget, Safe hourly cap).

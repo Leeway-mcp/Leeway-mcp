@@ -193,6 +193,18 @@ const validState = (s) => s && typeof s === 'object' && s.owner && ['key', 'stri
  * and never again after the owner state moved on (a replayed confirmation is ignored: hands-on review 1.5.2, P2-c).
  */
 export const changePayload = (r, decision = 'confirm') => ({ t: 'leeway-owner-change', v: 2, decision, change: r.change, from: r.from, to: r.to, nonce: r.nonce, base: r.base });
+/**
+ * The settings a decision's writer shows the owner that 1.5.2 does not: the micro daily cap (1.5.3). 1.5.2 has no micro
+ * daily cap: its `owner-key changes`, `owner-key confirm` and Telegram message never show a raise of it, yet its v2
+ * signature binds the whole target state, so a 1.5.2 confirmation of a change 1.5.3 (or 1.6.0) held could put an unseen
+ * micro daily cap raise in force (1.6.0 re-review P2-1). A decision this version writes carries, next to the v2 signature
+ * 1.5.2 checks (`proof.sig`), a second one over the same payload plus `shows` (`proof.sigShows`, same key or Telegram
+ * attestation). A confirmation without a valid one (1.5.2's CLI or Telegram button) is read with the micro daily cap never
+ * looser than the accepted one (keepUnshown). The marker is the signature, not a field: a line edited to claim it proves
+ * nothing, and one stripped of it only reads stricter. Later versions write the same `sigShows` over this same list.
+ */
+export const SHOWS = ['limits.microDailyUsd'];
+export const shownPayload = (r, decision = 'confirm') => ({ ...changePayload(r, decision), shows: SHOWS });
 function proofOk(acc, payload, proof, tgNow) {
   if (!proof || typeof proof.sig !== 'string') return false;
   try {
@@ -207,6 +219,25 @@ function proofOk(acc, payload, proof, tgNow) {
     }
   } catch { /* malformed */ }
   return false;
+}
+// decision `r` answering held record `h` was written by a version that shows the owner the micro daily cap (SHOWS)
+const shownOk = (acc, h, r, decision, tgNow) => Boolean(r.proof && typeof r.proof === 'object' && typeof r.proof.sigShows === 'string')
+  && proofOk(acc, shownPayload(h, decision), { via: r.proof.via, sig: r.proof.sigShows }, tgNow);
+/**
+ * A confirmation without the SHOWS signature (written by 1.5.2, which cannot show the micro daily cap) is read with the
+ * micro daily cap never looser than in `acc`, the state accepted before it: a looser value (the comparison `looser` makes)
+ * is replaced by the accepted one. A stricter one stays. The record is still taken, with its own hash (`to`): the chain
+ * and its head are what 1.5.2 computes; only the cap in force differs, and a start with the raised cap holds it again,
+ * for a confirmation with a version that shows it.
+ */
+export function keepUnshown(acc, s) {
+  const la = acc?.limits, ls = s?.limits;
+  if (!la || typeof la !== 'object' || !ls || typeof ls !== 'object') return { state: s, fields: [] };
+  const x = la.microDailyUsd, y = ls.microDailyUsd;
+  if (x == null || !(y == null || y > x) || (microAtDefault(acc) && microAtDefault(s))) return { state: s, fields: [] };
+  const lim = { ...ls, microDailyUsd: x };
+  if ('microDailyDefault' in la) lim.microDailyDefault = la.microDailyDefault; else delete lim.microDailyDefault;
+  return { state: { ...s, limits: lim }, fields: ['limits.microDailyUsd'] };
 }
 /**
  * Whether going from `acc` (anchored) to `s` removes the owner key: an anchored owner key and no key, or the opt-out, after
@@ -298,7 +329,12 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
     if (r.kind === 'tightened' && !looser(acc, m).length) take(r, m, how('tightened'), r.to);
     else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length) take(r, m, how('adopted'), r.to);
     else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && m.owner.mode === 'opt-out') take(r, m, how('unprotected'), r.to);
-    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && proofOk(acc, changePayload(answers(r)), r.proof, tgNow)) { used.add(r.nonce); take(r, m, how(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`), r.to); }
+    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && proofOk(acc, changePayload(answers(r)), r.proof, tgNow)) {
+      // confirmed with a version that cannot show the micro daily cap (no SHOWS signature): that cap is not loosened by it
+      const k = shownOk(acc, answers(r), r, 'confirm', tgNow) ? { state: m, fields: [] } : keepUnshown(acc, m);
+      const kept = k.fields.length ? ` (confirmed with an older version that cannot show it; kept: ${k.fields.join(', ')})` : '';
+      used.add(r.nonce); take(r, k.state, `${how(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`)}${kept}`, r.to);
+    }
     else ignored.push({ r, why: r.kind === 'confirmed' && used.has(r.nonce) ? 'a replayed confirmation' : `an unproven ${r.kind ?? 'record'}` });
   }
   // the held records that wait at the current head (a change held earlier, before the state moved, is stale)
@@ -417,7 +453,11 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     }
   }
   let acc = f.accepted;
-  if (f.acceptedHash !== curHash) {
+  // the accepted state differs from this process's: another hash, or the same hash with the micro daily cap kept by a
+  // confirmation made with 1.5.2 (keepUnshown): the change it confirmed is this process's state, and the raise of the cap
+  // it could not show is held again (from == to), for a confirmation with a version that shows it
+  const differs = () => f.acceptedHash !== curHash || looser(f.accepted, cur).length > 0;
+  if (differs()) {
     let items = looser(acc, cur);
     if (items.length && adoptable(acc, cur)) {
       const s = { ...acc, owner: cur.owner };
@@ -458,7 +498,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // the settings back (a limit set back, a client given the owner key settings again), so "undone" means undone and no
   // stale held change keeps doctor failing (hands-on re-review P2)
   const withdrawnNow = [];
-  if (record && f.acceptedHash === curHash) {
+  if (record && !differs()) {
     for (const h of [...f.held.values()].filter((x) => !x.computedHere)) {
       add({ v: 1, at, kind: 'withdrawn', change: h.change, nonce: h.nonce, base: h.base });
       withdrawnNow.push(h);
@@ -474,7 +514,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   }
   // what the file holds (without the records this process only computed): the state a confirmation must answer
   const fRec = fold(records.filter((r) => !r.computedHere));
-  const view = (ff) => (r) => ({ change: r.change, nonce: r.nonce, base: r.base, at: r.at, items: looser(ff.accepted, inheritMissing(ff.accepted, r.state).state), from: r.from, to: r.to, state: r.state, rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) });
+  const view = (ff) => (r) => ({ change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(looser(ff.accepted, inheritMissing(ff.accepted, r.state).state), r, ff), from: r.from, to: r.to, state: r.state, rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) });
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
   const effective = held.length ? stricterOf(f.accepted, cur) : cur;
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
@@ -560,9 +600,10 @@ const KEY_REMOVED = (id, key) => `if a client or service runs without your owner
 const KEY_REMOVAL_TG = (id, key) => `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY (LEEWAY_OWNER_PUBKEY=${key}) and restart it: that withdraws ${id}. To remove the owner key on purpose, run \`leeway-mcp owner-key confirm ${id}\` in your own terminal with the anchored owner key`;
 const FOLLOW = 'this firewall runs with the anchored settings and records nothing: give firewall.env the same owner settings as leeway.env (owner key, Telegram owner chat, limits; docs/AGENT_PROOF.md)';
 /** What to do about a held change. */
-export const heldAdvice = (h) => (h.follow ? FOLLOW : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.noConfirmer ? NO_CONFIRMER(h.change) : HOW_TO_CONFIRM(h.change));
+const UNSHOWN_ADVICE = 'Leeway keeps the anchored settings until the owner confirms the change with the version that recorded it (`leeway-mcp owner-key changes` there shows what it holds)';
+export const heldAdvice = (h) => (h.follow ? FOLLOW : h.unshown ? UNSHOWN_ADVICE : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.noConfirmer ? NO_CONFIRMER(h.change) : HOW_TO_CONFIRM(h.change));
 /** The startup and doctor lines for held changes. */
-export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${heldAdvice(h)}`;
+export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}${h.kept ? `; ${h.kept}` : ''}): ${h.items.join('; ')}. ${h.unshown ? '' : 'Leeway keeps the anchored settings; '}${heldAdvice(h)}`;
 
 /**
  * Applies an evaluation: the anchored owner key is the one trusted; while a change of the owner key is held (a swapped
@@ -595,7 +636,9 @@ export function applyOwnerState(ev, { limits = true } = {}) {
   if (!limits) return;
   for (const k of Object.keys(LOWER)) if (eff.limits[k] != null && k in policy) policy[k] = eff.limits[k];
   policy.requireApproval = eff.limits.requireApproval;
-  policy.counterpartyLimits = Object.assign(Object.create(null), eff.limits.counterpartyLimits);
+  // a budget that is not a finite number from 0 (a 1.5.2 record of one of hundreds of digits: null) is applied as $0, the
+  // strictest; 1.5.3 itself refuses such a setting (policy.js budgets)
+  policy.counterpartyLimits = Object.assign(Object.create(null), Object.fromEntries(Object.entries(eff.limits.counterpartyLimits ?? {}).map(([n, v]) => [n, typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0])));
   policy.allowlist = [...eff.limits.allowlist];
   policy.denylist = [...eff.limits.denylist];
   policy.newRecipient = eff.limits.newRecipient;
@@ -617,6 +660,18 @@ export function heldChange(ev, id) {
   if (!h) throw new Error(all.length ? `no held owner change ${id}: held now ${all.map((x) => x.change).join(', ')}` : `no owner change is held (the settings in force are the anchored ones)`);
   return h;
 }
+// A held change this version finds nothing looser in: a newer version held a setting this one does not know (1.6.0 holds a
+// reservation TTL kept by an older confirmation, with from == to). Said in words, not as an empty list, and not confirmed
+// here: this version cannot show the owner what it would confirm. A change kept by a 1.5.2 confirmation (from == to) says why.
+const UNSHOWN_ITEM = 'a setting this version of Leeway cannot show (a newer version recorded this change: see it and confirm it with that version)';
+// the settings an older version's record kept as they were (keepUnshown), as the held items name them
+const KEPT_NAMES = [['microDailyUsd', /^LEEWAY_MICRO_DAILY_USD /, 'the micro daily cap']];
+function itemsOf(items, r, ff) {
+  if (!items.length) return { items: [UNSHOWN_ITEM], unshown: true };
+  const how = String(ff.history?.at(-1)?.how ?? '');
+  const names = r.from === r.to ? KEPT_NAMES.filter(([k, re]) => how.includes(`limits.${k}`) && items.some((i) => re.test(i))).map((x) => x[2]) : [];
+  return { items, ...(names.length && { kept: `${/^confirmed/.test(how) ? 'confirmed' : 'recorded'} with an older version that cannot show ${names.join(' or ')}` }) };
+}
 /** Held changes: this process's own differences and the ones a server recorded, once each. */
 export const allHeld = (ev) => [...ev.held, ...(ev.recordedHeld ?? []).filter((r) => !ev.held.some((x) => x.nonce === r.nonce))];
 /**
@@ -634,17 +689,20 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     if (!h) { heldChange(cur, id); throw new Error(`owner change ${id} was not recorded by a server yet: start the server with these settings first, then confirm the change it records`); }
     // removing the owner key (or setting the opt-out over it) is confirmed with the anchored owner key only (1.5.3, N3)
     if (signer === 'telegram' && decision === 'confirm' && keyDowngrade(acc, h.state)) throw new Error(KEY_REMOVAL_TG(h.change, acc.owner.key));
-    const payload = changePayload(h, decision);
+    if (decision === 'confirm' && h.unshown) throw new Error(`owner change ${h.change} holds a setting this version of Leeway cannot show: confirm it with the version that recorded it (\`leeway-mcp owner-key changes\` there shows it), or reject it here`);
+    // v2 (what 1.5.2 checks) and the same payload with SHOWS (what this version shows the owner; keepUnshown)
+    const payload = changePayload(h, decision), payloadShown = shownPayload(h, decision);
     let proof = null;
-    if (signer === 'telegram') { const sig = tgAttest(payload); proof = sig && acc.telegram && acc.telegram === telegramIdentity() ? { via: 'telegram', sig } : null; }
+    if (signer === 'telegram') { const sig = tgAttest(payload), sigShows = tgAttest(payloadShown); proof = sig && sigShows && acc.telegram && acc.telegram === telegramIdentity() ? { via: 'telegram', sig, sigShows } : null; }
     else if (signer && typeof signer === 'object') {
       if (acc.owner.mode !== 'key') throw new Error('no owner key is anchored: this change can only be confirmed in the Telegram owner chat');
       const pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64');
       if (pub !== acc.owner.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(acc.owner.key)}): use --key-file with the anchored key's file`);
-      proof = { via: 'owner', sig: crypto.sign(null, Buffer.from(canonical(payload)), signer).toString('base64') };
+      const sign = (p) => crypto.sign(null, Buffer.from(canonical(p)), signer).toString('base64');
+      proof = { via: 'owner', sig: sign(payload), sigShows: sign(payloadShown) };
     }
     if (!proof) throw new Error(signer === 'telegram' ? 'this Telegram bot or chat is not the anchored owner chat' : 'a confirmation needs the anchored owner key or the anchored Telegram owner chat');
-    const r = { v: 1, at: new Date(now).toISOString(), kind: decision === 'confirm' ? 'confirmed' : 'rejected', change: h.change, nonce: h.nonce, from: h.from, to: h.to, ...(decision === 'confirm' && { state: h.state }), via: proof.via, by: String(by).slice(0, 64), proof };
+    const r = { v: 1, at: new Date(now).toISOString(), kind: decision === 'confirm' ? 'confirmed' : 'rejected', change: h.change, nonce: h.nonce, from: h.from, to: h.to, ...(decision === 'confirm' && { state: h.state }), shows: SHOWS, via: proof.via, by: String(by).slice(0, 64), proof };
     appendRecord(r, file);
     recordEvent(decision === 'confirm' ? 'owner_change_confirmed' : 'owner_change_rejected', { target: h.change, by, reason: h.items.join('; ').slice(0, 160) });
     if (decision === 'confirm') {
