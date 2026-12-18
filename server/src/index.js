@@ -97,7 +97,7 @@ import { screeningOffWarning } from './sanctions.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange } from './telegram.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger } from './ownerstate.js';
+import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, unshownRefusal } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -693,6 +693,8 @@ switch (cmd) {
         const ev = evaluateOwnerState();
         const h = heldChange(ev, id);
         console.error(`owner change ${h.change} (held since ${String(h.at).slice(0, 16).replace('T', ' ')} UTC):\n  ${h.items.join('\n  ')}\nafter it: ${describeOwnerState(h.state)}`);
+        // refused before the passphrase is asked: a change this version cannot show is never signed here (review r2, F3-1)
+        if (h.unshown) throw new Error(unshownRefusal(h));
         const keyFile = opt('key-file') || ownerKeyFile;
         const key = unlockKeyFile(await promptPassphrase(`Passphrase of the anchored owner key (${keyFile}; signs this change): `), keyFile);
         const r = decideChange(h.change, { signer: key, by: 'cli', ev });

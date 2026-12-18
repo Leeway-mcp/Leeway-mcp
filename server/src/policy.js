@@ -58,7 +58,10 @@ function budgets(v) {
 
 // Numeric limits are validated (config.js): an invalid value refuses to start the server, and falls back to
 // the most restrictive value (0) for any code that imports this module directly.
-const usd = (name, def) => numEnv(name, def, { min: 0, failClosed: 0 });
+const USD_RANGE = { min: 0, failClosed: 0 };
+const COUNT_RANGE = { min: 0, failClosed: 0 };
+const HOURS_RANGE = { min: 0, max: 720, minExclusive: true, failClosed: 0 };
+const usd = (name, def) => numEnv(name, def, USD_RANGE);
 // on/off switch, off when unset; any other value is a configuration error and stays off
 function onOff(name) {
   const v = String(env[name] ?? '').trim().toLowerCase();
@@ -122,22 +125,22 @@ export const policy = {
   // what the micro-allowance may pay without a human per UTC day (1.5.3): null = the default (microDailyCapUsd); an
   // invalid value fails closed at 0. Anchored like the other limits (ownerstate.js LOWER): applyOwnerState sets the one in force
   microDailyUsd: usd('LEEWAY_MICRO_DAILY_USD', null),
-  maxTxPerHour: numEnv('LEEWAY_MAX_TX_PER_HOUR', 20, { min: 0, failClosed: 0 }),
-  maxMicroPerHour: numEnv('LEEWAY_MAX_MICRO_PER_HOUR', 10, { min: 0, failClosed: 0 }),
+  maxTxPerHour: numEnv('LEEWAY_MAX_TX_PER_HOUR', 20, COUNT_RANGE),
+  maxMicroPerHour: numEnv('LEEWAY_MAX_MICRO_PER_HOUR', 10, COUNT_RANGE),
   counterpartyLimits: budgets(env.LEEWAY_COUNTERPARTY_LIMITS),
   allowlist: list('LEEWAY_ALLOWLIST'),
   denylist: list('LEEWAY_DENYLIST'),
   requireApproval: (env.LEEWAY_REQUIRE_APPROVAL ?? 'true') !== 'false',
   // grants: at most 30 days; an invalid value allows no grant at all
-  grantMaxHours: numEnv('LEEWAY_GRANT_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
+  grantMaxHours: numEnv('LEEWAY_GRANT_MAX_HOURS', 24, HOURS_RANGE),
   grantMaxUsd: usd('LEEWAY_GRANT_MAX_USD', dailyLimitUsd),
   // budget sessions (x402): longest session, and a cap on everything spent under sessions per UTC day
-  sessionMaxHours: numEnv('LEEWAY_SESSION_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
+  sessionMaxHours: numEnv('LEEWAY_SESSION_MAX_HOURS', 24, HOURS_RANGE),
   sessionDailyCapUsd: usd('LEEWAY_SESSION_DAILY_CAP_USD', dailyLimitUsd),
   // plain-http sessions on loopback (local development only); off by default
   sessionHttpLoopback: onOff('LEEWAY_SESSION_HTTP_LOOPBACK'),
   // intent mandates (intents.js): longest validity window and the largest total one mandate may cover
-  intentMaxHours: numEnv('LEEWAY_INTENT_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
+  intentMaxHours: numEnv('LEEWAY_INTENT_MAX_HOURS', 24, HOURS_RANGE),
   intentMaxUsd: usd('LEEWAY_INTENT_MAX_USD', dailyLimitUsd),
   // everything intent mandates cover in one UTC day, all mandates together (spent and in flight); default the daily
   // limit. Tighten-only in the config file, like LEEWAY_SESSION_DAILY_CAP_USD.
@@ -148,6 +151,22 @@ export const policy = {
   // first payments to new recipients (LEEWAY_NEW_RECIPIENT): off (default), approve or deny; see recipientChecker
   newRecipient: (() => { const r = newRecipientSetting(env); if (r.error) configErrors.push(r.error); return r.mode; })(),
 };
+
+// The anchored numbers (ownerstate.js LOWER) and the range each is read with above, from min to max both included: the
+// value an invalid setting fails closed to (0) is in it too. An owner state record with a number outside its range or of
+// another type is not accepted (ownerstate.js invalidSetting), and applyOwnerState never puts such a value in force: it
+// fails closed (failClosed). The same ranges as 1.6.0, so both versions accept the same owner state records (review r2, F2).
+export const ANCHORED_RANGES = Object.freeze({
+  dailyLimitUsd: USD_RANGE, perTxLimitUsd: USD_RANGE, hardCapUsd: USD_RANGE, microAllowanceUsd: USD_RANGE, microDailyUsd: USD_RANGE,
+  maxTxPerHour: COUNT_RANGE, maxMicroPerHour: COUNT_RANGE, grantMaxHours: HOURS_RANGE, grantMaxUsd: USD_RANGE,
+  sessionMaxHours: HOURS_RANGE, sessionDailyCapUsd: USD_RANGE, intentMaxHours: HOURS_RANGE, intentMaxUsd: USD_RANGE,
+  intentDailyCapUsd: USD_RANGE,
+});
+/** Whether `v` is a valid value of the anchored number `k` (ANCHORED_RANGES). */
+export function inAnchoredRange(k, v) {
+  const r = ANCHORED_RANGES[k];
+  return Boolean(r) && typeof v === 'number' && Number.isFinite(v) && v >= r.min && v <= (r.max ?? Number.MAX_SAFE_INTEGER) && (!r.integer || Number.isInteger(v));
+}
 
 /** The micro daily cap without an owner key when LEEWAY_MICRO_DAILY_USD is unset (1.5.3): five $1 micro-payments a day. */
 export const MICRO_DAILY_UNKEYED_USD = 5;

@@ -267,6 +267,8 @@ for (const [label, extra, first, again, want] of [
   s = await serve(raised);
   const recs = ownerRecords(H.h), hd = recs.filter((r) => r.kind === 'held').at(-1);
   check('[shows] the next 1.5.3 start: daily 100, micro $5, the raise held again (from == to), and the WARNING says why', s.budget?.dailyLimitUsd === 100 && s.budget?.microDailyUsd === 5 && hd?.from === hd?.to && /HELD \(not applied; confirmed with an older version that cannot show the micro daily cap\): LEEWAY_MICRO_DAILY_USD 5 -> 100/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 300));
+  // the advice names this version: a `leeway-mcp` that resolves to 1.5.2 would confirm and keep the cap again (review r2, F3-2)
+  check('[shows] ... and its advice names the version to confirm it with (npx -y leeway-mcp@<this version>)', /cannot show the micro daily cap\): [^\n]*confirm it with this version: `npx -y leeway-mcp@\d+\.\d+\.\d+ owner-key confirm C[0-9A-F]{16}`/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [s.err])[0].slice(0, 500));
   const d = script(raised, `import crypto from 'node:crypto';
     const O = await import('SRC/ownerstate.js');
     const ev = O.evaluateOwnerState();
@@ -290,7 +292,7 @@ for (const [label, extra, first, again, want] of [
     let refused = '';
     try { O.decideChange(h.change, { signer: crypto.createPrivateKey(${JSON.stringify(kpem)}) }); } catch (e) { refused = e.message; }
     console.log(JSON.stringify({ items: h.items, unshown: h.unshown === true, line: O.heldLine(h), refused }));`);
-  check('[shows] a held change with only a setting this version cannot show: a readable item, not an empty list, and no confirmation here', u.unshown && /cannot show/.test(u.items?.[0]) && !/\): \./.test(u.line) && /cannot show: confirm it with the version that recorded it/.test(u.refused), JSON.stringify(u).slice(0, 500));
+  check('[shows] a held change with only a setting this version cannot show: a readable item, not an empty list, and no confirmation here', u.unshown && /cannot show/.test(u.items?.[0]) && !/\): \./.test(u.line) && /cannot show, so it is not confirmed here and nothing was signed\. To apply it, confirm it with the newer version of Leeway that recorded it/.test(u.refused) && !/reject it here/.test(u.refused), JSON.stringify(u).slice(0, 500));
 }
 
 /* ---------- a counterparty budget too large to be a number (1.6.0 re-review P2-2) ---------- */
@@ -316,6 +318,23 @@ for (const [label, extra, first, again, want] of [
   check('a 1.5.2 record with a counterparty budget of null is taken (same head) and applied as $0: a payment there asks the owner', o.taken && o.cp === 0 && o.d === 'needs_approval', JSON.stringify(o));
   const s = await serve(H.env);
   check('... and the server still starts', s.budget != null && !/refusing to start/.test(s.err), s.err.slice(-300));
+  // a held change shows such a budget as $0, not $null (review r2, F3-3)
+  const v = script(H.env, `const O = await import('SRC/ownerstate.js'); const f = O.fold(O.readRecords().records);
+    const b = JSON.parse(JSON.stringify(f.accepted)); b.limits.counterpartyLimits = {};
+    console.log(JSON.stringify({ items: O.looser(f.accepted, b) }));`);
+  check('... and a held change that drops it reads "$0 -> none"', v.items?.some((i) => i === 'LEEWAY_COUNTERPARTY_LIMITS api.example.com $0 -> none'), JSON.stringify(v));
+}
+
+/* ---------- the default micro daily cap moving with a held owner key is said (review r2, F3-5) ---------- */
+{
+  // a strict install with a Telegram owner chat: an owner key that appears is held, not adopted; the default micro daily
+  // cap ($5 without a key, the daily limit with one) moves with it, and the held change says so before it is confirmed
+  const H = scratch('key-appears');
+  const tg = { ...H.env, LEEWAY_TELEGRAM_BOT_TOKEN: '123456:TEST-made-up-token-not-a-bot', LEEWAY_TELEGRAM_CHAT_ID: '4242' };
+  const a = script(tg, `const O = await import('SRC/ownerstate.js'); const ev = O.evaluateOwnerState({ write: true }); console.log(JSON.stringify({ micro: ev.accepted.limits.microDailyUsd, mode: ev.accepted.owner.mode }));`);
+  const h = script({ ...tg, LEEWAY_OWNER_PUBKEY: pub }, `const O = await import('SRC/ownerstate.js'); const ev = O.evaluateOwnerState({ write: true }); console.log(JSON.stringify({ items: ev.held[0]?.items ?? [], line: ev.held[0] ? O.heldLine(ev.held[0]) : '', micro: ev.effective.limits.microDailyUsd }));`);
+  check('a strict install with a Telegram owner chat anchors the $5 default', a.micro === 5 && a.mode === 'strict', JSON.stringify(a));
+  check('an owner key that appears is held, and the held change lists the default micro daily cap moving from $5 to the daily limit', h.items?.[0]?.startsWith('an owner key appeared') && h.items.includes('LEEWAY_MICRO_DAILY_USD 5 -> 50 (its default, which follows the owner key)') && h.micro === 5, JSON.stringify(h));
 }
 
 /* ---------- two processes sharing a ledger: a decision taken after waiting for the ledger lock (1.5.3) ---------- */
