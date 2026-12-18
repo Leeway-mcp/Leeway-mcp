@@ -97,6 +97,8 @@ jobs:
         run: node test/scan-repo.js
       - name: "Leeway scan action (offline: throwaway repositories with this checkout's engine)"
         run: node --test actions/leeway-scan/test/action.test.mjs
+      - name: "Pack-first release script (offline: the INTEGRITY pin edit, the tarball file comparison)"
+        run: node --test scripts/test/release-pack.test.mjs
       - name: "Workflow static checks (offline: release and registry jobs, id-token allowlist, nightly templates)"
         # these pin the exact action SHAs, so an action bump (Dependabot) fails here and not first at release time
         working-directory: server

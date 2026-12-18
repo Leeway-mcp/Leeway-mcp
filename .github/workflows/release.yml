@@ -203,10 +203,21 @@ jobs:
       - name: npm's leeway-mcp@<version> was published from this commit
         # npm records the commit the package was packed from (gitHead). It must be the tag's commit, or an ancestor of
         # it on main whose server/ folder is identical (the release date set after the publish); anything else stops.
+        # Pack-first releases (docs/releases/PACK-FIRST.md; switch: repository variable LEEWAY_PACK_FIRST = true) publish
+        # a tarball, which carries no gitHead: then npm's tarball must be the one this commit pins in actions/leeway-scan
+        # (INTEGRITY) and hold exactly this commit's packed server/ files (scripts/release-pack.mjs verify-published).
+        # With the switch off, a version without gitHead fails here as before.
+        env:
+          PACK_FIRST: ${{ vars.LEEWAY_PACK_FIRST }}
         run: |
           set -euo pipefail
           V="${TAG#v}"
           HEAD_NPM="$(npm view "leeway-mcp@${V}" gitHead --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
+          if [ -z "$HEAD_NPM" ] && [ "${PACK_FIRST:-}" = "true" ]; then
+            if node scripts/release-pack.mjs verify-published "$V"; then exit 0; fi
+            echo "::error::pack-first: npm leeway-mcp@${V} is not the tarball this commit pins, or not its server/ folder: nothing published"
+            exit 1
+          fi
           if ! [[ "$HEAD_NPM" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::npm leeway-mcp@${V} has no gitHead: publish from a git checkout of the tag"; exit 1; fi
           if [ "$HEAD_NPM" = "$GITHUB_SHA" ]; then echo "npm leeway-mcp@${V} gitHead is the tag's commit ${GITHUB_SHA}"; exit 0; fi
           if git cat-file -e "${HEAD_NPM}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$HEAD_NPM" "$GITHUB_SHA" && git diff --quiet "$HEAD_NPM" "$GITHUB_SHA" -- server; then

@@ -131,7 +131,7 @@ const STEPS = {
     ['The tag matches every version field and the server name', null, ['name', 'run']],
     ["The tag's commit is on main", null, ['name', 'run']],
     ['Wait until npm serves leeway-mcp@<version> with the server name', null, ['name', 'run']],
-    ["npm's leeway-mcp@<version> was published from this commit", null, ['name', 'run']],
+    ["npm's leeway-mcp@<version> was published from this commit", null, ['name', 'env', 'run']],
     ['Is this version already listed?', null, ['name', 'id', 'run']],
     ['Install cosign', COSIGN, ['name', 'uses']],
     ['Download mcp-publisher and verify its Sigstore bundle', null, ['name', 'run']],
@@ -205,6 +205,12 @@ check('the npm wait is bounded (a counted loop, no while-true) and gives up with
 check('the npm wait compares mcpName with the server name, never prints what npm answered, and fails at the end', /\[ "\$GOT" = "\$SERVER_NAME" \]/.test(npmRun) && !/echo[^\n]*attempt[^\n]*\$\{?GOT/.test(npmRun) && /exit 1\s*$/.test(npmRun) && /--registry=https:\/\/registry\.npmjs\.org\//.test(npmRun));
 const headRun = runOf(steps[iHead] ?? {});
 check('npm gitHead: 40 hex checked before use, equal to GITHUB_SHA, or an ancestor with an identical server/ folder; anything else fails', /\[\[ "\$HEAD_NPM" =~ \^\[0-9a-f\]\{40\}\$ \]\]/.test(headRun) && /\[ "\$HEAD_NPM" = "\$GITHUB_SHA" \]/.test(headRun) && /git merge-base --is-ancestor "\$HEAD_NPM" "\$GITHUB_SHA"/.test(headRun) && /git diff --quiet "\$HEAD_NPM" "\$GITHUB_SHA" -- server/.test(headRun) && /exit 1\s*$/.test(headRun) && headRun.indexOf('=~') < headRun.indexOf('echo "npm'));
+// pack-first (docs/releases/PACK-FIRST.md): a version without gitHead passes only with the repository variable
+// LEEWAY_PACK_FIRST = true, and then only through release-pack.mjs verify-published (the pinned integrity and the files)
+const headEnv = (steps[iHead] ?? {}).env ?? {};
+check('npm gitHead step: its only env is PACK_FIRST from the repository variable LEEWAY_PACK_FIRST (no secret)', JSON.stringify(headEnv) === JSON.stringify({ PACK_FIRST: '${{ vars.LEEWAY_PACK_FIRST }}' }), JSON.stringify(headEnv));
+const packFirst = /\n( *)if \[ -z "\$HEAD_NPM" \] && \[ "\$\{PACK_FIRST:-\}" = "true" \]; then\n\1  if node scripts\/release-pack\.mjs verify-published "\$V"; then exit 0; fi\n\1  echo "::error::[^"\n]*"\n\1  exit 1\n\1fi\n/.exec(headRun);
+check('npm gitHead step: the pack-first branch needs an empty gitHead AND the switch, exits 0 only when verify-published passes, else fails; it comes before the gitHead checks', Boolean(packFirst) && packFirst.index < headRun.indexOf('=~') && (headRun.match(/verify-published/g) ?? []).length === 1 && (headRun.match(/PACK_FIRST/g) ?? []).length === 1, headRun.slice(0, 600));
 
 const env = A.env ?? {};
 check(`the jobs' SERVER_NAME is ${SERVER_NAME}`, env.SERVER_NAME === SERVER_NAME && C.env?.SERVER_NAME === SERVER_NAME && DRY.env?.SERVER_NAME === SERVER_NAME);
