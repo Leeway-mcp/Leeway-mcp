@@ -61,6 +61,7 @@ function budgets(v) {
 const USD_RANGE = { min: 0, failClosed: 0 };
 const COUNT_RANGE = { min: 0, failClosed: 0 };
 const HOURS_RANGE = { min: 0, max: 720, minExclusive: true, failClosed: 0 };
+const TTL_RANGE = { min: 60, max: 86400, failClosed: 86400 };
 const usd = (name, def) => numEnv(name, def, USD_RANGE);
 // on/off switch, off when unset; any other value is a configuration error and stays off
 function onOff(name) {
@@ -155,12 +156,15 @@ export const policy = {
 // The anchored numbers (ownerstate.js LOWER) and the range each is read with above, from min to max both included: the
 // value an invalid setting fails closed to (0) is in it too. An owner state record with a number outside its range or of
 // another type is not accepted (ownerstate.js invalidSetting), and applyOwnerState never puts such a value in force: it
-// fails closed (failClosed). The same ranges as 1.6.0, so both versions accept the same owner state records (review r2, F2).
+// fails closed (failClosed). The same ranges as 1.6.0, so both versions accept the same owner state records (review r2,
+// F2), including the one 1.6.0 anchors and this version does not use: the reservation TTL (LEEWAY_RESERVATION_TTL_SECONDS,
+// whole seconds from 60 to 86400 in 1.6.0). This version only checks it in a record, so that a record 1.6.0 sets aside
+// is set aside here too and both stay on the same owner state head (review r3, R3-1).
 export const ANCHORED_RANGES = Object.freeze({
   dailyLimitUsd: USD_RANGE, perTxLimitUsd: USD_RANGE, hardCapUsd: USD_RANGE, microAllowanceUsd: USD_RANGE, microDailyUsd: USD_RANGE,
   maxTxPerHour: COUNT_RANGE, maxMicroPerHour: COUNT_RANGE, grantMaxHours: HOURS_RANGE, grantMaxUsd: USD_RANGE,
   sessionMaxHours: HOURS_RANGE, sessionDailyCapUsd: USD_RANGE, intentMaxHours: HOURS_RANGE, intentMaxUsd: USD_RANGE,
-  intentDailyCapUsd: USD_RANGE,
+  intentDailyCapUsd: USD_RANGE, reservationTtlSeconds: { ...TTL_RANGE, integer: true },
 });
 /** Whether `v` is a valid value of the anchored number `k` (ANCHORED_RANGES). */
 export function inAnchoredRange(k, v) {

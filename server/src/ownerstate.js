@@ -61,6 +61,19 @@ export const LOWER = {
   sessionDailyCapUsd: 'LEEWAY_SESSION_DAILY_CAP_USD', intentMaxHours: 'LEEWAY_INTENT_MAX_HOURS', intentMaxUsd: 'LEEWAY_INTENT_MAX_USD',
   intentDailyCapUsd: 'LEEWAY_INTENT_DAILY_CAP_USD', microDailyUsd: 'LEEWAY_MICRO_DAILY_USD',
 };
+// 1.6.0's setting where a HIGHER value is stricter: the reservation TTL (LEEWAY_RESERVATION_TTL_SECONDS, default 900 s; a
+// state holds it only when it differs from the default). This version neither applies nor shows it, and never writes it:
+// it reads it in a record only to take exactly the records 1.6.0 takes, so both stay on the same owner state head on one
+// state folder (review r3, R3-1). A record 1.6.0 writes names the fields it leaves out at their default in `knows`
+// (there a missing TTL is the default); a record without `knows` (1.5.x) cannot have changed it (readState). The same
+// code as 1.6.0's HIGHER, KNOWS, keepUnknown and readState; only 1.6.0 compares it in `looser` (higherLooser here)
+const RESERVATION_TTL_DEFAULT_SECONDS = 900; // 1.6.0 policy.js
+export const HIGHER = { reservationTtlSeconds: { env: 'LEEWAY_RESERVATION_TTL_SECONDS', def: RESERVATION_TTL_DEFAULT_SECONDS } };
+const higherOf = (l, k) => { const v = l?.[k]; return typeof v === 'number' && Number.isFinite(v) ? v : HIGHER[k].def; };
+export const KNOWS = Object.keys(HIGHER).map((k) => `limits.${k}`);
+const knownOf = (r) => (Array.isArray(r?.knows) ? r.knows.filter((x) => KNOWS.includes(x)) : []);
+// how `b` lowers a HIGHER setting of `a` (what 1.6.0's `looser` says of it), as sentences
+const higherLooser = (a, b) => Object.entries(HIGHER).filter(([k]) => higherOf(b?.limits, k) < higherOf(a?.limits, k)).map(([k, { env: name }]) => `${name} ${higherOf(a?.limits, k)} -> ${higherOf(b?.limits, k)}`);
 const NEW_RECIPIENT_ORDER = ['deny', 'approve', 'off']; // strictest first
 // caps whose default is the daily limit (policy.js)
 const DERIVED = ['grantMaxUsd', 'sessionDailyCapUsd', 'intentMaxUsd', 'intentDailyCapUsd'];
@@ -263,6 +276,15 @@ function proofOk(acc, payload, proof, tgNow) {
   } catch { /* malformed */ }
   return false;
 }
+// a decision record `r` (confirmed or rejected) answering held record `h` is proven, as 1.6.0 checks it: one that names
+// `knows` (only 1.6.0 writes one) with 1.6.0's v3 signature over the same `knows` as `h` (proof.sig3); one without with v2
+const knowsOf = (r) => [...new Set(knownOf(r))].sort();
+function decisionOk(acc, h, r, decision, tgNow) {
+  const k = knowsOf(r);
+  if (!k.length) return proofOk(acc, changePayload(h, decision), r.proof, tgNow);
+  if (canonical(knowsOf(h)) !== canonical(k)) return false;
+  return proofOk(acc, { ...changePayload(h, decision), v: 3, knows: k }, r.proof && typeof r.proof === 'object' ? { via: r.proof.via, sig: r.proof.sig3 } : null, tgNow);
+}
 // decision `r` answering held record `h` was written by a version that shows the owner the micro daily cap (SHOWS)
 const shownOk = (acc, h, r, decision, tgNow) => Boolean(r.proof && typeof r.proof === 'object' && typeof r.proof.sigShows === 'string')
   && proofOk(acc, shownPayload(h, decision), { via: r.proof.via, sig: r.proof.sigShows }, tgNow);
@@ -314,16 +336,22 @@ const adoptable = (acc, s) => acc.owner.mode === 'strict' && acc.telegram == nul
 const recDigest = (r) => { const { computedHere, ...x } = r; return sha(canonical(x)); }; // eslint-disable-line no-unused-vars
 const nextHead = (prev, r) => sha(`leeway-owner-chain/v1:${prev ?? ''}:${recDigest(r)}`);
 
-/** Reads the owner state file: its records, and lines that could not be read. */
+/**
+ * Reads the owner state file: its records, the number of lines that could not be read, and every line as written
+ * (`lines`: {text, r}, `r` the record read from it or null), so a rewrite keeps the text of what it does not move.
+ */
 export function readRecords(file = ownerStateFile) {
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { records: [], bad: e.code === 'ENOENT' ? 0 : 1, missing: e.code === 'ENOENT' }; }
-  const records = []; let bad = 0;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { records: [], bad: e.code === 'ENOENT' ? 0 : 1, missing: e.code === 'ENOENT', lines: [] }; }
+  const records = [], lines = []; let bad = 0;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { const r = JSON.parse(line); if (r && typeof r === 'object' && !Array.isArray(r)) records.push(r); else bad++; } catch { bad++; }
+    let r = null;
+    try { const x = JSON.parse(line); if (x && typeof x === 'object' && !Array.isArray(x)) r = x; } catch { /* unreadable */ }
+    if (r) records.push(r); else bad++;
+    lines.push({ text: line, r });
   }
-  return { records, bad, missing: false };
+  return { records, bad, missing: false, lines };
 }
 
 /**
@@ -337,18 +365,39 @@ export function readRecords(file = ownerStateFile) {
 // version cannot have changed a setting it does not know, and the value an owner anchored survives (a plain skip would
 // let one start of an older version drop an anchored cap). The record keeps its own hash (`to`), so the chain the older
 // version wrote, and the next record's `from`, still match. Never looser than the accepted state.
+// `known`: the fields a 1.6.0 record names in `knows` (HIGHER, the reservation TTL): those are not inherited, a missing
+// one is the default, as 1.6.0 reads them.
 const NESTED = ['limits', 'execution'];
-export function inheritMissing(acc, s) {
+export function inheritMissing(acc, s, known = []) {
   if (!acc || !s || typeof s !== 'object') return { state: s, fields: [] };
   const out = { ...s }, fields = [];
   for (const k of Object.keys(acc)) if (!(k in s)) { out[k] = acc[k]; fields.push(k); }
   for (const n of NESTED) {
     const a = acc[n], b = s[n];
     if (!a || typeof a !== 'object' || Array.isArray(a) || !b || typeof b !== 'object' || Array.isArray(b) || !(n in s)) continue;
-    const miss = Object.keys(a).filter((k) => !(k in b));
+    const miss = Object.keys(a).filter((k) => !(k in b) && !(KNOWS.includes(`${n}.${k}`) && known.includes(`${n}.${k}`)));
     if (miss.length) { out[n] = { ...b, ...Object.fromEntries(miss.map((k) => [k, a[k]])) }; fields.push(...miss.map((k) => `${n}.${k}`)); }
   }
   return { state: fields.length ? out : s, fields };
+}
+// A record without `knows` never makes a HIGHER setting (1.6.0's reservation TTL) looser than in `acc`: a looser value is
+// replaced by the accepted one, as 1.6.0 reads it (1.6.0 keepUnknown). Only that setting is touched.
+export function keepUnknown(acc, s) {
+  const la = acc?.limits, ls = s?.limits;
+  if (!la || typeof la !== 'object' || !ls || typeof ls !== 'object') return { state: s, fields: [] };
+  const keep = Object.keys(HIGHER).filter((k) => higherOf(ls, k) < higherOf(la, k));
+  if (!keep.length) return { state: s, fields: [] };
+  const lim = { ...ls };
+  for (const k of keep) { if (k in la) lim[k] = la[k]; else delete lim[k]; }
+  return { state: { ...s, limits: lim }, fields: keep.map((k) => `limits.${k}`) };
+}
+// how the state `s` of record `r` reads after `acc`, as 1.6.0 reads it (1.6.0 readState)
+export function readState(acc, s, r) {
+  const known = knownOf(r);
+  const a = inheritMissing(acc, s, known);
+  if (known.length || !acc) return a;
+  const b = keepUnknown(acc, a.state);
+  return { state: b.state, fields: [...a.fields, ...b.fields] };
 }
 
 export function fold(records, { tgNow = telegramIdentity() } = {}) {
@@ -365,14 +414,15 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
     // proof: it only drops a pending loosening, and never moves the state (hands-on re-review P2)
     if (r.kind === 'withdrawn' && typeof r.nonce === 'string' && heldByNonce.has(r.nonce)) { withdrawn.add(r.nonce); continue; }
     if (!acc) { ignored.push({ r, why: 'before the anchor' }); continue; }
-    if (r.kind === 'rejected') { const h = answers(r); if (h && proofOk(acc, changePayload(h, 'reject'), r.proof, tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
+    if (r.kind === 'rejected') { const h = answers(r); if (h && decisionOk(acc, h, r, 'reject', tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
     if (!validState(s) || r.from !== accHash || stateHash(s) !== r.to) { ignored.push({ r, why: invalidWhy(s) ?? 'does not follow the anchored state', ...(invalidWhy(s) && { invalid: true }) }); continue; }
-    const { state: m, fields } = inheritMissing(acc, s);
+    // read and compared as 1.6.0 does, the reservation TTL included (higherLooser), so both take the same records
+    const { state: m, fields } = readState(acc, s, r);
     const how = (x) => (fields.length ? `${x} (written by an older version; kept: ${fields.join(', ')})` : x);
-    if (r.kind === 'tightened' && !looser(acc, m).length) take(r, m, how('tightened'), r.to);
-    else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length) take(r, m, how('adopted'), r.to);
+    if (r.kind === 'tightened' && !looser(acc, m).length && !higherLooser(acc, m).length) take(r, m, how('tightened'), r.to);
+    else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length && !higherLooser(acc, m).length) take(r, m, how('adopted'), r.to);
     else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && m.owner.mode === 'opt-out') take(r, m, how('unprotected'), r.to);
-    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && proofOk(acc, changePayload(answers(r)), r.proof, tgNow)) {
+    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && decisionOk(acc, answers(r), r, 'confirm', tgNow)) {
       // confirmed with a version that cannot show the micro daily cap (no SHOWS signature): that cap is not loosened by it
       const k = shownOk(acc, answers(r), r, 'confirm', tgNow) ? { state: m, fields: [] } : keepUnshown(acc, m);
       const kept = k.fields.length ? ` (confirmed with an older version that cannot show it; kept: ${k.fields.join(', ')})` : '';
@@ -419,15 +469,61 @@ function mismatch(records, L) {
   return null;
 }
 // the records a fold ignored for a setting Leeway never writes (invalidSetting), said with a mismatch: an older version
-// (1.5.2) takes such a record and may have recorded a head on top of it
+// takes such a record and may have recorded a head on top of it
 const invalidRecords = (f) => f.ignored.filter((x) => x.invalid && !x.r.computedHere);
 const invalidList = (xs) => [...new Set(xs.map((x) => `${x.r.kind ?? 'record'} ${x.r.at ?? ''}: ${invalidSetting(x.r.state) ?? 'state'}`.replace(' :', ':')))].slice(0, 3).join('; ');
-const invalidNote = (f) => { const xs = invalidRecords(f); return xs.length ? `; it also holds ${xs.length} record(s) with a setting out of range or of the wrong type (${invalidList(xs)}), which this version ignores and Leeway 1.5.2 does not` : ''; };
+// the older versions that may take a record this one ignores for a setting it never writes (invalidSetting): 1.6.0 applies
+// the same rule as this version, so only 1.5.2 does
+const OLDER_TAKES = '1.5.2';
+const invalidNote = (f) => { const xs = invalidRecords(f); return xs.length ? `; it also holds ${xs.length} record(s) with a setting out of range or of the wrong type (${invalidList(xs)}), which this version ignores and an older Leeway (${OLDER_TAKES}) may not` : ''; };
 const RESET_HOW = 'run `leeway-mcp owner-state reset` in your own terminal (it records the reset in the ledger and alerts the owner channels; the next server start anchors the settings it starts with)';
+// the refusal's advice when the ledger recorded a change on top of a record this version ignores (invalidNote): a backup
+// from before that record lacks the change too, so it is refused the same way; only a reset recovers (review r3, R3-4)
+const ON_TOP_HOW = (name) => `an older Leeway (${OLDER_TAKES}) may take such a record and record its own changes on top of it, so a backup of ${name} lacks the missing change as well and is refused the same way. Stop running Leeway ${OLDER_TAKES} on this state folder, then ${RESET_HOW}`;
 // a ledger event that carries an owner state head (corroboration); best effort: a head missing from the ledger is not a
 // mismatch (only a head the ledger has and the file lacks is)
 function recordHead(kind, head, reason) {
   if (CORROBORATE) recordEvent(kind, { target: head, reason: String(reason).slice(0, 160) });
+}
+
+/**
+ * Moves the lines of the records in `drop` (and the lines that cannot be read) out of `file` into `aside`, as written:
+ * `file` is rewritten with the other lines (their own text), and only once that worked are the moved lines appended to
+ * `aside`, so a failed start never adds them twice. `aside` must be a plain file or absent: never a directory, a link or
+ * a junction, and it is never written through one. When the append fails after the rewrite, `file` is put back as it was.
+ * Returns {ok, records, lines, unreadable} or {ok: false, error}.
+ */
+function moveAside(file, aside, lines, drop) {
+  const keep = lines.filter((l) => l.r && !drop.has(l.r)), out = lines.filter((l) => !l.r || drop.has(l.r));
+  const text = (ls) => ls.map((l) => l.text).join('\n') + (ls.length ? '\n' : '');
+  const notPlain = (st) => (st.isSymbolicLink() ? 'a link or junction' : st.isDirectory() ? 'a directory' : 'not a plain file');
+  const lstat = (p) => { try { return fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+  const replace = (body) => {
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' });
+    try { fs.renameSync(tmp, file); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ } throw e; }
+  };
+  const err = (e) => String(e?.code ? `${e.code}: ${e.message}` : e?.message ?? e).replace(/^(\w+): \1: /, '$1: ').slice(0, 300);
+  let original;
+  try {
+    const st = lstat(aside);
+    if (st && (st.isSymbolicLink() || !st.isFile())) throw new Error(`${aside} is ${notPlain(st)}`);
+    original = fs.readFileSync(file, 'utf8');
+    replace(text(keep));
+  } catch (e) { return { ok: false, error: err(e) }; }
+  let fd = null;
+  try {
+    // created here (`wx`: fails on anything already there, a link included), or an existing plain file opened without
+    // creating anything; then the path must still name the file that was opened (not a link put there meanwhile)
+    try { fd = fs.openSync(aside, 'wx', 0o600); } catch (e) { if (e.code !== 'EEXIST') throw e; fd = fs.openSync(aside, 'r+'); }
+    const st = fs.fstatSync(fd), ls = fs.lstatSync(aside);
+    if (!st.isFile() || ls.isSymbolicLink() || !ls.isFile() || st.ino !== ls.ino || st.dev !== ls.dev) throw new Error(`${aside} is ${notPlain(ls)}`);
+    fs.writeSync(fd, text(out), st.size);
+  } catch (e) {
+    try { replace(original); } catch { /* the moved lines were ignored anyway; the WARNING names the error */ }
+    return { ok: false, error: err(e) };
+  } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* closed */ } }
+  return { ok: true, records: keep.map((l) => l.r), lines: keep, unreadable: out.filter((l) => !l.r).length };
 }
 
 /**
@@ -443,7 +539,7 @@ export function evaluateOwnerState(opts = {}) {
 function evaluateUnlocked({ write = false, follow = false, now = Date.now(), file = ownerStateFile } = {}) {
   const cur = configuredState();
   const curHash = stateHash(cur);
-  let { records, bad, missing } = readRecords(file);
+  let { records, bad, missing, lines } = readRecords(file);
   const notes = [], warnings = [];
   // warnings said at start but not sent to the owner channels again (an alert for the same held change went out in the
   // last 24 hours: ALERT_EVERY_MS)
@@ -465,17 +561,18 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
         const copy = readAnchors(ledgerLog).owners.find((c) => !mismatch(c.records, L));
         if (copy) {
           warnings.push(`the owner state file ${file} was ${missing ? 'deleted' : `replaced or edited (${why})`}; Leeway restored it from its copy outside the state folder (${copies.join(', ')}), which matches the ledger. If you did not do this, something running as your OS user (the agent?) tried to change what the owner set up. To start over on purpose: ${RESET_HOW}`);
-          records = copy.records;
+          records = copy.records; lines = records.map((r) => ({ text: JSON.stringify(r), r }));
           if (write) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 }); recordEvent('owner_state_restored', { reason: `owner state file ${missing ? 'deleted' : 'replaced or edited'}; restored from the copy outside the state folder` }); }
         } else {
-          throw new Error(`the owner state file ${file} ${missing ? 'is missing' : `does not match the owner state the ledger recorded (${why})`}, and no copy outside the state folder matches the ledger either (${copies.join(', ') || 'none'}). Something replaced or deleted them: if you did not, something running as your OS user (the agent?) did. Leeway refuses to start, and owner actions are refused, until the owner checks: restore ${path.basename(file)} from a backup, or, to start over, ${RESET_HOW}. See docs/AGENT_PROOF.md`);
+          const fx = fold(records), onTop = invalidRecords(fx).length > 0 && L.heads.some((h) => !fx.heads.has(h));
+          throw new Error(`the owner state file ${file} ${missing ? 'is missing' : `does not match the owner state the ledger recorded (${why})`}, and no copy outside the state folder matches the ledger either (${copies.join(', ') || 'none'}). ${onTop ? `Leeway refuses to start, and owner actions are refused: ${ON_TOP_HOW(path.basename(file))}` : `Something replaced or deleted them: if you did not, something running as your OS user (the agent?) did. Leeway refuses to start, and owner actions are refused, until the owner checks: restore ${path.basename(file)} from a backup, or, to start over, ${RESET_HOW}`}. See docs/AGENT_PROOF.md`);
         }
       }
     } else if (records.some((r) => r.kind === 'anchor')) {
       // an owner state the ledger never recorded (planted before the first start, or left from before an owner reset)
       warnings.push(`the owner state file ${file} is not recorded in the ledger${L.resetAt ? ` (the owner state was reset ${String(L.resetAt).slice(0, 16).replace('T', ' ')} UTC)` : ''}: Leeway ignored it and anchors the settings it starts with`);
       if (write) { try { fs.renameSync(file, `${file}.unrecorded-${Date.now()}`); } catch { /* the anchor below is appended after its records: fold keeps the first anchor, so: */ fs.writeFileSync(file, '', { mode: 0o600 }); } }
-      records = []; missing = true;
+      records = []; lines = []; missing = true;
     }
   }
   if (bad) warnings.push(`${bad} line(s) of ${file} cannot be read and were ignored`);
@@ -484,21 +581,22 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // ignores them; a recording start also moves them out of the file into <file>.invalid (a ledger entry records it), so
   // an older version on the same state folder (1.5.2, which takes such a record without proof and then puts NaN limits in
   // force) never reads them either, and says so (review r2, F2). The owner state head does not change: no version that
-  // ignores them counts them, and none of them is in the ledger
+  // ignores them counts them, and none of them is in the ledger. Lines that cannot be read go with them, as written. A
+  // move that fails (<file>.invalid is not a plain file, the file is read-only, ...) changes nothing: the records stay
+  // ignored, the server starts, and a WARNING names the path and the error (review r3, R3-2)
   const invalid = invalidRecords(f);
   if (invalid.length) {
     const what = `${invalid.length} record(s) in ${file} with a setting out of range or of the wrong type (${invalidList(invalid)})`;
-    const why = 'Leeway never writes such a record (it would turn limits off in Leeway 1.5.2). If you did not edit the file, something running as your OS user (the agent?) tried to change what the owner set up: see docs/AGENT_PROOF.md';
+    const why = 'Leeway never writes such a record (it could turn limits off in Leeway 1.5.2). If you did not edit the file, something running as your OS user (the agent?) tried to change what the owner set up: see docs/AGENT_PROOF.md';
     if (record) {
-      const aside = `${file}.invalid`, drop = new Set(invalid.map((x) => x.r));
-      fs.appendFileSync(aside, invalid.map((x) => JSON.stringify(x.r)).join('\n') + '\n', { mode: 0o600 });
-      records = records.filter((r) => !drop.has(r));
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, records.map((r) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : ''), { mode: 0o600 });
-      fs.renameSync(tmp, file);
-      recordEvent('owner_state_restored', { reason: `${invalid.length} owner state record(s) with a setting out of range or of the wrong type moved to ${path.basename(aside)}` });
-      f = fold(records);
-      warnings.push(`${what} were ignored and moved to ${aside}. ${why}`);
+      const aside = `${file}.invalid`;
+      const moved = moveAside(file, aside, lines, new Set(invalid.map((x) => x.r)));
+      if (moved.ok) {
+        records = moved.records; lines = moved.lines;
+        recordEvent('owner_state_restored', { reason: `${invalid.length} owner state record(s) with a setting out of range or of the wrong type moved to ${path.basename(aside)}` });
+        f = fold(records);
+        warnings.push(`${what}${moved.unreadable ? ` and ${moved.unreadable} line(s) that cannot be read` : ''} were ignored and moved to ${aside}. ${why}`);
+      } else warnings.push(`${what} are ignored, but could not be moved to ${aside} (${moved.error}). Leeway starts and keeps ignoring them; Leeway 1.5.2 still reads them from ${path.basename(file)}. Make ${path.basename(aside)} a plain file or move it away, make ${path.basename(file)} writable, and restart. ${why}`);
     } else warnings.push(`${what} are ignored. ${why}`);
   }
   let anchoredNow = false;
