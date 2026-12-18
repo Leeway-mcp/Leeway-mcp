@@ -3,7 +3,12 @@
 // 1.6.0), so it cannot put NaN limits in force (NaN passes every comparison). A recording start moves such a record out of
 // the owner state file into <file>.invalid, records an owner_state_restored ledger entry and says so in a WARNING; the
 // owner state head does not move. applyOwnerState fails closed on any value of the wrong type. Offline, scratch HOME.
-import { spawnSync } from 'node:child_process';
+// Round 3 (review r3): the reservation TTL that 1.6.0 anchors is checked with 1.6.0's range, and a record that names 1.6.0's
+// `knows` is compared as 1.6.0 compares it, so both versions take the same records (R3-1); a move that fails leaves the
+// record ignored and the server starting with a WARNING (R3-2); unreadable lines move with it, as written (R3-3); and a
+// change recorded on top of such a record by 1.5.2 is refused with `owner-state reset` as the only advice (R3-4).
+import { spawnSync, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -117,6 +122,113 @@ const FOLD = `const O = await import('SRC/ownerstate.js'); const f = O.fold(O.re
   check('... a missing (null) limit keeps the configured one', r.perTx === 25, JSON.stringify(r));
   check('... approval stays required, the allowlist matches nothing, the new-recipient mode is deny, execution stays off', r.approval === true && JSON.stringify(r.allow) === '["!none"]' && r.nr === 'deny' && r.exec === false, JSON.stringify(r));
   check('... and a $1 spend is not allowed', r.decision !== 'allow', JSON.stringify(r));
+}
+
+/* ---------- 4. the reservation TTL 1.6.0 anchors (review r3, R3-1) ---------- */
+{
+  const H = home('ttl', { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_DAILY_LIMIT_USD: '50' });
+  ttyCli(H.env, `${PASS}\n${PASS}\n`, 'owner-key', 'init');
+  await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  // every value folded after the anchor, as a `tightened` record without and with 1.6.0's `knows`
+  const r = script(H.env, `${FOLD}
+    const out = {};
+    for (const [v, knows] of [['"x"', 0], ['30', 0], ['90.5', 0], ['86401', 0], ['null', 0], ['"900"', 0], ['60', 0], ['900', 0], ['86400', 0], ['"x"', 1], ['60', 1], ['899', 1], ['900', 1], ['3600', 1], ['absent', 1]]) {
+      const st = JSON.parse(JSON.stringify(f.accepted)); if (v !== 'absent') st.limits.reservationTtlSeconds = JSON.parse(v);
+      const rec = { v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(st), state: st, ...(knows && { knows: ['limits.reservationTtlSeconds'] }) };
+      const g = O.fold([...O.readRecords().records, rec]); const ig = g.ignored.find((x) => x.r === rec);
+      out[(knows ? 'knows:' : '') + v] = { taken: g.acceptedHash === rec.to, invalid: O.invalidSetting(st), why: ig?.why ?? null };
+    }
+    console.log(JSON.stringify(out));`);
+  const bad = ['"x"', '30', '90.5', '86401', 'null', '"900"', 'knows:"x"'];
+  check('a reservation TTL that is not a whole number of seconds from 60 to 86400 is a setting Leeway never writes (1.6.0\'s range)', bad.every((k) => r[k]?.taken === false && r[k]?.invalid === 'limits.reservationTtlSeconds' && /limits\.reservationTtlSeconds/.test(r[k]?.why ?? '')), JSON.stringify(r));
+  check('... one in range is taken, as 1.6.0 takes it (a record without `knows` cannot lower it; it is read as the accepted one)', ['60', '900', '86400'].every((k) => r[k]?.taken === true && r[k]?.invalid === null), JSON.stringify(r));
+  check('... a record that names 1.6.0\'s `knows` is compared as 1.6.0 compares it: a lower TTL is not taken without proof, a higher one is', r['knows:60']?.taken === false && r['knows:899']?.taken === false && r['knows:900']?.taken === true && r['knows:3600']?.taken === true && r['knows:absent']?.taken === true && /an unproven tightened/.test(r['knows:60']?.why ?? ''), JSON.stringify(r));
+  // a crafted record with TTL "x": the next start sets it aside, records no head on top, and says so
+  const heads0 = ownerHeads(H);
+  script(H.env, `import fs from 'node:fs'; ${FOLD} const st = JSON.parse(JSON.stringify(f.accepted)); st.limits.reservationTtlSeconds = 'x';
+    fs.appendFileSync(O.ownerStateFile, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(st), state: st }) + '\\n'); console.log('{}');`);
+  const s = await serve({ ...H.env, LEEWAY_DAILY_LIMIT_USD: '40' }, [{ name: 'my_budget', arguments: {} }]);
+  const w = (s.err.match(/WARNING: 1 record\(s\) in [^\n]*/) ?? [''])[0];
+  check('a start sets such a record aside (WARNING, .invalid) and the tightening it records follows the anchored state', s.ok && /limits\.reservationTtlSeconds\) were ignored and moved to [^\n]*ledger\.owner\.jsonl\.invalid/.test(w) && /it could turn limits off in Leeway 1\.5\.2/.test(w) && s.out[0]?.dailyLimitUsd === 40, w || s.err.slice(-400));
+  const f = script(H.env, `${FOLD} console.log(JSON.stringify({ head: f.head, ignored: f.ignored.length }));`);
+  const heads1 = ownerHeads(H);
+  check('... the fold ends on the ledger\'s last owner head, with one new head (the tightening), nothing ignored', heads1.length === heads0.length + 1 && f.head === heads1.at(-1) && f.ignored === 0, JSON.stringify({ f, heads0, heads1 }));
+}
+
+/* ---------- 5. a move that cannot be made (review r3, R3-2) and unreadable lines (R3-3) ---------- */
+const craftBad = (H) => script(H.env, `import fs from 'node:fs'; ${FOLD} const st = JSON.parse(JSON.stringify(f.accepted)); st.limits.dailyLimitUsd = 'x';
+  fs.appendFileSync(O.ownerStateFile, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(st), state: st }) + '\\n'); console.log('{}');`);
+const countLines = (p) => { try { return fs.readFileSync(p, 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+{
+  const H = home('aside-dir', { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25' });
+  ttyCli(H.env, `${PASS}\n${PASS}\n`, 'owner-key', 'init');
+  await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  craftBad(H);
+  fs.mkdirSync(`${ownerFile(H)}.invalid`);
+  const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }, pc(400)]);
+  const w = (s.err.match(/WARNING: 1 record\(s\) in [^\n]*/) ?? [''])[0];
+  check('<file>.invalid a directory: the server starts, keeps the limits and says why the record could not be moved (path and error)', s.ok && s.out[0]?.dailyLimitUsd === 50 && dec(s.out[1]) !== 'allow' && /are ignored, but could not be moved to [^\n]*ledger\.owner\.jsonl\.invalid \([^)]*is a directory\)/.test(w) && /Leeway starts and keeps ignoring them/.test(w), w || s.err.slice(-400));
+  check('... the record stays in the owner state file, nothing was written into the directory, no owner_state_restored entry', fs.readFileSync(ownerFile(H), 'utf8').includes('"dailyLimitUsd":"x"') && fs.readdirSync(`${ownerFile(H)}.invalid`).length === 0 && !ledgerLines(H).some((e) => e.kind === 'owner_state_restored'));
+  fs.rmdirSync(`${ownerFile(H)}.invalid`);
+  const s2 = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  check('... once the directory is gone, the next start moves it (one line in .invalid)', s2.ok && /were ignored and moved to/.test(s2.err) && countLines(`${ownerFile(H)}.invalid`) === 1, s2.err.slice(-300));
+}
+if (process.platform === 'win32') {
+  const H = home('aside-junction', { LEEWAY_REQUIRE_APPROVAL: 'false' });
+  ttyCli(H.env, `${PASS}\n${PASS}\n`, 'owner-key', 'init');
+  await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  craftBad(H);
+  const out = path.join(H.h, 'elsewhere'); fs.mkdirSync(out);
+  execFileSync('cmd', ['/c', 'mklink', '/J', `${ownerFile(H)}.invalid`, out], { stdio: 'ignore' });
+  const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  check('<file>.invalid a junction: the server starts with the WARNING and nothing is written through the junction', s.ok && /could not be moved to [^\n]*\(.*(link or junction|directory)/.test(s.err) && fs.readdirSync(out).length === 0, s.err.slice(-400));
+  fs.rmdirSync(`${ownerFile(H)}.invalid`);
+}
+{
+  const H = home('aside-readonly', { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_DAILY_LIMIT_USD: '50' });
+  ttyCli(H.env, `${PASS}\n${PASS}\n`, 'owner-key', 'init');
+  await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  craftBad(H);
+  fs.chmodSync(ownerFile(H), 0o444);
+  const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  const s2 = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  fs.chmodSync(ownerFile(H), 0o644);
+  const ro = process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() !== 0);
+  if (ro) check('a read-only owner state file: two starts both start with the WARNING, and .invalid gets no line (no duplicates)', s.ok && s2.ok && /could not be moved to/.test(s.err) && /could not be moved to/.test(s2.err) && countLines(`${ownerFile(H)}.invalid`) === 0 && s.out[0]?.dailyLimitUsd === 50, `${s.err.slice(-300)} | ${countLines(`${ownerFile(H)}.invalid`)}`);
+  const s3 = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  check('... once writable again, the next start moves it, once', s3.ok && countLines(`${ownerFile(H)}.invalid`) === 1 && !fs.readFileSync(ownerFile(H), 'utf8').includes('"dailyLimitUsd":"x"'), s3.err.slice(-300));
+}
+{
+  const H = home('aside-torn', { LEEWAY_REQUIRE_APPROVAL: 'false' });
+  ttyCli(H.env, `${PASS}\n${PASS}\n`, 'owner-key', 'init');
+  await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  const before = fs.readFileSync(ownerFile(H), 'utf8');
+  fs.appendFileSync(ownerFile(H), '{"torn line from a crash\n');
+  craftBad(H);
+  const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  const after = fs.readFileSync(ownerFile(H), 'utf8'), aside = fs.readFileSync(`${ownerFile(H)}.invalid`, 'utf8');
+  check('an unreadable line moves to .invalid as written, with the record; the other lines keep their own text', s.ok && aside.includes('{"torn line from a crash\n') && aside.includes('"dailyLimitUsd":"x"') && after.startsWith(before) && !after.includes('torn line') && /and 1 line\(s\) that cannot be read were ignored and moved to/.test(s.err), `${s.err.slice(-300)} | ${aside.slice(0, 120)}`);
+}
+
+/* ---------- 6. 1.5.2 recorded a change on top of such a record (review r3, R3-4) ---------- */
+{
+  const H = home('on-top', { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_DAILY_LIMIT_USD: '50' });
+  ttyCli(H.env, `${PASS}\n${PASS}\n`, 'owner-key', 'init');
+  await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  // what 1.5.2 does: it takes the record (no check) and records its own tightening on top of it, with the head in the ledger
+  const r = script(H.env, `import fs from 'node:fs'; import crypto from 'node:crypto'; ${FOLD} const P = await import('SRC/policy.js');
+    const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}' : JSON.stringify(v ?? null));
+    const sha = (x) => crypto.createHash('sha256').update(x).digest('hex'); const next = (prev, rec) => sha('leeway-owner-chain/v1:' + (prev ?? '') + ':' + sha(canonical(rec)));
+    const st = JSON.parse(JSON.stringify(f.accepted)); st.limits.dailyLimitUsd = 'x';
+    const r1 = { v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(st), state: st };
+    const st2 = JSON.parse(JSON.stringify(f.accepted)); st2.limits.perTxLimitUsd = 10;
+    const r2 = { v: 1, at: new Date().toISOString(), kind: 'tightened', from: r1.to, to: O.stateHash(st2), state: st2 };
+    fs.appendFileSync(O.ownerStateFile, JSON.stringify(r1) + '\\n' + JSON.stringify(r2) + '\\n');
+    P.recordEvent('owner_state_changed', { target: next(next(f.head, r1), r2), reason: 'tightened (1.5.2)' });
+    console.log('{}');`);
+  const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  const m = (s.err.match(/refusing to start[^\n]*/) ?? [''])[0];
+  check('a change 1.5.2 recorded on top of such a record: the start refuses, names the record, and advises `owner-state reset` only', !s.ok && /missing from it; it also holds 1 record\(s\)[^)]*limits\.dailyLimitUsd\), which this version ignores and an older Leeway \(1\.5\.2( or 1\.5\.3)?\) may not/.test(m) && /Stop running Leeway 1\.5\.2( or 1\.5\.3)? on this state folder, then run `leeway-mcp owner-state reset`/.test(m) && !/from a backup, or/.test(m), m || s.err.slice(-500) || JSON.stringify(r));
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });
