@@ -207,12 +207,16 @@ jobs:
         # a tarball, which carries no gitHead: then npm's tarball must be the one this commit pins in actions/leeway-scan
         # (INTEGRITY) and hold exactly this commit's packed server/ files (scripts/release-pack.mjs verify-published).
         # With the switch off, a version without gitHead fails here as before.
+        # npm trusted publishing (npm-publish.yml, docs/ops/TRUSTED-PUBLISHING.md) also publishes a tarball (no gitHead):
+        # such a version passes when its npm provenance names this repository, .github/workflows/npm-publish.yml, this
+        # tag and this commit, and its subject digest is the tarball npm serves (scripts/npm-provenance.mjs verify).
         env:
           PACK_FIRST: ${{ vars.LEEWAY_PACK_FIRST }}
         run: |
           set -euo pipefail
           V="${TAG#v}"
           HEAD_NPM="$(npm view "leeway-mcp@${V}" gitHead --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
+          if [ -z "$HEAD_NPM" ] && node scripts/npm-provenance.mjs verify "$V"; then exit 0; fi
           if [ -z "$HEAD_NPM" ] && [ "${PACK_FIRST:-}" = "true" ]; then
             if node scripts/release-pack.mjs verify-published "$V"; then exit 0; fi
             echo "::error::pack-first: npm leeway-mcp@${V} is not the tarball this commit pins, or not its server/ folder: nothing published"
