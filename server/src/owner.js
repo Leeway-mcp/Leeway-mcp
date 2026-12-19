@@ -169,14 +169,6 @@ let ownerChain = null; // {head, heads}: the owner state chain (ownerstate.js), 
 export const setOwnerChain = (c) => { ownerChain = c && typeof c.head === 'string' && Array.isArray(c.heads) ? Object.freeze({ head: c.head, heads: [...c.heads] }) : null; };
 /** The owner state chain this process applied, or null. */
 export const ownerChainNow = () => ownerChain;
-// The owner keys the owner state accepted before the one in force, oldest first, each with the owner change that replaced
-// it ([{key, change}]: ownerstate.js, from the confirmed changes of its chain). The team roster check (team.js, teamlog.js)
-// counts a roster signed with such a key when the ledger entry comes before that change's confirmation
-let earlierKeys = Object.freeze([]);
-/** Sets the owner keys replaced in the owner state chain this process applied ([{key, change}], oldest first). */
-export const setEarlierOwnerKeys = (list) => { earlierKeys = Object.freeze((Array.isArray(list) ? list : []).filter((k) => k && typeof k.key === 'string' && parsePublic(k.key) && typeof k.change === 'string').map((k) => Object.freeze({ key: k.key, change: k.change }))); };
-/** The owner keys replaced before the one in force ([{key, change}], oldest first). */
-export const earlierOwnerKeys = () => earlierKeys;
 /** False while the Telegram bot or chat differs from the anchored one: its presses and attestations count for nothing. */
 export const telegramTrustedNow = () => telegramTrusted;
 /** True when decisions must be signed. */

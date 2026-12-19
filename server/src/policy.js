@@ -14,7 +14,7 @@ import { policyFileFromEnv, applyRules, normAction, normIndexFacts, entryContext
 import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, rosterEntryProblem, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
-import { rosterVersionOk } from './teamlog.js';
+import { rosterVersionOk, isSignEntry } from './teamlog.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { sessionLeftText } from './sessiontext.js';
@@ -614,12 +614,7 @@ function ingest(c, line, off = 0, end = 0) {
   if (e?.kind === 'team_grant_proposed' && typeof e.target === 'string') { if (!c.teamGrantProposals.has(e.target)) c.teamGrantProposals.set(e.target, { subject: String(e.subject), bound: String(e.bound), useBy: String(e.useBy), need: Array.isArray(e.need) ? e.need : [], rosterHash: String(e.rosterHash ?? ''), seq: e.seq }); c.valid++; c.last = e; return; }
   if (e?.kind === 'grant_revoked' && typeof e.grant === 'string') { c.grantsRevoked.add(e.grant); grantsRevokedSeen.add(e.grant); c.valid++; c.last = e; return; }
   // an owner approval decided (see recordApprovalDecision): not a spend; spend radar reads its decision too
-  if (e?.kind === 'approval_decided' && typeof e.approval === 'string') {
-    c.decided.add(e.approval);
-    // the decision of a key-only request (every roster change is one): a recorded deny keeps a roster change from counting
-    if (c.keyRequests.has(e.approval)) teamPush(c, e, { kind: e.kind, seq: e.seq, at: e.at, approval: e.approval, decision: e.decision, by: e.by ?? null });
-    c.valid++; c.last = e; return;
-  }
+  if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.decided.add(e.approval); c.valid++; c.last = e; return; }
   // team approvals (team.js): one approver's signed vote (on an approval, a grant, a session or a mandate), the quorum a
   // request needs (written when it is created) and a disabled approver; not spends
   if (e?.kind === 'approval_vote' && typeof e.target === 'string' && typeof e.subject === 'string') {
@@ -641,10 +636,9 @@ function ingest(c, line, off = 0, end = 0) {
   // Every roster entry is kept for the live roster check (team.js rosterChain): a version that neither the roster before it
   // approved nor the owner key signed makes team approvals refuse
   // The roster in force is the highest version (as 1.5.2 reads it); a version above MAX_ROSTER_VERSION is not one. An owner-
-  // signed `team sign` takes the version after the highest, so it is the roster in force whatever was appended before it
-  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (rosterVersionOk(e.version) && (!c.roster || e.version > c.roster.version)) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at }; const { hash, prev, ...rest } = e; teamPush(c, e, rest); c.valid++; c.last = e; return; }
-  // a confirmed owner change (ownerstate.js decideChange): where an owner key replaced by it stops counting for roster entries
-  if (e?.kind === 'owner_change_confirmed' && typeof e.target === 'string' && typeof e.valueUsd !== 'number') { teamPush(c, e, { kind: e.kind, seq: e.seq, at: e.at, target: e.target }); c.valid++; c.last = e; return; }
+  // signed `team sign` entry is the roster in force whatever its version (teamlog.js isSignEntry: it takes a version above
+  // the last approved one, never one that unapproved entries pushed up); the chain check verifies its signature
+  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (rosterVersionOk(e.version) && (!c.roster || e.version > c.roster.version || isSignEntry(e))) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at }; const { hash, prev, ...rest } = e; teamPush(c, e, rest); c.valid++; c.last = e; return; }
   // a refused vote (expired or decided request, replay, unknown approver, bad signature): not a spend; the team log shows it
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`

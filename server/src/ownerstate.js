@@ -35,7 +35,7 @@ import { execution } from './wallet.js';
 import { CHAINS } from './data.js';
 import { readAnchors, writeOwnerCopy, anchorFiles, anchorDirs, resetAnchorCopies, acceptResetCopies } from './anchorstore.js';
 import {
-  configuredOwnerKeyB64, unkeyedOptOutConfiguredNow, parseOwnerPublicKey, setTrustedOwner, setOwnerChain, setEarlierOwnerKeys, ownerKeyFingerprint, UNKEYED_ENV, UNKEYED_VALUE,
+  configuredOwnerKeyB64, unkeyedOptOutConfiguredNow, parseOwnerPublicKey, setTrustedOwner, setOwnerChain, ownerKeyFingerprint, UNKEYED_ENV, UNKEYED_VALUE,
 } from './owner.js';
 
 const env = process.env;
@@ -405,7 +405,7 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
   let acc = null, accHash = null, anchor = null, head = null, anchorHead = null;
   const heldByNonce = new Map(), rejected = new Set(), used = new Set(), withdrawn = new Set(), ignored = [], history = [], heads = new Set();
   // `hash`: the hash the record wrote (`to`), which differs from stateHash(s) when fields were inherited (inheritMissing)
-  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null, kind: r.kind ?? null, key: s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null }); };
+  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null }); };
   const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) && !withdrawn.has(r.nonce) ? h : null; };
   for (const r of records) {
     const s = r.state;
@@ -435,23 +435,6 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
   const held = new Map();
   for (const h of heldByNonce.values()) if (h.base === head && h.from === accHash && !used.has(h.nonce) && !withdrawn.has(h.nonce)) held.set(h.nonce, h);
   return { accepted: acc, acceptedHash: accHash, anchor, anchorHead, head, heads, held, rejected, ignored, history };
-}
-
-/**
- * The owner keys an owner state chain replaced, oldest first, each with the confirmed owner change that replaced it
- * ([{key, change}]; fold history). Only a confirmation moves the owner key from one key to another or removes it (signed
- * with the key in force, or pressed in the anchored Telegram owner chat), so each entry links the earlier key to the
- * state after it. The team roster check counts a roster signed with such a key when it was written before that change
- * was confirmed (team.js, teamlog.js walkTeamEntries).
- */
-export function earlierOwnerKeysOf(history) {
-  const out = [];
-  let prev = null;
-  for (const h of Array.isArray(history) ? history : []) {
-    if (prev && h.key !== prev && h.kind === 'confirmed' && typeof h.change === 'string') out.push({ key: prev, change: h.change });
-    prev = h.key ?? null;
-  }
-  return out;
 }
 
 function appendRecord(r, file = ownerStateFile) {
@@ -760,7 +743,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
     if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)`);
   }
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, earlierKeys: earlierOwnerKeysOf(fRec.history), file, records, corroborated: CORROBORATE, follow };
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -865,8 +848,6 @@ export function applyOwnerState(ev, { limits = true } = {}) {
   });
   // the owner state chain (its head and history), for the head pinned in the Telegram owner chat (tganchor.js)
   setOwnerChain(ev.recorded?.heads?.length ? { head: ev.recorded.head, heads: ev.recorded.heads } : null);
-  // the owner keys this chain replaced (a confirmed rotation): a team roster signed with one before its replacement counts
-  setEarlierOwnerKeys(anchoredKey ? (ev.earlierKeys ?? []).filter((k) => k.key !== anchoredKey) : []);
   if (!limits) return;
   // the fold accepts no record with a value out of range (invalidSetting); should one reach here anyway, it fails closed
   // (ANCHORED_RANGES failClosed: 0) and is never skipped for this process's own value (review r2, F2: Math.min("x", 50) is
@@ -888,7 +869,6 @@ export function applyOwnerState(ev, { limits = true } = {}) {
 export function refuseOwnerKeyFor(why) {
   const k = configuredOwnerKeyB64();
   setTrustedOwner({ key: k, optOut: false, from: null, held: why, refuseKey: k ? why : null, telegram: false });
-  setEarlierOwnerKeys([]);
 }
 
 /** The held change `id` in an evaluation, or a clear error. */

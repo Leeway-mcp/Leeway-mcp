@@ -101,10 +101,10 @@ import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tga
 import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, unshownRefusal } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
-import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, earlierOwnerKeys, setEarlierOwnerKeys, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
+import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
-import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
-import { recordApproverEvent, ledgerSnapshot, stateFiles } from './policy.js';
+import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, nothingApprovedText, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
+import { recordApproverEvent, ledgerSnapshot } from './policy.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.js';
 import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
@@ -130,10 +130,12 @@ const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | p
 const TEAM_SIGN_USAGE = [
   'usage: leeway-mcp team sign [--entry <ledger entry>]',
   '  owner only, in your own terminal: when the team roster chain does not verify (`leeway-mcp team log`, `doctor`), records',
-  '  a roster you checked as the next version, signed with the owner key. By default the last approved roster: the last one',
-  '  that verifies (under the owner key in force or one it replaced by a confirmed rotation), or else the first roster and',
-  '  the versions the team approved after it. Every later version is listed as UNAPPROVED with what it changes (approvers',
-  '  added or removed, key fingerprints old -> new, the quorum); you pick one only by typing its ledger entry (or --entry).',
+  '  a roster you checked as the next version, signed with the owner key in force. By default (Enter) the last approved',
+  '  roster: the last one that verifies under the owner key in force. Every later version is listed as UNAPPROVED with what',
+  '  it changes (approvers added or removed, key fingerprints old -> new, the quorum); you pick one only by typing its ledger',
+  '  entry (or --entry). After an owner key rotation, when your first owner key arrives after a team set up without one, or',
+  '  after an owner-state reset, no roster is approved by the key in force: this one signature is expected. team sign then',
+  '  shows the roster the team\'s own chain leads to, as UNAPPROVED, and you type its ledger entry once you have checked it.',
   'docs: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TEAM_APPROVALS.md',
 ].join('\n');
 // distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
@@ -198,16 +200,9 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
     process.exit(1);
   }
 }
-// One owner alert per roster problem per 24 hours (persisted next to the ledger, so every client and restart shares it).
-// A file that cannot be read or written never stops the alert (fail loud)
-const ROSTER_ALERT_MS = 24 * 3600_000;
-function rosterAlertDue(text, now = Date.now()) {
-  const file = path.join(path.dirname(stateFiles.ledgerLog), 'roster-alert.json');
-  const key = crypto.createHash('sha256').update(String(text)).digest('hex').slice(0, 32);
-  try { const last = JSON.parse(fs.readFileSync(file, 'utf8')); if (last?.key === key && Number.isFinite(last.at) && last.at <= now && now - last.at < ROSTER_ALERT_MS) return false; } catch { /* none yet, or unreadable */ }
-  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ key, at: now }) + '\n', { mode: 0o600 }); } catch { /* alert anyway */ }
-  return true;
-}
+// The roster problems this process has sent to the owner's channels: each one once per process, so the owner is alerted at
+// every start while the problem lasts. Nothing on disk decides it (a file the agent can write must never mute an alert)
+const rosterAlerted = new Set();
 // What the server says about the owner state at start, and the alerts it sends (held changes with Confirm buttons in Telegram)
 function ownerStateStartup(logf) {
   if (!ownerEval) return;
@@ -233,10 +228,8 @@ function ownerStateStartup(logf) {
   const rs = rosterStartWarning();
   if (rs) {
     logf(`WARNING: ${rs}`);
-    // the same roster problem goes to the owner's channels at most once per 24 hours (clients restart often): the last alert
-    // is kept in roster-alert.json next to the ledger. A new problem is sent at once
-    if (rosterAlertDue(rs)) notifyOwner({ html: `<b>Leeway · team roster</b>\n${rs.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [rs] } }).catch(() => {});
-    else logf('(the owner was alerted about this roster problem in the last 24 hours: not sent again)');
+    // sent to the owner's channels at every start while the problem lasts (a security condition: repeats are acceptable)
+    if (!rosterAlerted.has(rs)) { rosterAlerted.add(rs); notifyOwner({ html: `<b>Leeway · team roster</b>\n${rs.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [rs] } }).catch(() => {}); }
   }
   // one alert per identical held change per 24 hours (1.5.3, N3): a held change re-recorded within that time (a second MCP
   // client without the owner key settings, restarted again and again) is said in the log and recorded in the ledger, but
@@ -640,9 +633,6 @@ switch (cmd) {
     break;
   }
   case 'doctor': {
-    // the owner keys a confirmed rotation replaced (ownerstate.js earlierKeys): the roster row then checks a roster signed
-    // with one as the server does. Only when this process's owner key is the anchored one; doctor reports the owner state
-    try { const ev = evaluateOwnerState(), k = ownerPublicKeyB64(), acc = ev.recorded?.accepted ?? ev.accepted; if (k && acc?.owner?.mode === 'key' && acc.owner.key === k) setEarlierOwnerKeys((ev.earlierKeys ?? []).filter((x) => x.key !== k)); } catch { /* reported by doctor */ }
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION, health: argv.includes('--health'), probe: opt('probe') });
     break;
@@ -711,7 +701,7 @@ switch (cmd) {
         console.log('  2. Restart: the server holds the key change (owner change C...; `leeway-mcp owner-key changes` lists it). Until it is confirmed, no owner key counts in a process with the new settings; Telegram buttons still work.');
         console.log(`  3. Confirm it with the OLD key: leeway-mcp owner-key confirm <id> --key-file ${ownerKeyFile}  (or the Confirm button in the Telegram owner chat), then restart.`);
         console.log('  4. Keep the old key file until the change is confirmed; then you may delete it.');
-        console.log('  Team approvals: a team roster signed with the old key keeps counting after the confirmed switch (the confirmation links the old key to the new one); nothing to sign. If `doctor` shows the roster row red after the restart, run `leeway-mcp team sign` (it shows the approvers and every version it would undo before it asks for the passphrase).');
+        console.log('  5. Team approvals: a team roster counts only when the owner key in force signed it, so after the confirmed switch the team refuses until you sign it once with the new key: run `leeway-mcp team sign` in your own terminal. It shows the roster the team\'s chain leads to (every approver with their key fingerprint, the quorum) and any later version as UNAPPROVED; check them and type the ledger entry it names, then the new passphrase.');
       } else if (argv[1] === 'init') {
         const k = await initOwnerKeyInteractive();
         console.log(`Owner key created: ${k.file}`);
@@ -719,6 +709,7 @@ switch (cmd) {
         console.log(`  fingerprint ${ownerKeyFingerprint(k.publicKey)}`);
         console.log('From the next server start, approvals and grants count only when signed with it (CLI, with your passphrase) or pressed in the Telegram owner chat. Keep the passphrase to yourself: it, not the terminal, is what tells you apart from the agent.');
         console.log('Pin it in the MCP client config env (not in config.env) so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
+        console.log('Team approvals: a team roster set up before this key does not count once the key is in force (it is not signed with it). After the restart, check the approvers (`leeway-mcp team show`, `leeway-mcp doctor`) and sign the roster once: `leeway-mcp team sign` shows every approver with their key fingerprint and any version you did not approve before it asks for the passphrase.');
       } else if (argv[1] === 'confirm') {
         // a held owner change (ownerstate.js), signed with the ANCHORED owner key: --key-file names its file when the key
         // file in place is another one (a rotated key: keep the old file until the change is confirmed)
@@ -1161,36 +1152,48 @@ switch (cmd) {
       } else if (sub === 'sign') {
         // owner-only (1.5.3): a roster chain that does not verify is restored with the owner key in force. The owner sees,
         // before the passphrase, the last approved roster (the default) and every later version as UNAPPROVED with what it
-        // changes; another version than the default is signed only when the owner types its ledger entry
+        // changes; another version than the default is signed only when the owner types its ledger entry. When no roster
+        // is approved by the owner key in force (a rotation, a first owner key, a reset), there is no default at all
         ownerGate('team sign');
         const s = rosterToSign();
         if (!s.problem) { console.log(`The roster chain verifies (roster v${s.base.version}): nothing to sign.`); break; }
         const fp = approverFingerprint;
         const showRoster = (r) => { console.error(`    quorum ${r.quorum || '(none)'}`); for (const a of r.approvers) console.error(`    ${a.id.padEnd(16)} ${a.disabled ? 'disabled ' : 'active   '} key ${fp(a.publicKey)}${a.telegram ? `  telegram ${a.telegram}` : ''}${a.roles?.length ? `  roles ${a.roles.join(',')}` : ''}`); };
         console.error(`Why: ${s.problem.why} (roster v${s.problem.version}, ledger entry ${s.problem.seq})`);
+        const ref = s.fromRoster ?? s.chain?.roster ?? null;
         if (s.from) {
-          console.error(`Last approved roster: v${s.from.version} (ledger entry ${s.from.seq}), ${s.approvedBy === 'owner' ? (s.from.earlierKey ? `signed with your earlier owner key ${s.from.earlierKey.fingerprint} (replaced by owner change ${s.from.earlierKey.change}) or approved by the team after it` : 'signed with the owner key or approved by the team after it') : 'the first roster and the versions the team approved after it: NOT signed with an owner key Leeway trusts now (made before the owner key, or before an owner-state reset)'}`);
+          console.error(`Last approved roster: v${s.from.version} (ledger entry ${s.from.seq}), signed with the owner key in force or approved by the team after such a roster:`);
           showRoster(s.fromRoster);
-        } else console.error('No roster in the ledger is approved: the first roster entry fails its own checks.');
+        } else {
+          console.error(`No roster is approved by the owner key in force: the first roster is ${s.firstSig === 'none' ? 'NOT signed with an owner key (set up without one)' : 'signed with ANOTHER owner key than the one in force (yours before a rotation or an owner-state reset, or someone else\'s: Leeway cannot tell which)'}. After an owner key rotation, when your first owner key arrives, or after an owner-state reset, this one signature is expected. There is no default: you type the ledger entry of the roster you sign.`);
+          if (s.chain) {
+            console.error(`UNAPPROVED roster v${s.chain.version} (ledger entry ${s.chain.seq}): the roster the team's own chain leads to (the first roster and the versions the team approved after it with key-signed votes):`);
+            showRoster(s.chain.roster);
+          } else console.error('No chain of approved versions starts at the first roster entry (it fails its own checks).');
+        }
         if (s.later.length) {
-          console.error(`${s.later.length} later roster version(s) NOT approved (neither by the roster before them nor with an owner key):`);
+          console.error(`${s.later.length} ${ref ? 'later ' : ''}roster version(s) NOT approved (neither by the roster before them nor with the owner key in force):`);
           for (const l of s.later) {
             console.error(`  UNAPPROVED roster v${l.version} (ledger entry ${l.seq})${l.selectable ? '' : ', cannot be restored (its roster hash does not match)'}: ${l.why}`);
-            console.error(`    ${s.from ? `compared with v${s.from.version}` : 'its approvers'}:${l.diff.length ? '' : ' same approvers and quorum'}`);
+            console.error(`    ${ref ? `compared with v${ref.version} (ledger entry ${ref.seq})` : 'its approvers'}:${l.diff.length ? '' : ' same approvers and quorum'}`);
             for (const d of l.diff) console.error(`      ${d}`);
           }
         }
+        const pickable = [...(s.chain ? [{ version: s.chain.version, seq: s.chain.seq, roster: s.chain.roster, selectable: true }] : []), ...s.later];
         let entry = opt('entry') != null ? Number(opt('entry')) : null;
         if (opt('entry') != null && !Number.isSafeInteger(entry)) throw new Error('--entry takes the ledger entry number of a roster version team sign lists');
-        if (entry == null && (s.later.some((l) => l.selectable) || !s.from)) {
-          const answer = String(await promptLine(s.from ? `Which roster do you sign? Press Enter for the last approved roster (v${s.from.version}, ledger entry ${s.from.seq}), or type the ledger entry of an UNAPPROVED version above: ` : 'Type the ledger entry of the roster to sign (none is approved): ')).trim();
+        // nothing approved and nothing that can be restored: say so before any prompt
+        if (!s.from && !pickable.some((l) => l.selectable)) throw new Error(nothingApprovedText(s));
+        if (entry == null && (pickable.some((l) => l.selectable) || !s.from)) {
+          const answer = String(await promptLine(s.from ? `Which roster do you sign? Press Enter for the last approved roster (v${s.from.version}, ledger entry ${s.from.seq}), or type the ledger entry of an UNAPPROVED version above: ` : `Type the ledger entry of the roster to sign, after checking its approvers and keys above${s.chain ? ` (the team's chain: ${s.chain.seq})` : ''}; Enter signs nothing: `)).trim();
           if (answer !== '') { entry = Number(answer); if (!Number.isSafeInteger(entry)) throw new Error(`"${answer.slice(0, 20)}" is not a ledger entry number: nothing was signed`); }
+          else if (!s.from) throw new Error(nothingApprovedText(s));
         }
-        const picked = entry == null || entry === s.from?.seq ? null : s.later.find((l) => l.seq === entry);
+        const picked = entry == null || entry === s.from?.seq ? null : pickable.find((l) => l.seq === entry);
         if (entry != null && entry !== s.from?.seq && !picked) throw new Error(`ledger entry ${entry} is not a roster version listed above: nothing was signed`);
-        if (picked) { console.error(`About to sign roster v${s.nextVersion} with the owner key: the approvers and quorum of UNAPPROVED roster v${picked.version} (ledger entry ${picked.seq}):`); showRoster(picked.roster); }
-        else console.error(`About to sign roster v${s.nextVersion} with the owner key: the approvers and quorum of roster v${s.from.version} (ledger entry ${s.from.seq})${s.restores ? '; the later versions listed above are undone' : ''}`);
-        console.error('Sign only if every approver is someone you added, with the key they gave you. If one is not, stop the agent first (docs/AGENT_PROOF.md).');
+        if (picked) { console.error(`About to sign roster v${s.nextVersion} with the owner key in force: the approvers and quorum of UNAPPROVED roster v${picked.version} (ledger entry ${picked.seq}):`); showRoster(picked.roster); }
+        else console.error(`About to sign roster v${s.nextVersion} with the owner key in force: the approvers and quorum of roster v${s.from.version} (ledger entry ${s.from.seq})${s.restores ? '; the later versions listed above are undone' : ''}`);
+        console.error('Sign only if every approver is someone you added, with the key they gave you (compare the fingerprints with `leeway-mcp approver-key show <id>` on their machine). If one is not, stop the agent first (docs/AGENT_PROOF.md).');
         const r = signRoster({ signer: await ownerSigner(), entry: picked ? picked.seq : null, by: 'cli' });
         console.log(`Roster v${r.version} signed with the owner key (the approvers and quorum of v${r.from.version}): ${r.file}\n  hash ${r.hash}\n  quorum ${r.quorum}\n  approvers ${r.approvers.join(', ')}\n  ledger entry ${r.seq}. Restart the server.`);
       } else if (sub === 'join') {
@@ -1237,7 +1240,7 @@ switch (cmd) {
         }
         const snap = ledgerSnapshot();
         if (!snap.ok) throw new Error(`the ledger fails verification at entry ${snap.firstBadSeq}: ${snap.error}`);
-        const log = readTeamLog(snap.entries, { ownerKey: opt('owner-key') || ownerPublicKeyB64(), previousKeys: opt('owner-key') ? [] : earlierOwnerKeys(), denyVeto: denyVeto() });
+        const log = readTeamLog(snap.entries, { ownerKey: opt('owner-key') || ownerPublicKeyB64(), denyVeto: denyVeto() });
         console.log(argv.includes('--json') ? JSON.stringify(log, null, 2) : formatTeamLog(log, { limit: Number(opt('limit', 200)) || 200 }).join('\n'));
         if (snap.rewind?.rewound) console.error(`warning: the ledger went backwards (${snap.rewind.detail})`);
         // the server pins its own owner key; without one, an owner-signed genesis stays unverified (exit 2)
