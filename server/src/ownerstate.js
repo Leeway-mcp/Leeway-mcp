@@ -493,7 +493,9 @@ function recordHead(kind, head, reason) {
  * `aside`, so a failed start never adds them twice. `aside` must be a plain file or absent: never a directory, a link,
  * a junction or a hard link (a file with another name), and it is never written through one. When the append fails
  * after the rewrite, `file` is put back as it was. A tmp file is never left behind when its write or the rename fails.
- * Returns {ok, records, lines, unreadable} or {ok: false, error}.
+ * Returns {ok, records, lines, unreadable} or {ok: false, error}; when `file` cannot be put back either (a full disk),
+ * {ok: false, lost: true, error, restoreError, records, lines, unreadable}: `file` holds the other lines (`records`,
+ * `lines`) and the moved lines are in neither file (review r4, R4-3).
  */
 // the tmp files moveAside writes (`<file>.<pid>.<8 hex>.tmp`). A recording start removes those a crash between the write
 // and the rename left behind, under the ledger lock, once they are TMP_MAX_AGE_MS old: never a tmp another process may
@@ -511,6 +513,7 @@ function sweepTmp(file, now = Date.now()) {
 }
 function moveAside(file, aside, lines, drop) {
   const keep = lines.filter((l) => l.r && !drop.has(l.r)), out = lines.filter((l) => !l.r || drop.has(l.r));
+  const kept = { records: keep.map((l) => l.r), lines: keep, unreadable: out.filter((l) => !l.r).length };
   const text = (ls) => ls.map((l) => l.text).join('\n') + (ls.length ? '\n' : '');
   const notPlain = (st) => (st.isSymbolicLink() ? 'a link or junction' : st.isDirectory() ? 'a directory' : st.isFile() && st.nlink > 1 ? `a hard link (one of ${st.nlink} names of the same file)` : 'not a plain file');
   const lstat = (p) => { try { return fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
@@ -545,10 +548,11 @@ function moveAside(file, aside, lines, drop) {
     if (!st.isFile() || st.nlink !== 1 || ls.isSymbolicLink() || !ls.isFile() || st.ino !== ls.ino || st.dev !== ls.dev) throw new Error(`${aside} is ${notPlain(st.isFile() && st.nlink !== 1 && !ls.isSymbolicLink() ? st : ls)}`);
     fs.writeSync(fd, text(out), st.size);
   } catch (e) {
-    try { replace(original); } catch { /* the moved lines were ignored anyway; the WARNING names the error */ }
+    // the moved lines were ignored anyway; the WARNING names the error, and says so when they are in neither file
+    try { replace(original); } catch (e2) { return { ok: false, lost: true, error: err(e), restoreError: err(e2), ...kept }; }
     return { ok: false, error: err(e) };
   } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* closed */ } }
-  return { ok: true, records: keep.map((l) => l.r), lines: keep, unreadable: out.filter((l) => !l.r).length };
+  return { ok: true, ...kept };
 }
 
 /**
@@ -622,6 +626,12 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
         recordEvent('owner_state_restored', { reason: `${invalid.length} owner state record(s) with a setting out of range or of the wrong type moved to ${path.basename(aside)}` });
         f = fold(records);
         warnings.push(`${what}${moved.unreadable ? ` and ${moved.unreadable} line(s) that cannot be read` : ''} were ignored and moved to ${aside}. ${why}`);
+      } else if (moved.lost) {
+        // the append and the putting back both failed (a full disk): the file holds every other record, as it was, and
+        // the moved lines are in neither file (review r4, R4-3)
+        records = moved.records; lines = moved.lines;
+        f = fold(records);
+        warnings.push(`${what}${moved.unreadable ? ` and ${moved.unreadable} line(s) that cannot be read` : ''} are ignored and were taken out of ${path.basename(file)}, but could not be written to ${aside} (${moved.error}), and ${path.basename(file)} could not be put back as it was either (${moved.restoreError}): those lines could not be kept in either file. Every other record in ${path.basename(file)} is kept as it was, and Leeway starts. Free disk space and check ${path.basename(aside)}. ${why}`);
       } else warnings.push(`${what} are ignored, but could not be moved to ${aside} (${moved.error}). Leeway starts and keeps ignoring them; Leeway 1.5.2 still reads them from ${path.basename(file)}. Make ${path.basename(aside)} a plain file or move it away, make ${path.basename(file)} writable, and restart. ${why}`);
     } else warnings.push(`${what} are ignored. ${why}`);
   }
