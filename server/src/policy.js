@@ -13,7 +13,7 @@ export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, normIndexFacts, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
 import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
-import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
+import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, rosterEntryProblem, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { sessionLeftText } from './sessiontext.js';
@@ -291,7 +291,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], keyRequests: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -618,12 +618,21 @@ function ingest(c, line, off = 0, end = 0) {
     const k = `${e.subject}:${e.target}`;
     if (!c.votes.has(k)) c.votes.set(k, []);
     c.votes.get(k).push({ approver: String(e.approver), decision: e.decision === 'approve' ? 'approve' : 'deny', via: e.via === 'telegram' ? 'telegram' : 'key', sigHash: String(e.sigHash), hash: String(e.hash ?? '') });
+    // a key-signed vote on a request that counts key votes only (every roster change is one): kept with its signature for
+    // the live roster check (teamlog.js walkTeamEntries via team.js)
+    if (e.subject === 'approval' && e.via !== 'telegram' && typeof e.sig === 'string' && c.keyRequests.has(e.target)) c.teamLog.push({ kind: e.kind, seq: e.seq, at: e.at, subject: e.subject, target: e.target, approver: String(e.approver), decision: e.decision, via: e.via, sig: e.sig, sigHash: e.sigHash, ...(typeof e.bound === 'string' && { bound: e.bound }), ...(e.useBy !== undefined && { useBy: e.useBy }) });
     c.valid++; c.last = e; return;
   }
-  if (e?.kind === 'approval_quorum' && typeof e.approval === 'string') { if (!c.quorumNeed.has(e.approval)) c.quorumNeed.set(e.approval, { paramsHash: String(e.paramsHash), useBy: e.useBy == null ? null : String(e.useBy), need: Array.isArray(e.need) ? e.need : [] }); c.valid++; c.last = e; return; }
-  if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); c.valid++; c.last = e; return; }
-  // the team's roster (team.js): the latest roster_changed entry is the roster in force (version, hash); the file must match it
-  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (!c.roster || e.version > c.roster.version) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at }; c.valid++; c.last = e; return; }
+  if (e?.kind === 'approval_quorum' && typeof e.approval === 'string') {
+    if (!c.quorumNeed.has(e.approval)) c.quorumNeed.set(e.approval, { paramsHash: String(e.paramsHash), useBy: e.useBy == null ? null : String(e.useBy), need: Array.isArray(e.need) ? e.need : [] });
+    if (Array.isArray(e.need) && e.need.length && e.need.every((r) => r?.via === 'key') && !c.keyRequests.has(e.approval)) { c.keyRequests.add(e.approval); c.teamLog.push({ kind: e.kind, seq: e.seq, at: e.at, approval: e.approval, paramsHash: e.paramsHash, need: e.need, useBy: e.useBy ?? null }); }
+    c.valid++; c.last = e; return;
+  }
+  if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); c.teamLog.push({ kind: e.kind, seq: e.seq, at: e.at, approver: e.approver }); c.valid++; c.last = e; return; }
+  // the team's roster (team.js): the latest roster_changed entry is the roster in force (version, hash); the file must match it.
+  // Every roster entry is kept for the live roster check (team.js rosterChain): a version that neither the roster before it
+  // approved nor the owner key signed makes team approvals refuse
+  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (!c.roster || e.version > c.roster.version) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at }; const { hash, prev, ...rest } = e; c.teamLog.push(rest); c.valid++; c.last = e; return; }
   // a refused vote (expired or decided request, replay, unknown approver, bad signature): not a spend; the team log shows it
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
@@ -1974,12 +1983,21 @@ export function recordRosterChange(entry, now = Date.now()) {
     const rw = ledgerRewind();
     if (rw.rewound) throw new Error(rewindRefusal(rw));
     const at = new Date(now).toISOString();
-    return appendEntry({ at, day: dayOf(at), ...entry });
+    // the proof travels with the entry: the first roster signed with the owner key in force, a later one approved by the
+    // roster before it (its request and key-signed votes already in the ledger) or signed with the owner key. Checked here,
+    // whoever calls this, so an in-process call cannot anchor a roster nobody approved (team.js rosterEntryProblem)
+    const { seq: _seq, prev: _prev, hash: _hash, ...body } = entry;
+    const c = sync();
+    const why = rosterEntryProblem({ at, day: dayOf(at), ...body, seq: (c.lines ? c.tip.seq : 0) + 1 });
+    if (why) throw new Error(why);
+    return appendEntry({ at, day: dayOf(at), ...body });
   });
 }
 /** The roster the ledger records ({version, hash, seq, at}), or null. sync(), not readLog(): called from inside the lock. */
 export const ledgerRoster = () => sync().roster ?? null;
-setRosterLedger({ latest: ledgerRoster, record: recordRosterChange });
+/** The team entries the live roster check reads (team.js rosterChain), in ledger order. sync(): never takes the lock. */
+export const ledgerTeamEntries = () => sync().teamLog;
+setRosterLedger({ latest: ledgerRoster, entries: ledgerTeamEntries, record: recordRosterChange });
 checkTeamStartup();
 
 // A grant or session in team mode counts only with the votes its quorum needs (team.js): signatures over the payload

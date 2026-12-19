@@ -381,7 +381,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // team approvals (team.js)
   if (env === process.env && teamEnabled()) {
     const errs = teamErrors();
-    if (errs.length) bad('approvers', errs[0], 'fix the approver registry: no vote counts until then');
+    // a roster chain that does not verify (team.js rosterChain, 1.5.3): red, whatever the file says; no vote counts
+    const chain = rosterState().chainProblem;
+    if (chain) bad('roster', chain, 'check it with `leeway-mcp team log`; if the roster is yours, sign it with `leeway-mcp team sign` (owner)');
+    const other = errs.filter((e) => e !== chain);
+    if (other.length) bad('approvers', other[0], 'fix the approver registry: no vote counts until then');
+    else if (chain) bad('approvers', 'team approvals refused: the roster chain does not verify (roster row)');
     else {
       const all = listApprovers(), act = all.filter((a) => a.status === 'active');
       (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : teamNeedsOwnerKey() ? 'needs an owner key (next rows)' : 'register approvers with `leeway-mcp approvers add`');
@@ -391,7 +396,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       else warn('roster', 'the approver registry is a 0.9 registry: not anchored in the ledger, changed by the owner alone', 'run `leeway-mcp team init` (owner) so that every roster change needs the team quorum and is recorded in the ledger');
       // 1.3.0: without an owner key and without the opt-out no approver counts, anchored or not (team.js signedOk)
       if (teamNeedsOwnerKey()) bad('approvers', `no owner key: no approver's vote counts. ${TEAM_NO_KEY_HINT}`);
-      else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (an anchored roster then counts as it is)');
+      else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (then sign the anchored roster with \`leeway-mcp team sign\`: a roster the owner key did not sign does not count)');
     }
   }
 

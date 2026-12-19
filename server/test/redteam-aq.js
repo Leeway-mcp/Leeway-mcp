@@ -179,10 +179,12 @@ const voteCode = (approvalsEnv, who, keyPath, pass) => `const O = await import($
   check('the agent can still anchor a roster with the opt-out on its own command', i2.code === 0 && /Roster v1 created/.test(i2.out), first(i2.all));
   const v = probe(TEAM, voteCode(TEAM, 'mallory', path.join(S.dir, 'mallory.json'), 'mallory-passphrase-1'));
   check('server without the opt-out: the agent\'s anchored roster does not count (vote refused, request unusable)', /^vote refused: team approvals need an owner key/.test(v.vote ?? '') && v.use !== null, first(v.vote ?? v.error));
-  // the upgrade path for an anchored unkeyed team: owner-key init and a restart; the anchored roster then counts as it is
+  // the upgrade path for an anchored unkeyed team: owner-key init and a restart. Since 1.5.3 (roster chain checked live) a
+  // first roster the owner key did not sign does not count until the owner checks it and signs it (`team sign`,
+  // test/roster-chain.js): here it is the agent's own roster, so it stays refused
   keyFile(S.dir, 'owner-key', OWNER_PASS);
   const vk = probe(TEAM, voteCode(TEAM, 'mallory', path.join(S.dir, 'mallory.json'), 'mallory-passphrase-1'));
-  check('upgrade: with an owner key, an anchored roster counts as before (no re-init)', vk.vote === null && vk.use === null, JSON.stringify(vk).slice(0, 200));
+  check('upgrade: with an owner key, a roster anchored without it does not count (the owner signs it with `team sign`)', /not an active registered approver/.test(vk.vote ?? '') && vk.use !== null, JSON.stringify(vk).slice(0, 200));
 }
 {
   // keyed team setups keep working: owner-signed first roster, approvers vote, the approval is usable

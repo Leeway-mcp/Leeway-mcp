@@ -90,50 +90,117 @@ export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {})
     prev = e.hash; chain.head = prev;
   }
   const ok = chain.ok ? list : list.slice(0, (chain.firstBadSeq ?? 1) - 1);
-  const ownerPub = ownerKey ? publicKeyOf(ownerKey) : null;
+  const t = walkTeamEntries(ok, { ownerKey });
+  const reqs = t.requests;
+  const { rosters, votes, refused, disabled } = t;
+  const summary = {
+    rosters: rosters.length, rosterChecksFailed: rosters.flatMap((r) => r.checks).filter((c) => c.ok === false).length,
+    requests: reqs.length, decided: reqs.filter((r) => r.decision).length,
+    votes: votes.length, verified: votes.filter((v) => v.signature === 'verified').length, attested: votes.filter((v) => v.signature === 'attested').length, invalid: votes.filter((v) => v.signature === 'invalid').length, unverifiable: votes.filter((v) => v.signature === 'unverifiable').length,
+    refused: refused.length, disabled: disabled.length,
+  };
+  // `ok` is internal consistency; `anchor` says whether the ledger is bound to your owner (verified only with --owner-key)
+  return { chain, rosters, requests: reqs, votes, refused, disabled, summary, anchor: t.anchor, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
+}
 
+/**
+ * The parameters of a roster change request (team.js proposeRosterChange) that a roster_changed entry carries out, and
+ * their hash (approvals.js hashParams over the same canonical JSON): what the approvers' votes are bound to. A vote on
+ * one roster change therefore never counts for another one.
+ */
+export const rosterParamsHash = (e) => sha256(canonical({ kind: 'roster', version: e.version, prevRoster: e.prevRoster ?? null, nextRoster: e.rosterHash, change: e.change ?? null }));
+// the roster's own quorum rules as written by team.js formatQuorum (key=N[@role][ via:key];...), parsed without Leeway's configuration
+const RULE_RE = /^([a-z0-9:._-]+)=(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?: via:key)?$/;
+const quorumOf = (text) => String(text ?? '').split(';').map((s) => s.trim()).filter(Boolean).map((s) => RULE_RE.exec(s)).filter(Boolean).map((m) => ({ key: m[1], n: Number(m[2]), role: m[3] ?? null }));
+/**
+ * What a change of roster `before` needs at the least (team.js rosterRequirement): every rule of that roster's quorum,
+ * counted with key-signed votes, and at least two approvers when it has two active. The requirement recorded with the
+ * request (approval_quorum) can raise it (rules the environment added), never lower it.
+ */
+export function rosterNeedOf(before, recorded = [], disabledIds = new Set()) {
+  const active = (before?.approvers ?? []).filter((a) => !a.disabled && !disabledIds.has(a.id)).length;
+  const m = new Map();
+  for (const r of [...quorumOf(before?.quorum), { key: 'default', n: Math.min(2, Math.max(1, active)), role: null }, ...(Array.isArray(recorded) ? recorded : [])]) {
+    if (!r || typeof r.key !== 'string' || !(Number(r.n) >= 1)) continue;
+    const id = `${r.key}@${r.role ?? ''}`;
+    m.set(id, { key: r.key, n: Math.max(Number(r.n), m.get(id)?.n ?? 0), role: r.role ?? null });
+  }
+  return [...m.values()];
+}
+
+/**
+ * Reads the team entries of a ledger, in order (their hash chain checked by the caller): every roster with its checks,
+ * the requests, the votes with their signatures checked, the refused votes and the disabled approvers. The offline team
+ * log and the live server (team.js, policy.js) use this same reader, so what `team log` shows is what the server enforces.
+ *
+ * Each roster gets `checks` and `ownerSigned` (its owner signature verifies against `ownerKey`). A roster is trusted
+ * when its hash and its place in the chain are right and it is signed with the owner key, or it is a later version that
+ * the roster before it approved with key-signed votes bound to this exact change (rosterChainProblem).
+ */
+export function walkTeamEntries(entries, { ownerKey = null } = {}) {
+  const ownerPub = ownerKey ? publicKeyOf(ownerKey) : null;
   // rosters in order; the roster in force at a seq is the latest roster_changed before it
   const rosters = [];
   let anchor = 'none'; // verified | wrong-key | unverified | none: the genesis owner signature
   const rosterAt = (seq) => { let r = null; for (const x of rosters) { if (x.seq < seq) r = x; else break; } return r; };
   const requests = new Map(), votes = [], refused = [], disabled = [];
   const needOf = (id) => requests.get(id);
-  for (const e of ok) {
-    if (e.kind === 'roster_changed' && Array.isArray(e.approvers)) {
-      const r = { seq: e.seq, at: e.at, version: e.version, hash: e.rosterHash, prevRoster: e.prevRoster ?? null, quorum: e.quorum ?? '', approvers: e.approvers.map(rosterEntryView), change: e.change ?? null, approval: e.approval ?? null, by: e.by ?? null, checks: [] };
-      const want = rosterHash({ version: r.version, quorum: r.quorum, approvers: r.approvers });
-      r.checks.push({ name: 'roster hash', ok: want === r.hash, detail: want === r.hash ? r.hash.slice(0, 16) : `recorded ${String(r.hash).slice(0, 16)}, computed ${want.slice(0, 16)}` });
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!e || typeof e !== 'object') continue;
+    if (e.kind === 'roster_changed') {
+      const list = Array.isArray(e.approvers) ? e.approvers : [];
+      let views = [];
+      try { views = list.map(rosterEntryView); } catch { views = []; }
+      const r = { seq: e.seq, at: e.at, version: e.version, hash: String(e.rosterHash ?? ''), prevRoster: e.prevRoster ?? null, quorum: e.quorum ?? '', approvers: views, change: e.change ?? null, approval: e.approval ?? null, by: e.by ?? null, checks: [], ownerSigned: false };
+      let want = null;
+      try { want = Array.isArray(e.approvers) && Number.isInteger(e.version) ? rosterHash({ version: r.version, quorum: r.quorum, approvers: r.approvers }) : null; } catch { want = null; }
+      r.checks.push({ name: 'roster hash', ok: want != null && want === r.hash, detail: want == null ? 'the entry carries no complete roster' : want === r.hash ? r.hash.slice(0, 16) : `recorded ${String(r.hash).slice(0, 16)}, computed ${want.slice(0, 16)}` });
       const before = rosters.at(-1);
       r.checks.push({ name: 'chained to the previous roster', ok: (before?.hash ?? null) === r.prevRoster && (before ? before.version + 1 === r.version : r.version === 1), detail: before ? `v${before.version} -> v${r.version}` : 'genesis' });
+      // an owner signature over this roster and its place in the chain (rosterPayload carries prevRoster)
+      const signed = e.proof?.via === 'owner' && typeof e.proof.sig === 'string';
+      const good = signed ? (ownerPub ? verifyEd25519(rosterPayload({ ...r, hash: r.hash }), ownerPub, e.proof.sig) : null) : undefined;
+      r.ownerSigned = good === true;
       // the genesis owner signature is the only thing that binds a ledger to a team: a self-consistent ledger can be
       // fabricated with any keys. Without a pinned owner key it is reported as unverified (never as checked)
       if (!before) {
-        if (e.proof?.via === 'owner') { const good = ownerPub ? verifyEd25519(rosterPayload({ ...r, hash: r.hash }), ownerPub, e.proof.sig) : null; anchor = good === null ? 'unverified' : good ? 'verified' : 'wrong-key'; r.checks.push({ name: 'owner signature', ok: good, detail: good === null ? 'NOT CHECKED: pass --owner-key <public key> to check this ledger belongs to your team' : good ? 'verified against the given owner key' : 'does not verify against the given owner key: this ledger was not started by your owner' }); }
+        if (signed) { anchor = good === null ? 'unverified' : good ? 'verified' : 'wrong-key'; r.checks.push({ name: 'owner signature', ok: good, detail: good === null ? 'NOT CHECKED: pass --owner-key <public key> to check this ledger belongs to your team' : good ? 'verified against the given owner key' : 'does not verify against the given owner key: this ledger was not started by your owner' }); }
         else { anchor = 'none'; r.checks.push({ name: 'owner signature', ok: null, detail: 'the first roster is not owner-signed (no owner key at team init): nothing binds this ledger to a team beyond its contents' }); }
+      } else if (signed && good !== false) {
+        // a later version the owner signed (`leeway-mcp team sign`: the same roster, signed again with the owner key in force)
+        if (good === null && anchor === 'verified') anchor = 'unverified';
+        r.checks.push({ name: 'owner signature', ok: good, detail: good ? 'verified against the given owner key' : 'NOT CHECKED: pass --owner-key <public key> to check it' });
+      } else if (signed) r.checks.push({ name: 'owner signature', ok: false, detail: 'does not verify against the given owner key' });
+      if (before && !r.ownerSigned && !(signed && good === null)) {
+        if (r.approval) {
+          // the votes that carried this change: key-signed, bound to this very change (the request's parameter hash), by
+          // active approvers of the roster before it, counted per rule of what that roster needs (N distinct voters holding
+          // the role), as the live tally does
+          const bound = rosterParamsHash(e);
+          const req = needOf(r.approval);
+          const off = new Set(disabled.filter((d) => d.seq < r.seq).map((d) => d.approver));
+          const vs = votes.filter((v) => v.subject === 'approval' && v.target === r.approval && v.decision === 'approve' && v.signature === 'verified' && v.bound === bound);
+          const voters = [...new Set(vs.map((v) => v.approver))].filter((id) => !off.has(id) && before.approvers.some((a) => a.id === id && !a.disabled));
+          const roleOf = (id) => before.approvers.find((a) => a.id === id)?.roles ?? [];
+          const need = req?.need?.length ? rosterNeedOf(before, req.need, off) : null;
+          const short = (need ?? []).filter((n) => voters.filter((id) => !n.role || roleOf(id).includes(String(n.role))).length < (Number(n.n) || 1));
+          const boundOk = req?.paramsHash === bound;
+          const ok = voters.length > 0 && voters.length === new Set(vs.map((v) => v.approver)).size && need != null && boundOk && short.length === 0;
+          r.checks.push({ name: 'approved by the previous roster', ok, detail: `${voters.length} verified key vote(s): ${voters.join(', ') || 'none'}${need ? ` · needs ${need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}`).join(';')}` : ' · no recorded requirement'}${req && !boundOk ? ' · the request is for another change' : ''}${short.length ? ` · short: ${short.map((n) => `${n.key}${n.role ? `@${n.role}` : ''}`).join(', ')}` : ''}` });
+        } else r.checks.push({ name: 'approved by the previous roster', ok: false, detail: 'no request recorded for this change' });
       }
-      if (r.approval) {
-        // the votes that carried this change: key-signed, by active approvers of the roster before it, counted per rule
-        // of the recorded requirement (N distinct voters holding the role), as the live tally does
-        const vs = votes.filter((v) => v.subject === 'approval' && v.target === r.approval && v.decision === 'approve' && v.signature === 'verified');
-        const voters = [...new Set(vs.map((v) => v.approver))].filter((id) => before?.approvers.some((a) => a.id === id && !a.disabled));
-        const req = needOf(r.approval);
-        const roleOf = (id) => before?.approvers.find((a) => a.id === id)?.roles ?? [];
-        const need = req?.need?.length ? req.need : null;
-        const short = (need ?? []).filter((n) => voters.filter((id) => !n.role || roleOf(id).includes(String(n.role))).length < (Number(n.n) || 1));
-        const ok = Boolean(before) && voters.length > 0 && voters.length === new Set(vs.map((v) => v.approver)).size && need != null && short.length === 0;
-        r.checks.push({ name: 'approved by the previous roster', ok, detail: `${voters.length} verified key vote(s): ${voters.join(', ') || 'none'}${need ? ` · needs ${need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}`).join(';')}` : ' · no recorded requirement'}${short.length ? ` · short: ${short.map((n) => `${n.key}${n.role ? `@${n.role}` : ''}`).join(', ')}` : ''}` });
-      } else if (before) r.checks.push({ name: 'approved by the previous roster', ok: false, detail: 'no request recorded for this change' });
       rosters.push(r);
       continue;
     }
     if (e.kind === 'approval_quorum' && typeof e.approval === 'string') {
-      requests.set(e.approval, { seq: e.seq, at: e.at, id: e.approval, paramsHash: e.paramsHash, useBy: e.useBy ?? null, need: Array.isArray(e.need) ? e.need : [], agentId: e.agentId ?? null, decision: null, votes: [] });
+      // the first record of an id stands (as policy.js ledgerQuorumNeed reads it)
+      if (!requests.has(e.approval)) requests.set(e.approval, { seq: e.seq, at: e.at, id: e.approval, paramsHash: e.paramsHash, useBy: e.useBy ?? null, need: Array.isArray(e.need) ? e.need : [], agentId: e.agentId ?? null, decision: null, votes: [] });
       continue;
     }
     if (e.kind === 'approval_vote' && typeof e.target === 'string') {
       const r = rosterAt(e.seq);
       const ap = r?.approvers.find((a) => a.id === e.approver) ?? null;
-      const v = { seq: e.seq, at: e.at, subject: e.subject, target: e.target, approver: String(e.approver), decision: e.decision, via: e.via, agentId: e.agentId ?? null, roster: r?.version ?? null, signature: 'unverifiable', detail: '' };
+      const v = { seq: e.seq, at: e.at, subject: e.subject, target: e.target, approver: String(e.approver), decision: e.decision, via: e.via, agentId: e.agentId ?? null, roster: r?.version ?? null, signature: 'unverifiable', detail: '', bound: typeof e.bound === 'string' ? e.bound : needOf(e.target)?.paramsHash ?? null };
       if (e.via === 'telegram') { v.signature = 'attested'; v.detail = 'Telegram attestation (server HMAC): not checkable offline'; }
       else if (typeof e.sig !== 'string') v.detail = 'no signature in the ledger (0.9 entry)';
       else if (sigHash(e.sig) !== e.sigHash) { v.signature = 'invalid'; v.detail = 'sig does not match sigHash'; }
@@ -156,15 +223,41 @@ export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {})
     if (e.kind === 'approver_disabled' && typeof e.approver === 'string') { disabled.push({ seq: e.seq, at: e.at, approver: e.approver, by: e.by ?? null }); continue; }
     if (e.kind === 'vote_refused') refused.push({ seq: e.seq, at: e.at, target: e.approval ?? e.target ?? null, approver: e.approver ?? null, reason: e.reason ?? null, by: e.by ?? null, dropped: e.dropped ?? null });
   }
-  const reqs = [...requests.values()];
-  const summary = {
-    rosters: rosters.length, rosterChecksFailed: rosters.flatMap((r) => r.checks).filter((c) => c.ok === false).length,
-    requests: reqs.length, decided: reqs.filter((r) => r.decision).length,
-    votes: votes.length, verified: votes.filter((v) => v.signature === 'verified').length, attested: votes.filter((v) => v.signature === 'attested').length, invalid: votes.filter((v) => v.signature === 'invalid').length, unverifiable: votes.filter((v) => v.signature === 'unverifiable').length,
-    refused: refused.length, disabled: disabled.length,
+  return { rosters, requests: [...requests.values()], votes, refused, disabled, anchor };
+}
+
+/**
+ * The live roster check (team.js, policy.js recordRosterChange): null when every roster from the latest owner-signed one
+ * on is trusted, else {version, seq, why} for the first that is not. `keyed`: an owner key is in force (its public key was
+ * given to walkTeamEntries); then the first roster must carry its signature. Without an owner key nothing can be checked
+ * against one: the first roster counts as recorded (no approver counts then anyway, unless the server runs with the
+ * documented opt-out). Every later version needs the approval of the version before it, or the owner's signature.
+ */
+export function rosterChainProblem(rosters, { keyed }) {
+  if (!rosters.length) return null;
+  let start = 0;
+  for (let i = rosters.length - 1; i > 0; i--) if (rosters[i].ownerSigned) { start = i; break; }
+  const check = (r, name) => r.checks.find((c) => c.name === name);
+  const fail = (r, name) => r.checks.find((c) => c.name === name && c.ok !== true);
+  const trust = (r, i) => {
+    if (r.ownerSigned) return null;
+    if (i === 0) {
+      // the first roster, not signed with the owner key in force: refused when there is one
+      const sig = check(r, 'owner signature');
+      if (sig?.ok === false) return sig;
+      return keyed ? { name: 'owner signature', detail: 'the first roster is not signed with the owner key in force' } : null;
+    }
+    const ap = check(r, 'approved by the previous roster');
+    if (ap?.ok === true) return null;
+    return ap ?? { name: 'approved by the previous roster', detail: 'neither approved by the roster before it nor signed with the owner key in force' };
   };
-  // `ok` is internal consistency; `anchor` says whether the ledger is bound to your owner (verified only with --owner-key)
-  return { chain, rosters, requests: reqs, votes, refused, disabled, summary, anchor, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
+  for (let i = start; i < rosters.length; i++) {
+    const r = rosters[i];
+    const bad = fail(r, 'roster hash') ?? fail(r, 'chained to the previous roster') ?? trust(r, i);
+    // lastGood: the index of the last roster that verified before this one (-1: none did)
+    if (bad) return { version: r.version, seq: r.seq, check: bad.name, why: `${bad.name}: ${bad.detail}`, lastGood: i > start ? i - 1 : -1 };
+  }
+  return null;
 }
 
 const t = (iso) => String(iso ?? '').replace('T', ' ').slice(0, 19);
@@ -203,5 +296,6 @@ export function describeChange(c) {
   if (c.op === 'remove') return `remove approver ${c.id}`;
   if (c.op === 'quorum') return `quorum -> ${c.quorum}`;
   if (c.op === 'init') return 'genesis';
+  if (c.op === 'sign') return 'signed by the owner (same approvers and quorum)';
   return String(c.op ?? 'change');
 }
