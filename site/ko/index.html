@@ -393,7 +393,7 @@
         <header class="sec-head reveal">
           <p class="label">[ 새 소식 · v1.5.2 ]</p>
           <h2 class="title" id="wn-title">건네주고 검증할 수 있는 <span class="fade">원장 내보내기</span></h2>
-          <p class="sec-sub">Leeway 1.5.2: 소유자 설정(소유자 키, Telegram 소유자 채팅, 한도, 목록)이 첫 실행 때 고정되며, 더 느슨한 설정은 소유자 키나 Telegram 소유자 채팅이 확인할 때까지 보류됩니다. 같은 머신에 있는 에이전트에 대한 심층 방어일 뿐 경계가 아닙니다. 총지출을 묶어 두는 것은 격리뿐입니다. 1.5.0 작업이 담긴 첫 npm 릴리스인 1.5.1부터(1.5.0부터 사용 가능, 1.5.0 자체는 npm에 게시되지 않음): <code>leeway-mcp ledger export</code>가 NDJSON, 새 열 네 개, 그리고 소유자 키로 서명할 수 있는 매니페스트를 쓰고, <code>leeway-mcp ledger verify-export</code>가 그 매니페스트와 원장 사본으로 파일을 검사합니다. 직접 쓰는 제재 목록은 해시로 고정하세요. 프리뷰: 프로브가 시간에 걸쳐 관찰한 내용에 기반한 x402 정책 규칙. 1.4.0에서 올라오시나요? 원장을 공유하는 모든 Leeway 프로세스를 함께 업그레이드하세요. 출시된 항목은 출시됨으로, 프리뷰는 기본 꺼짐으로 표시합니다.</p>
+          <p class="sec-sub">Leeway 1.5.2: 소유자 설정(소유자 키, Telegram 소유자 채팅, 한도, 목록)이 첫 실행 때 고정되며, 더 느슨한 설정은 소유자 키나 Telegram 소유자 채팅이 확인할 때까지 보류됩니다. 같은 머신에 있는 에이전트에 대한 심층 방어일 뿐 경계가 아닙니다. 총지출을 묶어 두는 것은 격리뿐입니다. 1.5.0 작업이 담긴 첫 npm 릴리스인 1.5.1부터(1.5.0부터 사용 가능, 1.5.0 자체는 npm에 게시되지 않음): <code>leeway-mcp ledger export</code>가 NDJSON, 새 열 네 개, 그리고 소유자 키로 서명할 수 있는 매니페스트를 쓰고, <code>leeway-mcp ledger verify-export</code>가 그 매니페스트와 원장 사본으로 파일을 검사합니다. 직접 쓰는 제재 목록은 해시로 고정하세요. 프리뷰: 프로브가 일정 기간 관찰한 내용에 기반한 x402 정책 규칙. 1.4.0에서 올라오시나요? 원장을 공유하는 모든 Leeway 프로세스를 함께 업그레이드하세요. 출시된 항목은 출시됨으로, 프리뷰는 기본 꺼짐으로 표시합니다.</p>
         </header>
         <div class="wn">
           <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/LEDGER_EXPORT.md" target="_blank" rel="noopener">
@@ -418,7 +418,7 @@
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/X402_TRUST_INDEX.md" target="_blank" rel="noopener">
             <span class="wn__top"><span class="chip">x402 팩트</span><em class="st st--soon">프리뷰 · 기본 꺼짐</em></span>
             <b class="wn__title">처음 보는 pay-to로 가는 결제는 보류</b>
-            <p>x402 인덱스를 설정하면 정책 규칙이 프로브가 시간에 걸쳐 관찰한 내용을 쓸 수 있습니다(1.5.0부터 사용 가능): <code>pay_to_seen_for_endpoint</code>, <code>pay_to_seen_for_host</code>, <code>price_over_max_pct</code>, <code>pay_to_changed_days</code>. 평가가 아니라 사실입니다. 알 수 없는 팩트는 거부로 처리(fail closed)하며, 다시 제공된 이전 인덱스는 거부합니다.</p>
+            <p>x402 인덱스를 설정하면 정책 규칙이 프로브가 일정 기간 관찰한 내용을 쓸 수 있습니다(1.5.0부터 사용 가능): <code>pay_to_seen_for_endpoint</code>, <code>pay_to_seen_for_host</code>, <code>price_over_max_pct</code>, <code>pay_to_changed_days</code>. 평가가 아니라 사실입니다. 알 수 없는 팩트는 거부로 처리(fail closed)하며, 다시 제공된 이전 인덱스는 거부합니다.</p>
             <span class="wn__go">x402 Trust Index ↗</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.1.md#previews-off-by-default" target="_blank" rel="noopener">
@@ -441,7 +441,7 @@
           <span class="wn__top"><span class="chip">보안</span><em class="st st--new">신규</em></span>
           <span class="wn__wide">
             <b class="wn__title">Break Leeway: 버그 바운티</b>
-            <p>소유자 키 없이 에이전트가 한도를 넘어 지출하게 만들면, 그 작업에 대해 보상을 받습니다. 범위, 심각도 등급, 세이프 하버, 비공개 제보. 보상 금액은 시작 때 공지합니다.</p>
+            <p>소유자 키 없이 에이전트가 한도를 넘어 지출하게 만들면, 그 작업에 대해 보상을 받습니다. 범위, 심각도 등급, 세이프 하버, 비공개 제보. 보상 금액은 프로그램 시작 시 공지합니다.</p>
           </span>
           <span class="wn__go">규칙 및 범위 →</span>
         </a>
@@ -1095,7 +1095,7 @@
             <div class="rung" style="--h:50"><div class="rung__bar"><span>3</span></div><b>시세 사이트</b><small>CoinGecko 및 CoinMarketCap 등록 신청</small><em class="st">예정</em></div>
             <div class="rung" style="--h:64"><div class="rung__bar"><span>4</span></div><b>더 깊은 유동성</b><small>더 많은 DEX 풀과 애그리게이터</small><em class="st">예정</em></div>
           </div>
-          <p class="ladder-note">$LEEWAY는 2026년 12월 Pons에서 출시되었습니다. 1단계 이후는 모두 약속된 날짜가 없는 미래 계획일 뿐, 약속이 아닙니다. 감사, 사용량, 시장 상황에 따라 달라집니다. 투자 조언이 아닙니다.</p>
+          <p class="ladder-note">$LEEWAY는 2026년 12월 Pons에서 출시되었습니다. 1단계 이후는 모두 날짜가 정해지지 않은 향후 계획이며, 확약이 아닙니다. 감사, 사용량, 시장 상황에 따라 달라집니다. 투자 조언이 아닙니다.</p>
         </div>
       </div>
     </section>
@@ -1169,7 +1169,7 @@
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.1.md" target="_blank" rel="noopener">
             <span class="chip">릴리스</span>
             <h3>Leeway 1.5.1: 서명된 매니페스트가 붙은 원장 내보내기 v2, 고정된 검사 목록, x402 Trust Index(프리뷰)</h3>
-            <p class="post__text"><code>leeway-mcp ledger export</code>가 NDJSON과 새 열 네 개를 쓰고, <code>--out</code>을 쓰면 소유자 키로 서명할 수 있는 매니페스트도 씁니다. <code>leeway-mcp ledger verify-export</code>는 매니페스트로 파일을 검사하고, 원장 사본이 있으면 내보내기를 바이트 단위까지 다시 만듭니다(1.5.0부터 사용 가능). 직접 쓰는 제재 목록은 SHA-256으로 고정하세요. 프리뷰: 해당 엔드포인트에서 한 번도 본 적 없는 pay-to처럼, 프로브가 시간에 걸쳐 관찰한 내용에 기반한 x402 정책 규칙. 원장을 공유하는 모든 Leeway 프로세스를 함께 업그레이드하세요. 1.5.0은 단독으로 npm에 게시되지 않았고, 1.5.1이 후속 수정 네 건과 함께 그 내용을 담았습니다. 도구는 여전히 36개.</p>
+            <p class="post__text"><code>leeway-mcp ledger export</code>가 NDJSON과 새 열 네 개를 쓰고, <code>--out</code>을 쓰면 소유자 키로 서명할 수 있는 매니페스트도 씁니다. <code>leeway-mcp ledger verify-export</code>는 매니페스트로 파일을 검사하고, 원장 사본이 있으면 내보내기를 바이트 단위까지 다시 만듭니다(1.5.0부터 사용 가능). 직접 쓰는 제재 목록은 SHA-256으로 고정하세요. 프리뷰: 해당 엔드포인트에서 한 번도 본 적 없는 pay-to처럼, 프로브가 일정 기간 관찰한 내용에 기반한 x402 정책 규칙. 원장을 공유하는 모든 Leeway 프로세스를 함께 업그레이드하세요. 1.5.0은 단독으로 npm에 게시되지 않았고, 1.5.1이 후속 수정 네 건과 함께 그 내용을 담았습니다. 도구는 여전히 36개.</p>
             <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway 팀</b><small>릴리스 노트 ↗</small></div></div><time datetime="2026-12-15">[2026년 12월 15일]</time></div>
           </a>
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.4.0.md" target="_blank" rel="noopener">
