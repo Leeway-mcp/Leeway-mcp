@@ -132,11 +132,12 @@ used once. A confirmation copied onto a later change of the same setting is igno
 - with the anchored owner key: `leeway-mcp owner-key confirm <id>`, in any terminal. For a rotated key, add
   `--key-file <old key file>` and keep the old file until the change is confirmed. To rotate: `leeway-mcp owner-key
   init --rotate --out <new key file>`, point every client at the new file and key, restart (held), confirm with the old
-  key, restart. A team roster signed with the old key keeps counting: the confirmed change links the old key to the new
-  one, and a roster entry written before that confirmation still verifies (one signed with the old key after it does not).
-  Nothing to sign. If `doctor` shows the roster row red afterwards (an owner-state reset since, or a roster entry nobody
-  approved), run `leeway-mcp team sign`: it shows the last approved roster and every later version, with what it changes,
-  before it asks for the passphrase.
+  key, restart. Team approvals: a roster counts only when the owner key in force signed it (nothing proves that a
+  replaced key was yours), so after the switch the team refuses (WARNING, red `doctor` row) until you sign it once with
+  the new key: `leeway-mcp team sign`. It shows the roster the team's chain leads to (every approver with their key
+  fingerprint, the quorum) and any later version as UNAPPROVED with what it changes; check them, type the ledger entry it
+  names, then the new passphrase. The same once after your first owner key arrives for a team set up without one, and
+  after `owner-state reset`: check the approvers (`leeway-mcp team show`) before you sign.
 - or with the Confirm button in the anchored Telegram owner chat (not for a change that removes the owner key: see
   above).
 
