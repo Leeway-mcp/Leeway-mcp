@@ -16,7 +16,7 @@ import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, rosterEntryProblem, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { rosterVersionOk, CUTOVER_KIND } from './teamlog.js';
 // team entries (and the ones whose shape or signed content team.js / teamlog.js check) never carry the cut-over field
-const NO_CUTOVER_FIELD = new Set([CUTOVER_KIND, 'roster_changed', 'roster_nonce', 'approval_quorum', 'approval_vote', 'vote_refused', 'approver_disabled', 'approval_decided', 'team_deny_veto', 'rewind_acknowledged']);
+const NO_CUTOVER_FIELD = new Set([CUTOVER_KIND, 'roster_changed', 'approval_quorum', 'approval_vote', 'vote_refused', 'approver_disabled', 'approval_decided', 'team_deny_veto', 'rewind_acknowledged']);
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { sessionLeftText } from './sessiontext.js';
