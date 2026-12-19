@@ -140,7 +140,7 @@ jobs:
     # the listing. Fork repositories run their own copy with their own OIDC identity (their own io.github.<owner>/*).
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: read
     outputs:
@@ -187,18 +187,19 @@ jobs:
             exit 1
           fi
       - name: Wait until npm serves leeway-mcp@<version> with the server name
-        # The registry reads mcpName from the published npm package. The owner publishes to npm by hand, so allow up to
-        # 45 minutes; after that the job fails and can be re-run once npm has the version.
+        # The registry reads mcpName from the published npm package. The owner publishes to npm by hand, or approves the
+        # version npm-publish.yml staged (npm 2FA; docs/ops/TRUSTED-PUBLISHING.md), so allow up to 110 minutes; after
+        # that the job fails and can be re-run once npm has the version.
         run: |
           set -uo pipefail
           V="${TAG#v}"
-          for i in $(seq 1 90); do
+          for i in $(seq 1 220); do
             GOT="$(npm view "leeway-mcp@${V}" mcpName --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
             if [ "$GOT" = "$SERVER_NAME" ]; then echo "npm leeway-mcp@${V} mcpName: $GOT"; exit 0; fi
-            echo "attempt $i/90: npm leeway-mcp@${V} mcpName is not ${SERVER_NAME} yet; next try in 30 s"
+            echo "attempt $i/220: npm leeway-mcp@${V} mcpName is not ${SERVER_NAME} yet; next try in 30 s"
             sleep 30
           done
-          echo "::error::npm leeway-mcp@${V} does not carry mcpName ${SERVER_NAME} after 45 minutes: nothing published"
+          echo "::error::npm leeway-mcp@${V} does not carry mcpName ${SERVER_NAME} after 110 minutes (staged and not approved yet?): nothing published; re-run this job once npm has the version"
           exit 1
       - name: npm's leeway-mcp@<version> was published from this commit
         # npm records the commit the package was packed from (gitHead). It must be the tag's commit, or an ancestor of

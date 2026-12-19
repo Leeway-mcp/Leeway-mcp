@@ -1,26 +1,30 @@
 name: Publish leeway-mcp to npm
-# npm trusted publishing (OIDC, no npm token) with provenance, for a pushed server tag vX.Y.Z (or vX.Y.Z-pre.N).
-# Owner setup, verification and rollback: docs/ops/TRUSTED-PUBLISHING.md. Three jobs:
-#   pack     (no id-token) the tag must equal every version field; npm ci; npm pack from the tag's checkout (prepack:
-#            CHANGELOG, LICENSE, example policies, template check); if the tag pins this version's tarball in
-#            actions/leeway-scan (INTEGRITY), the packed tarball must be that one; the tarball and its sha512 go to the
-#            publish job; then the offline boot test and the full server test suite; finally "is it on npm already?".
-#   publish  (id-token: write, environment npm) only when the repository variable LEEWAY_NPM_TRUSTED_PUBLISH is 'true'
-#            and npm does not have the version yet. No checkout, no npm ci, no npx, no third-party action: the tarball
-#            from the pack job, its sha512 checked again, Node.js with npm 11.5.1 or later (trusted publishing needs it),
-#            then `npm publish <tarball> --provenance --access public` (pre-releases under the dist-tag next). npm
-#            exchanges the job's OIDC token for a one-time publish token: no NPM_TOKEN secret exists or is read.
-#            The npm environment is where the owner's required review sits: every publish waits for the owner's click.
-#   sbom     (no id-token) after a publish by this workflow, npm must serve the packed tarball with SLSA provenance;
-#            then a CycloneDX SBOM of the production tree is attached to the GitHub Release of the tag (also when the
-#            owner published by hand and the publish job was skipped).
-# Actions -> Publish leeway-mcp to npm -> Run workflow (any branch, e.g. the release branch before the tag): the pack job
-# only, nothing is published. Its summary prints the tarball's integrity, to pin in actions/leeway-scan before tagging.
+# npm trusted publishing (OIDC, no npm token) with provenance and staged publishing, for a pushed server tag vX.Y.Z (or
+# vX.Y.Z-pre.N). Owner setup, the release flow, verification and rollback: docs/ops/TRUSTED-PUBLISHING.md.
+#   pack         (contents: read) the tag equals every version field and its commit is on main; is the version on npm
+#                already?; npm ci --ignore-scripts; npm pack from the tag's checkout (prepack: CHANGELOG, LICENSE,
+#                example policies, template check); if the tag pins this version in actions/leeway-scan (INTEGRITY), the
+#                tarball must be that one; the tarball and its sha512 go to the publish job; then the offline boot test
+#                and the full server test suite.
+#   publish      (id-token: write, environment npm) only when the repository variable LEEWAY_NPM_TRUSTED_PUBLISH is 'true'
+#                and npm does not have the version yet. No checkout, no npm ci, no npx; two GitHub-owned actions
+#                (download-artifact, setup-node): the tarball, its sha512 checked again, Node.js with npm 11.15.0 or later,
+#                then `npm stage publish <tarball> --provenance --access public` (pre-releases under the dist-tag next).
+#                npm exchanges the job's OIDC token for a one-time token that can only STAGE: the version goes live when
+#                the owner approves it on npmjs.com (or `npm stage approve`) with npm 2FA. No NPM_TOKEN exists or is read.
+#   verify-npm   (no permissions) after staging: waits for the owner's approval (up to 110 minutes), then npm must serve
+#                exactly the packed tarball with SLSA provenance. Still pending at the end: a warning, not a failure.
+#   sbom         (contents: read) a CycloneDX SBOM of the production tree, generated with the generator pinned in
+#                .github/sbom-tool (npm ci --ignore-scripts), uploaded as an artifact.
+#   attach-sbom  (contents: write) no checkout, no npm, no npx: downloads the SBOM artifact and attaches it to the tag's
+#                GitHub Release with gh.
+# Actions -> Publish leeway-mcp to npm -> Run workflow (on main, before the tag): the pack job only, nothing is published.
+# Its summary prints the tarball's integrity, to pin in actions/leeway-scan before tagging.
 # With the variable off (the default) nothing is published here: the owner publishes by hand with 2FA, as before
-# (docs/MAINTAINERS.md; that stays the fallback). Guard tags (guard-v*) and Python tags (leeway-guard-v*) never match.
-# id-token: the official MCP Registry accepts ANY GitHub OIDC token of this account for io.github.Leeway-mcp/*, so the
-# publish job is a registry publisher too. It is allowlisted with its exact steps and its only npm commands in
-# server/test/workflow-id-token.js, and listed in docs/REGISTRY.md ("Which jobs can mint an OIDC token").
+# (docs/releases/RELEASE-CHECKLIST.md; that stays the fallback). Guard (guard-v*) and Python (leeway-guard-v*) tags never
+# match. id-token: the official MCP Registry accepts ANY GitHub OIDC token of this account for io.github.Leeway-mcp/*, so
+# the publish job is a registry publisher too: server/test/workflow-id-token.js pins its exact steps and its only npm
+# command lines, and docs/REGISTRY.md lists it ("Which jobs can mint an OIDC token").
 on:
   push:
     tags: ['v*.*.*']
@@ -29,8 +33,10 @@ on:
 permissions:
   contents: read
 
+# One group per event and ref: a manual run never queues against (or cancels) a tag run, and a publish waiting for
+# review blocks only reruns of the same tag.
 concurrency:
-  group: npm-publish
+  group: npm-publish-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -51,9 +57,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0 # the main check below needs the history of main
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          # exact, so the manual run (whose integrity gets pinned) and the tag run pack with the same npm (10.9.9)
+          node-version: 22.24.0
           cache: npm
           cache-dependency-path: server/package-lock.json
       - name: Tag matches every version field
@@ -66,6 +74,16 @@ jobs:
           S=$(node -p "const s=require('./server/server.json'); s.version + ' ' + s.packages[0].version")
           [ "$S" = "$V $V" ] || { echo "server/server.json versions ($S) do not match $V"; exit 1; }
           grep -q "const VERSION = '$V';" server/src/index.js || { echo "VERSION in server/src/index.js does not match $V"; exit 1; }
+      - name: The tag's commit is on main
+        # the same rule as release.yml's registry-checks: a tag on an unmerged branch is never published
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::$TAG ($GITHUB_SHA) is not on main: nothing is published to npm"
+            exit 1
+          fi
       - name: Is this version on npm already?
         # A version the owner published by hand (2FA) is never published again: the publish job is skipped.
         id: npm
@@ -79,9 +97,9 @@ jobs:
           else
             echo "on-npm=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Install
+      - name: Install (no install scripts)
         working-directory: server
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: Pack the tarball from the tag's checkout
         # npm pack runs prepack (copy-changelog.mjs, check-templates.mjs). The publish job uploads exactly this file.
         id: pack
@@ -104,7 +122,7 @@ jobs:
       - name: The tarball is the one the tag pins (actions/leeway-scan INTEGRITY)
         # leeway-scan@vX.Y.Z installs leeway-mcp X.Y.Z only with the integrity pinned in that tag. A pin that names other
         # bytes stops here when this workflow would publish (nothing is published); a missing pin is a warning: pin the
-        # integrity printed here, before the tag, from a manual run of this workflow on the release branch
+        # integrity printed here, before the tag, from a manual run of this workflow on main
         # (docs/ops/TRUSTED-PUBLISHING.md). A version the owner already published by hand pins npm's tarball (packed on
         # the owner's machine): a different CI pack is expected then, and only noted.
         env:
@@ -135,7 +153,7 @@ jobs:
           name: npm-tarball
           path: ${{ runner.temp }}/npm-tarball/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7 # a review may take days; a later approval or re-run still finds the tarball
       - name: Boot test (offline)
         working-directory: server
         run: node test/boot.js
@@ -144,16 +162,16 @@ jobs:
         run: npm test
 
   publish:
-    name: Publish to npm (trusted publishing, provenance)
+    name: Stage on npm (trusted publishing, provenance; the owner approves with npm 2FA)
     needs: pack
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.LEEWAY_NPM_TRUSTED_PUBLISH == 'true' && needs.pack.outputs.on-npm == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Settings -> Environments -> npm: required reviewer (the owner), deployment tags v*.*.* only. npm's trusted
-    # publisher for leeway-mcp names this workflow file and this environment (docs/ops/TRUSTED-PUBLISHING.md).
+    # publisher for leeway-mcp names this workflow file and this environment, and allows `npm stage publish` only.
     environment: npm
     permissions:
-      id-token: write # npm trusted publishing: npm exchanges this job's OIDC token for a short-lived publish token
+      id-token: write # npm trusted publishing: npm exchanges this job's OIDC token for a short-lived token that can stage
       contents: read
     env:
       TAG: ${{ github.ref_name }}
@@ -173,86 +191,131 @@ jobs:
           [[ "$TARBALL_SHA512" =~ ^[0-9a-f]{128}$ ]] || { echo "::error::no tarball digest from the pack job"; exit 1; }
           [ "$(ls -A)" = "leeway-mcp-${V}.tgz" ] || { echo "::error::unexpected files in the handover"; exit 1; }
           echo "${TARBALL_SHA512}  leeway-mcp-${V}.tgz" | sha512sum -c -
-      - name: Node.js 24 with npm 11.21 (trusted publishing needs npm 11.5.1 or later)
-        # An exact Node.js version, so the bundled npm is known without `npm install -g npm`. No registry-url (no
-        # .npmrc token placeholder) and no cache in this job.
+      - name: Node.js 24 with npm 11.21 (staged trusted publishing needs npm 11.15.0 or later)
+        # An exact Node.js version, so the bundled npm is known without `npm install -g npm`; registry-url as in npm's
+        # trusted-publishing example. No cache in this job.
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.24.0
-      - name: npm is new enough for trusted publishing
+          registry-url: https://registry.npmjs.org
+      - name: npm is new enough for staged trusted publishing
         run: |
           set -euo pipefail
           N="$(npm --version)"
           node -e '
-            const [a, b, c] = process.argv[1].split(".").map(Number);
-            process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1);
-          ' "$N" || { echo "::error::npm $N is older than 11.5.1: trusted publishing would fail"; exit 1; }
+            const [a, b] = process.argv[1].split(".").map(Number);
+            process.exit(a > 11 || (a === 11 && b >= 15) ? 0 : 1);
+          ' "$N" || { echo "::error::npm $N is older than 11.15.0: npm stage publish would fail"; exit 1; }
           echo "npm $N"
-      - name: Publish with provenance (OIDC, no token)
+      - name: Stage with provenance (OIDC, no token; live only after the owner's npm 2FA approval)
         working-directory: tarball
         run: |
           set -euo pipefail
           V="${TAG#v}"
           case "$V" in
-            *-*) npm publish "./leeway-mcp-${V}.tgz" --provenance --access public --tag next ;;
-            *) npm publish "./leeway-mcp-${V}.tgz" --provenance --access public ;;
+            *-*) npm stage publish "./leeway-mcp-${V}.tgz" --provenance --access public --tag next ;;
+            *) npm stage publish "./leeway-mcp-${V}.tgz" --provenance --access public ;;
           esac
+          {
+            echo "**leeway-mcp ${V} is staged, not live.** Approve it with npm 2FA: npmjs.com -> leeway-mcp -> Staged Packages -> Approve,"
+            echo "or \`npm stage list leeway-mcp\` then \`npm stage approve <stage-id>\`. Check the commit and the integrity in the pack job's summary first."
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  sbom:
-    name: Verify npm, attach the SBOM (no id-token)
+  verify-npm:
+    name: npm serves the packed tarball once approved (no permissions)
     needs: [pack, publish]
-    if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.pack.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    if: needs.publish.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: write # attach the SBOM to the GitHub Release of the tag
+    timeout-minutes: 120
+    permissions: {}
     env:
       TAG: ${{ github.ref_name }}
+      INTEGRITY: ${{ needs.pack.outputs.integrity }}
+    steps:
+      - name: Wait for the approval, then compare npm's tarball and provenance
+        # A staged version is invisible until the owner approves it. Pending after 110 minutes: a warning (approval can
+        # come later; check by hand then, docs/ops/TRUSTED-PUBLISHING.md section 4). Visible but other bytes: a failure.
+        run: |
+          set -uo pipefail
+          V="${TAG#v}"
+          for i in $(seq 1 220); do
+            GOT="$(npm view "leeway-mcp@${V}" dist.integrity --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
+            if [ -n "$GOT" ]; then
+              PRED="$(npm view "leeway-mcp@${V}" dist.attestations.provenance.predicateType --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
+              [ "$GOT" = "$INTEGRITY" ] || { echo "::error::npm serves leeway-mcp@${V} with integrity '${GOT}', not the tarball this run packed (${INTEGRITY})"; exit 1; }
+              [ "$PRED" = "https://slsa.dev/provenance/v1" ] || { echo "::error::npm leeway-mcp@${V} has no SLSA provenance"; exit 1; }
+              echo "npm leeway-mcp@${V}: the packed tarball (${INTEGRITY}), SLSA provenance attached" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ $((i % 10)) -eq 1 ] && echo "attempt $i/220: leeway-mcp@${V} is not live on npm yet (staged, waiting for the owner's approval); next try in 30 s"
+            sleep 30
+          done
+          echo "::warning title=Staged, not approved yet::leeway-mcp@${V} is still not live after 110 minutes. Approve it on npmjs.com with 2FA, then check it by hand (docs/ops/TRUSTED-PUBLISHING.md section 4) and re-run release.yml's failed registry jobs."
+          exit 0
+
+  sbom:
+    name: SBOM (CycloneDX, contents read)
+    needs: pack
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-      - name: npm serves the packed tarball, with provenance
-        if: needs.publish.result == 'success'
-        env:
-          INTEGRITY: ${{ needs.pack.outputs.integrity }}
-        run: |
-          set -uo pipefail
-          V="${TAG#v}"
-          GOT=""
-          PRED=""
-          for i in $(seq 1 10); do
-            GOT="$(npm view "leeway-mcp@${V}" dist.integrity --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
-            PRED="$(npm view "leeway-mcp@${V}" dist.attestations.provenance.predicateType --registry=https://registry.npmjs.org/ 2>/dev/null || true)"
-            if [ -n "$GOT" ]; then break; fi
-            echo "attempt $i/10: npm does not list leeway-mcp@${V} yet; next try in 15 s"
-            sleep 15
-          done
-          [ "$GOT" = "$INTEGRITY" ] || { echo "::error::npm serves leeway-mcp@${V} with integrity '${GOT}', not the tarball this run packed (${INTEGRITY})"; exit 1; }
-          [ "$PRED" = "https://slsa.dev/provenance/v1" ] || { echo "::error::npm leeway-mcp@${V} has no SLSA provenance"; exit 1; }
-          echo "npm leeway-mcp@${V}: the packed tarball (${INTEGRITY}), SLSA provenance attached"
-      - name: Install (production tree, no install scripts)
+          node-version: 22.24.0
+      - name: Install the production tree (no install scripts)
         working-directory: server
         run: npm ci --omit=dev --ignore-scripts
+      - name: Install the pinned SBOM generator (lockfile, no install scripts)
+        working-directory: .github/sbom-tool
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Generate SBOM (CycloneDX)
         working-directory: server
         run: |
+          set -euo pipefail
           V=$(node -p "require('./package.json').version")
-          npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --output-format JSON --output-file "../leeway-mcp-$V.cdx.json"
-      - name: Attach SBOM to the release
+          mkdir -p "$RUNNER_TEMP/sbom"
+          ../.github/sbom-tool/node_modules/.bin/cyclonedx-npm --omit dev --output-format JSON --output-file "$RUNNER_TEMP/sbom/leeway-mcp-$V.cdx.json"
+      - name: Upload the SBOM for the attach job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom/
+          if-no-files-found: error
+          retention-days: 7
+
+  attach-sbom:
+    name: Attach the SBOM to the release (contents write; no checkout, npm or npx)
+    needs: sbom
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # upload one asset to the GitHub Release of the tag
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Download the SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sbom
+          path: sbom
+      - name: Attach it to the release
         # The mcpb job of release.yml creates the GitHub Release of the tag; wait for it (up to 20 minutes).
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::not a vX.Y.Z tag"; exit 1; }
+          [ "$(ls -A sbom)" = "leeway-mcp-${TAG#v}.cdx.json" ] || { echo "::error::unexpected files in the SBOM artifact"; exit 1; }
           for i in $(seq 1 40); do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$TAG" leeway-mcp-*.cdx.json --clobber --repo "$GITHUB_REPOSITORY"
+              gh release upload "$TAG" "sbom/leeway-mcp-${TAG#v}.cdx.json" --clobber --repo "$GITHUB_REPOSITORY"
               exit $?
             fi
             echo "attempt $i/40: no GitHub Release for the tag yet; next try in 30 s"

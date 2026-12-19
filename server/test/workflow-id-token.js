@@ -9,7 +9,8 @@
 //     action or a changed condition in any of them fails here and needs a deliberate review of this list
 //   - none of those jobs sets continue-on-error, a shell override or defaults, and none runs npm, npx or pip, except the
 //     npm trusted-publishing job, whose only npm commands are the exact lines in its `npm` list (npm --version and
-//     npm publish of the handed-over tarball), never npm ci, install, exec or npx
+//     npm stage publish of the handed-over tarball: staged, live only after the owner's npm 2FA approval), never npm
+//     publish, ci, install, exec or npx
 //   - a job that only calls a reusable workflow (jobs.<id>.uses) never gets id-token
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +32,7 @@ const SETUP_NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020'
 const ALLOW = {
   'npm-publish.yml': {
     publish: {
-      why: 'npm trusted publishing (OIDC) with provenance; behind the npm environment (required reviewer) and the LEEWAY_NPM_TRUSTED_PUBLISH switch',
+      why: 'npm trusted publishing (OIDC) with provenance, staged only (the owner approves on npm with 2FA); behind the npm environment (required reviewer) and the LEEWAY_NPM_TRUSTED_PUBLISH switch',
       permissions: { 'id-token': 'write', contents: 'read' },
       if: "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.LEEWAY_NPM_TRUSTED_PUBLISH == 'true' && needs.pack.outputs.on-npm == 'false'",
       keys: ['name', 'needs', 'if', 'runs-on', 'timeout-minutes', 'environment', 'permissions', 'env', 'steps'],
@@ -39,15 +40,15 @@ const ALLOW = {
       steps: [
         ['Download the tarball from the pack job', DOWNLOAD, ['name', 'uses', 'with']],
         ['Check the tag and the tarball again', null, ['name', 'working-directory', 'run']],
-        ['Node.js 24 with npm 11.21 (trusted publishing needs npm 11.5.1 or later)', SETUP_NODE, ['name', 'uses', 'with']],
-        ['npm is new enough for trusted publishing', null, ['name', 'run']],
-        ['Publish with provenance (OIDC, no token)', null, ['name', 'working-directory', 'run']],
+        ['Node.js 24 with npm 11.21 (staged trusted publishing needs npm 11.15.0 or later)', SETUP_NODE, ['name', 'uses', 'with']],
+        ['npm is new enough for staged trusted publishing', null, ['name', 'run']],
+        ['Stage with provenance (OIDC, no token; live only after the owner\'s npm 2FA approval)', null, ['name', 'working-directory', 'run']],
       ],
       // every line of its run scripts that runs npm (echo text left out), exactly; nothing else may mention npm
       npm: [
         /^N="\$\(npm --version\)"$/,
-        /^\*-\*\) npm publish "\.\/leeway-mcp-\$\{V\}\.tgz" --provenance --access public --tag next ;;$/,
-        /^\*\) npm publish "\.\/leeway-mcp-\$\{V\}\.tgz" --provenance --access public ;;$/,
+        /^\*-\*\) npm stage publish "\.\/leeway-mcp-\$\{V\}\.tgz" --provenance --access public --tag next ;;$/,
+        /^\*\) npm stage publish "\.\/leeway-mcp-\$\{V\}\.tgz" --provenance --access public ;;$/,
       ],
     },
   },
@@ -168,7 +169,7 @@ for (const f of wfFiles) {
 }
 const listed = Object.entries(ALLOW).flatMap(([f, js]) => Object.keys(js).map((jn) => `${f}:${jn}`)).sort();
 check('every allowlisted job still exists and still requests id-token (the list is not stale)', JSON.stringify(found.sort()) === JSON.stringify(listed), `found ${found.join(', ')}`);
-check('npm-publish.yml: only the publish job requests id-token (the pack and SBOM jobs never do)', JSON.stringify(found.filter((x) => x.startsWith('npm-publish.yml:'))) === '["npm-publish.yml:publish"]');
+check('npm-publish.yml: only the publish job requests id-token (the pack, verify and SBOM jobs never do)', JSON.stringify(found.filter((x) => x.startsWith('npm-publish.yml:'))) === '["npm-publish.yml:publish"]');
 {
   // the npm trusted-publishing job (docs/ops/TRUSTED-PUBLISHING.md): no checkout, no secret, no cache, an exact Node.js
   // whose bundled npm is new enough, the tarball and its digest from the pack job only
@@ -177,10 +178,23 @@ check('npm-publish.yml: only the publish job requests id-token (the pack and SBO
   const pub = wf.jobs?.publish ?? {};
   const setup = (pub.steps ?? []).find((s) => s.uses === SETUP_NODE) ?? {};
   check('npm-publish.yml: triggers only on pushed v*.*.* tags and manual runs (pack only)', JSON.stringify(wf.on) === JSON.stringify({ push: { tags: ['v*.*.*'] }, workflow_dispatch: null }), JSON.stringify(wf.on));
-  check('npm-publish.yml: the publish and SBOM jobs run only for a pushed tag (a manual run packs and tests, nothing more)', /^github\.event_name == 'push' && /.test(String(pub.if)) && /^always\(\) && github\.event_name == 'push' && /.test(String(wf.jobs?.sbom?.if)));
+  const J = wf.jobs ?? {};
+  check('npm-publish.yml: the publish and SBOM jobs run only for a pushed tag (a manual run packs and tests, nothing more)', /^github\.event_name == 'push' && /.test(String(pub.if)) && /^github\.event_name == 'push' && /.test(String(J.sbom?.if)) && /^github\.event_name == 'push' && /.test(String(J['attach-sbom']?.if)) && J['verify-npm']?.if === "needs.publish.result == 'success'");
+  check('npm-publish.yml: exactly the jobs pack, publish, verify-npm, sbom, attach-sbom', JSON.stringify(Object.keys(J).sort()) === JSON.stringify(['attach-sbom', 'pack', 'publish', 'sbom', 'verify-npm']), Object.keys(J).join(', '));
+  check('npm-publish.yml: only attach-sbom can write contents; pack and sbom read; verify-npm has no permissions', JSON.stringify(J['attach-sbom']?.permissions) === '{"contents":"write"}' && JSON.stringify(J.pack?.permissions) === '{"contents":"read"}' && JSON.stringify(J.sbom?.permissions) === '{"contents":"read"}' && JSON.stringify(J['verify-npm']?.permissions) === '{}');
+  const att = J['attach-sbom']?.steps ?? [];
+  const attRuns = att.map((x) => String(x.run ?? '')).join('\n');
+  check('npm-publish.yml attach-sbom: no checkout and no action but download-artifact; its scripts run no npm, npx, node or git', att.filter((x) => x.uses).map((x) => x.uses).join() === DOWNLOAD && !/\bnpm\b|\bnpx\b|\bnode\b|\bgit\b/.test(attRuns) && /gh release upload/.test(attRuns));
+  const sb = J.sbom?.steps ?? [];
+  check('npm-publish.yml sbom: the generator comes from the committed lockfile in .github/sbom-tool (npm ci --ignore-scripts), never npx', sb.some((x) => x['working-directory'] === '.github/sbom-tool' && /^npm ci --ignore-scripts\b/.test(String(x.run ?? ''))) && !/\bnpx\b/.test(JSON.stringify(sb)) && fs.existsSync(path.join(root, '.github', 'sbom-tool', 'package-lock.json')));
+  const pk = J.pack?.steps ?? [];
+  const onMain = pk.find((x) => /git merge-base --is-ancestor "\$GITHUB_SHA" refs\/remotes\/origin\/main/.test(String(x.run ?? '')));
+  check('npm-publish.yml pack: on a tag push the commit must be on main (full history, fetch main, merge-base, exit 1)', Boolean(onMain) && onMain.if === "github.event_name == 'push'" && /git fetch --no-tags origin \+refs\/heads\/main:refs\/remotes\/origin\/main/.test(onMain.run) && /exit 1/.test(onMain.run) && pk[0]?.with?.['fetch-depth'] === 0 && pk.indexOf(onMain) < pk.findIndex((x) => /npm pack/.test(String(x.run ?? ''))));
+  check('npm-publish.yml pack: npm ci without install scripts, and an exact Node.js', pk.some((x) => String(x.run ?? '').trim() === 'npm ci --ignore-scripts') && /^\d+\.\d+\.\d+$/.test(String(pk.find((x) => x.uses === SETUP_NODE)?.with?.['node-version'] ?? '')));
+  check('npm-publish.yml: concurrency keyed by event and ref, never cancelling', wf.concurrency?.group === 'npm-publish-${{ github.event_name }}-${{ github.ref }}' && wf.concurrency['cancel-in-progress'] === false);
   check('npm-publish.yml: no job reads a secret, NPM_TOKEN or NODE_AUTH_TOKEN (trusted publishing needs none)', !/secrets\.|NPM_TOKEN|NODE_AUTH_TOKEN/.test(JSON.stringify(wf.jobs)));
   check('npm-publish.yml publish: needs only the pack job and reads only TAG and the tarball sha512 from it', pub.needs === 'pack' && JSON.stringify(pub.env) === JSON.stringify({ TAG: '${{ github.ref_name }}', TARBALL_SHA512: '${{ needs.pack.outputs.sha512 }}' }), JSON.stringify(pub.env));
-  check('npm-publish.yml publish: an exact Node.js 24 (bundled npm >= 11.5.1), no registry-url, no cache', JSON.stringify(setup.with) === JSON.stringify({ 'node-version': '24.24.0' }), JSON.stringify(setup.with));
+  check('npm-publish.yml publish: an exact Node.js 24 (bundled npm >= 11.15.0), the npm registry URL, no cache', JSON.stringify(setup.with) === JSON.stringify({ 'node-version': '24.24.0', 'registry-url': 'https://registry.npmjs.org' }), JSON.stringify(setup.with));
   check('npm-publish.yml publish: no checkout in the id-token job', !(pub.steps ?? []).some((s) => /^actions\/checkout@/.test(s.uses ?? '')));
   check('npm-publish.yml publish: the tarball digest is checked before anything runs npm', /sha512sum -c -/.test(String((pub.steps ?? [])[1]?.run ?? '')));
 }

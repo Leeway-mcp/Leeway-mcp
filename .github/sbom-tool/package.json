@@ -1,0 +1,9 @@
+{
+  "name": "leeway-sbom-tool",
+  "private": true,
+  "description": "The CycloneDX generator npm-publish.yml runs, pinned with its whole dependency tree (installed with npm ci --ignore-scripts).",
+  "license": "MIT",
+  "dependencies": {
+    "@cyclonedx/cyclonedx-npm": "7.0.1"
+  }
+}
