@@ -47,7 +47,7 @@ jobs:
         run: node server/scripts/check-site-claims.mjs --base "$ROUNDS_BASE"
       - name: One-click install links and Claude Desktop bundle settings (offline)
         run: node server/test/install-links.js
-      - name: "Chinese homepage (site/zh/) stays in step with the English one (offline)"
+      - name: "Translated homepages (site/zh/, site/ko/) stay in step with the English one (offline)"
         run: node server/test/i18n-claims.js
       - name: Bug bounty page claims test (offline)
         run: |
