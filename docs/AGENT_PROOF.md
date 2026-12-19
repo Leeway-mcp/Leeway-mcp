@@ -137,7 +137,9 @@ used once. A confirmation copied onto a later change of the same setting is igno
   the new key: `leeway-mcp team sign`. It shows the roster the team's chain leads to (every approver with their key
   fingerprint, the quorum) and any later version as UNAPPROVED with what it changes; check them, type the ledger entry it
   names, then the new passphrase. The same once after your first owner key arrives for a team set up without one, and
-  after `owner-state reset`: check the approvers (`leeway-mcp team show`) before you sign.
+  after `owner-state reset`: check the approvers (`leeway-mcp team show`) before you sign. With several state folders,
+  run it in each: a roster signature counts only at its place in the ledger it was made for (1.5.3), so the agent
+  cannot carry one into another folder's ledger.
 - or with the Confirm button in the anchored Telegram owner chat (not for a change that removes the owner key: see
   above).
 
