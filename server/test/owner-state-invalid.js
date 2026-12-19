@@ -7,6 +7,9 @@
 // `knows` is compared as 1.6.0 compares it, so both versions take the same records (R3-1); a move that fails leaves the
 // record ignored and the server starting with a WARNING (R3-2); unreadable lines move with it, as written (R3-3); and a
 // change recorded on top of such a record by 1.5.2 is refused with `owner-state reset` as the only advice (R3-4).
+// Round 4 (review r4): a hard link at <file>.invalid is refused like a link (R4-1); no tmp file is left behind, and a start
+// removes one a crash left (R4-2); a set-aside that keeps the lines in neither file says so (R4-3); moved lines start on a
+// line of their own in an existing .invalid (R4-4).
 import { spawnSync, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -229,6 +232,96 @@ if (process.platform === 'win32') {
   const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
   const m = (s.err.match(/refusing to start[^\n]*/) ?? [''])[0];
   check('a change 1.5.2 recorded on top of such a record: the start refuses, names the record, and advises `owner-state reset` only', !s.ok && /missing from it; it also holds 1 record\(s\)[^)]*limits\.dailyLimitUsd\), which this version ignores and an older Leeway \(1\.5\.2( or 1\.5\.3)?\) may not/.test(m) && /Stop running Leeway 1\.5\.2( or 1\.5\.3)? on this state folder, then run `leeway-mcp owner-state reset`/.test(m) && !/from a backup, or/.test(m), m || s.err.slice(-500) || JSON.stringify(r));
+}
+
+/* ---------- 7. the set-aside, review r4: a hard link (R4-1), tmp files (R4-2), a double failure (R4-3), a newline (R4-4) ---------- */
+// faults are injected in-process: fs patched for calls on the owner state file's tmp files and its .invalid only
+const TORN = '{"torn line from a crash';
+// a start anchors; then a valid tightening (per-tx $20, the setting the later starts are configured with), a torn line and
+// a record with a setting of the wrong type
+function asideHome(name) {
+  const H = home(name, { LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25' });
+  script(H.env, `import fs from 'node:fs'; const O = await import('SRC/ownerstate.js'); const F = O.ownerStateFile;
+    O.evaluateOwnerState({ write: true });
+    let f = O.fold(O.readRecords().records); const st = JSON.parse(JSON.stringify(f.accepted)); st.limits.perTxLimitUsd = 20;
+    fs.appendFileSync(F, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(st), state: st }) + '\\n');
+    f = O.fold(O.readRecords().records); const bad = JSON.parse(JSON.stringify(f.accepted)); bad.limits.dailyLimitUsd = 'x';
+    fs.appendFileSync(F, ${JSON.stringify(TORN)} + '\\n' + JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(bad), state: bad }) + '\\n');
+    console.log('{}');`);
+  H.env.LEEWAY_PER_TX_LIMIT_USD = '20';
+  H.before = fs.readFileSync(ownerFile(H), 'utf8');
+  H.valid = H.before.split('\n').filter((l) => l.startsWith('{"v":1') && !l.includes('"dailyLimitUsd":"x"'));
+  return H;
+}
+const validKept = (H) => { const now = fs.readFileSync(ownerFile(H), 'utf8'); return H.valid.length === 2 && H.valid.every((l) => now.includes(`${l}\n`)); };
+const tmps = (H) => fs.readdirSync(H.d).filter((n) => n.endsWith('.tmp'));
+// a recording start in-process, after `patch`; returns its WARNINGs about the set-aside
+const startPatched = (H, patch) => script(H.env, `import fs from 'node:fs'; const O = await import('SRC/ownerstate.js'); const F = O.ownerStateFile; const A = F + '.invalid';
+  const real = { openSync: fs.openSync, writeSync: fs.writeSync, writeFileSync: fs.writeFileSync }; let fdA = null;
+  const isTmp = (p) => typeof p === 'string' && p.startsWith(F + '.') && p.endsWith('.tmp');
+  const nospc = () => Object.assign(new Error('no space left on device, write'), { code: 'ENOSPC' });
+  ${patch}
+  try { const ev = O.evaluateOwnerState({ write: true }); console.log(JSON.stringify({ ok: true, warn: ev.warnings.filter((w) => /record\\(s\\) in/.test(w)) })); }
+  catch (e) { console.log(JSON.stringify({ ok: false, error: String(e.message).slice(0, 400) })); }`);
+{
+  const H = asideHome('r4-hardlink-ledger');
+  const ledger = path.join(H.d, 'ledger.jsonl');
+  fs.linkSync(ledger, `${ownerFile(H)}.invalid`);
+  const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }, pc(400)]);
+  const L = fs.readFileSync(ledger, 'utf8');
+  const parses = L.split('\n').filter(Boolean).every((l) => { try { JSON.parse(l); return true; } catch { return false; } });
+  const w = (s.err.match(/WARNING: 1 record\(s\) in [^\n]*/) ?? [''])[0];
+  check('R4-1 <file>.invalid a hard link to the ledger: the server starts with the WARNING (a hard link) and nothing is written into the ledger through it', s.ok && /could not be moved to [^\n]*\([^)]*is a hard link/.test(w) && parses && !L.includes('torn line') && !L.includes('"dailyLimitUsd":"x"') && dec(s.out[1]) !== 'allow', w || s.err.slice(-400));
+  check('... the owner state file is put back as it was (the record stays in it, ignored)', fs.readFileSync(ownerFile(H), 'utf8').startsWith(H.before), fs.readFileSync(ownerFile(H), 'utf8').slice(-200));
+  fs.rmSync(`${ownerFile(H)}.invalid`);
+  const s2 = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  check('... once the link is gone, the next start moves it', s2.ok && /were ignored and moved to/.test(s2.err) && countLines(`${ownerFile(H)}.invalid`) === 2 && validKept(H), s2.err.slice(-300));
+}
+{
+  const H = asideHome('r4-hardlink-file');
+  const victim = path.join(H.h, 'victim.txt');
+  fs.writeFileSync(victim, 'VICTIM\n');
+  fs.linkSync(victim, `${ownerFile(H)}.invalid`);
+  const r = startPatched(H, '');
+  check('R4-1 <file>.invalid a hard link to any other file: WARNING, that file unchanged, the owner state file as it was', r.ok && r.warn.some((w) => /could not be moved to .*is a hard link/.test(w)) && fs.readFileSync(victim, 'utf8') === 'VICTIM\n' && fs.readFileSync(ownerFile(H), 'utf8').startsWith(H.before), JSON.stringify(r).slice(0, 400));
+}
+{
+  const H = asideHome('r4-tmp-write');
+  const r = startPatched(H, `fs.writeFileSync = (p, b, ...a) => { if (isTmp(p)) { real.writeFileSync(p, String(b).slice(0, 40), ...a); throw nospc(); } return real.writeFileSync(p, b, ...a); };`);
+  check('R4-2 a full disk while writing the rewritten owner state file: WARNING, the file as it was, no tmp file left', r.ok && r.warn.some((w) => /could not be moved/.test(w)) && fs.readFileSync(ownerFile(H), 'utf8').startsWith(H.before) && tmps(H).length === 0, `${JSON.stringify(r).slice(0, 300)} tmp=${tmps(H)}`);
+}
+{
+  const H = asideHome('r4-tmp-sweep');
+  const base = path.basename(ownerFile(H));
+  const old = `${base}.4242.0badc0de.tmp`, fresh = `${base}.4243.0123abcd.tmp`;
+  const other = [`${base}.4244.tmp`, `${base}.4245.0badc0de.tmp.keep`, `x${base}.4246.0badc0de.tmp`, `${base}.invalid.4247.0badc0de.tmp`, `${base}.4248.0BADC0DE.tmp`];
+  for (const n of [old, fresh, ...other]) fs.writeFileSync(path.join(H.d, n), 'partial');
+  const hourAgo = new Date(Date.now() - 3600_000);
+  for (const n of [old, ...other]) fs.utimesSync(path.join(H.d, n), hourAgo, hourAgo);
+  const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  const left = fs.readdirSync(H.d);
+  check('R4-2 a start removes a tmp file of the owner state file that a crash left (an hour old), and nothing else (a fresh one, other names)', s.ok && !left.includes(old) && left.includes(fresh) && other.every((n) => left.includes(n)), left.filter((n) => n.includes('tmp')).join(','));
+}
+{
+  const H = asideHome('r4-double');
+  const r = startPatched(H, `let n = 0;
+    fs.openSync = (p, ...a) => { const fd = real.openSync(p, ...a); if (p === A) fdA = fd; return fd; };
+    fs.writeSync = (fd, ...a) => { if (fd === fdA) throw nospc(); return real.writeSync(fd, ...a); };
+    fs.writeFileSync = (p, ...a) => { if (isTmp(p) && ++n === 2) { real.writeFileSync(p, ''); throw nospc(); } return real.writeFileSync(p, ...a); };`);
+  const now = fs.readFileSync(ownerFile(H), 'utf8'), w = (r.warn ?? []).join(' ');
+  check('R4-3 a full disk on the append to .invalid and again on putting the file back: the WARNING says the lines are in neither file (not that 1.5.2 still reads them)', r.ok && /could not be kept in either file/.test(w) && !/still reads them/.test(w) && !now.includes('"dailyLimitUsd":"x"') && !(fs.existsSync(`${ownerFile(H)}.invalid`) && fs.readFileSync(`${ownerFile(H)}.invalid`, 'utf8').includes('"dailyLimitUsd":"x"')), JSON.stringify(r).slice(0, 500));
+  check('... every valid record is kept as it was, the file is complete, and no tmp file is left', validKept(H) && now.endsWith('\n') && tmps(H).length === 0, `${JSON.stringify(now).slice(-200)} tmp=${tmps(H)}`);
+}
+{
+  const H = asideHome('r4-newline');
+  fs.writeFileSync(`${ownerFile(H)}.invalid`, '{"earlier":"line without newline"}');
+  const r = startPatched(H, '');
+  const inv = fs.readFileSync(`${ownerFile(H)}.invalid`, 'utf8');
+  const H2 = asideHome('r4-newline-2');
+  fs.writeFileSync(`${ownerFile(H2)}.invalid`, '{"earlier":"line"}\n');
+  const r2 = startPatched(H2, '');
+  const inv2 = fs.readFileSync(`${ownerFile(H2)}.invalid`, 'utf8');
+  check('R4-4 lines moved into an existing .invalid without a trailing newline start on a line of their own (and no blank line when it has one)', r.ok && r2.ok && inv.startsWith(`{"earlier":"line without newline"}\n${TORN}\n`) && inv.includes('"dailyLimitUsd":"x"') && inv2.startsWith(`{"earlier":"line"}\n${TORN}\n`), `${JSON.stringify(inv).slice(0, 160)} | ${JSON.stringify(inv2).slice(0, 120)}`);
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });
