@@ -490,14 +490,14 @@ function recordHead(kind, head, reason) {
 /**
  * Moves the lines of the records in `drop` (and the lines that cannot be read) out of `file` into `aside`, as written:
  * `file` is rewritten with the other lines (their own text), and only once that worked are the moved lines appended to
- * `aside`, so a failed start never adds them twice. `aside` must be a plain file or absent: never a directory, a link or
- * a junction, and it is never written through one. When the append fails after the rewrite, `file` is put back as it was.
+ * `aside`, so a failed start never adds them twice. `aside` must be a plain file or absent: never a directory, a link,
+ * a junction or a hard link (a file with another name), and it is never written through one. When the append fails after the rewrite, `file` is put back as it was.
  * Returns {ok, records, lines, unreadable} or {ok: false, error}.
  */
 function moveAside(file, aside, lines, drop) {
   const keep = lines.filter((l) => l.r && !drop.has(l.r)), out = lines.filter((l) => !l.r || drop.has(l.r));
   const text = (ls) => ls.map((l) => l.text).join('\n') + (ls.length ? '\n' : '');
-  const notPlain = (st) => (st.isSymbolicLink() ? 'a link or junction' : st.isDirectory() ? 'a directory' : 'not a plain file');
+  const notPlain = (st) => (st.isSymbolicLink() ? 'a link or junction' : st.isDirectory() ? 'a directory' : st.isFile() && st.nlink > 1 ? `a hard link (one of ${st.nlink} names of the same file)` : 'not a plain file');
   const lstat = (p) => { try { return fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
   const replace = (body) => {
     const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -515,10 +515,12 @@ function moveAside(file, aside, lines, drop) {
   let fd = null;
   try {
     // created here (`wx`: fails on anything already there, a link included), or an existing plain file opened without
-    // creating anything; then the path must still name the file that was opened (not a link put there meanwhile)
+    // creating anything; then the path must still name the file that was opened (not a link put there meanwhile), and the
+    // file must have no other name: a hard link to another file (the ledger, say) is refused like a link (review r4, R4-1).
+    // Checked on the open file, after the rewrite: a hard link to the owner state file itself then names only its old text
     try { fd = fs.openSync(aside, 'wx', 0o600); } catch (e) { if (e.code !== 'EEXIST') throw e; fd = fs.openSync(aside, 'r+'); }
     const st = fs.fstatSync(fd), ls = fs.lstatSync(aside);
-    if (!st.isFile() || ls.isSymbolicLink() || !ls.isFile() || st.ino !== ls.ino || st.dev !== ls.dev) throw new Error(`${aside} is ${notPlain(ls)}`);
+    if (!st.isFile() || st.nlink !== 1 || ls.isSymbolicLink() || !ls.isFile() || st.ino !== ls.ino || st.dev !== ls.dev) throw new Error(`${aside} is ${notPlain(st.isFile() && st.nlink !== 1 && !ls.isSymbolicLink() ? st : ls)}`);
     fs.writeSync(fd, text(out), st.size);
   } catch (e) {
     try { replace(original); } catch { /* the moved lines were ignored anyway; the WARNING names the error */ }
