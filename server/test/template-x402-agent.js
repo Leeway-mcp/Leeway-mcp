@@ -21,7 +21,10 @@ const REQUIRED = process.env.LEEWAY_TEMPLATE_TESTS === 'required';
   const [a, b] = process.versions.node.split('.').map(Number);
   if (!(a > 22 || (a === 22 && b >= 18))) { console.log(`- the x402-agent template needs Node 22.18+ (this is ${process.versions.node}): ${REQUIRED ? 'required here' : 'skipped'}`); process.exit(REQUIRED ? 1 : 0); }
 }
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-tpl-x402-')));
+// realpathSync.native: the canonical long path. GitHub's Windows runners set TEMP to an 8.3 short name (C:\Users\RUNNER~1\...),
+// which the JavaScript realpathSync keeps; `leeway-mcp new` resolves with realpathSync.native, so a short scratch path
+// made the write guard read every write of `new` as outside demo/ (the nightly Windows failure since 2026-12-14).
+const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-tpl-x402-')));
 const home = path.join(scratch, 'home'), tmp = path.join(scratch, 'tmp');
 for (const d of [path.join(home, 'AppData', 'Local'), path.join(home, 'AppData', 'Roaming'), tmp]) fs.mkdirSync(d, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('LEEWAY_') && k !== 'NODE_OPTIONS'));

@@ -27,7 +27,10 @@ if (PKG !== SERVER) {
   if (!check(`running from the packed package ${PKG} (leeway-mcp ${pv.version}, no test/ folder)`, pv.name === 'leeway-mcp' && pv.version === JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8')).version && !fs.existsSync(path.join(PKG, 'test')))) process.exit(1);
 }
 
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-tpl-budget-')));
+// realpathSync.native: the canonical long path. GitHub's Windows runners set TEMP to an 8.3 short name (C:\Users\RUNNER~1\...),
+// which the JavaScript realpathSync keeps; `leeway-mcp new` resolves with realpathSync.native, so a short scratch path
+// made the write guard read every write of `new` as outside demo/ (the nightly Windows failure since 2026-12-14).
+const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-tpl-budget-')));
 const home = path.join(scratch, 'home'), tmp = path.join(scratch, 'tmp'), work = path.join(scratch, 'work');
 for (const d of [path.join(home, 'AppData', 'Local'), path.join(home, 'AppData', 'Roaming'), tmp, work]) fs.mkdirSync(d, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('LEEWAY_') && k !== 'NODE_OPTIONS'));

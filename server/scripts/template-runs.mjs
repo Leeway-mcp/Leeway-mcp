@@ -45,7 +45,10 @@ function main() {
   if (unknown.length || !only.length) { console.error(`unknown template: ${unknown.join(', ') || '(none given)'}; known: ${TEMPLATES.join(', ')}`); process.exit(2); }
 
   const version = JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8')).version;
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-template-runs-')));
+  // realpathSync.native: the canonical long path. GitHub's Windows runners set TEMP to an 8.3 short name (C:\Users\RUNNER~1\...),
+  // which the JavaScript realpathSync keeps; `leeway-mcp new` resolves with realpathSync.native, so a short scratch path
+  // made the write guard read every write of `new` as outside demo/ (the nightly Windows failure since 2026-12-14).
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-template-runs-')));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('LEEWAY_')));
   // the one LEEWAY_* setting passed on: which Python the pydantic-ai test uses
   if (process.env.LEEWAY_TEMPLATE_PYTHON) env.LEEWAY_TEMPLATE_PYTHON = process.env.LEEWAY_TEMPLATE_PYTHON;

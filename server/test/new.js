@@ -29,7 +29,10 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(here, '..');
 const INDEX = path.join(SERVER, 'src', 'index.js');
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-new-')));
+// realpathSync.native: the canonical long path. GitHub's Windows runners set TEMP to an 8.3 short name (C:\Users\RUNNER~1\...),
+// which the JavaScript realpathSync keeps; `leeway-mcp new` resolves with realpathSync.native, so a short scratch path
+// made the write guard read every write of `new` as outside demo/ (the nightly Windows failure since 2026-12-14).
+const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-new-')));
 const isoHome = path.join(scratch, 'home');
 for (const d of ['AppData/Local', 'AppData/Roaming', '../tmp']) fs.mkdirSync(path.join(isoHome, d), { recursive: true });
 Object.assign(process.env, {
