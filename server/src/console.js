@@ -27,7 +27,8 @@ import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
-import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
+import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
+import { printable } from './teamlog.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
@@ -389,14 +390,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (chain) bad('approvers', 'team approvals refused: the roster chain does not verify (roster row)');
     else {
       const all = listApprovers(), act = all.filter((a) => a.status === 'active');
-      (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : teamNeedsOwnerKey() ? 'needs an owner key (next rows)' : 'register approvers with `leeway-mcp approvers add`');
+      (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${vetoText()}`, act.length ? undefined : teamNeedsOwnerKey() ? 'needs an owner key (next rows)' : 'register approvers with `leeway-mcp approvers add`');
       // the roster (1.0): anchored in the ledger, changes need the team's quorum; a 0.9 registry is still owner-managed
       const rs = rosterState();
       if (rs.anchored) ok('roster', `v${rs.version} ${String(rs.hash).slice(0, 16)}… anchored in the ledger (entry ${rs.ledger?.seq}) · changes need the quorum (\`leeway-mcp team add | remove | quorum --as\`) · \`leeway-mcp team log\` shows every vote`);
       else warn('roster', 'the approver registry is a 0.9 registry: not anchored in the ledger, changed by the owner alone', 'run `leeway-mcp team init` (owner) so that every roster change needs the team quorum and is recorded in the ledger');
       // 1.3.0: without an owner key and without the opt-out no approver counts, anchored or not (team.js signedOk)
       if (teamNeedsOwnerKey()) bad('approvers', `no owner key: no approver's vote counts. ${TEAM_NO_KEY_HINT}`);
-      else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (then sign the anchored roster with \`leeway-mcp team sign\`: a roster the owner key did not sign does not count)');
+      if (vetoOffIgnored()) warn('deny veto', 'LEEWAY_QUORUM_DENY_VETO=off is set in the environment but not confirmed by the owner: ignored, the deny veto stays on', 'if you want it off, run `leeway-mcp team veto off` in your own terminal (owner passphrase); if you did not set it, see docs/AGENT_PROOF.md');
+      if (teamNeedsOwnerKey()) { /* said above */ } else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (then sign the anchored roster with \`leeway-mcp team sign\`: a roster the owner key did not sign does not count)');
     }
   }
 
@@ -826,7 +828,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const decisionSecret = (() => { try { return fs.readFileSync(env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key'), 'utf8').trim(); } catch { return null; } })();
   const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL,
     env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret, ...Object.values(otel.headers), otel.pathSecret].filter((s) => s && s.length >= 8);
-  const scrub = (s) => redactUrls(scrubRpcUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s))));
+  // every row can carry text from the ledger, the roster file or the owner state: printed safely (teamlog.js printable)
+  const scrub = (s) => printable(redactUrls(scrubRpcUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)))));
   out(`Leeway doctor${health ? ' --health' : ''}${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {
     if (health && mark !== '✗') continue; // the health log keeps only what makes the server unhealthy

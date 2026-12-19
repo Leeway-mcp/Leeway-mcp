@@ -405,7 +405,9 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
   let acc = null, accHash = null, anchor = null, head = null, anchorHead = null;
   const heldByNonce = new Map(), rejected = new Set(), used = new Set(), withdrawn = new Set(), ignored = [], history = [], heads = new Set();
   // `hash`: the hash the record wrote (`to`), which differs from stateHash(s) when fields were inherited (inheritMissing)
-  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null }); };
+  // `key`: the owner key of the state taken (display only: `team sign` says which owner key of this history signed a roster;
+  // nothing counts a roster signed with a key that is not the one in force)
+  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null, key: s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null }); };
   const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) && !withdrawn.has(r.nonce) ? h : null; };
   for (const r of records) {
     const s = r.state;
@@ -435,6 +437,16 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
   const held = new Map();
   for (const h of heldByNonce.values()) if (h.base === head && h.from === accHash && !used.has(h.nonce) && !withdrawn.has(h.nonce)) held.set(h.nonce, h);
   return { accepted: acc, acceptedHash: accHash, anchor, anchorHead, head, heads, held, rejected, ignored, history };
+}
+
+/**
+ * The owner keys of an owner state history other than `current`, each once, with how it entered the state and when
+ * ([{key, how, at}], oldest first). Display only (`team sign` names the key that signed a roster); never a trust anchor.
+ */
+export function historyOwnerKeys(history, current = null) {
+  const out = new Map();
+  for (const h of Array.isArray(history) ? history : []) if (h?.key && h.key !== current && !out.has(h.key)) out.set(h.key, { key: h.key, how: h.how ?? null, at: h.at ?? null });
+  return [...out.values()];
 }
 
 function appendRecord(r, file = ownerStateFile) {

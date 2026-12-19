@@ -10,6 +10,7 @@
 // it is one signed vote for that approver. Anyone else in the group is refused. The request is approved when its quorum
 // is met; the buttons stay until then. Grant and session buttons are not offered in team mode (create those from the
 // CLI with --as for each approver).
+import { printableText } from './teamlog.js';
 import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
 import { createHash } from 'node:crypto';
 import { createGrant, createSession, normSessionMerchant, policy, recordEvent } from './policy.js';
@@ -35,7 +36,8 @@ let botUsername = null;
 export const telegramBotUsername = () => botUsername;
 /** True when the owner chat is a private chat with the bot (a positive chat id), not a group. */
 export const telegramChatIsPrivate = () => /^\d+$/.test(String(chatId ?? '').trim());
-const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+// text from the ledger, the owner state or a request can carry control or bidirectional characters: shown as \uXXXX
+const esc = (s) => printableText(String(s)).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 export const GRANT_HOURS = 1;
 // "Approve + start a $X session" on an x402 approval: budget $X (at least the request's price), per-payment cap =

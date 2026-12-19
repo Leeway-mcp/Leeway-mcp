@@ -14,7 +14,7 @@ import { policyFileFromEnv, applyRules, normAction, normIndexFacts, entryContext
 import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, rosterEntryProblem, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
-import { rosterVersionOk, isSignEntry } from './teamlog.js';
+import { rosterVersionOk } from './teamlog.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { sessionLeftText } from './sessiontext.js';
@@ -292,7 +292,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, keyRequests: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], keyRequests: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -632,13 +632,16 @@ function ingest(c, line, off = 0, end = 0) {
     c.valid++; c.last = e; return;
   }
   if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); teamPush(c, e, { kind: e.kind, seq: e.seq, at: e.at, approver: e.approver }); c.valid++; c.last = e; return; }
-  // the team's roster (team.js): the latest roster_changed entry is the roster in force (version, hash); the file must match it.
-  // Every roster entry is kept for the live roster check (team.js rosterChain): a version that neither the roster before it
-  // approved nor the owner key signed makes team approvals refuse
-  // The roster in force is the highest version (as 1.5.2 reads it); a version above MAX_ROSTER_VERSION is not one. An owner-
-  // signed `team sign` entry is the roster in force whatever its version (teamlog.js isSignEntry: it takes a version above
-  // the last approved one, never one that unapproved entries pushed up); the chain check verifies its signature
-  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (rosterVersionOk(e.version) && (!c.roster || e.version > c.roster.version || isSignEntry(e))) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at }; const { hash, prev, ...rest } = e; teamPush(c, e, rest); c.valid++; c.last = e; return; }
+  // the team's roster (team.js): the last roster_changed entry of the ledger is the roster in force (version, roster hash,
+  // seq and its ledger entry hash `entry`); the file must match it. Versions are labels (1.5.3): the ledger position decides,
+  // and a version outside 1 to MAX_ROSTER_VERSION is not one. Every roster entry is kept, with its ledger entry hash, for
+  // the live roster check (team.js rosterChain): one that neither the roster before it approved nor the owner key signed,
+  // bound to this ledger, makes team approvals refuse
+  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (rosterVersionOk(e.version)) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at, entry: typeof e.hash === 'string' ? e.hash : null }; const { prev, ...rest } = e; teamPush(c, e, rest); c.valid++; c.last = e; return; }
+  // the owner's deny veto setting (team.js recordDenyVeto: signed with the owner key, bound to this ledger): kept for
+  // team.js ownerVetoSetting, which checks it; and the nonce that gives an empty ledger a first entry before a first roster
+  if (e?.kind === 'team_deny_veto') { c.vetoLog.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, veto: e.veto, ledgerTip: e.ledgerTip ?? null, proof: e.proof ?? null }); c.valid++; c.last = e; return; }
+  if (e?.kind === 'roster_nonce') { c.valid++; c.last = e; return; }
   // a refused vote (expired or decided request, replay, unknown approver, bad signature): not a spend; the team log shows it
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
@@ -1024,7 +1027,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked|owner_[a-z_]+)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|vote_refused|radar_pause|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -1999,13 +2002,41 @@ export function recordRosterChange(entry, now = Date.now()) {
     return appendEntry({ at, day: dayOf(at), ...body });
   });
 }
-/** The roster the ledger records ({version, hash, seq, at}), or null. sync(), not readLog(): called from inside the lock. */
+/** The roster the ledger records ({version, hash, seq, at, entry}), or null. sync(), not readLog(): called from inside the lock. */
 export const ledgerRoster = () => sync().roster ?? null;
+/** The hash of ledger entry `seq` when the chain verifies up to it, else undefined (team.js: what a roster entry is bound to). */
+export const ledgerHashAt = (seq) => { const c = sync(); return Number.isSafeInteger(seq) && seq >= 1 && seq <= c.vN ? verifiedHash(c, seq - 1) : undefined; };
+/** The last ledger entry ({seq, hash}) when the whole ledger verifies, else null (an empty ledger: null). */
+export const ledgerTipNow = () => { const c = sync(); return c.chainOk && c.lines && c.vN === c.lines ? { seq: c.vN, hash: verifiedHash(c, c.vN - 1) } : null; };
+/** Gives an empty ledger its first entry (a random nonce), so that a first roster signed on it is bound to an entry of its own. */
+export function openLedgerForRoster(now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    if (!sync().chainOk) throw new Error('the ledger fails verification: no roster change until the owner checks it');
+    if (sync().lines) return null;
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'roster_nonce', nonce: randomBytes(32).toString('hex') });
+  });
+}
+/** The owner's deny veto settings in the ledger (team_deny_veto), in order; team.js checks their signatures. */
+export const ledgerVetoRecords = () => sync().vetoLog;
+/** Records the owner's deny veto setting (team.js recordDenyVeto checked its signature); throws when the ledger cannot be written. */
+export function recordVetoSetting(entry, now = Date.now()) {
+  if (entry?.kind !== 'team_deny_veto') throw new Error('not a deny veto entry');
+  return withLock(() => {
+    if (!sync().chainOk) throw new Error('the ledger fails verification: nothing is recorded until the owner checks it');
+    const rw = ledgerRewind();
+    if (rw.rewound) throw new Error(rewindRefusal(rw));
+    const at = new Date(now).toISOString();
+    const { seq: _s, prev: _p, hash: _h, ...body } = entry;
+    return appendEntry({ at, day: dayOf(at), ...body });
+  });
+}
 /** The team entries the live roster check reads (team.js rosterChain), in ledger order. sync(): never takes the lock. */
 export const ledgerTeamEntries = () => sync().teamLog;
 /** What the live roster verdict depends on in the ledger: the cache generation (a rewrite reloads it) and the last team entry's hash. */
 export const ledgerTeamStamp = () => { const c = sync(); return `${c.gen}:${c.teamLog.length}:${c.teamTip ?? '-'}`; };
-setRosterLedger({ latest: ledgerRoster, entries: ledgerTeamEntries, stamp: ledgerTeamStamp, record: recordRosterChange });
+setRosterLedger({ latest: ledgerRoster, entries: ledgerTeamEntries, stamp: ledgerTeamStamp, record: recordRosterChange, hashAt: ledgerHashAt, tip: ledgerTipNow, open: openLedgerForRoster, vetoRecords: ledgerVetoRecords, recordVeto: recordVetoSetting });
 checkTeamStartup();
 
 // A grant or session in team mode counts only with the votes its quorum needs (team.js): signatures over the payload
