@@ -50,6 +50,7 @@
 //      (HOME_PATTERNS), and it keeps the ids, classes, versions, links, commands and labels of index.html, hreflang
 //      alternates on both pages, and none of the Chinese wording the English page would never use (offline,
 //      i18n-claims.mjs; see docs/i18n.md).
+//  18. the homepages' JSON-LD gives Leeway Guard the version in extension/manifest.json (the store build; offline).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -106,6 +107,15 @@ for (const [name, html] of [...pages, ...translated]) {
     const grab = (re) => html.match(re)?.[1];
     const got = { heroBurnPct: grab(/id="heroBurnPct">([^<]*)</), burnTotal: grab(/id="burnTotal">([^<]*)</), burnPct: grab(/id="burnPct">([^<]*)</), burnCount: grab(/id="burnCount">([^<]*)</), bar: grab(/class="burns__bar"[^>]*><span style="--p:([^"]*)"/) };
     for (const k of Object.keys(want)) check(`${name === 'index.html' ? '' : `${name}: `}burn fallback ${k} matches token/burns.json`, got[k] === want[k], `page ${got[k]} · snapshot ${want[k]}`);
+  }
+}
+
+// Leeway Guard's JSON-LD version: the extension's manifest version, which is the build in the stores.
+{
+  const want = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manifest.json'), 'utf8')).version;
+  for (const [name, html] of homes) {
+    const got = [...html.matchAll(/"name":"Leeway Guard"[^{}]*?"softwareVersion":"([^"]*)"/g)].map((m) => m[1]);
+    check(`${name} JSON-LD: Leeway Guard softwareVersion is the extension's ${want}`, got.length === 1 && got[0] === want, `page ${got.join(', ') || 'not found'}`);
   }
 }
 
