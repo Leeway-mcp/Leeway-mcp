@@ -7,6 +7,7 @@
   <a href="https://www.npmjs.com/package/leeway-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/leeway-mcp?style=flat-square&color=e7b94f&labelColor=0b0b10" /></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/Leeway-mcp/Leeway-mcp?style=flat-square&color=e7b94f&labelColor=0b0b10" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/Leeway-mcp/Leeway-mcp/badge" /></a>
+  <a href="https://glama.ai/mcp/servers/Leeway-mcp/Leeway-mcp"><img alt="Leeway MCP server on Glama" src="https://glama.ai/mcp/servers/Leeway-mcp/Leeway-mcp/badges/score.svg" /></a>
   <img alt="MCP" src="https://img.shields.io/badge/MCP-compatible-e7b94f?style=flat-square&labelColor=0b0b10" />
   <img alt="Node 18+" src="https://img.shields.io/badge/node-%E2%89%A518-e7b94f?style=flat-square&labelColor=0b0b10" />
   <img alt="Manifest V3" src="https://img.shields.io/badge/extension-Manifest%20V3-e7b94f?style=flat-square&labelColor=0b0b10" />
