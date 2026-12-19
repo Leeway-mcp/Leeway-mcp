@@ -56,7 +56,7 @@ import crypto from 'node:crypto';
 import { configErrors } from './config.js';
 import { readConfigFile, writeConfigFile, MAX_CONFIG_BYTES, QUORUM_RULE_RE } from './configfile.js';
 import { ownerKeyConfigured, ownerProofRequired, requireOwnerKey, proofFor, verifyProof, attestTelegram, ownerPublicKeyB64, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
-import { canonical, votePayload, sigHash, rosterHash, rosterPayload, rosterPayloadV2, rosterEntryView, fingerprint, walkTeamEntries, rosterChainWalk, rosterDiff, rosterVersionOk, MAX_ROSTER_VERSION, printable, printableText, vetoPayload, rosterProvenance, hasUnprintable, CUTOVER_KIND } from './teamlog.js';
+import { canonical, votePayload, sigHash, rosterHash, rosterPayload, rosterPayloadV2, rosterEntryView, fingerprint, walkTeamEntries, rosterChainWalk, rosterDiff, rosterVersionOk, MAX_ROSTER_VERSION, printable, printableText, vetoPayload, rosterProvenance, hasUnprintable, CUTOVER_KIND, isCutoverMark } from './teamlog.js';
 export { votePayload, sigHash, fingerprint, rosterHash, vetoPayload };
 
 const env = process.env;
@@ -213,7 +213,7 @@ export function setRosterLedger(fns) { rosterLedger = { ...rosterLedger, ...fns 
 // chain after it.
 const rosterEntriesFor = (list) => {
   const ids = new Set(list.filter((e) => e.kind === 'roster_changed' && typeof e.approval === 'string').map((e) => e.approval));
-  return list.filter((e) => e.kind === 'roster_changed' || e.kind === 'approver_disabled' || e.kind === CUTOVER_KIND || e.kind === 'team_deny_veto' || (e.kind === 'approval_quorum' && ids.has(e.approval)) || (e.kind === 'approval_vote' && ids.has(e.target)));
+  return list.filter((e) => e.kind === 'roster_changed' || e.kind === 'approver_disabled' || isCutoverMark(e) || e.kind === 'team_deny_veto' || (e.kind === 'approval_quorum' && ids.has(e.approval)) || (e.kind === 'approval_vote' && ids.has(e.target)));
 };
 // what the live check verifies against: the owner key in force, the ledger's verified entry hashes, and the deny veto of
 // a change without an owner veto record before it (with an owner key: on, the owner's records decide; without one: the

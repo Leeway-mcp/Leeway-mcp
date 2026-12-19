@@ -1159,6 +1159,13 @@ try {
     for (const e of change(p4g, [al, bo], 2, 'default=1', [[al], [bo]], { legacy: true }).all) P4.add(e);
     P4.add({ kind: 'roster_cutover', note: 'appended late by anyone' });
     check('R8-1 walk: a marker appended after the 1.5.2-era entries only makes later ones stricter (the ones before it still count)', walk(P4).status === 'good,good' && !walk(P4).problem, `${walk(P4).status}`);
+    // the marker as a field of the first entry 1.5.3 wrote (any non-team entry): the same rule
+    const P4b = ledger();
+    const p4bg = P4b.add(genesis(P4b, [al, bo], { legacy: true }));
+    P4b.add({ kind: 'policy_denied', reason: 'first entry 1.5.3 wrote', rosterCutover: true });
+    for (const e of change(p4bg, [al, bo], 2, 'default=1', [[al], [bo]], { legacy: true }).all) P4b.add(e);
+    const w4b = walk(P4b);
+    check('R8-1 walk: the rosterCutover field on an entry is the cut-over (the 1.5.2-format change after it does not count)', w4b.status === 'good,bad' && /roster cut-over \(ledger entry 2:/.test(w4b.problem?.why ?? ''), `${w4b.status} ${JSON.stringify(w4b.problem)}`);
     // a rebind (a bound owner signature of the roster in force): no 1.5.2-format entry counts after it, cut-over or not
     const P5 = ledger();
     const p5g = P5.add(genesis(P5, [al, bo], { legacy: true }));
@@ -1215,7 +1222,7 @@ try {
     // the head marker a 1.5.2 process leaves next to a ledger it wrote (a ledger without one reads as rebuilt)
     const writeHead = (H) => { const L = ledgerOf(H).at(-1); fs.writeFileSync(path.join(path.dirname(H.ledger), 'ledger.head.json'), JSON.stringify({ seq: L.seq, hash: L.hash, at: L.at })); };
     const writeRoster = (H, e) => fs.writeFileSync(H.af, JSON.stringify({ version: e.version, quorum: e.quorum, hash: e.rosterHash, approvers: e.approvers.map(({ telegram, ...a }) => ({ ...a, ...(telegram != null && { telegram }) })) }, null, 2));
-    const cutovers = (H) => ledgerOf(H).filter((e) => e.kind === 'roster_cutover');
+    const cutovers = (H) => ledgerOf(H).filter((e) => e.kind === 'roster_cutover' || e.rosterCutover === true);
     const notes = (err) => err.match(/NOTE:[^\n]*/g) ?? [];
     // a 1.5.2-format first roster signed with the owner key of HOME (what npm 1.5.2's team init wrote)
     const LEGACY_GENESIS = (env, who, quorum) => script(env, `${OWNER} const TL = await import('SRC/teamlog.js'); const crypto = await import('node:crypto');
@@ -1299,7 +1306,7 @@ try {
     {
       const { H, pin, team } = await keyedInstall('r8-y2');
       const alice = keypair(), carol = keypair();
-      check('R8-1 (Y2) setup: the first start recorded the cut-over', cutovers(H).length === 1, JSON.stringify(cutovers(H)));
+      check('R8-1 (Y2) setup: the first start recorded the cut-over, as a field of the first entry of the fresh ledger (no entry of its own)', cutovers(H).length === 1 && cutovers(H)[0].seq === 1 && cutovers(H)[0].kind !== 'roster_cutover' && !ledgerOf(H).some((e) => e.kind === 'roster_cutover'), JSON.stringify(cutovers(H)));
       const [g] = appendRaw(H, [LEGACY_GENESIS(pin, [view('alice', alice.pub), view('carol', carol.pub)], 'default=1')]);
       writeRoster(H, g);
       const err = await serve(team);

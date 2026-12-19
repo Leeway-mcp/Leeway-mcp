@@ -15,6 +15,8 @@ import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, rosterEntryProblem, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { rosterVersionOk, CUTOVER_KIND } from './teamlog.js';
+// team entries (and the ones whose shape or signed content team.js / teamlog.js check) never carry the cut-over field
+const NO_CUTOVER_FIELD = new Set([CUTOVER_KIND, 'roster_changed', 'roster_nonce', 'approval_quorum', 'approval_vote', 'vote_refused', 'approver_disabled', 'approval_decided', 'team_deny_veto', 'rewind_acknowledged']);
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { sessionLeftText } from './sessiontext.js';
@@ -598,6 +600,8 @@ function ingest(c, line, off = 0, end = 0) {
     }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
+  // the roster cut-over carried as a field by the first entry 1.5.3 wrote (appendEntry); a roster_cutover entry: below
+  if (e?.rosterCutover === true && e.kind !== CUTOVER_KIND && !c.cutover) { c.cutover = { seq: e.seq, at: e.at }; teamPush(c, e, { kind: CUTOVER_KIND, seq: e.seq, at: e.at }); }
   // a used owner approval (see markApprovalUsed): not a spend, never counted against limits. The first entry of an id is
   // kept with its time and agent (the pending-spend journal drain and approvals.js read them: ledgerApprovalUse)
   if (e?.kind === 'approval_used' && typeof e.approval === 'string') { if (!c.consumed.has(e.approval)) c.consumed.set(e.approval, Object.freeze({ at: Date.parse(e.at), agentId: e.agentId != null && e.agentId !== '' ? String(e.agentId) : null })); c.valid++; c.last = e; return; }
@@ -903,8 +907,9 @@ function fitEntry(entry) {
   return { ...e, truncated: [...cut].sort(), prev };
 }
 
-// The roster cut-over (1.5.3, review r8): the first time this version writes to a ledger (or starts on it,
-// ensureRosterCutover), a `roster_cutover` entry goes in first, so that roster entries in the format of 1.5.2 and earlier
+// The roster cut-over (1.5.3, review r8): the first entry this version writes to a ledger carries `rosterCutover: true`
+// (a team entry gets a `roster_cutover` entry before it instead, and so does a ledger with entries at the first server start
+// of 1.5.3: ensureRosterCutover), so that roster entries in the format of 1.5.2 and earlier
 // (which name no ledger entry and could be copied in from another ledger of the same owner) count only before it
 // (teamlog.js walkTeamEntries). Not on a ledger whose chain fails, that went backwards or ends in an unterminated line:
 // the next write that can carries it.
@@ -915,7 +920,10 @@ function cutoverDue(c = sync()) {
 const cutoverBody = (c, at) => ({ at, day: dayOf(at), kind: CUTOVER_KIND, ledgerTip: c.lines ? { seq: c.tip.seq, hash: c.tip.hash } : null, note: 'from here on, roster entries in the format of leeway-mcp 1.5.2 or earlier do not count' });
 // Appends one entry as a single line, chained to the last one. Callers hold the lock.
 function appendEntry(body) {
-  if (body?.kind !== CUTOVER_KIND && cutoverDue()) appendEntry(cutoverBody(sync(), typeof body?.at === 'string' ? body.at : new Date().toISOString()));
+  if (body?.kind !== CUTOVER_KIND && cutoverDue()) {
+    if (!NO_CUTOVER_FIELD.has(body?.kind)) body = { ...body, rosterCutover: true };
+    else appendEntry(cutoverBody(sync(), typeof body?.at === 'string' ? body.at : new Date().toISOString()));
+  }
   const c = sync();
   const last = c.lines ? c.tip : null; // the last line's seq and hash (a bad last line: see tipAfter)
   // while the ledger has gone backwards the head marker stays where it is: entries written meanwhile (denials, for one)
@@ -2036,21 +2044,22 @@ export function openLedgerForRoster(now = Date.now()) {
   });
 }
 /**
- * The roster cut-over at a server start (index.js): writes the ledger's `roster_cutover` entry when it has none yet, the
- * first start of 1.5.3 on it (a write before that start already carries it: appendEntry). Returns {seq, written}, or null
- * when it cannot be written now (the ledger fails verification or went backwards: the next write that can carries it).
+ * The roster cut-over at a server start (index.js): writes a `roster_cutover` entry when a ledger with entries has no
+ * cut-over yet, the first start of 1.5.3 on it (a write before that start already carries it: appendEntry). An empty
+ * ledger gets none: its first entry carries it. Returns {seq, written}, or null when it cannot be written now (an empty
+ * ledger; one that fails verification or went backwards: the next write that can carries it).
  */
 export function ensureRosterCutover(now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const c = sync();
     if (c.cutover) return { seq: c.cutover.seq, written: false };
-    if (!cutoverDue(c)) return null;
+    if (!c.lines || !cutoverDue(c)) return null;
     const e = appendEntry(cutoverBody(c, new Date(now).toISOString()));
     return { seq: e.seq, written: true };
   });
 }
-/** The ledger's roster cut-over ({seq, at}: its first roster_cutover entry), or null. */
+/** The ledger's roster cut-over ({seq, at}: its first marker), or null. */
 export const ledgerCutover = () => sync().cutover ?? null;
 /** The owner's deny veto settings in the ledger (team_deny_veto), in order; team.js checks their signatures. */
 export const ledgerVetoRecords = () => sync().vetoLog;

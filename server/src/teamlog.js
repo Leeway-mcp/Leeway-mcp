@@ -68,14 +68,16 @@ export const terminalJson = (v) => JSON.stringify(v, null, 2).replace(UNSAFE_JSO
 // a place in a ledger: {seq, hash} of one entry
 const posOk = (p) => Boolean(p) && typeof p === 'object' && Number.isSafeInteger(p.seq) && p.seq >= 1 && typeof p.hash === 'string' && /^[0-9a-f]{64}$/.test(p.hash);
 /**
- * The roster cut-over (1.5.3): a `roster_cutover` ledger entry that leeway-mcp 1.5.3 appends to a ledger the first time it
- * writes to it, and at its first server start on it. Roster entries in the format of 1.5.2 and earlier (an owner signature
- * over the roster only, a team change that names no ledger entry) count only before the FIRST such entry of a ledger. Only
+ * The roster cut-over (1.5.3): the first entry leeway-mcp 1.5.3 writes to a ledger carries `rosterCutover: true` (a team
+ * entry, or a start on a ledger that already has entries, gets a `roster_cutover` entry of its own instead). Roster entries in the format of 1.5.2 and earlier (an owner signature
+ * over the roster only, a team change that names no ledger entry) count only before the FIRST such marker of a ledger. Only
  * its position matters: the first one wins and its content is never read, so one appended later (by anyone) changes
  * nothing, and one appended where there was none only makes the rule stricter. Moving it would rewrite the ledger before
  * it, which its hash chain and the copies of its head outside the state folder show (a rewind).
  */
 export const CUTOVER_KIND = 'roster_cutover';
+/** Whether a ledger entry is a roster cut-over marker (its own entry, or the field on the first entry 1.5.3 wrote). */
+export const isCutoverMark = (e) => Boolean(e) && typeof e === 'object' && (e.kind === CUTOVER_KIND || e.rosterCutover === true);
 /** What the owner signs for a deny veto setting (`team veto on|off`): the setting and the ledger entry it follows. */
 export const vetoPayload = ({ veto, ledgerTip }) => ({ t: 'leeway-team-deny-veto', v: 1, veto: veto === 'off' ? 'off' : 'on', ledgerTip: ledgerTip && typeof ledgerTip === 'object' ? { seq: Number(ledgerTip.seq), hash: String(ledgerTip.hash) } : null });
 /** A roster entry whose owner signature is in the 1.5.3 format: bound to its place in its ledger (change.ledgerTip). */
@@ -291,7 +293,9 @@ export function walkTeamEntries(entries, { ownerKey = null, denyVeto = true, unc
   for (const e of list) {
     if (!e || typeof e !== 'object') continue;
     // the first cut-over marker of the ledger; its content is never read and later ones change nothing
-    if (e.kind === CUTOVER_KIND) { if (!cutover && Number.isSafeInteger(e.seq)) cutover = { seq: e.seq, at: typeof e.at === 'string' ? e.at : null }; continue; }
+    // (a marker field on a roster entry itself, which 1.5.3 never writes, applies to that entry too: stricter only)
+    if (isCutoverMark(e) && !cutover && Number.isSafeInteger(e.seq)) cutover = { seq: e.seq, at: typeof e.at === 'string' ? e.at : null };
+    if (e.kind === CUTOVER_KIND) continue;
     // the owner's deny veto setting, as team.js ownerVetoSetting reads it, in ledger order: it decides the veto of the
     // changes after it (until the next record that counts)
     if (e.kind === 'team_deny_veto') {
