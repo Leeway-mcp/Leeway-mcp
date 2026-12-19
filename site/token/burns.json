@@ -3,12 +3,12 @@
   "chainId": 4663,
   "chain": "Robinhood Chain",
   "deadAddress": "0x000000000000000000000000000000000000dEaD",
-  "headBlock": 140407866,
+  "headBlock": 142010553,
   "totalSupply": "1000000000000000000000000000",
   "burned": "78519063825382356574472578",
   "burnedBps": 785,
   "count": 24,
-  "updatedAt": "2026-12-17T15:22:29.579Z",
+  "updatedAt": "2026-12-19T15:53:24.804Z",
   "burns": [
     {
       "n": 1,
