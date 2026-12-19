@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { indexFallback, withIndexFallback } from '../snapshot.mjs';
+import { HOME_PAGES, indexFallback, withIndexFallback } from '../snapshot.mjs';
+import { HOME_PATTERNS } from '../../../server/scripts/i18n-claims.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const html = fs.readFileSync(path.join(ROOT, 'site', 'index.html'), 'utf8');
@@ -31,6 +32,24 @@ test('a new snapshot sets exactly the five figures, with the formulas of check-s
   assert.deepEqual(indexFallback(next), { pct, total, count: String(next.count) });
   assert.equal(blank(out), blank(html), 'nothing else in the page changed');
 });
+
+test('every homepage check-site-claims reads (English and translations) is written by the snapshot', () => {
+  assert.deepEqual([...HOME_PAGES].sort(), Object.keys(HOME_PATTERNS).map((p) => `site/${p}`).sort());
+});
+
+for (const rel of HOME_PAGES.slice(1)) {
+  const page = fs.readFileSync(path.join(ROOT, ...rel.split('/')), 'utf8');
+  test(`${rel}: committed figures agree with burns.json, and a new snapshot sets the same five figures as on the English page`, () => {
+    assert.equal(withIndexFallback(page, snap, rel), page);
+    const next = { ...snap, count: snap.count + 2, burned: (BigInt(snap.burned) + 9_876_543n * 10n ** 18n).toString() };
+    const out = withIndexFallback(page, next, rel);
+    assert.deepEqual(grab(out), grab(withIndexFallback(html, next)));
+    assert.equal(blank(out), blank(page), 'nothing else in the page changed');
+  });
+  test(`${rel}: a missing figure is refused and the error names the page`, () => {
+    assert.throws(() => withIndexFallback(page.replace('id="burnTotal"', 'id="burnTotalX"'), snap, rel), new RegExp(`^Error: ${rel.replace(/[./]/g, '\\$&')}: the burn figure burnTotal appears 0 times`));
+  });
+}
 
 test('a figure missing or present twice is refused, nothing guessed', () => {
   assert.throws(() => withIndexFallback(html.replace('id="burnCount"', 'id="burnCountX"'), snap), /burnCount appears 0 times/);
