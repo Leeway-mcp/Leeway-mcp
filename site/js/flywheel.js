@@ -1,6 +1,7 @@
 // Leeway flywheel: an interactive wheel of products, each leading to the next (no dependencies).
 // Status lives in one attribute per node: data-status="live|launching|built|soon" on .fw-node.
 // This script mirrors it to the node's panel and shows the panel's "open" link (data-href) only while live.
+import { t } from './i18n.js';
 const root = document.getElementById('fw');
 if (root) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -9,7 +10,11 @@ if (root) {
   const wheel = document.getElementById('fwWheel');
   const stage = document.getElementById('fwStage');
   const START = -135; // angle of the first node; nodes sit every 45° clockwise
-  const OPEN = { 'fw-t-quiz': 'Play Sign or Don\'t', 'fw-t-glass': 'Try the Glass Agent', 'fw-t-crew': 'Get Crew Pass' };
+  const OPEN = {
+    'fw-t-quiz': t('Play Sign or Don\'t', '玩 Sign or Don\'t'),
+    'fw-t-glass': t('Try the Glass Agent', '试试 Glass Agent'),
+    'fw-t-crew': t('Get Crew Pass', '获取 Crew Pass'),
+  };
 
   nodes.forEach((n, i) => {
     const p = panels[i];
@@ -20,7 +25,7 @@ if (root) {
       const a = document.createElement('a');
       a.className = 'btn btn--gold';
       a.href = n.dataset.href;
-      a.textContent = `${OPEN[n.id] || 'Open'} `;
+      a.textContent = `${OPEN[n.id] || t('Open', '打开')} `;
       const i2 = document.createElement('i');
       i2.textContent = '→';
       a.append(i2);

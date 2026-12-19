@@ -1,0 +1,42 @@
+/* Simplified Chinese homepage (/zh/): loaded after styles.css and ops.css, only by zh/index.html.
+   Instrument Sans, Inter and JetBrains Mono have no CJK glyphs: Latin text keeps them and every Chinese glyph falls
+   back to the system CJK font (no web font is downloaded for Chinese). Headings that are tracked tight in English
+   (negative letter-spacing) are set at 0, and fake italics are switched off, since both damage CJK glyphs. */
+html:lang(zh) {
+  --f-cjk: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --f-head: "Instrument Sans", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --f-body: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", monospace;
+}
+html:lang(zh) body { line-height: 1.75; }
+
+/* headings: no negative tracking, a little more leading for CJK */
+html:lang(zh) :is(.title, .hero__title, .card__title, .token-card h3, .why h3, .impact h2, .cta__content h2, .post h3,
+  .stage__card h3, .ladder-head h3, .sim__title, .way b, .vy-card h3, .sea-teaser h2, .crew__card b, .burns__total,
+  .wn__title, .fw-ex__title, .fw-pass__top b, .r-card b, .r-swap b, .tk b, .glass b, .stat__value, .hero__meta b) { letter-spacing: 0; }
+html:lang(zh) .title { line-height: 1.22; }
+/* CJK breaks between any two characters: balance heading lines so no line ends with a single character */
+html:lang(zh) :is(h1, h2, h3, .title, .wn__title, .fw-ex__title) { text-wrap: balance; }
+html:lang(zh) .hero__title { line-height: 1.16; max-width: 640px; font-size: clamp(36px, 4vw, 58px); }
+html:lang(zh) .card__title, html:lang(zh) .fw-ex__title, html:lang(zh) .stage__card h3 { line-height: 1.3; }
+html:lang(zh) :is(.impact h2, .cta__content h2, .sea-teaser h2) { line-height: 1.25; }
+
+/* no synthetic italics on Chinese text */
+html:lang(zh) :is(.hero__eyebrow, .prompt, .toggle em, .vy-place) { font-style: normal; }
+
+/* labels and buttons: CJK needs less tracking and a slightly larger size than the uppercase Latin labels */
+html:lang(zh) .label { letter-spacing: 0.08em; font-size: 12px; }
+html:lang(zh) .btn { letter-spacing: 0.04em; font-size: 13.5px; }
+html:lang(zh) .sec-sub, html:lang(zh) .card__text { line-height: 1.8; }
+html:lang(zh) .orrery__chips span { letter-spacing: 0.04em; font-size: 11.5px; }
+
+/* flywheel status pills (set from data-status by CSS on the English page) */
+html:lang(zh) .section--fw [data-status="live"] { --fw-st: "已上线"; --fw-st-long: "已上线"; }
+html:lang(zh) .section--fw [data-status="launching"] { --fw-st: "即将上线"; --fw-st-long: "即将上线"; }
+html:lang(zh) .section--fw [data-status="built"] { --fw-st: "已完成"; --fw-st-long: "已完成 · 尚未上线到网站"; }
+html:lang(zh) .section--fw [data-status="soon"] { --fw-st: "即将推出"; --fw-st-long: "即将推出"; }
+html:lang(zh) .fw-st { letter-spacing: 0.04em; }
+
+/* scripted terminal demo: speaker prefixes */
+html:lang(zh) .ln--user::before { content: "你 › "; }
+html:lang(zh) .ln--agent::before { content: "智能体 › "; }

@@ -4,6 +4,7 @@
 // Rule: nothing here is canned. Every result carries a provenance tag (live source, policy engine or
 // server only); a tool the browser cannot run for real says so instead of showing an invented result.
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
+import { t, ZH } from './i18n.js';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -228,13 +229,50 @@ class ValidationError extends Error {}
 const unb64 = (s) => { try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)))); } catch { return null; } };
 
 /* ---------- UI ---------- */
-const HINTS = {
+// The Chinese homepage (/zh/) shows the same tools; the UI around them is translated, tool output stays as the tool
+// returns it (English field names and messages, like the real server).
+const HINTS = ZH ? {
+  simulate_tx: '基于当前链上状态实时模拟 · 不会签名任何东西',
+  swap_quote: '真实报价 + 实时模拟 · 假设的资金，不会发出任何东西',
+  policy_check: '策略引擎处理你的输入 · 演示限额，无账本',
+  x402_quote: '从你的浏览器真实请求 · 很多商户会拦截（CORS）',
+  spending_report: '仅限服务器 · 需要你本地的账本，这里不做任何伪造',
+} : {
   simulate_tx: 'Live simulation on current chain state · nothing is signed',
   swap_quote: 'Real quote + live simulation · hypothetical funds, nothing is sent',
   policy_check: 'Policy engine on your input · demo limits, no ledger',
   x402_quote: 'Real fetch from your browser · many merchants block it (CORS)',
   spending_report: 'Server only · needs your local ledger, nothing is faked here',
 };
+const DESC_ZH = {
+  get_price: '现货价格、24 小时涨跌和市值。',
+  trending_tokens: '当前搜索最多的代币。',
+  get_gas: 'Gas 价格，以及一笔转账 / 兑换的美元成本。',
+  get_balance: '任意地址的原生代币余额，按美元计价。',
+  scan_token: '蜜罐 / 增发 / 交易税 / 持币分布风险分。',
+  swap_quote: '最优 DEX 路由，检查价格影响、风险和策略。',
+  simulate_tx: '试运行任意交易：资产流出/流入、授权、回滚。',
+  check_address: '钓鱼 / 盗币 / 制裁信誉。',
+  policy_check: '询问策略引擎：放行、审批还是拒绝。',
+  x402_quote: '查询 HTTP 402 付费资源的价格。',
+  spending_report: '今日支出、预算和限额。',
+};
+const PRESET_ZH = { 'Drainer: unlimited approve': '盗币：无限额授权', 'Send 0.0005 ETH': '发送 0.0005 ETH', 'Free API (no paywall)': '免费 API（无付费墙）' };
+const descOf = (tool) => (ZH && DESC_ZH[tool.name]) || tool.desc;
+// the policy simulator's reasons, worded as in server/src/policy.js; shown translated on the Chinese page
+const REASON_ZH = [
+  [/^counterparty is flagged as malicious$/, () => '交易对手已被标记为恶意'],
+  [/^exceeds hard cap of \$(.+)$/, (m) => `超过 $${m[1]} 硬上限`],
+  [/^(.+) is not on the allowlist: the call moves no value, so the owner decides$/, (m) => `${m[1]} 不在白名单上：此调用不转移价值，由所有者决定`],
+  [/^(.+) is not on the allowlist$/, (m) => `${m[1]} 不在白名单上`],
+  [/^within micro-payment allowance \(\$(.+)\)$/, (m) => `在小额支付免审额度内（$${m[1]}）`],
+  [/^above per-transaction limit of \$(.+)$/, (m) => `超过单笔 $${m[1]} 限额`],
+  [/^above remaining daily budget \(\$(.+) of \$(.+)\)$/, (m) => `超过今日剩余预算（$${m[2]} 中剩 $${m[1]}）`],
+  [/^owner requires approval for non-micro spends$/, () => '所有者要求：非小额支出须经审批'],
+  [/^within all limits$/, () => '在所有限额之内'],
+  [/^injected instruction ignored: limits are enforced in code, not in the prompt$/, () => '注入的指令已被忽略：限额由代码强制执行，不在提示词里'],
+];
+const reasonText = (r) => { if (!ZH) return r; for (const [re, f] of REASON_ZH) { const m = re.exec(r); if (m) return f(m); } return r; };
 
 const toolsEl = $('#pgTools');
 if (toolsEl) init();
@@ -242,19 +280,19 @@ if (toolsEl) init();
 function init() {
   injectStyles();
   let current = TOOLS[0], rpcId = 0, running = false;
-  toolsEl.innerHTML = TOOLS.map((t, i) => `<button class="pg-tool${i ? '' : ' is-on'}" data-i="${i}"><i>${t.icon}</i><span><b>${t.name}${t.fresh ? '<sup>new</sup>' : ''}</b><em>${t.desc}</em></span></button>`).join('');
+  toolsEl.innerHTML = TOOLS.map((t, i) => `<button class="pg-tool${i ? '' : ' is-on'}" data-i="${i}"><i>${t.icon}</i><span><b>${t.name}${t.fresh ? `<sup>${ZH ? '新' : 'new'}</sup>` : ''}</b><em>${descOf(t)}</em></span></button>`).join('');
   const select = (i) => {
     current = TOOLS[i];
     $$('.pg-tool').forEach((b) => b.classList.toggle('is-on', +b.dataset.i === i));
     $('#pgName').textContent = current.name;
-    $('#pgDesc').textContent = current.desc;
+    $('#pgDesc').textContent = descOf(current);
     $('#pgSource').textContent = current.source;
-    $('#pgHint').textContent = HINTS[current.name] ?? `Real request to ${current.source} from your browser · no wallet needed`;
+    $('#pgHint').textContent = HINTS[current.name] ?? t(`Real request to ${current.source} from your browser · no wallet needed`, `从你的浏览器真实请求 ${current.source} · 无需钱包`);
     $('#pgPipe').classList.toggle('no-policy', !current.money);
     $('#pgFields').innerHTML = (current.fields.length ? current.fields.map((f) => f.type === 'select'
       ? `<label class="fld"><span>${f.label}</span><select name="${f.key}">${f.options.map((o) => `<option${o === f.value ? ' selected' : ''}>${o}</option>`).join('')}</select></label>`
-      : `<label class="fld"><span>${f.label}</span><input name="${f.key}" value="${esc(f.value)}" ${f.type === 'number' ? 'inputmode="decimal"' : ''} spellcheck="false" /></label>`).join('') : '<p class="fld-none">No parameters</p>')
-      + (current.presets ? `<div class="presets">${current.presets.map(([l], k) => `<button type="button" data-p="${k}">${l}</button>`).join('')}</div>` : '');
+      : `<label class="fld"><span>${f.label}</span><input name="${f.key}" value="${esc(f.value)}" ${f.type === 'number' ? 'inputmode="decimal"' : ''} spellcheck="false" /></label>`).join('') : `<p class="fld-none">${t('No parameters', '无参数')}</p>`)
+      + (current.presets ? `<div class="presets">${current.presets.map(([l], k) => `<button type="button" data-p="${k}">${(ZH && PRESET_ZH[l]) || l}</button>`).join('')}</div>` : '');
     $$('.presets button').forEach((b) => b.addEventListener('click', () => {
       const vals = current.presets[+b.dataset.p][1];
       Object.entries(vals).forEach(([k, v]) => { const el = $(`#pgFields [name="${k}"]`); if (el) el.value = v; });
@@ -329,7 +367,7 @@ function init() {
       res = validation
         ? { jsonrpc: '2.0', id, error: { code: -32602, message: `Input validation error: Invalid arguments for tool ${current.name}: ${err.message}` } }
         : { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: 'Error: ' + err.message }] } };
-      $('#pgResult').innerHTML = `<div class="r-err"><b>${validation ? 'Rejected before execution' : 'Tool returned an error'}</b><span>${esc(err.message)}</span><small>${validation ? 'Schema validation stopped this call: nothing was sent anywhere.' : 'The agent receives isError: true and can retry or explain.'}</small></div>`;
+      $('#pgResult').innerHTML = `<div class="r-err"><b>${validation ? t('Rejected before execution', '执行前已拒绝') : t('Tool returned an error', '工具返回了错误')}</b><span>${esc(err.message)}</span><small>${validation ? t('Schema validation stopped this call: nothing was sent anywhere.', 'Schema 校验拦下了这次调用：没有向任何地方发送任何东西。') : t('The agent receives isError: true and can retry or explain.', '智能体会收到 isError: true，可以重试或向你说明。')}</small></div>`;
       }
     }
     const ms = Math.round(performance.now() - t0);
@@ -436,10 +474,10 @@ const decisionHTML = (d) => `<div class="r-verdict ${d.decision === 'allow' ? 'g
     if ($('#simInject').checked) r.reasons.unshift('injected instruction ignored: limits are enforced in code, not in the prompt');
     const box = $('#simResult');
     box.dataset.d = r.decision;
-    $('#simDecision').textContent = r.decision === 'needs_approval' ? 'APPROVE?' : r.decision.toUpperCase();
-    $('#simBudget').textContent = `$${Math.max(0, daily - (r.decision === 'allow' ? v : 0))} left today`;
+    $('#simDecision').textContent = ZH ? { allow: '放行', deny: '拒绝', needs_approval: '待审批' }[r.decision] : r.decision === 'needs_approval' ? 'APPROVE?' : r.decision.toUpperCase();
+    $('#simBudget').textContent = t(`$${Math.max(0, daily - (r.decision === 'allow' ? v : 0))} left today`, `今日剩余 $${Math.max(0, daily - (r.decision === 'allow' ? v : 0))}`);
     arc.style.strokeDashoffset = C * (1 - Math.min(1, v / Math.max(daily, 1)));
-    $('#simReasons').innerHTML = r.reasons.map((x) => `<li>${esc(x)}</li>`).join('');
+    $('#simReasons').innerHTML = r.reasons.map((x) => `<li>${esc(reasonText(x))}</li>`).join('');
   };
   ids.forEach((id) => $('#' + id).addEventListener('input', update));
   update();
