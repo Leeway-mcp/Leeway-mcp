@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-16. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.5.2 (1.5.1 carried everything prepared for 1.5.0, which was not published on npm; 1.4.0 carried everything prepared for 1.1.0, 1.2.0 and 1.3.0, which were not published on npm separately).
+Last updated 2026-12-19. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.5.2 (1.5.1 carried everything prepared for 1.5.0, which was not published on npm; 1.4.0 carried everything prepared for 1.1.0, 1.2.0 and 1.3.0, which were not published on npm separately).
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -15,9 +15,9 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 | Area | State |
 |---|---|
 | Leeway MCP | 1.5.2 live on npm (`npx -y leeway-mcp`), published 2026-12-16: release notes [v1.5.2](releases/v1.5.2.md). From 1.5.2: the owner settings (owner key, Telegram owner chat, limits, lists) are anchored at the first start, looser settings are held until the anchored owner key or Telegram owner chat confirms them, the owner state is checked against the ledger, `owner-state reset` is loud until accepted, owner key rotation is held, and the ledger head is pinned in the Telegram owner chat; defense in depth against an agent running as the server's OS user, not a boundary ([AGENT_PROOF.md](AGENT_PROOF.md)). 1.5.1 (published 2026-12-15, [v1.5.1](releases/v1.5.1.md)): 1.5.0 was not published on npm and is in 1.5.1, with four follow-up fixes (approval records completed from the ledger, `ledger verify` reports a lagging head marker, a stricter `/attest`). From 1.5.0: ledger export v2 (NDJSON, four more columns, exact totals) with a signed export manifest checked by `leeway-mcp ledger verify-export`, pinned screening lists (`LEEWAY_SANCTIONS_FILE_SHA256`, `LEEWAY_SANCTIONS_ON_ERROR`), approvals that survive a failed write, a leaner ledger cache, merchant guard follow-ups; previews, off by default: x402 Trust Index facts, a decision page from the MCP Apps approval card (tested against the SDK, not yet in Claude or ChatGPT), owner-signed passkey revocations. 1.4.0 (published 2026-12-12, [v1.4.0](releases/v1.4.0.md)) was the first npm release after 1.0.4; 1.1.0, 1.2.0 and 1.3.0 were not published on npm separately and are in it. Without an owner key, owner actions are refused (since 1.3.0). From 1.4.0: starter projects (`leeway-mcp new`, four testnet templates), budget sessions offered by `init` and proposed by `session suggest`, `scan --repo` with SARIF and the "Leeway scan" GitHub Action, `scan --suggest`; from 1.3.0: `leeway-mcp scan`, incident replay, new-recipient guards (preview), the policy check action; from 1.2.0: the policy playground, `leeway-mcp try`, OpenTelemetry export (opt-in); from 1.1.0: policy file version 2, look-alike recipients, ten policy templates, Mastra and ADK adapters; from 1.0.4: allowlist and limit fixes ([v1.0.4](releases/v1.0.4.md)); from 1.0.3: x402 schemes Leeway does not pay and EIP-7702 delegation signatures refused before anything is signed, a ledger that fails verification or went backwards stops spending; from 1.0.2: grants and budget sessions for a distributed team in preview, signed `/team` requests v2, hex input bounds, MPP replay fixes; from 1.0.1: idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
-| Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
-| Leeway Guard | 0.4.2 in the code (Uniswap Universal Router transactions step by step, Permit2 signatures in plain words, EIP-7702 delegations held for a verdict, on top of 0.4.1: inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, on top of 0.4.0's sanctions screening and "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
-| Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot, a public weekly metrics page (real numbers from public sources only). No external audit yet |
+| Distribution | Listed in the official MCP Registry as `io.github.Leeway-mcp/leeway-mcp` (1.5.2 is the latest there, published 2026-12-16; first listed with 1.4.0 on 2026-12-13) and on Glama. Not yet in awesome-mcp-servers or other curated lists |
+| Leeway Guard | 0.4.2 in the Chrome Web Store and Firefox Add-ons (both list 0.4.2, checked 2026-12-19): Uniswap Universal Router transactions step by step, Permit2 signatures in plain words, EIP-7702 delegations held for a verdict, on top of 0.4.1: inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, on top of 0.4.0's sanctions screening and "Guarded by Leeway" badge check ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
+| Trust baseline | Private vulnerability reporting, a standing bug bounty policy ([BUG_BOUNTY.md](BUG_BOUNTY.md)), a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot, a public weekly metrics page (real numbers from public sources only). No external audit yet |
 | $LEEWAY community tools | Live burn ledger, hardened payout runner for contest, season and bounty prizes, provably fair contest draw. No holder rewards, no staking, no points for holding. Leeway Crew Pass (access for holders, no lockups, nothing paid out) is live, in beta. Kept separate from the developer product: MCP and Guard never require the token |
 
 ## Shipped ✅
@@ -108,18 +108,18 @@ Faster to set up, cheaper to run for small payments, and harder to misuse. Secur
 | Config file, tighten-only | `~/.leeway-mcp/config.env` is treated as untrusted: it can lower limits and turn protections on, never loosen them | ✅ |
 | npm publish | `leeway-mcp@0.7.5` published on npm | ✅ |
 
-### Leeway Guard 0.3.2 ✅ in code · rolling out to the stores
+### Leeway Guard 0.3.2 ✅ (in the stores as part of 0.4.2)
 
 Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-5792 `wallet_sendCalls` batches decoded, simulated and judged call by call; NFT `setApprovalForAll` verdicts with the collection name. Offline unit tests run in CI.
 
-### Leeway Guard 0.4.0 ✅ in code · packages built, store upload pending
+### Leeway Guard 0.4.0 ✅ (in the stores as part of 0.4.2)
 
 | Area | What | Status |
 |---|---|---|
 | Sanctions screening | Recipients, spenders, operators, batch calldata, typed-data fields and message text screened against the OFAC SDN list bundled from the server (`sync-core.mjs`, drift-checked); a hit is Do not sign even without a simulation; the popup shows the list's age and a stale list warns | ✅ |
 | Guarded by Leeway badge | A page linking `leeway.icu/agent/<slug>` gets the profile document (`/agent/<slug>.json`, docs/specs/agent-profile-v1.md) and its signed statement verified offline with the server's verifier, the owner key pinned to the reviewed one: VALID / EXPIRED / INVALID. Profiles are published by Crew Pass (M5) | ✅ extension · 🧭 site route |
 | Permissions | One new host permission (`leeway.icu`, the statement file only); justification written for the reviewers ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) | ✅ |
-| Stores | `dist/leeway-guard-0.4.0-{chrome,edge,firefox}.zip` built; upload after 0.3.2 is approved | 🔨 owner step |
+| Stores | 0.4.0 itself was never uploaded: 0.4.2, which carries it, is in the Chrome Web Store and Firefox Add-ons (checked 2026-12-19) | ✅ 0.4.2 |
 
 ### Trust and security baseline ✅
 
@@ -198,7 +198,7 @@ Published on npm as `leeway-mcp@1.4.0` on 2026-12-12, the first npm release afte
 | Starter projects | `leeway-mcp new` with four testnet templates: `x402-agent` (TypeScript, Vercel AI SDK), `pydantic-ai` (Python), `cloudflare-agent` (Cloudflare Agents, preview: paid MCP tools) and `mcp-budget` (Claude Code, Cursor and VS Code configs); a nightly run of every template from the packed package | ✅ 1.4.0 · `cloudflare-agent`: 🟡 preview |
 | Approve once | Budget sessions offered by `init`, `session suggest` from approvals whose owner proof verifies, what a session has left shown everywhere; `try` shows ten payments for one decision ([APPROVAL_PATTERN.md](APPROVAL_PATTERN.md)) | ✅ 1.4.0 |
 | `scan` for repositories and CI | `scan --repo` with SARIF output and the "Leeway scan" GitHub Action; `scan --suggest` prints the config change that puts Leeway in front, as diffs, never writing a file | ✅ 1.4.0 |
-| Distribution as code | MCP Registry publish from the release workflow over GitHub OIDC, one-place listing copy, a listings and assets report after a release | ✅ in the repository · registry listing after the v1.4.0 tag |
+| Distribution as code | MCP Registry publish from the release workflow over GitHub OIDC, one-place listing copy, a listings and assets report after a release | ✅ in the repository · listed in the registry since 1.4.0 (2026-12-13) |
 
 ### 1.3.0 · `leeway-mcp scan`, incident replay, new-recipient guards, the policy check action; passkey, chat-client and paid MCP previews ✅ (on npm in 1.4.0)
 
@@ -320,15 +320,15 @@ By default the server enforces its limits on itself ([threat model](THREAT_MODEL
 
 ### Distribution: be where agents and developers already look 🔨
 
-Most people find MCP servers through a registry, a directory or a one-click button, not through a repository. This moved up from "after 0.8": the code is ready, the listings are not.
+Most people find MCP servers through a registry, a directory or a one-click button, not through a repository. This moved up from "after 0.8": the official MCP Registry and Glama list Leeway; the curated lists do not yet.
 
 | Area | What | Status |
 |---|---|---|
-| npm release | 1.0.1 is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
-| Official MCP Registry | Publish `server/server.json` under a clear title, so Leeway is not confused with unrelated servers that use the same word. Other directories and clients read from this registry. Owner steps: [docs/REGISTRY.md](REGISTRY.md) | 🔨 manifest ready |
-| Directories | Glama, PulseMCP (paused, reads the registry), mcp.so, Smithery (curated directory only, no submissions), and a pull request to awesome-mcp-servers. Paste-ready entries and owner steps: [docs/distribution/](distribution/README.md) | 🔨 entries ready |
+| npm release | 1.5.2 is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
+| Official MCP Registry | `server/server.json` is published as `io.github.Leeway-mcp/leeway-mcp` under a clear title, so Leeway is not confused with unrelated servers that use the same word. Other directories and clients read from this registry. Owner steps: [docs/REGISTRY.md](REGISTRY.md) | ✅ listed since 1.4.0 · 1.5.2 latest (2026-12-16) |
+| Directories | Glama lists Leeway ([glama.ai/mcp/servers/Leeway-mcp/Leeway-mcp](https://glama.ai/mcp/servers/Leeway-mcp/Leeway-mcp)) and the README carries its badge, the backlink awesome-mcp-servers asks for. Still to do: PulseMCP (paused, reads the registry), mcp.so, Smithery (curated directory only, no submissions), and a pull request to awesome-mcp-servers. Paste-ready entries and owner steps: [docs/distribution/](distribution/README.md) | ✅ Glama · 🔨 the others: entries ready |
 | Claude plugin | A Claude Code plugin ([`claude-plugin/`](../claude-plugin/README.md)) that runs the MCP server read-only with a short "check before you pay" skill, plus `/leeway-status` and `/leeway-policy`, installed from our own GitHub marketplace. Anthropic's directory does not generally accept crypto software, so it is not submitted there ([design notes](design/claude-plugin.md)) | ✅ 1.0.0 |
-| Guard in stores | Ship Guard 0.3.2 to the Chrome and Firefox stores | 🔨 rolling out |
+| Guard in stores | Guard 0.4.2 is in the Chrome Web Store and Firefox Add-ons (checked 2026-12-19) | ✅ 0.4.2 |
 
 ### Approval cards where users already are 🔨
 
