@@ -138,8 +138,13 @@ used once. A confirmation copied onto a later change of the same setting is igno
   fingerprint, the quorum) and any later version as UNAPPROVED with what it changes; check them, type the ledger entry it
   names, then the new passphrase. The same once after your first owner key arrives for a team set up without one, and
   after `owner-state reset`: check the approvers (`leeway-mcp team show`) before you sign. With several state folders,
-  run it in each: a roster signature counts only at its place in the ledger it was made for (1.5.3), so the agent
-  cannot carry one into another folder's ledger.
+  run it in each: a roster signature 1.5.3 makes counts only at its place in the ledger it was made for, so the agent
+  cannot carry one into another folder's ledger. A 1.5.2-format roster signature or team change names no ledger place:
+  it counts only before the ledger's roster cut-over (written the first time 1.5.3 writes to the ledger or starts on
+  it), so copied in after that it fails closed; copied in before it, while that folder ran only 1.5.2, it counts as it
+  did in 1.5.2. `leeway-mcp team sign --rebind` shows where each entry of the roster in force came from and binds the
+  roster to that ledger; the start NOTE and the yellow `roster binding` row in `doctor` say when to run it
+  ([TEAM_APPROVALS.md](TEAM_APPROVALS.md#upgrading-a-152-team)).
 - or with the Confirm button in the anchored Telegram owner chat (not for a change that removes the owner key: see
   above).
 
