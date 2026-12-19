@@ -274,7 +274,8 @@ try {
     // Q-2: a roster change "approved" by two voters where the recorded need wants two TREASURERS (only alice is one)
     const approvers2 = [...approvers, { id: 'carol', name: 'carol', publicKey: spki(keypair()), telegram: null, roles: [], disabled: false }];
     const rh2 = TL.rosterHash({ version: 2, quorum, approvers: approvers2 });
-    const ph2 = sha('roster-change');
+    // the request's parameter hash is the change's (1.5.3: votes count for a roster change only when bound to that change)
+    const ph2 = TL.rosterParamsHash({ version: 2, prevRoster: rh, rosterHash: rh2, change: { op: 'add', id: 'carol' } });
     const e4 = { seq: 4, at: '2026-01-01T00:03:00Z', kind: 'approval_quorum', approval: 'BBBBBBBBBBBBBBBB', paramsHash: ph2, need: [{ key: 'default', n: 2, role: null, via: 'key' }, { key: 'over:100', n: 2, role: 'treasurer', via: 'key' }], useBy: '2026-01-02T00:00:00Z' };
     const vote = (k, id) => { const s = sign(k, TL.votePayload({ subject: 'approval', id: 'BBBBBBBBBBBBBBBB', hash: ph2, useBy: '2026-01-02T00:00:00Z', decision: 'approve', approver: id, via: 'key' })); return { kind: 'approval_vote', subject: 'approval', target: 'BBBBBBBBBBBBBBBB', hash: ph2, bound: ph2, useBy: '2026-01-02T00:00:00Z', approver: id, decision: 'approve', via: 'key', sigHash: TL.sigHash(s), sig: s }; };
     const e5 = { seq: 5, at: '2026-01-01T00:04:00Z', ...vote(ax, 'alice') }, e6 = { seq: 6, at: '2026-01-01T00:05:00Z', ...vote(bx, 'bob') };
@@ -302,6 +303,9 @@ try {
   check('Q-1 CLI: unpinned exit 2 with UNVERIFIED GENESIS, wrong key exit 1, right key exit 0', q1a.code === 2 && /UNVERIFIED GENESIS/.test(q1a.o) && q1b.code === 1 && /does not verify against the given owner key/.test(q1b.o) && q1c.code === 0 && /^OK: the first roster is signed/m.test(q1c.o), `${q1a.code} ${q1b.code} ${q1c.code}`);
   const q2 = TL.readTeamLog(fab.entries, { ownerKey: fab.owner });
   check('Q-2: offline roster-approval check counts per rule with roles: two voters, one treasurer, over:100=2@treasurer fails', !q2.ok && q2.rosters[1].checks.some((c) => c.name === 'approved by the previous roster' && c.ok === false && /short: over:100@treasurer/.test(c.detail)), JSON.stringify(q2.rosters[1].checks));
+  // 1.5.3: the same request and votes cannot carry another change (the roster entry's change differs from what was voted on)
+  const q2b = (() => { const es = fab.entries.map((e) => JSON.parse(JSON.stringify(e))); es[6].change = { op: 'add', id: 'carol', note: 'not what was voted on' }; let p = TL.GENESIS; for (const e of es) { e.prev = p; e.hash = TL.entryHash(e); p = e.hash; } return TL.readTeamLog(es, { ownerKey: fab.owner }); })();
+  check('Q-2b: votes bound to one roster change do not count for an entry that records another change', !q2b.ok && q2b.rosters[1].checks.some((c) => c.name === 'approved by the previous roster' && c.ok === false && /request is for another change/.test(c.detail)), JSON.stringify(q2b.rosters[1].checks));
   check('Q-3: plain http is accepted for loopback literals only, never for the name localhost', H.serverUrlError('http://localhost:3333') !== null && H.serverUrlError('http://[::1]:3333') === null && H.serverUrlError('http://127.0.0.1:3333') === null && H.serverUrlError('http://0.0.0.0:3333') !== null);
   const cli4 = await run(['team', 'show']);
   check('`leeway-mcp team show` prints the anchored roster', cli4.code === 0 && /roster v5/.test(cli4.o) && /anchored in the ledger/.test(cli4.o) && /erin/.test(cli4.o), cli4.o.split('\n')[0]);
