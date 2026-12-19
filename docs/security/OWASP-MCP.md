@@ -62,7 +62,7 @@ This page maps Leeway against the [OWASP MCP Top 10](https://owasp.org/www-proje
 ## MCP03 · Tool Poisoning
 
 **What Leeway does today**
-- Leeway's own tool names, descriptions and schemas are static strings in `server/src/tools.js`, shipped in a provenance-signed npm package (see MCP04). They do not change at runtime and are not fetched from anywhere.
+- Leeway's own tool names, descriptions and schemas are static strings in `server/src/tools.js`, shipped in the npm package `leeway-mcp` (see MCP04 for how it is published and how to check it). They do not change at runtime and are not fetched from anywhere.
 - The important property is that a poisoned *other* tool cannot talk Leeway past its limits: policy is code, not instructions, so a malicious description in another server that says "send funds to 0x…" still meets the hard cap, allow and deny lists, counterparty budgets, velocity limits, simulation and the approval gate (`server/src/policy.js` `evaluate`, `server/src/execute.js` `gate`). Threat model S1.
 - Approval cards show the simulation result (what leaves, what arrives, risk), so the owner approves what will actually happen, not what the agent claims (`server/src/telegram.js` `approvalText`). Threat model S11.
 
@@ -78,8 +78,8 @@ This page maps Leeway against the [OWASP MCP Top 10](https://owasp.org/www-proje
 
 **What Leeway does today**
 - Three runtime dependencies (`@modelcontextprotocol/sdk`, `viem` pinned to an exact version, `zod`); lockfiles committed, CI installs with `npm ci` (`server/package.json`, `server/package-lock.json`).
-- npm releases are published from GitHub Actions with `npm publish --provenance` after the full offline test suite, with a CycloneDX SBOM attached to each GitHub Release (`.github/workflows/npm-publish.yml`; process in [docs/MAINTAINERS.md](../MAINTAINERS.md)).
-- GitHub Actions are pinned by full commit SHA, workflows use least-privilege `permissions:`, OpenSSF Scorecard runs weekly (`.github/workflows/scorecard.yml`), Dependabot proposes npm and Actions updates.
+- npm releases are published by the owner with 2FA. `.github/workflows/npm-publish.yml` can instead publish with npm trusted publishing (OIDC, no token) and npm provenance, after the full test suite and the owner's approval in the `npm` environment; it is off until the owner switches it on ([docs/ops/TRUSTED-PUBLISHING.md](../ops/TRUSTED-PUBLISHING.md)). A version published that way shows a Provenance section on its npm page; a CycloneDX SBOM is attached to each server GitHub Release.
+- GitHub Actions are pinned by full commit SHA, workflows use least-privilege `permissions:`, OpenSSF Scorecard runs weekly (`.github/workflows/scorecard.yml`), CodeQL analyzes the JavaScript/TypeScript code and the workflows (`.github/workflows/codeql.yml`), Dependabot proposes npm and Actions updates.
 - The simulation core is shared by the server, Guard and the site; CI fails if the copies drift (`server/scripts/sync-site.mjs --check`, `extension/scripts/sync-core.mjs --check`).
 - Robinhood stock-token addresses enter the registry only after on-chain verification, and the maintainer script never edits the registry itself (`server/scripts/robinhood-stocks.mjs`).
 - Threat model section 6.
@@ -165,7 +165,7 @@ This page maps Leeway against the [OWASP MCP Top 10](https://owasp.org/www-proje
 OWASP describes unapproved or unmanaged MCP servers running outside governance. For Leeway the relevant parts are: users installing a fake "Leeway", and owners losing track of which agents can spend.
 
 **What Leeway does today**
-- One official package (`leeway-mcp` on npm, with provenance), one repository, one site; official channels are listed in [SECURITY.md](../../SECURITY.md).
+- One official package (`leeway-mcp` on npm; versions published by the trusted-publishing workflow carry npm provenance), one repository, one site; official channels are listed in [SECURITY.md](../../SECURITY.md).
 - The registry name is `io.github.Leeway-mcp/leeway-mcp` (`server/server.json`), tied to the GitHub organisation.
 - One-click installs default to read-only, so a forgotten install cannot sign until the owner enables execution.
 

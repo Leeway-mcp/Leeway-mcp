@@ -7,7 +7,7 @@ Owner-facing notes: how a release works, which secrets and settings the reposito
 ## 1. How a change reaches users
 
 ```
-branch ─► pull request ─► CI green ─► merge to main ─► GitHub Release vX.Y.Z ─► npm publish (owner, 2FA; or npm-publish.yml with NPM_TOKEN) + SBOM
+branch ─► pull request ─► CI green ─► merge to main ─► tag vX.Y.Z ─► npm publish (owner, 2FA; or npm-publish.yml with trusted publishing, after the owner's approval) + SBOM
 ```
 
 1. **Branch.** Work on a branch (`feat/...`, `fix/...`, `chore/...`), never directly on `main`.
@@ -23,8 +23,8 @@ branch ─► pull request ─► CI green ─► merge to main ─► GitHub Re
       - `server/mcpb/manifest.json` → `version` (the Claude Desktop bundle; the `mcpb` job refuses a tag that does not match)
       - `server/Dockerfile` → `ARG VERSION=X.Y.Z` (checked by the Docker workflow), and the default tag `${LEEWAY_VERSION:-X.Y.Z}` in `deploy/docker/docker-compose.yml`
    2. Merge it. Then on GitHub: **Releases → Draft a new release → Choose a tag →** type `vX.Y.Z` → **Create new tag on publish**, target `main`, title `leeway-mcp vX.Y.Z`, paste the CHANGELOG entry, **Publish release**.
-   3. `.github/workflows/npm-publish.yml` starts. It checks that the tag equals every version field, runs the full server test suite, generates a CycloneDX SBOM, runs `npm publish --access public` from `server/` (without provenance: the job has no `id-token`, because any OIDC token of this repository can publish to the MCP Registry, docs/REGISTRY.md), and attaches `leeway-mcp-X.Y.Z.cdx.json` to the release. A release marked **pre-release** is published under the npm dist-tag `next` instead of `latest`.
-   4. Check the result: the npm page shows a **Provenance** section linking back to the workflow run, and `npm audit signatures` in any project that installs `leeway-mcp` reports a verified attestation.
+   3. The tag push starts `.github/workflows/npm-publish.yml`. Its `pack` job checks that the tag equals every version field, packs the tarball from the tag's checkout and runs the full server test suite. With npm trusted publishing switched on ([ops/TRUSTED-PUBLISHING.md](ops/TRUSTED-PUBLISHING.md)) and the version not yet on npm, its `publish` job waits for your approval in the `npm` environment, then publishes that tarball with npm provenance and no token; a version with a pre-release suffix (`-rc.1`) goes under the npm dist-tag `next`. With it off, you publish by hand with 2FA before the tag (`docs/releases/RELEASE-CHECKLIST.md`), and the workflow only tests. Either way its `sbom` job attaches `leeway-mcp-X.Y.Z.cdx.json` to the release.
+   4. Check the result: for a trusted publish, the npm page shows a **Provenance** section linking back to the workflow run, and `npm audit signatures` in any project that installs `leeway-mcp` reports a verified attestation (ops/TRUSTED-PUBLISHING.md, section 4).
    5. **Bump the Claude Code plugin's pinned server**, only after the npm publish succeeded, in a small PR: `claude-plugin/.mcp.json` → `"args": ["-y", "leeway-mcp@X.Y.Z"]`, `claude-plugin/.claude-plugin/plugin.json` → `version` (patch, so `claude plugin update` picks it up), and the `npx -y leeway-mcp@X.Y.Z` line plus a changelog line in `claude-plugin/README.md`. Not before the publish: the marketplace serves `main`, and a pin to a version npm does not have yet breaks the plugin. `test/claude-plugin.js` accepts a pin between its documented minimum and `server/package.json`.
    6. **Move the Python package's pinned server** in the same PR, only after the npm publish: `LEEWAY_MCP_VERSION` in `python/leeway-guard/src/leeway_guard/client.py` and the doc lines `server/test/python-guard.js` checks. The pin ships inside the `leeway-guard` wheel, so users get it with the next `leeway-guard` release ([PYPI.md](PYPI.md), "The leeway-mcp pin").
 6. **Docker image.** The tag `vX.Y.Z` (GitHub creates it when the release is published) starts `.github/workflows/docker-image.yml`: it lints the Dockerfile, builds the image and runs `deploy/docker/smoke-test.sh` (non-root, read-only root, stdio and HTTP checks), then builds `linux/amd64` + `linux/arm64` and pushes `ghcr.io/leeway-mcp/leeway-mcp:X.Y.Z` (plus `:latest` unless the version has a pre-release suffix such as `-rc.1`) with a SLSA provenance attestation (`mode=max`) and an SBOM attached to the image, and signs a GitHub build attestation for the pushed digest. It can also be started by hand (**Actions → Publish Docker image → Run workflow**) from any ref; a manual run pushes only `:X.Y.Z` unless **latest** is ticked. Pull requests that touch `server/` or `deploy/docker/` run only the build and smoke test (`docker.yml`); nothing is pushed. One-time owner steps: section 2b.
@@ -32,35 +32,21 @@ branch ─► pull request ─► CI green ─► merge to main ─► GitHub Re
 7. **Release Leeway Guard.** Unchanged: bump `extension/manifest.json`, merge, push a tag `guard-vX.Y.Z`; `.github/workflows/release.yml` builds the zips and creates the release, never marked latest (latest stays with the server release the site's bundle link follows). Store uploads stay manual. `guard-v*` releases never trigger the npm workflow.
 8. **Release the Python package `leeway-guard`.** Bump `version` in `python/leeway-guard/pyproject.toml` and `__version__`, merge, push a tag `leeway-guard-vX.Y.Z` on `main`; `.github/workflows/pypi.yml` tests, builds and, after your approval in the `pypi` environment, publishes to PyPI with Trusted Publishing (no token). One-time setup and details: [PYPI.md](PYPI.md).
 
-The npm publish job runs **only** when a release is published for a tag that starts with `v`; the Docker publish runs on that `v*` tag push (or a manual dispatch). The PyPI publish runs only on a `leeway-guard-v*` tag push, after a manual approval (a manual dispatch uploads to TestPyPI only). Ordinary pushes, pull requests and Guard tags never publish anything.
+The npm publish job runs **only** for a pushed `vX.Y.Z` tag, with the switch on and after your approval; the Docker publish runs on that `v*` tag push (or a manual dispatch). The PyPI publish runs only on a `leeway-guard-v*` tag push, after a manual approval (a manual dispatch uploads to TestPyPI only). Ordinary pushes, pull requests and Guard tags never publish anything.
 
-If a publish fails after the tests passed (for example a missing token), fix the cause and use **Actions → Publish leeway-mcp to npm → the failed run → Re-run all jobs**. npm refuses to publish the same version twice, so a re-run after a successful publish fails harmlessly.
+If a publish fails after the tests passed (for example `ENEEDAUTH` from a mistyped trusted publisher), fix the cause and use **Actions → Publish leeway-mcp to npm → the failed run → Re-run failed jobs**, or publish by hand with 2FA. npm refuses to publish the same version twice, and the workflow skips a version npm already has.
 
 ## 2. Secrets
 
-| Secret | Where | Used by |
-|---|---|---|
-| `NPM_TOKEN` | GitHub environment `npm` (recommended) or repository secret | `npm-publish.yml` |
+No secret is needed by CI. npm is published by hand with 2FA, or by npm trusted publishing (GitHub OIDC, no token):
+[ops/TRUSTED-PUBLISHING.md](ops/TRUSTED-PUBLISHING.md) has the one-time steps on npmjs.com (the trusted publisher:
+`Leeway-mcp` / `Leeway-mcp` / `npm-publish.yml` / environment `npm`), the `npm` environment with you as required
+reviewer, the switch (repository variable `LEEWAY_NPM_TRUSTED_PUBLISH`), a tag ruleset for `v*`, verification and
+rollback. Do not create an `NPM_TOKEN`: the workflow no longer reads one. If one exists in the repository or the `npm`
+environment, delete it and revoke the token on npm.
 
-No other secret is needed by CI. Bot tokens, the treasury key and agent keys must never be stored in GitHub.
-
-**Create the npm token** (npmjs.com, signed in as an owner of `leeway-mcp`):
-
-1. Make sure your npm account has two-factor authentication on: avatar → **Account** → **Two-Factor Authentication**.
-2. Avatar → **Access Tokens** → **Generate New Token** → **Granular Access Token**.
-3. Name: `github-actions-leeway-mcp`. Expiration: the shortest you are comfortable renewing (put a reminder in your calendar).
-4. **Packages and scopes** → Permissions **Read and write** → **Only select packages and scopes** → `leeway-mcp`. Organizations: no access.
-5. **Generate token** and copy it (it is shown once).
-
-**Store it in GitHub** (repository → **Settings**):
-
-1. **Environments → New environment** → name `npm` → **Configure environment**.
-2. Optional but recommended: **Required reviewers** → add yourself, so every publish waits for your click. **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule** → Ref type **Tag**, pattern `v*`.
-3. **Environment secrets → Add environment secret** → name `NPM_TOKEN`, paste the token, **Add secret**.
-
-(Alternatively **Settings → Secrets and variables → Actions → New repository secret** → `NPM_TOKEN`. The workflow reads either.)
-
-**Later: tokenless publishing.** npm supports trusted publishing from GitHub Actions over OIDC (npmjs.com → package `leeway-mcp` → **Settings → Trusted Publisher → GitHub Actions**: **Organization or user** `Leeway-mcp` (the GitHub user account that owns the repository), repository `Leeway-mcp`, workflow filename `npm-publish.yml`, environment `npm`). It needs npm CLI 11.5.1 or newer in the workflow. Once set up and tested, the `NPM_TOKEN` secret can be deleted and the token revoked on npm. It also needs `id-token: write` on the publish job, which makes that job able to publish to the MCP Registry as well (docs/REGISTRY.md): add it to the allowlist in `server/test/workflow-id-token.js` with an exact step list, replace `npx` with a pinned, verified install and keep `--ignore-scripts`.
+Optional secrets used elsewhere: `TELEGRAM_BOT_TOKEN` (and `TELEGRAM_CHAT`) in the `telegram` environment for
+`announce.yml` (community/announce/README.md). Bot tokens, the treasury key and agent keys must never be stored in GitHub.
 
 ## 2b. Docker image on GHCR
 
@@ -85,7 +71,7 @@ Repository → **Settings → Advanced Security** (called **Code security** on s
 2. **Dependency graph → Enable** (on by default for public repos).
 3. **Dependabot alerts → Enable.** **Dependabot security updates → Enable.** (Version updates are configured by `.github/dependabot.yml`.)
 4. **Secret Protection** / **Secret scanning → Enable**, and **Push protection → Enable**, so a pushed token or key is blocked.
-5. **Code scanning:** nothing to set up; the Scorecard workflow uploads its results here.
+5. **Code scanning:** nothing to set up; the CodeQL workflow (`.github/workflows/codeql.yml`: JavaScript/TypeScript and the workflows) and the Scorecard workflow upload their results here. If GitHub offers **CodeQL analysis → Default setup**, leave it off: the advanced setup in the workflow is used instead, and both at once conflict.
 
 When a report arrives: **Security → Advisories →** the draft. Use **Start a temporary private fork** to prepare the fix, **Request CVE** if it affects published versions, then **Publish advisory** after the fixed release is out. Reply to the reporter within 72 hours (the target in SECURITY.md).
 
@@ -119,7 +105,10 @@ And for the accounts: `Leeway-mcp` is a user account, so there is no organizatio
 
 - The README badge (`https://api.scorecard.dev/projects/github.com/Leeway-mcp/Leeway-mcp/badge`) shows a score after the workflow has run once on `main`. To get the first score right after merging: **Actions → OpenSSF Scorecard → Run workflow** (branch `main`).
 - Full report: <https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp>. Findings also appear under **Security → Code scanning**.
-- Checks that improve only with settings or time, not code: **Branch-Protection** and **Code-Review** (section 4, and merging through PRs), **Maintained** (activity over 90 days), **Contributors** (people from several organizations), **CII-Best-Practices** (optional: register the project at <https://www.bestpractices.dev> and answer the questionnaire), **Signed-Releases** (the SBOM helps; npm provenance needs an `id-token` job, see docs/REGISTRY.md; signing release assets is a possible next step).
+- In the repository: **SAST** comes from `.github/workflows/codeql.yml` (CodeQL); **Token-Permissions**, **Dangerous-Workflow**, **Pinned-Dependencies** (actions by SHA, the Docker base image by digest, `npm ci`), **Dependency-Update-Tool** (`.github/dependabot.yml`), **Security-Policy** and **License** are covered by the workflows and files. Pinned-Dependencies stays below 10 while CI installs Python test packages with `pip install` without `--require-hashes` (`ci.yml`, `pypi.yml`, `templates.yml`). **Vulnerabilities** counts the lockfiles under `examples/` too (Dependabot does not watch them).
+- Settings, not code: **Branch-Protection** (section 4: with "Block force pushes" and "Restrict deletions" the check reaches tier 1, 3/10; tier 2 needs one required approving review, which a single maintainer cannot give to their own PR) and **Code-Review** (approved PRs among the last 30 changes; a second human reviewer, AI and bot reviews do not count).
+- Time: **Maintained** (the repository must be older than 90 days, then at least one commit a week), **Contributors** (people from several organizations).
+- Optional: **CII-Best-Practices** (register at <https://www.bestpractices.dev>, answer the questionnaire, add the badge: passing 5, silver 7, gold 10), **Fuzzing** (Scorecard counts OSS-Fuzz, ClusterFuzzLite, or property-based tests with `fast-check` for JavaScript, for example on the policy evaluator), **Signed-Releases** (a `.sigstore.json`, `.sig` or `.intoto.jsonl` next to each GitHub Release asset; npm provenance does not count here; signing needs one more `id-token` job, see docs/REGISTRY.md).
 
 Badges in the README are dynamic and checkable: npm version (shields.io reads the npm registry), CI status (GitHub), license (shields.io reads the repository), and the Scorecard score. Do not add static "audited", "secure" or download-count badges that are not backed by a live source.
 

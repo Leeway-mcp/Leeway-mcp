@@ -86,9 +86,13 @@ Turn it on before the first pack-first tag; it is a variable, not a secret.
   With pack-first it is known before the publish, so that pin could move into the tagged commit too; the checklist still
   does it after the publish, because the `policy-check-pinned-engine` job and the marketplace read `main`.
 
-## 5. Option, not implemented: npm trusted publishing (OIDC) with provenance
+## 5. npm trusted publishing (OIDC) with provenance
 
-The owner decides; nothing here changes how npm is published.
+**Built** (`.github/workflows/npm-publish.yml`, off until the owner switches it on): see
+[docs/ops/TRUSTED-PUBLISHING.md](../ops/TRUSTED-PUBLISHING.md). It follows the plan below: a pack job without
+`id-token`, a bare publish job with `id-token` in the `npm` environment, and `registry-checks` accepting the version by
+its npm provenance (no `gitHead`). The CI pack is pinned before the tag from a manual run of that workflow. The
+analysis below is kept as the record of the decision.
 
 **What it is.** npm trusted publishers: the package is linked on npmjs.com to one GitHub workflow file (and optionally
 an environment); that workflow publishes with a short-lived OIDC token instead of an `NPM_TOKEN`, and npm attaches a

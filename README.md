@@ -764,7 +764,7 @@ The guard core (`server/src/onchain.js`) is isomorphic: the landing playground a
 
 ## Maintainers
 
-Releases go branch → pull request → CI → merge → GitHub Release `vX.Y.Z` → [`npm-publish.yml`](.github/workflows/npm-publish.yml), which runs the full test suite and can publish `leeway-mcp` with an `NPM_TOKEN` (not set today: the owner publishes by hand with 2FA; the job has no OIDC token, so no npm provenance; it never runs on ordinary pushes). Secrets, branch protection and the security settings to enable are in [docs/MAINTAINERS.md](docs/MAINTAINERS.md).
+Releases go branch → pull request → CI → merge → tag `vX.Y.Z` → [`npm-publish.yml`](.github/workflows/npm-publish.yml), which runs the full test suite and can publish `leeway-mcp` with npm trusted publishing (OIDC, no token) and npm provenance after the owner approves it ([docs/ops/TRUSTED-PUBLISHING.md](docs/ops/TRUSTED-PUBLISHING.md); off until the owner switches it on: today the owner publishes by hand with 2FA; it never runs on ordinary pushes). Secrets, branch protection and the security settings to enable are in [docs/MAINTAINERS.md](docs/MAINTAINERS.md).
 
 ## Community
 

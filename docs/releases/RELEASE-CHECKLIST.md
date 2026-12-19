@@ -49,6 +49,9 @@ Everything below runs on the owner's machine with the owner's accounts. Nothing 
 
 ## 3. Publish to npm from a regular clone (not a worktree)
 
+With npm trusted publishing switched on, steps 3 to 5 are replaced by docs/ops/TRUSTED-PUBLISHING.md section 3 (CI packs,
+the owner approves the publish in the `npm` environment). The steps below stay the fallback.
+
 npm records `gitHead` only from a regular clone; the registry job in `release.yml` refuses a version without one.
 
 ```bash
