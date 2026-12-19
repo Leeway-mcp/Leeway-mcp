@@ -1,0 +1,17 @@
+# security.txt for leeway.icu (RFC 9116)
+# Served at https://leeway.icu/.well-known/security.txt
+# Full policy, scope and safe harbour: SECURITY.md in the repository (Policy below).
+
+# Report vulnerabilities through GitHub private vulnerability reporting.
+# Only the maintainers can see a report sent there.
+Contact: https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new
+
+# No email contact on purpose. security@leeway.icu returned a bounce in December 2026.
+# Add "Contact: mailto:security@leeway.icu" below the line above only after the owner
+# has confirmed that the mailbox receives mail from an outside address.
+
+# RFC 9116 recommends an expiry less than one year ahead. Renew before this date.
+Expires: 2027-12-18T23:59:59.000Z
+Preferred-Languages: en
+Canonical: https://leeway.icu/.well-known/security.txt
+Policy: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md
