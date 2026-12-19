@@ -367,6 +367,8 @@ try {
     check('R5-2: team log verifies the genesis against the earlier owner key (exit 0)', lg0.code === 0 && /verified against an earlier owner key/.test(lg0.out), lg0.all.slice(-600));
     const nothing = cli(team2, ['team', 'sign']);
     check('R5-2: team sign after an honest rotation: nothing to sign', nothing.code === 0 && /nothing to sign/.test(nothing.out), nothing.all.slice(-300));
+    const dr = cli(team2, ['doctor']);
+    check('R5-2: doctor after an honest rotation: ✓ roster, no red roster row', /✓ roster\s+v1 /.test(dr.out) && !/✗ roster/.test(dr.out), (dr.out.match(/[^\n]*roster[^\n]*/g) ?? []).join(' | ').slice(0, 500));
     // the agent appends v2: same ids, alice's key swapped for its own
     const f = JSON.parse(fs.readFileSync(H.af, 'utf8'));
     const swapped = [view('alice', agentAlice.pub), view('bob', bob.pub)];

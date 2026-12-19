@@ -101,7 +101,7 @@ import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tga
 import { evaluateOwnerState, applyOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, unshownRefusal } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
-import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, earlierOwnerKeys, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
+import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, earlierOwnerKeys, setEarlierOwnerKeys, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
 import { recordApproverEvent, ledgerSnapshot, stateFiles } from './policy.js';
@@ -640,6 +640,9 @@ switch (cmd) {
     break;
   }
   case 'doctor': {
+    // the owner keys a confirmed rotation replaced (ownerstate.js earlierKeys): the roster row then checks a roster signed
+    // with one as the server does. Only when this process's owner key is the anchored one; doctor reports the owner state
+    try { const ev = evaluateOwnerState(), k = ownerPublicKeyB64(), acc = ev.recorded?.accepted ?? ev.accepted; if (k && acc?.owner?.mode === 'key' && acc.owner.key === k) setEarlierOwnerKeys((ev.earlierKeys ?? []).filter((x) => x.key !== k)); } catch { /* reported by doctor */ }
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION, health: argv.includes('--health'), probe: opt('probe') });
     break;
@@ -1173,7 +1176,7 @@ switch (cmd) {
           console.error(`${s.later.length} later roster version(s) NOT approved (neither by the roster before them nor with an owner key):`);
           for (const l of s.later) {
             console.error(`  UNAPPROVED roster v${l.version} (ledger entry ${l.seq})${l.selectable ? '' : ', cannot be restored (its roster hash does not match)'}: ${l.why}`);
-            console.error(`    ${s.from ? `compared with v${s.from.version}` : 'its approvers'}: ${l.diff.length ? '' : 'same approvers and quorum'}`);
+            console.error(`    ${s.from ? `compared with v${s.from.version}` : 'its approvers'}:${l.diff.length ? '' : ' same approvers and quorum'}`);
             for (const d of l.diff) console.error(`      ${d}`);
           }
         }
