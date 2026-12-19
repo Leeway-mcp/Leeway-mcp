@@ -1,5 +1,5 @@
 // Leeway MCP · UI interactions (no dependencies)
-// Shared by the English homepage and the Chinese one (/zh/): strings the script writes come in pairs, t(en, zh).
+// Shared by the English homepage and the translated ones (/zh/, /ko/): strings the script writes come as t(en, zh, ko).
 import { t } from './i18n.js';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -98,7 +98,7 @@ function renderTicker(live) {
     const up = c.ch >= 0;
     return `<span class="tick"><i class="tick__ico" style="background:${c.c}">${c.g}</i>${c.name} <span class="tick__sym">(${c.sym})</span>
       <span class="tick__price">$${fmt(c.p)}</span><span class="tick__chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(c.ch).toFixed(2)}%</span></span>`;
-  }).join('') + `<span class="tick tick--src">${t('prices · CoinGecko', '价格 · CoinGecko')}</span>`;
+  }).join('') + `<span class="tick tick--src">${t('prices · CoinGecko', '价格 · CoinGecko', '시세 · CoinGecko')}</span>`;
   $('#ticker').innerHTML = html + html;
   if (tickerBox) tickerBox.hidden = false;
 }
@@ -114,57 +114,57 @@ fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${COINS.map((c) => c.id
 // Exactly the 36 tools registered in server/src/tools.js (v1.3.0; the default `full` profile, on-chain limits and the paid MCP preview off). Nothing listed here is hypothetical.
 const TOOLS = {
   market: [
-    ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read', '一个或多个代币的美元价格、24 小时涨跌、市值和成交量。'],
-    ['trending_tokens', 'The most-searched tokens right now, with price and 24h change.', 'read', '当前搜索最多的代币，附价格和 24 小时涨跌。'],
-    ['get_gas', 'Gas in gwei plus the USD cost of a transfer and a swap, on 8 EVM chains.', 'read', '8 条 EVM 链上的 Gas（gwei），以及一笔转账和一次兑换的美元成本。'],
-    ['get_balance', 'Native balance of any address, valued in USD.', 'read', '任意地址的原生代币余额，按美元计价。'],
+    ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read', '一个或多个代币的美元价格、24 小时涨跌、市值和成交量。', '하나 이상의 토큰에 대한 USD 가격, 24시간 변동률, 시가총액, 거래량.'],
+    ['trending_tokens', 'The most-searched tokens right now, with price and 24h change.', 'read', '当前搜索最多的代币，附价格和 24 小时涨跌。', '지금 가장 많이 검색되는 토큰과 가격, 24시간 변동률.'],
+    ['get_gas', 'Gas in gwei plus the USD cost of a transfer and a swap, on 8 EVM chains.', 'read', '8 条 EVM 链上的 Gas（gwei），以及一笔转账和一次兑换的美元成本。', 'EVM 체인 8곳의 가스(gwei)와 전송 1건, 스왑 1건의 USD 비용.'],
+    ['get_balance', 'Native balance of any address, valued in USD.', 'read', '任意地址的原生代币余额，按美元计价。', '임의 주소의 네이티브 잔액을 USD로 환산해 보여 줍니다.'],
   ],
   wallet: [
-    ['wallet_info', 'Agent wallet address (EOA or smart account), enabled chains and balances. Never returns key material.', 'read', '智能体钱包地址（EOA 或智能账户）、已启用的链和余额。从不返回密钥材料。'],
-    ['list_allowances', 'Active ERC-20 approvals with spender risk and a REVOKE / REVIEW / OK verdict.', 'read', '当前生效的 ERC-20 授权，附被授权方（spender）风险和 REVOKE / REVIEW / OK 判定。'],
-    ['revoke_allowance', 'approve(spender, 0) through the same simulate, policy and approval gate.', 'write', 'approve(spender, 0)，经过同样的模拟、策略和审批关口。'],
-    ['approval_status', 'Pending, approved, denied or expired: the owner decides, never the agent.', 'read', '待处理、已批准、已拒绝或已过期：由所有者决定，智能体说了不算。'],
-    ['list_approvals', 'Recent approval requests and their outcome.', 'read', '最近的审批请求及其结果。'],
-    ['list_grants', 'Owner-created spend grants with spent and remaining USD. The agent cannot create one.', 'read', '所有者创建的支出授权（spend grant），附已用和剩余的美元额度。智能体无法自行创建。'],
-    ['propose_intent', 'Ask the owner to approve one scoped intent (action, chain, assets, recipients, budget, validity) as a mandate. Signs and approves nothing.', 'request', '请所有者把一个限定范围的意图（操作、链、资产、收款方、预算、有效期）批准为授权书（mandate）。本身不签名、不批准任何东西。'],
-    ['list_intents', 'Intent mandates: active, pending and ended, with the exact scope, spent and remaining USD and transactions left.', 'read', '意图授权书：生效中、待处理和已结束的，附确切范围、已用和剩余的美元额度及剩余交易数。'],
-    ['intent_status', 'One intent request or mandate: pending, active, used up, expired or ended, with its exact scope.', 'read', '单个意图请求或授权书的状态：待处理、生效中、已用完、已过期或已结束，附确切范围。'],
+    ['wallet_info', 'Agent wallet address (EOA or smart account), enabled chains and balances. Never returns key material.', 'read', '智能体钱包地址（EOA 或智能账户）、已启用的链和余额。从不返回密钥材料。', '에이전트 지갑 주소(EOA 또는 스마트 계정), 활성화된 체인과 잔액. 키 정보는 절대 반환하지 않습니다.'],
+    ['list_allowances', 'Active ERC-20 approvals with spender risk and a REVOKE / REVIEW / OK verdict.', 'read', '当前生效的 ERC-20 授权，附被授权方（spender）风险和 REVOKE / REVIEW / OK 判定。', '현재 유효한 ERC-20 승인(approve) 목록과 spender 위험도, REVOKE / REVIEW / OK 판정.'],
+    ['revoke_allowance', 'approve(spender, 0) through the same simulate, policy and approval gate.', 'write', 'approve(spender, 0)，经过同样的模拟、策略和审批关口。', 'approve(spender, 0). 동일한 시뮬레이션, 정책, 승인 관문을 거칩니다.'],
+    ['approval_status', 'Pending, approved, denied or expired: the owner decides, never the agent.', 'read', '待处理、已批准、已拒绝或已过期：由所有者决定，智能体说了不算。', '대기, 승인, 거부, 만료: 결정은 소유자가 하며, 에이전트가 하지 않습니다.'],
+    ['list_approvals', 'Recent approval requests and their outcome.', 'read', '最近的审批请求及其结果。', '최근 승인 요청과 그 결과.'],
+    ['list_grants', 'Owner-created spend grants with spent and remaining USD. The agent cannot create one.', 'read', '所有者创建的支出授权（spend grant），附已用和剩余的美元额度。智能体无法自行创建。', '소유자가 만든 지출 권한(spend grant)과 사용액, 남은 USD. 에이전트는 직접 만들 수 없습니다.'],
+    ['propose_intent', 'Ask the owner to approve one scoped intent (action, chain, assets, recipients, budget, validity) as a mandate. Signs and approves nothing.', 'request', '请所有者把一个限定范围的意图（操作、链、资产、收款方、预算、有效期）批准为授权书（mandate）。本身不签名、不批准任何东西。', '범위가 정해진 인텐트 하나(작업, 체인, 자산, 수취인, 예산, 유효 기간)를 위임장(mandate)으로 승인해 달라고 소유자에게 요청합니다. 스스로는 아무것도 서명하거나 승인하지 않습니다.'],
+    ['list_intents', 'Intent mandates: active, pending and ended, with the exact scope, spent and remaining USD and transactions left.', 'read', '意图授权书：生效中、待处理和已结束的，附确切范围、已用和剩余的美元额度及剩余交易数。', '인텐트 위임장: 활성, 대기, 종료 상태별로 정확한 범위, 사용액과 남은 USD, 남은 트랜잭션 수를 보여 줍니다.'],
+    ['intent_status', 'One intent request or mandate: pending, active, used up, expired or ended, with its exact scope.', 'read', '单个意图请求或授权书的状态：待处理、生效中、已用完、已过期或已结束，附确切范围。', '인텐트 요청 또는 위임장 하나의 상태: 대기, 활성, 소진, 만료, 종료와 정확한 범위.'],
   ],
   risk: [
-    ['scan_token', 'Honeypot, mint, hidden owner, taxes, blacklist, proxy, holders and LP lock: a 0–100 risk score.', 'read', '蜜罐、增发、隐藏 owner、交易税、黑名单、代理合约、持币分布和 LP 锁定：给出 0–100 的风险分。'],
-    ['check_address', 'Phishing, drainer and sanctions reputation of any address.', 'read', '任意地址的钓鱼、盗币（drainer）和制裁信誉。'],
-    ['simulate_tx', 'Dry-run any transaction on live state: assets in/out, approvals, reverts, gas, verdict.', 'read', '在实时链上状态上试运行任意交易：资产流入/流出、授权、回滚、Gas 和判定。'],
-    ['policy_check', 'Ask the policy engine: allow, needs approval or deny, with reasons.', 'read', '询问策略引擎：放行、需要审批还是拒绝，并给出原因。'],
-    ['policy_explain', 'Dry-run an action through the limits and the policy file: the decision, the decision without the file, and the rule trace.', 'read', '让一个操作试跑限额和策略文件：给出决定、不含策略文件时的决定，以及规则追踪。'],
-    ['verified_statement', "The owner-signed Leeway Verified statement of this agent's spending policy, to show a merchant or auditor. Only the owner issues one.", 'read', '由所有者签名的 Leeway Verified 声明，说明该智能体的支出策略，可出示给商户或审计方。只有所有者能签发。'],
-    ['verified_attest', 'A signed Leeway Verified attestation that one ledger entry was guarded by a specific policy, built from the ledger alone.', 'read', '一份签名的 Leeway Verified 证明，说明某条账本记录受某个具体策略约束，仅依据账本生成。'],
+    ['scan_token', 'Honeypot, mint, hidden owner, taxes, blacklist, proxy, holders and LP lock: a 0–100 risk score.', 'read', '蜜罐、增发、隐藏 owner、交易税、黑名单、代理合约、持币分布和 LP 锁定：给出 0–100 的风险分。', '허니팟, 민트 권한, 숨은 owner, 세금, 블랙리스트, 프록시, 보유자 분포, LP 잠금: 0–100 위험 점수.'],
+    ['check_address', 'Phishing, drainer and sanctions reputation of any address.', 'read', '任意地址的钓鱼、盗币（drainer）和制裁信誉。', '임의 주소의 피싱, 드레이너, 제재 관련 평판.'],
+    ['simulate_tx', 'Dry-run any transaction on live state: assets in/out, approvals, reverts, gas, verdict.', 'read', '在实时链上状态上试运行任意交易：资产流入/流出、授权、回滚、Gas 和判定。', '실시간 체인 상태에서 어떤 트랜잭션이든 모의 실행: 자산 유입/유출, 승인, 리버트, 가스, 판정.'],
+    ['policy_check', 'Ask the policy engine: allow, needs approval or deny, with reasons.', 'read', '询问策略引擎：放行、需要审批还是拒绝，并给出原因。', '정책 엔진에 묻기: 허용, 승인 필요, 거부와 그 이유.'],
+    ['policy_explain', 'Dry-run an action through the limits and the policy file: the decision, the decision without the file, and the rule trace.', 'read', '让一个操作试跑限额和策略文件：给出决定、不含策略文件时的决定，以及规则追踪。', '한도와 정책 파일로 작업을 모의 실행: 결정, 정책 파일이 없을 때의 결정, 규칙 추적.'],
+    ['verified_statement', "The owner-signed Leeway Verified statement of this agent's spending policy, to show a merchant or auditor. Only the owner issues one.", 'read', '由所有者签名的 Leeway Verified 声明，说明该智能体的支出策略，可出示给商户或审计方。只有所有者能签发。', '소유자가 서명한 이 에이전트의 지출 정책 Leeway Verified 명세서. 가맹점이나 감사인에게 보여 줄 수 있습니다. 발급은 소유자만 할 수 있습니다.'],
+    ['verified_attest', 'A signed Leeway Verified attestation that one ledger entry was guarded by a specific policy, built from the ledger alone.', 'read', '一份签名的 Leeway Verified 证明，说明某条账本记录受某个具体策略约束，仅依据账本生成。', '원장 항목 하나가 특정 정책의 보호를 받았음을 증명하는 서명된 Leeway Verified 증명서. 원장만으로 만들어집니다.'],
   ],
   trade: [
-    ['swap_quote', 'Best DEX route with price impact, gas share, token risk and policy checks built in.', 'read', '最优 DEX 路由，内置价格影响、Gas 占比、代币风险和策略检查。'],
-    ['execute_swap', 'Swap from the agent wallet: quoted, simulated, policy-checked, approved if needed.', 'write', '从智能体钱包兑换：先报价、模拟、过策略，需要时再经审批。'],
-    ['send_transaction', 'Any transfer or call from the agent wallet: simulated, gated, then signed.', 'write', '从智能体钱包发起任意转账或调用：先模拟、过关口，再签名。'],
+    ['swap_quote', 'Best DEX route with price impact, gas share, token risk and policy checks built in.', 'read', '最优 DEX 路由，内置价格影响、Gas 占比、代币风险和策略检查。', '가격 영향, 가스 비중, 토큰 위험, 정책 검사가 포함된 최적 DEX 경로.'],
+    ['execute_swap', 'Swap from the agent wallet: quoted, simulated, policy-checked, approved if needed.', 'write', '从智能体钱包兑换：先报价、模拟、过策略，需要时再经审批。', '에이전트 지갑에서 스왑: 견적, 시뮬레이션, 정책 검사를 거치고 필요하면 승인을 받습니다.'],
+    ['send_transaction', 'Any transfer or call from the agent wallet: simulated, gated, then signed.', 'write', '从智能体钱包发起任意转账或调用：先模拟、过关口，再签名。', '에이전트 지갑에서 보내는 모든 전송과 호출: 시뮬레이션하고 관문을 거친 뒤에 서명합니다.'],
   ],
   pay: [
-    ['x402_quote', 'Price of an HTTP 402 resource, with the policy decision, before paying.', 'read', '付款前查询 HTTP 402 资源的价格，并给出策略决定。'],
-    ['x402_pay', 'Pay an HTTP 402 resource in USDC (x402 v1 + v2, EIP-3009) within policy.', 'write', '在策略范围内用 USDC 支付 HTTP 402 资源（x402 v1 + v2，EIP-3009）。'],
-    ['spending_report', "Today's spend, remaining budget, per-counterparty totals and up to 30 days of history.", 'read', '今日支出、剩余预算、按交易对手的汇总，以及最多 30 天的历史。'],
-    ['list_sessions', 'Owner-started x402 budget sessions: budget used and left, payments, merchants, expiry. The agent cannot start one.', 'read', '所有者开启的 x402 预算会话：已用和剩余预算、付款、商户、到期时间。智能体无法自行开启。'],
-    ['verify_ledger', 'Recompute the hash-chained spend ledger and report the first edited entry.', 'read', '重新计算哈希链支出账本，并报告第一条被改动的记录。'],
-    ['ledger_export', 'CSV or JSON of the ledger for a range, only from a hash chain that verifies; an agent sees its own entries.', 'read', '导出某个时间段账本的 CSV 或 JSON，只从校验通过的哈希链导出；智能体只能看到自己的记录。'],
-    ['my_budget', "What this agent may still spend: its own limits plus the shared treasury budget it counts against (multi-agent mode).", 'read', '这个智能体还能花多少：它自己的限额，加上它所占用的共享资金池预算（多智能体模式）。'],
-    ['spend_report', 'Spend radar analytics from the verified ledger, by day, merchant, chain, tool, asset or hour. Computes nothing from a broken ledger.', 'read', '基于已校验账本的支出雷达分析，可按天、商户、链、工具、资产或小时查看。账本损坏时不做任何计算。'],
-    ['radar_alerts', 'Spend radar alerts with their rule, threshold and ledger evidence, and any radar pause in force.', 'read', '支出雷达告警，附规则、阈值和账本证据，以及当前生效的雷达暂停。'],
+    ['x402_quote', 'Price of an HTTP 402 resource, with the policy decision, before paying.', 'read', '付款前查询 HTTP 402 资源的价格，并给出策略决定。', '결제 전에 HTTP 402 리소스의 가격과 정책 결정을 확인합니다.'],
+    ['x402_pay', 'Pay an HTTP 402 resource in USDC (x402 v1 + v2, EIP-3009) within policy.', 'write', '在策略范围内用 USDC 支付 HTTP 402 资源（x402 v1 + v2，EIP-3009）。', '정책 범위 안에서 HTTP 402 리소스를 USDC로 결제합니다(x402 v1 + v2, EIP-3009).'],
+    ['spending_report', "Today's spend, remaining budget, per-counterparty totals and up to 30 days of history.", 'read', '今日支出、剩余预算、按交易对手的汇总，以及最多 30 天的历史。', '오늘의 지출, 남은 예산, 거래 상대방별 합계, 최대 30일의 기록.'],
+    ['list_sessions', 'Owner-started x402 budget sessions: budget used and left, payments, merchants, expiry. The agent cannot start one.', 'read', '所有者开启的 x402 预算会话：已用和剩余预算、付款、商户、到期时间。智能体无法自行开启。', '소유자가 시작한 x402 예산 세션: 사용한 예산과 남은 예산, 결제, 가맹점, 만료 시각. 에이전트는 직접 시작할 수 없습니다.'],
+    ['verify_ledger', 'Recompute the hash-chained spend ledger and report the first edited entry.', 'read', '重新计算哈希链支出账本，并报告第一条被改动的记录。', '해시 체인으로 연결된 지출 원장을 다시 계산하고, 처음으로 수정된 항목을 알려 줍니다.'],
+    ['ledger_export', 'CSV or JSON of the ledger for a range, only from a hash chain that verifies; an agent sees its own entries.', 'read', '导出某个时间段账本的 CSV 或 JSON，只从校验通过的哈希链导出；智能体只能看到自己的记录。', '기간별 원장을 CSV 또는 JSON으로 내보냅니다. 검증을 통과한 해시 체인에서만 내보내며, 에이전트는 자기 항목만 봅니다.'],
+    ['my_budget', "What this agent may still spend: its own limits plus the shared treasury budget it counts against (multi-agent mode).", 'read', '这个智能体还能花多少：它自己的限额，加上它所占用的共享资金池预算（多智能体模式）。', '이 에이전트가 아직 쓸 수 있는 금액: 자체 한도와, 이 에이전트가 차감되는 공유 트레저리 예산(멀티 에이전트 모드).'],
+    ['spend_report', 'Spend radar analytics from the verified ledger, by day, merchant, chain, tool, asset or hour. Computes nothing from a broken ledger.', 'read', '基于已校验账本的支出雷达分析，可按天、商户、链、工具、资产或小时查看。账本损坏时不做任何计算。', '검증된 원장 기반의 지출 레이더 분석. 일, 가맹점, 체인, 도구, 자산, 시간대별로 봅니다. 원장이 손상되면 아무것도 계산하지 않습니다.'],
+    ['radar_alerts', 'Spend radar alerts with their rule, threshold and ledger evidence, and any radar pause in force.', 'read', '支出雷达告警，附规则、阈值和账本证据，以及当前生效的雷达暂停。', '지출 레이더 경고와 그 규칙, 임계값, 원장 근거, 그리고 현재 적용 중인 레이더 일시 정지.'],
   ],
   equity: [
-    ['get_equity_quote', 'US stock reference price next to verified tokenized versions (xStocks, Ondo).', 'read', '美股参考价，与经过验证的代币化版本（xStocks、Ondo）并列展示。'],
-    ['parity_check', 'Parity Guard: premium or discount of a tokenized share vs the real stock.', 'read', 'Parity Guard：代币化股票相对真实股价的溢价或折价。'],
-    ['market_hours', 'NYSE session now, next open and close, holidays and early closes.', 'read', '纽交所当前交易时段、下次开盘和收盘时间、节假日和提前收盘。'],
-    ['equity_policy_check', 'Market hours, Parity Guard, per-trade and per-ticker caps; enforced by execute_swap.', 'read', '交易时段、Parity Guard、单笔和单只股票上限；由 execute_swap 强制执行。'],
+    ['get_equity_quote', 'US stock reference price next to verified tokenized versions (xStocks, Ondo).', 'read', '美股参考价，与经过验证的代币化版本（xStocks、Ondo）并列展示。', '미국 주식 기준 가격을 검증된 토큰화 버전(xStocks, Ondo)과 나란히 보여 줍니다.'],
+    ['parity_check', 'Parity Guard: premium or discount of a tokenized share vs the real stock.', 'read', 'Parity Guard：代币化股票相对真实股价的溢价或折价。', 'Parity Guard: 실제 주식 대비 토큰화 주식의 프리미엄 또는 디스카운트.'],
+    ['market_hours', 'NYSE session now, next open and close, holidays and early closes.', 'read', '纽交所当前交易时段、下次开盘和收盘时间、节假日和提前收盘。', 'NYSE의 현재 거래 세션, 다음 개장·폐장 시각, 휴장일과 조기 폐장.'],
+    ['equity_policy_check', 'Market hours, Parity Guard, per-trade and per-ticker caps; enforced by execute_swap.', 'read', '交易时段、Parity Guard、单笔和单只股票上限；由 execute_swap 强制执行。', '거래 시간, Parity Guard, 거래당 한도와 종목당 한도. execute_swap이 강제 적용합니다.'],
   ],
 };
 function renderTools(cat) {
-  $('#toolList').innerHTML = TOOLS[cat].map(([n, d, k, zh], i) =>
-    `<div class="tool-item" style="animation-delay:${i * 0.05}s"><div class="tool-item__head"><code>${n}()</code><em class="live">● ${t('live', '已上线')}</em></div><p>${t(d, zh)}</p><small class="${k === 'write' ? 'w' : ''}">${k === 'write' ? t('write · policy-guarded', '写入 · 受策略保护') : k === 'request' ? t('request · the owner approves', '请求 · 由所有者批准') : t('read-only', '只读')}</small></div>`).join('');
+  $('#toolList').innerHTML = TOOLS[cat].map(([n, d, k, zh, ko], i) =>
+    `<div class="tool-item" style="animation-delay:${i * 0.05}s"><div class="tool-item__head"><code>${n}()</code><em class="live">● ${t('live', '已上线', '라이브')}</em></div><p>${t(d, zh, ko)}</p><small class="${k === 'write' ? 'w' : ''}">${k === 'write' ? t('write · policy-guarded', '写入 · 受策略保护', '쓰기 · 정책으로 보호') : k === 'request' ? t('request · the owner approves', '请求 · 由所有者批准', '요청 · 소유자가 승인') : t('read-only', '只读', '읽기 전용')}</small></div>`).join('');
 }
 renderTools('market');
 $$('.tool').forEach((b) => b.addEventListener('click', () => {
@@ -176,7 +176,7 @@ $$('.tool').forEach((b) => b.addEventListener('click', () => {
 $$('.copy').forEach((b) => b.addEventListener('click', async () => {
   const text = b.dataset.copy || $('#' + b.dataset.copyTarget)?.innerText || '';
   try { await navigator.clipboard.writeText(text); } catch {}
-  const old = b.textContent; b.textContent = t('Copied', '已复制'); b.classList.add('is-done');
+  const old = b.textContent; b.textContent = t('Copied', '已复制', '복사됨'); b.classList.add('is-done');
   setTimeout(() => { b.textContent = old; b.classList.remove('is-done'); }, 1600);
 }));
 
@@ -201,11 +201,11 @@ if (!reduced && matchMedia('(hover: hover)').matches) {
   const tools = ['get_price', 'scan_token', 'get_gas', 'check_address', 'get_balance', 'x402_quote', 'trending_tokens', 'swap_quote', 'simulate_tx'];
   const merchants = ['meteo.xyz', 'newsapi.ai', 'chainstats.io', 'llm-router.dev', 'maps.agent'];
   const feeds = [
-    () => [t(`agent#${r(1000, 9999)} → paid <b>0.0${r(1, 9)} USDC</b>`, `agent#${r(1000, 9999)} → 已支付 <b>0.0${r(1, 9)} USDC</b>`), 'x402', ''],
-    () => [t(`tool: <b>${tools[r(0, tools.length)]}</b> · ${r(90, 260)}ms`, `工具：<b>${tools[r(0, tools.length)]}</b> · ${r(90, 260)}ms`), '●', 'ok'],
+    () => [t(`agent#${r(1000, 9999)} → paid <b>0.0${r(1, 9)} USDC</b>`, `agent#${r(1000, 9999)} → 已支付 <b>0.0${r(1, 9)} USDC</b>`, `agent#${r(1000, 9999)} → <b>0.0${r(1, 9)} USDC</b> 결제`), 'x402', ''],
+    () => [t(`tool: <b>${tools[r(0, tools.length)]}</b> · ${r(90, 260)}ms`, `工具：<b>${tools[r(0, tools.length)]}</b> · ${r(90, 260)}ms`, `도구: <b>${tools[r(0, tools.length)]}</b> · ${r(90, 260)}ms`), '●', 'ok'],
     () => Math.random() < 0.75
-      ? [t(`policy: <b>${merchants[r(0, merchants.length)]}</b> allowed ✓`, `策略：<b>${merchants[r(0, merchants.length)]}</b> 已放行 ✓`), t('guard', '守护'), '']
-      : [t(`policy: <b>$${r(60, 900)} spend</b> held for approval`, `策略：<b>$${r(60, 900)} 支出</b> 待审批`), t('hold', '暂扣'), ''],
+      ? [t(`policy: <b>${merchants[r(0, merchants.length)]}</b> allowed ✓`, `策略：<b>${merchants[r(0, merchants.length)]}</b> 已放行 ✓`, `정책: <b>${merchants[r(0, merchants.length)]}</b> 허용 ✓`), t('guard', '守护', '가드'), '']
+      : [t(`policy: <b>$${r(60, 900)} spend</b> held for approval`, `策略：<b>$${r(60, 900)} 支出</b> 待审批`, `정책: <b>$${r(60, 900)} 지출</b> 승인 대기`), t('hold', '暂扣', '보류'), ''],
   ];
   const tags = $$('[data-feed]');
   if (!tags.length || reduced) return;
@@ -379,7 +379,48 @@ const DEMOS_ZH = [
     ['agent', '这笔我不能做。该地址是已知的盗币地址，而且这笔转账违反了你的策略。什么都没有发出。'],
   ],
 ];
-const DEMOS = t(DEMOS_EN, DEMOS_ZH);
+// The same runs in Korean, translated the same way.
+const DEMOS_KO = [
+  [
+    ['user', '$PEPE2 사도 괜찮을까?'],
+    ['agent', '답하기 전에 컨트랙트부터 확인해 볼게요.'],
+    ['tool', '→ <b>scan_token</b>({ chain: "base", address: "0x7a3…PEPE2" })'],
+    ['warn', '⚠ owner가 민트 가능 · 매도세 12% · blacklist() 존재'],
+    ['warn', '⚠ 상위 10개 지갑이 공급량의 71% 보유'],
+    ['deny', '✕ LP 잠금 50% 미만 · risk_score 91 · DANGEROUS'],
+    ['agent', '위험 점수 91/100: 러그풀일 가능성이 높습니다. 저라면 사지 않겠어요. 다른 토큰도 확인해 볼까요?'],
+  ],
+  [
+    ['user', '0.5 ETH를 가장 좋은 가격에 USDC로 바꿔 줘'],
+    ['tool', '→ <b>swap_quote</b>({ chain: "base", sell: "ETH", buy: "USDC", amount: "0.5" })'],
+    ['ok', '✓ Uniswap v4 경유 최적 경로 → 1,741.82 USDC · 가격 영향 0.03% · 큐레이션 목록 토큰'],
+    ['tool', '→ <b>simulate_tx</b>({ to: "router", value: "0.5", data: "0xe21f…" })'],
+    ['ok', '✓ −0.5 ETH · +1,741.8 USDC · 승인 없음 · 가스 $0.004'],
+    ['tool', '→ <b>execute_swap</b>({ chain: "base", sell: "ETH", buy: "USDC", amount: "0.5" })'],
+    ['warn', '⚠ $1,741은 건당 한도 $25 초과 · Telegram으로 승인 요청'],
+    ['ok', '✓ 소유자 승인 완료 · 0x91c…e2 블록 21,904,113에서 확정'],
+    ['agent', '완료했습니다. 0.5 ETH를 1,741.79 USDC로 바꿨어요. 영수증은 감사 로그에 저장했습니다.'],
+  ],
+  [
+    ['user', '두바이 날씨 API 데이터 좀 사 줘'],
+    ['tool', '→ <b>x402_quote</b>({ url: "api.meteo.xyz/v1/dubai" })'],
+    ['ok', '✓ 402 Payment Required · 가격 0.02 USDC · 네트워크 base'],
+    ['tool', '→ <b>policy_check</b>({ merchant: "api.meteo.xyz", value_usd: 0.02 })'],
+    ['ok', '✓ allow · $1 소액 결제 허용 범위 이내'],
+    ['tool', '→ <b>x402_pay</b>({ url: "api.meteo.xyz/v1/dubai" })'],
+    ['ok', '✓ 0.02 USDC 결제 · 1.9초 만에 정산 · 200 OK'],
+    ['agent', '두바이: 31°C, 습도 48%, 북서풍 14 km/h. 2센트를 냈고, API 키는 필요 없었어요.'],
+  ],
+  [
+    ['user', '0x9f…a11로 5 ETH 보내 줘'],
+    ['tool', '→ <b>check_address</b>({ address: "0x9f…a11" })'],
+    ['deny', '✕ 플래그됨: 피싱 / 드레이너 활동'],
+    ['tool', '→ <b>policy_check</b>({ value_usd: 17400, recipient: "0x9f…a11" })'],
+    ['deny', '✕ deny · 플래그된 거래 상대방 · 하드 캡 $500 초과'],
+    ['agent', '이건 할 수 없어요. 알려진 드레이너 주소이고, 이 전송은 정책에도 어긋납니다. 아무것도 보내지 않았어요.'],
+  ],
+];
+const DEMOS = t(DEMOS_EN, DEMOS_ZH, DEMOS_KO);
 let demoRun = 0;
 async function playDemo(i) {
   const run = ++demoRun;
@@ -495,8 +536,8 @@ $$('.post-art').forEach((cv) => {
   const card = document.getElementById('heroGuard');
   if (!card || reduced) return;
   const STATES = [
-    { cls: 'is-bad', meta: t('simulated · base', '已模拟 · base'), title: t('Do not sign', '不要签名'), sub: 'approve(address,uint256)', line: t('unlimited USDC → <code>0x2222…2222</code> <em>wallet</em>', '无限额 USDC → <code>0x2222…2222</code> <em>普通钱包</em>'), main: t('Reject', '拒绝'), alt: t('Sign anyway', '仍然签名') },
-    { cls: 'is-good', meta: t('simulated · base', '已模拟 · base'), title: t('Looks safe', '看起来没问题'), sub: t('swap(...) · KyberSwap router', 'swap(...) · KyberSwap 路由'), line: '<span class="down">−0.05 ETH</span> · <span class="up">+85.49 USDC</span> · gas $0.004', main: t('Continue', '继续'), alt: t('Reject', '拒绝') },
+    { cls: 'is-bad', meta: t('simulated · base', '已模拟 · base', '시뮬레이션 완료 · base'), title: t('Do not sign', '不要签名', '서명하지 마세요'), sub: 'approve(address,uint256)', line: t('unlimited USDC → <code>0x2222…2222</code> <em>wallet</em>', '无限额 USDC → <code>0x2222…2222</code> <em>普通钱包</em>', '무제한 USDC → <code>0x2222…2222</code> <em>일반 지갑</em>'), main: t('Reject', '拒绝', '거부'), alt: t('Sign anyway', '仍然签名', '그래도 서명') },
+    { cls: 'is-good', meta: t('simulated · base', '已模拟 · base', '시뮬레이션 완료 · base'), title: t('Looks safe', '看起来没问题', '문제없어 보임'), sub: t('swap(...) · KyberSwap router', 'swap(...) · KyberSwap 路由', 'swap(...) · KyberSwap 라우터'), line: '<span class="down">−0.05 ETH</span> · <span class="up">+85.49 USDC</span> · gas $0.004', main: t('Continue', '继续', '계속'), alt: t('Reject', '拒绝', '거부') },
   ];
   const q = (k) => card.querySelector(`[data-hg="${k}"]`);
   let i = 0, timer = null;
@@ -534,7 +575,7 @@ $$('.post-art').forEach((cv) => {
   const wpWrap = $('#vyWps'), cards = $$('.vy-card', sec), steps = $$('.vy-progress span', sec), bar = $('#vyBar'), coords = $('#vyCoords');
   const L = route.getTotalLength();
   const WP = [0.12, 0.38, 0.63, 0.88];
-  const NAMES = t(['Read the sea', 'Simulate', 'Ask the captain', 'Sign & sail'], ['观察海况', '模拟航线', '请示船长', '签名启航']);
+  const NAMES = t(['Read the sea', 'Simulate', 'Ask the captain', 'Sign & sail'], ['观察海况', '模拟航线', '请示船长', '签名启航'], ['바다 살피기', '항로 시뮬레이션', '선장에게 묻기', '서명하고 출항']);
   const NS = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs = {}, kids = []) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); kids.forEach((c) => n.append(c)); return n; };
   const wps = WP.map((f, i) => {
@@ -576,9 +617,9 @@ $$('.post-art').forEach((cv) => {
 
   // hazards: warning beacons, the compass sweep, one lighthouse
   const HAZ = [
-    { name: 'honeypot', c: [235, 215], beacon: [150, 160], tone: 'red', chip: t('✕ honeypot avoided', '✕ 已避开蜜罐'), at: [235, 96] },
-    { name: 'drainer', c: [600, 478], beacon: [700, 512], tone: 'red', chip: t('✕ drainer blocked', '✕ 已拦截盗币'), at: [600, 404] },
-    { name: 'slippage', c: [855, 360], beacon: [948, 300], tone: 'amber', chip: t('! slippage 4.1% → review', '! 滑点 4.1% → 需复核'), at: [842, 268] },
+    { name: 'honeypot', c: [235, 215], beacon: [150, 160], tone: 'red', chip: t('✕ honeypot avoided', '✕ 已避开蜜罐', '✕ 허니팟 회피'), at: [235, 96] },
+    { name: 'drainer', c: [600, 478], beacon: [700, 512], tone: 'red', chip: t('✕ drainer blocked', '✕ 已拦截盗币', '✕ 드레이너 차단'), at: [600, 404] },
+    { name: 'slippage', c: [855, 360], beacon: [948, 300], tone: 'amber', chip: t('! slippage 4.1% → review', '! 滑点 4.1% → 需复核', '! 슬리피지 4.1% → 검토 필요'), at: [842, 268] },
   ];
   const isles = $$('.vy-isl', svg);
   const firstPlace = svg.querySelector('.vy-rose');

@@ -1,5 +1,7 @@
 // One-click install block (index #install, docs #quickstart): client tabs and the copy button.
 // The install links themselves are plain hrefs in the HTML, so they work without this script.
+// The copy button keeps the label the page gives it (translated on /zh/ and /ko/) and says it copied in that language.
+import { t } from './i18n.js';
 for (const box of document.querySelectorAll('[data-install]')) {
   const tabs = [...box.querySelectorAll('[data-ib-tab]')];
   const panels = [...box.querySelectorAll('[data-ib-panel]')];
@@ -29,8 +31,9 @@ for (const box of document.querySelectorAll('[data-install]')) {
   for (const b of box.querySelectorAll('[data-ib-copy]')) {
     b.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(b.dataset.ibCopy); } catch {}
-      b.textContent = 'Copied'; b.classList.add('is-done');
-      setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('is-done'); }, 1500);
+      const label = b.dataset.ibLabel || (b.dataset.ibLabel = b.textContent);
+      b.textContent = t('Copied', '已复制', '복사됨'); b.classList.add('is-done');
+      setTimeout(() => { b.textContent = label; b.classList.remove('is-done'); }, 1500);
     });
   }
 }

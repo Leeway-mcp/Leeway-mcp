@@ -2,25 +2,25 @@
 // Decorative illustration: dotted land, fresnel atmosphere, gold city nodes you can hover / click,
 // arcs between them, drag-to-spin with inertia. No node or arc represents real traffic.
 import * as THREE from 'three';
-import { t, ZH } from './i18n.js';
+import { t, ZH, KO } from './i18n.js';
 
 export const NODES = [
-  { name: 'Dubai', country: 'UAE', zh: ['迪拜', '阿联酋'], lat: 25.2, lon: 55.27 },
-  { name: 'London', country: 'United Kingdom', zh: ['伦敦', '英国'], lat: 51.5, lon: -0.12 },
-  { name: 'Frankfurt', country: 'Germany', zh: ['法兰克福', '德国'], lat: 50.11, lon: 8.68 },
-  { name: 'Zug', country: 'Switzerland', zh: ['楚格', '瑞士'], lat: 47.17, lon: 8.52 },
-  { name: 'Lagos', country: 'Nigeria', zh: ['拉各斯', '尼日利亚'], lat: 6.52, lon: 3.38 },
-  { name: 'Nairobi', country: 'Kenya', zh: ['内罗毕', '肯尼亚'], lat: -1.29, lon: 36.82 },
-  { name: 'Cape Town', country: 'South Africa', zh: ['开普敦', '南非'], lat: -33.92, lon: 18.42 },
-  { name: 'Mumbai', country: 'India', zh: ['孟买', '印度'], lat: 19.08, lon: 72.88 },
-  { name: 'Singapore', country: 'Singapore', zh: ['新加坡', '新加坡'], lat: 1.35, lon: 103.82 },
-  { name: 'Tokyo', country: 'Japan', zh: ['东京', '日本'], lat: 35.68, lon: 139.69 },
-  { name: 'Seoul', country: 'South Korea', zh: ['首尔', '韩国'], lat: 37.57, lon: 126.98 },
-  { name: 'Sydney', country: 'Australia', zh: ['悉尼', '澳大利亚'], lat: -33.87, lon: 151.21 },
-  { name: 'New York', country: 'United States', zh: ['纽约', '美国'], lat: 40.71, lon: -74.0 },
-  { name: 'San Francisco', country: 'United States', zh: ['旧金山', '美国'], lat: 37.77, lon: -122.42 },
-  { name: 'São Paulo', country: 'Brazil', zh: ['圣保罗', '巴西'], lat: -23.55, lon: -46.63 },
-  { name: 'Toronto', country: 'Canada', zh: ['多伦多', '加拿大'], lat: 43.65, lon: -79.38 },
+  { name: 'Dubai', country: 'UAE', zh: ['迪拜', '阿联酋'], ko: ['두바이', '아랍에미리트'], lat: 25.2, lon: 55.27 },
+  { name: 'London', country: 'United Kingdom', zh: ['伦敦', '英国'], ko: ['런던', '영국'], lat: 51.5, lon: -0.12 },
+  { name: 'Frankfurt', country: 'Germany', zh: ['法兰克福', '德国'], ko: ['프랑크푸르트', '독일'], lat: 50.11, lon: 8.68 },
+  { name: 'Zug', country: 'Switzerland', zh: ['楚格', '瑞士'], ko: ['추크', '스위스'], lat: 47.17, lon: 8.52 },
+  { name: 'Lagos', country: 'Nigeria', zh: ['拉各斯', '尼日利亚'], ko: ['라고스', '나이지리아'], lat: 6.52, lon: 3.38 },
+  { name: 'Nairobi', country: 'Kenya', zh: ['内罗毕', '肯尼亚'], ko: ['나이로비', '케냐'], lat: -1.29, lon: 36.82 },
+  { name: 'Cape Town', country: 'South Africa', zh: ['开普敦', '南非'], ko: ['케이프타운', '남아프리카공화국'], lat: -33.92, lon: 18.42 },
+  { name: 'Mumbai', country: 'India', zh: ['孟买', '印度'], ko: ['뭄바이', '인도'], lat: 19.08, lon: 72.88 },
+  { name: 'Singapore', country: 'Singapore', zh: ['新加坡', '新加坡'], ko: ['싱가포르', '싱가포르'], lat: 1.35, lon: 103.82 },
+  { name: 'Tokyo', country: 'Japan', zh: ['东京', '日本'], ko: ['도쿄', '일본'], lat: 35.68, lon: 139.69 },
+  { name: 'Seoul', country: 'South Korea', zh: ['首尔', '韩国'], ko: ['서울', '대한민국'], lat: 37.57, lon: 126.98 },
+  { name: 'Sydney', country: 'Australia', zh: ['悉尼', '澳大利亚'], ko: ['시드니', '호주'], lat: -33.87, lon: 151.21 },
+  { name: 'New York', country: 'United States', zh: ['纽约', '美国'], ko: ['뉴욕', '미국'], lat: 40.71, lon: -74.0 },
+  { name: 'San Francisco', country: 'United States', zh: ['旧金山', '美国'], ko: ['샌프란시스코', '미국'], lat: 37.77, lon: -122.42 },
+  { name: 'São Paulo', country: 'Brazil', zh: ['圣保罗', '巴西'], ko: ['상파울루', '브라질'], lat: -23.55, lon: -46.63 },
+  { name: 'Toronto', country: 'Canada', zh: ['多伦多', '加拿大'], ko: ['토론토', '캐나다'], lat: 43.65, lon: -79.38 },
 ];
 
 // lat/lon → unit vector, matching the land-dot sampling below
@@ -291,9 +291,9 @@ export function initGlobe(canvas, makeStage, { reduced, isMobile, DPR }) {
     if (card.dataset.i !== String(i)) {
       card.dataset.i = i;
       const n = o.data;
-      const [name, country] = ZH && n.zh ? n.zh : [n.name, n.country];
+      const [name, country] = (ZH && n.zh) || (KO && n.ko) || [n.name, n.country];
       card.innerHTML = `<div class="gc__head"><i></i><b>${name}</b><span>${country}</span></div>
-        <p class="gc__note">${t('Illustration only: these nodes and arcs are not live gateways or real traffic.', '仅为示意：这些节点和连线不是实时网关，也不是真实流量。')}</p>`;
+        <p class="gc__note">${t('Illustration only: these nodes and arcs are not live gateways or real traffic.', '仅为示意：这些节点和连线不是实时网关，也不是真实流量。', '예시 그림입니다. 이 노드와 연결선은 실제 운영 중인 게이트웨이나 실제 트래픽이 아닙니다.')}</p>`;
     }
     o.g.localToWorld(tmp.copy(o.top));
     tmp.project(camera);

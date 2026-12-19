@@ -1,12 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://leeway.icu/</loc>
     <lastmod>2026-12-05</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://leeway.icu/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://leeway.icu/zh/" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://leeway.icu/ko/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://leeway.icu/" />
   </url>
   <url>
     <loc>https://leeway.icu/zh/</loc>
     <lastmod>2026-12-19</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://leeway.icu/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://leeway.icu/zh/" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://leeway.icu/ko/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://leeway.icu/" />
+  </url>
+  <url>
+    <loc>https://leeway.icu/ko/</loc>
+    <lastmod>2026-12-19</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://leeway.icu/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://leeway.icu/zh/" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://leeway.icu/ko/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://leeway.icu/" />
   </url>
   <url>
     <loc>https://leeway.icu/docs.html</loc>

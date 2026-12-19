@@ -1,0 +1,48 @@
+/* Korean homepage (/ko/): loaded after styles.css and ops.css, only by ko/index.html.
+   Instrument Sans, Inter and JetBrains Mono have no Hangul glyphs: Latin text keeps them and every Hangul glyph falls
+   back to the system Korean font (no web font is downloaded for Korean). Korean is set with spaces between words, so
+   lines break between words (keep-all), never inside one. Headings that are tracked tight in English (negative
+   letter-spacing) are set at 0, and fake italics are switched off, since both damage Hangul. */
+html:lang(ko) {
+  --f-head: "Instrument Sans", "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --f-body: "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", monospace;
+}
+html:lang(ko) body { line-height: 1.7; word-break: keep-all; overflow-wrap: break-word; }
+
+/* headings: no negative tracking, a little more leading for Hangul */
+html:lang(ko) :is(.title, .hero__title, .card__title, .token-card h3, .why h3, .impact h2, .cta__content h2, .post h3,
+  .stage__card h3, .ladder-head h3, .sim__title, .way b, .vy-card h3, .sea-teaser h2, .crew__card b, .burns__total,
+  .wn__title, .fw-ex__title, .fw-pass__top b, .r-card b, .r-swap b, .tk b, .glass b, .stat__value, .hero__meta b) { letter-spacing: 0; }
+html:lang(ko) .title { line-height: 1.24; }
+html:lang(ko) :is(h1, h2, h3, .title, .wn__title, .fw-ex__title) { text-wrap: balance; }
+html:lang(ko) .hero__title { line-height: 1.16; max-width: 680px; font-size: clamp(36px, 4.2vw, 60px); }
+html:lang(ko) .card__title, html:lang(ko) .fw-ex__title, html:lang(ko) .stage__card h3 { line-height: 1.32; }
+html:lang(ko) :is(.impact h2, .cta__content h2, .sea-teaser h2) { line-height: 1.26; }
+
+/* no synthetic italics on Korean text */
+html:lang(ko) :is(.hero__eyebrow, .prompt, .toggle em, .vy-place) { font-style: normal; }
+
+/* labels and buttons: Hangul needs less tracking than the uppercase Latin labels */
+html:lang(ko) .label { letter-spacing: 0.06em; font-size: 12px; }
+html:lang(ko) .btn { letter-spacing: 0.02em; font-size: 13.5px; }
+html:lang(ko) .sec-sub, html:lang(ko) .card__text { line-height: 1.8; }
+html:lang(ko) .orrery__chips span { letter-spacing: 0.03em; font-size: 11.5px; }
+
+/* flywheel status pills (set from data-status by CSS on the English page) */
+html:lang(ko) .section--fw [data-status="live"] { --fw-st: "라이브"; --fw-st-long: "라이브"; }
+html:lang(ko) .section--fw [data-status="launching"] { --fw-st: "출시 예정"; --fw-st-long: "출시 예정"; }
+html:lang(ko) .section--fw [data-status="built"] { --fw-st: "개발 완료"; --fw-st-long: "개발 완료 · 아직 사이트에 없음"; }
+html:lang(ko) .section--fw [data-status="soon"] { --fw-st: "곧 공개"; --fw-st-long: "곧 공개"; }
+html:lang(ko) .fw-st { letter-spacing: 0.03em; }
+
+/* scripted terminal demo: speaker prefixes */
+html:lang(ko) .ln--user::before { content: "나 › "; }
+html:lang(ko) .ln--agent::before { content: "에이전트 › "; }
+
+/* header links: Korean labels stay on one line ("확장 프로그램"), with a little less space between them */
+html:lang(ko) .nav__links a { white-space: nowrap; }
+@media (max-width: 1500px) { html:lang(ko) .nav__links { gap: 20px; } }
+@media (max-width: 1280px) { html:lang(ko) .nav__links { gap: 16px; } }
+@media (max-width: 1100px) { html:lang(ko) .nav__links { gap: 13px; } }
+@media (max-width: 1000px) { html:lang(ko) .nav__links { gap: 10px; font-size: 12.5px; } }
