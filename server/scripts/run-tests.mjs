@@ -165,6 +165,7 @@ export const STEPS = [
   "node test/no-hold-points-claims.js",
   "node scripts/container-smoke.mjs",
   "node test/site-claims-ops.js",
+  "node test/i18n-claims.js",
   "node test/crew-claims.js",
   "node test/agent-claims.js"
 ];

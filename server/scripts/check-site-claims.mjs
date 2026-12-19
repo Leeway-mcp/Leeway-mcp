@@ -46,6 +46,10 @@
 //  16. no site page, site script, llms.txt, README, roadmap or threat model claims holder rewards (holder rewards, epoch
 //      payouts, hold to earn, staking yield, ...); nothing links rewards.html, the sitemap does not list it, and
 //      rewards.html stays a noindex notice that holder rewards were dropped (offline, no-hold-points-claims.mjs).
+//  17. the Chinese homepage (site/zh/index.html): checks 2, 3, 4, 7 and 11 run on it too, with its own wording
+//      (HOME_PATTERNS), and it keeps the ids, classes, versions, links, commands and labels of index.html, hreflang
+//      alternates on both pages, and none of the Chinese wording the English page would never use (offline,
+//      i18n-claims.mjs; see docs/i18n.md).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -64,6 +68,7 @@ import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
 import { checkNoHoldPoints, readNoHoldFiles, checkNoHolderRewards, readNoHolderRewardsFiles } from './no-hold-points-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 import { MCPB_URL } from './mcpb-config.mjs';
+import { checkI18n, readI18nFiles, HOME_PATTERNS, availableFrom } from './i18n-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -71,21 +76,24 @@ let failed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!ok) failed++; };
 
 const pages = ['index.html', 'docs.html', 'developers.html', 'compare.html'].map((f) => [f, fs.readFileSync(path.join(root, 'site', f), 'utf8')]);
+// the translated homepages (today: Simplified Chinese), checked like index.html with their own wording (HOME_PATTERNS)
+const homes = [['index.html', pages[0][1]], ...Object.keys(HOME_PATTERNS).filter((f) => f !== 'index.html').map((f) => [f, fs.readFileSync(path.join(root, 'site', f), 'utf8')])];
+const translated = homes.slice(1);
 const names = new Set();
-for (const [, html] of pages) for (const m of html.matchAll(/npx\s+(?:-y\s+)?([a-z0-9@/._-]+)/gi)) if (!m[1].startsWith('-')) names.add(m[1].replace(/@[\d.]+.*$/, ''));
+for (const [, html] of [...pages, ...translated]) for (const m of html.matchAll(/npx\s+(?:-y\s+)?([a-z0-9@/._-]+)/gi)) if (!m[1].startsWith('-')) names.add(m[1].replace(/@[\d.]+.*$/, ''));
 const home = pages[0][1];
-const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)?.[1];
+const shown = home.match(HOME_PATTERNS['index.html'].latest)?.[1];
 
 // Claude Desktop button (offline): one per install block, always the stable asset URL, never a tag-pinned or
 // hand-typed one. A "soon" button carries the URL in data-mcpb-url (not an href, so nothing is linked); a live one
 // is an href, which the HEAD check at the end requires to download.
-for (const [name, html] of pages) {
+for (const [name, html] of [...pages, ...translated]) {
   const urls = [...html.matchAll(/data-mcpb-url="([^"]+)"/g)].map((m) => m[1]);
   const links = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')).filter((u) => /\.mcpb(?:[?#]|$)/.test(u));
   const soon = (html.match(/data-install-link="mcpb"[^>]*aria-disabled="true"/g) || []).length;
   const live = (html.match(/<a\b[^>]*data-install-link="mcpb"[^>]*href="/g) || []).length;
   for (const u of [...urls, ...links]) check(`${name}: Claude Desktop bundle URL is the stable release asset`, u === MCPB_URL, u === MCPB_URL ? '' : `${u} (expected ${MCPB_URL})`);
-  if (['index.html', 'docs.html'].includes(name)) check(`${name}: exactly one Claude Desktop bundle button`, soon + live === 1, `soon ${soon} · live ${live}`);
+  if (['index.html', 'docs.html', ...translated.map(([f]) => f)].includes(name)) check(`${name}: exactly one Claude Desktop bundle button`, soon + live === 1, `soon ${soon} · live ${live}`);
 }
 
 // Burn fallback text must match the committed snapshot (refresh both with community/burns/snapshot.mjs).
@@ -93,10 +101,12 @@ for (const [name, html] of pages) {
   const snap = JSON.parse(fs.readFileSync(path.join(root, 'site', 'token', 'burns.json'), 'utf8'));
   const pct = (Number(BigInt(snap.burned) * 1000000n / BigInt(snap.totalSupply)) / 10000).toFixed(2) + '%';
   const total = (BigInt(snap.burned) / 10n ** 18n).toLocaleString('en-US');
-  const grab = (re) => home.match(re)?.[1];
   const want = { heroBurnPct: pct, burnTotal: total, burnPct: pct, burnCount: String(snap.count), bar: pct };
-  const got = { heroBurnPct: grab(/id="heroBurnPct">([^<]*)</), burnTotal: grab(/id="burnTotal">([^<]*)</), burnPct: grab(/id="burnPct">([^<]*)</), burnCount: grab(/id="burnCount">([^<]*)</), bar: grab(/class="burns__bar"[^>]*><span style="--p:([^"]*)"/) };
-  for (const k of Object.keys(want)) check(`burn fallback ${k} matches token/burns.json`, got[k] === want[k], `page ${got[k]} · snapshot ${want[k]}`);
+  for (const [name, html] of homes) {
+    const grab = (re) => html.match(re)?.[1];
+    const got = { heroBurnPct: grab(/id="heroBurnPct">([^<]*)</), burnTotal: grab(/id="burnTotal">([^<]*)</), burnPct: grab(/id="burnPct">([^<]*)</), burnCount: grab(/id="burnCount">([^<]*)</), bar: grab(/class="burns__bar"[^>]*><span style="--p:([^"]*)"/) };
+    for (const k of Object.keys(want)) check(`${name === 'index.html' ? '' : `${name}: `}burn fallback ${k} matches token/burns.json`, got[k] === want[k], `page ${got[k]} · snapshot ${want[k]}`);
+  }
 }
 
 // Tool counts: what the site says must be what src/profiles.js registers (on-chain limits off, the default).
@@ -106,9 +116,12 @@ for (const [name, html] of pages) {
   const docs = pages[1][1];
   const all = (html, re) => [...html.matchAll(re)].map((m) => m.slice(1).map(Number));
   const expectAll = (name, found, want) => check(`${name}: ${found.length ? found.map((f) => f.join('/')).join(', ') : 'pattern not found'} (profiles.js ${want.join('/')})`, found.length > 0 && found.every((f) => f.every((v, i) => v === want[i])));
-  expectAll('index.html hero counter', all(home, /data-count="(\d+)">0<\/b><span>Live MCP tools/g), [n.full]);
-  expectAll('index.html "MCP tools in v…"', all(home, /<b>(\d+)<\/b><span>MCP tools in v/g), [n.full]);
-  expectAll('index.html readonly install notes', [...all(home, /only the (\d+) read-only tools/g), ...all(home, /profile lists (\d+) tools/g)], [n.readonly]);
+  for (const [name, html] of homes) {
+    const P = HOME_PATTERNS[name];
+    expectAll(`${name} hero counter`, all(html, P.heroTools), [n.full]);
+    expectAll(`${name} "MCP tools in v…"`, all(html, P.toolsInVersion), [n.full]);
+    expectAll(`${name} readonly install notes`, P.readonlyTools.flatMap((re) => all(html, re)), [n.readonly]);
+  }
   expectAll('docs.html meta descriptions', all(docs, /(\d+) MCP tools/g), [n.full]);
   expectAll('docs.html "All N tools: M read-only"', all(docs, /All (\d+) tools: (\d+) read-only/g), [n.full, n.readonly]);
   expectAll('docs.html "At a glance"', all(docs, /<em>Tools<\/em><span>(\d+): (\d+) read-only/g), [n.full, n.readonly]);
@@ -177,6 +190,9 @@ for (const [name, ok, extra] of checkNoHoldPoints(readNoHoldFiles(root))) check(
 // No holder rewards: no holder rewards, staking, payouts or points for holding (owner decision, 2026-12-09).
 for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, ok ? '' : extra);
 
+// Translated homepage: same structure, figures and labels as index.html, hreflang on both, no bigger claims.
+for (const [name, ok, extra] of checkI18n(readI18nFiles(root))) check(name, ok, ok ? '' : extra);
+
 let registry;
 try {
   const meta = {};
@@ -205,12 +221,12 @@ const main = registry['leeway-mcp'];
   const newOut = atLeast(4); // the new command and its starter projects ship in 1.4.0
   const v15Out = Object.keys(main?.versions ?? {}).some((v) => { const [x, y] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (x > 1 || (x === 1 && y >= 5)); });
   const V15 = /verify-export|--format ndjson|LEEWAY_SANCTIONS_FILE_SHA256|LEEWAY_SANCTIONS_ON_ERROR|pay_to_seen_for_(?:endpoint|host)|price_over_max_pct|pay_to_changed_days/;
-  for (const f of fs.readdirSync(path.join(root, 'site')).filter((x) => x.endsWith('.html'))) {
+  for (const f of [...fs.readdirSync(path.join(root, 'site')).filter((x) => x.endsWith('.html')), ...translated.map(([x]) => x)]) {
     const html = fs.readFileSync(path.join(root, 'site', f), 'utf8');
-    if (/npx\s+(?:-y\s+)?leeway-mcp\s+try\b/.test(html)) check(`${f}: npx -y leeway-mcp try is marked "available from 1.2.0" until it is on npm`, tryOut || html.includes('available from 1.2.0'), tryOut ? 'published' : 'not on npm yet');
-    if (/npx\s+(?:-y\s+)?leeway-mcp\s+new\b/.test(html)) check(`${f}: npx -y leeway-mcp new is marked "available from 1.4.0" until it is on npm`, newOut || html.includes('available from 1.4.0'), newOut ? 'published' : 'not on npm yet');
+    if (/npx\s+(?:-y\s+)?leeway-mcp\s+try\b/.test(html)) check(`${f}: npx -y leeway-mcp try is marked "available from 1.2.0" until it is on npm`, tryOut || availableFrom(html, '1.2.0'), tryOut ? 'published' : 'not on npm yet');
+    if (/npx\s+(?:-y\s+)?leeway-mcp\s+new\b/.test(html)) check(`${f}: npx -y leeway-mcp new is marked "available from 1.4.0" until it is on npm`, newOut || availableFrom(html, '1.4.0'), newOut ? 'published' : 'not on npm yet');
     // per section (the text between two <section> or <h2>/<h3> openings), so a label elsewhere on the page does not count
-    const unlabelled = html.split(/(?=<section\b|<h[23]\b)/).filter((part) => V15.test(part) && !part.includes('available from 1.5.0'));
+    const unlabelled = html.split(/(?=<section\b|<h[23]\b)/).filter((part) => V15.test(part) && !availableFrom(part, '1.5.0'));
     // 11d: "pending" labels for versions npm already has (or a later one)
     const stale = staleNpmLabels(html, main?.versions, { html: true }).map((l) => l.version);
     if (v15Out && /Not in the version on npm today/.test(html)) stale.push('1.5.0 ("Not in the version on npm today")');
@@ -225,6 +241,10 @@ const main = registry['leeway-mcp'];
 }
 check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
 if (shown && main?.versions) check(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`);
+for (const [name, html] of translated) {
+  const v = html.match(HOME_PATTERNS[name].latest)?.[1];
+  check(`${name} shows the same "latest release" version as index.html`, Boolean(v) && v === shown, v ? `v${v} (index.html v${shown})` : 'pattern not found');
+}
 for (const [name, html] of devPages) {
   // Leeway's own versions only (a third-party "v0.1.0" in a source link is not ours).
   const vs = new Set([...html.matchAll(/(?:Developers · |repository at <b>|Leeway )v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]));
