@@ -52,7 +52,7 @@ node scripts/release-pack.mjs verify-published X.Y.Z
 # 6. push main (fast-forward) and the tag, as in the checklist
 ```
 
-Push the tag **after** the publish: `release.yml` waits at most 45 minutes for npm and `announce.yml` 30 minutes.
+Push the tag **after** the publish: `release.yml` waits at most 110 minutes for npm and `announce.yml` 30 minutes.
 
 `check` refuses when the tree is dirty, the tarball no longer hashes to its record, `server/` changed since the pack,
 HEAD's pin differs, or HEAD does not carry `vX.Y.Z`. Nothing in the script publishes or pushes.
