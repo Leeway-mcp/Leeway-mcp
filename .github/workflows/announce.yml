@@ -4,8 +4,9 @@ name: Announce release on Telegram
 # that version, the install line, docs/releases/v<version>.md, leeway.icu (see community/announce/README.md).
 #
 # Runs when a tag v<version> is pushed, or by hand (Actions -> Announce release on Telegram -> Run workflow, with the
-# version). It never announces a version that npm does not serve as `latest`: it waits up to 30 minutes for
-# registry.npmjs.org to show leeway-mcp latest == <version>, and refuses otherwise. Pre-release versions are skipped.
+# version). It never announces a version that npm does not serve as `latest`: it waits up to 110 minutes for
+# registry.npmjs.org to show leeway-mcp latest == <version> (the window the owner has to approve the staged npm publish
+# with 2FA, docs/ops/TRUSTED-PUBLISHING.md), and refuses otherwise. Pre-release versions are skipped.
 # It only runs for a commit that is on main (the tagged or selected commit must be an ancestor of origin/main).
 #
 # The job runs in the GitHub environment "telegram": the owner can restrict that environment to v* tags (and main,
@@ -52,7 +53,7 @@ concurrency:
 jobs:
   announce:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 130
     environment: telegram
     permissions:
       contents: read
@@ -152,7 +153,7 @@ jobs:
               echo "::error::unexpected answer from announce.mjs seen"
               exit 1 ;;
           esac
-      - name: "Post to Telegram (waits up to 30 min for npm latest)"
+      - name: "Post to Telegram (waits up to 110 min for npm latest)"
         id: post
         if: steps.gate.outputs.post == 'true' && steps.seen.outputs.seen == 'false'
         env:
@@ -162,7 +163,7 @@ jobs:
           BURNS: ${{ inputs.burns }}
           FORCE: ${{ steps.seen.outputs.force }}
         run: |
-          set -- "$V" --send --wait 30 --no-record
+          set -- "$V" --send --wait 110 --no-record
           [ "$BURNS" = "true" ] && set -- "$@" --burns
           [ "$FORCE" = "true" ] && set -- "$@" --force
           for ext in png jpg; do

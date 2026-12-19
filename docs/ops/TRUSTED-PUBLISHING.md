@@ -120,7 +120,8 @@ everything before and after stays.
 
 1. The release commit (version bumps, CHANGELOG with the date) is on `main`, CI green.
 2. **Actions → Publish leeway-mcp to npm → Run workflow** on `main`. When the `pack` job is done, copy the integrity from
-   its summary (`sha512-…`, 88 base64 characters).
+   its summary (`sha512-…`, 88 base64 characters) and note the SHASUM next to it (sha1, 40 hex characters): npm
+   shows that one for a staged version in step 6.
 3. Pin it: `'X.Y.Z': '<that integrity>'` in `INTEGRITY` in `actions/leeway-scan/src/main.mjs`, then
    `node --test actions/leeway-scan/test/action.test.mjs`. Commit and push `main`. This commit must not change anything
    that goes into the package: `git diff --stat HEAD~1 -- server/ CHANGELOG.md LICENSE examples/policies` prints nothing
@@ -131,11 +132,18 @@ everything before and after stays.
    Before approving, check on the run page that the commit is the tag's commit on `main` and that `pack`'s summary shows
    the integrity you pinned. Then **Review deployments** → tick `npm` → **Approve and deploy**.
 6. **npm approval (2FA).** When `publish` is green, the version is staged. npmjs.com → `leeway-mcp` → **Staged Packages**
-   → check the version and its integrity → **Approve** (2FA). Or `npm stage list leeway-mcp`, then
-   `npm stage approve <stage-id>`.
+   → check the version and its SHASUM: it must be the SHASUM from step 2 (the manual run on `main`), which the tag run's
+   `pack` summary repeats. Then **Approve** (2FA). Or `npm stage list leeway-mcp`, then `npm stage approve <stage-id>`.
+   To check the bytes yourself: `npm stage download <stage-id>` writes `leeway-mcp-X.Y.Z-<stage-id>.tgz`; its
+   `sha1sum` must be that SHASUM. Reject any staged entry you did not expect, or whose SHASUM differs
+   (`npm stage reject <stage-id>`, 2FA).
+   If `publish` was re-run, npm may list two staged entries for the same version: approve one (with the right SHASUM)
+   and reject the other.
 7. **Time window.** `registry-checks` in `release.yml` started at the tag push and waits 110 minutes for npm. `pack`
    (the full test suite) takes part of that, so finish steps 5 and 6 within about an hour of the tag push. If it timed
    out, re-run `release.yml`'s failed jobs once npm has the version; `verify-npm` only warns in that case.
+   `announce.yml` (Telegram) waits up to 110 minutes for npm `latest` as well. If it timed out, run it by hand once npm
+   serves the version: **Actions → Announce release on Telegram → Run workflow** on `main` with the version.
 8. Check section 4, then continue with step 6 of the release checklist (pins after the publish).
 
 **First release this way:** the OIDC exchange with `registry-url` set, `npm stage publish` of a tarball with

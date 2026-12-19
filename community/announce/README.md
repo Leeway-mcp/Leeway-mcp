@@ -37,7 +37,7 @@ Without the secret the workflow **fails** on a release that should be announced 
 
 1. `npm publish` from `server/` as usual.
 2. Push the tag: `git tag v1.0.2 && git push origin v1.0.2`.
-3. `.github/workflows/announce.yml` starts on the tag, waits up to 30 minutes for npm `latest` to show the version, and posts. Pre-release versions (`1.1.0-rc.1`) are skipped.
+3. `.github/workflows/announce.yml` starts on the tag, waits up to 110 minutes for npm `latest` to show the version (the owner approves a staged npm publish in that window), and posts. Pre-release versions (`1.1.0-rc.1`) are skipped.
 
 To add a picture, commit `docs/releases/v<version>.png` (or `.jpg`) before pushing the tag: the workflow attaches it and the text becomes the caption.
 

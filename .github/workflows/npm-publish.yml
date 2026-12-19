@@ -119,6 +119,8 @@ jobs:
           ' "$V"
           echo "sha512=$(sha512sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "integrity=sha512-$(openssl dgst -sha512 -binary "$f" | base64 -w0)" >> "$GITHUB_OUTPUT"
+          # sha1, the SHASUM npm shows for a staged version (npmjs.com Staged Packages, npm stage view)
+          echo "shasum=$(sha1sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: The tarball is the one the tag pins (actions/leeway-scan INTEGRITY)
         # leeway-scan@vX.Y.Z installs leeway-mcp X.Y.Z only with the integrity pinned in that tag. A pin that names other
         # bytes stops here when this workflow would publish (nothing is published); a missing pin is a warning: pin the
@@ -127,6 +129,7 @@ jobs:
         # the owner's machine): a different CI pack is expected then, and only noted.
         env:
           INTEGRITY: ${{ steps.pack.outputs.integrity }}
+          SHASUM: ${{ steps.pack.outputs.shasum }}
           ON_NPM: ${{ steps.npm.outputs.on-npm }}
         run: |
           set -euo pipefail
@@ -136,7 +139,7 @@ jobs:
             import { pinnedIntegrity, SCAN_MAIN } from "./scripts/release-pack.mjs";
             process.stdout.write(pinnedIntegrity(fs.readFileSync(SCAN_MAIN, "utf8"), process.argv[1]) || "");
           ' "$V")"
-          echo "leeway-mcp $V tarball integrity: \`$INTEGRITY\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "leeway-mcp $V tarball integrity: \`$INTEGRITY\`, SHASUM (sha1, as npm's staged review shows it): \`$SHASUM\`" >> "$GITHUB_STEP_SUMMARY"
           if [ -z "$PIN" ]; then
             echo "::warning title=No INTEGRITY pin::actions/leeway-scan/src/main.mjs pins no integrity for $V: leeway-scan at this ref refuses its default version until it does. Pin $INTEGRITY."
           elif [ "$PIN" != "$INTEGRITY" ] && [ "$ON_NPM" = "true" ]; then
@@ -218,7 +221,7 @@ jobs:
           esac
           {
             echo "**leeway-mcp ${V} is staged, not live.** Approve it with npm 2FA: npmjs.com -> leeway-mcp -> Staged Packages -> Approve,"
-            echo "or \`npm stage list leeway-mcp\` then \`npm stage approve <stage-id>\`. Check the commit and the integrity in the pack job's summary first."
+            echo "or \`npm stage list leeway-mcp\` then \`npm stage approve <stage-id>\`. Its SHASUM must be the one in the pack job's summary (and in the manual pack run on main); reject any other staged entry."
           } >> "$GITHUB_STEP_SUMMARY"
 
   verify-npm:
