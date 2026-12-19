@@ -73,6 +73,14 @@ test('anything else fails: another commit, tag, workflow, repository, event, run
   assert.notDeepEqual(checkStatement(two, want()), [], 'two subjects');
 });
 
+test('repository and owner ids are compared when given (GITHUB_REPOSITORY_ID, GITHUB_REPOSITORY_OWNER_ID)', () => {
+  // statement() writes repository_id '1' and repository_owner_id '2'
+  assert.deepEqual(checkStatement(statement(), want({ repositoryId: '1', ownerId: '2' })), []);
+  assert.deepEqual(checkStatement(statement(), want({ repositoryId: undefined, ownerId: undefined })), []);
+  assert.notDeepEqual(checkStatement(statement(), want({ repositoryId: '999' })), [], 'a re-created repository has another id');
+  assert.notDeepEqual(checkStatement(statement(), want({ ownerId: '999' })), [], 'another owner account');
+});
+
 test('missing inputs fail closed', () => {
   assert.notDeepEqual(checkStatement(null, want()), []);
   assert.notDeepEqual(checkStatement(statement(), want({ sha: undefined })), []);

@@ -7,6 +7,8 @@
 //         - the GitHub Actions workflow build type, on a GitHub-hosted runner, from a push event,
 //         - the repository $GITHUB_REPOSITORY, the workflow file .github/workflows/npm-publish.yml, the ref
 //           refs/tags/v<version>, and the commit $GITHUB_SHA;
+//         - when set (GitHub Actions sets both), the numeric $GITHUB_REPOSITORY_ID and $GITHUB_REPOSITORY_OWNER_ID: a
+//           repository deleted and re-created under the same name, or a renamed account, has other ids;
 //       exit 1 otherwise (no provenance, another repository, workflow, ref or commit, a digest mismatch).
 //
 // Why: npm trusted publishing (docs/ops/TRUSTED-PUBLISHING.md) publishes the tarball the pack job of npm-publish.yml
@@ -45,11 +47,12 @@ export function provenanceStatement(attestationsDoc) {
 
 /**
  * Problems with a provenance statement for <version> of PACKAGE (or want.pkg) (an empty list means it passes).
- * want: { version, integrity (npm dist.integrity), repository ('owner/name'), sha (40 hex), workflowPath, pkg }
+ * want: { version, integrity (npm dist.integrity), repository ('owner/name'), sha (40 hex), workflowPath, pkg,
+ *         repositoryId, ownerId (numeric strings; compared only when given) }
  */
 export function checkStatement(st, want) {
   const bad = [];
-  const { version, integrity, repository, sha, workflowPath = WORKFLOW_PATH, pkg = PACKAGE } = want;
+  const { version, integrity, repository, sha, workflowPath = WORKFLOW_PATH, pkg = PACKAGE, repositoryId, ownerId } = want;
   if (!VERSION_RE.test(String(version))) return [`not a version: ${version}`];
   if (!/^[0-9a-f]{40}$/.test(String(sha))) return ['no 40-hex commit to compare with (GITHUB_SHA)'];
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repository))) return ['no owner/name repository to compare with (GITHUB_REPOSITORY)'];
@@ -71,7 +74,10 @@ export function checkStatement(st, want) {
   if (String(wf.repository ?? '').toLowerCase() !== repoUrl.toLowerCase()) bad.push(`repository ${wf.repository}`);
   if (wf.path !== workflowPath) bad.push(`workflow ${wf.path}`);
   if (wf.ref !== `refs/tags/v${version}`) bad.push(`ref ${wf.ref}`);
-  if (bd.internalParameters?.github?.event_name !== 'push') bad.push(`event ${bd.internalParameters?.github?.event_name}`);
+  const gh = bd.internalParameters?.github ?? {};
+  if (gh.event_name !== 'push') bad.push(`event ${gh.event_name}`);
+  if (repositoryId && String(gh.repository_id) !== String(repositoryId)) bad.push(`repository id ${gh.repository_id}`);
+  if (ownerId && String(gh.repository_owner_id) !== String(ownerId)) bad.push(`owner id ${gh.repository_owner_id}`);
   const deps = Array.isArray(bd.resolvedDependencies) ? bd.resolvedDependencies : [];
   const src = deps[0] ?? {};
   if (src.digest?.gitCommit !== sha) bad.push(`commit ${src.digest?.gitCommit}`);
@@ -97,7 +103,10 @@ export async function verifyPublished(version, { registry = 'https://registry.np
   const expectUrl = `${base}-/npm/v1/attestations/${PACKAGE}@${version}`;
   if (prov.url !== expectUrl) return [`unexpected attestations URL ${prov.url}`];
   const st = provenanceStatement(await getJson(expectUrl));
-  return checkStatement(st, { version, integrity: meta.dist.integrity, repository: env.GITHUB_REPOSITORY, sha: env.GITHUB_SHA });
+  return checkStatement(st, {
+    version, integrity: meta.dist.integrity, repository: env.GITHUB_REPOSITORY, sha: env.GITHUB_SHA,
+    repositoryId: env.GITHUB_REPOSITORY_ID || undefined, ownerId: env.GITHUB_REPOSITORY_OWNER_ID || undefined,
+  });
 }
 
 /* ---------- CLI ---------- */
