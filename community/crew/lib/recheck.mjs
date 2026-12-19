@@ -23,6 +23,7 @@
 // The due sweep (runDue, every minute in server.mjs) evaluates members whose countdown has run out or whose grace has
 // ended, and carries out wallet moves whose notice period is over, so nobody waits for the hourly re-check.
 import { CHAINS, HOUR, escapeHtml as esc, fmtTokens, isOpen, maskAddr } from './config.mjs';
+import { tr } from '../../probot/i18n.mjs';
 
 export const REMOVAL_REASONS = new Set(['unlink', 'moved']);
 /** One evaluation per member at a time (the hourly job, the due sweep, /status and the API can overlap), per store. */
@@ -100,61 +101,55 @@ export function passView(member, cfg, now) {
   }
   return v;
 }
-export const fmtDuration = (ms) => { const m = Math.max(1, Math.ceil(ms / 60_000)); const h = Math.floor(m / 60); return h ? `${h} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`; };
+/** "5 h 12 min", "40 min" (zh "5 小时 12 分钟", ko "5시간 12분"). */
+export const fmtDuration = (ms, lang = 'en') => { const t = tr(lang); const m = Math.max(1, Math.ceil(ms / 60_000)); const h = Math.floor(m / 60); return h ? t('fmt.hMin', { h, m: String(m % 60).padStart(2, '0') }) : t('fmt.min', { m }); };
 
 /** The grace sentence (the notice and /status say the same): when the pass pauses, and how it comes back. */
-export function graceLine(member, cfg, now) {
+export function graceLine(member, cfg, now, lang = member?.lang) {
   const T = `${fmtTokens(cfg.thresholdWei)} $LEEWAY`;
-  return `Your pass pauses on <b>${esc(utc(member.graceEnds))}</b>. Perks stay on until then. Hold at least ${esc(T)} from now and it comes back by itself about ${esc(cfg.windowHours)} h after your balance recovered (earliest ${esc(utc(earliestBack(member, cfg, now)))}).`;
+  return tr(lang)('ev.graceLine', { when: esc(utc(member.graceEnds)), threshold: esc(T), hours: esc(cfg.windowHours), earliest: esc(utc(earliestBack(member, cfg, now))) });
 }
 
-/** Telegram text for a state change (HTML). */
-export function eventMessage(event, member, cfg, { reason = 'recheck', now = Date.now() } = {}) {
+/** Telegram text for a state change (HTML), in the member's language (member.lang; opts.lang overrides). */
+export function eventMessage(event, member, cfg, { reason = 'recheck', now = Date.now(), lang = member?.lang } = {}) {
   if (!member) return null;
-  const T = `${fmtTokens(cfg.thresholdWei)} $LEEWAY`;
-  const W = `${cfg.windowHours} hours`;
-  const chains = cfg.launchChains.map((k) => CHAINS[k].name).join(' and ');
-  const low = member.windowMin == null ? '' : ` (lowest ${esc(fmtTokens(member.windowMin))}, now ${esc(fmtTokens(member.current ?? 0n))})`;
+  const t = tr(lang);
+  const threshold = esc(`${fmtTokens(cfg.thresholdWei)} $LEEWAY`);
+  const window = esc(t.n(cfg.windowHours, 'hour'));
+  const chains = esc(t.list(cfg.launchChains.map((k) => CHAINS[k].name)));
+  const low = member.windowMin == null ? '' : t('ev.low', { min: esc(fmtTokens(member.windowMin)), current: esc(fmtTokens(member.current ?? 0n)) });
   switch (event) {
-    case 'activated': return `<b>You're crew.</b> Your linked wallets held at least <b>${esc(T)}</b> together for the last ${esc(W)}. Crew perks are on: Wallet Watch for up to ${esc(cfg.crewTier.wallets)} wallets on ${esc(chains)} (/watch), agent alerts (/alerts) and agent profiles (/profile). Your tokens stay in your wallet; nothing is locked.`;
-    case 'grace': return [
-      '<b>Crew Pass: grace period.</b>',
-      `At some point in the last ${esc(W)} your linked wallets held less than ${esc(T)} together${low}.`,
-      `${graceLine(member, cfg, now)} Nothing to sign or send.`,
-    ].join('\n');
-    case 'paused': return [
-      '<b>Crew Pass paused.</b>',
-      REMOVAL_REASONS.has(reason)
-        ? 'A wallet the pass needed was unlinked or moved to another Telegram account, so the pass paused at once (the grace period is only for balance changes).'
-        : `Your linked wallets did not hold at least ${esc(T)} together for the whole last ${esc(W)}${low}.`,
-      `Crew perks are off. Watched wallets beyond the free tier are paused, not deleted. Hosted agent alerts stop; published agent profiles stay up but cannot be updated, so they show as expired when their statement runs out. The pass comes back by itself about ${esc(cfg.windowHours)} h after your linked wallets hold at least ${esc(T)} again (/status shows the countdown).`,
-    ].join('\n');
+    case 'activated': return t('ev.activated', { threshold, window, wallets: esc(cfg.crewTier.wallets), chains });
+    case 'grace': return t('ev.grace', { window, threshold, low, line: graceLine(member, cfg, now, lang) });
+    case 'paused': return t('ev.paused', {
+      why: REMOVAL_REASONS.has(reason) ? t('ev.pausedRemoval') : t('ev.pausedBelow', { threshold, window, low }),
+      hours: esc(cfg.windowHours), threshold,
+    });
     case 'resumed':
-    case 'recovered': return `<b>Crew Pass active again.</b> Your linked wallets held at least ${esc(T)} together for the last ${esc(W)}. Crew perks are back on, including every watched wallet up to ${esc(cfg.crewTier.wallets)} and hosted agent alerts.`;
-    case 'ended': return 'Your Crew Pass ended: no linked wallet backs it any more. Send /crew to link one.';
+    case 'recovered': return t('ev.recovered', { threshold, window, wallets: esc(cfg.crewTier.wallets) });
+    case 'ended': return t('ev.ended');
     default: return null;
   }
 }
 
 /**
- * Telegram texts about a wallet move (HTML). kind: 'notice' (to the member the wallet would leave), 'incoming' (to the
- * member it would join), 'done-from', 'done-to', 'cancelled' (to the member it would have joined).
+ * Telegram texts about a wallet move (HTML), in the receiving member's language (lang). kind: 'notice' (to the member
+ * the wallet would leave), 'incoming' (to the member it would join), 'done-from', 'done-to', 'cancelled' (to the member
+ * it would have joined).
  */
-export function moveMessage(kind, { address, effectiveAt = null, label = null, signToKeep = false } = {}) {
-  const w = `<code>${esc(maskAddr(address))}</code>`;
-  const who = label ? ` (${esc(label)})` : '';
+export function moveMessage(kind, { address, effectiveAt = null, label = null, signToKeep = false, lang = 'en' } = {}) {
+  const t = tr(lang);
+  const wallet = `<code>${esc(maskAddr(address))}</code>`;
+  const when = esc(utc(effectiveAt));
   switch (kind) {
-    case 'notice': return [
-      `<b>Wallet move requested.</b> Another Telegram account${who} signed in with your linked wallet ${w} and asked to link it.`,
-      `It stays yours and keeps backing your Crew Pass until <b>${esc(utc(effectiveAt))}</b>; then it moves to that account and your pass loses it.`,
-      signToKeep
-        ? 'It was linked from a Telegram account without a @username, so only a fresh signature from the wallet keeps it: to keep it, send /crew and sign in with it again before then. If you did not sign this, the wallet\'s keys may be compromised: move your funds to a safe wallet.'
-        : `To keep it, send <code>/keep ${esc(maskAddr(address))}</code> before then. If you did not sign this, the wallet's keys may be compromised: move your funds to a safe wallet.`,
-    ].join('\n');
-    case 'incoming': return `Wallet ${w} already backs another member's Crew Pass. It moves to your account on <b>${esc(utc(effectiveAt))}</b> unless that member keeps it, and it does not count for your pass until then.`;
-    case 'done-from': return `Wallet ${w} moved to another Telegram account after the notice period. It no longer backs your Crew Pass (/status).`;
-    case 'done-to': return `Wallet ${w} now backs your Crew Pass (/status).`;
-    case 'cancelled': return `The member who holds wallet ${w} kept it, so it was not linked to your account.`;
+    case 'notice': return t('mv.notice', {
+      who: label ? t('mv.who', { label: esc(label) }) : '', wallet, when,
+      keep: signToKeep ? t('mv.signToKeep') : t('mv.keep', { short: esc(maskAddr(address)) }),
+    });
+    case 'incoming': return t('mv.incoming', { wallet, when });
+    case 'done-from': return t('mv.doneFrom', { wallet });
+    case 'done-to': return t('mv.doneTo', { wallet });
+    case 'cancelled': return t('mv.cancelled', { wallet });
     default: return null;
   }
 }
@@ -205,7 +200,7 @@ async function applyDueMoves({ store, notify, log }) {
       if (!id) continue;
       ids.add(id);
       const m = store.getMember(id);
-      if (m && notify) await notify(m.chatId, moveMessage(kind, { address: d.address }));
+      if (m && notify) await notify(m.chatId, moveMessage(kind, { address: d.address, lang: m.lang }));
     }
   }
   return ids;

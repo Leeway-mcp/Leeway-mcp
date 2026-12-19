@@ -5,21 +5,16 @@
 // phrase, a key or a payment; reports are never shown, only the round's public status from its owner-signed program.
 import { TOKEN, burnSummary } from '../burns/snapshot.mjs';
 import {
-  CALLBACKS, EXPLORER, INSTALL, commas, LINKS, SAFETY, SECURITY_EMAIL, esc, fmtClock, fmtDate, fmtDateTime, fmtLeft, isTxHash, shortHash,
+  CALLBACKS, EXPLORER, INSTALL, LANG_CALLBACK, commas, LINKS, SECURITY_EMAIL, cb, esc, fmtClock, fmtDate, fmtDateTime, fmtLeft, isTxHash, shortHash,
   startKeyboard, url, versionCmp, wholeTokens,
 } from './lib.mjs';
+import { LANGS, LANG_NAMES, menuFor, siteLink, tr } from './i18n.mjs';
 
-/** The public commands, in menu order, with the BotFather menu descriptions (setMyCommands). */
-export const PUBLIC_MENU = Object.freeze([
-  ['start', 'welcome and quick links'],
-  ['burns', 'live $LEEWAY burns on Robinhood Chain'],
-  ['bounty', 'Break Leeway: status, prizes, how to report'],
-  ['release', 'latest leeway-mcp version and what is new'],
-  ['guard', 'Leeway Guard browser extension'],
-  ['faq', 'short answers to common questions'],
-  ['ca', '$LEEWAY contract address'],
-  ['help', 'all commands'],
-]);
+/** The public commands, in menu order, with the BotFather menu descriptions (setMyCommands; English). */
+export const PUBLIC_MENU_COMMANDS = Object.freeze(['start', 'burns', 'bounty', 'release', 'guard', 'faq', 'ca', 'help']);
+export const PUBLIC_MENU = Object.freeze(menuFor('en', PUBLIC_MENU_COMMANDS));
+/** The same menu per language: setMyCommands with language_code zh and ko (Telegram shows it to users of that language). */
+export const PUBLIC_MENUS = Object.freeze(Object.fromEntries(LANGS.map((l) => [l, Object.freeze(menuFor(l, PUBLIC_MENU_COMMANDS))])));
 export const PUBLIC_COMMANDS = Object.freeze(PUBLIC_MENU.map(([c]) => `/${c}`));
 /** Crew Pass commands of the full service (crew/bot.mjs): the bot-only service answers them with "coming soon". */
 export const CREW_ONLY = Object.freeze(['/crew', '/status', '/watch', '/watches', '/unwatch', '/threshold', '/alerts', '/profile', '/wallets', '/unlink', '/keep', '/privacy', '/delete', '/myid']);
@@ -41,54 +36,27 @@ export const CA_ALIASES = Object.freeze(['/ca', '/contract']);
  *                                (front.chatGuard; front.guard is the /guard command): every runner whose groups go through this front door runs the same guard
  */
 export function createPublicCommands({ sources, now = Date.now, buys = null, chatGuard = null }) {
-  const crewLine = () => (sources.crewLaunched()
-    ? `⛵ Crew Pass is live: ${LINKS.crew}`
-    : '⛵ Crew Pass: coming soon.');
+  const crewLine = (lang = 'en') => (sources.crewLaunched()
+    ? tr(lang)('pb.crewLine.live', { url: siteLink(LINKS.crew, lang) })
+    : tr(lang)('pb.crewLine.soon'));
 
-  function start() {
-    const text = [
-      '👋 <b>Welcome to Leeway</b>',
-      '',
-      'Leeway keeps AI agents\' money safe: spending limits in code, not in the prompt. It is an open-source MCP server that '
-        + 'checks, simulates and limits every payment your agent makes, plus <b>Leeway Guard</b>, a free browser extension that '
-        + 'shows what a transaction will really do before you sign.',
-      '',
-      '$LEEWAY is the community token, on Robinhood Chain.',
-      '',
-      'Tap a button, or try /burns · /bounty · /release · /guard · /faq · /help',
-      '',
-      SAFETY,
-    ].join('\n');
-    return { text, buttons: startKeyboard() };
+  function start(lang = 'en') {
+    const t = tr(lang);
+    return { text: t('pb.start', { safety: t('pb.safety') }), buttons: startKeyboard(lang) };
   }
 
-  function help() {
-    const text = [
-      '<b>Leeway bot</b> · commands',
-      '',
-      '/start · welcome and quick links',
-      '/burns · live $LEEWAY burns, with on-chain proof',
-      '/bounty · Break Leeway: status, prizes, how to report privately',
-      '/release · the latest leeway-mcp version and what is new',
-      '/guard · Leeway Guard, the browser extension',
-      '/faq · short answers to common questions',
-      '/ca · the $LEEWAY contract address (also /contract)',
-      '/help · this list',
-      '',
-      crewLine(),
-      'In groups I answer commands only, and say hi when mentioned.',
-      '',
-      `Website: ${LINKS.website} · Docs: ${LINKS.docs}`,
-    ].join('\n');
-    return { text, buttons: null };
+  function help(lang = 'en') {
+    return { text: tr(lang)('pb.help', { crewLine: crewLine(lang), website: siteLink(LINKS.website, lang), docs: LINKS.docs }), buttons: null };
   }
 
-  async function burns() {
+  async function burns(lang = 'en') {
+    const t = tr(lang);
+    const ledger = siteLink(LINKS.burns, lang);
     const r = await sources.burns();
     if (!r) {
       return {
-        text: `🔥 <b>$LEEWAY burns</b>\n\nI couldn't read the burns from Robinhood Chain right now. Please try again in a few minutes.\n\nLive ledger: ${LINKS.burns}`,
-        buttons: [[url('🔥 Burn ledger', LINKS.burns)]],
+        text: `${t('pb.burns.title')}\n\n${t('pb.burns.fail', { url: ledger })}`,
+        buttons: [[url(t('pb.burns.btnLedger'), ledger)]],
       };
     }
     const d = r.data;
@@ -96,182 +64,197 @@ export function createPublicCommands({ sources, now = Date.now, buys = null, cha
     const last = Array.isArray(d.burns) && d.burns.length ? d.burns[d.burns.length - 1] : null;
     const lastOk = last && /^\d{1,78}$/.test(String(last.amount || '')) && typeof last.time === 'string';
     const proof = lastOk && isTxHash(last.tx) ? `${EXPLORER}/tx/${last.tx}` : null;
-    const when = r.at ? `${fmtDate(r.at)}, ${fmtClock(r.at)}` : 'an unknown time';
+    const when = esc(r.at ? fmtDateTime(r.at, lang) : t('pb.burns.unknownTime'));
     const src = r.source === 'live'
-      ? `<i>Read live from Robinhood Chain${Number.isInteger(d.headBlock) ? ` at block ${esc(commas(d.headBlock))}` : ''}, ${esc(when)}.</i>`
-      : r.source === 'stale'
-        ? `<i>I couldn't reach the chain just now, so this is the last read (${esc(when)}).</i>`
-        : `<i>I couldn't reach the chain just now, so this is the last published snapshot (${esc(when)}).</i>`;
+      ? t('pb.burns.srcLive', { block: Number.isInteger(d.headBlock) ? t('pb.burns.atBlock', { block: esc(commas(d.headBlock)) }) : '', when })
+      : t(r.source === 'stale' ? 'pb.burns.srcStale' : 'pb.burns.srcSnapshot', { when });
     const lines = [
-      '🔥 <b>$LEEWAY burns</b>',
+      t('pb.burns.title'),
       '',
-      `Burned: <b>${esc(s.tokens)} $LEEWAY</b>`,
-      `Share of total supply: <b>${esc(s.pct)}</b>`,
-      `Burns: <b>${esc(s.count)}</b> transfers to <code>0x…dEaD</code>, an address nobody has the key to`,
+      t('pb.burns.burned', { tokens: esc(s.tokens) }),
+      t('pb.burns.share', { pct: esc(s.pct) }),
+      t('pb.burns.count', { count: esc(s.count) }),
     ];
     if (lastOk) {
-      lines.push(`Latest: <b>${esc(wholeTokens(last.amount))} $LEEWAY</b> on ${esc(fmtDate(last.time) || last.time.slice(0, 10))}`
-        + (proof ? ` · proof: <a href="${esc(proof)}">${esc(shortHash(last.tx))}</a>` : ''));
+      lines.push(t('pb.burns.latest', {
+        tokens: esc(wholeTokens(last.amount)), date: esc(fmtDate(last.time, lang) || last.time.slice(0, 10)),
+        proof: proof ? t('pb.burns.proof', { link: `<a href="${esc(proof)}">${esc(shortHash(last.tx))}</a>` }) : '',
+      }));
     }
-    lines.push('', src, '', `Every burn, with its transaction: ${LINKS.burns}`);
-    const buttons = [[url('🔥 Burn ledger', LINKS.burns), ...(proof ? [url('🔎 Latest proof', proof)] : [])]];
+    lines.push('', src, '', t('pb.burns.every', { url: ledger }));
+    const buttons = [[url(t('pb.burns.btnLedger'), ledger), ...(proof ? [url(t('pb.burns.btnProof'), proof)] : [])]];
     return { text: lines.join('\n'), buttons };
   }
 
-  function bounty() {
+  function bounty(lang = 'en') {
+    const t = tr(lang);
     const r = sources.round();
     const howTo = [
-      '<b>How to report (privately)</b>',
-      `GitHub private vulnerability reporting: ${LINKS.report}`,
-      `No GitHub? Email ${SECURITY_EMAIL} with SECURITY in the subject.`,
-      'Never post a bug in a chat or any public place, and never send it to anyone by DM.',
+      t('pb.bounty.howTitle'),
+      t('pb.bounty.howGithub', { url: LINKS.report }),
+      t('pb.bounty.howEmail', { email: SECURITY_EMAIL }),
+      t('pb.bounty.howNever'),
     ];
-    const buttons = [[url('🐛 Rules & leaderboard', LINKS.bounty)], [url('🔒 Report privately', LINKS.report)]];
+    const buttons = [[url(t('pb.bounty.btnRules'), LINKS.bounty)], [url(t('pb.bounty.btnReport'), LINKS.report)]];
     if (!r || r.none || r.error) {
-      const why = r?.error === 'unverified' ? 'I couldn\'t verify the owner-signed round program right now, so I won\'t quote it.' : 'The next round\'s dates are announced at launch.';
-      return { text: ['🐛 <b>Break Leeway</b> · the Leeway bug bounty', '', why, '', ...howTo, '', `Rules and status: ${LINKS.bounty}`].join('\n'), buttons };
+      const why = r?.error === 'unverified' ? t('pb.bounty.unverified') : t('pb.bounty.datesAtLaunch');
+      return { text: [t('pb.bounty.intro'), '', why, '', ...howTo, '', t('pb.bounty.rulesStatus', { url: LINKS.bounty })].join('\n'), buttons };
     }
     const p = r.program;
     const st = sources.roundStatusAt(r);
-    const t = now();
+    const tNow = now();
     const n = r.id.replace(/^round-/, '');
+    const dt = (x) => esc(fmtDateTime(x, lang));
     const statusLine = {
-      open: `Status: <b>🟢 Open</b> · closes ${esc(fmtDateTime(p.end))} (<b>${esc(fmtLeft(Date.parse(p.end) - t))} left</b>)`,
-      upcoming: `Status: <b>🕓 Upcoming</b> · opens ${esc(fmtDateTime(p.start))} (in ${esc(fmtLeft(Date.parse(p.start) - t))}), closes ${esc(fmtDateTime(p.end))}`,
-      closed: `Status: <b>🔒 Closed</b> since ${esc(fmtDateTime(p.end))} · triage, then the owner signs and publishes the final standings`,
-      none: '<b>Closed</b> · no valid findings',
-      winners: '<b>Closed</b> · the winners are signed and published',
-      soon: 'Dates are announced at launch.',
-    }[st.key] || esc(st.label);
+      open: () => t('pb.bounty.st.open', { end: dt(p.end), left: esc(fmtLeft(Date.parse(p.end) - tNow, lang)) }),
+      upcoming: () => t('pb.bounty.st.upcoming', { start: dt(p.start), in: esc(fmtLeft(Date.parse(p.start) - tNow, lang)), end: dt(p.end) }),
+      closed: () => t('pb.bounty.st.closed', { end: dt(p.end) }),
+      none: () => t('pb.bounty.st.none'),
+      winners: () => t('pb.bounty.st.winners'),
+      soon: () => t('pb.bounty.st.soon'),
+    }[st.key]?.() || esc(st.label);
     const prizes = ['first', 'second', 'third'].map((k, i) => `${MEDALS[i]} ${esc(commas(p.prizes[k]))}`).join(' · ');
     const pts = p.points;
     const lines = [
-      `🐛 <b>Break Leeway · Round ${esc(n)}</b>`,
+      t('pb.bounty.title', { n: esc(n) }),
       '',
       statusLine,
       '',
-      '<b>Prizes</b> (top 3 by points, in $LEEWAY):',
+      t('pb.bounty.prizes'),
       prizes,
-      `Points: critical ${esc(pts.critical)} · high ${esc(pts.high)} · medium ${esc(pts.medium)} · low ${esc(pts.low)}`
-        + (p.qualityBonusPct ? ` (+${esc(p.qualityBonusPct)}% with a working proof of concept and a suggested fix)` : ''),
-      ...(Array.isArray(p.scope) && p.scope.length ? [`Scope: ${esc(p.scope.join(', '))}`] : []),
-      'Test only on testnets and your own wallets.',
+      t('pb.bounty.points', {
+        critical: esc(pts.critical), high: esc(pts.high), medium: esc(pts.medium), low: esc(pts.low),
+        bonus: p.qualityBonusPct ? t('pb.bounty.bonus', { pct: esc(p.qualityBonusPct) }) : '',
+      }),
+      ...(Array.isArray(p.scope) && p.scope.length ? [t('pb.bounty.scope', { scope: esc(p.scope.join(', ')) })] : []),
+      t('pb.bounty.testOnly'),
       '',
       ...howTo,
       '',
-      `Rules and leaderboard: ${LINKS.bounty}`,
-      '<i>Read from the owner-signed round program (signature verified). Reports stay private: I never show them.</i>',
+      t('pb.bounty.rulesBoard', { url: LINKS.bounty }),
+      t('pb.bounty.signed'),
     ];
     return { text: lines.join('\n'), buttons };
   }
 
-  async function release() {
+  async function release(lang = 'en') {
+    const t = tr(lang);
     const r = await sources.release();
     if (!r) {
       return {
-        text: ['📦 <b>leeway-mcp</b>', '', 'I couldn\'t read the latest version from npm right now. Please try again in a few minutes.', '', 'Install or update:', `<code>${esc(INSTALL)}</code>`, '', `Releases: ${LINKS.releases}`].join('\n'),
-        buttons: [[url('📦 npm', LINKS.npm), url('📝 Releases', LINKS.releases)]],
+        text: ['📦 <b>leeway-mcp</b>', '', t('pb.release.fail'), '', t('pb.release.install'), `<code>${esc(INSTALL)}</code>`, '', t('pb.release.releases', { url: LINKS.releases })].join('\n'),
+        buttons: [[url('📦 npm', LINKS.npm), url(t('pb.release.btnReleases'), LINKS.releases)]],
       };
     }
     const v = r.value;
     const lines = [
-      `📦 <b>leeway-mcp ${esc(v.version)}</b>${v.date ? ` · released ${esc(fmtDate(`${v.date}T00:00:00Z`) || v.date)}` : ''}`,
+      `📦 <b>leeway-mcp ${esc(v.version)}</b>${v.date ? t('pb.release.released', { date: esc(fmtDate(`${v.date}T00:00:00Z`, lang) || v.date) }) : ''}`,
       ...(v.title ? [`<b>${esc(v.title)}</b>`] : []),
     ];
-    if (v.bullets.length) lines.push('', '<b>What\'s new</b>', ...v.bullets.map((b) => `• ${esc(b)}`));
-    lines.push('', 'Install or update:', `<code>${esc(INSTALL)}</code>`, '', `Release notes: ${esc(v.notesUrl)}`);
-    if (r.stale) lines.push('', `<i>npm didn't answer just now; this is what it said at ${esc(fmtClock(r.at))}.</i>`);
-    return { text: lines.join('\n'), buttons: [[url('📝 Release notes', v.notesUrl), url('📦 npm', LINKS.npm)], [url('📚 Setup guide', LINKS.docs)]] };
+    // the release title and the "what's new" lines are quoted from the English release notes, as published
+    if (v.bullets.length) lines.push('', t('pb.release.whatsNew'), ...v.bullets.map((b) => `• ${esc(b)}`));
+    lines.push('', t('pb.release.install'), `<code>${esc(INSTALL)}</code>`, '', t('pb.release.notes', { url: esc(v.notesUrl) }));
+    if (r.stale) lines.push('', t('pb.release.stale', { time: esc(fmtClock(r.at)) }));
+    return { text: lines.join('\n'), buttons: [[url(t('pb.release.btnNotes'), v.notesUrl), url('📦 npm', LINKS.npm)], [url(t('pb.release.btnSetup'), LINKS.docs)]] };
   }
 
-  function guard() {
+  function guard(lang = 'en') {
+    const t = tr(lang);
     const g = sources.guard();
-    const store = (name, v) => `${name}: live${v ? ` · store version ${esc(v)}` : ''}`;
+    const store = (name, v) => t('pb.guard.store', { name, version: v ? t('pb.guard.storeVersion', { version: esc(v) }) : '' });
     const storeMax = [g.chrome, g.firefox].filter(Boolean).sort(versionCmp).at(-1) || null;
     const lines = [
-      '🛡 <b>Leeway Guard</b> · free browser extension',
+      t('pb.guard.title'),
       '',
-      'Guard reads every transaction and signature request on any dApp, simulates it on live chain state and tells you what will '
-        + 'actually happen (tokens out and in, approvals, permits, look-alike addresses, sanctioned addresses) <b>before your wallet opens</b>. '
-        + 'You always make the final call.',
-      'Local, open source (MIT), no account, no telemetry. Works with MetaMask, Rabby, Coinbase Wallet and other browser wallets.',
+      t('pb.guard.what'),
+      t('pb.guard.local'),
       '',
-      '<b>Status</b>',
+      t('pb.guard.status'),
       store('Chrome', g.chrome),
       store('Firefox', g.firefox),
     ];
-    if (g.repo && storeMax && versionCmp(g.repo, storeMax) > 0) {
-      lines.push(`The open-source repo is at ${esc(g.repo)}; the stores get each new build after their review, so the store version can lag behind.`);
-    }
-    lines.push('Guard warns and explains; it is not a guarantee, and it does not check every chain.', '', `How it works: ${LINKS.guard}`);
-    return { text: lines.join('\n'), buttons: [[url('🧩 Add to Chrome', LINKS.chrome), url('🦊 Add to Firefox', LINKS.firefox)]] };
+    if (g.repo && storeMax && versionCmp(g.repo, storeMax) > 0) lines.push(t('pb.guard.lag', { repo: esc(g.repo) }));
+    lines.push(t('pb.guard.limits'), '', t('pb.guard.how', { url: siteLink(LINKS.guard, lang) }));
+    return { text: lines.join('\n'), buttons: [[url(t('pb.guard.btnChrome'), LINKS.chrome), url(t('pb.guard.btnFirefox'), LINKS.firefox)]] };
   }
 
-  function faq() {
-    const q = (n, a) => `<b>${n}</b>\n${a}`;
+  function faq(lang = 'en') {
+    const t = tr(lang);
+    const q = (n) => `<b>${t(`pb.faq.q${n}`)}</b>\n`;
+    const access = sources.crewLaunched() ? t('pb.faq.accessLive', { url: siteLink(LINKS.crew, lang) }) : t('pb.faq.accessSoon');
     const text = [
-      '❓ <b>Leeway FAQ</b>',
+      t('pb.faq.title'),
       '',
-      q('What is Leeway?', 'An open-source (MIT) MCP server that gives AI agents a guarded wallet: daily and per-payment limits, risk scans, a simulation before anything is signed, and human approval above your thresholds, all enforced in code. Leeway Guard brings the same checks to your browser. Both are free.'),
+      q(1) + t('pb.faq.a1'),
       '',
-      q('Is it audited?', 'Not by an outside audit firm yet. Every release goes through internal red-team reviews, and the public bug bounty, Break Leeway, is open to everyone: /bounty'),
+      q(2) + t('pb.faq.a2'),
       '',
-      q('Does Leeway hold my keys?', 'No. Leeway runs on your own machine, and Guard runs in your own browser. Your keys stay with you; the team never sees, stores or asks for them.'),
+      q(3) + t('pb.faq.a3'),
       '',
-      q('Hardware wallets?', 'Yes, through a browser wallet extension: connect your Ledger or Trezor to MetaMask, Rabby or a similar wallet, and Guard checks each request before your wallet asks the device to sign.'),
+      q(4) + t('pb.faq.a4'),
       '',
-      q('Found a bug?', `Report it privately: ${LINKS.report} (or ${SECURITY_EMAIL}). Please don't post it in a chat. Valid security reports can win in Break Leeway.`),
+      q(5) + t('pb.faq.a5', { url: LINKS.report, email: SECURITY_EMAIL }),
       '',
-      q('What is $LEEWAY for?', `Access: ${sources.crewLaunched() ? `Crew Pass, holder access to hosted Leeway features (${LINKS.crew})` : 'Crew Pass, holder access to hosted Leeway features, coming soon'}. Burns: hosted services will be paid by burning, and every burn is public (/burns). Bounty: Break Leeway prizes are paid in $LEEWAY. There are no holder rewards, no staking and no payouts. Leeway and Guard never need the token.`),
+      q(6) + t('pb.faq.a6', { access }),
       '',
-      q('Where do I follow Leeway?', `Channel: ${LINKS.channel} · X: ${LINKS.x} · Website: ${LINKS.website}`),
+      q(7) + t('pb.faq.a7', { channel: LINKS.channel, x: LINKS.x, website: siteLink(LINKS.website, lang) }),
       '',
-      SAFETY,
+      t('pb.safety'),
     ].join('\n');
-    return { text, buttons: [[url('📚 Docs', LINKS.docs), url('🪙 Token page', LINKS.token)]] };
+    return { text, buttons: [[url(t('kb.docs'), LINKS.docs), url(t('pb.faq.btnToken'), LINKS.token)]] };
   }
 
   /** /ca and /contract (and a bare "ca" in a group): the token contract, in a code block so it copies with one tap. */
-  function contract() {
+  function contract(lang = 'en') {
+    const t = tr(lang);
     const text = [
-      '📜 <b>$LEEWAY contract</b>',
+      t('pb.ca.title'),
       '',
       `<code>${TOKEN}</code>`,
       '',
       'Robinhood Chain · Uniswap v4 (ETH)',
-      `<a href="${LINKS.tokenOnChain}">Blockscout</a> · <a href="${LINKS.chart}">Chart</a> · <a href="${LINKS.token}">leeway.icu/token.html</a>`,
+      `<a href="${LINKS.tokenOnChain}">Blockscout</a> · <a href="${LINKS.chart}">${t('pb.ca.chart')}</a> · <a href="${LINKS.token}">leeway.icu/token.html</a>`,
       '',
-      '🛡 Always check the address here or on leeway.icu. Admins never DM first.',
+      t('pb.ca.check'),
     ].join('\n');
     return { text, buttons: null };
   }
 
   /** The Crew Pass button and the Crew Pass commands of the full service, while this bot runs alone. */
-  function crewSoon() {
+  function crewSoon(lang = 'en') {
+    const t = tr(lang);
+    const crew = siteLink(LINKS.crew, lang);
     return sources.crewLaunched()
-      ? { text: `⛵ <b>Crew Pass</b>\n\nCrew Pass is live. The rules and the join page: ${LINKS.crew}\n\n${SAFETY}`, buttons: [[url('⛵ Crew Pass', LINKS.crew)]] }
-      : { text: `⛵ <b>Crew Pass</b> is coming soon.\n\nFollow ${LINKS.channel} for the launch. Until then: /help\n\n${SAFETY}`, buttons: null };
+      ? { text: t('pb.crew.live', { url: crew, safety: t('pb.safety') }), buttons: [[url(t('kb.crew'), crew)]] }
+      : { text: t('pb.crew.soon', { channel: LINKS.channel, safety: t('pb.safety') }), buttons: null };
+  }
+
+  /** /lang: how the language is chosen, and a button per language that shows /start in it (stateless: nothing is kept). */
+  function lang(langNow = 'en') {
+    return { text: tr(langNow)('pb.lang'), buttons: [LANGS.map((l) => cb(LANG_NAMES[l], `pb:lang:${l}`))] };
   }
 
   /**
    * An inline button press. -> { toast, alert, out } (out = a reply for the same chat, or null). The Crew Pass button
    * answers "coming soon" as a popup while the launch switch is off and sends nothing to the chat.
    */
-  async function onCallback(data) {
-    if (data === CALLBACKS.burns) return { out: await burns() };
-    if (data === CALLBACKS.bounty) return { out: bounty() };
-    if (data === CALLBACKS.faq) return { out: faq() };
-    if (data === CALLBACKS.help) return { out: help() };
+  async function onCallback(data, langNow = 'en') {
+    if (data === CALLBACKS.burns) return { out: await burns(langNow) };
+    if (data === CALLBACKS.bounty) return { out: bounty(langNow) };
+    if (data === CALLBACKS.faq) return { out: faq(langNow) };
+    if (data === CALLBACKS.help) return { out: help(langNow) };
     if (data === CALLBACKS.crew) {
-      if (!sources.crewLaunched()) return { toast: '⛵ Crew Pass is coming soon. Follow t.me/leewaymcp for the launch.', alert: true, out: null };
-      return { out: crewSoon() };
+      if (!sources.crewLaunched()) return { toast: tr(langNow)('pb.crew.toast'), alert: true, out: null };
+      return { out: crewSoon(langNow) };
     }
+    const l = LANG_CALLBACK.exec(String(data));
+    if (l) return { out: start(l[1]) };
     return null;
   }
 
-  const commands = { '/start': start, '/help': help, '/burns': burns, '/bounty': bounty, '/release': release, '/guard': guard, '/faq': faq, '/ca': contract, '/contract': contract };
-  /** "/start burns" (a deep link t.me/LeewayProBot?start=burns) opens that command. */
-  const startPayload = (arg) => (/^(burns|bounty|release|guard|faq|help|ca)$/.test(String(arg || '').trim()) ? commands[`/${arg.trim()}`] : null);
+  const commands = { '/start': start, '/help': help, '/burns': burns, '/bounty': bounty, '/release': release, '/guard': guard, '/faq': faq, '/ca': contract, '/contract': contract, '/lang': lang };
+  /** "/start burns" (a deep link t.me/LeewayProBot?start=burns) opens that command. -> (lang) => reply, or null. */
+  const startPayload = (arg) => (/^(burns|bounty|release|guard|faq|help|ca|lang)$/.test(String(arg || '').trim()) ? commands[`/${arg.trim()}`] : null);
 
-  return { commands, start, help, burns, bounty, release, guard, faq, contract, crewSoon, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched(), buys, chatGuard };
+  return { commands, start, help, burns, bounty, release, guard, faq, contract, crewSoon, lang, onCallback, startPayload, crewLine, crewLaunched: () => sources.crewLaunched(), buys, chatGuard };
 }

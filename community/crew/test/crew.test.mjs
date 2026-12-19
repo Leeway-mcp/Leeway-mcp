@@ -546,7 +546,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null, launched = 
   check('watch ids are unique and not sequential', new Set(ids).size === 10 && ids.some((x, i) => i && x !== ids[i - 1] + 1));
   let base = s.listActiveWatches('base');
   const crewBase = base.filter((x) => x.memberId === crew.id);
-  check('listActiveWatches(chain): exact shape {watchId, memberId, chatId, address, chain, rules:{largeOutflowUsd}}', base.length === 11 && Object.keys(crewBase[0]).sort().join() === 'address,chain,chatId,memberId,rules,watchId' && crewBase[0].chatId === 5002 && typeof crewBase[0].chatId === 'number' && crewBase[0].rules.largeOutflowUsd === 250 && Object.keys(crewBase[0].rules).join() === 'largeOutflowUsd');
+  check('listActiveWatches(chain): exact shape {watchId, memberId, chatId, address, chain, rules:{largeOutflowUsd}, lang}', base.length === 11 && Object.keys(crewBase[0]).sort().join() === 'address,chain,chatId,lang,memberId,rules,watchId' && crewBase[0].lang === 'en' && crewBase[0].chatId === 5002 && typeof crewBase[0].chatId === 'number' && crewBase[0].rules.largeOutflowUsd === 250 && Object.keys(crewBase[0].rules).join() === 'largeOutflowUsd');
   check('listActiveWatches: per chain (robinhood has the crew watches only)', s.listActiveWatches('robinhood').length === 10 && s.listActiveWatches('ethereum').length === 0 && s.listActiveWatches('nonsense').length === 0);
   s.setPass(crew.id, { state: 'grace', graceEnds: w.now() + 3600_000 });
   check('grace keeps every crew watch active until graceEnds', s.listActiveWatches('base').filter((x) => x.memberId === crew.id).length === 10 && s.isCrew(s.getMember(crew.id)));

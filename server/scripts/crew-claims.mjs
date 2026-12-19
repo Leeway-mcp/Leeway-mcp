@@ -108,6 +108,7 @@ export function applyLaunch(html, launched) {
 export const TOKEN_ADDRESS = '0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986';
 /** Key facts both privacy texts must state (bot /privacy and privacy.html#crew), as patterns over plain text. */
 export const PRIVACY_FACTS = Object.freeze([
+  ['your language', /your language/i],
   ['Telegram user id', /Telegram user id/i], ['the wallets you link', /wallets you link/i], ['Watch memory: up to 50 addresses', /up to 50 addresses/i],
   ['90 days', /90 days/i], ['the last ETH balance', /last ETH balance/i], ['the time Telegram reported a block', /blocked the bot/i],
   ['the @username or first name with the join link', /@?username or first name/i], ['join links deleted within two hours', /deleted within two hours/i],
