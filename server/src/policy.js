@@ -14,7 +14,7 @@ import { policyFileFromEnv, applyRules, normAction, normIndexFacts, entryContext
 import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, rosterEntryProblem, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
-import { rosterVersionOk } from './teamlog.js';
+import { rosterVersionOk, CUTOVER_KIND } from './teamlog.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { sessionLeftText } from './sessiontext.js';
@@ -292,7 +292,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], keyRequests: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -640,8 +640,12 @@ function ingest(c, line, off = 0, end = 0) {
   if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (rosterVersionOk(e.version)) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at, entry: typeof e.hash === 'string' ? e.hash : null }; const { prev, ...rest } = e; teamPush(c, e, rest); c.valid++; c.last = e; return; }
   // the owner's deny veto setting (team.js recordDenyVeto: signed with the owner key, bound to this ledger): kept for
   // team.js ownerVetoSetting, which checks it; and the nonce that gives an empty ledger a first entry before a first roster
-  if (e?.kind === 'team_deny_veto') { c.vetoLog.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, veto: e.veto, ledgerTip: e.ledgerTip ?? null, proof: e.proof ?? null }); c.valid++; c.last = e; return; }
+  // (also kept with the team entries: the roster check counts a change with the veto in force where it sits, 1.5.3)
+  if (e?.kind === 'team_deny_veto') { c.vetoLog.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, veto: e.veto, ledgerTip: e.ledgerTip ?? null, proof: e.proof ?? null }); teamPush(c, e, { kind: e.kind, seq: e.seq, at: e.at, veto: e.veto, ledgerTip: e.ledgerTip ?? null, proof: e.proof ?? null }); c.valid++; c.last = e; return; }
   if (e?.kind === 'roster_nonce') { c.valid++; c.last = e; return; }
+  // the roster cut-over (teamlog.js CUTOVER_KIND, written by appendEntry and ensureRosterCutover): 1.5.2-format roster
+  // entries count only before the first one. Only the first is kept; its position is all that is read
+  if (e?.kind === CUTOVER_KIND) { if (!c.cutover) { c.cutover = { seq: e.seq, at: e.at }; teamPush(c, e, { kind: e.kind, seq: e.seq, at: e.at }); } c.valid++; c.last = e; return; }
   // a refused vote (expired or decided request, replay, unknown approver, bad signature): not a spend; the team log shows it
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
@@ -899,8 +903,19 @@ function fitEntry(entry) {
   return { ...e, truncated: [...cut].sort(), prev };
 }
 
+// The roster cut-over (1.5.3, review r8): the first time this version writes to a ledger (or starts on it,
+// ensureRosterCutover), a `roster_cutover` entry goes in first, so that roster entries in the format of 1.5.2 and earlier
+// (which name no ledger entry and could be copied in from another ledger of the same owner) count only before it
+// (teamlog.js walkTeamEntries). Not on a ledger whose chain fails, that went backwards or ends in an unterminated line:
+// the next write that can carries it.
+function cutoverDue(c = sync()) {
+  if (c.cutover || !c.chainOk || c.pend || c.vN !== c.lines) return false;
+  return !rewindOf(c, readMark()).rewound; // never ledgerRewind() here (see appendEntry)
+}
+const cutoverBody = (c, at) => ({ at, day: dayOf(at), kind: CUTOVER_KIND, ledgerTip: c.lines ? { seq: c.tip.seq, hash: c.tip.hash } : null, note: 'from here on, roster entries in the format of leeway-mcp 1.5.2 or earlier do not count' });
 // Appends one entry as a single line, chained to the last one. Callers hold the lock.
 function appendEntry(body) {
+  if (body?.kind !== CUTOVER_KIND && cutoverDue()) appendEntry(cutoverBody(sync(), typeof body?.at === 'string' ? body.at : new Date().toISOString()));
   const c = sync();
   const last = c.lines ? c.tip : null; // the last line's seq and hash (a bad last line: see tipAfter)
   // while the ledger has gone backwards the head marker stays where it is: entries written meanwhile (denials, for one)
@@ -1996,6 +2011,8 @@ export function recordRosterChange(entry, now = Date.now()) {
     // roster before it (its request and key-signed votes already in the ledger) or signed with the owner key. Checked here,
     // whoever calls this, so an in-process call cannot anchor a roster nobody approved (team.js rosterEntryProblem)
     const { seq: _seq, prev: _prev, hash: _hash, ...body } = entry;
+    // the cut-over goes in before the check, so the check sees the seq this entry gets
+    if (cutoverDue()) appendEntry(cutoverBody(sync(), at));
     const c = sync();
     const why = rosterEntryProblem({ at, day: dayOf(at), ...body, seq: (c.lines ? c.tip.seq : 0) + 1 });
     if (why) throw new Error(why);
@@ -2018,6 +2035,23 @@ export function openLedgerForRoster(now = Date.now()) {
     return appendEntry({ at, day: dayOf(at), kind: 'roster_nonce', nonce: randomBytes(32).toString('hex') });
   });
 }
+/**
+ * The roster cut-over at a server start (index.js): writes the ledger's `roster_cutover` entry when it has none yet, the
+ * first start of 1.5.3 on it (a write before that start already carries it: appendEntry). Returns {seq, written}, or null
+ * when it cannot be written now (the ledger fails verification or went backwards: the next write that can carries it).
+ */
+export function ensureRosterCutover(now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const c = sync();
+    if (c.cutover) return { seq: c.cutover.seq, written: false };
+    if (!cutoverDue(c)) return null;
+    const e = appendEntry(cutoverBody(c, new Date(now).toISOString()));
+    return { seq: e.seq, written: true };
+  });
+}
+/** The ledger's roster cut-over ({seq, at}: its first roster_cutover entry), or null. */
+export const ledgerCutover = () => sync().cutover ?? null;
 /** The owner's deny veto settings in the ledger (team_deny_veto), in order; team.js checks their signatures. */
 export const ledgerVetoRecords = () => sync().vetoLog;
 /** Records the owner's deny veto setting (team.js recordDenyVeto checked its signature); throws when the ledger cannot be written. */

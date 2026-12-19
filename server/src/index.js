@@ -103,8 +103,8 @@ import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
-import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, nothingApprovedText, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, vetoText, vetoStartWarning, recordDenyVeto } from './team.js';
-import { recordApproverEvent, ledgerSnapshot } from './policy.js';
+import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, nothingApprovedText, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, vetoText, vetoStartWarning, recordDenyVeto, rosterLegacyNote, rosterToRebind, walkDenyVeto } from './team.js';
+import { recordApproverEvent, ledgerSnapshot, ensureRosterCutover } from './policy.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf, printable, printableText, terminalJson } from './teamlog.js';
 import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
@@ -126,7 +126,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 const TEAM_SIGN_USAGE = [
   'usage: leeway-mcp team sign [--entry <ledger entry>]',
   '  owner only, in your own terminal: when the team roster chain does not verify (`leeway-mcp team log`, `doctor`), records',
@@ -199,6 +199,10 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
     console.error(`${prefix} refusing to start: the owner state (${ownerStateFile}) cannot be verified, read or written: ${e.message}`);
     process.exit(1);
   }
+  // the roster cut-over (1.5.3): the first start on a ledger records it, so that roster entries in the format of 1.5.2 and
+  // earlier count only before it. Best effort: a ledger that fails verification or went backwards gets it at the next
+  // write that can carry it (policy.js appendEntry), and is said at start anyway
+  try { ensureRosterCutover(); } catch (e) { console.error(`${prefix} warning: the roster cut-over could not be recorded in the ledger now (${printable(e.message)}); the next write records it`); }
 }
 // The roster problems this process has sent to the owner's channels: each one once per process, so the owner is alerted at
 // every start while the problem lasts. Nothing on disk decides it (a file the agent can write must never mute an alert)
@@ -233,6 +237,10 @@ function ownerStateStartup(logRaw) {
     // sent to the owner's channels at every start while the problem lasts (a security condition: repeats are acceptable)
     if (!rosterAlerted.has(rs)) { rosterAlerted.add(rs); notifyOwner({ html: `<b>Leeway · team roster</b>\n${printableText(rs).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [printableText(rs)] } }).catch(() => {}); }
   }
+  // a roster in force that rests on 1.5.2-format entries written before the cut-over (team.js): a note at every start (not
+  // a WARNING: an honest upgraded team), until the owner rebinds it with `team sign --rebind`; doctor shows it yellow
+  const ln = rosterLegacyNote();
+  if (ln) logf(`NOTE: ${ln}`);
   // LEEWAY_QUORUM_DENY_VETO=off that the owner has not confirmed (team.js): ignored, and said at every start
   const vw = vetoStartWarning();
   if (vw) logf(`WARNING: ${vw}`);
@@ -259,7 +267,7 @@ const requestLines = (a) => approvalLines(a, formats.cli).slice(1).filter((l) =>
 const showRequest = (id) => {
   const a = getApproval(id);
   if (!a) throw new Error(`no approval with id ${id}`);
-  console.error(`${a.id}  ${a.status}\n  ${requestLines(a).join('\n  ')}${a.quorum ? `\n  quorum: ${a.quorum.progress}` : ''}`);
+  console.error(`${a.id}  ${a.status}\n  ${requestLines(a).map(printable).join('\n  ')}${a.quorum ? `\n  quorum: ${printable(a.quorum.progress)}` : ''}`);
   if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
 };
 // With an owner key, approving and granting from the CLI needs the owner passphrase, typed in a terminal.
@@ -296,7 +304,7 @@ const remoteSigner = async () => {
   return signers;
 };
 // the request as the server shows it, before the passphrase is typed and the vote signed
-const showRemote = (r) => { console.error(`${r.id}  ${r.status}\n  ${requestLines(r).join('\n  ')}${r.quorum ? `\n  quorum: ${r.quorum.progress}` : ''}`); if (r.status !== 'pending') throw new Error(`approval ${r.id} is already ${r.status}`); };
+const showRemote = (r) => { console.error(`${printable(r.id)}  ${printable(r.status)}\n  ${requestLines(r).map(printable).join('\n  ')}${r.quorum ? `\n  quorum: ${printable(r.quorum.progress)}` : ''}`); if (r.status !== 'pending') throw new Error(`approval ${r.id} is already ${r.status}`); };
 
 // Distributed-team grants (LEEWAY_TEAM_GRANTS=preview, teamgrants.js): proposals, votes and revocations, each signed with
 // the approver's own key, here (on the server) or on the approver's machine (--server). Only reached with the preview on.
@@ -414,12 +422,15 @@ switch (cmd) {
     break;
   }
   case 'approvals': {
+    // a request's summary and lines carry text the agent wrote (a roster change names the new approver): printed safely,
+    // one line each (a line break in that text is shown as \u000a, never as a line of its own)
+    const say = (l) => console.log(printable(l));
     if (remoteServer()) {
       try {
         const [me] = await remoteSigner();
         const r = await remotePending(remoteServer(), me);
         if (!r.pending.length) console.log(`No pending approval requests on ${remoteServer()}.`);
-        for (const a of r.pending) { console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : ''}${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`); for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) console.log(`    ${l}`); }
+        for (const a of r.pending) { say(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : ''}${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`); for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) say(`    ${l}`); }
       } catch (e) { console.error(e.message); process.exit(1); }
       break;
     }
@@ -428,9 +439,10 @@ switch (cmd) {
     try { items = listApprovals(); } catch (e) { console.error(e.message); process.exit(1); }
     if (!items.length) console.log('No approval requests.');
     for (const a of items) {
-      console.log(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.status).padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}${a.not_usable ? `\n    not usable: ${a.not_usable}` : ''}`);
+      say(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.status).padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}`);
+      if (a.not_usable) say(`    not usable: ${a.not_usable}`);
       // pending requests: the same detail lines as the notifications (Out / In, allowances, risk, why)
-      if (a.status === 'pending') for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) console.log(`    ${l}`);
+      if (a.status === 'pending') for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) say(`    ${l}`);
     }
     break;
   }
@@ -442,7 +454,7 @@ switch (cmd) {
         // one signed vote per --as approver, each signed on this machine and sent to the team server
         let a = null;
         for (const me of await remoteSigner()) a = await remoteVote(remoteServer(), me, 'approvals', argv[1].toUpperCase(), cmd, { show: cmd === 'approve' ? showRemote : () => {} });
-        console.log(`${a.id} ${a.status}: ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}${a.status === 'approved' && a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
+        console.log(printable(`${a.id} ${a.status}: ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}${a.status === 'approved' && a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`));
         break;
       }
       if (teamEnabled()) {
@@ -457,7 +469,7 @@ switch (cmd) {
         let a = null;
         if (!signers.length) a = decide(argv[1], cmd, 'cli', {});
         for (const s of signers) a = decide(argv[1], cmd, `cli:${s.id}`, { signer: s.key, approver: s.id });
-        console.log(`${a.id} ${a.status}: ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}${a.status === 'approved' && a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
+        console.log(printable(`${a.id} ${a.status}: ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}${a.status === 'approved' && a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`));
         break;
       }
       if (cmd === 'approve') ownerGate('approve');
@@ -465,7 +477,7 @@ switch (cmd) {
       if (cmd === 'approve' && ownerKeyConfigured()) showRequest(argv[1]);
       const signer = cmd === 'approve' ? await ownerSigner() : null;
       const a = decide(argv[1], cmd, 'cli', { signer });
-      console.log(`${a.id} ${a.status}: ${a.summary}${a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
+      console.log(printable(`${a.id} ${a.status}: ${a.summary}${a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`));
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
@@ -1130,7 +1142,7 @@ switch (cmd) {
     const proposeLocally = async (change) => {
       const signers = await approverSigners();
       const r = await proposeRoster(change, { by: signers.length ? `cli:${signers.map((x) => x.id).join(',')}` : 'cli', ttlMin: opt('ttl') });
-      console.log(`Roster change ${r.id} proposed: ${r.summary}\n  needs: ${r.quorum?.progress ?? '?'}\n  notified: ${r.notified_via.join(', ')} · expires ${r.expires_at.slice(0, 16).replace('T', ' ')} UTC`);
+      console.log(`Roster change ${printable(r.id)} proposed: ${printable(r.summary)}\n  needs: ${r.quorum?.progress ?? '?'}\n  notified: ${r.notified_via.join(', ')} · expires ${r.expires_at.slice(0, 16).replace('T', ' ')} UTC`);
       let a = r;
       for (const sg of signers) a = decide(r.id, 'approve', `cli:${sg.id}`, { signer: sg.key, approver: sg.id });
       if (a.status === 'approved') console.log(`Applied: roster v${a.roster?.version ?? '?'} (quorum ${a.quorum.progress})`);
@@ -1139,7 +1151,7 @@ switch (cmd) {
     const proposeRemotely = async (change) => {
       const [me, ...rest] = await remoteSigner();
       const r = await remotePropose(remoteServer(), me, change, opt('ttl'));
-      console.log(`Roster change ${r.id} proposed on ${remoteServer()}: ${r.summary}\n  needs: ${r.quorum?.progress ?? '?'}`);
+      console.log(`Roster change ${printable(r.id)} proposed on ${printable(remoteServer())}: ${printable(r.summary)}\n  needs: ${r.quorum?.progress ?? '?'}`);
       let a = r;
       for (const sg of [me, ...rest]) a = await remoteVote(remoteServer(), sg, 'approvals', r.id, 'approve');
       console.log(a.status === 'approved' ? `Applied: roster v${a.roster?.version ?? '?'}` : `${a.status}: ${a.quorum?.progress ?? ''}. Other approvers vote with \`leeway-mcp approve ${a.id} --as <approver> --server ${remoteServer()}\``);
@@ -1162,7 +1174,11 @@ switch (cmd) {
           const say = (l) => console.error(printable(l));
           say(`About to sign roster v${pv.version} (the first roster of this ledger) with the owner key in force:`);
           say(`    quorum ${pv.quorum}`);
-          for (const a of pv.approvers) say(`    ${a.id.padEnd(16)} key ${approverFingerprint(a.publicKey)}${a.telegram ? `  telegram ${a.telegram}` : ''}  roles ${a.roles.length ? a.roles.join(',') : 'none'}`);
+          for (const a of pv.approvers) say(`    ${a.id.padEnd(16)} key ${approverFingerprint(a.publicKey)}${a.telegram ? `  telegram ${a.telegram}` : ''}  roles ${a.roles.length ? a.roles.join(',') : 'none'}  ${a.fromFile ? `FROM THE FILE ${pv.file}` : 'from --approver'}`);
+          // approvers taken from an approver file already at the roster path (a 0.9 registry): anything running as your OS
+          // user can have written it, so they are named
+          const fromFile = pv.approvers.filter((a) => a.fromFile);
+          if (fromFile.length) say(`${fromFile.length} approver(s) come from the approver file already at ${pv.file} (a 0.9 registry), not from --approver: ${fromFile.map((a) => a.id).join(', ')}. If you did not register them yourself, stop: remove that file (or the approver) first.`);
           if (pv.supersedes.length) say(`It supersedes ${pv.supersedes.length} roster entr${pv.supersedes.length === 1 ? 'y' : 'ies'} already in the ledger that no roster approved by your owner key leads to: ${pv.supersedes.map((x) => `v${x.version} (ledger entry ${x.seq})`).join(', ')}. Those never count again.`);
           say('Sign only if every approver is someone you add, with the key they gave you (compare the fingerprints with `leeway-mcp approver-key show <id>` on their machine).');
         }
@@ -1177,11 +1193,30 @@ switch (cmd) {
         // Every line shown carries ledger text: printed safely (teamlog.js printable)
         ownerGate('team sign');
         const otherKeys = historyOwnerKeys(ownerEval?.history, ownerPublicKeyB64());
-        const s = rosterToSign({ otherKeys });
-        if (!s.problem) { console.log(`The roster chain verifies (roster v${s.base.version}): nothing to sign.`); break; }
         const say = (l) => console.error(printable(l));
         const fp = approverFingerprint;
-        const showRoster = (r) => { say(`    quorum ${r.quorum || '(none)'}`); for (const a of r.approvers) say(`    ${a.id.padEnd(16)} ${a.disabled ? 'disabled ' : 'active   '} key ${fp(a.publicKey)}${a.telegram ? `  telegram ${a.telegram}` : ''}  roles ${a.roles?.length ? a.roles.join(',') : 'none'}`); };
+        const showRoster = (r, origin = null) => { say(`    quorum ${r.quorum || '(none)'}`); for (const a of r.approvers) say(`    ${a.id.padEnd(16)} ${a.disabled ? 'disabled ' : 'active   '} key ${fp(a.publicKey)}${a.telegram ? `  telegram ${a.telegram}` : ''}  roles ${a.roles?.length ? a.roles.join(',') : 'none'}${origin ? `  · ${origin(a)}` : ''}`); };
+        if (argv.includes('--rebind')) {
+          // 1.5.3, review r8: the roster in force signed again, bound to this ledger. Shown in full before the passphrase:
+          // every approver with key, roles and where they entered the chain, the quorum, and how each roster entry it rests
+          // on counted (a 1.5.2-format entry cannot be told apart from one copied in from another ledger of yours before
+          // the cut-over: that is what the owner checks here)
+          if (opt('entry') != null) throw new Error('team sign --rebind signs the roster in force: --entry does not apply');
+          const b = rosterToRebind({ otherKeys });
+          const placeOf = (x) => `ledger entry ${x.seq}${x.at ? `, ${String(x.at).slice(0, 16).replace('T', ' ')} UTC` : ''}`;
+          say(`The roster chain verifies. Roster in force: v${b.roster.version} (ledger entry ${b.roster.seq})${b.provenance.legacy ? ', resting on roster entries in the format of Leeway 1.5.2 or earlier' : ', already bound to this ledger'}:`);
+          showRoster(b.roster, (a) => { const o = b.origins.get(a.id); return o ? `in the chain since roster v${o.version} (${placeOf(o)})${o.format === 1 ? ', 1.5.2 format' : ''}` : 'origin not found in the chain'; });
+          say('Where it comes from (each roster entry it rests on, oldest first):');
+          for (const x of b.provenance.entries) say(`    v${x.version} (${placeOf(x)}${x.by ? `, by ${x.by}` : ''}): ${x.how}`);
+          say(b.cutover ? `Roster cut-over of this ledger: ledger entry ${b.cutover.seq}${b.cutover.at ? ` (${String(b.cutover.at).slice(0, 16).replace('T', ' ')} UTC)` : ''}, the first time leeway-mcp 1.5.3 ran on it. Entries in the 1.5.2 format count only before it; one of them copied in from another state folder of yours BEFORE that point would look exactly like yours.` : 'This ledger has no roster cut-over yet.');
+          say(`About to sign roster v${b.nextVersion} with the owner key in force: the approvers and quorum above, bound to this ledger (it follows roster entry ${b.base.seq} and names ledger entry ${b.tip?.seq ?? '?'}, the last entry now). After it, no roster entry in the 1.5.2 format counts again on this ledger.`);
+          say('Sign only if every approver is someone you added, with the key they gave you (compare the fingerprints with `leeway-mcp approver-key show <id>` on their machine), and the quorum is yours. If not, do not sign: stop the agent first (docs/AGENT_PROOF.md), then `leeway-mcp team sign --entry` or `team init --replace`.');
+          const r = signRoster({ signer: await ownerSigner(), rebind: true, expectBase: b.base.seq, by: 'cli' });
+          console.log(printableText(`Roster v${r.version} signed with the owner key, bound to this ledger (the approvers and quorum of v${r.from.version}): ${r.file}\n  hash ${r.hash}\n  quorum ${r.quorum}\n  approvers ${r.approvers.join(', ')}\n  ledger entry ${r.seq}. Restart the server.`));
+          break;
+        }
+        const s = rosterToSign({ otherKeys });
+        if (!s.problem) { console.log(`The roster chain verifies (roster v${s.base.version}): nothing to sign.${rosterLegacyNote() ? ' It rests on roster entries in the format of Leeway 1.5.2 or earlier: to check it and bind it to this ledger, run `leeway-mcp team sign --rebind`.' : ' To sign it again bound to this ledger anyway: `leeway-mcp team sign --rebind`.'}`); break; }
         // where a roster entry is against the team's last approved roster
         const where = (seq) => (!s.from ? `ledger entry ${seq}; no roster is approved by the owner key in force` : seq === s.from.seq ? `ledger entry ${seq}: the last approved roster` : `ledger entry ${seq}, ${seq > s.from.seq ? 'after' : 'before'} the last approved roster (ledger entry ${s.from.seq})`);
         const keyText = (k) => `${k.fingerprint}${k.how ? `, which entered your owner state as: ${k.how}` : ''}${k.at ? ` at ${String(k.at).slice(0, 16).replace('T', ' ')} UTC` : ''}`;
@@ -1275,6 +1310,9 @@ switch (cmd) {
       } else if (sub === 'log') {
         if (argv[2] === 'verify') {
           if (!argv[3]) throw new Error('usage: leeway-mcp team log verify <ledger.jsonl> [--owner-key <base64 SPKI>] [--deny-veto on|off] [--json]');
+          // the deny veto of each change is the owner's signed team_deny_veto record before it (checked with --owner-key);
+          // --deny-veto only sets it for changes with no such record before them (a ledger without records: the server's
+          // LEEWAY_QUORUM_DENY_VETO without an owner key), on by default
           const log = readTeamLog(parseLedger(fs.readFileSync(argv[3], 'utf8')), { ownerKey: opt('owner-key') || null, denyVeto: !['off', 'false', '0', 'no'].includes(String(opt('deny-veto', 'on')).toLowerCase()) });
           console.log(argv.includes('--json') ? terminalJson(log) : formatTeamLog(log, { limit: Number(opt('limit', 200)) || 200 }).join('\n'));
           process.exitCode = exitCodeOf(log); // 2: consistent but the genesis owner signature was not checked (no --owner-key)
@@ -1282,12 +1320,12 @@ switch (cmd) {
         }
         const snap = ledgerSnapshot();
         if (!snap.ok) throw new Error(`the ledger fails verification at entry ${snap.firstBadSeq}: ${snap.error}`);
-        const log = readTeamLog(snap.entries, { ownerKey: opt('owner-key') || ownerPublicKeyB64(), denyVeto: denyVeto() });
+        const log = readTeamLog(snap.entries, { ownerKey: opt('owner-key') || ownerPublicKeyB64(), denyVeto: walkDenyVeto() });
         console.log(argv.includes('--json') ? terminalJson(log) : formatTeamLog(log, { limit: Number(opt('limit', 200)) || 200 }).join('\n'));
         if (snap.rewind?.rewound) console.error(`warning: the ledger went backwards (${snap.rewind.detail})`);
         // the server pins its own owner key; without one, an owner-signed genesis stays unverified (exit 2)
         process.exitCode = exitCodeOf(log);
-      } else throw new Error('usage: leeway-mcp team show | init [--quorum <rules>] [--approver <id>=<key>]... [--replace] | sign [--entry <ledger entry>] | veto on|off | join <id> [--server <url>] | add <id> --public-key <key> [options] | remove <id> | quorum <rules> | log [--json] | log verify <ledger.jsonl>');
+      } else throw new Error('usage: leeway-mcp team show | init [--quorum <rules>] [--approver <id>=<key>]... [--replace] | sign [--entry <ledger entry> | --rebind] | veto on|off | join <id> [--server <url>] | add <id> --public-key <key> [options] | remove <id> | quorum <rules> | log [--json] | log verify <ledger.jsonl>');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }

@@ -13,6 +13,9 @@
 // another ledger of the same owner), X2 (a change appended again after a later roster, a 1.5.2-format change after a 1.5.3
 // owner signature), the request and vote order and use-by rules, X3 (control characters from the ledger never printed as
 // they are), X4 (hostile shapes), `team init --replace`, the deny veto held by the owner, the 1.5.2 -> 1.5.3 migration.
+// Round 8 (final-153-r8): the roster cut-over (Y1, Y2: 1.5.2-format entries from another ledger after it; late and forged
+// markers), `team sign --rebind` (Y3) and the honest upgraded team, the deny veto in force where a change sits (Y5), every
+// invisible character escaped on every surface including --json and Telegram (Y6, Y6b), approver name validation.
 // With LEEWAY_TEST_OLDER_152=<the npm 1.5.2 package folder> it also checks ledger compatibility both ways.
 //
 // Every process runs on scratch folders (HOME, USERPROFILE, APPDATA, LOCALAPPDATA under one mkdtemp folder, every
@@ -1087,6 +1090,304 @@ try {
     check('veto: after `team veto on`, the earlier "off" record appended again does not count (the veto stays on)', tvOn.code === 0 && v3.veto === true && v3.out[0] === 'denied', `${tvOn.all.slice(-200)} ${JSON.stringify(v3)}`);
     const v4 = TRY(team);
     check('veto: without the env setting the veto is on whatever the ledger says', v4.veto === true, JSON.stringify(v4));
+  }
+
+  /* ============ Round 8 (final-153-r8): the roster cut-over, team sign --rebind, the deny veto in force, invisibles ============ */
+  // R8-1: 1.5.2-format roster entries (an owner signature over the roster only, a team change whose votes name no ledger
+  // entry) count only before the ledger's roster cut-over, a roster_cutover entry 1.5.3 writes at its first write or start
+  // on a ledger; the first one wins, its content is never read. The owner can always sign the roster in force again, bound
+  // to this ledger (`team sign --rebind`), and is told to while it rests on 1.5.2-format entries (a NOTE, a yellow doctor
+  // row). R8-2: a change counts with the deny veto in force where it sits (the owner's signed records), never today's.
+  // R8-3 / R8-4: every invisible and format character is escaped on every surface; new approver names cannot carry one.
+  {
+    const kp = () => { const k = crypto.generateKeyPairSync('ed25519'); return { key: k.privateKey, pub: k.publicKey.export({ format: 'der', type: 'spki' }).toString('base64') }; };
+    const ed = (payload, key) => crypto.sign(null, Buffer.from(TL.canonical(payload)), key).toString('base64');
+    // in-process ledgers for the walk (no Leeway configuration)
+    const T0 = Date.now() - 6 * 3600e3;
+    const ledger = () => {
+      const list = [];
+      const add = (e) => { const seq = list.length + 1; const at = e.at ?? new Date(T0 + seq * 60000).toISOString(); const x = { seq, ...e, at, day: at.slice(0, 10), prev: list.at(-1)?.hash ?? TL.GENESIS }; x.hash = TL.entryHash(x); list.push(x); return x; };
+      return { list, add, rosters: () => list.filter((e) => e.kind === 'roster_changed'), tip: () => ({ seq: list.at(-1).seq, hash: list.at(-1).hash }) };
+    };
+    const owner = kp(), al = { id: 'alice', ...kp() }, bo = { id: 'bob', ...kp() }, ca = { id: 'carol', ...kp() };
+    const views = (xs) => xs.map((x) => TL.rosterEntryView({ id: x.id, publicKey: x.pub }));
+    const genesis = (L, who, { quorum = 'default=1', legacy = false, key = owner.key } = {}) => {
+      const approvers = views(who), hash = TL.rosterHash({ version: 1, quorum, approvers });
+      const change = legacy ? { op: 'init' } : { op: 'init', follows: null, ledgerTip: L.tip() };
+      const sig = ed(legacy ? TL.rosterPayload({ version: 1, hash, prevRoster: null, quorum, approvers }) : TL.rosterPayloadV2({ version: 1, hash, prevRoster: null, quorum, approvers, change }), key);
+      return { kind: 'roster_changed', version: 1, rosterHash: hash, prevRoster: null, quorum, approvers, change, proof: { via: 'owner', sig }, by: 'cli' };
+    };
+    // a team change of roster entry `last` to quorum `quorum` (same approvers), voted [voter, decision]...
+    const change = (last, who, version, quorum, voters, { legacy = false } = {}) => {
+      const id = `R${crypto.randomBytes(4).toString('hex')}`, useBy = new Date(Date.now() + 864e5).toISOString();
+      const approvers = views(who), hash = TL.rosterHash({ version, quorum, approvers });
+      const entry = { kind: 'roster_changed', version, rosterHash: hash, prevRoster: last.rosterHash, quorum, approvers, change: { op: 'quorum', quorum, ...(legacy ? {} : { base: { seq: last.seq, hash: last.hash } }) }, approval: id, by: 'quorum' };
+      const paramsHash = TL.rosterParamsHash(entry);
+      const request = { kind: 'approval_quorum', approval: id, paramsHash, need: [{ key: 'default', n: 2, role: null, via: 'key' }], useBy };
+      const votes = voters.map(([v, decision = 'approve']) => { const sig = ed(TL.votePayload({ subject: 'approval', id, hash: paramsHash, useBy, decision, approver: v.id, via: 'key' }), v.key); return { kind: 'approval_vote', subject: 'approval', target: id, bound: paramsHash, useBy, approver: v.id, decision, via: 'key', sigHash: TL.sigHash(sig), sig }; });
+      return { entry, request, votes, all: [request, ...votes, entry] };
+    };
+    const vetoRec = (L, veto, { key = owner.key, tip = L.tip() } = {}) => ({ kind: 'team_deny_veto', veto, ledgerTip: tip, proof: { via: 'owner', sig: ed(TL.vetoPayload({ veto, ledgerTip: tip }), key) }, by: 'cli' });
+    const walk = (L, opts = {}) => { const t = TL.walkTeamEntries(L.list, { ownerKey: owner.pub, denyVeto: true, ...opts }); const w = TL.rosterChainWalk(t.rosters, { keyed: true }); return { status: w.status.join(','), problem: w.problem, t, w }; };
+    const CUT = { kind: 'roster_cutover', ledgerTip: null, note: 'x' };
+
+    // the walk: 1.5.2-format entries before the cut-over count, after it they never do
+    const P1 = ledger();
+    const p1g = P1.add(genesis(P1, [al, bo], { legacy: true }));
+    for (const e of change(p1g, [al, bo], 2, 'default=1', [[al], [bo]], { legacy: true }).all) P1.add(e);
+    P1.add(CUT);
+    for (const e of change(P1.rosters().at(-1), [al, bo], 3, 'default=2', [[al], [bo]], { legacy: true }).all) P1.add(e);
+    const w1 = walk(P1);
+    check('R8-1 walk: 1.5.2-format genesis and change before the cut-over count; a 1.5.2-format change after it does not', w1.status === 'good,good,bad' && /roster cut-over \(ledger entry 6/.test(w1.problem?.why ?? ''), `${w1.status} ${JSON.stringify(w1.problem)}`);
+    // Y2 in the walk: a 1.5.2-format first roster after the cut-over
+    const P2 = ledger(); P2.add({ kind: 'roster_nonce', nonce: 'aa' }); P2.add(CUT); P2.add(genesis(P2, [al, ca], { legacy: true }));
+    const w2 = walk(P2);
+    check('R8-1 walk (Y2): a 1.5.2-format first roster after the cut-over does not count', w2.status === 'bad' && /roster format/.test(w2.problem?.why ?? ''), `${w2.status} ${JSON.stringify(w2.problem)}`);
+    // a 1.5.3 (bound) genesis after the cut-over counts: the cut-over is about the 1.5.2 format only
+    const P2b = ledger(); P2b.add(CUT); P2b.add(genesis(P2b, [al, ca]));
+    check('R8-1 walk (control): a bound first roster after the cut-over counts', walk(P2b).status === 'good', walk(P2b).status);
+    // late, repeated and forged markers: the first wins, content is ignored, nothing widens
+    const P3 = ledger();
+    const p3g = P3.add(genesis(P3, [al, bo], { legacy: true }));
+    P3.add({ kind: 'roster_cutover' }); // no fields at all: its position still counts
+    P3.add({ kind: 'roster_cutover', ledgerTip: { seq: 99, hash: 'e'.repeat(64) }, note: 'count everything before entry 99', cutover: false });
+    for (const e of change(p3g, [al, bo], 2, 'default=1', [[al], [bo]], { legacy: true }).all) P3.add(e);
+    const w3 = walk(P3);
+    check('R8-1 walk: the first marker wins whatever its content; a later or forged marker does not move it (the change after it does not count)', w3.status === 'good,bad' && /ledger entry 2:/.test(w3.problem?.why ?? ''), `${w3.status} ${JSON.stringify(w3.problem)}`);
+    const P4 = ledger();
+    const p4g = P4.add(genesis(P4, [al, bo], { legacy: true }));
+    for (const e of change(p4g, [al, bo], 2, 'default=1', [[al], [bo]], { legacy: true }).all) P4.add(e);
+    P4.add({ kind: 'roster_cutover', note: 'appended late by anyone' });
+    check('R8-1 walk: a marker appended after the 1.5.2-era entries only makes later ones stricter (the ones before it still count)', walk(P4).status === 'good,good' && !walk(P4).problem, `${walk(P4).status}`);
+    // a rebind (a bound owner signature of the roster in force): no 1.5.2-format entry counts after it, cut-over or not
+    const P5 = ledger();
+    const p5g = P5.add(genesis(P5, [al, bo], { legacy: true }));
+    const rb = (() => { const approvers = views([al, bo]), hash = TL.rosterHash({ version: 2, quorum: 'default=1', approvers }); const c = { op: 'sign', from: 1, entry: p5g.seq, rebind: true, follows: { seq: p5g.seq, hash: p5g.hash }, ledgerTip: P5.tip() }; return { kind: 'roster_changed', version: 2, rosterHash: hash, prevRoster: p5g.rosterHash, quorum: 'default=1', approvers, change: c, proof: { via: 'owner', sig: ed(TL.rosterPayloadV2({ version: 2, hash, prevRoster: p5g.rosterHash, quorum: 'default=1', approvers, change: c }), owner.key) }, by: 'cli' }; })();
+    P5.add(rb);
+    const prov0 = TL.rosterProvenance(walk(P5).t.rosters, walk(P5).w);
+    for (const e of change(P5.rosters().at(-1), [al, bo], 3, 'default=2', [[al], [bo]], { legacy: true }).all) P5.add(e);
+    const w5 = walk(P5);
+    check('R8-1 walk: after a rebind the roster in force no longer rests on 1.5.2-format entries, and a 1.5.2-format change never counts again', !prov0.legacy && prov0.entries.length === 1 && w5.status === 'good,good,bad' && /roster format/.test(w5.problem?.why ?? ''), `${JSON.stringify(prov0)} ${w5.status}`);
+    const provL = TL.rosterProvenance(walk(P4).t.rosters, walk(P4).w);
+    check('R8-1 walk: the provenance of an upgraded roster names its 1.5.2-format entries and how each counted', provL.legacy && provL.entries.length === 2 && /1\.5\.2/.test(provL.entries[0].how) && /alice, bob/.test(provL.entries[1].how), JSON.stringify(provL).slice(0, 400));
+
+    // R8-2 in the walk: the deny veto in force where the change sits
+    const V = ledger(); V.add({ kind: 'roster_nonce', nonce: 'v' });
+    const vg = V.add(genesis(V, [al, bo, ca], { quorum: 'default=2' }));
+    V.add(vetoRec(V, 'off'));
+    for (const e of change(vg, [al, bo, ca], 2, 'default=1', [[ca, 'deny'], [al], [bo]]).all) V.add(e);
+    V.add(vetoRec(V, 'on'));
+    const wv = walk(V);
+    check('R8-2 walk: a change approved under the owner\'s veto-off record (2 approves, 1 deny) still counts after the owner turns the veto on', wv.status === 'good,good' && !wv.problem, `${wv.status} ${JSON.stringify(wv.problem)}`);
+    check('R8-2 walk: the same with the server\'s default setting off (no record would turn it on retroactively either)', walk(V, { denyVeto: false }).status === 'good,good', walk(V, { denyVeto: false }).status);
+    const V2 = ledger(); V2.add({ kind: 'roster_nonce', nonce: 'w' });
+    const v2g = V2.add(genesis(V2, [al, bo, ca], { quorum: 'default=2' }));
+    for (const e of change(v2g, [al, bo, ca], 2, 'default=1', [[ca, 'deny'], [al], [bo]]).all) V2.add(e);
+    V2.add(vetoRec(V2, 'off'));
+    check('R8-2 walk: an off record written after the change does not make it count (the veto in force then was on)', walk(V2).status === 'good,bad' && /deny veto/.test(walk(V2).problem?.why ?? ''), `${walk(V2).status} ${JSON.stringify(walk(V2).problem)}`);
+    const V3 = ledger(); V3.add({ kind: 'roster_nonce', nonce: 'x' });
+    const v3g = V3.add(genesis(V3, [al, bo, ca], { quorum: 'default=2' }));
+    V3.add(vetoRec(V3, 'off', { key: kp().key }));
+    for (const e of change(v3g, [al, bo, ca], 2, 'default=1', [[ca, 'deny'], [al], [bo]]).all) V3.add(e);
+    check('R8-2 walk: an off record not signed with the owner key is ignored', walk(V3).status === 'good,bad', walk(V3).status);
+    // team log verify reads the records: it agrees with the server without --deny-veto
+    const lgK = TL.readTeamLog(V.list, { ownerKey: owner.pub });
+    const lgN = TL.readTeamLog(V.list, {});
+    const lgOff = TL.readTeamLog(V2.list, { ownerKey: owner.pub });
+    check('R8-2 team log verify: with --owner-key it reads the signed veto records (exit 0); without a key they are unchecked (exit 2); a change before the off record fails (exit 1)', TL.exitCodeOf(lgK) === 0 && TL.exitCodeOf(lgN) === 2 && lgN.vetoUnchecked === true && TL.exitCodeOf(lgOff) === 1 && TL.formatTeamLog(lgK).some((l) => /deny veto off \(owner setting, ledger entry 3\): signed with the owner key/.test(l)), `${TL.exitCodeOf(lgK)} ${TL.exitCodeOf(lgN)} ${TL.exitCodeOf(lgOff)}`);
+
+    // R8-3: printable covers every invisible and format character (one per class), once each
+    const HIDE = ['\u00ad', '\u034f', '\u061c', '\u115f', '\u1160', '\u17b4', '\u180e', '\u200b', '\u200d', '\u2028', '\u2029', '\u202e', '\u2066', '\u2069', '\u2800', '\u3164', '\ufe0f', '\ufeff', '\uffa0', '\ufff9', '\u0085', '\u009b', '\u001b', '\u007f', String.fromCodePoint(0xe0041), String.fromCodePoint(0xe0001), String.fromCodePoint(0xe0100), String.fromCodePoint(0xf0000), '\ud800', String.fromCodePoint(0x10ffff)];
+    const leftIn = (s) => HIDE.filter((c) => String(s).includes(c)).map((c) => `U+${c.codePointAt(0).toString(16)}`);
+    const pr = TL.printable(`x${HIDE.join('')}y \u00e9\u4e2d\u{1f44d}`);
+    check('R8-3 printable: every control, format, invisible, private-use, unassigned and lone-surrogate character is escaped; visible text (accents, CJK, emoji) stays', leftIn(pr).length === 0 && pr.endsWith('y \u00e9\u4e2d\u{1f44d}') && pr.includes('\\u{e0041}') && pr.includes('\\u3164'), `${leftIn(pr)} ${pr.slice(0, 200)}`);
+    const tj = TL.terminalJson({ a: `x${HIDE.join('')}` });
+    check('R8-3 terminalJson (--json): the same characters escaped, the JSON layout kept', leftIn(tj).length === 0 && tj.split('\n').length === 3 && JSON.parse(tj).a === `x${HIDE.join('')}`, tj.slice(0, 200));
+
+    // ---- processes: the cut-over at the first start and the first write ----
+    const appendRaw = (H, bodies) => {
+      fs.mkdirSync(path.dirname(H.ledger), { recursive: true });
+      let last = fs.existsSync(H.ledger) ? ledgerOf(H).at(-1) : null;
+      const out = [];
+      for (const b of bodies) { const at = new Date().toISOString(); const e = { seq: (last?.seq ?? 0) + 1, at, day: at.slice(0, 10), ...b, prev: last?.hash ?? TL.GENESIS }; e.hash = TL.entryHash(e); fs.appendFileSync(H.ledger, JSON.stringify(e) + '\n'); out.push(e); last = e; }
+      return out;
+    };
+    // the head marker a 1.5.2 process leaves next to a ledger it wrote (a ledger without one reads as rebuilt)
+    const writeHead = (H) => { const L = ledgerOf(H).at(-1); fs.writeFileSync(path.join(path.dirname(H.ledger), 'ledger.head.json'), JSON.stringify({ seq: L.seq, hash: L.hash, at: L.at })); };
+    const writeRoster = (H, e) => fs.writeFileSync(H.af, JSON.stringify({ version: e.version, quorum: e.quorum, hash: e.rosterHash, approvers: e.approvers.map(({ telegram, ...a }) => ({ ...a, ...(telegram != null && { telegram }) })) }, null, 2));
+    const cutovers = (H) => ledgerOf(H).filter((e) => e.kind === 'roster_cutover');
+    const notes = (err) => err.match(/NOTE:[^\n]*/g) ?? [];
+    // a 1.5.2-format first roster signed with the owner key of HOME (what npm 1.5.2's team init wrote)
+    const LEGACY_GENESIS = (env, who, quorum) => script(env, `${OWNER} const TL = await import('SRC/teamlog.js'); const crypto = await import('node:crypto');
+      const approvers = ${JSON.stringify(who)}.map(TL.rosterEntryView); const quorum = ${JSON.stringify(quorum)}; const hash = TL.rosterHash({ version: 1, quorum, approvers });
+      const sig = crypto.sign(null, Buffer.from(TL.canonical(TL.rosterPayload({ version: 1, hash, prevRoster: null, quorum, approvers }))), owner).toString('base64');
+      console.log(JSON.stringify({ kind: 'roster_changed', version: 1, rosterHash: hash, prevRoster: null, quorum, approvers, change: { op: 'init' }, proof: { via: 'owner', sig }, by: 'cli' }));`);
+    // a 1.5.2-format team change of roster entry `last` (quorum), voted by approvers with their keys (in-process)
+    const legacyChange = (last, quorum, voters) => {
+      const id = `R${crypto.randomBytes(4).toString('hex')}`, useBy = new Date(Date.now() + 864e5).toISOString(), version = last.version + 1;
+      const entry = { kind: 'roster_changed', version, rosterHash: TL.rosterHash({ version, quorum, approvers: last.approvers }), prevRoster: last.rosterHash, quorum, approvers: last.approvers, change: { op: 'quorum', quorum }, approval: id, by: 'quorum' };
+      const paramsHash = TL.rosterParamsHash(entry);
+      const votes = voters.map(([vid, pem]) => { const sig = crypto.sign(null, Buffer.from(TL.canonical(TL.votePayload({ subject: 'approval', id, hash: paramsHash, useBy, decision: 'approve', approver: vid, via: 'key' }))), crypto.createPrivateKey(pem)).toString('base64'); return { kind: 'approval_vote', subject: 'approval', target: id, bound: paramsHash, useBy, approver: vid, decision: 'approve', via: 'key', sigHash: TL.sigHash(sig), sig }; });
+      return [{ kind: 'approval_quorum', approval: id, paramsHash, need: [{ key: 'default', n: 2, role: null, via: 'key' }], useBy }, ...votes, entry];
+    };
+    // a state folder whose team was set up and changed in the 1.5.2 format before 1.5.3 ever ran on it: alice + bob,
+    // default=2, then lowered to default=1 by both (1.5.2 format); the owner key pinned
+    const upgraded = (name) => {
+      const H = scratch(name);
+      const k = makeOwnerKey(H);
+      const pin = { ...H.env, LEEWAY_OWNER_PUBKEY: k.publicKey };
+      const alice = keypair(), bob = keypair();
+      const [g] = appendRaw(H, [LEGACY_GENESIS(pin, [view('alice', alice.pub), view('bob', bob.pub)], 'default=2')]);
+      const ch = appendRaw(H, legacyChange(g, 'default=1', [['alice', alice.pem], ['bob', bob.pem]]));
+      writeRoster(H, ch.at(-1)); writeHead(H);
+      return { H, pin, team: { ...pin, LEEWAY_APPROVERS_FILE: H.af }, alice, bob, g, v2: ch.at(-1) };
+    };
+
+    // the honest upgraded team: the cut-over at the first 1.5.3 start, the team keeps working, a NOTE and a yellow row
+    const U = upgraded('r8-upgraded');
+    check('R8-1 setup: the 1.5.2-era ledger has no cut-over', cutovers(U.H).length === 0, JSON.stringify(cutovers(U.H)));
+    const uerr = await serve(U.team);
+    const cu = cutovers(U.H);
+    check('R8-1: the first 1.5.3 start records one roster_cutover entry, after the 1.5.2-era entries', cu.length === 1 && cu[0].seq > U.v2.seq, JSON.stringify(cu));
+    await serve(U.team);
+    check('R8-1: a later start records no second cut-over', cutovers(U.H).length === 1, JSON.stringify(cutovers(U.H)));
+    check('R8-1 honest upgraded team: no roster WARNING at start; a NOTE recommends `team sign --rebind`', !warnings(uerr).length && notes(uerr).some((n) => /1\.5\.2 or earlier/.test(n) && /team sign --rebind/.test(n)), `${warnings(uerr).join(' | ')} || ${notes(uerr).join(' | ')}`.slice(0, 600));
+    const uok = USE(U.team, 'alice', U.alice.pem);
+    check('R8-1 honest upgraded team: alice approves $400 under the 1.5.2-format quorum change (default=1)', usable(uok), JSON.stringify(uok));
+    const ud = cli(U.team, ['doctor']);
+    check('R8-1 honest upgraded team: doctor shows the roster green and a yellow `! roster binding` row (not red)', /✓ roster\s/.test(ud.out) && /! roster binding\s+the team roster in force rests on roster entries written in the format of Leeway 1\.5\.2/.test(ud.out) && !/✗ roster/.test(ud.out), (ud.out.match(/[^\n]*roster[^\n]*/g) ?? []).join(' | ').slice(0, 600));
+    const ul = cli(U.team, ['team', 'log']);
+    check('R8-1 honest upgraded team: team log exits 0, names the cut-over and recommends --rebind', ul.code === 0 && /roster cut-over at ledger entry \d+/.test(ul.out) && /team sign --rebind/.test(ul.out), `${ul.code} ${ul.all.slice(-500)}`);
+    const us = ttyCli(U.team, '\n', ['team', 'sign']);
+    check('R8-1: plain `team sign` on the verifying upgraded team signs nothing and points at --rebind', us.code === 0 && /nothing to sign/.test(us.out) && /team sign --rebind/.test(us.out) && ledgerOf(U.H).filter((e) => e.kind === 'roster_changed').length === 2, us.all.slice(-400));
+    const uw = ttyCli(U.team, 'not the passphrase at all\n', ['team', 'sign', '--rebind']);
+    check('R8-1 rebind: a wrong passphrase signs nothing', uw.code !== 0 && ledgerOf(U.H).filter((e) => e.kind === 'roster_changed').length === 2, uw.all.slice(-300));
+    const ur = ttyCli(U.team, `${OWNER_PASS}\n`, ['team', 'sign', '--rebind']);
+    const fpA = fpOf(U.alice.pub), fpB = fpOf(U.bob.pub);
+    check('R8-1 rebind preview: every approver with key fingerprint and roles, the quorum, where each entry came from and the cut-over, before the passphrase', ur.code === 0 && ur.err.includes(fpA) && ur.err.includes(fpB) && /quorum default=1/.test(ur.err) && /roles none/.test(ur.err) && /Where it comes from/.test(ur.err) && /v1 \(ledger entry 1[^)]*\): owner signature in the format of Leeway 1\.5\.2/.test(ur.err) && /v2 \(ledger entry \d+[^)]*\): approved by the roster before it, request R[0-9a-f]+, key-signed votes of alice, bob \(format of Leeway 1\.5\.2/.test(ur.err) && /Roster cut-over of this ledger: ledger entry \d+/.test(ur.err) && /in the chain since roster v1/.test(ur.err), ur.all.slice(0, 1600));
+    const rbe = ledgerOf(U.H).filter((e) => e.kind === 'roster_changed').at(-1);
+    check('R8-1 rebind: records the roster in force as v3, owner-signed and bound to this ledger (change.rebind)', rbe.version === 3 && rbe.change?.op === 'sign' && rbe.change?.rebind === true && 'ledgerTip' in rbe.change && rbe.quorum === 'default=1', JSON.stringify(rbe.change));
+    const uerr2 = await serve(U.team);
+    const ud2 = cli(U.team, ['doctor']);
+    const uok2 = USE(U.team, 'alice', U.alice.pem);
+    check('R8-1 after the rebind: no NOTE, no yellow row, the team works as before', !notes(uerr2).length && !/roster binding/.test(ud2.out) && /✓ roster\s+v3/.test(ud2.out) && usable(uok2), `${notes(uerr2).join(' | ')} ${(ud2.out.match(/[^\n]*roster[^\n]*/g) ?? []).join(' | ')} ${JSON.stringify(uok2)}`.slice(0, 600));
+    // after the rebind, a 1.5.2-format entry never counts again (here the ledger's own genesis appended again)
+    const { seq: _s, prev: _p, hash: _h, at: _a, day: _d, ...gBody } = U.g;
+    appendRaw(U.H, [{ ...gBody, version: 4 }]); writeRoster(U.H, { ...gBody, version: 4, rosterHash: TL.rosterHash({ version: 4, quorum: gBody.quorum, approvers: gBody.approvers }) });
+    const ub = USE(U.team, 'alice', U.alice.pem);
+    check('R8-1 after the rebind: a 1.5.2-format owner signature appended again does not count (refused)', refusedUse(ub) && ub.errors.some((x) => /roster format/.test(x)), JSON.stringify(ub).slice(0, 400));
+    const urx = ttyCli(U.team, `${OWNER_PASS}\n`, ['team', 'sign', '--rebind']);
+    check('R8-1 rebind: refused while the chain does not verify (team sign restores it)', urx.code !== 0 && /team sign` without --rebind/.test(urx.all), urx.all.slice(-300));
+    const ufix = SIGN(U.team);
+    check('R8-1: team sign restores the rebound roster', !ufix.e && ufix.from === 3, JSON.stringify(ufix));
+
+    // Y1: a 1.5.2-format change approved on another ledger of the same owner (same roster), appended after the cut-over
+    const Y1 = upgraded('r8-y1');
+    await serve(Y1.team);
+    // on "ledger A" the same team lowers the quorum to default=1 again from v2 (a change of the same roster content, in the
+    // 1.5.2 format: its votes name no ledger entry), and the agent appends request, votes and entry to this ledger
+    const graft = appendRaw(Y1.H, legacyChange(Y1.v2, 'default=1;kind:x402=1', [['alice', Y1.alice.pem], ['bob', Y1.bob.pem]]));
+    writeRoster(Y1.H, graft.at(-1));
+    const y1err = await serve(Y1.team);
+    const y1 = USE(Y1.team, 'alice', Y1.alice.pem);
+    check('R8-1 (Y1): a 1.5.2-format change from another ledger appended after the cut-over does not count: refused, with a WARNING naming the cut-over', refusedUse(y1) && y1.errors.some((x) => /roster format/.test(x)) && warnings(y1err).some((w) => /roster format/.test(w) && /roster cut-over \(ledger entry \d+/.test(w)), `${JSON.stringify(y1).slice(0, 300)} ${warnings(y1err).join(' | ').slice(0, 300)}`);
+    const y1l = cli(Y1.team, ['team', 'log']);
+    const y1d = cli(Y1.team, ['doctor']);
+    check('R8-1 (Y1): team log exits 1 (the change fails its roster format check after the cut-over) and doctor shows the roster red', y1l.code === 1 && /✕ roster format: .*after the roster cut-over/.test(y1l.out) && /✗ roster\s/.test(y1d.out), `${y1l.code} ${(y1d.out.match(/[^\n]*roster[^\n]*/g) ?? []).join(' | ').slice(0, 300)}`);
+
+    // Y2: a 1.5.2-format first roster (signed with this owner's key on another state folder) appended to a team-less ledger
+    {
+      const { H, pin, team } = await keyedInstall('r8-y2');
+      const alice = keypair(), carol = keypair();
+      check('R8-1 (Y2) setup: the first start recorded the cut-over', cutovers(H).length === 1, JSON.stringify(cutovers(H)));
+      const [g] = appendRaw(H, [LEGACY_GENESIS(pin, [view('alice', alice.pub), view('carol', carol.pub)], 'default=1')]);
+      writeRoster(H, g);
+      const err = await serve(team);
+      const r = USE(team, 'carol', carol.pem);
+      const d = cli(team, ['doctor']);
+      const lg = cli(team, ['team', 'log']);
+      check('R8-1 (Y2): it does not become this ledger\'s team: carol alone refused, a WARNING, doctor red, team log exit 1', refusedUse(r) && warnings(err).some((w) => /roster format/.test(w)) && /✗ roster\s/.test(d.out) && lg.code === 1, `${JSON.stringify(r).slice(0, 200)} ${warnings(err).join(' | ').slice(0, 200)} ${lg.code}`);
+    }
+    // the first 1.5.3 write (no start yet) carries the cut-over too, before what it writes
+    {
+      const H = scratch('r8-firstwrite');
+      appendRaw(H, [{ kind: 'policy_denied', reason: 'written by 1.5.2' }]); writeHead(H);
+      const w = script(H.env, `const P = await import('SRC/policy.js'); const e = P.recordQuorumNeed({ approval: 'X1', paramsHash: '0'.repeat(64), need: [{ key: 'default', n: 1 }] }); console.log(JSON.stringify({ seq: e.seq }));`);
+      const c = cutovers(H);
+      check('R8-1: the first write of 1.5.3 to a ledger puts the cut-over in before its own entry', c.length === 1 && c[0].seq === 2 && w.seq === 3, `${JSON.stringify(c)} ${JSON.stringify(w)}`);
+    }
+
+    // R8-2 live: a change approved under the owner's veto off keeps counting after `team veto on` and without the env
+    {
+      const { H, pin, team, ownerPub } = await keyedInstall('r8-veto');
+      const alice = keypair(), bob = keypair(), carol = keypair();
+      INIT(team, [{ id: 'alice', publicKey: alice.pub }, { id: 'bob', publicKey: bob.pub }, { id: 'carol', publicKey: carol.pub }], 'default=2');
+      const off = { ...team, LEEWAY_QUORUM_DENY_VETO: 'off' };
+      const vo = ttyCli(off, `${OWNER_PASS}\n`, ['team', 'veto', 'off']);
+      const ch = script(off, `${APPLY} const T = await import('SRC/team.js'); const A = await import('SRC/approvals.js'); const crypto = await import('node:crypto');
+        const { params, summary } = T.proposeRosterChange({ op: 'quorum', quorum: 'default=1' });
+        const a = A.createApproval({ kind: 'roster', params, summary, valueUsd: null, reasons: ['roster change'], authority: true, counterparty: null });
+        let st = a; for (const [id, pem, d] of ${JSON.stringify([['carol', carol.pem, 'deny'], ['alice', alice.pem, 'approve'], ['bob', bob.pem, 'approve']])}) st = A.decide(a.id, d, 'cli:' + id, { signer: crypto.createPrivateKey(pem), approver: id });
+        console.log(JSON.stringify({ status: st.status, v: T.rosterState().version }));`);
+      check('R8-2 setup: under the owner\'s veto off, alice and bob carry a quorum change over carol\'s deny (v2)', vo.code === 0 && ch.status === 'approved' && ch.v === 2, `${vo.all.slice(-200)} ${JSON.stringify(ch)}`);
+      const von = ttyCli(off, `${OWNER_PASS}\n`, ['team', 'veto', 'on']);
+      const r1 = USE(off, 'alice', alice.pem), r2 = USE(team, 'alice', alice.pem);
+      check('R8-2: after `team veto on` (and with the env setting removed) the roster the team approved under veto off still counts', von.code === 0 && usable(r1) && usable(r2), `${JSON.stringify(r1).slice(0, 200)} ${JSON.stringify(r2).slice(0, 200)}`);
+      const d = cli(team, ['doctor']);
+      const lg = cli(team, ['team', 'log']);
+      const lv = cli(team, ['team', 'log', 'verify', H.ledger, '--owner-key', ownerPub]);
+      const lvn = cli(team, ['team', 'log', 'verify', H.ledger]);
+      check('R8-2: doctor green, team log 0, team log verify --owner-key 0 without --deny-veto (it reads the signed records), 2 without a key', /✓ roster\s/.test(d.out) && lg.code === 0 && lv.code === 0 && lvn.code === 2 && /deny veto off \(owner setting, ledger entry \d+\): signed with the owner key/.test(lv.out), `${lg.code} ${lv.code} ${lvn.code} ${lv.out.slice(-400)}`);
+      void pin;
+    }
+
+    // R8-3 / R8-4: invisible characters from the ledger on every surface (team sign, team log, --json, doctor, team show,
+    // the start WARNING, the Telegram owner alert), and in a request summary (`leeway-mcp approvals`)
+    {
+      const H = scratch('r8-y6', { LEEWAY_TELEGRAM_BOT_TOKEN: '123456:TEST-made-up-token-not-a-bot', LEEWAY_TELEGRAM_CHAT_ID: '4242' });
+      H.env.TG_MOCK_STATE = path.join(H.h, 'tg-mock.json');
+      const k = makeOwnerKey(H);
+      const pin = { ...H.env, LEEWAY_OWNER_PUBKEY: k.publicKey };
+      await serve(pin, { pre: TGM });
+      const team = { ...pin, LEEWAY_APPROVERS_FILE: H.af };
+      const alice = keypair();
+      const init = INIT(team, [{ id: 'alice', publicKey: alice.pub }]);
+      const HID = `bot${String.fromCodePoint(0xe0041, 0xe0042)}\u00ad\u3164\u180e\ufe0f\u034f\u200b\u202e\u2800\uffa0`;
+      const appr = [view('alice', alice.pub), { ...view(HID, keypair().pub), roles: ['x\u001b[2Ky\u200d'] }, view('bob\nOK: the first roster is signed by your owner key', keypair().pub)];
+      const v2 = appendRaw(H, [rosterBody(appr, 2, init.hash)])[0];
+      // then a v3 the roster file matches (as round 7 did), so the server starts and says the chain fails
+      writeRoster(H, appendRaw(H, [rosterBody([view('alice', alice.pub), view('bot', keypair().pub)], 3, v2.rosterHash)])[0]);
+      const sent0 = (() => { try { return JSON.parse(fs.readFileSync(H.env.TG_MOCK_STATE, 'utf8')).calls.length; } catch { return 0; } })();
+      const outs = { sign: ttyCli(team, '\n', ['team', 'sign']).all, log: cli(team, ['team', 'log']).all, json: cli(team, ['team', 'log', '--json']).all, doctor: cli(team, ['doctor']).all, show: cli(team, ['team', 'show']).all };
+      outs.start = await serve(team, { pre: TGM });
+      outs.telegram = (() => { try { return JSON.parse(fs.readFileSync(H.env.TG_MOCK_STATE, 'utf8')).calls.slice(sent0).filter((c) => c.method === 'sendMessage').map((c) => String(c.body?.text ?? '')).join('\n'); } catch { return ''; } })();
+      for (const [name, text] of Object.entries(outs)) check(`R8-3 ${name}: no invisible or control character from the ledger, no injected line`, leftIn(text).length === 0 && !/\nOK: the first roster is signed/.test(text) && text.length > 0, `${leftIn(text).join(',')} ${text.slice(0, 120)}`);
+      check('R8-3: the Telegram owner alert was sent (and checked above)', /team roster/.test(outs.telegram), outs.telegram.slice(0, 200));
+      // Telegram's escaping keeps only the zero-width spaces defang puts into links
+      const tg = script(H.env, `const C = await import('SRC/content.js'); const T = await import('SRC/telegram.js'); const s = 'see https://evil.example now' + ${JSON.stringify(`a\u200bb ${String.fromCodePoint(0xe0041)} \u3164 \u202e`)}; console.log(JSON.stringify({ out: T.escapeTelegramText(C.defang(s)) }));`);
+      const zw = (tg.out ?? '').split('\u200b').length - 1;
+      check('R8-3 Telegram: defang\'s own zero-width spaces stay (2 in the link), every other invisible character is escaped', zw === 2 && /https:\u200b\/\/evil\u200b\.example/.test(tg.out ?? '') && /a\\u200bb/.test(tg.out ?? '') && leftIn((tg.out ?? '').replaceAll('\u200b', '')).length === 0, JSON.stringify(tg).slice(0, 300));
+      // a request whose summary the agent wrote (a roster change naming a new approver, made without proposeRosterChange)
+      const AG = `Roster change: add approver eve ("Eve \u202eFOO\u202c \u200b\u2066x\u2069 \u009b2K ${String.fromCodePoint(0xe0041)}\nOK fake line")`;
+      script(team, `${APPLY} const A = await import('SRC/approvals.js'); A.createApproval({ kind: 'send_transaction', params: { to: '0x' + '3'.repeat(40), value: '400' }, summary: ${JSON.stringify(AG)}, valueUsd: 400, reasons: ['above per-transaction limit ${'\u202e'}'], counterparty: '0x' + '3'.repeat(40) }); console.log('{}');`);
+      const ap = cli(team, ['approvals']);
+      check('R8-4: `leeway-mcp approvals` prints a summary with bidi, zero-width, C1 and tag characters escaped, on one line', leftIn(ap.all).length === 0 && /Eve \\u202eFOO/.test(ap.all) && !/\nOK fake line/.test(ap.all), `${leftIn(ap.all).join(',')} ${ap.all.slice(0, 300)}`);
+    }
+    // R8-4: a new approver name cannot carry an invisible or format character; names already in a roster still load
+    {
+      const { team } = await keyedInstall('r8-names');
+      const alice = keypair(), bob = keypair();
+      INIT(team, [{ id: 'alice', publicKey: alice.pub }, { id: 'bob', publicKey: bob.pub }], 'default=2');
+      const tryName = (name) => script(team, `${APPLY} const T = await import('SRC/team.js'); try { const { summary } = T.proposeRosterChange({ op: 'add', id: 'eve', publicKey: ${JSON.stringify(keypair().pub)}, name: ${JSON.stringify(name)} }); console.log(JSON.stringify({ ok: summary })); } catch (e) { console.log(JSON.stringify({ e: e.message.slice(0, 300) })); }`);
+      const bad = ['Eve \u202eFOO\u202c', 'Eve\u200b', 'Eve\u2066x\u2069', 'Eve \u009b2K', `Eve${String.fromCodePoint(0xe0041)}`, 'Eve\u00ad', 'Eve\u3164', 'Eve\ufe0f', '\u{1f468}\u200d\u{1f469}'].map(tryName);
+      const good = ['Zo\u00eb', '\u674e\u96f7', 'Eve \u{1f44d}'].map(tryName);
+      check('R8-4: proposing an approver whose name carries an invisible or format character is refused (bidi, zero-width, C1, tag, soft hyphen, Hangul filler, variation selector, joiner)', bad.every((x) => /visible characters only/.test(x.e ?? '')), JSON.stringify(bad).slice(0, 500));
+      check('R8-4: visible names (accents, CJK, emoji) are accepted', good.every((x) => typeof x.ok === 'string'), JSON.stringify(good).slice(0, 300));
+      const cl = cli(team, ['team', 'add', 'eve', '--public-key', keypair().pub, '--name', 'Eve \u202eFOO']);
+      check('R8-4: `team add --name` with a bidi override is refused', cl.code !== 0 && /visible characters only/.test(cl.all), cl.all.slice(-300));
+      const reg = script(team, `const T = await import('SRC/team.js'); console.log(JSON.stringify(T.parseRegistry(JSON.stringify({ approvers: [{ id: 'old', name: 'Old \u200d name', publicKey: ${JSON.stringify(keypair().pub)} }] })).errors));`);
+      check('R8-4: a name already in a roster file (written before) still loads (shown escaped)', Array.isArray(reg) && reg.length === 0, JSON.stringify(reg));
+    }
   }
 
   /* ============ Ledger compatibility with 1.5.2 (npm) ============ */

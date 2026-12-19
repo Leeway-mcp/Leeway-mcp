@@ -36,10 +36,23 @@ let botUsername = null;
 export const telegramBotUsername = () => botUsername;
 /** True when the owner chat is a private chat with the bot (a positive chat id), not a group. */
 export const telegramChatIsPrivate = () => /^\d+$/.test(String(chatId ?? '').trim());
-// text from the ledger, the owner state or a request can carry control or bidirectional characters: shown as \uXXXX.
-// The zero-width space content.js puts in mentions and links (so that they do not ping or link) stays as it is
+// text from the ledger, the owner state or a request can carry control, bidirectional or invisible characters: shown as
+// \uXXXX (teamlog.js printable). The one exception is the zero-width space content.js defang puts into links (`scheme:`
+// ZWSP `//`, a letter, digit or `-`, ZWSP, `.` and a letter) so that they do not link: kept there, and only there; any
+// other zero-width space (one that came with the text) is escaped like the rest
 const ZWSP = String.fromCharCode(0x200b);
-const esc = (s) => String(s).split(ZWSP).map(printableText).join(ZWSP).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const defangZwsp = (t, i) => (t[i - 1] === ':' && t.startsWith('//', i + 1)) || (/[a-z0-9-]/i.test(t[i - 1] ?? '') && t[i + 1] === '.' && /[a-z]/i.test(t[i + 2] ?? ''));
+function escText(s) {
+  const t = String(s);
+  const parts = [];
+  let from = 0;
+  for (let i = t.indexOf(ZWSP); i >= 0; i = t.indexOf(ZWSP, i + 1)) if (defangZwsp(t, i)) { parts.push(t.slice(from, i)); from = i + 1; }
+  parts.push(t.slice(from));
+  return parts.map(printableText).join(ZWSP);
+}
+const esc = (s) => escText(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+/** Text for a Telegram HTML message: invisible characters escaped (defang's own zero-width spaces kept), &, < and > escaped. */
+export const escapeTelegramText = esc;
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 export const GRANT_HOURS = 1;
 // "Approve + start a $X session" on an x402 approval: budget $X (at least the request's price), per-payment cap =

@@ -25,7 +25,7 @@
 import crypto from 'node:crypto';
 
 /** The exit code `team log` returns: 0 verified, 1 a check failed, 2 consistent but the genesis owner signature was not checked. */
-export const exitCodeOf = (log) => (!log.ok ? 1 : log.anchor === 'unverified' ? 2 : 0);
+export const exitCodeOf = (log) => (!log.ok ? 1 : log.anchor === 'unverified' || log.vetoUnchecked ? 2 : 0);
 
 /** Canonical JSON (sorted keys, no whitespace): what is signed and hashed. */
 export const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
@@ -41,20 +41,43 @@ const canonicalEntry = (v) => (v && typeof v === 'object' && !Array.isArray(v)
 export const GENESIS = '0'.repeat(64);
 
 // Text that came from a ledger, a roster or a state file, as the CLI, doctor, the start WARNINGs and the owner alerts print
-// it: control characters (C0, DEL, C1, ESC), bidirectional overrides and isolates, zero-width and line/paragraph
-// separators are shown as \uXXXX, so an entry cannot redraw, hide or reorder what the owner reads
-const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
-const UNSAFE_JSON = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
-const esc4 = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+// it: every character a terminal or a chat would not show as a visible glyph of its own is shown as \uXXXX (\u{XXXXX}
+// above U+FFFF), so an entry cannot redraw, hide or reorder what the owner reads: controls (C0, DEL, C1, ESC: Cc), format
+// characters (Cf: bidirectional overrides and isolates, zero-width characters, the soft hyphen, BOM, tag characters,
+// interlinear annotations), line and paragraph separators (Zl, Zp), private use (Co), unassigned code points (Cn), lone
+// surrogates (Cs), every Default_Ignorable_Code_Point (variation selectors, combining grapheme joiner, Hangul fillers,
+// Mongolian vowel separator and free variation selectors, Khmer inherent vowels), and the blanks that render as nothing
+// (U+2800 Braille blank, U+3164 / U+FFA0 / U+115F / U+1160 Hangul fillers), named explicitly as well
+const INVISIBLE = String.raw`\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0000}-\u{e0fff}`;
+const UNSAFE = new RegExp(`[\\p{Cc}${INVISIBLE}]`, 'gu');
+// JSON.stringify already writes C0 controls and lone surrogates as \uXXXX (and the line breaks of its own layout must stay)
+const UNSAFE_JSON = new RegExp(`[\\u007f-\\u009f${INVISIBLE}]`, 'gu');
+const UNSAFE_ONE = new RegExp(`[\\p{Cc}${INVISIBLE}]`, 'u');
+const esc4 = (c) => { const n = c.codePointAt(0); return n > 0xffff ? `\\u{${n.toString(16)}}` : `\\u${n.toString(16).padStart(4, '0')}`; };
+/** True when `s` carries a character `printable` escapes (a control, format, invisible or unassigned character). */
+export const hasUnprintable = (s) => UNSAFE_ONE.test(String(s ?? ''));
 /** One line of untrusted text, safe to print to a terminal (every unsafe character as \uXXXX). */
 export const printable = (s) => String(s ?? '').replace(UNSAFE, esc4);
 /** Several lines of untrusted text: each line made printable, the line breaks kept. */
 export const printableText = (s) => String(s ?? '').split('\n').map(printable).join('\n');
 /** JSON for a terminal: what JSON.stringify leaves as it is (C1, bidirectional and zero-width characters) escaped too. */
-export const terminalJson = (v) => JSON.stringify(v, null, 2).replace(UNSAFE_JSON, esc4);
+// in JSON every character is written as UTF-16 \uXXXX escapes (a surrogate pair above U+FFFF), so the output stays JSON
+const escJson = (c) => [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join('');
+export const terminalJson = (v) => JSON.stringify(v, null, 2).replace(UNSAFE_JSON, escJson);
 
 // a place in a ledger: {seq, hash} of one entry
 const posOk = (p) => Boolean(p) && typeof p === 'object' && Number.isSafeInteger(p.seq) && p.seq >= 1 && typeof p.hash === 'string' && /^[0-9a-f]{64}$/.test(p.hash);
+/**
+ * The roster cut-over (1.5.3): a `roster_cutover` ledger entry that leeway-mcp 1.5.3 appends to a ledger the first time it
+ * writes to it, and at its first server start on it. Roster entries in the format of 1.5.2 and earlier (an owner signature
+ * over the roster only, a team change that names no ledger entry) count only before the FIRST such entry of a ledger. Only
+ * its position matters: the first one wins and its content is never read, so one appended later (by anyone) changes
+ * nothing, and one appended where there was none only makes the rule stricter. Moving it would rewrite the ledger before
+ * it, which its hash chain and the copies of its head outside the state folder show (a rewind).
+ */
+export const CUTOVER_KIND = 'roster_cutover';
+/** What the owner signs for a deny veto setting (`team veto on|off`): the setting and the ledger entry it follows. */
+export const vetoPayload = ({ veto, ledgerTip }) => ({ t: 'leeway-team-deny-veto', v: 1, veto: veto === 'off' ? 'off' : 'on', ledgerTip: ledgerTip && typeof ledgerTip === 'object' ? { seq: Number(ledgerTip.seq), hash: String(ledgerTip.hash) } : null });
 /** A roster entry whose owner signature is in the 1.5.3 format: bound to its place in its ledger (change.ledgerTip). */
 export const isBoundOwnerEntry = (e) => e?.kind === 'roster_changed' && e.proof?.via === 'owner' && typeof e.proof.sig === 'string' && Boolean(e.change) && typeof e.change === 'object' && !Array.isArray(e.change) && 'ledgerTip' in e.change;
 
@@ -148,7 +171,9 @@ export function readTeamLog(entries, { ownerKey = null, denyVeto = true, now = D
   // the roster in force descends from a later version signed with the given owner key (`team sign`): what binds the
   // ledger to the owner then, whatever key signed the first roster
   const signedReset = walk.reset > 0 && rosters[walk.reset]?.ownerSigned === true;
-  return { chain, rosters, ignoredRosters: t.ignoredRosters, requests: reqs, votes, refused, disabled, summary, anchor: t.anchor, signedReset, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
+  // where the roster in force comes from (checked with an owner key only): rests on 1.5.2-format entries or not
+  const prov = ownerKey ? rosterProvenance(rosters, walk) : { legacy: false, entries: [] };
+  return { chain, rosters, ignoredRosters: t.ignoredRosters, requests: reqs, votes, refused, disabled, summary, anchor: t.anchor, signedReset, cutover: t.cutover, vetoRecords: t.vetoRecords, vetoUnchecked: t.vetoUnchecked, legacyBound: prov.legacy, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
 }
 
 /**
@@ -219,14 +244,20 @@ const ruleOk = (n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n) &
  *     it must be the roster entry just before it, and the request and the votes must come after that entry in the ledger;
  *     the request is used once and before its use-by time.
  * Entries in the format of 1.5.2 and earlier (a first roster signed over its content only, changes that name no ledger
- * entry) count only before the ledger's first owner-signed roster entry in the 1.5.3 format: once the owner has signed
- * with 1.5.3, every roster link after it is bound to this ledger. A 1.5.2-format owner signature counts only on the first
- * roster (1.5.2 had no `team sign`).
+ * entry) count only before the ledger's roster cut-over (its first `roster_cutover` entry, which 1.5.3 writes the first
+ * time it writes to the ledger or starts on it) and before the ledger's first owner-signed roster entry in the 1.5.3
+ * format, whichever comes first: after either, every roster link is bound to this ledger. A 1.5.2-format owner signature
+ * counts only on the first roster (1.5.2 had no `team sign`). A first roster without any owner signature is not affected
+ * (it never counts with an owner key in force; without one nothing is checked).
  * Versions are labels: a team-approved version is the one after the version it changes; an owner-signed one is above every
  * version that counted before it (`approvedVersion`). Nothing else depends on them.
- * `denyVeto`: one verified deny by an active approver of the roster before a change keeps that change from counting (the
- * server's deny veto, on by default). Without it, an approver's verified deny takes their approve away (as the live tally
- * does). A deny decision line alone proves nothing and is shown only.
+ * The deny veto of a change is the one in force where the change sits in the ledger: the latest `team_deny_veto` record
+ * before it that is signed with `ownerKey` and placed in this ledger (its ledgerTip an entry of this ledger before it, at
+ * or after the previous record), never today's setting; `denyVeto` is the setting where no such record precedes the change
+ * (the live server: on with an owner key, the environment without one; offline: `--deny-veto`, on by default). With the
+ * veto, one verified deny by an active approver of the roster before a change keeps that change from counting; without
+ * it, an approver's verified deny takes their approve away (as the live tally does). A deny decision line alone proves
+ * nothing and is shown only. Offline without an owner key (`unchecked`) a record counts provisionally (`vetoUnchecked`).
  * `unchecked` (offline, no owner key given): a signature that was not checked counts provisionally (`team log` exits 2).
  * `hashAt(seq)`: the ledger entry hash at a seq (the live server passes its verified chain); by default the entries given.
  * `otherKeys` ([{key, how, at}], `team sign` only): owner keys of the owner-state history, to say which one signed a
@@ -249,12 +280,29 @@ export function walkTeamEntries(entries, { ownerKey = null, denyVeto = true, unc
   // whether the roster just before counted. `boundFrom`: the seq of the first owner-signed roster entry in the 1.5.3
   // format; 1.5.2-format roster entries after it never count. `usedRequests`: requests a roster entry carried already
   let maxVersion = 0, approvedVersion = 0, lastGood = false, boundFrom = null;
+  // `cutover`: the ledger's first roster_cutover entry ({seq, at}); `veto`: the deny veto record in force so far
+  // ({value, seq, unchecked}); `vetoLast`: the seq a later record's ledgerTip must be at or after
+  let cutover = null, veto = null, vetoLast = 1, vetoUnchecked = false;
+  const vetoRecords = [];
   const usedRequests = new Set();
   const rosterAt = (seq) => { let r = null; for (const x of rosters) { if (x.seq < seq) r = x; else break; } return r; };
   const requests = new Map(), votes = [], refused = [], disabled = [];
   const needOf = (id) => requests.get(id);
   for (const e of list) {
     if (!e || typeof e !== 'object') continue;
+    // the first cut-over marker of the ledger; its content is never read and later ones change nothing
+    if (e.kind === CUTOVER_KIND) { if (!cutover && Number.isSafeInteger(e.seq)) cutover = { seq: e.seq, at: typeof e.at === 'string' ? e.at : null }; continue; }
+    // the owner's deny veto setting, as team.js ownerVetoSetting reads it, in ledger order: it decides the veto of the
+    // changes after it (until the next record that counts)
+    if (e.kind === 'team_deny_veto') {
+      const tip = e.ledgerTip;
+      const placed = posOk(tip) && tip.seq >= vetoLast && Number.isSafeInteger(e.seq) && tip.seq < e.seq && hashOf(tip.seq) === tip.hash;
+      const shaped = (e.veto === 'on' || e.veto === 'off') && e.proof?.via === 'owner' && typeof e.proof.sig === 'string';
+      const good = !placed || !shaped ? false : ownerPub ? verifyEd25519(vetoPayload(e), ownerPub, e.proof.sig) : unchecked ? null : false;
+      vetoRecords.push({ seq: e.seq, at: e.at ?? null, veto: e.veto === 'off' ? 'off' : e.veto === 'on' ? 'on' : '?', status: good === true ? 'verified' : good === null ? 'unchecked' : 'ignored', why: good !== false ? '' : !shaped ? 'not a signed setting' : !placed ? 'not placed in this ledger after the previous setting' : 'its signature does not verify against the owner key' });
+      if (good !== false) { veto = { value: e.veto, seq: e.seq, unchecked: good === null }; vetoLast = e.seq; }
+      continue;
+    }
     if (e.kind === 'roster_changed') {
       // an entry without an integer version or a roster hash is not read as a roster by the server (policy.js ingest),
       // nor by older versions: listed, never part of the chain
@@ -275,8 +323,12 @@ export function walkTeamEntries(entries, { ownerKey = null, denyVeto = true, unc
       const bound = signed && Boolean(change) && 'ledgerTip' in change;
       const based = !signed && Boolean(change) && 'base' in change;
       r.format = bound || based ? 2 : 1;
-      const legacyLate = r.format === 1 && boundFrom != null;
-      if (legacyLate) r.checks.push({ name: 'roster format', ok: false, detail: `written in the format of Leeway 1.5.2 or earlier, which names no place in this ledger, after the owner signed a roster in the 1.5.3 format (ledger entry ${boundFrom}): never counts` });
+      // a 1.5.2-format owner signature or team change (a first roster with no owner signature at all is not one: it never
+      // counts with an owner key in force), after the cut-over or after the first 1.5.3 owner signature: never counts
+      const legacyKind = r.format === 1 && (signed || Boolean(before));
+      const byOwner = boundFrom != null && (cutover == null || boundFrom < cutover.seq);
+      const legacyLate = legacyKind && (boundFrom != null || cutover != null);
+      if (legacyLate) r.checks.push({ name: 'roster format', ok: false, detail: `written in the format of Leeway 1.5.2 or earlier, which names no place in this ledger, ${byOwner ? `after the owner signed a roster in the 1.5.3 format (ledger entry ${boundFrom})` : `after the roster cut-over (ledger entry ${cutover.seq}: from the first time leeway-mcp 1.5.3 ran on this ledger, only roster entries bound to this ledger count)`}: never counts` });
       // the owner signature, checked against the owner key in force only (offline without a key: not checked)
       const payload = bound ? rosterPayloadV2(r) : rosterPayload(r);
       const good = signed ? (ownerPub ? verifyEd25519(payload, ownerPub, e.proof.sig) : null) : undefined;
@@ -355,10 +407,15 @@ export function walkTeamEntries(entries, { ownerKey = null, denyVeto = true, unc
           const need = req?.need?.length && !req.malformed ? rosterNeedOf(before, req.need, off) : null;
           const short = (need ?? []).filter((n) => voters.filter((id) => !n.role || roleOf(id).includes(String(n.role))).length < (Number(n.n) || 1));
           const boundOk = req?.paramsHash === paramsBound;
-          const vetoBy = denyVeto ? deniers : [];
+          // the deny veto in force where this change sits in the ledger (the owner's record before it), never today's
+          const vetoOn = veto ? veto.value !== 'off' : Boolean(denyVeto);
+          const vetoWhy = veto ? `the deny veto was ${veto.value} (owner setting at ledger entry ${veto.seq}${veto.unchecked ? ', its signature NOT CHECKED: pass --owner-key' : ''})` : null;
+          if (!vetoOn && veto?.unchecked && deniers.length) vetoUnchecked = true;
+          const vetoBy = vetoOn ? deniers : [];
           const approvedVoters = new Set(vs.map((v) => v.approver).filter((id) => !deniers.includes(id)));
           approvedOk = voters.length > 0 && voters.length === approvedVoters.size && need != null && boundOk && reqAfter && !reused && timely && short.length === 0 && vetoBy.length === 0;
-          r.checks.push({ name: 'approved by the previous roster', ok: approvedOk, detail: `${voters.length} verified key vote(s): ${voters.join(', ') || 'none'}${need ? ` · needs ${need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}`).join(';')}` : req?.malformed ? ` · the request is invalid (${req.malformed})` : ' · no recorded requirement'}${req && !boundOk ? ' · the request is for another change' : ''}${req && !reqAfter ? ` · the request (ledger entry ${req.seq}) does not come after the roster entry it changes (entry ${before.seq})` : ''}${reused ? ' · the request was already used by an earlier roster entry' : ''}${req && !timely ? ' · recorded after the request\'s use-by time' : ''}${short.length ? ` · short: ${short.map((n) => `${n.key}${n.role ? `@${n.role}` : ''}`).join(', ')}` : ''}${vetoBy.length ? ` · denied by ${vetoBy.join(', ')} (deny veto)` : !denyVeto && deniers.length ? ` · denied by ${deniers.join(', ')} (their approve does not count)` : ''}` });
+          r.voters = voters;
+          r.checks.push({ name: 'approved by the previous roster', ok: approvedOk, detail: `${voters.length} verified key vote(s): ${voters.join(', ') || 'none'}${need ? ` · needs ${need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}`).join(';')}` : req?.malformed ? ` · the request is invalid (${req.malformed})` : ' · no recorded requirement'}${req && !boundOk ? ' · the request is for another change' : ''}${req && !reqAfter ? ` · the request (ledger entry ${req.seq}) does not come after the roster entry it changes (entry ${before.seq})` : ''}${reused ? ' · the request was already used by an earlier roster entry' : ''}${req && !timely ? ' · recorded after the request\'s use-by time' : ''}${short.length ? ` · short: ${short.map((n) => `${n.key}${n.role ? `@${n.role}` : ''}`).join(', ')}` : ''}${vetoBy.length ? ` · denied by ${vetoBy.join(', ')} (deny veto${vetoWhy ? `: ${vetoWhy}` : ''})` : !vetoOn && deniers.length ? ` · denied by ${deniers.join(', ')} (their approve does not count${vetoWhy ? `; ${vetoWhy}` : ''})` : ''}` });
         } else r.checks.push({ name: 'approved by the previous roster', ok: false, detail: 'no request recorded for this change' });
       } else if (before && signed && good === false) r.checks.push({ name: 'approved by the previous roster', ok: false, detail: 'no request recorded for this change' });
       if (r.approval) usedRequests.add(r.approval);
@@ -407,7 +464,27 @@ export function walkTeamEntries(entries, { ownerKey = null, denyVeto = true, unc
     if (e.kind === 'approver_disabled' && typeof e.approver === 'string') { disabled.push({ seq: e.seq, at: e.at, approver: e.approver, by: e.by ?? null }); continue; }
     if (e.kind === 'vote_refused') refused.push({ seq: e.seq, at: e.at, target: e.approval ?? e.target ?? null, approver: e.approver ?? null, reason: e.reason ?? null, by: e.by ?? null, dropped: e.dropped ?? null });
   }
-  return { rosters, ignoredRosters, requests: [...requests.values()], votes, refused, disabled, anchor, approvedVersion, maxVersion, boundFrom };
+  return { rosters, ignoredRosters, requests: [...requests.values()], votes, refused, disabled, anchor, approvedVersion, maxVersion, boundFrom, cutover, vetoRecords, vetoUnchecked };
+}
+
+/**
+ * Where the roster in force comes from, when the chain verifies (rosterChainWalk without a problem): the roster entries it
+ * descends from, from the last owner-signed one (`reset`) to the one in force, each with how it counted. `legacy`: one of
+ * them is in the format of 1.5.2 or earlier (an owner signature over the roster only, or a team change whose votes name
+ * no ledger entry): such an entry, written before the roster cut-over, cannot be told apart from one copied in from
+ * another ledger of the same owner before that point, so `team sign --rebind` offers to sign the roster in force bound to
+ * this ledger. Empty without an owner-signed root (no owner key) or with a problem.
+ * @returns {{legacy: boolean, entries: {seq, at, version, format, by, how, approvers}[]}}
+ */
+export function rosterProvenance(rosters, walk) {
+  if (!walk || walk.problem || walk.reset < 0 || walk.good < walk.reset) return { legacy: false, entries: [] };
+  const entries = rosters.slice(walk.reset, walk.good + 1).map((r, i) => ({
+    seq: r.seq, at: r.at ?? null, version: r.version, format: r.format, by: r.by ?? null, approvers: r.approvers,
+    how: i === 0
+      ? (r.format === 1 ? 'owner signature in the format of Leeway 1.5.2 or earlier: over the roster only, it names no ledger entry (the same signature verifies on any ledger of yours)' : `owner signature bound to this ledger (${r.change?.op === 'sign' ? 'team sign' : 'team init'})`)
+      : `approved by the roster before it, request ${r.approval ?? '?'}, key-signed votes of ${(r.voters ?? []).join(', ') || '?'}${r.format === 1 ? ' (format of Leeway 1.5.2 or earlier: the request and votes name no ledger entry)' : ' (bound: names the roster entry it changes)'}`,
+  }));
+  return { legacy: entries.some((x) => x.format === 1), entries };
 }
 
 /**
@@ -497,6 +574,8 @@ export function formatTeamLog(log, { limit = 200 } = {}) {
     if (r.status === 'superseded') out.push(`    - superseded: the owner signed roster v${r.supersededBy ?? '?'} after it; this version never counted and does not fail the log`);
   }
   for (const g of log.ignoredRosters ?? []) out.push(`${t(g.at)}  roster entry (ledger entry ${g.seq}) ignored: ${g.why}`);
+  out.push(log.cutover ? `${t(log.cutover.at)}  roster cut-over at ledger entry ${log.cutover.seq}: roster entries in the format of Leeway 1.5.2 or earlier count only before it` : 'roster cut-over: none in this ledger (leeway-mcp 1.5.3 has not written to it): roster entries in the format of Leeway 1.5.2 or earlier count until the first owner signature in the 1.5.3 format');
+  for (const v of log.vetoRecords ?? []) out.push(`${t(v.at)}  deny veto ${v.veto} (owner setting, ledger entry ${v.seq}): ${v.status === 'verified' ? 'signed with the owner key' : v.status === 'unchecked' ? 'signature NOT CHECKED (pass --owner-key)' : `ignored: ${v.why}`}`);
   const rows = [];
   for (const q of log.requests) {
     rows.push({ seq: q.seq, line: `${t(q.at)}  request ${q.id}${q.agentId ? ` (agent ${q.agentId})` : ''}  needs ${q.need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}${n.via === 'key' ? ' via:key' : ''}`).join(';') || '?'}${q.useBy ? `  use by ${t(q.useBy)}` : ''}${q.malformed ? `  ✕ invalid: ${q.malformed}` : ''}` });
@@ -511,6 +590,8 @@ export function formatTeamLog(log, { limit = 200 } = {}) {
   for (const r of rows.slice(-limit)) out.push(r.line);
   const s = log.summary;
   out.push(`votes: ${s.votes} (${s.verified} verified by key, ${s.attested} Telegram attestations, ${s.invalid} invalid, ${s.unverifiable} unverifiable) · requests ${s.requests} (${s.decided} decided) · rosters ${s.rosters}${s.rosterChecksFailed ? ` (${s.rosterChecksFailed} check(s) failed)` : ''}${s.superseded ? ` (${s.superseded} superseded by an owner-signed version)` : ''} · refused votes ${s.refused}`);
+  if (log.ok && log.legacyBound) out.push('NOTE: the roster in force rests on roster entries in the format of Leeway 1.5.2 or earlier (they name no ledger entry). Check its approvers and run `leeway-mcp team sign --rebind` to sign it bound to this ledger (docs/TEAM_APPROVALS.md, "Upgrading a 1.5.2 team")');
+  if (log.vetoUnchecked) out.push('UNVERIFIED DENY VETO SETTING: a change counted because an owner deny veto record turned the veto off, and that record\'s signature was NOT checked. Pass --owner-key <public key>');
   if (!log.ok) out.push('PROBLEMS FOUND: see the lines marked invalid or ✕');
   else if (log.anchor === 'unverified') out.push('UNVERIFIED GENESIS: the ledger is internally consistent, but its first roster carries an owner signature that was NOT checked. Pass --owner-key <public key> to check this ledger belongs to your team (a self-consistent ledger can be fabricated with any keys)');
   else if (log.signedReset && log.anchor !== 'verified') out.push('OK: the roster in force descends from a version signed with your owner key (team sign); the versions before it are superseded. Every key-signed vote verifies against the roster in force when it was cast');
@@ -530,6 +611,6 @@ export function describeChange(c) {
   if (c.op === 'remove') return `remove approver ${txt(c.id)}${placeOf(c)}`;
   if (c.op === 'quorum') return `quorum -> ${txt(c.quorum)}${placeOf(c)}`;
   if (c.op === 'init') return `genesis${placeOf(c)}`;
-  if (c.op === 'sign') return `signed by the owner${Number.isInteger(c.from) ? ` (the approvers and quorum of roster v${c.from}${Number.isInteger(c.entry) ? `, ledger entry ${c.entry}` : ''})` : ' (same approvers and quorum)'}${placeOf(c)}`;
+  if (c.op === 'sign') return `${c.rebind === true ? 'rebound to this ledger: the roster in force signed again by the owner' : 'signed by the owner'}${Number.isInteger(c.from) ? ` (the approvers and quorum of roster v${c.from}${Number.isInteger(c.entry) ? `, ledger entry ${c.entry}` : ''})` : ' (same approvers and quorum)'}${placeOf(c)}`;
   return txt(c.op ?? 'change');
 }

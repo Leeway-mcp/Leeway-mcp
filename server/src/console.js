@@ -27,7 +27,7 @@ import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
-import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT } from './team.js';
+import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
 import { printable } from './teamlog.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
@@ -395,9 +395,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       const rs = rosterState();
       if (rs.anchored) ok('roster', `v${rs.version} ${String(rs.hash).slice(0, 16)}… anchored in the ledger (entry ${rs.ledger?.seq}) · changes need the quorum (\`leeway-mcp team add | remove | quorum --as\`) · \`leeway-mcp team log\` shows every vote`);
       else warn('roster', 'the approver registry is a 0.9 registry: not anchored in the ledger, changed by the owner alone', 'run `leeway-mcp team init` (owner) so that every roster change needs the team quorum and is recorded in the ledger');
+      // 1.5.3: a roster in force that rests on 1.5.2-format entries (before the cut-over): yellow, a step the owner takes once
+      const legacy = rs.anchored ? rosterLegacyNote() : null;
+      if (legacy) warn('roster binding', legacy, 'run `leeway-mcp team sign --rebind` in your own terminal (owner passphrase) after checking what it shows');
       // 1.3.0: without an owner key and without the opt-out no approver counts, anchored or not (team.js signedOk)
       if (teamNeedsOwnerKey()) bad('approvers', `no owner key: no approver's vote counts. ${TEAM_NO_KEY_HINT}`);
-      if (vetoOffIgnored()) warn('deny veto', 'LEEWAY_QUORUM_DENY_VETO=off is set in the environment but not confirmed by the owner: ignored, the deny veto stays on', 'if you want it off, run `leeway-mcp team veto off` in your own terminal (owner passphrase); if you did not set it, see docs/AGENT_PROOF.md');
+      if (vetoOffIgnored()) warn('deny veto', 'LEEWAY_QUORUM_DENY_VETO=off is set in the environment but not confirmed by the owner: ignored, the deny veto stays on', 'if you want it off, run `leeway-mcp team veto off` in your own terminal (owner passphrase); if you did not set it, something running as your OS user (the agent?) did: see docs/TEAM_APPROVALS.md, "The deny veto"');
       if (teamNeedsOwnerKey()) { /* said above */ } else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (then sign the anchored roster with \`leeway-mcp team sign\`: a roster the owner key did not sign does not count)');
     }
   }
