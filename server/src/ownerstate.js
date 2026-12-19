@@ -546,7 +546,10 @@ function moveAside(file, aside, lines, drop) {
     try { fd = fs.openSync(aside, 'wx', 0o600); } catch (e) { if (e.code !== 'EEXIST') throw e; fd = fs.openSync(aside, 'r+'); }
     const st = fs.fstatSync(fd), ls = fs.lstatSync(aside);
     if (!st.isFile() || st.nlink !== 1 || ls.isSymbolicLink() || !ls.isFile() || st.ino !== ls.ino || st.dev !== ls.dev) throw new Error(`${aside} is ${notPlain(st.isFile() && st.nlink !== 1 && !ls.isSymbolicLink() ? st : ls)}`);
-    fs.writeSync(fd, text(out), st.size);
+    // on a line of their own when the file there does not end with a newline (review r4, R4-4)
+    let lead = '';
+    if (st.size > 0) { const last = Buffer.alloc(1); fs.readSync(fd, last, 0, 1, st.size - 1); if (last[0] !== 0x0a) lead = '\n'; }
+    fs.writeSync(fd, lead + text(out), st.size);
   } catch (e) {
     // the moved lines were ignored anyway; the WARNING names the error, and says so when they are in neither file
     try { replace(original); } catch (e2) { return { ok: false, lost: true, error: err(e), restoreError: err(e2), ...kept }; }
