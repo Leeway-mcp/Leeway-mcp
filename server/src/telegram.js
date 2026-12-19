@@ -36,8 +36,10 @@ let botUsername = null;
 export const telegramBotUsername = () => botUsername;
 /** True when the owner chat is a private chat with the bot (a positive chat id), not a group. */
 export const telegramChatIsPrivate = () => /^\d+$/.test(String(chatId ?? '').trim());
-// text from the ledger, the owner state or a request can carry control or bidirectional characters: shown as \uXXXX
-const esc = (s) => printableText(String(s)).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+// text from the ledger, the owner state or a request can carry control or bidirectional characters: shown as \uXXXX.
+// The zero-width space content.js puts in mentions and links (so that they do not ping or link) stays as it is
+const ZWSP = String.fromCharCode(0x200b);
+const esc = (s) => String(s).split(ZWSP).map(printableText).join(ZWSP).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 export const GRANT_HOURS = 1;
 // "Approve + start a $X session" on an x402 approval: budget $X (at least the request's price), per-payment cap =
