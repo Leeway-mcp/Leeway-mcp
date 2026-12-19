@@ -83,6 +83,8 @@ html:lang(ko) {
 html:lang(zh) body.cw-body { line-height: 1.75; }
 html:lang(ko) body.cw-body { line-height: 1.7; word-break: keep-all; overflow-wrap: break-word; }
 html:is(:lang(zh), :lang(ko)) .cw-body :is(h1, h2, h3, .title, .tu-hero__title) { letter-spacing: 0; text-wrap: balance; }
+/* Hangul system fonts have no 500 weight on Windows: the title would fall back to 400 and look thin */
+html:lang(ko) .cw-body .tu-hero__title { font-weight: 600; }
 html:is(:lang(zh), :lang(ko)) .cw-body :is(em, i, .st) { font-style: normal; }
 html:is(:lang(zh), :lang(ko)) .cw-body .label { letter-spacing: 0.08em; }
 html:is(:lang(zh), :lang(ko)) .cw-body .btn { letter-spacing: 0.04em; }
