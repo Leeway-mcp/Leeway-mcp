@@ -184,7 +184,7 @@ const voteCode = (approvalsEnv, who, keyPath, pass) => `const O = await import($
   // test/roster-chain.js): here it is the agent's own roster, so it stays refused
   keyFile(S.dir, 'owner-key', OWNER_PASS);
   const vk = probe(TEAM, voteCode(TEAM, 'mallory', path.join(S.dir, 'mallory.json'), 'mallory-passphrase-1'));
-  check('upgrade: with an owner key, a roster anchored without it does not count (the owner signs it with `team sign`)', /not an active registered approver/.test(vk.vote ?? '') && vk.use !== null, JSON.stringify(vk).slice(0, 200));
+  check('upgrade: with an owner key, a roster anchored without it does not count (the owner signs it with `team sign`)', /vote refused: the team roster in the ledger does not verify .*not signed with the owner key in force/.test(vk.vote ?? '') && vk.use !== null, JSON.stringify(vk).slice(0, 200));
 }
 {
   // keyed team setups keep working: owner-signed first roster, approvers vote, the approval is usable

@@ -78,7 +78,7 @@ export function parseLedger(input) {
  * @returns {{chain: {ok: boolean, entries: number, firstBadSeq?: number, error?: string, head: string},
  *            rosters: object[], requests: object[], votes: object[], refused: object[], summary: object}}
  */
-export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {}) {
+export function readTeamLog(entries, { ownerKey = null, previousKeys = [], denyVeto = true, now = Date.now() } = {}) {
   const list = Array.isArray(entries) ? entries : [];
   // the hash chain, like policy.js verifyLedger; a bad seq is named only when it is an integer (never the entry's own text)
   const chain = { ok: true, entries: list.length, head: GENESIS };
@@ -90,17 +90,23 @@ export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {})
     prev = e.hash; chain.head = prev;
   }
   const ok = chain.ok ? list : list.slice(0, (chain.firstBadSeq ?? 1) - 1);
-  const t = walkTeamEntries(ok, { ownerKey });
+  const t = walkTeamEntries(ok, { ownerKey, previousKeys, denyVeto });
   const reqs = t.requests;
   const { rosters, votes, refused, disabled } = t;
+  // which rosters are in the chain, and which an owner-signed later version superseded (shown, but not a failure: the
+  // owner checked the roster and signed what counts). Without an owner key the signatures are not checked: a signed
+  // version supersedes provisionally and the log exits 2 (unverified)
+  const walk = rosterChainWalk(rosters, { keyed: Boolean(ownerKey), unchecked: !ownerKey });
+  rosters.forEach((r, i) => { r.status = walk.status[i]; if (walk.status[i] === 'superseded') r.supersededBy = rosters[walk.reset]?.version ?? null; });
   const summary = {
-    rosters: rosters.length, rosterChecksFailed: rosters.flatMap((r) => r.checks).filter((c) => c.ok === false).length,
+    rosters: rosters.length, rosterChecksFailed: rosters.filter((r) => r.status !== 'superseded').flatMap((r) => r.checks).filter((c) => c.ok === false).length,
+    superseded: rosters.filter((r) => r.status === 'superseded').length, ignoredRosters: t.ignoredRosters.length,
     requests: reqs.length, decided: reqs.filter((r) => r.decision).length,
     votes: votes.length, verified: votes.filter((v) => v.signature === 'verified').length, attested: votes.filter((v) => v.signature === 'attested').length, invalid: votes.filter((v) => v.signature === 'invalid').length, unverifiable: votes.filter((v) => v.signature === 'unverifiable').length,
     refused: refused.length, disabled: disabled.length,
   };
   // `ok` is internal consistency; `anchor` says whether the ledger is bound to your owner (verified only with --owner-key)
-  return { chain, rosters, requests: reqs, votes, refused, disabled, summary, anchor: t.anchor, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
+  return { chain, rosters, ignoredRosters: t.ignoredRosters, requests: reqs, votes, refused, disabled, summary, anchor: t.anchor, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
 }
 
 /**
@@ -128,65 +134,116 @@ export function rosterNeedOf(before, recorded = [], disabledIds = new Set()) {
   return [...m.values()];
 }
 
+/** The highest roster version Leeway reads as one (a larger number in a roster entry is not a version: it is ignored). */
+export const MAX_ROSTER_VERSION = 1e9;
+export const rosterVersionOk = (v) => Number.isSafeInteger(v) && v >= 1 && v <= MAX_ROSTER_VERSION;
+
 /**
  * Reads the team entries of a ledger, in order (their hash chain checked by the caller): every roster with its checks,
  * the requests, the votes with their signatures checked, the refused votes and the disabled approvers. The offline team
  * log and the live server (team.js, policy.js) use this same reader, so what `team log` shows is what the server enforces.
  *
- * Each roster gets `checks` and `ownerSigned` (its owner signature verifies against `ownerKey`). A roster is trusted
- * when its hash and its place in the chain are right and it is signed with the owner key, or it is a later version that
- * the roster before it approved with key-signed votes bound to this exact change (rosterChainProblem).
+ * Each roster gets `checks` and `ownerSigned` (its owner signature verifies against `ownerKey`, or against an earlier
+ * owner key that `ownerKey` replaced, for an entry written before that replacement was confirmed). A roster is trusted
+ * when its hash and its place in the chain are right and it is signed with an owner key, or it is a later version that
+ * the roster before it approved with key-signed votes bound to this exact change (rosterChainWalk).
+ *
+ * `previousKeys`: the owner keys in force before `ownerKey`, oldest first, each with the owner change that replaced it
+ * ([{key, change}], ownerstate.js: a confirmed key change). Such a key counts for a roster entry that comes before the
+ * first `owner_change_confirmed` ledger entry of that change: it was the owner key when the entry was written. A
+ * signature by it after that entry does not count (a replaced key may be a lost or leaked one).
+ * `denyVeto`: one verified deny by an active approver of the roster before a change keeps that change from counting (the
+ * server's LEEWAY_QUORUM_DENY_VETO, on by default). A deny decision recorded for the request counts either way.
  */
-export function walkTeamEntries(entries, { ownerKey = null } = {}) {
+export function walkTeamEntries(entries, { ownerKey = null, previousKeys = [], denyVeto = true } = {}) {
   const ownerPub = ownerKey ? publicKeyOf(ownerKey) : null;
+  const earlier = (Array.isArray(previousKeys) ? previousKeys : []).map((k) => ({ pub: k?.key ? publicKeyOf(k.key) : null, key: String(k?.key ?? ''), change: String(k?.change ?? '') })).filter((k) => k.pub && k.change);
+  // owner change id -> the seq of its first owner_change_confirmed ledger entry (the earliest is the strictest)
+  const confirmedAt = new Map();
   // rosters in order; the roster in force at a seq is the latest roster_changed before it
-  const rosters = [];
+  const rosters = [], ignoredRosters = [];
   let anchor = 'none'; // verified | wrong-key | unverified | none: the genesis owner signature
+  let maxVersion = 0;
   const rosterAt = (seq) => { let r = null; for (const x of rosters) { if (x.seq < seq) r = x; else break; } return r; };
   const requests = new Map(), votes = [], refused = [], disabled = [];
   const needOf = (id) => requests.get(id);
+  for (const e of Array.isArray(entries) ? entries : []) if (e && e.kind === 'owner_change_confirmed' && typeof e.target === 'string' && Number.isSafeInteger(e.seq) && !confirmedAt.has(e.target)) confirmedAt.set(e.target, e.seq);
+  // which owner key signed `payload`: 'current', an earlier key still in force at that point, or null
+  // (an earlier key that was in force when entry `seq` was written first: one key can come back after another)
+  const signerOf = (payload, sig, seq) => {
+    if (ownerPub && verifyEd25519(payload, ownerPub, sig)) return { current: true };
+    const by = earlier.filter((k) => verifyEd25519(payload, k.pub, sig)).map((k) => ({ current: false, key: k.key, change: k.change, replacedAt: confirmedAt.get(k.change) ?? null }));
+    return by.find((k) => k.replacedAt != null && Number(seq) < k.replacedAt) ?? by[0] ?? null;
+  };
   for (const e of Array.isArray(entries) ? entries : []) {
     if (!e || typeof e !== 'object') continue;
+    if (e.kind === 'owner_change_confirmed') continue;
     if (e.kind === 'roster_changed') {
+      // an entry without an integer version or a roster hash is not read as a roster by the server (policy.js ingest),
+      // nor by older versions: listed, never part of the chain
+      if (!Number.isInteger(e.version) || typeof e.rosterHash !== 'string') { ignoredRosters.push({ seq: e.seq, at: e.at, why: 'no integer version or roster hash: not a roster entry Leeway reads' }); continue; }
       const list = Array.isArray(e.approvers) ? e.approvers : [];
       let views = [];
       try { views = list.map(rosterEntryView); } catch { views = []; }
-      const r = { seq: e.seq, at: e.at, version: e.version, hash: String(e.rosterHash ?? ''), prevRoster: e.prevRoster ?? null, quorum: e.quorum ?? '', approvers: views, change: e.change ?? null, approval: e.approval ?? null, by: e.by ?? null, checks: [], ownerSigned: false };
+      const r = { seq: e.seq, at: e.at, version: e.version, hash: String(e.rosterHash ?? ''), prevRoster: e.prevRoster ?? null, quorum: e.quorum ?? '', approvers: views, change: e.change ?? null, approval: e.approval ?? null, by: e.by ?? null, checks: [], ownerSigned: false, ownerSig: 'none' };
       let want = null;
       try { want = Array.isArray(e.approvers) && Number.isInteger(e.version) ? rosterHash({ version: r.version, quorum: r.quorum, approvers: r.approvers }) : null; } catch { want = null; }
       r.checks.push({ name: 'roster hash', ok: want != null && want === r.hash, detail: want == null ? 'the entry carries no complete roster' : want === r.hash ? r.hash.slice(0, 16) : `recorded ${String(r.hash).slice(0, 16)}, computed ${want.slice(0, 16)}` });
       const before = rosters.at(-1);
-      r.checks.push({ name: 'chained to the previous roster', ok: (before?.hash ?? null) === r.prevRoster && (before ? before.version + 1 === r.version : r.version === 1), detail: before ? `v${before.version} -> v${r.version}` : 'genesis' });
-      // an owner signature over this roster and its place in the chain (rosterPayload carries prevRoster)
+      // an owner signature over this roster and its place in the chain (rosterPayload carries version and prevRoster)
       const signed = e.proof?.via === 'owner' && typeof e.proof.sig === 'string';
-      const good = signed ? (ownerPub ? verifyEd25519(rosterPayload({ ...r, hash: r.hash }), ownerPub, e.proof.sig) : null) : undefined;
+      let by = null, expired = null;
+      if (signed && (ownerPub || earlier.length)) {
+        by = signerOf(rosterPayload({ ...r, hash: r.hash }), e.proof.sig, r.seq);
+        // an earlier key counts only before the confirmation that replaced it (none in the ledger: it does not count)
+        if (by && !by.current && !(by.replacedAt != null && Number(r.seq) < by.replacedAt)) { expired = by; by = null; }
+      }
+      const good = signed ? (ownerPub ? by != null : null) : undefined;
       r.ownerSigned = good === true;
+      r.ownerSig = !signed ? 'none' : good === null ? 'unchecked' : good ? (by.current ? 'current' : 'earlier') : 'bad';
+      if (by && !by.current) r.signedByEarlierKey = { fingerprint: fingerprint(by.key), change: by.change };
+      // the chain: the genesis is v1 with no previous roster; a later version names the previous entry's roster hash and
+      // is above every version before it: the next one (approved by the team), or, owner-signed (`team sign`), the one
+      // after the highest version recorded so far, whatever was appended before it
+      const asSigned = signed && good !== false;
+      const nextOk = !before ? r.version === 1 : asSigned ? r.version === maxVersion + 1 : r.version === before.version + 1 && r.version > maxVersion;
+      const prevOk = (before?.hash ?? null) === r.prevRoster;
+      r.checks.push({ name: 'chained to the previous roster', ok: prevOk && nextOk && rosterVersionOk(r.version), detail: `${before ? `v${before.version} -> v${r.version}` : 'genesis'}${!prevOk ? ' · does not name the previous roster entry' : ''}${!nextOk || !rosterVersionOk(r.version) ? ` · not the next version (expected v${!before ? 1 : asSigned ? maxVersion + 1 : before.version + 1}${before && !asSigned && before.version + 1 <= maxVersion ? `, above v${maxVersion}` : ''})` : ''}` });
+      if (rosterVersionOk(r.version)) maxVersion = Math.max(maxVersion, r.version);
+      const sigDetail = () => (good === null ? 'NOT CHECKED: pass --owner-key <public key> to check it'
+        : good ? (by.current ? 'verified against the given owner key' : `verified against an earlier owner key (${fingerprint(by.key)}), in force when this entry was written (replaced by owner change ${by.change})`)
+        : expired ? `made with an earlier owner key (${fingerprint(expired.key)}) ${expired.replacedAt != null ? `after owner change ${expired.change} replaced it (ledger entry ${expired.replacedAt})` : `that owner change ${expired.change} replaced (its confirmation is not in this ledger)`}: a replaced key does not count`
+        : 'does not verify against the given owner key, or an earlier owner key it replaced: signed with another key (an owner key from before an owner-state reset, or not your owner\'s)');
       // the genesis owner signature is the only thing that binds a ledger to a team: a self-consistent ledger can be
       // fabricated with any keys. Without a pinned owner key it is reported as unverified (never as checked)
       if (!before) {
-        if (signed) { anchor = good === null ? 'unverified' : good ? 'verified' : 'wrong-key'; r.checks.push({ name: 'owner signature', ok: good, detail: good === null ? 'NOT CHECKED: pass --owner-key <public key> to check this ledger belongs to your team' : good ? 'verified against the given owner key' : 'does not verify against the given owner key: this ledger was not started by your owner' }); }
+        if (signed) { anchor = good === null ? 'unverified' : good ? 'verified' : 'wrong-key'; r.checks.push({ name: 'owner signature', ok: good, detail: sigDetail() }); }
         else { anchor = 'none'; r.checks.push({ name: 'owner signature', ok: null, detail: 'the first roster is not owner-signed (no owner key at team init): nothing binds this ledger to a team beyond its contents' }); }
       } else if (signed && good !== false) {
-        // a later version the owner signed (`leeway-mcp team sign`: the same roster, signed again with the owner key in force)
+        // a later version the owner signed (`leeway-mcp team sign`: a roster the owner checked, signed with an owner key)
         if (good === null && anchor === 'verified') anchor = 'unverified';
-        r.checks.push({ name: 'owner signature', ok: good, detail: good ? 'verified against the given owner key' : 'NOT CHECKED: pass --owner-key <public key> to check it' });
-      } else if (signed) r.checks.push({ name: 'owner signature', ok: false, detail: 'does not verify against the given owner key' });
+        r.checks.push({ name: 'owner signature', ok: good, detail: sigDetail() });
+      } else if (signed) r.checks.push({ name: 'owner signature', ok: false, detail: sigDetail() });
       if (before && !r.ownerSigned && !(signed && good === null)) {
         if (r.approval) {
           // the votes that carried this change: key-signed, bound to this very change (the request's parameter hash), by
           // active approvers of the roster before it, counted per rule of what that roster needs (N distinct voters holding
-          // the role), as the live tally does
+          // the role), as the live tally does. A deny decision recorded for the request before this entry, or (deny veto)
+          // a verified deny by an active approver of that roster, keeps it from counting
           const bound = rosterParamsHash(e);
           const req = needOf(r.approval);
           const off = new Set(disabled.filter((d) => d.seq < r.seq).map((d) => d.approver));
+          const activeBefore = (id) => !off.has(id) && before.approvers.some((a) => a.id === id && !a.disabled);
           const vs = votes.filter((v) => v.subject === 'approval' && v.target === r.approval && v.decision === 'approve' && v.signature === 'verified' && v.bound === bound);
-          const voters = [...new Set(vs.map((v) => v.approver))].filter((id) => !off.has(id) && before.approvers.some((a) => a.id === id && !a.disabled));
+          const voters = [...new Set(vs.map((v) => v.approver))].filter(activeBefore);
           const roleOf = (id) => before.approvers.find((a) => a.id === id)?.roles ?? [];
           const need = req?.need?.length ? rosterNeedOf(before, req.need, off) : null;
           const short = (need ?? []).filter((n) => voters.filter((id) => !n.role || roleOf(id).includes(String(n.role))).length < (Number(n.n) || 1));
           const boundOk = req?.paramsHash === bound;
-          const ok = voters.length > 0 && voters.length === new Set(vs.map((v) => v.approver)).size && need != null && boundOk && short.length === 0;
-          r.checks.push({ name: 'approved by the previous roster', ok, detail: `${voters.length} verified key vote(s): ${voters.join(', ') || 'none'}${need ? ` · needs ${need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}`).join(';')}` : ' · no recorded requirement'}${req && !boundOk ? ' · the request is for another change' : ''}${short.length ? ` · short: ${short.map((n) => `${n.key}${n.role ? `@${n.role}` : ''}`).join(', ')}` : ''}` });
+          const decidedDeny = req?.denied === true; // a deny decision recorded before this entry stands (a later record does not lift it)
+          const vetoBy = denyVeto ? [...new Set(votes.filter((v) => v.subject === 'approval' && v.target === r.approval && v.decision === 'deny' && v.signature === 'verified').map((v) => v.approver))].filter(activeBefore) : [];
+          const ok = voters.length > 0 && voters.length === new Set(vs.map((v) => v.approver)).size && need != null && boundOk && short.length === 0 && !decidedDeny && vetoBy.length === 0;
+          r.checks.push({ name: 'approved by the previous roster', ok, detail: `${voters.length} verified key vote(s): ${voters.join(', ') || 'none'}${need ? ` · needs ${need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}`).join(';')}` : ' · no recorded requirement'}${req && !boundOk ? ' · the request is for another change' : ''}${short.length ? ` · short: ${short.map((n) => `${n.key}${n.role ? `@${n.role}` : ''}`).join(', ')}` : ''}${decidedDeny ? ' · the request was decided: deny' : ''}${vetoBy.length ? ` · denied by ${vetoBy.join(', ')} (deny veto)` : ''}` });
         } else r.checks.push({ name: 'approved by the previous roster', ok: false, detail: 'no request recorded for this change' });
       }
       rosters.push(r);
@@ -219,45 +276,82 @@ export function walkTeamEntries(entries, { ownerKey = null } = {}) {
       needOf(e.target)?.votes.push(v);
       continue;
     }
-    if (e.kind === 'approval_decided' && typeof e.approval === 'string') { const q = needOf(e.approval); if (q) q.decision = { seq: e.seq, at: e.at, decision: e.decision, by: e.by ?? null }; continue; }
+    if (e.kind === 'approval_decided' && typeof e.approval === 'string') { const q = needOf(e.approval); if (q) { q.decision = { seq: e.seq, at: e.at, decision: e.decision, by: e.by ?? null }; if (e.decision === 'deny') q.denied = true; } continue; }
     if (e.kind === 'approver_disabled' && typeof e.approver === 'string') { disabled.push({ seq: e.seq, at: e.at, approver: e.approver, by: e.by ?? null }); continue; }
     if (e.kind === 'vote_refused') refused.push({ seq: e.seq, at: e.at, target: e.approval ?? e.target ?? null, approver: e.approver ?? null, reason: e.reason ?? null, by: e.by ?? null, dropped: e.dropped ?? null });
   }
-  return { rosters, requests: [...requests.values()], votes, refused, disabled, anchor };
+  return { rosters, ignoredRosters, requests: [...requests.values()], votes, refused, disabled, anchor };
 }
 
 /**
- * The live roster check (team.js, policy.js recordRosterChange): null when every roster from the latest owner-signed one
- * on is trusted, else {version, seq, why} for the first that is not. `keyed`: an owner key is in force (its public key was
- * given to walkTeamEntries); then the first roster must carry its signature. Without an owner key nothing can be checked
- * against one: the first roster counts as recorded (no approver counts then anyway, unless the server runs with the
- * documented opt-out). Every later version needs the approval of the version before it, or the owner's signature.
+ * The roster chain, as the server enforces it (team.js) and `team log` shows it. In ledger order, a roster is `good` when
+ * its hash and its place in the chain are right and
+ *   - it is signed with an owner key (walkTeamEntries `ownerSigned`): the owner checked it, so it counts whatever came
+ *     before it (`team sign`); every roster before it that failed is `superseded` (shown, not a failure any more);
+ *   - or it is the first roster and no owner key is in force (`keyed` false: the documented opt-out, nothing to check it
+ *     against);
+ *   - or the roster just before it is good and approved it (votes bound to this change, what that roster needs).
+ * Anything else is `bad`. A bad roster after the last owner-signed one makes the team refuse: `problem` is the first such
+ * roster ({version, seq, check, why, lastGood}), `lastGood` the index of the roster in force before it (-1: none).
+ * `unchecked` (offline, no owner key given): a signature that was not checked supersedes provisionally. `anyFirst` (what
+ * `team sign` offers when nothing verifies under an owner key): the first roster counts whatever its signature.
+ * @returns {{status: ('good'|'bad'|'superseded')[], problem: object|null, good: number, reset: number}}
  */
-export function rosterChainProblem(rosters, { keyed }) {
-  if (!rosters.length) return null;
-  let start = 0;
-  for (let i = rosters.length - 1; i > 0; i--) if (rosters[i].ownerSigned) { start = i; break; }
+export function rosterChainWalk(rosters, { keyed, unchecked = false, anyFirst = false } = {}) {
   const check = (r, name) => r.checks.find((c) => c.name === name);
+  const okOf = (r, name) => check(r, name)?.ok === true;
   const fail = (r, name) => r.checks.find((c) => c.name === name && c.ok !== true);
-  const trust = (r, i) => {
-    if (r.ownerSigned) return null;
-    if (i === 0) {
-      // the first roster, not signed with the owner key in force: refused when there is one
+  const signedOk = (r) => r.ownerSigned || (unchecked && r.ownerSig === 'unchecked');
+  const status = rosters.map(() => 'bad');
+  let good = -1, reset = -1, firstBad = -1;
+  rosters.forEach((r, i) => {
+    const placed = okOf(r, 'roster hash') && okOf(r, 'chained to the previous roster');
+    let ok = false;
+    if (placed && signedOk(r)) { ok = true; reset = i; firstBad = -1; }
+    else if (placed && i === 0 && !keyed && (anyFirst || check(r, 'owner signature')?.ok !== false)) ok = true;
+    else if (placed && i > 0 && good === i - 1 && okOf(r, 'approved by the previous roster')) ok = true;
+    if (ok) { status[i] = 'good'; good = i; } else if (firstBad < 0) firstBad = i;
+  });
+  for (let i = 0; i < reset; i++) if (status[i] === 'bad') status[i] = 'superseded';
+  let problem = null;
+  if (firstBad >= 0) {
+    const r = rosters[firstBad];
+    let bad = fail(r, 'roster hash') ?? fail(r, 'chained to the previous roster') ?? (firstBad > 0 ? r.checks.find((c) => c.name === 'owner signature' && c.ok === false) : undefined);
+    if (!bad && firstBad === 0) {
+      // the first roster, not signed with an owner key in force: refused when there is one
       const sig = check(r, 'owner signature');
-      if (sig?.ok === false) return sig;
-      return keyed ? { name: 'owner signature', detail: 'the first roster is not signed with the owner key in force' } : null;
+      bad = sig?.ok === false ? sig : { name: 'owner signature', detail: 'the first roster is not signed with the owner key in force' };
     }
-    const ap = check(r, 'approved by the previous roster');
-    if (ap?.ok === true) return null;
-    return ap ?? { name: 'approved by the previous roster', detail: 'neither approved by the roster before it nor signed with the owner key in force' };
-  };
-  for (let i = start; i < rosters.length; i++) {
-    const r = rosters[i];
-    const bad = fail(r, 'roster hash') ?? fail(r, 'chained to the previous roster') ?? trust(r, i);
-    // lastGood: the index of the last roster that verified before this one (-1: none did)
-    if (bad) return { version: r.version, seq: r.seq, check: bad.name, why: `${bad.name}: ${bad.detail}`, lastGood: i > start ? i - 1 : -1 };
+    if (!bad) {
+      const ap = check(r, 'approved by the previous roster');
+      bad = ap && ap.ok !== true ? ap : status[firstBad - 1] !== 'good' ? { name: 'approved by the previous roster', detail: `the roster before it (v${rosters[firstBad - 1].version}, ledger entry ${rosters[firstBad - 1].seq}) does not count itself` } : { name: 'approved by the previous roster', detail: 'neither approved by the roster before it nor signed with the owner key in force' };
+    }
+    problem = { version: r.version, seq: r.seq, check: bad.name, why: `${bad.name}: ${bad.detail}`, lastGood: good };
   }
-  return null;
+  return { status, problem, good, reset };
+}
+/**
+ * The live roster check (team.js, policy.js recordRosterChange): null when the chain verifies (rosterChainWalk), else
+ * {version, seq, check, why, lastGood} for the first roster that fails after the last owner-signed one.
+ */
+export const rosterChainProblem = (rosters, { keyed }) => rosterChainWalk(rosters, { keyed }).problem;
+
+/** What differs from roster `a` to roster `b` ({quorum, approvers}): one line per change, keys by fingerprint. */
+export function rosterDiff(a, b) {
+  const out = [];
+  if (String(a?.quorum ?? '') !== String(b?.quorum ?? '')) out.push(`quorum ${a?.quorum || '(none)'} -> ${b?.quorum || '(none)'}`);
+  const A = new Map((a?.approvers ?? []).map((x) => [x.id, x])), B = new Map((b?.approvers ?? []).map((x) => [x.id, x]));
+  for (const [id, y] of B) {
+    const x = A.get(id);
+    if (!x) { out.push(`${id}: ADDED${y.disabled ? ' (disabled)' : ''}, key ${fingerprint(y.publicKey)}${y.roles?.length ? `, roles ${y.roles.join(',')}` : ''}${y.telegram ? `, telegram ${y.telegram}` : ''}`); continue; }
+    if (x.publicKey !== y.publicKey) out.push(`${id}: KEY CHANGED ${fingerprint(x.publicKey)} -> ${fingerprint(y.publicKey)}`);
+    if (Boolean(x.disabled) !== Boolean(y.disabled)) out.push(`${id}: ${y.disabled ? 'disabled' : 'ENABLED AGAIN'}`);
+    if ([...(x.roles ?? [])].sort().join(',') !== [...(y.roles ?? [])].sort().join(',')) out.push(`${id}: roles ${(x.roles ?? []).join(',') || '(none)'} -> ${(y.roles ?? []).join(',') || '(none)'}`);
+    if (String(x.telegram ?? '') !== String(y.telegram ?? '')) out.push(`${id}: TELEGRAM CHANGED ${x.telegram ?? '(none)'} -> ${y.telegram ?? '(none)'}`);
+    if (String(x.name ?? x.id) !== String(y.name ?? y.id)) out.push(`${id}: name "${x.name ?? x.id}" -> "${y.name ?? y.id}"`);
+  }
+  for (const [id, x] of A) if (!B.has(id)) out.push(`${id}: REMOVED (key ${fingerprint(x.publicKey)})`);
+  return out;
 }
 
 const t = (iso) => String(iso ?? '').replace('T', ' ').slice(0, 19);
@@ -269,7 +363,10 @@ export function formatTeamLog(log, { limit = 200 } = {}) {
     out.push(`${t(r.at)}  roster v${r.version}  ${r.hash.slice(0, 16)}…  ${r.change ? describeChange(r.change) : 'genesis'}${r.approval ? ` (request ${r.approval})` : ''}${r.by ? ` by ${r.by}` : ''}`);
     out.push(`    quorum ${r.quorum || '(none)'} · approvers ${r.approvers.map((a) => `${a.id}${a.disabled ? ' (disabled)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}`);
     for (const c of r.checks) out.push(`    ${c.ok === true ? '✓' : c.ok === false ? '✕' : '-'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`);
+    // a roster that failed, but an owner-signed later version replaced the chain after it: shown, not a failure
+    if (r.status === 'superseded') out.push(`    - superseded: the owner signed roster v${r.supersededBy ?? '?'} after it; this version never counted and does not fail the log`);
   }
+  for (const g of log.ignoredRosters ?? []) out.push(`${t(g.at)}  roster entry (ledger entry ${g.seq}) ignored: ${g.why}`);
   const rows = [];
   for (const q of log.requests) {
     rows.push({ seq: q.seq, line: `${t(q.at)}  request ${q.id}${q.agentId ? ` (agent ${q.agentId})` : ''}  needs ${q.need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}${n.via === 'key' ? ' via:key' : ''}`).join(';') || '?'}${q.useBy ? `  use by ${t(q.useBy)}` : ''}` });
@@ -283,7 +380,7 @@ export function formatTeamLog(log, { limit = 200 } = {}) {
   if (rows.length > limit) out.push(`… ${rows.length - limit} older line(s) not shown`);
   for (const r of rows.slice(-limit)) out.push(r.line);
   const s = log.summary;
-  out.push(`votes: ${s.votes} (${s.verified} verified by key, ${s.attested} Telegram attestations, ${s.invalid} invalid, ${s.unverifiable} unverifiable) · requests ${s.requests} (${s.decided} decided) · rosters ${s.rosters}${s.rosterChecksFailed ? ` (${s.rosterChecksFailed} check(s) failed)` : ''} · refused votes ${s.refused}`);
+  out.push(`votes: ${s.votes} (${s.verified} verified by key, ${s.attested} Telegram attestations, ${s.invalid} invalid, ${s.unverifiable} unverifiable) · requests ${s.requests} (${s.decided} decided) · rosters ${s.rosters}${s.rosterChecksFailed ? ` (${s.rosterChecksFailed} check(s) failed)` : ''}${s.superseded ? ` (${s.superseded} superseded by an owner-signed version)` : ''} · refused votes ${s.refused}`);
   if (!log.ok) out.push('PROBLEMS FOUND: see the lines marked invalid or ✕');
   else if (log.anchor === 'unverified') out.push('UNVERIFIED GENESIS: the ledger is internally consistent, but its first roster carries an owner signature that was NOT checked. Pass --owner-key <public key> to check this ledger belongs to your team (a self-consistent ledger can be fabricated with any keys)');
   else if (log.anchor === 'none') out.push('OK (internal consistency only): every key-signed vote verifies against the roster in force when it was cast; the first roster is not owner-signed, so nothing binds this ledger to a team');
@@ -296,6 +393,6 @@ export function describeChange(c) {
   if (c.op === 'remove') return `remove approver ${c.id}`;
   if (c.op === 'quorum') return `quorum -> ${c.quorum}`;
   if (c.op === 'init') return 'genesis';
-  if (c.op === 'sign') return 'signed by the owner (same approvers and quorum)';
+  if (c.op === 'sign') return `signed by the owner${Number.isInteger(c.from) ? ` (the approvers and quorum of roster v${c.from}${Number.isInteger(c.entry) ? `, ledger entry ${c.entry}` : ''})` : ' (same approvers and quorum)'}`;
   return String(c.op ?? 'change');
 }

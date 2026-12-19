@@ -128,6 +128,14 @@ const CHANGE = (env, change, voters, src = SRC) => script(env, `${APPLY} const T
   } catch (e) { console.log(JSON.stringify({ e: e.message.slice(0, 300) })); }`, src);
 const SIGN = (env) => script(env, `${APPLY} ${OWNER} const T = await import('SRC/team.js');
   try { const s = T.rosterToSign(); const r = T.signRoster({ signer: owner }); console.log(JSON.stringify({ v: r.version, approvers: r.approvers, restores: r.restores, from: s.from.version })); } catch (e) { console.log(JSON.stringify({ e: e.message.slice(0, 300) })); }`);
+// in-process helpers (teamlog.js imports nothing of Leeway's configuration)
+const TL = await import(pathToFileURL(path.join(SRC, 'teamlog.js')).href);
+const fpOf = (pub) => TL.fingerprint(pub);
+const ledgerOf = (H) => fs.readFileSync(H.ledger, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+const rosterBody = (approvers, version, prevRoster, quorum = 'default=1', extra = {}) => ({ kind: 'roster_changed', version, rosterHash: TL.rosterHash({ version, quorum, approvers }), prevRoster, quorum, approvers: approvers.map(TL.rosterEntryView), change: { op: 'add', ...TL.rosterEntryView(approvers.at(-1)) }, by: 'quorum', ...extra });
+// a CLI run whose stdin, stdout and stderr report a terminal (as a pty does): the owner's prompts read `input`
+const TTY = preload('tty.mjs', "for (const s of [process.stdin, process.stdout, process.stderr]) Object.defineProperty(s, 'isTTY', { value: true, configurable: true }); process.stdin.setRawMode = function setRawMode() { return this; };\n");
+const ttyCli = (env, input, args, src = SRC) => { const r = spawnSync(process.execPath, ['--import', OFF, '--import', TTY, path.join(src, 'index.js'), ...args], { env, input, encoding: 'utf8', timeout: 120000, cwd: path.dirname(src) }); return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '', all: `${r.stdout}${r.stderr}` }; };
 const refusedUse = (r) => typeof r.vote === 'string' && r.vote.startsWith('ERR') && r.consume != null;
 const usable = (r) => r.vote === 'approved' && r.consume == null;
 
@@ -242,7 +250,7 @@ try {
     const err2 = await serve(team);
     check('team sign: no roster WARNING at the next start', !warnings(err2).length, warnings(err2).join(' | '));
     const lg2 = cli(team, ['team', 'log', '--owner-key', ownerPub]);
-    check('team sign: `team log` shows v3 signed by the owner (✓ owner signature)', /roster v3 .*signed by the owner/.test(lg2.out) && /✓ owner signature: verified/.test(lg2.out.split('roster v3')[1] ?? ''), lg2.out.slice(-600));
+    check('team sign: `team log` shows v3 signed by the owner (✓ owner signature)', /roster v3 .*signed by the owner/.test(lg2.out) && /✓ owner signature: verified/.test(lg2.out.split(/roster v3 {2}/)[1] ?? ''), lg2.out.slice(-600));
     const again = SIGN(team);
     check('team sign: refused when the chain verifies (nothing to sign)', /nothing to sign/.test(again.e ?? ''), JSON.stringify(again));
     const cs = cli(team, ['team', 'sign']);
@@ -304,6 +312,182 @@ try {
     check('team sign: alice\'s vote counts again', usable(rs), JSON.stringify(rs));
     const errs = await serve(keyed);
     check('team sign: no roster WARNING at the next start', !warnings(errs).length, warnings(errs).join(' | '));
+  }
+
+  /* ============ Review round 5 (final-153-r5) ============ */
+  // R5-1: one appended roster entry with a correct hash chain (a copy of the latest version, a copy of the owner-signed
+  // genesis, v99 then v3, v0) makes the team refuse; `team sign` restores the last roster that verifies whatever came after
+  // it, and `team log` then exits 0 with the appended entries shown as superseded
+  {
+    const alice = keypair(), bob = keypair(), carol = keypair();
+    for (const [tag, mk] of [
+      ['dup-latest', (L) => { const { seq, prev, hash, at, day, ...b } = L.filter((x) => x.kind === 'roster_changed').at(-1); return [b]; }],
+      ['dup-genesis', (L) => { const { seq, prev, hash, at, day, ...b } = L.find((x) => x.kind === 'roster_changed'); return [b]; }],
+      ['v99-then-v3', (L, cur) => [cur(99), cur(3)]],
+      ['v0', (L, cur) => [cur(0)]],
+    ]) {
+      const { H, team, ownerPub } = await keyedInstall(`r51-${tag}`);
+      INIT(team, [{ id: 'alice', publicKey: alice.pub }, { id: 'bob', publicKey: bob.pub }]);
+      const ch = CHANGE(team, { op: 'add', id: 'carol', publicKey: carol.pub }, [['alice', alice.pem], ['bob', bob.pem]]);
+      const f = JSON.parse(fs.readFileSync(H.af, 'utf8'));
+      const cur = (v) => rosterBody(f.approvers.map((a) => view(a.id, a.publicKey)), v, f.hash);
+      for (const b of mk(ledgerOf(H), cur)) RAW(team, H.ledger, b);
+      const r = USE(team, 'alice', alice.pem);
+      check(`R5-1 ${tag}: the appended roster entry makes the team refuse (fail closed)`, ch.version === 2 && refusedUse(r), `${JSON.stringify(ch)} ${JSON.stringify(r)}`);
+      const s = SIGN(team);
+      check(`R5-1 ${tag}: team sign restores the last roster that verifies (v2: alice, bob, carol)`, s.from === 2 && JSON.stringify(s.approvers) === '["alice","bob","carol"]' && s.v > 2, JSON.stringify(s));
+      const r2 = USE(team, 'carol', carol.pem);
+      check(`R5-1 ${tag}: after team sign carol's approval is usable again`, usable(r2), JSON.stringify(r2));
+      const lg = cli(team, ['team', 'log', '--owner-key', ownerPub]);
+      check(`R5-1 ${tag}: team log exits 0; the appended entry is shown ✕ and superseded`, lg.code === 0 && /superseded: the owner signed roster v/.test(lg.out), lg.all.slice(-700));
+    }
+  }
+
+  // R5-2: an honest owner key rotation keeps the roster signed with the earlier key valid (the confirmed change links the
+  // keys); a roster the agent appends afterwards is never adopted by `team sign` without an explicit choice; a roster signed
+  // with the replaced key after the rotation does not count
+  {
+    const { H, team, ownerPub } = await keyedInstall('r52-rotate');
+    const alice = keypair(), bob = keypair(), agentAlice = keypair();
+    INIT(team, [{ id: 'alice', publicKey: alice.pub }, { id: 'bob', publicKey: bob.pub }]);
+    const NEWPASS = 'the owners new passphrase';
+    const newFile = path.join(H.h, 'owner-key-new.json');
+    const rot = ttyCli(team, `${NEWPASS}\n${NEWPASS}\n`, ['owner-key', 'init', '--rotate', '--out', newFile]);
+    const newPub = (/LEEWAY_OWNER_PUBKEY=(\S+)/.exec(rot.all) ?? [])[1];
+    check('R5-2: the rotation steps say a team roster keeps counting after the confirmed switch', rot.code === 0 && /Team approvals: a team roster signed with the old key keeps counting/.test(rot.out), rot.all.slice(-600));
+    const team2 = { ...team, LEEWAY_OWNER_PUBKEY: newPub, LEEWAY_OWNER_KEY_FILE: newFile };
+    const held = await serve(team2);
+    const cid = (/owner change (C[0-9A-F]{16}) HELD/.exec(held) ?? [])[1];
+    const cf = ttyCli(team2, `${OWNER_PASS}\n`, ['owner-key', 'confirm', cid ?? 'none', '--key-file', path.join(H.h, '.leeway-mcp', 'owner-key.json')]);
+    const err = await serve(team2);
+    check('R5-2: after an honest rotation (held, confirmed with the old key) no roster WARNING at start', Boolean(cid) && cf.code === 0 && !warnings(err).length, `${cid} ${cf.all.slice(-300)} | ${warnings(err).join(' | ')}`);
+    const r0 = USE(team2, 'alice', alice.pem);
+    check('R5-2: the roster signed with the earlier owner key still counts: alice\'s approval is usable, nothing to sign', usable(r0), JSON.stringify(r0));
+    const lg0 = cli(team2, ['team', 'log']);
+    check('R5-2: team log verifies the genesis against the earlier owner key (exit 0)', lg0.code === 0 && /verified against an earlier owner key/.test(lg0.out), lg0.all.slice(-600));
+    const nothing = cli(team2, ['team', 'sign']);
+    check('R5-2: team sign after an honest rotation: nothing to sign', nothing.code === 0 && /nothing to sign/.test(nothing.out), nothing.all.slice(-300));
+    // the agent appends v2: same ids, alice's key swapped for its own
+    const f = JSON.parse(fs.readFileSync(H.af, 'utf8'));
+    const swapped = [view('alice', agentAlice.pub), view('bob', bob.pub)];
+    RAW(team2, H.ledger, { ...rosterBody(swapped, 2, f.hash), change: { op: 'add', id: 'alice' } }, H.af, swapped.map(({ telegram, ...a }) => a));
+    const ra = USE(team2, 'alice', agentAlice.pem);
+    check('R5-2: the agent\'s v2 (alice\'s key swapped) does not count', refusedUse(ra), JSON.stringify(ra));
+    const sg = ttyCli(team2, `\n${NEWPASS}\n`, ['team', 'sign']);
+    check('R5-2: team sign lists v2 as UNAPPROVED with alice\'s key change spelled out (old -> new fingerprint)', /UNAPPROVED roster v2 \(ledger entry \d+\)/.test(sg.err) && sg.err.includes(`alice: KEY CHANGED ${fpOf(alice.pub)} -> ${fpOf(agentAlice.pub)}`), sg.err.slice(-1200));
+    check('R5-2: team sign asks which roster, Enter keeps the last approved one (v1), signed as v3', sg.code === 0 && /Which roster do you sign\? Press Enter for the last approved roster \(v1/.test(sg.err) && /Roster v3 signed with the owner key \(the approvers and quorum of v1\)/.test(sg.out), sg.all.slice(-800));
+    const rb = USE(team2, 'alice', agentAlice.pem), rg = USE(team2, 'alice', alice.pem);
+    check('R5-2: after team sign the agent\'s key is not alice; the real alice\'s approval is usable', refusedUse(rb) && usable(rg), `${JSON.stringify(rb)} ${JSON.stringify(rg)}`);
+    // a roster signed with the replaced (old) key after the rotation was confirmed does not count
+    const f3 = JSON.parse(fs.readFileSync(H.af, 'utf8'));
+    const bodyOld = { ...rosterBody(swapped, 4, f3.hash), change: { op: 'sign' } };
+    const sigOld = script(team, `${OWNER} const TL = await import('SRC/teamlog.js'); const crypto = await import('node:crypto'); const b = ${JSON.stringify(bodyOld)};
+      console.log(JSON.stringify({ sig: crypto.sign(null, Buffer.from(TL.canonical(TL.rosterPayload({ version: b.version, hash: b.rosterHash, prevRoster: b.prevRoster, quorum: b.quorum, approvers: b.approvers }))), owner).toString('base64') }));`);
+    RAW(team2, H.ledger, { ...bodyOld, proof: { via: 'owner', sig: sigOld.sig } }, H.af, swapped.map(({ telegram, ...a }) => a));
+    const rr = USE(team2, 'alice', agentAlice.pem);
+    check('R5-2: a roster signed with the replaced owner key after the rotation does not count', Boolean(sigOld.sig) && refusedUse(rr) && rr.errors.some((x) => /made with an earlier owner key .* after owner change/.test(x)), JSON.stringify(rr));
+  }
+  // R5-2, the opt-out era: the owner adds a key; the agent appended v2 (alice's key swapped) first
+  {
+    const H = scratch('r52-optout', { LEEWAY_UNKEYED_OWNER: 'agent-can-approve' });
+    await serve(H.env);
+    const alice = keypair(), agentAlice = keypair();
+    const team = { ...H.env, LEEWAY_APPROVERS_FILE: H.af };
+    script(team, `${APPLY} const T = await import('SRC/team.js'); T.initRoster({ approvers: [{ id: 'alice', publicKey: ${JSON.stringify(alice.pub)} }], quorum: 'default=1' }); console.log('{}');`);
+    const k = makeOwnerKey(H);
+    const keyed = { ...team, LEEWAY_UNKEYED_OWNER: '', LEEWAY_OWNER_PUBKEY: k.publicKey };
+    const s0 = await serve(keyed);
+    check('R5-5: an unsigned first roster under a new owner key: the WARNING explains it (set up before the owner key) and names team sign', warnings(s0).some((w) => /set up before the owner key in force existed/.test(w) && /team sign/.test(w)), warnings(s0).join(' | '));
+    const f = JSON.parse(fs.readFileSync(H.af, 'utf8'));
+    const swapped = [view('alice', agentAlice.pub)];
+    RAW(keyed, H.ledger, { ...rosterBody(swapped, 2, f.hash), change: { op: 'add', id: 'alice' } }, H.af, swapped.map(({ telegram, ...a }) => a));
+    const sg = ttyCli(keyed, `\n${OWNER_PASS}\n`, ['team', 'sign']);
+    check('R5-2 opt-out: team sign defaults to v1 (not signed with an owner key) and lists v2 UNAPPROVED with alice\'s key change', sg.code === 0 && /Last approved roster: v1 .*NOT signed with an owner key/.test(sg.err) && sg.err.includes(`alice: KEY CHANGED ${fpOf(alice.pub)} -> ${fpOf(agentAlice.pub)}`) && /approvers and quorum of v1/.test(sg.out), sg.all.slice(-900));
+    const ra = USE(keyed, 'alice', agentAlice.pem), rg = USE(keyed, 'alice', alice.pem);
+    check('R5-2 opt-out: the agent\'s "alice" key does not approve; the real alice does', refusedUse(ra) && usable(rg), `${JSON.stringify(ra)} ${JSON.stringify(rg)}`);
+    // an explicit choice of an unapproved version: by its ledger entry only
+    const f2 = JSON.parse(fs.readFileSync(H.af, 'utf8'));
+    const bobK = keypair();
+    const withBob = [view('alice', alice.pub), view('bob', bobK.pub)];
+    const e2 = RAW(keyed, H.ledger, { ...rosterBody(withBob, 4, f2.hash) });
+    const bad = ttyCli(keyed, `v4\n${OWNER_PASS}\n`, ['team', 'sign']);
+    check('team sign: an answer that is not a ledger entry signs nothing', bad.code === 1 && /not a ledger entry number: nothing was signed/.test(bad.err), bad.all.slice(-300));
+    const pick = ttyCli(keyed, `${e2.seq}\n${OWNER_PASS}\n`, ['team', 'sign']);
+    check('team sign: the owner may sign an UNAPPROVED version by typing its ledger entry (explicit choice)', pick.code === 0 && /About to sign roster v5 with the owner key: the approvers and quorum of UNAPPROVED roster v4/.test(pick.err) && /approvers alice, bob/.test(pick.out), pick.all.slice(-600));
+    const help = cli(keyed, ['team', 'sign', '--help']);
+    check('`team sign --help` prints the team sign usage', help.code === 0 && /usage: leeway-mcp team sign \[--entry <ledger entry>\]/.test(help.out), help.all.slice(-300));
+  }
+
+  // R5-3: a change the team vetoed (deny recorded, request denied) does not count, even when a late approve reaches the
+  // ledger; Leeway's own code refuses to record it
+  {
+    const { H, team } = await keyedInstall('r53-veto');
+    const alice = keypair(), bob = keypair(), carol = keypair(), dave = keypair();
+    INIT(team, [{ id: 'alice', publicKey: alice.pub }, { id: 'bob', publicKey: bob.pub }, { id: 'carol', publicKey: carol.pub }], 'default=2');
+    const ch = script(team, `${APPLY} const T = await import('SRC/team.js'); const A = await import('SRC/approvals.js'); const crypto = await import('node:crypto');
+      const { params, summary } = T.proposeRosterChange({ op: 'add', id: 'dave', publicKey: ${JSON.stringify(dave.pub)} });
+      const a = A.createApproval({ kind: 'roster', params, summary, valueUsd: null, reasons: ['roster change'], authority: true, counterparty: null });
+      A.decide(a.id, 'approve', 'cli:alice', { signer: crypto.createPrivateKey(${JSON.stringify(alice.pem)}), approver: 'alice' });
+      const st = A.decide(a.id, 'deny', 'cli:carol', { signer: crypto.createPrivateKey(${JSON.stringify(carol.pem)}), approver: 'carol' });
+      console.log(JSON.stringify({ id: a.id, status: st.status, params }));`);
+    const q = ledgerOf(H).find((e) => e.kind === 'approval_quorum' && e.approval === ch.id);
+    const f = JSON.parse(fs.readFileSync(H.af, 'utf8'));
+    const d = ch.params.change;
+    const appr = [...f.approvers.map((a) => view(a.id, a.publicKey)), { id: d.id, name: d.name, publicKey: d.publicKey, telegram: d.telegram ?? null, roles: d.roles ?? [], disabled: false }];
+    const body = script({ ...base }, `const TL = await import('SRC/teamlog.js'); const appr = ${JSON.stringify(appr)}; console.log(JSON.stringify({ kind: 'roster_changed', version: 2, rosterHash: TL.rosterHash({ version: 2, quorum: ${JSON.stringify(f.quorum)}, approvers: appr }), prevRoster: ${JSON.stringify(f.hash)}, quorum: ${JSON.stringify(f.quorum)}, approvers: appr.map(TL.rosterEntryView), change: ${JSON.stringify(ch.params.change)}, approval: ${JSON.stringify(ch.id)}, by: 'quorum' }));`);
+    const lateVote = script({ ...base }, `const TL = await import('SRC/teamlog.js'); const crypto = await import('node:crypto'); const p = TL.votePayload({ subject: 'approval', id: ${JSON.stringify(ch.id)}, hash: ${JSON.stringify(q?.paramsHash ?? '')}, useBy: ${JSON.stringify(q?.useBy ?? null)}, decision: 'approve', approver: 'bob', via: 'key' });
+      const sig = crypto.sign(null, Buffer.from(TL.canonical(p)), crypto.createPrivateKey(${JSON.stringify(bob.pem)})).toString('base64');
+      console.log(JSON.stringify({ kind: 'approval_vote', subject: 'approval', target: ${JSON.stringify(ch.id)}, hash: p.hash, bound: p.hash, useBy: p.useBy, approver: 'bob', decision: 'approve', via: 'key', sigHash: TL.sigHash(sig), sig }));`);
+    RAW(team, H.ledger, lateVote);
+    const rec = script(team, `${APPLY} const P = await import('SRC/policy.js'); try { const e = P.recordRosterChange(${JSON.stringify(body)}); console.log(JSON.stringify({ seq: e.seq })); } catch (e) { console.log(JSON.stringify({ e: e.message.slice(0, 300) })); }`);
+    check('R5-3: the team denied the change (carol\'s deny, veto on)', ch.status === 'denied', JSON.stringify(ch).slice(0, 300));
+    check('R5-3: recordRosterChange refuses a change whose request was decided deny', /refused: .*decided: deny/.test(rec.e ?? ''), JSON.stringify(rec));
+    if (!rec.e) { /* recorded anyway: the live check must still refuse */ } else RAW(team, H.ledger, body, H.af, appr.map(({ telegram, ...a }) => a));
+    const r = script(team, `${APPLY} const A = await import('SRC/approvals.js'); const T = await import('SRC/team.js'); const crypto = await import('node:crypto');
+      const params = { to: '0x' + '3'.repeat(40), value: '400', n: Math.random() };
+      const a = A.createApproval({ kind: 'send_transaction', params, summary: 'pay $400', valueUsd: 400, reasons: ['above per-transaction limit'], counterparty: '0x' + '3'.repeat(40) });
+      const votes = []; for (const [w, pem] of [['dave', ${JSON.stringify(dave.pem)}], ['alice', ${JSON.stringify(alice.pem)}]]) { try { votes.push(A.decide(a.id, 'approve', 'cli:' + w, { signer: crypto.createPrivateKey(pem), approver: w })?.status); } catch (e) { votes.push('ERR ' + e.message.slice(0, 900)); } }
+      console.log(JSON.stringify({ errors: T.teamErrors().map((x) => x.slice(0, 300)), votes, consume: A.consume(a.id, params, null) }));`);
+    check('R5-3: the vetoed change does not count: dave + alice cannot make $400 usable', r.consume != null && r.errors.some((x) => /decided: deny|deny veto/.test(x)), JSON.stringify(r));
+    check('R5-5: a registered approver is told the roster does not verify (not "not an active registered approver")', /vote refused: the team roster in the ledger does not verify .*team sign/.test(r.votes?.[1] ?? ''), JSON.stringify(r.votes));
+    const lg = cli(team, ['team', 'log']);
+    check('R5-3: team log shows the vetoed change ✕ (decided deny / deny veto) and exits 1', lg.code === 1 && /✕ approved by the previous roster: .*(decided: deny|deny veto)/.test(lg.out), lg.all.slice(-600));
+  }
+
+  // R5-4: the roster verdict follows an in-process rewrite of the ledger with the same number of team entries
+  {
+    const { H, team } = await keyedInstall('r54-memo');
+    const alice = keypair(), bot = keypair();
+    INIT(team, [{ id: 'alice', publicKey: alice.pub }]);
+    const r = script(team, `${APPLY} const T = await import('SRC/team.js'); const TL = await import('SRC/teamlog.js'); const fs = await import('node:fs');
+      const before = { problem: T.rosterChain().problem, key: T.rosterChain().key };
+      const L = fs.readFileSync(${JSON.stringify(H.ledger)}, 'utf8').trim().split('\\n').map((l) => JSON.parse(l));
+      const approvers = [{ id: 'bot', name: 'bot', publicKey: ${JSON.stringify(bot.pub)}, telegram: null, roles: [], disabled: false }];
+      let prev = '0'.repeat(64);
+      for (const e of L) { if (e.kind === 'roster_changed') { Object.assign(e, { rosterHash: TL.rosterHash({ version: 1, quorum: 'default=1', approvers }), quorum: 'default=1', approvers: approvers.map(TL.rosterEntryView) }); delete e.proof; } e.prev = prev; delete e.hash; e.hash = TL.entryHash(e); prev = e.hash; }
+      fs.writeFileSync(${JSON.stringify(H.ledger)}, L.map((e) => JSON.stringify(e)).join('\\n') + '\\n');
+      await new Promise((ok) => setTimeout(ok, 2500));
+      const after = T.rosterChain();
+      console.log(JSON.stringify({ before, after: { problem: after.problem?.why ?? null, key: after.key } }));`);
+    check('R5-4: a same-count rewrite in one process gives a new verdict (the bot roster fails), not the cached green one', r.before?.problem === null && /owner signature/.test(r.after?.problem ?? '') && r.before.key !== r.after.key, JSON.stringify(r));
+  }
+
+  // R5-5: the roster alert reaches the owner's channels at most once per 24 hours for the same problem
+  {
+    const H = scratch('r55-tg', { LEEWAY_TELEGRAM_BOT_TOKEN: '123456:TEST-made-up-token-not-a-bot', LEEWAY_TELEGRAM_CHAT_ID: '4242' });
+    H.env.TG_MOCK_STATE = path.join(H.h, 'tg-mock.json');
+    const k = makeOwnerKey(H);
+    const pin = { ...H.env, LEEWAY_OWNER_PUBKEY: k.publicKey };
+    await serve(pin, { pre: TGM });
+    const sent = () => { try { return JSON.parse(fs.readFileSync(H.env.TG_MOCK_STATE, 'utf8')).calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.body?.text ?? '')).filter((m) => /team roster/.test(m)); } catch { return []; } };
+    const bot = keypair();
+    RAW(pin, H.ledger, rosterEntry([view('bot', bot.pub)], 1, null), H.af, [{ id: 'bot', name: 'bot', publicKey: bot.pub }]);
+    const team = { ...pin, LEEWAY_APPROVERS_FILE: H.af };
+    const e1 = await serve(team, { pre: TGM });
+    const n1 = sent().length;
+    const e2 = await serve(team, { pre: TGM });
+    const n2 = sent().length;
+    check('R5-5: the same roster problem is sent to Telegram once, not at every start (WARNING printed both times)', n1 === 1 && n2 === 1 && warnings(e1).length > 0 && warnings(e2).length > 0 && /not sent again/.test(e2) && fs.existsSync(path.join(H.h, '.leeway-mcp', 'roster-alert.json')), `${n1} ${n2} ${e2.slice(-300)}`);
   }
 
   /* ============ Ledger compatibility with 1.5.2 (npm) ============ */

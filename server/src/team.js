@@ -55,8 +55,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { configErrors } from './config.js';
 import { readConfigFile, writeConfigFile, MAX_CONFIG_BYTES, QUORUM_RULE_RE } from './configfile.js';
-import { ownerKeyConfigured, ownerProofRequired, requireOwnerKey, proofFor, verifyProof, attestTelegram, ownerPublicKeyB64, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
-import { canonical, votePayload, sigHash, rosterHash, rosterPayload, rosterEntryView, fingerprint, walkTeamEntries, rosterChainProblem } from './teamlog.js';
+import { ownerKeyConfigured, ownerProofRequired, requireOwnerKey, proofFor, verifyProof, attestTelegram, ownerPublicKeyB64, earlierOwnerKeys, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
+import { canonical, votePayload, sigHash, rosterHash, rosterPayload, rosterEntryView, fingerprint, walkTeamEntries, rosterChainWalk, rosterDiff, rosterVersionOk } from './teamlog.js';
 export { votePayload, sigHash, fingerprint, rosterHash };
 
 const env = process.env;
@@ -122,8 +122,16 @@ const approverPayload = (e) => { const { proof, ...rest } = e; return { t: 'leew
 const signedOk = (e, anchored) => (!ownerKeyConfigured() ? !ownerProofRequired() : anchored || (e.proof?.via === 'owner' && verifyProof(approverPayload(e), e.proof)));
 /** True when no approver can count because there is no owner key and no opt-out (1.3.0). */
 export const teamNeedsOwnerKey = () => !ownerKeyConfigured() && ownerProofRequired();
-/** Why `id` cannot vote: the no-owner-key instruction when no approver can count, else "not an active approver". */
-export const notApproverMessage = (id) => (teamNeedsOwnerKey() ? `vote refused: ${TEAM_NO_KEY_HINT}` : `${id} is not an active registered approver`);
+/**
+ * Why `id` cannot vote: the no-owner-key instruction when no approver can count, the roster chain's problem when the
+ * team roster does not verify (no approver counts then), else "not an active approver".
+ */
+export function notApproverMessage(id) {
+  if (teamNeedsOwnerKey()) return `vote refused: ${TEAM_NO_KEY_HINT}`;
+  const p = registrySource().kind && rosterLedger.latest() ? rosterChain().problem : null;
+  if (p) return `vote refused: the team roster in the ledger does not verify (roster v${p.version}, ledger entry ${p.seq}: ${p.why}), so no approver's vote counts, ${id}'s included. The owner checks it with \`leeway-mcp team log\` and restores a roster with \`leeway-mcp team sign\` (docs/TEAM_APPROVALS.md)`;
+  return `${id} is not an active registered approver`;
+}
 /** The one-line instruction for a team install whose registry cannot count (no owner key, no opt-out). */
 export const TEAM_NO_KEY_HINT = `team approvals need an owner key: without one, anything running as this OS user (including an agent) could have added an approver or created the roster, so no approver's vote counts. Run \`leeway-mcp owner-key init\` in your own terminal and restart the server (a roster the owner key signed then counts as it is; a roster anchored without it needs \`leeway-mcp team sign\`, a 0.9 registry \`leeway-mcp team init\`); or set ${UNKEYED_ENV}=${UNKEYED_VALUE} in the server environment to accept the risk`;
 
@@ -180,31 +188,41 @@ export function parseRegistry(text, where = 'LEEWAY_APPROVERS') {
 }
 
 /* ---------------- the roster anchor in the ledger (policy.js wires it: this module never imports policy.js) ---------------- */
-let rosterLedger = { latest: () => null, entries: () => [], record: () => { throw new Error('the ledger is not available'); } };
+let rosterLedger = { latest: () => null, entries: () => [], stamp: () => null, record: () => { throw new Error('the ledger is not available'); } };
 /**
- * policy.js: `latest()` is the last roster_changed entry ({version, hash, seq}) or null; `entries()` the ledger's team
- * entries the roster check reads (every roster_changed, the key-only requests with their key-signed votes, disabled
- * approvers), in order; `record(entry, now)` appends one roster entry.
+ * policy.js: `latest()` is the roster in force ({version, hash, seq}: the highest version) or null; `entries()` the
+ * ledger's team entries the roster check reads (every roster_changed, the key-only requests with their key-signed votes
+ * and decisions, disabled approvers, confirmed owner changes), in order; `stamp()` what changes when they do (the ledger
+ * cache generation and the last team entry's hash); `record(entry, now)` appends one roster entry.
  */
 export function setRosterLedger(fns) { rosterLedger = { ...rosterLedger, ...fns }; }
 
 /* ---------------- the roster chain, checked live (teamlog.js: the same checks `team log` shows) ---------------- */
 // The first roster must be signed with the owner key in force (when there is one), and every later version approved by
-// the roster before it with key-signed votes bound to that very change, or signed with the owner key (`team sign`). A
-// roster entry that fails makes the whole team refuse (no vote counts), with the reason, until the owner checks it: the
-// ledger is append-only, so whatever wrote such an entry (an in-process call, a copied ledger) cannot make it count.
+// the roster before it with key-signed votes bound to that very change (no deny decision recorded for its request, no
+// verified deny under the deny veto), or signed with the owner key (`team sign`). A roster signed with an earlier owner
+// key counts when it was written before the confirmed owner change that replaced that key (a rotation: owner.js
+// earlierOwnerKeys), so an honest rotation needs no `team sign`. A roster entry that fails makes the whole team refuse
+// (no vote counts), with the reason, until the owner checks it: the ledger is append-only, so whatever wrote such an
+// entry (an in-process call, a copied ledger) cannot make it count. An owner-signed version restores the chain after it.
 const rosterEntriesFor = (list) => {
   const ids = new Set(list.filter((e) => e.kind === 'roster_changed' && typeof e.approval === 'string').map((e) => e.approval));
-  return list.filter((e) => e.kind === 'roster_changed' || e.kind === 'approver_disabled' || (e.kind === 'approval_quorum' && ids.has(e.approval)) || (e.kind === 'approval_vote' && ids.has(e.target)));
+  return list.filter((e) => e.kind === 'roster_changed' || e.kind === 'approver_disabled' || e.kind === 'owner_change_confirmed' || ((e.kind === 'approval_quorum' || e.kind === 'approval_decided') && ids.has(e.approval)) || (e.kind === 'approval_vote' && ids.has(e.target)));
 };
-/** {rosters, problem: {version, seq, check, why} | null} for these team entries, checked against the owner key in force. */
+// what the live check verifies against: the owner key in force, the owner keys it replaced, the deny veto
+const walkOptions = () => ({ ownerKey: ownerPublicKeyB64(), previousKeys: earlierOwnerKeys(), denyVeto: denyVeto() });
+/**
+ * {rosters, problem: {version, seq, check, why, lastGood} | null, walk} for these team entries, checked against the owner
+ * key in force (and the owner keys it replaced).
+ */
 export function checkRosterEntries(list, { anchor = rosterLedger.latest() } = {}) {
-  const ownerKey = ownerPublicKeyB64();
-  const { rosters } = walkTeamEntries(rosterEntriesFor(list), { ownerKey });
-  let problem = rosterChainProblem(rosters, { keyed: Boolean(ownerKey) });
+  const opts = walkOptions();
+  const { rosters } = walkTeamEntries(rosterEntriesFor(list), opts);
+  const walk = rosterChainWalk(rosters, { keyed: Boolean(opts.ownerKey) });
+  let problem = walk.problem;
   const last = rosters.at(-1);
-  if (!problem && last && anchor && (last.seq !== anchor.seq || last.version !== anchor.version || last.hash !== anchor.hash)) problem = { version: anchor.version, seq: anchor.seq, check: 'roster in force', why: `roster in force: v${anchor.version} (entry ${anchor.seq}) is not the latest roster entry (v${last.version}, entry ${last.seq})` };
-  return { rosters, problem };
+  if (!problem && last && anchor && (last.seq !== anchor.seq || last.version !== anchor.version || last.hash !== anchor.hash)) problem = { version: anchor.version, seq: anchor.seq, check: 'roster in force', why: `roster in force: v${anchor.version} (entry ${anchor.seq}) is not the latest roster entry (v${last.version}, entry ${last.seq})`, lastGood: walk.good };
+  return { rosters, problem, walk };
 }
 /**
  * policy.js recordRosterChange, under the ledger lock: why this roster entry (with the seq it would get) must not be
@@ -220,15 +238,26 @@ export function rosterEntryProblem(entry) {
   return problem ? `roster change refused: roster v${problem.version}${problem.seq === entry?.seq ? ' (this change)' : ` (ledger entry ${problem.seq})`} fails "${problem.why}"` : null;
 }
 let chainMemo = null;
-/** The live verdict on the ledger's roster chain: {key, problem, text} (problem null when it verifies). Memoized. */
+/**
+ * The live verdict on the ledger's roster chain: {key, problem, text} (problem null when it verifies). Memoized on what it
+ * depends on: the ledger cache generation and the last team entry's hash (policy.js ledgerTeamStamp: a rewrite of the
+ * ledger in this process, even with the same number of entries, gives another key), the owner keys and the deny veto.
+ */
 export function rosterChain() {
-  const list = rosterLedger.entries() ?? [];
-  const key = `${list.length}:${list.at(-1)?.seq ?? 0}:${ownerPublicKeyB64() ?? '-'}`;
-  if (chainMemo?.key === key) return chainMemo;
-  const { problem } = checkRosterEntries(list);
-  return (chainMemo = { key, problem, text: problem ? rosterProblemText(problem) : null });
+  const opts = walkOptions();
+  const stamp = rosterLedger.stamp?.() ?? null;
+  const key = stamp == null ? null : `${stamp}:${opts.ownerKey ?? '-'}:${opts.previousKeys.map((k) => `${k.key}@${k.change}`).join(',')}:${opts.denyVeto ? 'veto' : '-'}`;
+  if (key != null && chainMemo?.key === key) return chainMemo;
+  const { problem, rosters } = checkRosterEntries(rosterLedger.entries() ?? []);
+  return (chainMemo = { key: key ?? `nomemo:${Date.now()}`, problem, text: problem ? rosterProblemText(problem, rosters) : null });
 }
-const rosterProblemText = (p) => `the team roster in the ledger does not verify: roster v${p.version} (ledger entry ${p.seq}) fails "${p.why}". No approver's vote counts until the owner checks it. If you made this change, run \`leeway-mcp team log\` to see why it fails; if the roster it shows is yours, sign it with the owner key: \`leeway-mcp team sign\`. If you did not make it, something running as your OS user (the agent?) wrote it: stop the agent, do not sign it, and see docs/AGENT_PROOF.md`;
+const rosterProblemText = (p, rosters = []) => {
+  const head = `the team roster in the ledger does not verify: roster v${p.version} (ledger entry ${p.seq}) fails "${p.why}". No approver's vote counts until the owner checks it.`;
+  // the first roster, signed with another key or not signed (made before the owner key, or before an owner-state reset):
+  // usually the owner's own team; `team sign` shows the approvers before it asks for the passphrase
+  if (p.check === 'owner signature' && rosters[0]?.seq === p.seq) return `${head} This happens when the team was set up before the owner key in force existed (the opt-out, or an owner-state reset since) and is not an accusation by itself. If you set this team up, run \`leeway-mcp team sign\` in your own terminal: it lists the approvers and every later roster version, with what each one changes, before it asks for the owner passphrase. If an approver it lists is not someone you added, do not sign: something running as your OS user (the agent?) may have written it; stop the agent and see docs/AGENT_PROOF.md`;
+  return `${head} If you made this change, run \`leeway-mcp team log\` to see why it fails, then \`leeway-mcp team sign\`: it restores the last roster that verifies by default and lists every later version as UNAPPROVED, with what it changes, before it asks for the owner passphrase. If you did not make it, something running as your OS user (the agent?) wrote it: stop the agent, sign only the last approved roster, and see docs/AGENT_PROOF.md`;
+};
 /** Team mode with a roster chain that does not verify: the WARNING the server prints at start (and sends to the owner), or null. */
 export function rosterStartWarning() {
   if (!registrySource().kind || !rosterLedger.latest()) return null;
@@ -652,40 +681,76 @@ export function applyRosterChange(params, { approval = null, by = 'quorum', now 
   return { version: next.version, hash, quorum: next.quorum, seq: entry?.seq ?? null };
 }
 /**
- * What `leeway-mcp team sign` would sign, shown to the owner before the passphrase: when the roster chain does not verify,
- * the last roster that did (an unapproved later version is undone), or, when none did (a first roster made before the
- * owner key existed, or signed with an owner key since replaced), the latest roster as the ledger records it.
- * @returns {{problem, base: {version, seq}, next: {version, quorum, approvers}, restores: boolean}}
+ * What `leeway-mcp team sign` would sign, shown to the owner before the passphrase. It never takes an unapproved version
+ * on its own: the default (`from`) is the last approved roster, that is the last one that verifies under the owner key in
+ * force or an owner key it replaced (a confirmed rotation); when none does (a first roster made before the owner key, or
+ * signed with a key from before an owner-state reset), the first roster and the versions the team approved after it with
+ * key-signed votes. Every roster entry after it is listed in `later` as UNAPPROVED, with what it changes against the
+ * default (keys by fingerprint, approvers added and removed, the quorum); the owner may pick one of them only by its ledger
+ * entry (signRoster `entry`). The signed version takes the version after the highest one recorded and names the last
+ * roster entry as the previous roster, so it restores the chain whatever was appended before it.
+ * @returns {{problem, approvedBy: 'owner'|'team'|null, base: {version, seq, hash}, from: {version, seq}|null,
+ *   next: {version, quorum, approvers}|null, restores: boolean, later: object[], nextVersion: number}}
  */
 export function rosterToSign() {
-  const anchor = rosterLedger.latest();
-  if (!anchor) throw new Error('no roster is recorded in the ledger: create one with `leeway-mcp team init`');
   const list = rosterLedger.entries() ?? [];
   const { rosters, problem } = checkRosterEntries(list);
+  if (!rosters.length || !rosterLedger.latest()) throw new Error('no roster is recorded in the ledger: create one with `leeway-mcp team init`');
   const last = rosters.at(-1);
-  if (!last || last.seq !== anchor.seq) throw new Error(`the ledger's roster entries are out of order (the roster in force, v${anchor.version}, is not the latest entry): restore the ledger from a backup`);
-  const from = problem && problem.lastGood >= 0 ? rosters[problem.lastGood] : last;
-  const approvers = from.approvers.map(({ telegram, ...a }) => ({ ...a, ...(telegram != null && { telegram }) }));
-  return { problem, base: { version: last.version, seq: last.seq, hash: last.hash }, next: { version: last.version + 1, quorum: from.quorum, approvers }, restores: from !== last, from: { version: from.version, seq: from.seq } };
+  const maxVersion = rosters.reduce((m, r) => (rosterVersionOk(r.version) ? Math.max(m, r.version) : m), 0);
+  const base = { version: last.version, seq: last.seq, hash: last.hash };
+  if (!problem) return { problem: null, approvedBy: null, base, from: { version: last.version, seq: last.seq }, next: null, restores: false, later: [], nextVersion: maxVersion + 1 };
+  let i = problem.lastGood, approvedBy = 'owner';
+  if (i < 0) {
+    // nothing verifies under an owner key: the first roster and what the team approved after it (never an unapproved one)
+    const w = rosterChainWalk(rosters, { keyed: false, anyFirst: true });
+    i = w.problem ? w.problem.lastGood : w.good;
+    approvedBy = i >= 0 ? 'team' : null;
+  }
+  const def = i >= 0 ? rosters[i] : null;
+  const hashOk = (r) => r.checks.find((c) => c.name === 'roster hash')?.ok === true;
+  const firstFail = (r) => r.checks.find((c) => c.ok === false) ?? (r === rosters[0] ? r.checks.find((c) => c.name === 'owner signature') : null);
+  const later = rosters.slice(i + 1).map((r) => ({
+    version: r.version, seq: r.seq, change: r.change, by: r.by, roster: r, selectable: hashOk(r),
+    why: (() => { const c = firstFail(r); return c ? `${c.name}: ${c.detail}` : 'it follows a version that does not verify'; })(),
+    diff: def ? rosterDiff(def, r) : rosterDiff({ quorum: '', approvers: [] }, r),
+  }));
+  return { problem, approvedBy, base, from: def ? { version: def.version, seq: def.seq, ownerSigned: def.ownerSigned, earlierKey: def.signedByEarlierKey ?? null } : null, fromRoster: def, next: def ? { version: maxVersion + 1, quorum: def.quorum, approvers: fileApprovers(def) } : null, restores: Boolean(def) && def !== last, later, nextVersion: maxVersion + 1 };
 }
+const fileApprovers = (r) => r.approvers.map(({ telegram, ...a }) => ({ ...a, ...(telegram != null && { telegram }) }));
 /**
- * `leeway-mcp team sign` (owner, owner key in force): records rosterToSign()'s roster as the next version, signed with the
- * owner key, then writes the roster file. Refused when the roster chain verifies (nothing to sign) and without an owner key.
+ * `leeway-mcp team sign` (owner, owner key in force): records a roster checked by the owner as the next version, signed
+ * with the owner key, then writes the roster file. `entry`: the ledger entry of the roster to sign; by default the last
+ * approved roster (rosterToSign `from`); another one only when it is a later roster entry rosterToSign lists. Refused when
+ * the roster chain verifies (nothing to sign) and without an owner key.
  */
-export function signRoster({ signer = null, by = 'cli', now = Date.now() } = {}) {
+export function signRoster({ signer = null, entry = null, by = 'cli', now = Date.now() } = {}) {
   requireOwnerKey('team sign');
   if (!ownerKeyConfigured()) throw new Error('team sign needs an owner key: run `leeway-mcp owner-key init` in your own terminal first');
   const s = rosterToSign();
   if (!s.problem) throw new Error(`the roster chain verifies (roster v${s.base.version}): nothing to sign`);
-  const file = writableFile();
-  const next = s.next;
+  let pick = s.fromRoster;
+  if (entry != null && Number(entry) !== s.from?.seq) {
+    const l = s.later.find((x) => x.seq === Number(entry));
+    if (!l) throw new Error(`ledger entry ${entry} is not a roster version team sign lists: nothing was signed`);
+    if (!l.selectable) throw new Error(`roster v${l.version} (ledger entry ${l.seq}) cannot be restored: its roster hash does not match its contents. Nothing was signed`);
+    pick = l.roster;
+  }
+  if (!pick) throw new Error('no roster in the ledger is approved (the first roster entry fails its own checks): pick the roster to sign by its ledger entry (`leeway-mcp team sign --entry <n>`) after checking every approver `team sign` lists');
+  if (!rosterVersionOk(s.nextVersion)) throw new Error(`the ledger's highest roster version is v${s.nextVersion - 1}: no later version can be recorded`);
+  const next = { version: s.nextVersion, quorum: pick.quorum, approvers: fileApprovers(pick) };
   const hash = rosterHash(next);
+  // the roster as a roster file must load (approver keys, quorum rules): a ledger entry that carries one that does not is
+  // not signed
+  const check = parseRegistry(JSON.stringify({ version: next.version, quorum: next.quorum, hash, approvers: next.approvers }), `roster v${pick.version}`);
+  if (check.errors.length) throw new Error(`roster v${pick.version} (ledger entry ${pick.seq}) cannot be restored: ${check.errors[0]}. Nothing was signed`);
+  const file = writableFile();
   const payload = rosterPayload({ ...next, hash, prevRoster: s.base.hash });
   const proof = proofFor(signer && typeof signer === 'object' ? signer : null, payload);
   if (!proof || proof.via !== 'owner' || !verifyProof(payload, proof)) throw new Error('the roster must be signed with the owner key in force: run `leeway-mcp team sign` in a terminal and enter the owner passphrase');
-  const entry = rosterLedger.record({ kind: 'roster_changed', version: next.version, rosterHash: hash, prevRoster: s.base.hash, quorum: next.quorum, approvers: next.approvers.map(rosterEntryView), change: { op: 'sign' }, proof, by: String(by) }, now);
+  const rec = rosterLedger.record({ kind: 'roster_changed', version: next.version, rosterHash: hash, prevRoster: s.base.hash, quorum: next.quorum, approvers: next.approvers.map(rosterEntryView), change: { op: 'sign', from: pick.version, entry: pick.seq }, proof, by: String(by) }, now);
   save(file, { version: next.version, quorum: next.quorum, hash, approvers: next.approvers });
-  return { version: next.version, hash, quorum: next.quorum, approvers: next.approvers.map((a) => a.id), restores: s.restores, from: s.from, file, seq: entry?.seq ?? null };
+  return { version: next.version, hash, quorum: next.quorum, approvers: next.approvers.map((a) => a.id), restores: pick.seq !== s.base.seq, from: { version: pick.version, seq: pick.seq }, unapproved: pick !== s.fromRoster, file, seq: rec?.seq ?? null };
 }
 /** `leeway-mcp team join <id>`: where the owner's machine keeps its default team server (never a key). */
 export const teamClientFile = path.join(os.homedir(), '.leeway-mcp', 'team.json');
