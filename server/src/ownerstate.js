@@ -491,9 +491,24 @@ function recordHead(kind, head, reason) {
  * Moves the lines of the records in `drop` (and the lines that cannot be read) out of `file` into `aside`, as written:
  * `file` is rewritten with the other lines (their own text), and only once that worked are the moved lines appended to
  * `aside`, so a failed start never adds them twice. `aside` must be a plain file or absent: never a directory, a link,
- * a junction or a hard link (a file with another name), and it is never written through one. When the append fails after the rewrite, `file` is put back as it was.
+ * a junction or a hard link (a file with another name), and it is never written through one. When the append fails
+ * after the rewrite, `file` is put back as it was. A tmp file is never left behind when its write or the rename fails.
  * Returns {ok, records, lines, unreadable} or {ok: false, error}.
  */
+// the tmp files moveAside writes (`<file>.<pid>.<8 hex>.tmp`). A recording start removes those a crash between the write
+// and the rename left behind, under the ledger lock, once they are TMP_MAX_AGE_MS old: never a tmp another process may
+// still be writing, nor a file of any other name (review r4, R4-2)
+const TMP_RE = /^\.\d+\.[0-9a-f]{8}\.tmp$/;
+const TMP_MAX_AGE_MS = 5 * 60_000;
+function sweepTmp(file, now = Date.now()) {
+  const dir = path.dirname(file), base = path.basename(file);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    if (!n.startsWith(`${base}.`) || !TMP_RE.test(n.slice(base.length))) continue;
+    try { const p = path.join(dir, n), st = fs.lstatSync(p); if (st.isFile() && now - st.mtimeMs > TMP_MAX_AGE_MS) fs.rmSync(p, { force: true }); } catch { /* gone, or in use */ }
+  }
+}
 function moveAside(file, aside, lines, drop) {
   const keep = lines.filter((l) => l.r && !drop.has(l.r)), out = lines.filter((l) => !l.r || drop.has(l.r));
   const text = (ls) => ls.map((l) => l.text).join('\n') + (ls.length ? '\n' : '');
@@ -501,8 +516,15 @@ function moveAside(file, aside, lines, drop) {
   const lstat = (p) => { try { return fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
   const replace = (body) => {
     const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' });
-    try { fs.renameSync(tmp, file); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ } throw e; }
+    // removed unless the rename took it, also when the write fails part way (a full disk); never one this call did not
+    // create (`wx` failing with EEXIST) (review r4, R4-2)
+    let ours = false;
+    try {
+      try { fs.writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' }); } catch (e) { ours = e.code !== 'EEXIST'; throw e; }
+      ours = true;
+      fs.renameSync(tmp, file);
+      ours = false;
+    } finally { if (ours) try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ } }
   };
   const err = (e) => String(e?.code ? `${e.code}: ${e.message}` : e?.message ?? e).replace(/^(\w+): \1: /, '$1: ').slice(0, 300);
   let original;
@@ -553,6 +575,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // stricter of anchored and its own settings and records nothing (a firewall.env that differs from leeway.env must not
   // hold or tighten the owner state for every client: hands-on re-review P2)
   const record = write && !follow;
+  if (record) sweepTmp(file);
   const L = CORROBORATE ? ledgerOwnerHeads() : null;
   let reset = null;
   if (CORROBORATE) {
