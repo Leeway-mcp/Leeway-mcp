@@ -64,3 +64,27 @@
 .cw-join [hidden] { display: none !important; }
 .cw-addr { font-family: var(--f-mono); font-size: 13px; color: var(--gold-1); }
 .cw-foot { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 12px; }
+/* zh / ko: the note that explains the (English) sign-in message */
+.cw-msg-note { margin: -4px 0 16px; padding: 12px 16px; border-left: 2px solid var(--gold-2); background: rgba(231, 185, 79, 0.05); color: var(--muted); font-size: 13.5px; line-height: 1.7; }
+
+/* ---------- Simplified Chinese and Korean (site/crew/i18n.js sets <html lang>; docs/i18n.md) ----------
+   The Latin web fonts have no CJK or Hangul glyphs: Latin text keeps them, Chinese and Korean fall back to the system
+   font (nothing extra is downloaded). No negative tracking and no synthetic italics on CJK; Korean breaks between words. */
+html:lang(zh) {
+  --f-head: "Instrument Sans", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --f-body: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", monospace;
+}
+html:lang(ko) {
+  --f-head: "Instrument Sans", "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --f-body: "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", monospace;
+}
+html:lang(zh) body.cw-body { line-height: 1.75; }
+html:lang(ko) body.cw-body { line-height: 1.7; word-break: keep-all; overflow-wrap: break-word; }
+html:is(:lang(zh), :lang(ko)) .cw-body :is(h1, h2, h3, .title, .tu-hero__title) { letter-spacing: 0; text-wrap: balance; }
+html:is(:lang(zh), :lang(ko)) .cw-body :is(em, i, .st) { font-style: normal; }
+html:is(:lang(zh), :lang(ko)) .cw-body .label { letter-spacing: 0.08em; }
+html:is(:lang(zh), :lang(ko)) .cw-body .btn { letter-spacing: 0.04em; }
+html:is(:lang(zh), :lang(ko)) .cw-body .nav__links a { white-space: nowrap; }
+html:is(:lang(zh), :lang(ko)) .cw-msg { word-break: normal; }
