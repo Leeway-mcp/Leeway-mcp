@@ -141,9 +141,12 @@ used once. A confirmation copied onto a later change of the same setting is igno
   run it in each: a roster signature 1.5.3 makes counts only at its place in the ledger it was made for, so the agent
   cannot carry one into another folder's ledger. A 1.5.2-format roster signature or team change names no ledger place:
   it counts only before the ledger's roster cut-over (recorded with the first entry 1.5.3 writes to the ledger, or at
-  its first start on it), so copied in after that it fails closed; copied in before it, while that folder ran only 1.5.2, it counts as it
-  did in 1.5.2. `leeway-mcp team sign --rebind` shows where each entry of the roster in force came from and binds the
-  roster to that ledger; the start NOTE and the yellow `roster binding` row in `doctor` say when to run it
+  its first start on it that completes), so copied in after that it fails closed; copied in before it, that is before
+  the first 1.5.3 start on that folder that completed (or the first 1.5.3 write), it counts as it did in 1.5.2, if your
+  owner key signed it or your real team approved it in the other folder. A first start that is refused or fails (a held
+  ledger lock, for one) records no cut-over, so the window stays open until the next start that completes.
+  `leeway-mcp team sign --rebind` shows where each entry of the roster in force came from and binds the roster to that
+  ledger; the start NOTE and the yellow `roster binding` row in `doctor` say when to run it
   ([TEAM_APPROVALS.md](TEAM_APPROVALS.md#upgrading-a-152-team)).
 - or with the Confirm button in the anchored Telegram owner chat (not for a change that removes the owner key: see
   above).
