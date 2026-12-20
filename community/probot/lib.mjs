@@ -3,6 +3,7 @@
 import { escapeHtml } from '../contest/lib.mjs';
 import { redact } from '../announce/lib.mjs';
 import { DEAD, TOKEN } from '../burns/snapshot.mjs';
+import { siteLink, tr } from './i18n.mjs';
 
 export { escapeHtml as esc, redact };
 
@@ -42,8 +43,8 @@ export const LINKS = Object.freeze({
 });
 export const SECURITY_EMAIL = 'security@leeway.icu';
 
-/** The standard safety line, in /start and /faq. */
-export const SAFETY = '🔒 Admins will never DM you first. Nobody from Leeway will ever ask for your seed phrase, private key or a payment.';
+/** The standard safety line, in /start and /faq (English; every language: tr(lang)('pb.safety')). */
+export const SAFETY = tr('en')('pb.safety');
 
 const group = (d) => String(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 export const commas = group;
@@ -53,31 +54,34 @@ export const isTxHash = (h) => typeof h === 'string' && /^0x[0-9a-fA-F]{64}$/.te
 export const shortHash = (h) => `${h.slice(0, 6)}…${h.slice(-4)}`;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "23 Dec 2026" from an ISO time or ms. */
-export function fmtDate(t) {
+/** "23 Dec 2026" from an ISO time or ms; Chinese "2026年12月23日", Korean "2026년 12월 23일". */
+export function fmtDate(t, lang = 'en') {
   const d = new Date(t);
   if (Number.isNaN(d.getTime())) return null;
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const [y, m, day] = [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()];
+  if (lang === 'zh') return `${y}年${m + 1}月${day}日`;
+  if (lang === 'ko') return `${y}년 ${m + 1}월 ${day}일`;
+  return `${day} ${MONTHS[m]} ${y}`;
 }
-/** "23 Dec 2026, 14:00 UTC". */
-export function fmtDateTime(t) {
+/** "23 Dec 2026, 14:00 UTC" (zh "2026年12月23日 14:00 UTC", ko "2026년 12월 23일 14:00 UTC"). */
+export function fmtDateTime(t, lang = 'en') {
   const d = new Date(t);
   if (Number.isNaN(d.getTime())) return null;
-  return `${fmtDate(d)}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+  return `${fmtDate(d, lang)}${lang === 'zh' || lang === 'ko' ? ' ' : ', '}${fmtClock(d)}`;
 }
 /** "16:52 UTC" */
 export const fmtClock = (t) => { const d = new Date(t); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
 
 /** A friendly duration, the two largest units: "13 days 21 hours", "5 hours 12 minutes", "40 minutes", "less than a minute". */
-export function fmtLeft(ms) {
-  if (!(ms > 0)) return 'less than a minute';
+export function fmtLeft(ms, lang = 'en') {
+  const t = tr(lang);
+  if (!(ms > 0)) return t('fmt.lessThanMinute');
   const m = Math.floor(ms / 60_000);
-  if (m < 1) return 'less than a minute';
+  if (m < 1) return t('fmt.lessThanMinute');
   const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
-  const u = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  if (d) return h ? `${u(d, 'day')} ${u(h, 'hour')}` : u(d, 'day');
-  if (h) return mm ? `${u(h, 'hour')} ${u(mm, 'minute')}` : u(h, 'hour');
-  return u(mm, 'minute');
+  if (d) return h ? `${t.n(d, 'day')} ${t.n(h, 'hour')}` : t.n(d, 'day');
+  if (h) return mm ? `${t.n(h, 'hour')} ${t.n(mm, 'minute')}` : t.n(h, 'hour');
+  return t.n(mm, 'minute');
 }
 
 /** Compares dotted versions ("0.4.1" > "0.1.3"); non-numeric parts count as 0. */
@@ -125,11 +129,16 @@ export async function getJson(fetchImpl, url, { headers = {}, timeoutMs = 8000 }
 export const url = (text, href) => ({ text, url: href });
 export const cb = (text, data) => ({ text, callback_data: data });
 export const CALLBACKS = Object.freeze({ burns: 'pb:burns', bounty: 'pb:bounty', crew: 'pb:crew', faq: 'pb:faq', help: 'pb:help' });
+/** The /lang buttons: the welcome in one language, for that one reply (nothing is stored). */
+export const LANG_CALLBACK = /^pb:lang:(en|zh|ko)$/;
 
-/** The /start keyboard: Website · Docs / Break Leeway · Burns / Crew Pass / Community chat · X. */
-export const startKeyboard = () => [
-  [url('🌐 Website', LINKS.website), url('📚 Docs', LINKS.docs)],
-  [cb('🐛 Break Leeway (bounty)', CALLBACKS.bounty), cb('🔥 Burns', CALLBACKS.burns)],
-  [cb('⛵ Crew Pass', CALLBACKS.crew)],
-  [url('💬 Community chat', LINKS.chat), url('🐦 X', LINKS.x)],
-];
+/** The /start keyboard: Website · Docs / Break Leeway · Burns / Crew Pass / Community chat · X, in the reader's language. */
+export const startKeyboard = (lang = 'en') => {
+  const t = tr(lang);
+  return [
+    [url(t('kb.website'), siteLink(LINKS.website, lang)), url(t('kb.docs'), LINKS.docs)],
+    [cb(t('kb.bounty'), CALLBACKS.bounty), cb(t('kb.burns'), CALLBACKS.burns)],
+    [cb(t('kb.crew'), CALLBACKS.crew)],
+    [url(t('kb.chat'), LINKS.chat), url(t('kb.x'), LINKS.x)],
+  ];
+};

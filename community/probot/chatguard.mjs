@@ -48,6 +48,7 @@ import { domainToUnicode } from 'node:url';
 import { TOKEN } from '../burns/snapshot.mjs';
 import { escapeHtml as esc } from '../contest/lib.mjs';
 import { BIP39_ENGLISH } from './bip39-english.mjs';
+import { langOfUser, tr } from './i18n.mjs';
 
 export const GUARD_LIMITS = Object.freeze({
   welcomeEveryMs: 5 * 60_000, // one welcome per group per 5 minutes; joins in between are batched into the next one
@@ -722,8 +723,8 @@ export function scanMessageLinks(msg, deny = [], { tier = 'new' } = {}) {
 /* ---------- texts ---------- */
 
 export const GUARD_TEXT = Object.freeze({
-  secret: 'Never share a seed phrase or private key. Admins never DM first.',
-  trustCa: 'Only trust the address from /ca or leeway.icu.',
+  secret: tr('en')('cg.secret'), // every language: probot/i18n (cg.secret, cg.trustCa)
+  trustCa: tr('en')('cg.trustCa'),
   welcomeSafety: 'Admins never DM first. Leeway will never ask for your seed phrase.',
 });
 const mention = (user, label) => (user && /^\d{1,15}$/.test(String(user.id)) ? `<a href="tg://user?id=${user.id}">${esc(label)}</a>` : esc(label));
@@ -1110,6 +1111,10 @@ export function createChatGuard({ cfg, now = Date.now, log = () => {}, dataDir =
     const topic = msg.is_topic_message === true && Number.isInteger(msg.message_thread_id) ? { message_thread_id: msg.message_thread_id } : {};
     const replyTo = { reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true } };
     const senderId = channel ? channel.id : from?.id;
+    // a reply to a member's own message (a seed phrase or key, a fake contract address) is in that member's language
+    // (Telegram's language_code; a channel or an anonymous admin: English). Warnings about someone else, aimed at the
+    // whole group (scam links, staff-like names) and the welcome stay in English: the group is mixed.
+    const lang = channel || anonAdmin ? 'en' : langOfUser(from); const t = tr(lang);
     // trusted without a Bot API call: an anonymous admin, the linked channel's automatic forward, PROBOT_GUARD_STAFF
     const cheapTrusted = anonAdmin || autoForward || isStaff(senderId);
     // the rest is asked only when the guard is about to act: the linked channel (getChat), a group admin (getChatMember)
@@ -1132,9 +1137,9 @@ export function createChatGuard({ cfg, now = Date.now, log = () => {}, dataDir =
       if (!stale && now() - st.lastSecretWarnAt >= GUARD_LIMITS.secretWarnEveryMs) {
         st.lastSecretWarnAt = now();
         const lead = deleted
-          ? `⚠️ ${channel ? 'Heads-up' : mention(from, 'Heads-up')}: I removed a message that looked like a seed phrase or private key. If it was real, move your funds to a new wallet now.`
-          : '⚠️ That message looks like a seed phrase or private key: delete it now, and if it is real, move your funds to a new wallet.';
-        const m = await send(io, cid, `${lead}\n\n<b>${GUARD_TEXT.secret}</b>`, deleted ? topic : { ...topic, ...replyTo });
+          ? t('cg.secretRemoved', { who: channel ? t('cg.headsUp') : mention(from, t('cg.headsUp')) })
+          : t('cg.secretWarn');
+        const m = await send(io, cid, `${lead}\n\n<b>${t('cg.secret')}</b>`, deleted ? topic : { ...topic, ...replyTo });
         scheduleDelete(cid, m);
       }
       return { stop: true, action: deleted ? 'secret-deleted' : 'secret-warned' };
@@ -1145,10 +1150,8 @@ export function createChatGuard({ cfg, now = Date.now, log = () => {}, dataDir =
       log(`chat guard: ${hexFromTrusted ? '64-hex from an admin / staff / linked channel' : 'possible key or seed'} in ${cid} (msg#${h(scan)}): warned, not deleted`);
       if (!stale && now() - st.lastSecretWarnAt >= GUARD_LIMITS.secretWarnEveryMs) {
         st.lastSecretWarnAt = now();
-        const lead = hexFromTrusted
-          ? 'ℹ️ That looks like a 64-character hex key. If it is a checksum, a hash or a tx id, all good. If it is a private key, delete it now and move the funds to a new wallet.'
-          : '⚠️ If that is a private key or a seed phrase (even with a word wrong or missing), delete it now and move your funds to a new wallet. If it is a tx hash, all good.';
-        const m = await send(io, cid, `${lead}\n\n<b>${GUARD_TEXT.secret}</b>`, { ...topic, ...replyTo });
+        const lead = t(hexFromTrusted ? 'cg.hexTrusted' : 'cg.maybe');
+        const m = await send(io, cid, `${lead}\n\n<b>${t('cg.secret')}</b>`, { ...topic, ...replyTo });
         scheduleDelete(cid, m);
       }
       return { stop: true, action: hexFromTrusted ? 'secret-trusted-warned' : 'secret-maybe' };
@@ -1200,8 +1203,8 @@ export function createChatGuard({ cfg, now = Date.now, log = () => {}, dataDir =
         if (await senderIsAdmin()) return null;
         if (caLimit.hit(cid)) { count(cid, 'caHeld'); once(`cacap|${cid}`, `chat guard: contract replies capped in ${cid} (${GUARD_LIMITS.ca.max} per 10 minutes)`); return null; }
         for (const a of fakes) caSeen.set(`${cid}|${a}`, now());
-        const real = typeof io.contract === 'function' ? io.contract() : `📜 <b>$LEEWAY contract</b>\n\n<code>${TOKEN}</code>`;
-        const m = await send(io, cid, `ℹ️ That is not the $LEEWAY contract.\n\n${real}\n\n<b>${GUARD_TEXT.trustCa}</b>`, { ...topic, ...replyTo });
+        const real = typeof io.contract === 'function' ? io.contract(lang) : `${t('pb.ca.title')}\n\n<code>${TOKEN}</code>`;
+        const m = await send(io, cid, `${t('cg.notOurCa')}\n\n${real}\n\n<b>${t('cg.trustCa')}</b>`, { ...topic, ...replyTo });
         if (m) count(cid, 'caReplies');
         log(`chat guard: other contract address with CA wording in ${cid} (msg#${h(text)}${edited ? ', edited' : ''}): ${m ? 'replied with /ca' : 'reply failed'}`);
         return { stop: true, action: 'ca' };

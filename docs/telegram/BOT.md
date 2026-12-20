@@ -94,6 +94,83 @@ Owner-only (not in the menu, answered only for `CREW_OWNER_ID`): `/crewstats` (c
 
 To change the menu later, edit the list and run the profile script (below), or use BotFather `/setcommands`.
 
+## Languages
+
+The bot answers in English, Simplified Chinese (简体中文) and Korean (한국어). There is no setting to keep: every answer
+is in the language of the person it answers, read from Telegram's `from.language_code` on that update (the language of
+their Telegram app). `zh`, `zh-hans`, `zh-cn`, `zh-tw`, `zh-hk` and every other `zh-…` get Simplified Chinese, `ko` and
+`ko-…` get Korean, anything else gets English. In a group, each answer is in the language of the member who sent the
+command. `/lang` explains this and shows the welcome in each language (buttons; nothing is stored).
+
+- **The public front door stores nothing** about anyone, the language included: it reads the code from each update.
+- **Crew Pass keeps the language on the member record** (members only, NULL for English), because pass notices,
+  Wallet Watch alerts and wallet-move notices answer no message. It follows the member's latest message, and a join
+  link carries it until the link is deleted, so the "Wallet linked" notice of a brand-new member is in their language.
+  `/privacy` and site/privacy.html#crew say so ("Your language").
+- **Links:** leeway.icu links go to `/zh/` or `/ko/`; crew.html and the join link get `?lang=zh|ko` (the mini app reads
+  it, [docs/i18n.md](../i18n.md#crew-pass-pages-mini-app)). Other pages are English only and are linked as they are.
+- **Menus:** the bot-only service sets the public menu in all three languages at start (`setMyCommands` without a
+  language, then with `language_code` `zh` and `ko`). The Crew Pass service sets no menu; when you re-apply the menu
+  (list above), also apply the Chinese and Korean descriptions: `menuFor('zh', commands)` / `menuFor('ko', commands)`
+  in `community/probot/i18n.mjs` give them (keys `menu.<command>`), sent with `language_code: 'zh'` / `'ko'`.
+- **Never translated:** commands, addresses, transaction hashes, URLs, numbers and amounts, and the product names
+  Leeway, Leeway Guard, Crew Pass, Wallet Watch, $LEEWAY, Robinhood Chain, Pons, x402, MCP.
+- **Still English, on purpose:** the owner-only commands and the operator alarms (owner-facing); `/chatid` (admin
+  setup); the buy feed and the channel posts (broadcast to a mixed group, there is no single reader); the chat guard's
+  link notes, staff-name warnings and welcome (they speak to the whole group; its seed-phrase warning and its fake
+  contract-address reply are in the sender's language); the release titles and bullets that `/release` quotes from the
+  release notes; the reasons a burn or a Leeway Verified statement is refused (shared technical code, shown as written);
+  the alert text a member's own leeway-mcp server sends (relayed as it is).
+
+The texts are one flat map per language: `community/probot/i18n/en.mjs`, `zh.mjs`, `ko.mjs` (the public front door
+and the chat guard) plus `crew.en.mjs`, `crew.zh.mjs`, `crew.ko.mjs` (Crew Pass, Wallet Watch, agent alerts, agent
+profiles) and `privacy.mjs` (`/privacy`, line for line with `PRIVACY_LINES`). Code calls `tr(lang)('key', params)`;
+errors a member can see carry `{ key, params }` (`errText`). `community/probot/test/i18n.test.mjs` checks that the three
+maps have the same keys, placeholders, HTML tags, commands, URLs and product names, the wording rules of
+[docs/i18n.md](../i18n.md) over every Chinese and Korean text, that "the team never DMs first" is in every language
+where the English says it, and every public and Crew Pass command with `language_code` `en`, `zh-hans` and `ko`.
+
+**To add a language:** a branch in `langOf` and `LANGS`/`LANG_NAMES` (`community/probot/i18n.mjs`), two maps
+(`<lang>.mjs` with the same keys as `en.mjs`, `crew.<lang>.mjs` with the keys of `crew.en.mjs`), its `/privacy` lines in
+`privacy.mjs`, its homepage in `siteLink` (only if leeway.icu has one), `LANG_OK` in `community/crew/lib/store.mjs`, its
+wording rules in `server/scripts/i18n-claims.mjs`, and a native speaker's review (docs/i18n.md). Then run
+`npm run test:bot-i18n` in `community/`.
+
+**Profile texts in Chinese and Korean** (for `setMyShortDescription` / `setMyDescription` with `language_code` `zh` /
+`ko`; the owner applies them with the profile script, below). Short descriptions:
+
+> Leeway Crew Pass：守护你的钱包和 AI 智能体。持有 $LEEWAY，加入船员。leeway.icu/crew
+
+> Leeway Crew Pass: 내 지갑과 AI 에이전트를 지킵니다. $LEEWAY를 보유하고 크루에 합류하세요. leeway.icu/crew
+
+Descriptions:
+
+> Leeway 守护 AI 智能体的资金：限额写在代码里，而不是提示词里。
+>
+> Crew Pass 把这层防护延伸到你：
+> 🛡 Wallet Watch：风险授权、盗币地址和地址投毒提醒
+> 🚨 智能体提醒：智能体的异常支出，直接发到 Telegram
+> ✅ Guarded by Leeway：你的智能体的可验证主页
+>
+> 持有 $LEEWAY，加入船员。不质押，不锁仓。
+>
+> ⚠️ 我们绝不会要求你发送或授权代币，也不会要求你签署交易。只需签一条登录消息。
+>
+> leeway.icu/crew
+
+> Leeway는 AI 에이전트의 돈을 지킵니다: 한도는 프롬프트가 아니라 코드에 있습니다.
+>
+> Crew Pass는 이 보호를 나에게까지 넓힙니다:
+> 🛡 Wallet Watch: 위험한 승인, 드레이너, 주소 포이즈닝 알림
+> 🚨 에이전트 알림: 에이전트의 이상 지출을 Telegram으로 바로
+> ✅ Guarded by Leeway: 내 에이전트의 검증 가능한 프로필
+>
+> $LEEWAY를 보유하고 크루에 합류하세요. 스테이킹도, 락업도 없습니다.
+>
+> ⚠️ 토큰 전송이나 승인, 트랜잭션 서명을 절대 요구하지 않습니다. 로그인 메시지 서명 한 번뿐입니다.
+>
+> leeway.icu/crew
+
 ## Steps only the owner can do (BotFather)
 
 1. **Description picture:** in @BotFather send `/mybots` → @LeewayProBot → Edit Bot → Edit Description Picture, and upload `docs/telegram/bot/leeway-bot-description-640x360.png`.

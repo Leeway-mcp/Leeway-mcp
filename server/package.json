@@ -143,6 +143,7 @@
     "test:container-smoke": "node scripts/container-smoke.mjs",
     "test:scan": "node test/scan.js",
     "test:crew-claims": "node test/crew-claims.js",
+    "test:crew-i18n": "node test/crew-i18n.js",
     "test:agent-claims": "node test/agent-claims.js",
     "test:new": "node test/new.js && node test/early-dispatch.js",
     "test:templates": "node test/template-x402-agent.js && node test/template-mcp-budget.js && node test/template-pydantic-ai.js && node test/template-cloudflare-agent.js",

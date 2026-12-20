@@ -167,6 +167,7 @@ export const STEPS = [
   "node test/site-claims-ops.js",
   "node test/i18n-claims.js",
   "node test/crew-claims.js",
+  "node test/crew-i18n.js",
   "node test/agent-claims.js"
 ];
 

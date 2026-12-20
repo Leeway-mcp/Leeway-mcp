@@ -230,6 +230,12 @@ hand-over from `leeway-probot` changes nothing there: `/start`, `/burns`, `/boun
 and the live $LEEWAY buy feed with `/buys` in its groups (`createCrewBuyFeed` in `server.mjs`: the same
 `probot/buys.mjs` and `probot/animations.mjs`, posting only while this process holds the token).
 
+Languages: every reply is in the sender's language (Telegram's `language_code`: English, Simplified Chinese or Korean;
+texts in `community/probot/i18n/crew.*.mjs`). Notices that answer no message (pass changes, wallet moves, Wallet Watch
+alerts, agent alert notices, profile reviews) use the language kept on the member record (`members.lang`, NULL for
+English), which follows the member's latest message; a join code carries the language of the account that asked for
+it (`codes.lang`), so a new member's first notice is in it too. See docs/telegram/BOT.md "Languages".
+
 Anti-phishing, in `/crew`, `/help` and on both pages: **"Leeway never asks you to send tokens, approve tokens or sign
 a transaction to join. Only one sign-in message."**
 
@@ -386,7 +392,7 @@ watch.start();                               // one polling loop per chain
 
 | Function | Contract |
 |---|---|
-| `listActiveWatches(chainKey)` | → `[{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd } }]` for `'base'` or `'robinhood'` (unknown or non-launch chain → `[]`). Only watches within each member's allowance: crew (pass `active` or `grace`, threshold set) up to `crewTier.wallets` distinct wallets on every launch chain; everyone else `freeTier.wallets` wallet on `freeTier.chains` chain. The allowance is filled oldest watch first; watches beyond it (a paused pass) are left out, **not deleted**, and come back when the pass is active again. Members who blocked the bot (403) are left out too. `watchId` is an integer, `memberId` an opaque string, `chatId` a number, `address` lowercase |
+| `listActiveWatches(chainKey)` | → `[{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd }, lang }]` (`lang`: the member's language for the alert text, `'en'`, `'zh'` or `'ko'`) for `'base'` or `'robinhood'` (unknown or non-launch chain → `[]`). Only watches within each member's allowance: crew (pass `active` or `grace`, threshold set) up to `crewTier.wallets` distinct wallets on every launch chain; everyone else `freeTier.wallets` wallet on `freeTier.chains` chain. The allowance is filled oldest watch first; watches beyond it (a paused pass) are left out, **not deleted**, and come back when the pass is active again. Members who blocked the bot (403) are left out too. `watchId` is an integer, `memberId` an opaque string, `chatId` a number, `address` lowercase |
 | `addWatch(memberId, address, chain, rules?)` | → `{ watchId, address, chain, rules }`. `rules` = `{ largeOutflowUsd }` (default from config, 1000). Throws `CrewError` with `.code`: `ADDRESS`, `CHAIN`, `DUPLICATE`, `LIMIT` (clear message naming the free and crew allowances), `RULES`, `NOT_FOUND` |
 | `removeWatch(memberId, watchId)` | → `true`; `CrewError NOT_FOUND` unless the watch belongs to the member. Its alerts go with it |
 | `recordAlert({ watchId, kind, chain, txHash, logIndex, summary })` | → `true` when stored, `false` when a duplicate (unique on watchId + txHash + logIndex + kind; `logIndex` null is stored as -1) **or the watch no longer exists**: send only on `true`. `kind`: 1-40 chars `a-z0-9_.-`. `txHash` is `0x` + 64 hex, or for a native outflow (no log) `native:<chain>:<fromBlock>-<toBlock>` with `logIndex` 0. Alert text is kept at most 7 days: the hourly retention deletes anything that would pass 7 days before its next run |
@@ -397,14 +403,15 @@ watch.start();                               // one polling loop per chain
 
 One process, one store object: `/delete` ends with a `VACUUM`, which another connection holding a read transaction would block.
 
-Also available: `listWatches(memberId)` (each with `active` and `pausedBy`), `allowanceOf(member)`, `isCrew(member)`, `stats()`.
+Also available: `listWatches(memberId)` (each with `active` and `pausedBy`), `allowanceOf(member)`, `isCrew(member)`, `stats()`, `memberLang(memberId)` and `setMemberLang(memberId, lang)` (never makes a member row; English is stored as NULL).
 Token names and symbols in alert text are attacker-controlled: escape them (`escapeHtml` in `lib/config.mjs`).
 
 ## Privacy and security
 
 - Stored: the Telegram user id (= the private chat id), linked wallets (address, kind, time), the pass status from
   public chain data, watched wallets with their rules, alerts (7 days), Wallet Watch state (each watched wallet's
-  last ETH balance and up to 50 recent recipients for 90 days, in `crew.db`), and when Telegram reported the bot blocked. Join codes as hashes and nonces, both deleted within
+  last ETH balance and up to 50 recent recipients for 90 days, in `crew.db`), when Telegram reported the bot blocked, and
+  the member's language (from their Telegram app, so notices arrive in it; also on a join code while it exists). Join codes as hashes and nonces, both deleted within
   two hours (the hourly clean-up removes them an hour after they expire). Nothing else: no name, username or IP address.
 - The audit table uses a random member id only (never a Telegram id or an address; a filter strips anything that
   looks like one) and cannot be updated (trigger). Rows older than a year are deleted.
