@@ -2,7 +2,7 @@
 
 ## Server
 
-### 1.5.3 · Follow-ups to the 1.5.2 owner-state checks; a second offline flag source; a micro daily cap; a session recap in approval requests (unreleased)
+### 1.5.3 · Follow-ups to the 1.5.2 owner-state checks; a second offline flag source; a micro daily cap; a session recap in approval requests (2026-12-21)
 
 Small follow-ups from the 1.5.2 hands-on re-review (N3 and the remaining gaps it listed), and a session recap in approval requests. Same threat model: defense in depth against an agent on the same machine, not a boundary; only isolation bounds total spend ([docs/AGENT_PROOF.md](docs/AGENT_PROOF.md)). Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependency. Release notes: [docs/releases/v1.5.3.md](docs/releases/v1.5.3.md).
 
