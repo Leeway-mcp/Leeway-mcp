@@ -35,6 +35,8 @@ export function pypiClaimFiles(root) {
   const read = (rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
   const files = [];
   for (const f of fs.readdirSync(path.join(root, 'site')).filter((n) => n.endsWith('.html')).sort()) files.push({ file: `site/${f}`, text: read(`site/${f}`), html: true });
+  // translated homepages live one level down (site/zh/index.html, docs/i18n.md)
+  for (const f of ['zh/index.html']) { const text = read(`site/${f}`); if (text != null) files.push({ file: `site/${f}`, text, html: true }); }
   const rels = ['README.md', 'server/README.md', 'python/leeway-guard/README.md', 'docs/ADAPTERS.md', 'docs/ROADMAP.md',
     'docs/distribution/LISTINGS.md', 'examples/adapters/python/README.md', 'server/templates/pydantic-ai/README.md',
     'server/templates/pydantic-ai/requirements.txt', `docs/releases/v${version}.md`];

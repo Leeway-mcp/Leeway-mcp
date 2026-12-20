@@ -18,6 +18,7 @@
     "test:metrics": "node metrics/test/metrics.test.mjs",
     "test:treasury": "node treasury/test/treasury.test.mjs",
     "test:payments": "node payments/test/verify-burn.test.mjs",
+    "test:burns": "node --test burns/test/snapshot.test.mjs",
     "test:radar-bot": "node radar-bot/test/radar-bot.test.mjs",
     "radar-bot": "node radar-bot/bot.mjs",
     "test:supply": "node supply/test/supply.test.mjs",

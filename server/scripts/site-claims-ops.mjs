@@ -1,6 +1,6 @@
 // Site-ops claims for check-site-claims.mjs (offline, no network). The privacy page promises
 // first-party, opt-in analytics and no third-party trackers; these checks keep the code honest:
-//   - every top-level page loads js/consent.js, and loads it before js/analytics.js;
+//   - every top-level page (and the translated homepage, zh/index.html) loads js/consent.js, and loads it before js/analytics.js;
 //   - every page offers "Cookie settings" ([data-consent-open]) and "Feedback" ([data-feedback]);
 //   - no third-party analytics / tracking domain or snippet appears anywhere under site/;
 //   - the API base in js/ops-config.js is same-origin (a path, not a URL), and analytics.js
@@ -96,6 +96,8 @@ export function readSiteOpsFiles(root) {
   const site = path.join(root, 'site');
   const pages = {};
   for (const f of fs.readdirSync(site)) if (f.endsWith('.html')) pages[f] = fs.readFileSync(path.join(site, f), 'utf8');
+  // translated homepages live one level down (docs/i18n.md); they load the same consent and analytics scripts
+  for (const f of ['zh/index.html']) if (fs.existsSync(path.join(site, f))) pages[f] = fs.readFileSync(path.join(site, f), 'utf8');
   const texts = {};
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

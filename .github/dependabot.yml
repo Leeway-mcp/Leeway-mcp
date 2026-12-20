@@ -18,6 +18,16 @@ updates:
     commit-message:
       prefix: "deps(community)"
 
+  # the CycloneDX generator npm-publish.yml runs (pinned with its tree; installed with npm ci --ignore-scripts)
+  - package-ecosystem: npm
+    directory: /.github/sbom-tool
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "deps(sbom-tool)"
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

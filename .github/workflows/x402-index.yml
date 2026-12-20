@@ -92,7 +92,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/x402-index
-          gh run download "${{ github.run_id }}" --name x402-index --dir /tmp/x402-index
+          gh run download "$GITHUB_RUN_ID" --name x402-index --dir /tmp/x402-index
 
       - name: Check the change against the published index (a large change fails here)
         run: |

@@ -92,6 +92,9 @@ The roadmap has its `### 1.5.3` section, and "Where we are" says 1.5.3. None of 
 
 ## 3. Publish to npm from a fresh clone (not a worktree)
 
+With npm trusted publishing switched on, steps 3 to 5 are replaced by docs/ops/TRUSTED-PUBLISHING.md section 3 (CI packs,
+the owner approves the publish in the `npm` environment). The steps below stay the fallback.
+
 npm records `gitHead` only from a regular clone, and the registry job in `release.yml` (`registry-checks`) refuses a version without one. Never publish from `D:\leeway-wt-*` or any other git worktree.
 
 **Claude** makes the fresh clone and checks it, with a scratch HOME and TEMP. Nothing is ever pushed from this clone.

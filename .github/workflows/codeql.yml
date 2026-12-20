@@ -1,0 +1,58 @@
+name: CodeQL
+# Static analysis (SAST) with GitHub CodeQL: the JavaScript/TypeScript code (server/, extension/, community/, actions/,
+# site/) and the GitHub Actions workflows themselves (expression injection, untrusted checkout, excessive permissions).
+# No build step: both languages are analyzed from source (build-mode none). Results go to the Security tab (code
+# scanning). Every action is pinned by full commit SHA; init and analyze come from the same codeql-action commit.
+# No id-token anywhere (server/test/workflow-id-token.js), no secret, and checkout keeps no credentials.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '41 5 * * 3' # weekly, Wednesday 05:41 UTC (new queries find old code too)
+  workflow_dispatch:
+
+# Read-only by default; the job asks only for what it needs.
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      security-events: write # upload the results to code scanning
+      contents: read
+      actions: read # read workflow run metadata (needed by the analyze step on private forks; harmless here)
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+          # third-party minified bundles vendored for the site: not our code, and findings there are not actionable
+          config: |
+            paths-ignore:
+              - site/assets/three.module.min.js
+              - site/vendor/**
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

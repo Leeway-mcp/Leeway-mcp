@@ -7,6 +7,8 @@
 //   - Any element with [data-consent-open] (the "Cookie settings" link in every footer) reopens it.
 // Other scripts: import { getConsent, onConsent } from './consent.js', or listen for the
 // `leeway:consent` event on window (detail = { analytics, decided, source }).
+// Its texts come in English and Simplified Chinese (the page's <html lang> picks one; js/i18n.js).
+import { t } from './i18n.js';
 
 const KEY = 'leeway_consent';
 const MAX_AGE_S = 180 * 24 * 3600;
@@ -88,20 +90,20 @@ function build() {
   el.hidden = true;
   el.innerHTML = `
     <div class="lw-consent__body">
-      <p class="lw-consent__title" id="lwcTitle">Cookies &amp; analytics</p>
-      <p class="lw-consent__desc" id="lwcDesc">One first-party cookie remembers this choice. With your OK we also count page views on our own server: pseudonymous, no cookies, no identifiers stored in your browser. We record the page, referring site, UTM tags, language and screen size, and look up your network (country, provider) from your IP, keeping only a shortened IP. No third parties. <a href="${PRIVACY}">Details</a></p>
+      <p class="lw-consent__title" id="lwcTitle">${t('Cookies &amp; analytics', 'Cookie 与统计')}</p>
+      <p class="lw-consent__desc" id="lwcDesc">${t('One first-party cookie remembers this choice. With your OK we also count page views on our own server: pseudonymous, no cookies, no identifiers stored in your browser. We record the page, referring site, UTM tags, language and screen size, and look up your network (country, provider) from your IP, keeping only a shortened IP. No third parties.', '一个第一方 Cookie 会记住你的这个选择。经你同意后，我们还会在自己的服务器上统计页面浏览量：假名化处理，不使用 Cookie，不在你的浏览器中存储任何标识符。我们会记录页面、来源网站、UTM 标签、语言和屏幕尺寸，并根据你的 IP 查询网络信息（国家、运营商），只保留截短后的 IP。不涉及任何第三方。')} <a href="${PRIVACY}">${t('Details', '详情（英文）')}</a></p>
       <div class="lw-consent__panel" id="lwcPanel" hidden>
-        <label class="lw-consent__opt"><input type="checkbox" checked disabled /><span><b>Necessary</b><small>Always on. Only remembers this choice.</small></span></label>
-        <label class="lw-consent__opt"><input type="checkbox" id="lwcAnalytics" /><span><b>Analytics</b><small>Page views counted by leeway.icu's own server: pseudonymous, no cookies, no identifiers stored in your browser. Page, referring site, UTM tags, language, screen size, and a network lookup from your IP (only a shortened IP is kept).</small></span></label>
+        <label class="lw-consent__opt"><input type="checkbox" checked disabled /><span><b>${t('Necessary', '必要')}</b><small>${t('Always on. Only remembers this choice.', '始终开启。只用于记住这个选择。')}</small></span></label>
+        <label class="lw-consent__opt"><input type="checkbox" id="lwcAnalytics" /><span><b>${t('Analytics', '统计')}</b><small>${t("Page views counted by leeway.icu's own server: pseudonymous, no cookies, no identifiers stored in your browser. Page, referring site, UTM tags, language, screen size, and a network lookup from your IP (only a shortened IP is kept).", '由 leeway.icu 自己的服务器统计页面浏览量：假名化处理，不使用 Cookie，不在你的浏览器中存储任何标识符。记录页面、来源网站、UTM 标签、语言、屏幕尺寸，并根据你的 IP 查询网络信息（只保留截短后的 IP）。')}</small></span></label>
         <p class="lw-consent__signal" id="lwcSignal" hidden></p>
       </div>
     </div>
     <div class="lw-consent__actions">
-      <button type="button" class="lw-btn lw-btn--ghost" data-act="settings" aria-expanded="false" aria-controls="lwcPanel">Settings</button>
-      <button type="button" class="lw-btn lw-btn--ghost" data-act="decline">Decline</button>
-      <button type="button" class="lw-btn lw-btn--gold" data-act="accept">Accept analytics</button>
-      <button type="button" class="lw-btn lw-btn--gold" data-act="save" hidden>Save choices</button>
-      <button type="button" class="lw-btn lw-btn--ghost" data-act="close" hidden>Close</button>
+      <button type="button" class="lw-btn lw-btn--ghost" data-act="settings" aria-expanded="false" aria-controls="lwcPanel">${t('Settings', '设置')}</button>
+      <button type="button" class="lw-btn lw-btn--ghost" data-act="decline">${t('Decline', '拒绝')}</button>
+      <button type="button" class="lw-btn lw-btn--gold" data-act="accept">${t('Accept analytics', '接受统计')}</button>
+      <button type="button" class="lw-btn lw-btn--gold" data-act="save" hidden>${t('Save choices', '保存选择')}</button>
+      <button type="button" class="lw-btn lw-btn--ghost" data-act="close" hidden>${t('Close', '关闭')}</button>
     </div>`;
   // Right after a skip link if the page has one, otherwise first: reachable early by keyboard.
   const skip = document.body.querySelector(':scope > a[href^="#"]');
@@ -136,7 +138,7 @@ function togglePanel(force) {
   panel.hidden = !open;
   const btn = el.querySelector('[data-act="settings"]');
   btn.setAttribute('aria-expanded', String(open));
-  btn.textContent = open ? 'Hide settings' : 'Settings';
+  btn.textContent = open ? t('Hide settings', '收起设置') : t('Settings', '设置');
   const signal = Boolean(privacySignal());
   el.querySelector('[data-act="save"]').hidden = !open || signal;
   el.querySelector('[data-act="accept"]').hidden = open || signal;
@@ -154,7 +156,7 @@ function show({ fromTrigger = null } = {}) {
   box.disabled = Boolean(signal);
   const note = el.querySelector('#lwcSignal');
   note.hidden = !signal;
-  note.textContent = signal ? `Your browser sends ${signal === 'gpc' ? 'Global Privacy Control' : 'Do Not Track'}, so analytics stays off and nothing is counted.` : '';
+  note.textContent = signal ? t(`Your browser sends ${signal === 'gpc' ? 'Global Privacy Control' : 'Do Not Track'}, so analytics stays off and nothing is counted.`, `你的浏览器发送了 ${signal === 'gpc' ? 'Global Privacy Control' : 'Do Not Track'} 信号，因此统计保持关闭，不会统计任何数据。`) : '';
   el.querySelector('[data-act="decline"]').hidden = Boolean(signal);
   el.querySelector('[data-act="settings"]').hidden = Boolean(signal);
   el.querySelector('[data-act="close"]').hidden = !reopened;

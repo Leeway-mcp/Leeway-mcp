@@ -156,6 +156,15 @@ body:not(.docs-body) .nav__inner { max-width: 1320px; }
 @media (max-width: 1280px) { body:not(.docs-body) .nav__links { gap: 24px; } body:not(.docs-body) .nav__ext span { display: none; } }
 @media (max-width: 1100px) { body:not(.docs-body) .nav__links { gap: 18px; } body:not(.docs-body) .nav__gh { display: none; } }
 @media (max-width: 1000px) { body:not(.docs-body) .nav__links { gap: 15px; } body:not(.docs-body) .nav__cta > .btn { display: none; } }
+/* language switcher (EN / 中文) in the homepage header; the Chinese page is /zh/ (docs/i18n.md) */
+.lang-sw { display: inline-flex; align-items: stretch; height: 38px; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; flex: none; }
+.lang-sw a { display: grid; place-items: center; min-width: 38px; padding: 0 9px; font: 500 11.5px/1 var(--f-mono); letter-spacing: 0.08em; color: #a3a3ae; text-decoration: none; transition: color 0.25s, background 0.25s; }
+.lang-sw a + a { border-left: 1px solid var(--line-2); }
+.lang-sw a:lang(zh) { font: 500 13px/1 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif; letter-spacing: 0; }
+.lang-sw a:hover { color: var(--gold-2); }
+.lang-sw a[aria-current="page"] { color: #1a1205; background: var(--gold); }
+.lang-sw a:focus-visible { outline: 2px solid var(--gold-2); outline-offset: -2px; }
+@media (max-width: 900px) { .lang-sw { height: 34px; } .lang-sw a { min-width: 34px; padding: 0 7px; } }
 
 /* ---------- hero ---------- */
 .hero { position: relative; padding-top: 76px; }

@@ -95,7 +95,7 @@ check('feedback.js: a global 429 has its own message (scope "global")', /data\.s
 // wording of the banner, the settings and the feedback page
 const consentSrc = read('js/consent.js');
 const banner = (/id="lwcDesc">([\s\S]*?)<a /.exec(consentSrc) || [])[1] || '';
-const analyticsOpt = (/id="lwcAnalytics" \/><span><b>Analytics<\/b><small>([\s\S]*?)<\/small>/.exec(consentSrc) || [])[1] || '';
+const analyticsOpt = (/id="lwcAnalytics" \/><span><b>(?:Analytics|\$\{t\('Analytics', '[^']*'\)\})<\/b><small>([\s\S]*?)<\/small>/.exec(consentSrc) || [])[1] || '';
 check('banner: "pseudonymous, no cookies, no identifiers stored in your browser"', banner.includes('pseudonymous, no cookies, no identifiers stored in your browser'), banner);
 check('banner: lists UTM tags and the network lookup', /UTM tags/.test(banner) && /look up your network/.test(banner) && /shortened IP/.test(banner), banner);
 check('settings: the analytics option says pseudonymous, no cookies, no identifiers stored in your browser', analyticsOpt.includes('pseudonymous, no cookies, no identifiers stored in your browser'), analyticsOpt);

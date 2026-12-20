@@ -1,0 +1,24 @@
+{
+  "source": "https://registry.npmjs.org/vitest/3.2.4 (dist.integrity) and https://registry.npmjs.org/-/npm/v1/attestations/vitest@3.2.4, fetched 2026-12-19; trimmed to what scripts/npm-provenance.mjs reads (signatures and certificates dropped)",
+  "integrity": "sha512-LUCP5ev3GURDysTWiP47wRRUpLKMOfPh+yKTx3kVIEiu5KOMeqzpnYNsKyOoVrULivR8tLcks4+lga33Whn90A==",
+  "attestations": [
+    {
+      "predicateType": "https://github.com/npm/attestation/tree/main/specs/publish/v0.1",
+      "bundle": {
+        "dsseEnvelope": {
+          "payloadType": "application/vnd.in-toto+json",
+          "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjAuMSIsInN1YmplY3QiOlt7Im5hbWUiOiJwa2c6bnBtL3ZpdGVzdEAzLjIuNCIsImRpZ2VzdCI6eyJzaGE1MTIiOiIyZDQwOGZlNWViZjcxOTQ0NDNjYWM0ZDY4OGZlM2JjMTE0NTRhNGIyOGMzOWYzZTFmYjIyOTNjNzc5MTUyMDQ4YWVlNGEzOGM3YWFjZTk5ZDgzNmMyYjIzYTg1NmI1MGI4YWY0N2NiNGI3MjRiMzhmYTU4MWFkZjc1YTE5ZmRkMCJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vbnBtL2F0dGVzdGF0aW9uL3RyZWUvbWFpbi9zcGVjcy9wdWJsaXNoL3YwLjEiLCJwcmVkaWNhdGUiOnsibmFtZSI6InZpdGVzdCIsInZlcnNpb24iOiIzLjIuNCIsInJlZ2lzdHJ5IjoiaHR0cHM6Ly9yZWdpc3RyeS5ucG1qcy5vcmcifX0="
+        }
+      }
+    },
+    {
+      "predicateType": "https://slsa.dev/provenance/v1",
+      "bundle": {
+        "dsseEnvelope": {
+          "payloadType": "application/vnd.in-toto+json",
+          "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoicGtnOm5wbS92aXRlc3RAMy4yLjQiLCJkaWdlc3QiOnsic2hhNTEyIjoiMmQ0MDhmZTVlYmY3MTk0NDQzY2FjNGQ2ODhmZTNiYzExNDU0YTRiMjhjMzlmM2UxZmIyMjkzYzc3OTE1MjA0OGFlZTRhMzhjN2FhY2U5OWQ4MzZjMmIyM2E4NTZiNTBiOGFmNDdjYjRiNzI0YjM4ZmE1ODFhZGY3NWExOWZkZDAifX1dLCJwcmVkaWNhdGVUeXBlIjoiaHR0cHM6Ly9zbHNhLmRldi9wcm92ZW5hbmNlL3YxIiwicHJlZGljYXRlIjp7ImJ1aWxkRGVmaW5pdGlvbiI6eyJidWlsZFR5cGUiOiJodHRwczovL3Nsc2EtZnJhbWV3b3JrLmdpdGh1Yi5pby9naXRodWItYWN0aW9ucy1idWlsZHR5cGVzL3dvcmtmbG93L3YxIiwiZXh0ZXJuYWxQYXJhbWV0ZXJzIjp7IndvcmtmbG93Ijp7InJlZiI6InJlZnMvdGFncy92My4yLjQiLCJyZXBvc2l0b3J5IjoiaHR0cHM6Ly9naXRodWIuY29tL3ZpdGVzdC1kZXYvdml0ZXN0IiwicGF0aCI6Ii5naXRodWIvd29ya2Zsb3dzL3B1Ymxpc2gueW1sIn19LCJpbnRlcm5hbFBhcmFtZXRlcnMiOnsiZ2l0aHViIjp7ImV2ZW50X25hbWUiOiJwdXNoIiwicmVwb3NpdG9yeV9pZCI6IjQzNDcwODY3OSIsInJlcG9zaXRvcnlfb3duZXJfaWQiOiI5NTc0NzEwNyJ9fSwicmVzb2x2ZWREZXBlbmRlbmNpZXMiOlt7InVyaSI6ImdpdCtodHRwczovL2dpdGh1Yi5jb20vdml0ZXN0LWRldi92aXRlc3RAcmVmcy90YWdzL3YzLjIuNCIsImRpZ2VzdCI6eyJnaXRDb21taXQiOiJjNjY2ZDE0OWE0NTE2NzYxYmFlOTJjYTU2Y2UxMzM2ZDJmZDM1MmMzIn19XX0sInJ1bkRldGFpbHMiOnsiYnVpbGRlciI6eyJpZCI6Imh0dHBzOi8vZ2l0aHViLmNvbS9hY3Rpb25zL3J1bm5lci9naXRodWItaG9zdGVkIn0sIm1ldGFkYXRhIjp7Imludm9jYXRpb25JZCI6Imh0dHBzOi8vZ2l0aHViLmNvbS92aXRlc3QtZGV2L3ZpdGVzdC9hY3Rpb25zL3J1bnMvMTU3MTQ1NjY0MzcvYXR0ZW1wdHMvMSJ9fX19"
+        }
+      }
+    }
+  ]
+}

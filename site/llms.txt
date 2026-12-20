@@ -24,6 +24,7 @@ Facts on these pages come from the repository (README, docs/, CHANGELOG). Previe
 
 ## Optional
 
+- [Leeway homepage in Simplified Chinese (简体中文)](https://leeway.icu/zh/): the homepage translated; docs and other pages are in English
 - [Leeway Guard browser extension](https://leeway.icu/index.html#guard)
 - [Sign or Don't? daily quiz](https://leeway.icu/sign-or-dont.html): five wallet requests a day; guess, then see the verdict of Leeway Guard 0.4.2 (live in Chrome and Firefox) from its own code, run in the browser with recorded simulation answers
 - [Public metrics](https://leeway.icu/metrics.html)

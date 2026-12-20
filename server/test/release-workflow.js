@@ -8,7 +8,8 @@
 //   - three jobs, each with an exact condition, exact keys and an exact step list (name, action, keys), with no
 //     continue-on-error, shell override, defaults or extra action anywhere: registry-checks (no id-token) checks the tag
 //     shape before printing it, that it equals every version field and that its commit is on main, waits (bounded) for
-//     npm to serve leeway-mcp@<version> with the right mcpName and a gitHead of this commit, downloads a pinned
+//     npm to serve leeway-mcp@<version> with the right mcpName and a gitHead of this commit (or, for a tarball from
+//     npm-publish.yml's trusted publishing, npm provenance of that workflow at this tag and commit), downloads a pinned
 //     mcp-publisher, checks its sha256 and its Sigstore bundle with cosign, validates, and hands the archive and
 //     server.json over; publish-mcp-registry (id-token only) checks both sha256 values again, then login github-oidc ->
 //     publish -> logout and nothing else; verify-mcp-registry fails unless the registry API lists the version;
@@ -131,7 +132,7 @@ const STEPS = {
     ['The tag matches every version field and the server name', null, ['name', 'run']],
     ["The tag's commit is on main", null, ['name', 'run']],
     ['Wait until npm serves leeway-mcp@<version> with the server name', null, ['name', 'run']],
-    ["npm's leeway-mcp@<version> was published from this commit", null, ['name', 'run']],
+    ["npm's leeway-mcp@<version> was published from this commit", null, ['name', 'env', 'run']],
     ['Is this version already listed?', null, ['name', 'id', 'run']],
     ['Install cosign', COSIGN, ['name', 'uses']],
     ['Download mcp-publisher and verify its Sigstore bundle', null, ['name', 'run']],
@@ -205,6 +206,16 @@ check('the npm wait is bounded (a counted loop, no while-true) and gives up with
 check('the npm wait compares mcpName with the server name, never prints what npm answered, and fails at the end', /\[ "\$GOT" = "\$SERVER_NAME" \]/.test(npmRun) && !/echo[^\n]*attempt[^\n]*\$\{?GOT/.test(npmRun) && /exit 1\s*$/.test(npmRun) && /--registry=https:\/\/registry\.npmjs\.org\//.test(npmRun));
 const headRun = runOf(steps[iHead] ?? {});
 check('npm gitHead: 40 hex checked before use, equal to GITHUB_SHA, or an ancestor with an identical server/ folder; anything else fails', /\[\[ "\$HEAD_NPM" =~ \^\[0-9a-f\]\{40\}\$ \]\]/.test(headRun) && /\[ "\$HEAD_NPM" = "\$GITHUB_SHA" \]/.test(headRun) && /git merge-base --is-ancestor "\$HEAD_NPM" "\$GITHUB_SHA"/.test(headRun) && /git diff --quiet "\$HEAD_NPM" "\$GITHUB_SHA" -- server/.test(headRun) && /exit 1\s*$/.test(headRun) && headRun.indexOf('=~') < headRun.indexOf('echo "npm'));
+// pack-first (docs/releases/PACK-FIRST.md): a version without gitHead passes only with the repository variable
+// LEEWAY_PACK_FIRST = true, and then only through release-pack.mjs verify-published (the pinned integrity and the files)
+const headEnv = (steps[iHead] ?? {}).env ?? {};
+check('npm gitHead step: its only env is PACK_FIRST from the repository variable LEEWAY_PACK_FIRST (no secret)', JSON.stringify(headEnv) === JSON.stringify({ PACK_FIRST: '${{ vars.LEEWAY_PACK_FIRST }}' }), JSON.stringify(headEnv));
+const packFirst = /\n( *)if \[ -z "\$HEAD_NPM" \] && \[ "\$\{PACK_FIRST:-\}" = "true" \]; then\n\1  if node scripts\/release-pack\.mjs verify-published "\$V"; then exit 0; fi\n\1  echo "::error::[^"\n]*"\n\1  exit 1\n\1fi\n/.exec(headRun);
+// npm trusted publishing (npm-publish.yml): a version without gitHead also passes when scripts/npm-provenance.mjs finds
+// npm provenance of this repository's npm-publish.yml, this tag and this commit (GITHUB_SHA), digest = dist.integrity
+const provLine = /\n( *)if \[ -z "\$HEAD_NPM" \] && node scripts\/npm-provenance\.mjs verify "\$V"; then exit 0; fi\n/.exec(headRun);
+check('npm gitHead step: the provenance branch needs an empty gitHead and exits 0 only when npm-provenance.mjs verify passes; it comes before the pack-first and gitHead checks', Boolean(provLine) && provLine.index < headRun.indexOf('PACK_FIRST') && provLine.index < headRun.indexOf('=~') && (headRun.match(/npm-provenance\.mjs/g) ?? []).length === 1, headRun.slice(0, 600));
+check('npm gitHead step: the pack-first branch needs an empty gitHead AND the switch, exits 0 only when verify-published passes, else fails; it comes before the gitHead checks', Boolean(packFirst) && packFirst.index < headRun.indexOf('=~') && (headRun.match(/verify-published/g) ?? []).length === 1 && (headRun.match(/PACK_FIRST/g) ?? []).length === 1, headRun.slice(0, 600));
 
 const env = A.env ?? {};
 check(`the jobs' SERVER_NAME is ${SERVER_NAME}`, env.SERVER_NAME === SERVER_NAME && C.env?.SERVER_NAME === SERVER_NAME && DRY.env?.SERVER_NAME === SERVER_NAME);

@@ -31,13 +31,13 @@ Safety rules built in:
 
    Then delete any repository-level `TELEGRAM_BOT_TOKEN` (Settings > Secrets and variables > Actions), so the token is only available to jobs the environment admits. A repository secret still works, without that restriction.
 
-Without the secret the workflow prints a notice ("TELEGRAM_BOT_TOKEN is not set") and succeeds, so nothing fails.
+Without the secret the workflow **fails** on a release that should be announced ("Telegram announcement NOT posted", also in the job summary), so a missing token is never a green run that posted nothing (1.5.2 went unannounced that way). A version announced by hand is listed in `community/announce/announced.json` in the tagged commit: the run skips it (green, "announced by hand" in the summary) without looking at the token. Pre-release versions are skipped as before.
 
 ## Release flow (automatic)
 
 1. `npm publish` from `server/` as usual.
 2. Push the tag: `git tag v1.0.2 && git push origin v1.0.2`.
-3. `.github/workflows/announce.yml` starts on the tag, waits up to 30 minutes for npm `latest` to show the version, and posts. Pre-release versions (`1.1.0-rc.1`) are skipped.
+3. `.github/workflows/announce.yml` starts on the tag, waits up to 110 minutes for npm `latest` to show the version (the owner approves a staged npm publish in that window), and posts. Pre-release versions (`1.1.0-rc.1`) are skipped.
 
 To add a picture, commit `docs/releases/v<version>.png` (or `.jpg`) before pushing the tag: the workflow attaches it and the text becomes the caption.
 
