@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // $LEEWAY burn ledger: every Transfer of the token to the 0x…dEaD address on Robinhood Chain,
 // read from public chain data. Writes site/token/burns.json (the site renders it and refreshes it live).
-// Usage: node community/burns/snapshot.mjs [--out path]
-// readBurns({ rpcUrl, fetchImpl }) is also used by the bot's /burns command (community/info/bot-module.mjs).
+// Usage: node community/burns/snapshot.mjs [--out path] [--span blocks]   (--span: blocks per eth_getLogs, default 5,000,000)
+// readBurns({ rpcUrl, fetchImpl, span }) is also used by the bot's /burns command (community/info/bot-module.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,17 +50,41 @@ export async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.f
   throw new Error(`${method}: rate limited`);
 }
 
-/** All burns (Transfer to dEaD), oldest first, with block time. Logs are never pruned on this RPC. */
-export async function readBurns({ rpcUrl = RPC, fetchImpl = globalThis.fetch } = {}) {
+/**
+ * Blocks per eth_getLogs query. The Robinhood Chain RPC refuses a query that spans more than 10,000,000 blocks
+ * ("query spans N blocks ... only 10000000 are allowed"); 5,000,000 leaves room if that cap is ever lowered.
+ */
+export const LOG_SPAN = 5_000_000;
+
+/**
+ * Inclusive [from, to] block windows of at most `span` blocks covering from..to, in ascending order. Always at least
+ * one window, even when `to` is below `from` (the RPC then answers an empty list), so a caller still sends one query.
+ */
+export function logWindows(from, to, span = LOG_SPAN) {
+  if (!Number.isSafeInteger(span) || span < 1) throw new Error('log span must be a positive whole number of blocks');
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) throw new Error('log window bounds must be whole block numbers');
+  const out = [];
+  for (let a = from; ; a += span) {
+    const b = Math.min(to, a + span - 1);
+    out.push([a, b]);
+    if (b >= to) break;
+  }
+  return out;
+}
+
+/**
+ * All burns (Transfer to dEaD), oldest first (block, then log index), with block time. Logs are never pruned on this
+ * RPC. The logs are read in windows of `span` blocks (default LOG_SPAN), one query after another, each with the
+ * rpc() retries; a window that fails fails the whole read (a ledger with a gap is never returned).
+ */
+export async function readBurns({ rpcUrl = RPC, fetchImpl = globalThis.fetch, span = LOG_SPAN } = {}) {
   const head = parseInt(await rpc('eth_blockNumber', [], rpcUrl, fetchImpl), 16);
-  // The RPC caps one eth_getLogs query at 10,000,000 blocks, so read in windows.
-  const SPAN = 9_000_000;
+  if (!Number.isSafeInteger(head)) throw new Error('eth_blockNumber: bad result');
   const logs = [];
-  // At least one query, even when the head is below the deploy block (as before the windows).
-  for (let from = DEPLOY_BLOCK; ; from += SPAN) {
-    const to = Math.min(head, from + SPAN - 1);
-    logs.push(...await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl, fetchImpl));
-    if (to >= head) break;
+  for (const [from, to] of logWindows(DEPLOY_BLOCK, head, span)) {
+    const got = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl, fetchImpl);
+    if (!Array.isArray(got)) throw new Error('eth_getLogs: bad result');
+    logs.push(...got);
   }
   logs.sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16) || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
   const times = {};
@@ -113,7 +137,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const i = process.argv.indexOf('--out');
   const out = i > 0 ? process.argv[i + 1] : path.join(root, 'site/token/burns.json');
-  const d = await readBurns();
+  const j = process.argv.indexOf('--span');
+  const span = j > 0 ? Number(process.argv[j + 1]) : LOG_SPAN;
+  const d = await readBurns({ span });
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify(d, null, 2) + '\n');
   const tok = (w) => (Number(BigInt(w) / 10n ** 14n) / 1e4).toLocaleString('en-US');

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { getAddress } from 'viem';
 import { appendEvent, excludedSet, readJson, writeJsonAtomic } from '../contest/lib.mjs';
 import { TRANSFER_TOPIC, toUnits, lc, isAddr, fmtUnits, withLock } from '../rewards/lib.mjs';
+import { LOG_SPAN, logWindows } from '../burns/snapshot.mjs';
 
 export const HHERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_HCONFIG = path.join(HHERE, 'config.json');
@@ -45,8 +46,10 @@ const topicOf = (a) => '0x' + lc(a).slice(2).padStart(64, '0');
  * minBalanceSince(owner, fromBlock) returns { min, balance, head }: the balance at `head` and the LOWEST balance the
  * wallet had at any point since fromBlock, replayed backwards from its Transfer logs. A bag moved between wallets
  * between two checks therefore fails the check of every wallet it left. fromBlock null = point-in-time (min = balance).
+ * The logs are read in windows of logSpan blocks (the Robinhood Chain RPC refuses one query over 10,000,000 blocks,
+ * which a wallet not checked for about two weeks would need).
  */
-export function makeBalanceReader({ rpcUrl, token = EXPECTED.token, chainId = EXPECTED.chainId, fetchImpl = globalThis.fetch }) {
+export function makeBalanceReader({ rpcUrl, token = EXPECTED.token, chainId = EXPECTED.chainId, fetchImpl = globalThis.fetch, logSpan = LOG_SPAN }) {
   let id = 0; let verified = false;
   const call = async (method, params) => {
     const r = await fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(20_000) });
@@ -78,11 +81,16 @@ export function makeBalanceReader({ rpcUrl, token = EXPECTED.token, chainId = EX
       const head = await reader.head();
       const balance = await balanceAt(owner, hex(head));
       if (!Number.isInteger(fromBlock) || fromBlock >= head) return { min: balance, balance, head };
-      const range = { address: token, fromBlock: hex(fromBlock + 1), toBlock: hex(head) };
-      const [outs, ins] = await Promise.all([
-        call('eth_getLogs', [{ ...range, topics: [TRANSFER_TOPIC, topicOf(owner)] }]),
-        call('eth_getLogs', [{ ...range, topics: [TRANSFER_TOPIC, null, topicOf(owner)] }]),
-      ]);
+      const outs = []; const ins = [];
+      for (const [a, b] of logWindows(fromBlock + 1, head, logSpan)) {
+        const range = { address: token, fromBlock: hex(a), toBlock: hex(b) };
+        const [o, i] = await Promise.all([
+          call('eth_getLogs', [{ ...range, topics: [TRANSFER_TOPIC, topicOf(owner)] }]),
+          call('eth_getLogs', [{ ...range, topics: [TRANSFER_TOPIC, null, topicOf(owner)] }]),
+        ]);
+        if (!Array.isArray(o) || !Array.isArray(i)) throw new Error('rpc eth_getLogs: bad result');
+        outs.push(...o); ins.push(...i);
+      }
       const seen = new Map();
       for (const l of [...outs, ...ins]) if (!l.removed) seen.set(`${lc(l.transactionHash)}:${Number(BigInt(l.logIndex))}`, l);
       const logs = [...seen.values()].sort((a, b) => Number(BigInt(b.blockNumber) - BigInt(a.blockNumber)) || Number(BigInt(b.logIndex) - BigInt(a.logIndex)));

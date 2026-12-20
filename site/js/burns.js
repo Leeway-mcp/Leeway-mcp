@@ -6,6 +6,7 @@ const RPC = 'https://rpc.mainnet.chain.robinhood.com';
 const TOKEN = '0x5be29ba60b02e87e50c50b7a75b28cba204ab986';
 const DEAD = '0x000000000000000000000000000000000000dEaD';
 const DEPLOY = 129188988;
+const SPAN = 5_000_000; // blocks per eth_getLogs query
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const EXPLORER = 'https://robinhoodchain.blockscout.com';
 const root = document.getElementById('burns');
@@ -49,7 +50,17 @@ async function rpc(method, params) {
 
 async function live(snap) {
   const pad = '0x' + DEAD.slice(2).toLowerCase().padStart(64, '0');
-  const logs = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + DEPLOY.toString(16), toBlock: 'latest', topics: [TRANSFER, null, pad] }]);
+  // The RPC refuses one eth_getLogs over more than 10,000,000 blocks, so read in windows (as community/burns/snapshot.mjs).
+  const head = parseInt(await rpc('eth_blockNumber', []), 16);
+  if (!Number.isSafeInteger(head)) throw new Error('eth_blockNumber: bad result');
+  const logs = [];
+  for (let from = DEPLOY; ; from += SPAN) {
+    const to = Math.min(head, from + SPAN - 1);
+    const got = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [TRANSFER, null, pad] }]);
+    if (!Array.isArray(got)) throw new Error('eth_getLogs: bad result');
+    logs.push(...got);
+    if (to >= head) break;
+  }
   logs.sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16) || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
   const known = Object.fromEntries((snap?.burns || []).map((b) => [b.tx + ':' + b.block, b.time]));
   const supply = BigInt(await rpc('eth_call', [{ to: TOKEN, data: '0x18160ddd' }, 'latest']));
