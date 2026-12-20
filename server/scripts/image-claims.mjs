@@ -54,8 +54,8 @@ export function imageClaimFiles(root) {
   const read = (rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
   const files = [];
   for (const f of fs.readdirSync(path.join(root, 'site')).filter((n) => n.endsWith('.html')).sort()) files.push({ file: `site/${f}`, text: read(`site/${f}`), html: true });
-  // translated homepages live one level down (site/zh/index.html, docs/i18n.md)
-  for (const f of ['zh/index.html']) { const text = read(`site/${f}`); if (text != null) files.push({ file: `site/${f}`, text, html: true }); }
+  // translated homepages live one level down (site/zh/index.html, site/ko/index.html, docs/i18n.md)
+  for (const f of ['zh/index.html', 'ko/index.html']) { const text = read(`site/${f}`); if (text != null) files.push({ file: `site/${f}`, text, html: true }); }
   for (const rel of ['README.md', 'server/README.md', 'docs/ISOLATION.md', 'docs/ROADMAP.md', 'docs/THREAT_MODEL.md', 'docs/security/OWASP-MCP.md', 'docs/distribution/LISTINGS.md', `docs/releases/v${version}.md`]) {
     const text = read(rel);
     if (text != null) files.push({ file: rel, text });

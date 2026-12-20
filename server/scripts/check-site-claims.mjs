@@ -46,10 +46,10 @@
 //  16. no site page, site script, llms.txt, README, roadmap or threat model claims holder rewards (holder rewards, epoch
 //      payouts, hold to earn, staking yield, ...); nothing links rewards.html, the sitemap does not list it, and
 //      rewards.html stays a noindex notice that holder rewards were dropped (offline, no-hold-points-claims.mjs).
-//  17. the Chinese homepage (site/zh/index.html): checks 2, 3, 4, 7 and 11 run on it too, with its own wording
-//      (HOME_PATTERNS), and it keeps the ids, classes, versions, links, commands and labels of index.html, hreflang
-//      alternates on both pages, and none of the Chinese wording the English page would never use (offline,
-//      i18n-claims.mjs; see docs/i18n.md).
+//  17. the translated homepages (site/zh/index.html, site/ko/index.html): checks 2, 3, 4, 7 and 11 run on them too,
+//      with their own wording (HOME_PATTERNS), and each keeps the ids, classes, versions, links, commands and labels
+//      of index.html, hreflang alternates and language switchers on every homepage, and none of the Chinese or Korean
+//      wording the English page would never use (offline, i18n-claims.mjs; see docs/i18n.md).
 //  18. the homepages' JSON-LD gives Leeway Guard the version in extension/manifest.json (the store build; offline).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
@@ -77,7 +77,7 @@ let failed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!ok) failed++; };
 
 const pages = ['index.html', 'docs.html', 'developers.html', 'compare.html'].map((f) => [f, fs.readFileSync(path.join(root, 'site', f), 'utf8')]);
-// the translated homepages (today: Simplified Chinese), checked like index.html with their own wording (HOME_PATTERNS)
+// the translated homepages (Simplified Chinese, Korean), checked like index.html with their own wording (HOME_PATTERNS)
 const homes = [['index.html', pages[0][1]], ...Object.keys(HOME_PATTERNS).filter((f) => f !== 'index.html').map((f) => [f, fs.readFileSync(path.join(root, 'site', f), 'utf8')])];
 const translated = homes.slice(1);
 const names = new Set();
@@ -200,7 +200,7 @@ for (const [name, ok, extra] of checkNoHoldPoints(readNoHoldFiles(root))) check(
 // No holder rewards: no holder rewards, staking, payouts or points for holding (owner decision, 2026-12-09).
 for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, ok ? '' : extra);
 
-// Translated homepage: same structure, figures and labels as index.html, hreflang on both, no bigger claims.
+// Translated homepages: same structure, figures and labels as index.html, hreflang on all, no bigger claims.
 for (const [name, ok, extra] of checkI18n(readI18nFiles(root))) check(name, ok, ok ? '' : extra);
 
 let registry;

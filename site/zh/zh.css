@@ -40,3 +40,7 @@ html:lang(zh) .fw-st { letter-spacing: 0.04em; }
 /* scripted terminal demo: speaker prefixes */
 html:lang(zh) .ln--user::before { content: "你 › "; }
 html:lang(zh) .ln--agent::before { content: "智能体 › "; }
+
+/* header links: a third language in the switcher leaves the links a little less room; keep each label on one line */
+html:lang(zh) .nav__links a { white-space: nowrap; }
+@media (min-width: 1501px) { html:lang(zh) .nav__links { gap: 28px; } }

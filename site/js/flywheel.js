@@ -11,9 +11,9 @@ if (root) {
   const stage = document.getElementById('fwStage');
   const START = -135; // angle of the first node; nodes sit every 45° clockwise
   const OPEN = {
-    'fw-t-quiz': t('Play Sign or Don\'t', '玩 Sign or Don\'t'),
-    'fw-t-glass': t('Try the Glass Agent', '试试 Glass Agent'),
-    'fw-t-crew': t('Get Crew Pass', '获取 Crew Pass'),
+    'fw-t-quiz': t('Play Sign or Don\'t', '玩 Sign or Don\'t', 'Sign or Don\'t 플레이'),
+    'fw-t-glass': t('Try the Glass Agent', '试试 Glass Agent', 'Glass Agent 체험하기'),
+    'fw-t-crew': t('Get Crew Pass', '获取 Crew Pass', 'Crew Pass 받기'),
   };
 
   nodes.forEach((n, i) => {
@@ -25,7 +25,7 @@ if (root) {
       const a = document.createElement('a');
       a.className = 'btn btn--gold';
       a.href = n.dataset.href;
-      a.textContent = `${OPEN[n.id] || t('Open', '打开')} `;
+      a.textContent = `${OPEN[n.id] || t('Open', '打开', '열기')} `;
       const i2 = document.createElement('i');
       i2.textContent = '→';
       a.append(i2);

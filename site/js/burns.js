@@ -1,7 +1,7 @@
 // $LEEWAY burn ledger: renders site/token/burns.json, then refreshes it live from Robinhood Chain
 // (Transfer logs to 0x…dEaD). Nothing is invented: every row links to its transaction.
-// Used by the English homepage and the Chinese one (/zh/): the snapshot is read relative to this script, not the page.
-import { t, ZH, LOCALE } from './i18n.js';
+// Used by the English homepage and the translated ones (/zh/, /ko/): the snapshot is read relative to this script, not the page.
+import { t, LANG, LOCALE } from './i18n.js';
 const RPC = 'https://rpc.mainnet.chain.robinhood.com';
 const TOKEN = '0x5be29ba60b02e87e50c50b7a75b28cba204ab986';
 const DEAD = '0x000000000000000000000000000000000000dEaD';
@@ -14,7 +14,7 @@ const tokens = (wei, dp = 4) => {
   const v = BigInt(wei), whole = v / 10n ** 18n, frac = (v % 10n ** 18n).toString().padStart(18, '0').slice(0, dp);
   return whole.toLocaleString('en-US') + (dp ? '.' + frac : '');
 };
-const date = (iso) => new Date(iso).toLocaleDateString(LOCALE, ZH ? { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const date = (iso) => new Date(iso).toLocaleDateString(LOCALE, LANG !== 'en' ? { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const short = (h) => h.slice(0, 8) + '…' + h.slice(-4);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -26,18 +26,18 @@ function render(d, live) {
   const hb = document.getElementById('heroBurnPct'); if (hb) hb.textContent = pct + '%';
   root.querySelector('#burnCount').textContent = d.count;
   root.querySelector('.burns__bar span').style.setProperty('--p', Math.max(Number(pct), 0.6) + '%');
-  root.querySelector('#burnUpdated').textContent = live ? t('live from Robinhood Chain', '实时读取自 Robinhood Chain') : t('snapshot ', '快照 ') + date(d.updatedAt);
+  root.querySelector('#burnUpdated').textContent = live ? t('live from Robinhood Chain', '实时读取自 Robinhood Chain', 'Robinhood Chain에서 실시간 조회') : t('snapshot ', '快照 ', '스냅샷 ') + date(d.updatedAt);
   // Each row: that burn's share of the total supply; the bar is scaled to the largest single burn.
   const share = (a) => Number(BigInt(a) * 1000000n / BigInt(d.totalSupply)) / 10000;
   const top = Math.max(...d.burns.map((b) => share(b.amount)), 0.0001);
   const rows = [...d.burns].reverse().map((b) => `
     <div class="burn" role="row">
-      <span class="burn__id" role="cell"><b>${t('BURN', '销毁')}</b>#${b.n}</span>
+      <span class="burn__id" role="cell"><b>${t('BURN', '销毁', '소각')}</b>#${b.n}</span>
       <span class="burn__amt" role="cell">${esc(tokens(b.amount))}<small>$LEEWAY</small></span>
       <span class="burn__date" role="cell">${esc(date(b.time))}</span>
-      <span class="burn__bar" role="cell" aria-label="${t('', '占总供应量 ')}${share(b.amount).toFixed(2)}%${t(' of total supply', '')}"><i style="--w:${Math.max(share(b.amount) / top * 100, 3).toFixed(1)}%"></i><small>${t('', '占供应量 ')}${share(b.amount).toFixed(2)}%${t(' of supply', '')}</small></span>
-      <span class="burn__st" role="cell"><i></i>${t('Burned forever', '永久销毁')}</span>
-      <a class="burn__tx" role="cell" href="${EXPLORER}/tx/${esc(b.tx)}" target="_blank" rel="noopener" aria-label="${t('Transaction', '交易')} ${esc(b.tx)}">${esc(short(b.tx))} ↗</a>
+      <span class="burn__bar" role="cell" aria-label="${t('', '占总供应量 ', '총 공급량의 ')}${share(b.amount).toFixed(2)}%${t(' of total supply', '', '')}"><i style="--w:${Math.max(share(b.amount) / top * 100, 3).toFixed(1)}%"></i><small>${t('', '占供应量 ', '공급량의 ')}${share(b.amount).toFixed(2)}%${t(' of supply', '', '')}</small></span>
+      <span class="burn__st" role="cell"><i></i>${t('Burned forever', '永久销毁', '영구 소각')}</span>
+      <a class="burn__tx" role="cell" href="${EXPLORER}/tx/${esc(b.tx)}" target="_blank" rel="noopener" aria-label="${t('Transaction', '交易', '트랜잭션')} ${esc(b.tx)}">${esc(short(b.tx))} ↗</a>
     </div>`).join('');
   root.querySelector('.burns__rows').innerHTML = rows;
 }

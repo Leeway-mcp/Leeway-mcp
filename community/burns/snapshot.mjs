@@ -77,7 +77,7 @@ export async function readBurns({ rpcUrl = RPC, fetchImpl = globalThis.fetch } =
 }
 
 /** The homepages that carry the static burn figures: the English one and its translations (same ids, same numbers). */
-export const HOME_PAGES = ['site/index.html', 'site/zh/index.html'];
+export const HOME_PAGES = ['site/index.html', 'site/zh/index.html', 'site/ko/index.html'];
 
 /**
  * The homepage's static burn figures (shown before its script runs) for a burns.json document, computed exactly as
