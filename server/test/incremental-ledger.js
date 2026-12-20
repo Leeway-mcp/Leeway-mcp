@@ -426,8 +426,9 @@ function stateRef(entries, claims, now, agent) {
   for (const e of entries) { if (typeof e.valueUsd !== 'number' || (e.kind && e.kind !== 'mandate_used')) continue; if (!byDay.has(e.day)) byDay.set(e.day, []); byDay.get(e.day).push(e); }
   const t = new Date(now).getTime(), day = dayOf(t);
   const mine = agent === undefined ? () => true : (x) => sameAgent(x, agent);
-  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }) }));
-  const today = [...(byDay.get(day) ?? []).filter(mine), ...pending.filter((e) => e.day === day)];
+  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(!x.journal && { open: true }) }));
+  // since 1.5.3 an open hold (not yet journalled) counts in today's totals whatever day it was asked on
+  const today = [...(byDay.get(day) ?? []).filter(mine), ...pending.filter((e) => e.open || e.day === day)];
   const byCounterparty = {};
   for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = (byCounterparty[e.counterparty] ?? 0) + e.valueUsd;
   for (const k of Object.keys(byCounterparty)) byCounterparty[k] = round(byCounterparty[k]); // since 1.0.4: summed raw, rounded once
