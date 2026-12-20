@@ -87,8 +87,9 @@ The roadmap has its `### 1.5.3` section, and "Where we are" says 1.5.3. None of 
   - `docs/releases/v1.5.3.md`: drop ` (unreleased)` from the title, because the 1.5.2 notes have no date in the title. The `<!-- Post only after 1.5.3 is on npm … -->` comment stays, as in v1.5.2.md;
   - `docs/ROADMAP.md`: `Last updated 2026-12-XX`, "published 2026-12-XX" in "Where we are", and "on 2026-12-XX" in the 1.5.3 section;
   - `site/index.html`, in the 1.5.3 shipping-log post: `<time datetime="2026-12-XX">[December XX, 2026]</time>`.
+  - `site/zh/index.html` and `site/ko/index.html`, in the same post: `<time datetime="2026-12-XX">[2026 年 12 月 XX 日]</time>` and `<time datetime="2026-12-XX">[2026년 12월 XX일]</time>`.
 - [ ] Commit it. That commit is the release commit, the `gitHead` npm records. Rerun the suites that read these files: `check-site-claims`, `image-claims`, `npm-label-claims`, `pypi-claims`, `check-listings` and `claude-plugin`.
-- [ ] `git grep -n -e 2026-12-XX -e "December XX" -e YYYY-MM-DD -e "(unreleased)" -- CHANGELOG.md docs/ROADMAP.md site/index.html docs/releases/v1.5.3.md` prints nothing.
+- [ ] `git grep -n -e 2026-12-XX -e "December XX" -e "12 月 XX" -e "12월 XX" -e YYYY-MM-DD -e "(unreleased)" -- CHANGELOG.md docs/ROADMAP.md site/index.html site/zh/index.html site/ko/index.html docs/releases/v1.5.3.md` prints nothing.
 
 ## 3. Publish to npm from a fresh clone (not a worktree)
 
