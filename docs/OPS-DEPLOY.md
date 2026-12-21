@@ -438,7 +438,7 @@ switch are skipped) and uploads both animations again. How the settings map:
 | `PROBOT_TOKEN` | `CREW_BOT_TOKEN` (copied server-side in C3) |
 | `PROBOT_USERNAME` | `CREW_BOT_USERNAME` (compose: `LeewayProBot`) |
 | `PROBOT_RPC_URL` (chain reads of `/burns` and the feed) | `CREW_RPC_URL`, default `rpc` in `config.json` (the same public Robinhood Chain RPC); `PROBOT_RPC_URL` is not read |
-| `PROBOT_SET_MENU` | none: the crew service never changes the menu, so probot's (with `/ca`) stays until C11 |
+| `PROBOT_SET_MENU` | none: the crew service sets its own menu on every start (docs/telegram/BOT.md, "Menus") |
 | `PROBOT_HEARTBEAT`, `--health` | `GET /api/crew/health` (the compose healthcheck) |
 | `PROBOT_GUARD_CHATS`, `PROBOT_GUARD_STAFF`, `PROBOT_GUARD_RESTRICT` and every other `PROBOT_GUARD_*` (2a.9) | the same names, read as they are; `CREW_OWNER_ID` gets the notices in both |
 
@@ -948,7 +948,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/j
 
 ### C11. The launch switch (owner's go), and the bot menu
 
-**The bot menu and texts** (once, after C4; no BotFather chat needed). **[server]**:
+**The bot menu and texts** (once, after C4; no BotFather chat needed; the crew service now sets the menu itself on every start, so the `setMyCommands` call below is only a fallback and the next restart replaces it). **[server]**:
 
 ```sh
 TOKEN=$(sudo sed -n 's/^CREW_BOT_TOKEN=//p' /opt/leeway/crew/crew.env)

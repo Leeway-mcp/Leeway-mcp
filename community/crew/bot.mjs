@@ -33,10 +33,10 @@ import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, graceLine, moveMessage, passView, utc } from './lib/recheck.mjs';
 import { RETENTION } from './lib/store.mjs';
 import { chainConfig, coverageOf } from './lib/watch/chains.mjs';
-import { errText, langOfUser, siteLink, tr } from '../probot/i18n.mjs';
+import { LANGS, errText, langOfUser, menuFor, siteLink, tr } from '../probot/i18n.mjs';
 import PRIVACY_I18N from '../probot/i18n/privacy.mjs';
 import { HEALTH_MAX_AGE_MS, LIMITS as FRONT_LIMITS, createProBot, looksSecret } from '../probot/bot.mjs';
-import { isCaTrigger } from '../probot/commands.mjs';
+import { PUBLIC_MENU_COMMANDS, isCaTrigger } from '../probot/commands.mjs';
 
 const SYMBOL_LABEL = { CBBTC: 'cbBTC' };
 /**
@@ -68,6 +68,23 @@ export const BOT_TIMING = Object.freeze({ chainWaitMs: 8000, loopWaitMs: 1500, p
 const WATCH_EDITS = new Set(['/watch', '/unwatch', '/threshold']);
 export const COMMANDS = Object.freeze(['/crew', '/status', '/watch', '/watches', '/unwatch', '/threshold', '/alerts', '/profile', '/wallets', '/unlink', '/keep', '/privacy', '/delete', '/help']);
 export const OWNER_COMMANDS = Object.freeze(['/crewstats', '/queue', '/approve', '/reject', '/takedown']);
+/**
+ * The command menus this service sets at start (setMyCommands): one list per chat scope and language. Private chats list
+ * /start, the Crew Pass commands (once launched) and the public ones; groups and the default scope only the public ones
+ * (Crew Pass answers in private chats only). Without the public front door: the Crew Pass commands and /help. Each list in
+ * English (no language_code) and with language_code zh and ko (keys menu.<command> in probot/i18n.mjs).
+ */
+export function crewMenus({ front = true, launched = true } = {}) {
+  const crew = launched ? COMMANDS.map((c) => c.slice(1)).filter((c) => c !== 'help') : [];
+  const pub = front ? [...PUBLIC_MENU_COMMANDS] : ['help'];
+  const priv = front ? ['start', ...crew, ...pub.filter((c) => c !== 'start')] : [...crew, 'help'];
+  const scopes = [['default', pub], ['all_private_chats', priv], ['all_group_chats', pub]];
+  return LANGS.flatMap((lang) => scopes.map(([type, cmds]) => ({
+    commands: menuFor(lang, cmds).map(([command, description]) => ({ command, description })),
+    scope: { type },
+    ...(lang === 'en' ? {} : { language_code: lang }),
+  })));
+}
 const STATES = new Set(['none', 'pending', 'active', 'grace', 'paused']);
 /** A pass state's name in the reader's language (t: a translator of probot/i18n.mjs). */
 const stateLabel = (t, s) => (STATES.has(s) ? t(`cw.state.${s}`) : s);
@@ -117,6 +134,7 @@ export function privacyLines(lang = 'en') {
  *                                keyboard, /burns /bounty /release /guard /faq and their buttons; null = /start shows /help.
  *                                With it, groups get the bot-only service's behaviour (probot/bot.mjs: commands and mentions
  *                                only, never personal data), so taking the token over from leeway-probot changes nothing there
+ * @param {boolean} [o.setMenu] set the command menu at start (crewMenus; default true)
  * @param {Function} [o.launched] -> true once Crew Pass is launched (default: front.crewLaunched(), which re-reads
  *                                community/crew/config.json "launched", else cfg.launched). While false, the Crew Pass
  *                                commands answer "coming soon" exactly like the bot-only service, except for the owner
@@ -955,12 +973,30 @@ export function createCrewBot(o) {
    */
   const pollHealthy = () => lastPollOkAt !== null && now() - lastPollConflictAt > 2 * 60_000 && now() - lastPollOkAt < HEALTH_MAX_AGE_MS;
 
+  /**
+   * The command menu (crewMenus) on every start: before this, the service set none and relied on a one-off manual
+   * setMyCommands, so the menu stayed empty. A failed list is logged and sent to the owner; the bot runs on regardless.
+   */
+  async function setMenus() {
+    let isLaunched = false;
+    try { isLaunched = launched() === true; } catch { /* the switch reader failed: public commands only */ }
+    const lists = crewMenus({ front: !!front, launched: isLaunched });
+    const failures = [];
+    for (const body of lists) {
+      try { await api('setMyCommands', body); } catch (e) { failures.push(`${body.scope.type}/${body.language_code || 'en'}: ${String(e.message).slice(0, 120)}`); }
+    }
+    if (!failures.length) { log(`command menu set: ${lists.length} lists (${LANGS.join(', ')} x default, private, group chats)`); return; }
+    for (const f of failures) log(`setMyCommands failed (${f})`);
+    notifyOwner(`Bot command menu: ${failures.length} of ${lists.length} setMyCommands calls failed; the menu may be empty for some users. First: ${failures[0]}`);
+  }
+
   async function run({ signal } = {}) {
     const me = await api('getMe', {});
     // a token of another bot is refused, like the bot-only service does (AO P3-8)
     const expected = String(cfg.botUsername || 'LeewayProBot').replace(/^@/, '');
     if (lc(me?.username) !== lc(expected)) throw new Error(`this token belongs to @${me?.username}, not @${expected} (CREW_BOT_USERNAME / config.json): the bot is not started`);
     botName = String(me.username).toLowerCase();
+    if (o.setMenu !== false) await setMenus();
     log(`bot @${me.username} polling`);
     frontBot?.startGuard?.({ signal }); // the chat guard's clock (off unless PROBOT_GUARD_CHATS is set)
     let backoff = 1000;
