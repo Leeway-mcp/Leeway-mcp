@@ -3,7 +3,7 @@
   "private": true,
   "description": "The leeway-mcp engine of the policy check action, locked (scripts/action-engine-lock.mjs)",
   "dependencies": {
-    "leeway-mcp": "1.5.2"
+    "leeway-mcp": "1.5.3"
   },
   "overrides": {
     "ws": "8.23.0"
