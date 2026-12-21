@@ -110,9 +110,11 @@ command. `/lang` explains this and shows the welcome in each language (buttons; 
 - **Links:** leeway.icu links go to `/zh/` or `/ko/`; crew.html and the join link get `?lang=zh|ko` (the mini app reads
   it, [docs/i18n.md](../i18n.md#crew-pass-pages-mini-app)). Other pages are English only and are linked as they are.
 - **Menus:** the bot-only service sets the public menu in all three languages at start (`setMyCommands` without a
-  language, then with `language_code` `zh` and `ko`). The Crew Pass service sets no menu; when you re-apply the menu
-  (list above), also apply the Chinese and Korean descriptions: `menuFor('zh', commands)` / `menuFor('ko', commands)`
-  in `community/probot/i18n.mjs` give them (keys `menu.<command>`), sent with `language_code: 'zh'` / `'ko'`.
+  language, then with `language_code` `zh` and `ko`). The Crew Pass service sets its menu on every start too
+  (`crewMenus` in `community/crew/bot.mjs`): private chats get `/start`, the Crew Pass commands (once launched) and the
+  public ones, groups and the default scope the public ones, each in English and with `language_code` `zh` and `ko`
+  (keys `menu.<command>` in `community/probot/i18n.mjs`). A failed call is logged and sent to the owner. A restart
+  re-applies it, e.g. after the launch switch.
 - **Never translated:** commands, addresses, transaction hashes, URLs, numbers and amounts, and the product names
   Leeway, Leeway Guard, Crew Pass, Wallet Watch, $LEEWAY, Robinhood Chain, Pons, x402, MCP.
 - **Still English, on purpose:** the owner-only commands and the operator alarms (owner-facing); `/chatid` (admin
