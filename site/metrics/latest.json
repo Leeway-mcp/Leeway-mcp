@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-14T08:35:56.927Z",
-  "week": "2026-W51",
+  "generatedAt": "2026-12-21T07:34:35.864Z",
+  "week": "2026-W52",
   "rule": "Only real numbers from public sources. A null value means the source had no data or could not be read; it is never estimated.",
   "metrics": [
     {
@@ -13,7 +13,7 @@
       "source": "GitHub REST API",
       "url": "https://github.com/Leeway-mcp/Leeway-mcp",
       "api": "https://api.github.com/repos/Leeway-mcp/Leeway-mcp",
-      "fetchedAt": "2026-12-14T08:35:57.318Z",
+      "fetchedAt": "2026-12-21T07:34:36.314Z",
       "note": null
     },
     {
@@ -25,7 +25,7 @@
       "source": "GitHub REST API",
       "url": "https://github.com/Leeway-mcp/Leeway-mcp",
       "api": "https://api.github.com/repos/Leeway-mcp/Leeway-mcp",
-      "fetchedAt": "2026-12-14T08:35:57.318Z",
+      "fetchedAt": "2026-12-21T07:34:36.314Z",
       "note": null
     },
     {
@@ -37,19 +37,19 @@
       "source": "GitHub REST API",
       "url": "https://github.com/Leeway-mcp/Leeway-mcp/issues",
       "api": "https://api.github.com/search/issues?q=repo%3ALeeway-mcp%2FLeeway-mcp%20is%3Aissue%20is%3Aopen&per_page=1",
-      "fetchedAt": "2026-12-14T08:35:57.559Z",
+      "fetchedAt": "2026-12-21T07:34:36.613Z",
       "note": "Issues only; pull requests are counted separately."
     },
     {
       "id": "github.openPulls",
       "group": "github",
       "label": "Open pull requests",
-      "value": 8,
+      "value": 9,
       "unit": null,
       "source": "GitHub REST API",
       "url": "https://github.com/Leeway-mcp/Leeway-mcp/pulls",
       "api": "https://api.github.com/search/issues?q=repo%3ALeeway-mcp%2FLeeway-mcp%20is%3Apr%20is%3Aopen&per_page=1",
-      "fetchedAt": "2026-12-14T08:35:57.931Z",
+      "fetchedAt": "2026-12-21T07:34:36.954Z",
       "note": null
     },
     {
@@ -61,68 +61,68 @@
       "source": "GitHub REST API",
       "url": "https://github.com/Leeway-mcp/Leeway-mcp/graphs/contributors",
       "api": "https://api.github.com/repos/Leeway-mcp/Leeway-mcp/contributors?per_page=100&anon=1",
-      "fetchedAt": "2026-12-14T08:35:58.261Z",
+      "fetchedAt": "2026-12-21T07:34:37.209Z",
       "note": "Accounts with at least one commit on the default branch, including anonymous committers."
     },
     {
       "id": "github.commits7d",
       "group": "github",
       "label": "Commits, last 7 days",
-      "value": 510,
+      "value": 94,
       "unit": null,
       "source": "GitHub REST API",
       "url": "https://github.com/Leeway-mcp/Leeway-mcp/commits",
-      "api": "https://api.github.com/repos/Leeway-mcp/Leeway-mcp/commits?since=2026-12-07T08:35:56.927Z&per_page=100",
-      "fetchedAt": "2026-12-14T08:36:00.100Z",
-      "note": "Commits on the default branch since 2026-12-07T08:35:56.927Z."
+      "api": "https://api.github.com/repos/Leeway-mcp/Leeway-mcp/commits?since=2026-12-14T07:34:35.864Z&per_page=100",
+      "fetchedAt": "2026-12-21T07:34:37.546Z",
+      "note": "Commits on the default branch since 2026-12-14T07:34:35.864Z."
     },
     {
       "id": "npm.versions",
       "group": "npm",
       "label": "Published versions",
-      "value": 13,
+      "value": 15,
       "unit": null,
       "source": "npm registry",
       "url": "https://www.npmjs.com/package/leeway-mcp",
       "api": "https://registry.npmjs.org/leeway-mcp",
-      "fetchedAt": "2026-12-14T08:35:57.079Z",
+      "fetchedAt": "2026-12-21T07:34:36.073Z",
       "note": null
     },
     {
       "id": "npm.latest",
       "group": "npm",
       "label": "Latest version",
-      "value": "1.4.0",
+      "value": "1.5.2",
       "unit": null,
       "source": "npm registry",
       "url": "https://www.npmjs.com/package/leeway-mcp",
       "api": "https://registry.npmjs.org/leeway-mcp",
-      "fetchedAt": "2026-12-14T08:35:57.079Z",
+      "fetchedAt": "2026-12-21T07:34:36.073Z",
       "note": null
     },
     {
       "id": "npm.latestDate",
       "group": "npm",
       "label": "Latest release date",
-      "value": "2026-12-13T13:12:32.987Z",
+      "value": "2026-12-16T21:22:55.326Z",
       "unit": null,
       "source": "npm registry",
       "url": "https://www.npmjs.com/package/leeway-mcp",
       "api": "https://registry.npmjs.org/leeway-mcp",
-      "fetchedAt": "2026-12-14T08:35:57.079Z",
+      "fetchedAt": "2026-12-21T07:34:36.073Z",
       "note": null
     },
     {
       "id": "npm.weeklyDownloads",
       "group": "npm",
       "label": "Downloads, last 7 days",
-      "value": 1108,
+      "value": 922,
       "unit": null,
       "source": "npm downloads API",
       "url": "https://www.npmjs.com/package/leeway-mcp",
       "api": "https://api.npmjs.org/downloads/point/last-week/leeway-mcp",
-      "fetchedAt": "2026-12-14T08:35:57.214Z",
-      "note": "npm counts 2026-12-07 to 2026-12-13."
+      "fetchedAt": "2026-12-21T07:34:36.125Z",
+      "note": "npm counts 2026-12-14 to 2026-12-20."
     },
     {
       "id": "amo.averageDailyUsers",
@@ -133,7 +133,7 @@
       "source": "Firefox Add-ons (AMO) API",
       "url": "https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/",
       "api": "https://addons.mozilla.org/api/v5/addons/addon/leeway-guard/",
-      "fetchedAt": "2026-12-14T08:35:57.201Z",
+      "fetchedAt": "2026-12-21T07:34:36.076Z",
       "note": "Mozilla's own count of daily active installs, averaged; it lags by a few days."
     },
     {
@@ -145,7 +145,7 @@
       "source": "Firefox Add-ons (AMO) API",
       "url": "https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/",
       "api": "https://addons.mozilla.org/api/v5/addons/addon/leeway-guard/",
-      "fetchedAt": "2026-12-14T08:35:57.201Z",
+      "fetchedAt": "2026-12-21T07:34:36.076Z",
       "note": null
     },
     {
@@ -157,7 +157,7 @@
       "source": "Firefox Add-ons (AMO) API",
       "url": "https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/",
       "api": "https://addons.mozilla.org/api/v5/addons/addon/leeway-guard/",
-      "fetchedAt": "2026-12-14T08:35:57.201Z",
+      "fetchedAt": "2026-12-21T07:34:36.076Z",
       "note": null
     },
     {
@@ -169,7 +169,7 @@
       "source": "Chrome Web Store listing (no public API)",
       "url": "https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon",
       "api": "https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon",
-      "fetchedAt": "2026-12-14T08:35:57.119Z",
+      "fetchedAt": "2026-12-21T07:34:36.118Z",
       "note": "Listing says updated December 10, 2026."
     },
     {
@@ -181,56 +181,56 @@
       "source": "Chrome Web Store listing (no public API)",
       "url": "https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon",
       "api": "https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon",
-      "fetchedAt": "2026-12-14T08:35:57.119Z",
+      "fetchedAt": "2026-12-21T07:34:36.118Z",
       "note": "Google does not show a user count on the listing yet (it appears only above a small threshold) and has no public API."
     },
     {
       "id": "token.burned",
       "group": "token",
       "label": "$LEEWAY burned",
-      "value": 71138833,
+      "value": 80010284,
       "unit": "LEEWAY",
       "source": "Robinhood Chain public RPC",
       "url": "https://robinhoodchain.blockscout.com/address/0x000000000000000000000000000000000000dEaD?tab=token_transfers",
       "api": "https://rpc.mainnet.chain.robinhood.com",
-      "fetchedAt": "2026-12-14T08:35:57.777Z",
-      "note": "Transfers to the 0x…dEaD burn address up to block 137717894, read the same way as site/token/burns.json."
+      "fetchedAt": "2026-12-21T07:34:38.475Z",
+      "note": "Transfers to the 0x…dEaD burn address up to block 143171979, read the same way as site/token/burns.json."
     },
     {
       "id": "token.burnedPct",
       "group": "token",
       "label": "Share of supply burned",
-      "value": 7.11388339,
+      "value": 8.00102847,
       "unit": "%",
       "source": "Robinhood Chain public RPC",
       "url": "https://robinhoodchain.blockscout.com/token/0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
       "api": "https://rpc.mainnet.chain.robinhood.com",
-      "fetchedAt": "2026-12-14T08:35:57.777Z",
-      "note": "Transfers to the 0x…dEaD burn address up to block 137717894, read the same way as site/token/burns.json. Total supply 1000000000 LEEWAY."
+      "fetchedAt": "2026-12-21T07:34:38.475Z",
+      "note": "Transfers to the 0x…dEaD burn address up to block 143171979, read the same way as site/token/burns.json. Total supply 1000000000 LEEWAY."
     },
     {
       "id": "token.burnCount",
       "group": "token",
       "label": "Burn transactions",
-      "value": 20,
+      "value": 25,
       "unit": null,
       "source": "Robinhood Chain public RPC",
       "url": "https://robinhoodchain.blockscout.com/address/0x000000000000000000000000000000000000dEaD?tab=token_transfers",
       "api": "https://rpc.mainnet.chain.robinhood.com",
-      "fetchedAt": "2026-12-14T08:35:57.777Z",
-      "note": "Transfers to the 0x…dEaD burn address up to block 137717894, read the same way as site/token/burns.json."
+      "fetchedAt": "2026-12-21T07:34:38.475Z",
+      "note": "Transfers to the 0x…dEaD burn address up to block 143171979, read the same way as site/token/burns.json."
     },
     {
       "id": "token.holders",
       "group": "token",
       "label": "$LEEWAY holders",
-      "value": 220,
+      "value": 260,
       "unit": null,
       "source": "Robinhood Chain public RPC",
       "url": "https://robinhoodchain.blockscout.com/token/0x5be29ba60b02e87e50c50b7a75b28cba204ab986?tab=holders",
       "api": "https://rpc.mainnet.chain.robinhood.com",
-      "fetchedAt": "2026-12-14T08:35:58.399Z",
-      "note": "Replays every Transfer event of the token since its deploy block and counts addresses whose balance is above zero. The zero address and the 0x…dEaD burn address are not counted. Contracts that hold tokens (for example the launch pool) are counted like any address. 6859 transfers replayed up to block 137717899."
+      "fetchedAt": "2026-12-21T07:34:42.105Z",
+      "note": "Replays every Transfer event of the token since its deploy block and counts addresses whose balance is above zero. The zero address and the 0x…dEaD burn address are not counted. Contracts that hold tokens (for example the launch pool) are counted like any address. 9349 transfers replayed up to block 143172000."
     },
     {
       "id": "site.visitors",
@@ -241,7 +241,7 @@
       "source": "None yet",
       "url": "https://leeway.icu/privacy.html",
       "api": null,
-      "fetchedAt": "2026-12-14T08:35:56.927Z",
+      "fetchedAt": "2026-12-21T07:34:35.864Z",
       "note": "private analytics pending: the site has no tracking scripts; its traffic report (built from server logs with shortened IPs, see the privacy policy) is private and not published yet, so no number is shown."
     }
   ]
