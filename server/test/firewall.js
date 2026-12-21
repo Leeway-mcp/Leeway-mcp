@@ -8,7 +8,7 @@ import os from 'node:os';
 import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { encodeFunctionData, parseAbi, keccak256 } from 'viem';
@@ -86,11 +86,22 @@ function startProxy(env, args) {
     child.on('exit', (code) => { clearTimeout(t); no(new Error(`proxy exited ${code}: ${st.err}`)); });
   });
 }
-const runProxy = (env, args) => spawnSync(process.execPath, ['--import', PRELOAD, SERVER, 'proxy', ...args], { env, encoding: 'utf8', timeout: 30000 });
+// The CLI runs asynchronously everywhere here: while a synchronous child runs the event loop stops, so a proxy started
+// above closes its idle keep-alive connection after 5 s unseen and the next fetch to it reuses that connection
+// (UND_ERR_SOCKET, "other side closed"), as when doctor took over 5 s on a busy Linux machine
+const runCli = (args, { env, timeout = 30000 }) => new Promise((ok) => {
+  const c = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  c.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+  c.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+  const t = setTimeout(() => c.kill(), timeout);
+  c.on('close', (status, signal) => { clearTimeout(t); ok({ status, signal, stdout, stderr }); });
+});
+const runProxy = (env, args) => runCli(['--import', PRELOAD, SERVER, 'proxy', ...args], { env });
 // asynchronous: the fake upstream in this process must keep answering while the proxy starts
 const runProxyAsync = (env, args) => new Promise((ok) => { const c = spawn(process.execPath, ['--import', PRELOAD, SERVER, 'proxy', ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] }); let stderr = ''; c.stderr.on('data', (d) => { stderr += d; }); const t = setTimeout(() => c.kill(), 30000); c.on('exit', (status) => { clearTimeout(t); ok({ status, stderr }); }); });
 const ledger = (dir) => { try { return fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-const approve = (env, id) => spawnSync(process.execPath, [SERVER, 'approve', id], { env, encoding: 'utf8', timeout: 30000 });
+const approve = (env, id) => runCli([SERVER, 'approve', id], { env });
 
 let nextId = 1;
 async function rpc(port, method, params, { headers = {}, extra = {}, path: p = '/', raw } = {}) {
@@ -132,7 +143,7 @@ check('a parked request is not forwarded', !sawSince(n, 'eth_sendTransaction'));
 const id1 = park.error?.data?.approval_id;
 const notYet = await rpc(P1, 'eth_sendTransaction', [big], { headers: { 'X-Leeway-Approval': id1 } });
 check('the approval id is refused before the owner decides', notYet.error?.code === -32041 && /pending/.test(notYet.error.message) && !sawSince(n, 'eth_sendTransaction'), notYet.error?.message);
-const ap = approve(E1, id1);
+const ap = await approve(E1, id1);
 check('owner approves from the CLI', ap.status === 0 && /approved/.test(ap.stdout), ap.stderr);
 const tamper = await rpc(P1, 'eth_sendTransaction', [{ ...big, value: wei(12) }], { headers: { 'X-Leeway-Approval': id1 } });
 check('the approval does not cover different parameters', tamper.error?.code === -32041 && /different parameters/.test(tamper.error.message) && !sawSince(n, 'eth_sendTransaction'), tamper.error?.message);
@@ -145,12 +156,12 @@ check('an approval works once', again.error?.code === -32041 && /already used/.t
 // the approval as a request member, and the automatic match of an approved identical request
 const big2 = { from: SENDER, to: RECIP2, value: wei(8) };
 const park2 = await rpc(P1, 'eth_sendTransaction', [big2]);
-approve(E1, park2.error?.data?.approval_id);
+await approve(E1, park2.error?.data?.approval_id);
 n = seen.length;
 const auto = await rpc(P1, 'eth_sendTransaction', [big2]);
 check('after approval, the identical request is matched automatically and forwarded', auto.result && sawSince(n, 'eth_sendTransaction'), JSON.stringify(auto.error ?? ''));
 const park3 = await rpc(P1, 'eth_sendTransaction', [{ ...big2, value: wei(7) }]);
-approve(E1, park3.error?.data?.approval_id);
+await approve(E1, park3.error?.data?.approval_id);
 n = seen.length;
 const member = await rpc(P1, 'eth_sendTransaction', [{ ...big2, value: wei(7) }], { extra: { leeway: { approval_id: park3.error?.data?.approval_id } } });
 const fwdMember = seen.slice(n).find((x) => x.body.method === 'eth_sendTransaction');
@@ -188,7 +199,7 @@ n = seen.length;
 const p2 = await rpc(P1, 'eth_signTypedData_v4', [SENDER, JSON.stringify(permit2)]);
 check('Permit2 PermitSingle is treated as an allowance needing a human', p2.error?.code === -32040 && /token allowance/.test(p2.error.data?.reason) && /Permit2 PermitSingle/.test(p2.error.data?.reason), JSON.stringify(p2.error));
 check('the Permit2 signature request is not forwarded', !sawSince(n, 'eth_signTypedData_v4'));
-approve(E1, p2.error?.data?.approval_id);
+await approve(E1, p2.error?.data?.approval_id);
 const p2ok = await rpc(P1, 'eth_signTypedData_v4', [SENDER, JSON.stringify(permit2)]);
 check('approved Permit2 signature is forwarded and recorded ($0, with the spender)', p2ok.result === '0x' + 'bb'.repeat(65) && ledger(D1).some((e) => /firewall eth_signTypedData_v4 permit2/.test(e.memo) && e.counterparty === SPENDER), JSON.stringify(p2ok.error ?? ''));
 const unknown = await rpc(P1, 'eth_signTypedData_v4', [SENDER, { types: { EIP712Domain: [{ name: 'name', type: 'string' }], Mail: [{ name: 'x', type: 'string' }] }, primaryType: 'Mail', domain: { name: 'Some App' }, message: { x: 'hi' } }]);
@@ -241,23 +252,23 @@ const health = await (await fetch(`http://127.0.0.1:${P1}/health`)).json();
 check('GET /health reports the chain and no secrets', health.name === 'leeway-firewall' && health.chain === 'base-sepolia' && health.auth === 'loopback');
 
 // doctor shows the running proxy
-const doc = spawnSync(process.execPath, ['--import', PRELOAD, SERVER, 'doctor'], { env: { ...E1, LEEWAY_PROXY_UPSTREAM: UP + '/v2/SECRETPATHKEY0123', LEEWAY_PROXY_PORT: String(P1) }, encoding: 'utf8', timeout: 60000 });
+const doc = await runCli(['--import', PRELOAD, SERVER, 'doctor'], { env: { ...E1, LEEWAY_PROXY_UPSTREAM: UP + '/v2/SECRETPATHKEY0123', LEEWAY_PROXY_PORT: String(P1) }, timeout: 60000 });
 check('doctor shows the proxy running, upstream without its path', /firewall proxy .*running: chain base-sepolia \(84532\)/.test(doc.stdout) && !doc.stdout.includes('SECRETPATHKEY'), doc.stdout.split('\n').find((l) => /firewall proxy/.test(l)));
 check('doctor: ledger chain intact after firewall spends', /ledger .*chain intact/.test(doc.stdout));
 
 /* ---------------- start-up refusals ---------------- */
-const r0 = runProxy(baseEnv(dirOf('r0')), ['--host', '0.0.0.0', '--upstream', UP]);
+const r0 = await runProxy(baseEnv(dirOf('r0')), ['--host', '0.0.0.0', '--upstream', UP]);
 check('non-loopback bind without a token is refused', r0.status === 1 && /non-loopback bind/.test(r0.stderr), r0.stderr.trim());
-const r1 = runProxy(baseEnv(dirOf('r1'), { LEEWAY_PROXY_TOKEN: 'short' }), ['--host', '0.0.0.0', '--upstream', UP]);
+const r1 = await runProxy(baseEnv(dirOf('r1'), { LEEWAY_PROXY_TOKEN: 'short' }), ['--host', '0.0.0.0', '--upstream', UP]);
 check('a token under 16 characters is refused', r1.status === 1 && /shorter than 16/.test(r1.stderr) && !r1.stderr.includes('short '));
 const PS = await freePort();
-const r2 = runProxy(baseEnv(dirOf('r2')), ['--port', String(PS), '--upstream', `http://localhost:${PS}/rpc`]);
+const r2 = await runProxy(baseEnv(dirOf('r2')), ['--port', String(PS), '--upstream', `http://localhost:${PS}/rpc`]);
 check('an upstream that points back at the proxy itself is refused', r2.status === 1 && /points back at this proxy/.test(r2.stderr), r2.stderr.trim());
 const r3 = await runProxyAsync(baseEnv(dirOf('r3')), ['--port', String(await freePort()), '--upstream', UP, '--chain', 'base']);
 check('an upstream serving another chain than --chain is refused', r3.status === 1 && /chain id 84532/.test(r3.stderr), `${r3.status} ${r3.stderr.trim()}`);
-const r4 = runProxy(baseEnv(dirOf('r4'), { LEEWAY_PROXY_TOKEN: 'same-token-0123456789', LEEWAY_ADMIN_TOKEN: 'same-token-0123456789' }), ['--upstream', UP, '--port', String(await freePort())]);
+const r4 = await runProxy(baseEnv(dirOf('r4'), { LEEWAY_PROXY_TOKEN: 'same-token-0123456789', LEEWAY_ADMIN_TOKEN: 'same-token-0123456789' }), ['--upstream', UP, '--port', String(await freePort())]);
 check('a proxy token equal to the owner token is refused', r4.status === 1 && /equals LEEWAY_ADMIN_TOKEN/.test(r4.stderr) && !r4.stderr.includes('same-token-0123456789'));
-const r5 = runProxy(baseEnv(dirOf('r5'), { LEEWAY_PROXY_PERSONAL_SIGN: 'sometimes' }), ['--upstream', UP]);
+const r5 = await runProxy(baseEnv(dirOf('r5'), { LEEWAY_PROXY_PERSONAL_SIGN: 'sometimes' }), ['--upstream', UP]);
 check('an invalid signature mode stops the proxy (fail closed)', r5.status === 1 && /LEEWAY_PROXY_PERSONAL_SIGN/.test(r5.stderr));
 
 /* ---------------- proxy 2: client tokens, concurrency ---------------- */
@@ -286,7 +297,7 @@ const passed = par.filter((r) => r.result).length, parked = par.filter((r) => r.
 const spent = ledger(D2).filter((e) => typeof e.valueUsd === 'number').reduce((a, e) => a + e.valueUsd, 0);
 check('concurrency: parallel requests cannot overrun the daily limit', passed === 2 && parked === 4 && spent <= 10 && seen.slice(n).filter((x) => x.body.method === 'eth_sendTransaction').length === 2, `forwarded ${passed}, parked ${parked}, ledger $${spent}`);
 check('per-client names are in the log and the ledger, tokens and the upstream path are not', /trader|research/.test(p2p.err) && ledger(D2).some((e) => /\(client (trader|research)\)/.test(e.memo)) && ![TOK_A, TOK_B, TOK_S, 'SECRETPATHKEY'].some((t) => p2p.err.includes(t)));
-const doc2 = spawnSync(process.execPath, ['--import', PRELOAD, SERVER, 'doctor'], { env: { ...E2, LEEWAY_PROXY_UPSTREAM: `${UP}/v2/SECRETPATHKEY0123`, LEEWAY_PROXY_PORT: String(P2) }, encoding: 'utf8', timeout: 60000 });
+const doc2 = await runCli(['--import', PRELOAD, SERVER, 'doctor'], { env: { ...E2, LEEWAY_PROXY_UPSTREAM: `${UP}/v2/SECRETPATHKEY0123`, LEEWAY_PROXY_PORT: String(P2) }, timeout: 60000 });
 check('doctor masks proxy tokens', /firewall proxy .*3 token\(s\)/.test(doc2.stdout) && ![TOK_A, TOK_B, TOK_S].some((t) => doc2.stdout.includes(t)), doc2.stdout.split('\n').find((l) => /firewall proxy/.test(l)));
 
 /* ---------------- config file classification and the typed-data decoder ---------------- */
