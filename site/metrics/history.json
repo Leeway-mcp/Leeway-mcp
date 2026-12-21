@@ -61,6 +61,26 @@
         "token.burnCount": 20,
         "token.holders": 220
       }
+    },
+    {
+      "week": "2026-W52",
+      "at": "2026-12-21T07:34:35.864Z",
+      "values": {
+        "github.stars": 3,
+        "github.forks": 0,
+        "github.openIssues": 1,
+        "github.openPulls": 9,
+        "github.contributors": 2,
+        "github.commits7d": 94,
+        "npm.versions": 15,
+        "npm.weeklyDownloads": 922,
+        "amo.averageDailyUsers": 0,
+        "amo.weeklyDownloads": 0,
+        "token.burned": 80010284,
+        "token.burnedPct": 8.00102847,
+        "token.burnCount": 25,
+        "token.holders": 260
+      }
     }
   ]
 }
