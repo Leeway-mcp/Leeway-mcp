@@ -1,6 +1,6 @@
 # Privacy
 
-Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website, the Leeway community bot and Leeway Crew Pass. Last updated 9 December 2026.
+Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website, the Leeway community bot and Leeway Crew Pass. Last updated 21 December 2026.
 Web version: https://leeway.icu/privacy.html
 
 ## In short
@@ -58,8 +58,8 @@ The MCP server runs on your own machine (or a server you control) next to your A
 ## 3. Website (leeway.icu)
 This section is about the website only. It does not change anything above: the extension and the MCP server still send nothing to us.
 
-- **Server access logs.** Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example `203.0.113.0`), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read. Requests to the analytics and feedback endpoints (`/api/`) are not written to these logs.
-- **Kept for up to 30 days.** Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.
+- **Server access logs.** Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example `203.0.113.0`; for IPv6 only the first 48 bits are kept), the browser's user agent, the page requested, the referring page and the time. The address is shortened before the line is written, so the full address is never stored. We use these logs only to see traffic, such as how many people visit, which pages they read and from which countries and networks. Requests to the analytics and feedback endpoints (`/api/`) are not written to these logs.
+- **Kept for up to 30 days.** Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them covers the last 30 days. Besides totals, it lists the shortened IP addresses with their country and network (ASN), looked up offline on our server (see IP lookups below), so no third party receives your IP address for this. Only the site owner sees the report: it is behind a password, and a copy of its summary is kept on the owner's own computer. Neither is published.
 - **No third-party trackers.** The site runs no third-party analytics, advertising or tracking scripts. Its only cookie remembers your cookie choice, and page-view analytics are first-party and opt-in (section 4). Logs stay on our server and are never sold or shared. Fonts are loaded from Google Fonts, which receives your IP address as with any website you visit.
 
 ## 4. Cookies and analytics (website)
@@ -82,7 +82,7 @@ The feedback form sends a ticket to our own server only when you press *Send*.
 - **Legal basis:** legitimate interest.
 - **Deletion.** Write to support@leeway.icu with the ticket number (`T-xxxxxx`).
 
-**IP lookups** stay offline on our server. Attribution: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), plus the Tor Project exit list and public lists of hosting networks.
+**IP lookups** (analytics, the access-log traffic report and abuse prevention) stay offline on our server. Attribution: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), plus the Tor Project exit list and public lists of hosting networks.
 
 ## 6. Community bot (Telegram)
 If you use the Leeway community bot on Telegram for contests or seasons, it stores:
