@@ -17,6 +17,7 @@ import { CrewError } from './config.mjs';
 import { limiter } from '../../ops/lib/net.mjs';
 import { truncateIp } from '../../ops/lib/ip.mjs';
 import { ACCEPTED_TYPES, DAY, FEED_ID_RE, MAX_BODY, RETENTION_MS, checkSignature, feedSecret, newFeedId, newSalt, parseFeedKey, renderWebhook } from '../../radar-bot/lib.mjs';
+import { tr } from '../../probot/i18n.mjs';
 
 /**
  * Webhook limits. Per feed and per body as in the Radar bot (docs/RADAR_BOT.md). Before the signature, limits are
@@ -84,19 +85,14 @@ export function createAlerts(o) {
   const revoke = (member) => (member ? store.deleteFeed(member.id) : false);
   const feedOf = (member) => (member ? store.feedOfMember(member.id) : null);
 
-  const PAUSED_NOTICE = [
-    '<b>Agent alerts are paused.</b>',
-    'Your leeway-mcp server sent an alert, but hosted delivery is off because your Crew Pass is not active. The alert text was not kept.',
-    // the burn-paid relay is named only once it has prices (alerts-billing onSale); until then only the free option
-    `Delivery resumes by itself when your pass is active again (/status shows the countdown). ${billing?.onSale?.() ? 'Without Crew Pass, the relay can be paid by burning $LEEWAY (/alerts plans), or you can run your own relay (MIT).' : 'Or run your own relay for free (community/radar-bot, MIT).'}`,
-    'Your feed is kept. /alerts revoke deletes it.',
-  ].join('\n');
+  // the burn-paid relay is named only once it has prices (alerts-billing onSale); until then only the free option
+  const pausedNotice = (lang) => { const t = tr(lang); return t('al.paused', { or: billing?.onSale?.() ? t('al.orBurn') : t('cw.alerts.orOwn') }); };
   /** At most one "paused" notice a day per feed. Never throws. */
   async function noticePaused(feed, member) {
     const t = now();
     if (feed.noticeAt && t - feed.noticeAt < ALERT_LIMITS.noticeEveryMs) return false;
     store.setFeedNotice(feed.id, t);
-    try { await o.send(member.chatId, PAUSED_NOTICE); return true; } catch (e) { log(`alerts: paused notice failed: ${String(e.message).slice(0, 120)}`); return false; }
+    try { await o.send(member.chatId, pausedNotice(member.lang)); return true; } catch (e) { log(`alerts: paused notice failed: ${String(e.message).slice(0, 120)}`); return false; }
   }
 
   const res = (status, b, extra = {}) => ({ status, body: b, ...extra });

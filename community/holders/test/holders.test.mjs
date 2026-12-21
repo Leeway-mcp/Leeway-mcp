@@ -82,6 +82,24 @@ const chain = makeBalanceReader({ rpcUrl: 'https://rpc.test', token: hcfg.token,
   check('minBalanceSince: lowest balance since a block replayed from Transfer logs (50k → 2k → 60k: min 2k, now 60k)', r.min === tok(2_000) && r.balance === tok(60_000) && r.head === fx.head);
   const p = await chain.minBalanceSince(A, null);
   check('minBalanceSince(null): point-in-time', p.min === tok(60_000));
+  // The Robinhood Chain RPC refuses eth_getLogs over more than 10,000,000 blocks: the reader reads in windows of logSpan
+  // blocks. Here a fake cap of 2 blocks and logSpan 2: the replay over 3 blocks takes two windows and gives the same answer.
+  const spans = []; let refused = 0;
+  const capped = async (url, init) => {
+    const { method, params } = JSON.parse(init.body);
+    if (method === 'eth_getLogs') {
+      const n = Number(BigInt(params[0].toBlock)) - Number(BigInt(params[0].fromBlock)) + 1; spans.push(n);
+      if (n > 2) { refused++; return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1, error: { message: `query spans ${n} blocks, only 2 are allowed` } }) }; }
+    }
+    return rpcFetch(url, init);
+  };
+  const B = addr(0xb0b0); setBal(B, 40_000); const fromB = fx.head; setBal(B, 1_000); setBal(B, 70_000); setBal(B, 30_000);
+  const windowed = makeBalanceReader({ rpcUrl: 'https://rpc.test', token: hcfg.token, chainId: 4663, fetchImpl: capped, logSpan: 2 });
+  const w = await windowed.minBalanceSince(B, fromB);
+  check('minBalanceSince: Transfer logs read in windows of logSpan blocks, none over the RPC cap, same answer (min 1k, now 30k)', refused === 0 && spans.length === 4 && spans.every((n) => n <= 2) && w.min === tok(1_000) && w.balance === tok(30_000), JSON.stringify({ spans, refused, min: String(w.min) }));
+  const wide = makeBalanceReader({ rpcUrl: 'https://rpc.test', token: hcfg.token, chainId: 4663, fetchImpl: capped, logSpan: 3 });
+  let wideMsg = ''; try { await wide.minBalanceSince(B, fromB); } catch (e) { wideMsg = e.message; }
+  check('minBalanceSince: a window the RPC refuses fails the check (never a partial replay)', /query spans 3 blocks/.test(wideMsg), wideMsg);
 }
 
 /* ---------- fake Telegram ---------- */

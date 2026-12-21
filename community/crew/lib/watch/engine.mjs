@@ -3,7 +3,7 @@
 // hourly caps and sends what is left through the notifier. Design and limits: community/crew/WATCH.md.
 //
 // Store interface (implemented by the crew core in community/crew/lib/store.mjs):
-//   listActiveWatches(chainKey) -> [{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd } }]
+//   listActiveWatches(chainKey) -> [{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd }, lang? }] (lang: the member's language, en/zh/ko)
 //   recordAlert({ watchId, kind, chain, txHash, logIndex, summary }) -> false when already recorded
 //   memberChat(memberId) -> chat id (used when a watch row has no chatId)
 //   watchedAddresses() -> Set of every watched address (optional: memory of addresses nobody watches is dropped)
@@ -26,6 +26,7 @@ import { recordRecipient } from '../../../../extension/lib/poison.js';
 import { createCaps } from './caps.mjs';
 import { ADDRESS_RE, chainConfig, coverageOf } from './chains.mjs';
 import { cs, renderAlert, renderBrief, renderCapSummary, summaryOf } from './format.mjs';
+import { tr } from '../../../probot/i18n.mjs';
 import { NATIVE, makePricer, makeTokenInfo } from './meta.mjs';
 import { fileBlocklist, goplusFlags, makeSpenderCheck } from './reputation.mjs';
 import { RpcError, cleanError, makeRpc } from './rpc.mjs';
@@ -167,8 +168,8 @@ export function createWatchEngine(o) {
       const hours = Math.max(1, Math.round(((resume - gap.from + 1) * c.blockTimeMs) / 3600_000));
       await ops(`Leeway Watch: ${c.name} was ${safe - st.lastProcessed} blocks behind. Watching resumes from block ${resume + 1}; blocks ${gap.from}-${resume} are read again in the background, and their alerts are marked late. Members were told.`);
       // the members are told too, once per chat: an approval made in the gap is not alerted on time
-      const chats = new Set((rows || []).map((w) => w.chatId).filter((x) => x !== null && x !== undefined));
-      await Promise.all([...chats].map((chat) => notifier.send(chat, `<b>Leeway Watch · ${esc(c.name)}</b>: the chain could not be read for about ${hours} h (blocks ${gap.from}-${resume}). Live alerts are back now. Those blocks are being checked in the background; anything found arrives marked as a late alert. If you approved or sent something in that time, check it on the explorer.`).catch(() => null)));
+      const chats = new Map((rows || []).filter((w) => w.chatId !== null && w.chatId !== undefined).map((w) => [w.chatId, w.lang]));
+      await Promise.all([...chats].map(([chat, lang]) => notifier.send(chat, tr(lang)('w.gap', { chain: esc(c.name), hours, from: gap.from, to: resume })).catch(() => null)));
       st.lastProcessed = resume;
       st.balances = {};
     }
@@ -399,7 +400,7 @@ export function createWatchEngine(o) {
         busyNow.add(a.watch.watchId);
         let info = null;
         try { info = await onBusy(a.watch.watchId); } catch (e) { r.log(`onBusy failed (${cleanError(e?.message)})`); }
-        if (info) sends.push(notifier.send(chatId, `<b>Leeway Watch</b>: watch id <b>${esc(a.watch.watchId)}</b> (<code>${esc(`${cs(a.address).slice(0, 6)}…${cs(a.address).slice(-4)}`)}</code> on ${esc(c.name)}) is paused: the address had far too many events in an hour (an exchange or router address?). Wallet Watch cannot follow addresses that busy. To try again: /unwatch ${esc(a.watch.watchId)}, then /watch it again.`).catch(() => null));
+        if (info) sends.push(notifier.send(chatId, tr(langOf(a.watch))('w.busy', { id: esc(a.watch.watchId), wallet: esc(`${cs(a.address).slice(0, 6)}…${cs(a.address).slice(-4)}`), chain: esc(c.name) })).catch(() => null));
         out.busy++;
         continue;
       }
@@ -414,7 +415,7 @@ export function createWatchEngine(o) {
       else caps.take(a, chatId);
       if (d === 'suppress') { out.suppressed++; continue; }
       let rendered;
-      if (d === 'brief') { rendered = renderBrief(a, c); out.brief++; } else {
+      if (d === 'brief') { rendered = renderBrief(a, c, langOf(a.watch)); out.brief++; } else {
         let full = a;
         if (a.enrich) {
           const unverified = a.kind === 'approval' && a.unverified;
@@ -427,7 +428,7 @@ export function createWatchEngine(o) {
             full = { ...a, ...(tok && { tokenInfo: cheapInfo(tok) }), ...(a.kind === 'approval' && { spenderCheck: { blocklisted: blocklistNow.get(a.spender)?.label ?? null, goplus: { status: 'unavailable', flags: [], reason: 'not checked' }, kind: 'unknown', young: null } }) };
           }
         }
-        rendered = renderAlert(full, c);
+        rendered = renderAlert(full, c, langOf(a.watch));
       }
       const memberId = String(a.watch.memberId);
       sends.push(notifier.send(chatId, rendered.text, rendered.buttons).then((res) => {
@@ -471,10 +472,12 @@ export function createWatchEngine(o) {
     st.failingSince = null; st.opsNotified = false; st.lastError = null;
   }
 
+  /** The member's language for an alert: the watch row's (store.listActiveWatches), else the store's, else English. */
+  const langOf = (w) => w?.lang || (typeof store.memberLang === 'function' && w ? store.memberLang(w.memberId) : 'en');
   async function flushSummaries(force = false) {
     for (const s of caps.takeDue({ force })) {
       if (s.chatId === null || s.chatId === undefined) continue;
-      const { text, buttons } = renderCapSummary(s, cfgByKey);
+      const { text, buttons } = renderCapSummary(s, cfgByKey, typeof store.memberLang === 'function' ? store.memberLang(s.memberId) : 'en');
       try { await notifier.send(s.chatId, text, buttons); } catch (e) { log(`[watch] summary not sent (${cleanError(e?.message)})`); }
     }
   }

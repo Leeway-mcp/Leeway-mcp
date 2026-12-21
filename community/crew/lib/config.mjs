@@ -29,7 +29,7 @@ export const chainKeyOf = (s) => { const k = String(s ?? '').trim().toLowerCase(
 
 export class CrewError extends Error {
   /** code: ADDRESS | CHAIN | DUPLICATE | LIMIT | NOT_FOUND | RULES | INPUT */
-  constructor(code, message) { super(message); this.code = code; }
+  constructor(code, message, i18n = null) { super(message); this.code = code; if (i18n) this.i18n = i18n; } // i18n: probot/i18n.mjs errText
 }
 
 export const lc = (a) => String(a).toLowerCase();

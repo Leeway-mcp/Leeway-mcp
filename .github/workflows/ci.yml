@@ -243,3 +243,6 @@ jobs:
           npm run test:burns
           npm run test:payments
           npm run test:radar-bot
+      - name: "Burn ledger reader tests (offline: fake Robinhood Chain RPC that refuses log queries over 10,000,000 blocks)"
+        working-directory: community
+        run: npm run test:burns-snapshot

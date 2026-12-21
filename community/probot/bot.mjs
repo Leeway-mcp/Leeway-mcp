@@ -27,13 +27,16 @@
 //                  and keys deleted, fake contract addresses answered with /ca, scam links of new members deleted, staff-
 //                  like names of new members flagged, a batched welcome); /guard status|muted|on|off and /warn for group admins.
 //   rate limits:   per user, per group, per group and command (a repeat within 30 s is dropped), and overall.
+//   language:      every answer is in the language of the user it answers (Telegram's from.language_code: zh* -> Simplified
+//                  Chinese, ko* -> Korean, else English; probot/i18n.mjs), read from each update: nothing is stored.
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMain } from '../rewards/lib.mjs';
 import { makeTelegram, readJson, writeJsonAtomic } from '../contest/lib.mjs';
 import { limiter } from '../ops/lib/net.mjs';
 import { createSources } from './sources.mjs';
-import { CA_ALIASES, CREW_ONLY, PUBLIC_MENU, createPublicCommands, isCaTrigger } from './commands.mjs';
+import { CA_ALIASES, CREW_ONLY, PUBLIC_MENUS, createPublicCommands, isCaTrigger } from './commands.mjs';
+import { langOfUser, tr } from './i18n.mjs';
 import { BOT_USERNAME, redact } from './lib.mjs';
 import { BIP39_ENGLISH } from './bip39-english.mjs';
 import { createBuyFeedFromEnv } from './buys.mjs';
@@ -94,7 +97,7 @@ export function createProBot(o) {
   const guard = o.chatGuard || front.chatGuard || null;
   const api = makeTelegram(token, o.fetchImpl || globalThis.fetch);
   /** What the chat guard gets from this runner: the Telegram client, the bot's own id, and the /ca text. */
-  const guardIo = { api, botId: Number(token.split(':')[0]) || null, contract: () => front.contract().text };
+  const guardIo = { api, botId: Number(token.split(':')[0]) || null, contract: (lang = 'en') => front.contract(lang).text };
   const animations = o.animations === false ? null : o.animations || createAnimationSender({ api, upload: makeTelegramUpload(token, o.fetchImpl || globalThis.fetch), cacheFile: o.animationCacheFile || null, log });
   let lastPollOkAt = null; let lastPollConflictAt = -Infinity;
   const expected = String(o.username || BOT_USERNAME).replace(/^@/, '');
@@ -182,7 +185,7 @@ export function createProBot(o) {
     stats.dropped++;
     if (!isGroup(chat) && now() - (warned.get(from.id) ?? -Infinity) >= LIMITS.user.windowMs) {
       warned.set(from.id, now());
-      await answer(chat, null, 'Too many messages. Please wait a minute and try again.');
+      await answer(chat, null, tr(langOfUser(from))('pb.tooMany'));
     }
     return true;
   }
@@ -198,10 +201,10 @@ export function createProBot(o) {
     return false;
   }
 
-  async function run(cmd, arg) {
-    if (cmd === '/start') { const p = front.startPayload(arg); return p ? p() : front.start(); }
-    if (front.commands[cmd]) return front.commands[cmd]();
-    if (CREW_ONLY.includes(cmd)) return front.crewSoon();
+  async function run(cmd, arg, lang = 'en') {
+    if (cmd === '/start') { const p = front.startPayload(arg); return p ? p(lang) : front.start(lang); }
+    if (front.commands[cmd]) return front.commands[cmd](lang);
+    if (CREW_ONLY.includes(cmd)) return front.crewSoon(lang);
     return null;
   }
 
@@ -221,6 +224,7 @@ export function createProBot(o) {
     const anonAdmin = !!(chat && msg.sender_chat && msg.sender_chat.id === chat.id);
     if (!chat || !from || (from.is_bot && !anonAdmin) || typeof msg.text !== 'string') { stats.ignored++; return null; }
     const group = isGroup(chat);
+    const lang = langOfUser(from); const t = tr(lang); // in groups too: the language of the member who wrote
     if (!group && chat.type !== 'private') { stats.ignored++; return null; } // channels
     if (group && Number.isInteger(msg.date) && now() / 1000 - msg.date > LIMITS.staleGroupSec) { stats.ignored++; return null; }
     const text = msg.text.trim();
@@ -247,18 +251,18 @@ export function createProBot(o) {
       if (limitedGroup(chat, CA_ALIASES.includes(cmd) ? '/ca' : cmd)) return null;
       let out;
       try {
-        out = cmd === '/chatid' && extra ? chatIdReply(chat) : cmd === '/buys' && extra ? await buys.buysReply(chat.id) : known ? await run(cmd, (m[3] || '').slice(0, 64)) : null;
+        out = cmd === '/chatid' && extra ? chatIdReply(chat) : cmd === '/buys' && extra ? await buys.buysReply(chat.id) : known ? await run(cmd, (m[3] || '').slice(0, 64), lang) : null;
       } catch (e) {
         log(`command ${cmd} failed: ${String(e.message).slice(0, 160)}`);
-        out = 'Something went wrong on my side. Please try again in a minute.';
+        out = t('pb.failed');
       }
-      if (!out) out = `I don't know that command. Here is what I can do: /help`;
+      if (!out) out = t('pb.unknown');
       return answer(chat, msg.message_id, out);
     }
     if (isCaTrigger(text)) { // a message that is exactly "ca": the contract address, like /ca (same group limit)
       if (await limitedUser(from, chat)) return null;
       if (limitedGroup(chat, '/ca')) return null;
-      return answer(chat, msg.message_id, front.contract());
+      return answer(chat, msg.message_id, front.contract(lang));
     }
     if (group) {
       const mentioned = text.toLowerCase().includes(`@${me}`)
@@ -266,29 +270,30 @@ export function createProBot(o) {
       if (!mentioned) { stats.ignored++; return null; }
       if (await limitedUser(from, chat)) return null;
       if (limitedGroup(chat, '@mention')) return null;
-      return answer(chat, msg.message_id, '👋 Hi! I\'m the official Leeway bot. Try /burns, /bounty, /release, /guard or /faq, or /help for everything.');
+      return answer(chat, msg.message_id, t('pb.mention'));
     }
     if (await limitedUser(from, chat)) return null;
     if (looksSecret(text)) {
-      return answer(chat, msg.message_id, '⚠️ <b>That looks like a seed phrase or a private key.</b> Never send it to anyone, including this bot and anyone claiming to be Leeway. Delete the message now, and if it is a real one, move your funds to a new wallet. I did not store or log it.');
+      return answer(chat, msg.message_id, t('pb.secret'));
     }
-    return answer(chat, msg.message_id, 'I\'m a bot and I answer commands. Try /start or /help.');
+    return answer(chat, msg.message_id, t('pb.notCommand'));
   }
 
   async function onCallback(cq) {
     const reply = (text, alert = false) => api('answerCallbackQuery', { callback_query_id: cq.id, ...(text && { text, show_alert: alert }) }).catch((e) => log(`answerCallbackQuery failed: ${String(e.message).slice(0, 120)}`));
     const chat = cq.message?.chat;
     if (!cq.from || cq.from.is_bot || !chat || typeof cq.data !== 'string' || !(isGroup(chat) || chat.type === 'private')) { await reply(); stats.ignored++; return null; }
-    if (userLimit.hit(String(cq.from.id))) { stats.dropped++; await reply('Too many taps. Please wait a minute.'); return null; }
+    const lang = langOfUser(cq.from); const t = tr(lang);
+    if (userLimit.hit(String(cq.from.id))) { stats.dropped++; await reply(t('pb.tooManyTaps')); return null; }
     if (cq.data.startsWith('cg:')) { // the chat guard's "Approve" button (group admins only, checked by the guard)
       let r = { toast: '' };
-      if (guard && isGroup(chat)) { try { r = await guard.onCallback(cq, guardIo); } catch (e) { log(`chat guard button failed: ${String(e.message).slice(0, 160)}`); r = { toast: 'Something went wrong. Please try again in a minute.' }; } }
+      if (guard && isGroup(chat)) { try { r = await guard.onCallback(cq, guardIo); } catch (e) { log(`chat guard button failed: ${String(e.message).slice(0, 160)}`); r = { toast: t('pb.failedShort') }; } }
       await reply(r.toast || undefined, !!r.alert);
       return r.toast || null;
     }
-    if (isGroup(chat) && limitedGroup(chat, cq.data)) { await reply('Just posted above ☝️'); return null; }
+    if (isGroup(chat) && limitedGroup(chat, cq.data)) { await reply(t('pb.justPosted')); return null; }
     let r = null;
-    try { r = await front.onCallback(cq.data); } catch (e) { log(`button ${cq.data.slice(0, 20)} failed: ${String(e.message).slice(0, 160)}`); r = { toast: 'Something went wrong. Please try again in a minute.' }; }
+    try { r = await front.onCallback(cq.data, lang); } catch (e) { log(`button ${cq.data.slice(0, 20)} failed: ${String(e.message).slice(0, 160)}`); r = { toast: t('pb.failedShort') }; }
     if (!r) { await reply(); stats.ignored++; return null; }
     await reply(r.toast, !!r.alert);
     return r.out ? answer(chat, null, r.out) : (r.toast || null);
@@ -350,7 +355,11 @@ export function createProBot(o) {
     username = me.username;
     if (Number.isSafeInteger(me?.id)) guardIo.botId = me.id;
     if (o.setMenu !== false) {
-      try { await api('setMyCommands', { commands: PUBLIC_MENU.map(([command, description]) => ({ command, description })) }); } catch (e) { log(`setMyCommands failed: ${String(e.message).slice(0, 120)}`); }
+      // the default menu (English), then the same commands for Telegram apps set to Chinese and to Korean
+      for (const lang of ['en', 'zh', 'ko']) {
+        const body = { commands: PUBLIC_MENUS[lang].map(([command, description]) => ({ command, description })), ...(lang === 'en' ? {} : { language_code: lang }) };
+        try { await api('setMyCommands', body); } catch (e) { log(`setMyCommands${lang === 'en' ? '' : ` (${lang})`} failed: ${String(e.message).slice(0, 120)}`); }
+      }
     }
     beat();
     log(`bot @${me.username} polling (bot-only mode: public commands; Crew Pass not served here)`);

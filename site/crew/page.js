@@ -1,0 +1,167 @@
+// Crew Pass page (crew.html) in Simplified Chinese and Korean. The English is the HTML itself; these dictionaries replace
+// the elements marked data-i18n="key" (site/crew/i18n.js applyLang). "{bot}", "{threshold}", "{window}", "{grace}",
+// "{free-tier}", "{crew-tier}" and "{launch-…}" stand for the page's own data-crew slots, kept as they are (their numbers
+// come from community/crew/config.json). Wording rules and glossary: docs/i18n.md. Mirror the English, add nothing.
+import { ANTI_PHISHING, LANGS, applyLang, pickLang } from './i18n.js';
+
+const CA = '0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986';
+const CA_LINK = `<a class="cw-addr-link" href="https://robinhoodchain.blockscout.com/token/${CA}" target="_blank" rel="noopener"><code class="cw-addr-full">${CA}</code></a>`;
+const REPO_LINK = (text) => `<a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community" target="_blank" rel="noopener">${text}</a>`;
+const CHANNEL_LINK = '<a href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a>';
+
+export const CREW_PAGE = {
+  zh: {
+    title: 'Leeway Crew Pass：持有 $LEEWAY，加入船员 | Leeway',
+    skip: '跳到正文',
+    'nav.homeLabel': 'Leeway 首页', 'nav.primary': '主导航', 'nav.home': '首页', 'nav.protocol': '协议', 'nav.playground': '在线体验',
+    'nav.extension': '扩展', 'nav.token': '代币', 'nav.leaderboard': '排行榜', 'nav.roadmap': '路线图', 'nav.docs': '文档',
+    'nav.sea': '智能体之海 <i class="nav-live" aria-hidden="true"></i>', 'nav.seaFull': '智能体之海 <i class="nav-live" aria-hidden="true"></i>', 'foot.sea': '智能体之海',
+    'nav.extLabel': 'Leeway Guard 浏览器扩展，已在 Chrome 和 Firefox 上线', 'nav.live': '已上线', 'nav.start': '开始使用', 'nav.start2': '开始使用 ✦',
+    'hero.title': '持有 $LEEWAY，加入船员。<br /><span class="tu-gold">船员享有全套防护。</span>',
+    'hero.lead': 'Leeway 守护 AI 智能体的资金：限额写在代码里，而不是提示词里。Crew Pass 把这层防护延伸到智能体身边的人。在你自己的钱包里持有 $LEEWAY，用一条免费的登录消息证明钱包属于你，就能为你的钱包和智能体获得更强的防护。不锁仓、不质押，也不会转出任何东西。',
+    'hero.how': '工作原理 <i>→</i>',
+    'hero.compare': '免费版 vs 船员 <i>→</i>',
+    'hero.bot': '官方机器人：{bot}',
+    'anti.lead': `<b>${ANTI_PHISHING.zh}</b>`,
+    'anti.text': `唯一的官方机器人是 {bot}（GitHub README 中也写明了这个账号）。加入页面只会在 <code>leeway.icu/crew/join.html</code> 上，并且只能通过机器人发给你的一次性链接打开。团队绝不会先私信你，也绝不会索要助记词或私钥。唯一的官方 $LEEWAY 合约是 Robinhood Chain 上的 ${CA_LINK}（可在区块浏览器上核对）。`,
+    'compare.label': '[ 免费版 vs 船员 ]',
+    'compare.title': '人人都有防护，<span class="fade">船员享有更多</span>',
+    'compare.sub': '每项权益都是防护或证明。开源代码永远免费，也永远不需要代币：权益是我们运营的托管服务，而不是被锁住的代码。测试期间权益可能会调整。',
+    'table.label': '免费版与 Crew Pass 对比', 'table.perk': '权益', 'table.free': '免费，人人可用', 'table.freeShort': '免费',
+    'table.yesForever': '是，永久', 'table.yes': '是',
+    'row1.perk': '<b>Leeway MCP 服务器、Leeway Guard、Firewall</b> 以及所有开源代码',
+    'row2.perk': '<b>Wallet Watch</b>：你的钱包出现风险操作时发送 Telegram 提醒（新的授权和无限授权、大额转出、地址投毒，以及转账给或授权给被 GoPlus 标记、或在 Leeway 黑名单上的被授权方 (spender)）。在 Base 上，受公共 RPC 限制，目前只覆盖 USDC、WETH、cbBTC、DAI、AERO 和 Permit2；<code>/watch</code> 会告诉你每条链覆盖哪些内容。 {launch-watch}',
+    'row2.free': '{free-tier}，需绑定一个钱包',
+    'row2.crew': 'Base 和 Robinhood Chain 上{crew-tier}',
+    'row3.perk': '<b>智能体提醒</b>：你自己的 Leeway 发出的审批请求、Spend radar 警告和每日摘要，由 <code>/alerts</code> 转发到 Telegram。机器人只负责转发：批准或拒绝都在你自己的服务器上完成 {launch-watch}',
+    'row3.free': '自行运行中继 (MIT)；以销毁 $LEEWAY 付费的托管中继即将推出',
+    'row3.crew': '包含托管中继',
+    'row4.perk': '<b>"Guarded by Leeway" 智能体主页</b>，地址为 <code>leeway.icu/agent/&lt;name&gt;</code>，由你签名的 Leeway Verified 声明生成，并在访问者的浏览器中验证，附带 README 徽章。名称由人工审核；过期的声明会显示为已过期 {launch-watch}',
+    'row4.crew': '最多发布 3 个主页',
+    'row5.perk': '<b>抢先体验</b>托管预览版和新的 Watch 链（代码本身始终对所有人开放） <em class="st st--planned">计划中</em>',
+    'how.label': '[ 工作原理 ]',
+    'how.title': '签一次名，<span class="fade">然后只需持有</span>',
+    'how.sub': '你的代币始终留在你的钱包里。Pass 只读取 Robinhood Chain 的公开数据，从不转移任何东西。',
+    'step1.h': '询问机器人',
+    'step1.p': '向 {bot} 发送 <code>/crew</code>。它会回复一个指向 <code>leeway.icu/crew/join.html</code> 的一次性链接：只能用一次，10 分钟内有效，并且只对你的 Telegram 账号有效。',
+    'step2.h': '用钱包登录',
+    'step2.p': '在加入页面连接浏览器钱包，签署一条纯文本登录消息。页面和消息都会写明 leeway.icu 和你的 Telegram 账号（有 @用户名 时显示用户名），并说明它无法转移资金。不发交易，没有 Gas 费。在手机上，请在钱包 App 的内置浏览器中打开链接。',
+    'step3.h': '持有',
+    'step3.p': '只要你绑定的钱包合计持有至少 {threshold}，Pass 就保持有效；衡量标准是<b>过去 {window}内的最低合计余额</b>。如果你最近才买入，机器人和页面会显示倒计时。',
+    'step4.h': '保持船员身份',
+    'step4.p': '余额每小时重新检查一次。如果最低余额跌破门槛，机器人会提醒你，权益在 {grace}的宽限期内保持开启，从余额下降的那一刻起计算；之后 Pass 暂停（超出免费档的监控钱包会被暂停，不会被删除）。当你的钱包在完整的窗口期内重新达到门槛后，Pass 会自动恢复。',
+    'rules.h': '规则', 'honesty.h': '诚信规则',
+    'rule1.h': '为什么看窗口期内的最低余额',
+    'rule1.p': '如果只看绑定那一刻的余额，同一笔代币就可以在钱包之间来回转，开出很多个 Pass。用公开的 Transfer 日志计算滑动窗口内的最低余额，这种做法就没用了：代币必须真的留在原地。宽限期比窗口期短，所以同一笔代币永远不能同时维持两个 Pass。',
+    'rule2.h': '一个钱包只支持一位成员',
+    'rule2.p': '一位成员可以绑定多个钱包，余额合并计算。如果要绑定一个已经在支持另一位成员的钱包，需要重新签名，并经过与持有窗口期等长的通知期：那位成员会立即收到通知，并可以用 <code>/keep</code> 保留这个钱包。通知期结束后，钱包转移，原来的 Pass 立即失去它，没有宽限期。',
+    'rule3.h': '不符合资格',
+    'rule3.p': '销毁地址、代币合约、首发流动池，以及所有被排除的地址：所有者会在 community/supply/excluded.json 中公布被排除的地址（与供应量接口使用的是同一份名单）。这份名单目前仍是空的；所有者只会在有公开来源时添加条目。合约钱包只要在 Robinhood Chain 上实现了 ERC-1271 就受支持；流动池和交易所无法签名，因此无法绑定。',
+    'rule4.h': '开源',
+    'rule4.p': `服务、检查逻辑和这些规则都在 ${REPO_LINK('GitHub 上的 community/')} 中，采用 MIT 许可。`,
+    'honest1.h': 'Crew Pass 是什么',
+    'honest1.p': '持有 $LEEWAY 即可解锁 Crew Pass 权益。不质押、不锁仓。测试期间权益可能会调整。Leeway MCP 和 Guard 对所有人始终免费。',
+    'honest2.h': '它不派发任何东西',
+    'honest2.p': '持有只能解锁托管工具的使用权限，仅此而已：没有派发、没有利息、没有持有奖励，也不对代币价格做任何表述。',
+    'honest3.h': '只用实时数字',
+    'honest3.p': '当我们展示有多少人是船员、有多少钱包受到防护时，数字都直接从服务读取，从不估算。',
+    'honest4.h': '隐私优先的设计',
+    'honest4.p': '我们从不公布成员名单、谁持有多少，或谁在监控哪个钱包。在机器人中发送 <code>/delete</code> 会立即删除你的数据。详情：<a href="privacy.html#crew">隐私政策</a>。',
+    'terms.h': '附注细则',
+    'terms.1': '{launch-terms}：标注"即将推出"或"计划中"的权益只是计划，并非承诺，可能会变化。',
+    'terms.2': '本页内容不构成任何财务、法律或税务建议，也不是任何出售要约。持有 $LEEWAY 可以使用托管服务；它不是一项投资。请阅读<a href="token.html#risks">持有 $LEEWAY 的风险</a>。',
+    'terms.3': `在法律禁止的地区不提供。只信任 leeway.icu、{bot} 和 ${CHANNEL_LINK} 上的链接。`,
+    'foot.tagline': '给 AI 智能体留有余地，而不是私钥。', 'foot.follow': '关注开发进展', 'foot.quick': '快速链接', 'foot.tools': '工具',
+    'foot.tokenUtility': '代币用途', 'foot.burns': '销毁', 'foot.giveaway': '赠送活动', 'foot.metrics': '数据指标', 'foot.bounty': '漏洞赏金',
+    'foot.treasury': '资金库', 'foot.devs': '开发者', 'foot.documentation': '文档', 'foot.quickstart': '快速上手', 'foot.toolRef': '工具参考',
+    'foot.extDocs': '扩展文档', 'foot.demo': '脚本演示', 'foot.support': '支持', 'foot.bot': '官方机器人：@LeewayProBot', 'foot.faq': '常见问题',
+    'foot.privacy': '隐私政策', 'foot.feedback': '反馈', 'foot.cookies': 'Cookie 设置', 'foot.license': 'MIT 许可证',
+    'foot.bottom': 'Leeway ©2026。开源，MIT 许可。不构成投资建议。',
+  },
+  ko: {
+    title: 'Leeway Crew Pass: $LEEWAY를 보유하고 크루에 합류하세요 | Leeway',
+    skip: '본문으로 건너뛰기',
+    'nav.homeLabel': 'Leeway 홈', 'nav.primary': '주요 메뉴', 'nav.home': '홈', 'nav.protocol': '프로토콜', 'nav.playground': '플레이그라운드',
+    'nav.extension': '확장 프로그램', 'nav.token': '토큰', 'nav.leaderboard': '리더보드', 'nav.roadmap': '로드맵', 'nav.docs': '문서',
+    'nav.sea': '바다 <i class="nav-live" aria-hidden="true"></i>', 'nav.seaFull': '에이전트의 바다 <i class="nav-live" aria-hidden="true"></i>', 'foot.sea': '에이전트의 바다',
+    'nav.extLabel': 'Leeway Guard 브라우저 확장 프로그램, Chrome과 Firefox에서 이용 가능', 'nav.live': '라이브', 'nav.start': '시작하기', 'nav.start2': '시작하기 ✦',
+    'hero.title': '$LEEWAY를 보유하고, 크루에 합류하세요.<br /><span class="tu-gold">크루는 모든 보호 기능을 받습니다.</span>',
+    'hero.lead': 'Leeway는 AI 에이전트의 자금을 지킵니다. 한도는 프롬프트가 아니라 코드에 있습니다. Crew Pass는 그 보호를 에이전트 곁의 사람들에게까지 넓힙니다. 내 지갑에 $LEEWAY를 보유하고, 무료 로그인 메시지 한 번으로 내 지갑임을 증명하면, 내 지갑과 에이전트를 위한 더 강한 보호를 받습니다. 잠기거나 스테이킹되거나 어디로 전송되는 것은 없습니다.',
+    'hero.how': '작동 방식 <i>→</i>',
+    'hero.compare': '무료 vs 크루 <i>→</i>',
+    'hero.bot': '공식 봇: {bot}',
+    'anti.lead': `<b>${ANTI_PHISHING.ko}</b>`,
+    'anti.text': `공식 봇은 {bot} 하나뿐입니다(GitHub README에도 같은 계정이 적혀 있습니다). 가입 페이지는 오직 <code>leeway.icu/crew/join.html</code>에만 있으며, 봇이 보내 주는 일회용 링크로만 열립니다. 팀은 절대 먼저 DM을 보내지 않으며, 시드 구문이나 개인 키를 요구하지 않습니다. 공식 $LEEWAY 컨트랙트는 Robinhood Chain의 ${CA_LINK} 하나뿐입니다(익스플로러에서 확인하세요).`,
+    'compare.label': '[ 무료 vs 크루 ]',
+    'compare.title': '모두가 보호받고, <span class="fade">크루는 더 많이 받습니다</span>',
+    'compare.sub': '모든 혜택은 보호 또는 증명입니다. 오픈 소스 코드는 계속 무료이며 토큰이 필요 없습니다. 혜택은 저희가 운영하는 호스팅 서비스이지, 잠가 둔 코드가 아닙니다. 베타 기간에는 혜택이 바뀔 수 있습니다.',
+    'table.label': '무료와 Crew Pass 비교', 'table.perk': '혜택', 'table.free': '무료, 누구나', 'table.freeShort': '무료',
+    'table.yesForever': '예, 언제까지나', 'table.yes': '예',
+    'row1.perk': '<b>Leeway MCP 서버, Leeway Guard, Firewall</b> 및 모든 오픈 소스 코드',
+    'row2.perk': '<b>Wallet Watch</b>: 내 지갑의 위험한 활동을 Telegram으로 알려 줍니다(새 승인과 무제한 승인, 큰 금액의 출금, 주소 포이즈닝, 그리고 GoPlus가 표시했거나 Leeway 차단 목록에 있는 spender로의 전송 또는 승인). Base에서는 공개 RPC의 제약으로 현재 USDC, WETH, cbBTC, DAI, AERO, Permit2만 다룹니다. 체인별로 무엇을 다루는지는 <code>/watch</code>가 알려 줍니다. {launch-watch}',
+    'row2.free': '{free-tier}, 연결된 지갑 1개 필요',
+    'row2.crew': 'Base와 Robinhood Chain에서 {crew-tier}',
+    'row3.perk': '<b>에이전트 알림</b>: 내 Leeway의 승인 요청, Spend radar 경고, 일일 요약을 <code>/alerts</code>가 Telegram으로 전달합니다. 봇은 전달만 하며, 승인과 거부는 내 서버에서 합니다 {launch-watch}',
+    'row3.free': '직접 릴레이 운영(MIT). $LEEWAY 소각으로 이용료를 내는 호스팅 릴레이가 곧 출시됩니다',
+    'row3.crew': '호스팅 릴레이 포함',
+    'row4.perk': '<b>"Guarded by Leeway" 에이전트 프로필</b>: <code>leeway.icu/agent/&lt;name&gt;</code>에 게시되며, 내가 서명한 Leeway Verified 증명서로 만들어지고 방문자의 브라우저에서 검증됩니다. README 배지도 함께 제공됩니다. 이름은 사람이 직접 검토하며, 만료된 증명서는 만료로 표시됩니다 {launch-watch}',
+    'row4.crew': '프로필 최대 3개 게시',
+    'row5.perk': '호스팅 프리뷰와 새 Watch 체인 <b>얼리 액세스</b>(코드 자체는 언제나 모두에게 공개) <em class="st st--planned">예정</em>',
+    'how.label': '[ 작동 방식 ]',
+    'how.title': '서명 한 번, <span class="fade">그다음은 보유만</span>',
+    'how.sub': '토큰은 처음부터 끝까지 내 지갑에 있습니다. 패스는 Robinhood Chain의 공개 데이터를 읽을 뿐, 아무것도 옮기지 않습니다.',
+    'step1.h': '봇에게 요청',
+    'step1.p': '{bot}에 <code>/crew</code>를 보내세요. 봇이 <code>leeway.icu/crew/join.html</code>로 가는 일회용 링크를 보내 줍니다. 한 번만, 10분 동안, 내 Telegram 계정에서만 쓸 수 있습니다.',
+    'step2.h': '지갑으로 로그인',
+    'step2.p': '가입 페이지에서 브라우저 지갑을 연결하고 평문 로그인 메시지 하나에 서명하세요. 페이지와 메시지에는 leeway.icu와 내 Telegram 계정(@username이 있으면 그 이름)이 적혀 있고, 자금을 옮길 수 없다고 쓰여 있습니다. 트랜잭션도 가스비도 없습니다. 휴대폰에서는 지갑 앱의 내장 브라우저에서 링크를 여세요.',
+    'step3.h': '보유',
+    'step3.p': '연결된 지갑들이 합쳐서 {threshold} 이상을 보유하는 동안 패스가 활성화됩니다. 기준은 <b>최근 {window} 동안의 최저 합산 잔액</b>입니다. 최근에 구매했다면 봇과 페이지에 카운트다운이 표시됩니다.',
+    'step4.h': '크루 유지',
+    'step4.p': '잔액은 매시간 다시 확인합니다. 최저 잔액이 기준 아래로 내려가면 봇이 알려 주고, 잔액이 내려간 순간부터 {grace}의 유예 기간 동안 혜택이 유지됩니다. 그 뒤 패스가 일시 정지됩니다(무료 등급을 넘는 모니터링 지갑은 삭제되지 않고 일시 정지됩니다). 지갑이 전체 기간 동안 다시 기준만큼 보유하면 패스는 저절로 돌아옵니다.',
+    'rules.h': '규칙', 'honesty.h': '정직 원칙',
+    'rule1.h': '왜 기간 중 최저 잔액인가',
+    'rule1.p': '연결하는 순간의 잔액만 본다면, 같은 토큰 묶음을 지갑에서 지갑으로 넘겨 여러 패스를 열 수 있습니다. 공개 Transfer 로그로 최근 기간의 최저 잔액을 재면 그런 방법은 소용이 없습니다. 토큰이 실제로 그대로 있어야 합니다. 유예 기간은 측정 기간보다 짧아서, 같은 토큰 묶음으로 두 패스를 유지할 수 없습니다.',
+    'rule2.h': '지갑 하나는 회원 한 명만',
+    'rule2.p': '회원 한 명이 여러 지갑을 연결할 수 있고, 잔액은 합산됩니다. 이미 다른 회원의 패스를 뒷받침하는 지갑을 연결하려면 새 서명과, 보유 기간과 같은 길이의 통지 기간이 필요합니다. 그 회원은 즉시 알림을 받고 <code>/keep</code>으로 지갑을 지킬 수 있습니다. 통지 기간이 끝나면 지갑이 옮겨지고, 지갑이 빠진 패스는 유예 기간 없이 즉시 그 지갑을 잃습니다.',
+    'rule3.h': '대상이 아닌 주소',
+    'rule3.p': '소각 주소, 토큰 컨트랙트, 런칭 풀, 그리고 제외된 모든 주소. 소유자가 제외 주소를 community/supply/excluded.json에 공개합니다(공급량 엔드포인트가 쓰는 것과 같은 목록). 이 목록은 아직 비어 있으며, 소유자는 공개된 근거가 있을 때만 항목을 추가합니다. 컨트랙트 지갑은 Robinhood Chain에서 ERC-1271을 구현하면 지원됩니다. 풀과 거래소는 서명할 수 없으므로 연결할 수 없습니다.',
+    'rule4.h': '오픈 소스',
+    'rule4.p': `서비스, 검사 로직, 이 규칙은 모두 ${REPO_LINK('GitHub의 community/')}에 있으며 MIT 라이선스입니다.`,
+    'honest1.h': 'Crew Pass란',
+    'honest1.p': '$LEEWAY를 보유하면 Crew Pass 혜택이 열립니다. 스테이킹도, 잠금도 없습니다. 베타 기간에는 혜택이 바뀔 수 있습니다. Leeway MCP와 Guard는 누구에게나 계속 무료입니다.',
+    'honest2.h': '아무것도 지급하지 않습니다',
+    'honest2.p': '보유하면 호스팅 도구의 이용 권한이 열릴 뿐, 그 밖에는 없습니다. 지급도, 금리도, 보유 보상도 없으며, 토큰 가격에 대해 어떤 주장도 하지 않습니다.',
+    'honest3.h': '실시간 숫자만',
+    'honest3.p': '크루가 몇 명인지, 보호받는 지갑이 몇 개인지 보여 줄 때 숫자는 서비스에서 읽어 온 값이며, 추정치가 아닙니다.',
+    'honest4.h': '설계부터 프라이버시',
+    'honest4.p': '회원 명단, 누가 무엇을 보유하는지, 누가 어떤 지갑을 모니터링하는지는 절대 공개하지 않습니다. 봇에서 <code>/delete</code>를 보내면 데이터가 즉시 삭제됩니다. 자세한 내용: <a href="privacy.html#crew">개인정보 처리방침</a>.',
+    'terms.h': '유의 사항',
+    'terms.1': '{launch-terms}: "출시 예정" 또는 "예정"으로 표시된 혜택은 계획일 뿐 약속이 아니며, 바뀔 수 있습니다.',
+    'terms.2': '이 페이지의 어떤 내용도 금융, 법률, 세무 조언이나 판매 제안이 아닙니다. $LEEWAY 보유는 호스팅 서비스 이용 권한을 줄 뿐이며 투자가 아닙니다. <a href="token.html#risks">$LEEWAY 보유의 위험</a>을 읽어 보세요.',
+    'terms.3': `법으로 금지된 곳에서는 이용할 수 없습니다. leeway.icu, {bot}, ${CHANNEL_LINK}의 링크만 믿으세요.`,
+    'foot.tagline': '에이전트에게 개인 키 대신 재량을 주세요.', 'foot.follow': '개발 과정 팔로우', 'foot.quick': '바로 가기', 'foot.tools': '도구',
+    'foot.tokenUtility': '토큰의 쓰임새', 'foot.burns': '소각', 'foot.giveaway': '경품 이벤트', 'foot.metrics': '지표', 'foot.bounty': '버그 바운티',
+    'foot.treasury': '트레저리', 'foot.devs': '개발자', 'foot.documentation': '문서', 'foot.quickstart': '빠른 시작', 'foot.toolRef': '도구 레퍼런스',
+    'foot.extDocs': '확장 프로그램 문서', 'foot.demo': '스크립트 데모', 'foot.support': '지원', 'foot.bot': '공식 봇: @LeewayProBot', 'foot.faq': '자주 묻는 질문',
+    'foot.privacy': '개인정보 처리방침', 'foot.feedback': '피드백', 'foot.cookies': '쿠키 설정', 'foot.license': 'MIT 라이선스',
+    'foot.bottom': 'Leeway ©2026. 오픈 소스, MIT. 투자 조언이 아닙니다.',
+  },
+};
+
+/** Runs on crew.html: picks the language, translates the page, and sends homepage links to /zh/ or /ko/. */
+export function run(win = globalThis) {
+  const doc = win.document;
+  if (!doc) return 'en';
+  const lang = pickLang(win);
+  if (!LANGS.includes(lang) || lang === 'en') { doc.documentElement.lang = 'en'; return 'en'; }
+  const dict = CREW_PAGE[lang];
+  applyLang(lang, dict, doc);
+  doc.title = dict.title;
+  for (const a of doc.querySelectorAll('a[href^="index.html"]')) {
+    const hash = a.getAttribute('href').slice('index.html'.length);
+    a.setAttribute('href', `${lang}/${hash}`);
+  }
+  return lang;
+}
+
+if (typeof document !== 'undefined') run(window);

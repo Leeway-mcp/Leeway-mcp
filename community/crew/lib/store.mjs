@@ -119,6 +119,7 @@ const newMemberId = () => randomBytes(8).toString('hex');
  * @param {object} o.cfg  normalised crew config (config.mjs)
  * @param {Function} [o.now]
  */
+const LANG_OK = new Set(['en', 'zh', 'ko']);
 export function openStore(file, { cfg, now = Date.now } = {}) {
   if (!cfg) throw new Error('openStore: cfg is required');
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -130,9 +131,12 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   if (!memberCols.has('removal_pending')) db.exec('ALTER TABLE members ADD COLUMN removal_pending INTEGER NOT NULL DEFAULT 0');
   if (!memberCols.has('bot_blocked_at')) db.exec('ALTER TABLE members ADD COLUMN bot_blocked_at INTEGER');
   if (!memberCols.has('eligible_since')) db.exec('ALTER TABLE members ADD COLUMN eligible_since INTEGER');
+  // the member's language (en, zh or ko) from Telegram's language_code, for the notices and alerts that answer no message
+  if (!memberCols.has('lang')) db.exec('ALTER TABLE members ADD COLUMN lang TEXT');
   const colsOf = (t) => new Set(db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map((r) => r.name));
   if (!colsOf('codes').has('tg_label')) db.exec('ALTER TABLE codes ADD COLUMN tg_label TEXT');
   if (!colsOf('codes').has('frozen')) db.exec('ALTER TABLE codes ADD COLUMN frozen INTEGER NOT NULL DEFAULT 0');
+  if (!colsOf('codes').has('lang')) db.exec('ALTER TABLE codes ADD COLUMN lang TEXT');
   for (const t of ['wallets', 'wallet_moves']) if (!colsOf(t).has('via_username')) db.exec(`ALTER TABLE ${t} ADD COLUMN via_username INTEGER`);
   if (!colsOf('watches').has('paused')) db.exec('ALTER TABLE watches ADD COLUMN paused TEXT');
   // watch ids are random now: "oldest first" follows seq (older rows, with sequential ids, keep their order)
@@ -165,7 +169,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     id: r.id, tgUserId: r.tg_user_id, chatId: r.chat_id, created: r.created, state: r.state, stateSince: r.state_since,
     graceEnds: r.grace_ends, heldSince: r.held_since, windowMin: r.window_min === null ? null : BigInt(r.window_min),
     current: r.current === null ? null : BigInt(r.current), checkedAt: r.checked_at, checkedBlock: r.checked_block, everActive: !!r.ever_active, removalPending: Number(r.removal_pending),
-    botBlockedAt: r.bot_blocked_at ?? null, eligibleSince: r.eligible_since ?? null,
+    botBlockedAt: r.bot_blocked_at ?? null, eligibleSince: r.eligible_since ?? null, lang: LANG_OK.has(r.lang) ? r.lang : 'en',
   } : null);
   const getMember = (id) => toMember(q('SELECT * FROM members WHERE id = ?').get(String(id)));
   const getMemberByTg = (tgUserId) => toMember(q('SELECT * FROM members WHERE tg_user_id = ?').get(String(tgUserId)));
@@ -240,7 +244,10 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     return tx(() => {
       const used = q('UPDATE codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND revoked = 0 AND frozen = 0').run(now(), codeHash).changes;
       if (!used) throw new CrewError('CODE', 'This join link was already used. Send /crew to the bot for a new one.');
-      const m = ensureMember(tgUserId, chatId);
+      let m = ensureMember(tgUserId, chatId);
+      // the language of the account that asked for the join link (its Telegram app's), so the first notices are in it
+      const codeLang = q('SELECT lang FROM codes WHERE code_hash = ?').get(codeHash)?.lang;
+      if (LANG_OK.has(codeLang) && setMemberLang(m.id, codeLang)) m = { ...m, lang: codeLang };
       const owner = walletOwner(a);
       const move = getMove(a);
       if (owner === m.id) {
@@ -333,15 +340,15 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
 
   /* ---------- join codes and sign-in nonces ---------- */
   /** Stores a new single-use join code (its hash only) for this Telegram user. Earlier unused codes of the user are revoked. */
-  function createCode(tgUserId, chatId, codeHash, label = null) {
+  function createCode(tgUserId, chatId, codeHash, label = null, lang = null) {
     const tg = String(tgUserId);
     if (!TG_ID.test(tg)) throw new CrewError('INPUT', 'bad Telegram id');
     const t = now();
     const recent = q('SELECT COUNT(*) AS n FROM codes WHERE tg_user_id = ? AND created > ?').get(tg, t - 3600_000).n;
-    if (recent >= cfg.maxCodesPerHour) throw new CrewError('LIMIT', `You asked for ${cfg.maxCodesPerHour} join links in the last hour. Please try again later.`);
+    if (recent >= cfg.maxCodesPerHour) throw new CrewError('LIMIT', `You asked for ${cfg.maxCodesPerHour} join links in the last hour. Please try again later.`, { key: 'err.codesPerHour', params: { max: String(cfg.maxCodesPerHour) } });
     return tx(() => {
       q('UPDATE codes SET revoked = 1 WHERE tg_user_id = ? AND used_at IS NULL AND revoked = 0').run(tg);
-      q('INSERT INTO codes(code_hash, tg_user_id, chat_id, created, expires_at, tg_label) VALUES (?, ?, ?, ?, ?, ?)').run(String(codeHash), tg, String(chatId ?? tg), t, t + cfg.codeTtlMs, label === null || label === undefined ? null : String(label).slice(0, 80));
+      q('INSERT INTO codes(code_hash, tg_user_id, chat_id, created, expires_at, tg_label, lang) VALUES (?, ?, ?, ?, ?, ?, ?)').run(String(codeHash), tg, String(chatId ?? tg), t, t + cfg.codeTtlMs, label === null || label === undefined ? null : String(label).slice(0, 80), LANG_OK.has(lang) && lang !== 'en' ? lang : null);
       return { expiresAt: t + cfg.codeTtlMs };
     });
   }
@@ -426,18 +433,18 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
    * Wallet Watch: the watches to poll on one chain, only within each member's allowance: crew members (active or
    * grace) up to crewTier.wallets on every launch chain, everyone else freeTier.wallets on freeTier.chains. Watches
    * beyond the allowance (a paused pass) and watches of members who blocked the bot are left out, not deleted.
-   * -> [{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd } }]
+   * -> [{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd }, lang }] (lang: the member's language)
    */
   function listActiveWatches(chainKey) {
     const key = chainKeyOf(chainKey);
     if (!key || !cfg.launchChains.includes(key)) return [];
-    const rows = q(`SELECT w.*, m.chat_id, m.state, m.grace_ends, (SELECT COUNT(*) FROM wallets x WHERE x.member_id = m.id) AS linked FROM watches w JOIN members m ON m.id = w.member_id
+    const rows = q(`SELECT w.*, m.chat_id, m.state, m.grace_ends, m.lang, (SELECT COUNT(*) FROM wallets x WHERE x.member_id = m.id) AS linked FROM watches w JOIN members m ON m.id = w.member_id
       WHERE m.bot_blocked_at IS NULL AND w.member_id IN (SELECT member_id FROM watches WHERE chain = ?) ORDER BY w.member_id, w.created, w.seq, w.id`).all(key);
     const by = new Map();
-    for (const r of rows) { if (!by.has(r.member_id)) by.set(r.member_id, { m: { id: r.member_id, state: r.state, graceEnds: r.grace_ends }, linked: Number(r.linked), chatId: r.chat_id, list: [] }); by.get(r.member_id).list.push(toWatch(r)); }
+    for (const r of rows) { if (!by.has(r.member_id)) by.set(r.member_id, { m: { id: r.member_id, state: r.state, graceEnds: r.grace_ends }, linked: Number(r.linked), chatId: r.chat_id, lang: r.lang, list: [] }); by.get(r.member_id).list.push(toWatch(r)); }
     const out = [];
     for (const [memberId, g] of by) {
-      for (const w of selectActive(g.list, allowanceOf(g.m, g.linked))) if (w.chain === key) out.push({ watchId: w.watchId, memberId, chatId: Number(g.chatId), address: w.address, chain: w.chain, rules: { largeOutflowUsd: w.rules.largeOutflowUsd } });
+      for (const w of selectActive(g.list, allowanceOf(g.m, g.linked))) if (w.chain === key) out.push({ watchId: w.watchId, memberId, chatId: Number(g.chatId), address: w.address, chain: w.chain, rules: { largeOutflowUsd: w.rules.largeOutflowUsd }, lang: LANG_OK.has(g.lang) ? g.lang : 'en' });
     }
     return out;
   }
@@ -458,24 +465,24 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   function addWatch(memberId, address, chain, rules) {
     const m = getMember(memberId);
     if (!m) throw new CrewError('NOT_FOUND', 'Unknown member.');
-    if (!isAddr(address) || lc(address) === ZERO) throw new CrewError('ADDRESS', 'That is not a valid wallet address (0x followed by 40 hex characters).');
+    if (!isAddr(address) || lc(address) === ZERO) throw new CrewError('ADDRESS', 'That is not a valid wallet address (0x followed by 40 hex characters).', { key: 'err.watchAddress' });
     const key = chainKeyOf(chain);
-    if (!key || !cfg.launchChains.includes(key)) throw new CrewError('CHAIN', `Unsupported chain "${String(chain).slice(0, 30)}". Supported now: ${cfg.launchChains.join(', ')}.`);
+    if (!key || !cfg.launchChains.includes(key)) throw new CrewError('CHAIN', `Unsupported chain "${String(chain).slice(0, 30)}". Supported now: ${cfg.launchChains.join(', ')}.`, { key: 'err.watchChain', params: { chain: String(chain).slice(0, 30), chains: cfg.launchChains.join(', ') } });
     const r = validRules(rules);
     const a = lc(address);
     return tx(() => {
       const all = memberWatches(memberId);
-      if (all.some((w) => w.address === a && w.chain === key)) throw new CrewError('DUPLICATE', 'You already watch this wallet on that chain.');
+      if (all.some((w) => w.address === a && w.chain === key)) throw new CrewError('DUPLICATE', 'You already watch this wallet on that chain.', { key: 'err.watchDuplicate' });
       const al = allowanceOf(m);
-      if (al.needsWallet) throw new CrewError('WALLET', 'Not added. Wallet Watch needs one linked wallet first: send /crew and sign in with any wallet you own (no tokens needed for the free tier).');
+      if (al.needsWallet) throw new CrewError('WALLET', 'Not added. Wallet Watch needs one linked wallet first: send /crew and sign in with any wallet you own (no tokens needed for the free tier).', { key: 'cw.watch.needsWallet' });
       const addrs = new Set([...all.map((w) => w.address), a]); const chains = new Set([...all.map((w) => w.chain), key]);
       if (addrs.size > al.wallets || chains.size > al.chains) {
-        if (al.tier === 'crew') throw new CrewError('LIMIT', `Not added. Crew Pass covers up to ${plural(cfg.crewTier.wallets, 'wallet')} on ${chainList()}, and you reached that. /unwatch <id> to swap.`);
-        throw new CrewError('LIMIT', `Not added. Free tier: ${plural(cfg.freeTier.wallets, 'wallet')} on ${plural(cfg.freeTier.chains, 'chain')}. /unwatch <id> to swap, or /crew.`);
+        if (al.tier === 'crew') throw new CrewError('LIMIT', `Not added. Crew Pass covers up to ${plural(cfg.crewTier.wallets, 'wallet')} on ${chainList()}, and you reached that. /unwatch <id> to swap.`, { key: 'err.watchCrewLimit', params: { wallets: (t) => t.n(cfg.crewTier.wallets, 'wallet'), chains: (t) => t.list(cfg.launchChains.map((k) => CHAINS[k].name)) } });
+        throw new CrewError('LIMIT', `Not added. Free tier: ${plural(cfg.freeTier.wallets, 'wallet')} on ${plural(cfg.freeTier.chains, 'chain')}. /unwatch <id> to swap, or /crew.`, { key: 'err.watchFreeLimit', params: { wallets: (t) => t.n(cfg.freeTier.wallets, 'wallet'), chains: (t) => t.n(cfg.freeTier.chains, 'chain') } });
       }
       let id = null;
       for (let i = 0; i < 50 && id === null; i++) { const c = randomInt(WATCH_ID_RANGE[0], WATCH_ID_RANGE[1]); if (!q('SELECT 1 FROM watches WHERE id = ?').get(c)) id = c; }
-      if (id === null) throw new CrewError('LIMIT', 'Could not add the watch right now. Please try again.');
+      if (id === null) throw new CrewError('LIMIT', 'Could not add the watch right now. Please try again.', { key: 'err.watchBusy' });
       q('INSERT INTO watches(id, member_id, address, chain, rules, created, seq) VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM watches))').run(id, memberId, a, key, JSON.stringify(r), now());
       audit('watch.add', memberId, `chain=${key}`);
       return { watchId: id, address: a, chain: key, rules: r };
@@ -488,7 +495,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   function setOutflowThreshold(memberId, watchId, usd) {
     const r = validRules({ largeOutflowUsd: usd });
     const rows = memberWatches(memberId).filter((w) => watchId === null || w.watchId === Number(watchId));
-    if (!rows.length) throw new CrewError('NOT_FOUND', watchId === null ? 'You watch no wallets yet. /watch 0x… first.' : 'No watch with that id. See /watches.');
+    if (!rows.length) throw new CrewError('NOT_FOUND', watchId === null ? 'You watch no wallets yet. /watch 0x… first.' : 'No watch with that id. See /watches.', { key: watchId === null ? 'err.noWatches' : 'err.noWatchId' });
     tx(() => { for (const w of rows) q('UPDATE watches SET rules = ? WHERE id = ?').run(JSON.stringify({ ...w.rules, largeOutflowUsd: r.largeOutflowUsd }), w.watchId); });
     audit('watch.rules', memberId, `count=${rows.length}`);
     return rows.length;
@@ -510,7 +517,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
    */
   function removeWatch(memberId, watchId) {
     const id = Number(watchId);
-    if (!Number.isSafeInteger(id) || id < 1) throw new CrewError('NOT_FOUND', 'No watch with that id. See /watches.');
+    if (!Number.isSafeInteger(id) || id < 1) throw new CrewError('NOT_FOUND', 'No watch with that id. See /watches.', { key: 'err.noWatchId' });
     const gone = tx(() => {
       const w = q('SELECT address, chain FROM watches WHERE id = ? AND member_id = ?').get(id, memberId);
       if (!w) return null;
@@ -519,7 +526,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       pruneWatchState();
       return w;
     });
-    if (!gone) throw new CrewError('NOT_FOUND', 'No watch with that id. See /watches.');
+    if (!gone) throw new CrewError('NOT_FOUND', 'No watch with that id. See /watches.', { key: 'err.noWatchId' });
     audit('watch.remove', memberId);
     return true;
   }
@@ -550,6 +557,19 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   }
   /** Wallet Watch: the Telegram chat to send a member's alerts to (number), or null. */
   const memberChat = (memberId) => { const r = q('SELECT chat_id FROM members WHERE id = ?').get(String(memberId)); return r ? Number(r.chat_id) : null; };
+  /** The member's language for notices and alerts: 'en' (also unknown members), 'zh' or 'ko'. */
+  const memberLang = (memberId) => { const r = q('SELECT lang FROM members WHERE id = ?').get(String(memberId)); return LANG_OK.has(r?.lang) ? r.lang : 'en'; };
+  /**
+   * Keeps the language of an existing member in step with their Telegram app (language_code of their last message).
+   * Never makes a member row. English is stored as NULL. -> true when it changed.
+   */
+  function setMemberLang(memberId, lang) {
+    const v = LANG_OK.has(lang) && lang !== 'en' ? lang : null;
+    const r = q('SELECT lang FROM members WHERE id = ?').get(String(memberId));
+    if (!r || (r.lang ?? null) === v) return false;
+    q('UPDATE members SET lang = ? WHERE id = ?').run(v, String(memberId));
+    return true;
+  }
 
   /* ---------- Wallet Watch poller state, in this same file ---------- */
   /** Every address someone watches (any member, any chain, active or not), lowercase. */
@@ -660,7 +680,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   /** New profile, waiting for moderation. Enforces the per-member maximum and a free slug, in one transaction. */
   function insertProfile({ slug, memberId, name, fingerprint, statement, expiresAt, max }) {
     return tx(() => {
-      if (q('SELECT 1 FROM profiles WHERE slug = ?').get(String(slug))) throw new CrewError('DUPLICATE', 'That name is taken. Pick another one.');
+      if (q('SELECT 1 FROM profiles WHERE slug = ?').get(String(slug))) throw new CrewError('DUPLICATE', 'That name is taken. Pick another one.', { key: 'err.profileTaken' });
       if (Number(q('SELECT COUNT(*) AS n FROM profiles WHERE member_id = ?').get(String(memberId)).n) >= max) throw new CrewError('LIMIT', `A member can have at most ${max} agent profiles (pending ones count). Delete one first: /profile delete <name>.`);
       q("INSERT INTO profiles(slug, member_id, name, fingerprint, statement, expires_at, status, submitted_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)").run(String(slug), String(memberId), String(name), String(fingerprint), String(statement), expiresAt, now());
       audit('profile.submit', String(memberId));
@@ -813,7 +833,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     walletsOf, walletOwner, linkWallet, unlinkWallet, allLinkedWallets, pruneHolding,
     getMove, movesFrom, movesTo, cancelMove, processDueMoves,
     createCode, revokeOpenCodes, isCrewMemberTg, walletVia, getCode, addNonce, getNonce, consumeNonce, forgetNonceAddress,
-    allowanceOf, listWatches, listActiveWatches, addWatch, removeWatch, setOutflowThreshold, pauseBusyWatch, recordAlert, memberChat,
+    allowanceOf, listWatches, listActiveWatches, addWatch, removeWatch, setOutflowThreshold, pauseBusyWatch, recordAlert, memberChat, memberLang, setMemberLang,
     watchState, watchedAddresses, pruneWatchState,
     getFeed, feedOfMember, setFeed, deleteFeed, setFeedNotice, queueAlert, outboxItems, dropOutbox, dropOutboxOfFeed, bumpOutbox, queuedFor, pruneAlerts,
     payCodesOf, claimablePayCodes, reservedPayCodes, addPayCode, usePayCode,

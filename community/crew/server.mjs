@@ -52,6 +52,7 @@ import { DUE_SWEEP_MS, RECHECK_EVERY_MS, RECHECK_RETRY_MS, createRecheckMonitor,
 import { RETENTION_EVERY_MS, openStore } from './lib/store.mjs';
 import { createWatchEngine } from './lib/watch/engine.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
+import { tr } from '../probot/i18n.mjs';
 
 export const VERSION = '1.2.0';
 export const MAX_CONNECTIONS = 256;
@@ -143,21 +144,23 @@ export function createCrewApi(o) {
     if (r.pendingMove && !r.already && o.notify) {
       // the member who holds the wallet is told at once and can keep it during the notice period (/keep)
       const holder = store.getMember(r.pendingMove.from);
-      if (holder) track(o.notify(holder.chatId, moveMessage('notice', { address: r.address, effectiveAt: r.pendingMove.effectiveAt, label: r.label, signToKeep: !!r.pendingMove.signToKeep })));
+      if (holder) track(o.notify(holder.chatId, moveMessage('notice', { address: r.address, effectiveAt: r.pendingMove.effectiveAt, label: r.label, signToKeep: !!r.pendingMove.signToKeep, lang: holder.lang })));
     }
-    if (r.keptFrom && o.notify) { const other = store.getMember(r.keptFrom); if (other) track(o.notify(other.chatId, moveMessage('cancelled', { address: r.address }))); }
+    if (r.keptFrom && o.notify) { const other = store.getMember(r.keptFrom); if (other) track(o.notify(other.chatId, moveMessage('cancelled', { address: r.address, lang: other.lang }))); }
     const member = store.getMember(r.memberId);
     const view = memberView(store, cfg, member, now());
     const chainUnavailable = ev?.ok === false;
     if (o.notify) {
+      // in the member's language (kept on the record; a new member gets the language of the join link's account)
+      const t = tr(member.lang);
       const p = view.pass;
-      const st = r.pendingMove ? moveMessage('incoming', { address: r.address, effectiveAt: r.pendingMove.effectiveAt })
-        : p.state === 'active' ? "<b>You're crew.</b> Crew perks are on: /watch to add wallets."
-          : p.state === 'grace' ? 'Your pass is in its grace period: /status for details.'
-            : chainUnavailable ? 'Robinhood Chain could not be read just now, so your holding is not checked yet. It is checked again within the hour, and /status shows it.'
-              : p.countdownMs !== null ? `Your pass becomes active in about <b>${fmtDuration(p.countdownMs)}</b> if your linked wallets keep holding at least ${p.threshold} $LEEWAY.`
-                : `To become crew, your linked wallets need at least ${p.threshold} $LEEWAY together for ${p.windowHours} hours in a row. /status shows where you are.`;
-      track(o.notify(member.chatId, `${r.already ? 'Wallet already linked' : 'Wallet linked'}: <code>${maskAddr(r.address)}</code> (${r.kind === 'erc1271' ? 'contract wallet' : 'wallet'}).\n${st}`));
+      const st = r.pendingMove ? moveMessage('incoming', { address: r.address, effectiveAt: r.pendingMove.effectiveAt, lang: t.lang })
+        : p.state === 'active' ? t('cw.linked.active')
+          : p.state === 'grace' ? t('cw.linked.grace')
+            : chainUnavailable ? t('cw.linked.chainDown')
+              : p.countdownMs !== null ? t('cw.linked.countdown', { left: fmtDuration(p.countdownMs, t.lang), threshold: p.threshold })
+                : t('cw.linked.needs', { threshold: p.threshold, hours: p.windowHours });
+      track(o.notify(member.chatId, t('cw.linked', { what: t(r.already ? 'cw.linked.already' : 'cw.linked.new'), wallet: maskAddr(r.address), kind: t(r.kind === 'erc1271' ? 'cw.linked.contract' : 'cw.linked.wallet'), status: st })));
     }
     return {
       ok: true, wallet: maskAddr(r.address), kind: r.kind, already: r.already, pass: view.pass, wallets: view.wallets,
@@ -448,7 +451,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!profiles) return;
     try {
       const r = await profiles.refresh();
-      for (const x of r.expiredPending) { const m = store.getMember(x.memberId); if (m && notify) notify(m.chatId, `Your agent profile ${x.kind === 'new' ? 'submission' : 'update'} <b>${x.slug}</b> expired before review (its statement ran out). Issue a fresh statement and send it again (/profile).`); }
+      for (const x of r.expiredPending) { const m = store.getMember(x.memberId); if (m && notify) notify(m.chatId, tr(m.lang)(x.kind === 'new' ? 'cw.profile.expiredNew' : 'cw.profile.expiredUpd', { slug: x.slug })); }
       if (r.rewritten || r.strays || r.expiredPending.length) log(`profiles refresh ${JSON.stringify({ rewritten: r.rewritten, strays: r.strays, expiredInReview: r.expiredPending.length })}`);
     } catch (e) { console.error(`[crew] profiles refresh failed: ${e.message}`); }
   };

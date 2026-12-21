@@ -18,7 +18,8 @@ import { GENESIS, canonical, escapeHtml as esc, hashOf } from '../../contest/lib
 import { DEAD, RPC, TOKEN, rpc } from '../../burns/snapshot.mjs';
 import { CHAIN_ID, CODE_DIGITS, amountForCode, formatCode, formatTokens, openUsedTxStore, parseTokens, verifyBurn } from '../../payments/verify-burn.mjs';
 import { limiter } from '../../ops/lib/net.mjs';
-import { DAY, DEFAULT_PLANS, NOT_AN_INVESTMENT, onSale, planOnSale, saleState, watchPlans } from '../../radar-bot/lib.mjs';
+import { DAY, DEFAULT_PLANS, onSale, planOnSale, saleState, watchPlans } from '../../radar-bot/lib.mjs';
+import { tr } from '../../probot/i18n.mjs';
 
 /** The service name in radar-bot/plans.json "hostedBy": this service sells only when the file names it. */
 export const SERVICE = 'crew';
@@ -37,7 +38,6 @@ export const BILLING_LIMITS = Object.freeze({
 /** Bounds of a stored quote (the same as plans.json allows; a quote outside them is refused). */
 const QUOTE_BOUNDS = Object.freeze({ minPriceWei: 10n ** 18n, maxPeriodDays: 3650, maxPeriods: 100 });
 /** The owner's way to help with a burn that cannot be matched (docs/RADAR_BOT.md, "A burn that was not accepted"). */
-const NEXT_STEP = 'Keep the transaction hash and write to the Leeway team in the community chat (https://t.me/leewaymcp): the owner can check the burn on chain and add the paid days by hand. The team never DMs first and never asks for a key or a seed phrase.';
 const EXPLORER = 'https://robinhoodchain.blockscout.com';
 const TX_RE = /^0x[0-9a-fA-F]{64}$/;
 const iso = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
@@ -200,37 +200,39 @@ export function createAlertsBilling(o) {
   // codes never end in 0: a wallet that rounds the amount to fewer decimals then never hits another person's code
   // (red team AP-5); a test may inject randomCode, codes ending in 0 are still skipped
   const randomCode = o.randomCode || (() => randomInt(1, 10 ** CODE_DIGITS));
-  const SOLD_ELSEWHERE = 'The paid relay is not sold in this bot: it takes no payment here. Please do not burn anything for it.';
 
-  function plansText() {
+  // every text in the member's language (lang: 'en' | 'zh' | 'ko', probot/i18n); plan names and ids stay as configured
+  function plansText(lang = 'en') {
+    const t = tr(lang);
     const cfg = plansOf(); const state = saleState(cfg, SERVICE);
-    const L = ['<b>Agent alerts without Crew Pass: plans</b>', 'Crew members get the hosted relay included (/crew). Everyone else can pay for it by burning $LEEWAY:'];
-    for (const p of cfg.plans) L.push(`• <b>${esc(p.name)}</b> (<code>${esc(p.id)}</code>): ${planOnSale(cfg, SERVICE, p) ? `${esc(formatTokens(p.priceWei))} $LEEWAY burned per ${esc(p.periodDays)} days` : 'launching soon'}`);
+    const L = [t('bill.plans.head')];
+    for (const p of cfg.plans) L.push(t('bill.plans.item', { name: esc(p.name), id: esc(p.id), price: planOnSale(cfg, SERVICE, p) ? t('bill.plans.price', { amount: esc(formatTokens(p.priceWei)), days: esc(p.periodDays) }) : t('bill.plans.soon') }));
     L.push('');
-    if (state === 'elsewhere') L.push(SOLD_ELSEWHERE);
-    else if (state) L.push('Not on sale yet: the paid relay is launching soon. Nothing can be paid now.');
-    else L.push('Pay with /alerts pay &lt;plan&gt;. The price is in $LEEWAY only; no USD estimate is shown (no reliable on-chain price on Robinhood Chain yet).');
-    L.push('Burned tokens are gone for good: no refunds. The relay code is open source (MIT): you can also run your own for free.');
-    L.push(NOT_AN_INVESTMENT);
+    if (state === 'elsewhere') L.push(t('bill.elsewhere'));
+    else if (state) L.push(t('bill.plans.notYet'));
+    else L.push(t('bill.plans.how'));
+    L.push(t('bill.plans.burned'));
+    L.push(t('bill.notInvestment'));
     return L.join('\n');
   }
 
-  function pay({ tgUserId, chatId }, arg) {
+  function pay({ tgUserId, chatId, lang = 'en' }, arg) {
+    const tx = tr(lang);
     const uid = String(tgUserId); const cfg = plansOf(); const sale = onSale(cfg, SERVICE);
-    if (!sale.length) return saleState(cfg, SERVICE) === 'elsewhere' ? SOLD_ELSEWHERE : 'The paid relay is launching soon: it is not on sale yet, so no payment is accepted. Please do not burn anything for it now. Crew members get agent alerts included (/crew).';
+    if (!sale.length) return saleState(cfg, SERVICE) === 'elsewhere' ? tx('bill.elsewhere') : tx('bill.pay.notOnSale');
     const plan = arg ? planById(String(arg).toLowerCase()) : sale[0];
-    if (!plan) return `Unknown plan. Plans: ${cfg.plans.map((p) => `<code>${esc(p.id)}</code>`).join(', ')}`;
-    if (!planOnSale(cfg, SERVICE, plan)) return `<b>${esc(plan.name)}</b> is launching soon: not on sale yet.`;
+    if (!plan) return tx('bill.pay.unknownPlan', { plans: cfg.plans.map((p) => `<code>${esc(p.id)}</code>`).join(', ') });
+    if (!planOnSale(cfg, SERVICE, plan)) return tx('bill.pay.planSoon', { name: esc(plan.name) });
     const t = now();
     // re-show an open code only while it was issued at today's price (after a price change the old code stays claimable
     // at its own price for a burn already made, and a new code shows the new price)
     let c = openCodes(uid).find((x) => x.plan === plan.id && t < x.expiresAt && quoteOf(x)?.priceWei === plan.priceWei);
     if (!c) {
-      if (openCodes(uid).length >= BILLING_LIMITS.maxOpenCodes) return 'You already have several open payment codes. Use /alerts verify &lt;tx&gt; for a burn you made, or wait for a code to expire (/alerts).';
+      if (openCodes(uid).length >= BILLING_LIMITS.maxOpenCodes) return tx('bill.pay.tooMany');
       const reserved = store.reservedPayCodes(t); // used codes included, until their claim window ends
       let code = null;
       for (let i = 0; i < 100 && code === null; i++) { const k = randomCode(); if (Number.isInteger(k) && k % 10 !== 0 && !reserved.has(k)) code = k; }
-      if (code === null) return 'No payment code is free right now. Please try again later.';
+      if (code === null) return tx('bill.pay.noCode');
       const expiresAt = t + cfg.payment.codeTtlHours * 3600_000;
       const fields = { code, tgUserId: uid, chatId: String(chatId), plan: plan.id, issuedAt: t, expiresAt, claimUntil: expiresAt + cfg.payment.claimGraceDays * DAY, priceWei: plan.priceWei.toString(), periodDays: plan.periodDays, maxPeriods: plan.maxPeriodsPerPayment };
       c = store.addPayCode({ ...fields, quoteMac: quoteMacOf(fields) });
@@ -240,22 +242,22 @@ export function createAlertsBilling(o) {
     if (parseTokens(amount) !== amountForCode(plan.priceWei, c.code)) throw new Error('payment amount mismatch');
     const crewNow = store.isCrew?.(store.getMemberByTg(uid));
     return [
-      ...(crewNow ? ['ℹ️ You have an active Crew Pass: agent alerts are already included (/alerts). You do not need to pay; a burn adds a paid period that only matters if your pass pauses.', ''] : []),
-      `<b>Pay for ${esc(plan.name)}</b>`,
-      `Your payment code: <code>${esc(formatCode(c.code))}</code> (valid until ${esc(iso(c.expiresAt))})`,
+      ...(crewNow ? [tx('bill.pay.crewNote'), ''] : []),
+      tx('bill.pay.title', { name: esc(plan.name) }),
+      tx('bill.pay.code', { code: esc(formatCode(c.code)), when: esc(iso(c.expiresAt)) }),
       '',
-      'Burn <b>exactly</b> this amount of $LEEWAY on Robinhood Chain (chain ID 4663):',
+      tx('bill.pay.burnExactly'),
       `<code>${esc(amount)}</code>`,
-      'to the burn address:',
+      tx('bill.pay.toBurn'),
       `<code>${esc(DEAD)}</code>`,
       '',
-      `Token contract: <code>${esc(TOKEN)}</code>`,
-      `The last ${CODE_DIGITS} decimals are your code: that is how the burn is matched to you. Burning a multiple of the price plus the same code buys several periods (up to ${esc(plan.maxPeriodsPerPayment)}; anything above that is not credited).`,
-      `⚠️ <b>Check all ${CODE_DIGITS} decimals in your wallet before you confirm.</b> Some wallets round the amount (to 4 decimals, for example): a rounded amount does not carry your code, and the burn cannot be matched to you.`,
-      'Then send /alerts verify &lt;transaction hash&gt;.',
+      tx('bill.pay.token', { token: esc(TOKEN) }),
+      tx('bill.pay.decimals', { digits: CODE_DIGITS, max: esc(plan.maxPeriodsPerPayment) }),
+      tx('bill.pay.check', { digits: CODE_DIGITS }),
+      tx('bill.pay.then'),
       '',
-      'Burned tokens are gone for good: no refunds, and a wrong amount or address cannot be undone. Never send to any other address. Payment instructions only ever come from /alerts pay in this chat: never burn because of a relayed or forwarded message. The team never DMs first and never asks for a key or seed phrase.',
-      NOT_AN_INVESTMENT,
+      tx('bill.pay.final'),
+      tx('bill.notInvestment'),
     ].join('\n');
   }
 
@@ -284,13 +286,15 @@ export function createAlertsBilling(o) {
     } finally { release(); }
   }
   /** The reply for a finished check (HTML). */
-  function outcome(uid, r) {
+  function outcome(uid, r, lang = 'en') {
+    const t = tr(lang);
     if (!r.ok) {
-      const L = [`Not accepted: ${esc(r.message)}`];
+      // the reason itself comes from the chain check (payments/verify-burn.mjs) and stays in English
+      const L = [t('bill.v.notAccepted', { why: esc(r.message) })];
       if (r.reason === 'code_mismatch' || r.reason === 'too_small') {
-        L.push(`The last ${CODE_DIGITS} decimals of the burned amount must be your payment code, and the amount at least the price the code shows (some wallets round the decimals). ${NEXT_STEP}`);
+        L.push(t('bill.v.codeHelp', { digits: CODE_DIGITS, next: t('bill.next') }));
       } else if (r.reason === 'too_old' || r.reason === 'code_window') {
-        L.push(`A burn counts only between the moment your code was issued and the end of its claim window (/alerts shows both). ${NEXT_STEP}`);
+        L.push(t('bill.v.windowHelp', { next: t('bill.next') }));
       }
       return L.join('\n');
     }
@@ -302,41 +306,39 @@ export function createAlertsBilling(o) {
     const q = quoteOf(r.matched.rec);
     const over = q && r.amount >= q.priceWei * BigInt(q.maxPeriods + 1);
     return [
-      '<b>Payment accepted</b>',
-      `Burned ${esc(formatTokens(r.amount))} $LEEWAY from <code>${esc(r.payers.join(', '))}</code> (block ${esc(r.blockNumber)}): ${esc(`${EXPLORER}/tx/${r.tx}`)}`,
-      `Agent alerts are paid until <b>${esc(iso(Date.parse(e.until)))}</b> (+${esc(u.days)} days).`,
-      ...(over ? [`Note: the burn covers more than ${esc(q.maxPeriods)} periods, the most one payment buys; ${esc(q.maxPeriods)} were credited, the rest is not.`] : []),
-      'Next: /alerts to connect your server (or check your feed).',
+      t('bill.v.accepted', { amount: esc(formatTokens(r.amount)), payers: esc(r.payers.join(', ')), block: esc(r.blockNumber), url: esc(`${EXPLORER}/tx/${r.tx}`), until: esc(iso(Date.parse(e.until))), days: esc(u.days) }),
+      ...(over ? [t('bill.v.over', { max: esc(q.maxPeriods) })] : []),
+      t('bill.v.next'),
     ].join('\n');
   }
-  const failText = (e) => { log(`alerts billing: verify failed: ${String(e.message).slice(0, 160)}`); return 'I could not read Robinhood Chain right now. Please try again in a few minutes (your payment code stays valid; nothing was used up).'; };
+  const failText = (e, lang = 'en') => { log(`alerts billing: verify failed: ${String(e.message).slice(0, 160)}`); return tr(lang)('bill.v.chainDown'); };
 
   /**
    * /alerts verify <tx>. The chain check runs with short RPC timeouts, at most verifyConcurrency at once, inside a
    * per-user and a global bucket. When it takes longer than waitMs, the reply says so and the result follows as a new
    * message (o.send); the used-tx check-and-add stays synchronous, so one burn is never accepted twice.
    */
-  async function verify({ tgUserId, chatId }, arg) {
-    const uid = String(tgUserId);
-    if (!TX_RE.test(arg)) return 'Send /alerts verify followed by the transaction hash (0x + 64 hex characters).';
+  async function verify({ tgUserId, chatId, lang = 'en' }, arg) {
+    const uid = String(tgUserId); const t = tr(lang);
+    if (!TX_RE.test(arg)) return t('bill.v.usage');
     // only codes with a quote can be paid: while nothing was ever on sale, /alerts pay issues no code
     const mine = openCodes(uid).filter((c) => quoteOf(c));
     if (!mine.length) {
       const st = saleState(plansOf(), SERVICE);
-      if (st === 'elsewhere') return SOLD_ELSEWHERE;
-      if (st) return 'The paid relay is launching soon: no payment is accepted yet.';
-      return openCodes(uid).length ? 'Your payment code is for a plan that is no longer on sale. Send /alerts pay again.' : 'You have no open payment code. Send /alerts pay first, then burn the amount it shows.';
+      if (st === 'elsewhere') return t('bill.elsewhere');
+      if (st) return t('bill.v.soon');
+      return openCodes(uid).length ? t('bill.v.oldPlan') : t('bill.v.noCode');
     }
-    if (verifyLimit.hit(uid)) return 'Too many checks. Please wait a few minutes.';
-    if (verifyAll.hit('all') || waiting.length >= BILLING_LIMITS.verifyQueue) return 'Many payment checks are running right now. Please try again in a few minutes (your payment code stays valid).';
-    const p = check(uid, arg, mine).then((r) => outcome(uid, r), failText);
+    if (verifyLimit.hit(uid)) return t('bill.v.tooMany');
+    if (verifyAll.hit('all') || waiting.length >= BILLING_LIMITS.verifyQueue) return t('bill.v.busy');
+    const p = check(uid, arg, mine).then((r) => outcome(uid, r, lang), (e) => failText(e, lang));
     if (!o.send) return p;
     let timer;
     const late = new Promise((r) => { timer = setTimeout(() => r(null), waitMs); });
     const first = await Promise.race([p, late]).finally(() => clearTimeout(timer));
     if (first !== null) return first;
     p.then((text) => o.send(String(chatId), text)).catch((e) => log(`alerts billing: result message failed: ${String(e.message).slice(0, 120)}`));
-    return 'Checking your burn on Robinhood Chain: the chain is slow right now. I send the result here as soon as the check is done (nothing else to do).';
+    return t('bill.v.slow');
   }
 
   /** Owner: /alerts grant <telegram user id> <days> (beta testers). Recorded in the ledger as type grant. */
@@ -347,17 +349,20 @@ export function createAlertsBilling(o) {
     return `Granted ${esc(m[2])} days of agent alerts to ${esc(m[1])}: paid until ${esc(iso(Date.parse(e.until)))}.`;
   }
 
-  /** Lines for /alerts: the burn-paid period and open codes. */
-  function statusLines(tgUserId) {
+  /** Lines for /alerts: the burn-paid period and open codes. opts.lang: the language; opts.paid false leaves the period out. */
+  function statusLines(tgUserId, { lang = 'en', paid = true } = {}) {
+    const t = tr(lang);
     const L = []; const u = activeUntil(tgUserId);
-    if (u) L.push(`Burn-paid period: until <b>${esc(iso(u))}</b>.`);
-    for (const c of openCodes(tgUserId)) { const q = quoteOf(c); L.push(`Open payment code <code>${esc(formatCode(c.code))}</code> (${esc(c.plan)}${q ? `, ${esc(formatTokens(q.priceWei))} $LEEWAY per period` : ''}): burn by ${esc(iso(c.expiresAt))}, verify by ${esc(iso(c.claimUntil))}.`); }
-    if (L.length) L.push(NOT_AN_INVESTMENT); // every line that shows a price or a paid period says it (red team AP-10)
+    if (u && paid) L.push(t('bill.st.paid', { when: esc(iso(u)) }));
+    for (const c of openCodes(tgUserId)) { const q = quoteOf(c); L.push(t('bill.st.code', { code: esc(formatCode(c.code)), plan: esc(c.plan), price: q ? t('bill.st.price', { amount: esc(formatTokens(q.priceWei)) }) : '', burnBy: esc(iso(c.expiresAt)), verifyBy: esc(iso(c.claimUntil)) })); }
+    if (L.length) L.push(t('bill.notInvestment')); // every line that shows a price or a paid period says it (red team AP-10)
     return L;
   }
+  /** Has this Telegram user an open payment code? (/delete warns that it goes with the data) */
+  const hasOpenCode = (tgUserId) => openCodes(tgUserId).length > 0;
 
   /** Has this Telegram user a running paid period or an open payment code? (they keep /alerts after the switch goes off) */
   const engaged = (tgUserId) => activeUntil(tgUserId) > 0 || openCodes(tgUserId).length > 0;
 
-  return { activeUntil, engaged, plansText, pay, verify, grant, statusLines, repair, ready, onSale: () => onSale(plansOf(), SERVICE).length > 0, saleState: () => saleState(plansOf(), SERVICE), files, verifyLedger: () => verifyLedger(files.subs, ledgerKey), keyed: !!ledgerKey };
+  return { activeUntil, engaged, hasOpenCode, plansText, pay, verify, grant, statusLines, repair, ready, onSale: () => onSale(plansOf(), SERVICE).length > 0, saleState: () => saleState(plansOf(), SERVICE), files, verifyLedger: () => verifyLedger(files.subs, ledgerKey), keyed: !!ledgerKey };
 }

@@ -36,7 +36,7 @@ export const PROFILE_TYPE = 'leeway.agent.profile';
 export const BADGE_LABEL = 'Guarded by Leeway';
 export const BADGE_STATES = Object.freeze({ verified: '#2ea043', expired: '#8b8b95', invalid: '#d1453b' });
 
-export class ProfileError extends Error { constructor(code, message) { super(message); this.code = code; } }
+export class ProfileError extends Error { constructor(code, message, i18n = null) { super(message); this.code = code; if (i18n) this.i18n = i18n; } } // i18n: probot/i18n.mjs errText
 
 /* ---------------- names ---------------- */
 const LEET = { 0: 'o', 1: 'i', 2: 'z', 3: 'e', 4: 'a', 5: 's', 6: 'b', 7: 't', 8: 'b', 9: 'g' };
@@ -66,22 +66,25 @@ export function loadDenylist(file = DEFAULT_DENYLIST) {
   return { reserved: new Set(list('reserved')), brands: list('brands'), words: new Set(list('words')), risky: list('risky') };
 }
 
-/** null when the slug and display name may go to review, else the reason (plain text). */
-export function nameProblem(slug, name, deny) {
-  if (!SLUG_RE.test(String(slug))) return 'The profile name (slug) must be 3 to 32 characters: a-z, 0-9 and single hyphens, not at either end. Example: research-agent';
-  if (typeof name !== 'string' || !NAME_RE.test(name) || / {2}/.test(name) || !/[A-Za-z]/.test(name)) return 'The display name must be 2 to 40 characters of plain English letters, digits, spaces and . \' & + ( ) _ -, with at least one letter.';
-  if (deny.reserved.has(slug.replace(/-/g, ''))) return `"${slug}" is reserved. Pick another name.`;
+/** null when the slug and display name may go to review, else the reason: { text (English), i18n: { key, params } }. */
+export function nameIssue(slug, name, deny) {
+  const why = (text, key, params) => ({ text, i18n: { key, ...(params && { params }) } });
+  if (!SLUG_RE.test(String(slug))) return why('The profile name (slug) must be 3 to 32 characters: a-z, 0-9 and single hyphens, not at either end. Example: research-agent', 'err.nameSlug');
+  if (typeof name !== 'string' || !NAME_RE.test(name) || / {2}/.test(name) || !/[A-Za-z]/.test(name)) return why('The display name must be 2 to 40 characters of plain English letters, digits, spaces and . \' & + ( ) _ -, with at least one letter.', 'err.nameDisplay');
+  if (deny.reserved.has(slug.replace(/-/g, ''))) return why(`"${slug}" is reserved. Pick another name.`, 'err.nameReserved', { slug });
   for (const text of [slug, name]) {
     const sp = spellings(text);
     const brand = deny.brands.find((b) => sp.some((s) => s.includes(b)));
-    if (brand) return 'Names that contain a brand, a project or a person are refused (impersonation). Pick a name of your own.';
+    if (brand) return why('Names that contain a brand, a project or a person are refused (impersonation). Pick a name of your own.', 'err.nameBrand');
     const risky = deny.risky.find((r) => sp.some((s) => s.includes(r)));
-    if (risky) return `Names containing "${risky}" are refused, even inside another word: they can pass for an official account or a promise. Pick another name.`;
+    if (risky) return why(`Names containing "${risky}" are refused, even inside another word: they can pass for an official account or a promise. Pick another name.`, 'err.nameRisky', { word: risky });
     const word = tokensOf(text).find((t) => deny.words.has(t));
-    if (word) return `Names with words like "${word}" are refused: they can pass for an official account or a promise. Pick another name.`;
+    if (word) return why(`Names with words like "${word}" are refused: they can pass for an official account or a promise. Pick another name.`, 'err.nameWord', { word });
   }
   return null;
 }
+/** null when the slug and display name may go to review, else the reason (plain English text). */
+export const nameProblem = (slug, name, deny) => nameIssue(slug, name, deny)?.text ?? null;
 
 /* ---------------- statements ---------------- */
 export const nodeAdapters = Object.freeze({
@@ -248,7 +251,7 @@ export function createProfiles(o) {
   /** At most submitPerDay submissions and updates a day per Telegram user, kept in crew.db (survives a restart). */
   function limitSubmit(tgUserId) {
     const h = crypto.createHash('sha256').update(`leeway-crew-profile-limit:${tgUserId}`).digest('hex');
-    if (!store.takeSubmitSlot(h, PROFILE_LIMITS.submitPerDay, 24 * 3600_000)) throw new ProfileError('LIMIT', `At most ${PROFILE_LIMITS.submitPerDay} profile submissions a day. Please try again tomorrow.`);
+    if (!store.takeSubmitSlot(h, PROFILE_LIMITS.submitPerDay, 24 * 3600_000)) throw new ProfileError('LIMIT', `At most ${PROFILE_LIMITS.submitPerDay} profile submissions a day. Please try again tomorrow.`, { key: 'err.profileLimitDay', params: { n: String(PROFILE_LIMITS.submitPerDay) } });
   }
 
   /** Writes the profile JSON and its badge for a published profile. -> badge status */
@@ -281,10 +284,10 @@ export function createProfiles(o) {
    */
   async function submit({ member, slug, name, raw }) {
     const s = String(slug || '').toLowerCase(); const n = String(name || '').trim();
-    const why = nameProblem(s, n, denylist());
-    if (why) throw new ProfileError('NAME', why);
-    if (store.getProfile(s)) throw new ProfileError('DUPLICATE', 'That name is taken. Pick another one.');
-    if (store.profilesOf(member.id).length >= PROFILE_LIMITS.perMember) throw new ProfileError('LIMIT', `A member can have at most ${PROFILE_LIMITS.perMember} agent profiles (pending ones count). Delete one first: /profile delete <name>.`);
+    const why = nameIssue(s, n, denylist());
+    if (why) throw new ProfileError('NAME', why.text, why.i18n);
+    if (store.getProfile(s)) throw new ProfileError('DUPLICATE', 'That name is taken. Pick another one.', { key: 'err.profileTaken' });
+    if (store.profilesOf(member.id).length >= PROFILE_LIMITS.perMember) throw new ProfileError('LIMIT', `A member can have at most ${PROFILE_LIMITS.perMember} agent profiles (pending ones count). Delete one first: /profile delete <name>.`, { key: 'err.profileMax', params: { n: String(PROFILE_LIMITS.perMember) } });
     limitSubmit(member.tgUserId);
     const check = await checkStatement(raw, { now: now() });
     if (!check.ok) throw new ProfileError('STATEMENT', check.error);
@@ -292,7 +295,7 @@ export function createProfiles(o) {
       const profile = store.insertProfile({ slug: s, memberId: member.id, name: n, fingerprint: check.fingerprint, statement: JSON.stringify(check.env), expiresAt: check.expiresAt, max: PROFILE_LIMITS.perMember });
       store.noteProfileId(profile.slug, check.payload.id);
       return { profile, check, review: reviewCode(profile.statement) };
-    } catch (e) { if (e instanceof CrewError) throw new ProfileError(e.code, e.message); throw e; }
+    } catch (e) { if (e instanceof CrewError) throw new ProfileError(e.code, e.message, e.i18n); throw e; }
   }
 
   /**
@@ -302,16 +305,16 @@ export function createProfiles(o) {
    */
   async function update({ member, slug, raw }) {
     const p = store.getProfile(String(slug || '').toLowerCase());
-    if (!p || p.memberId !== member.id) throw new ProfileError('NOT_FOUND', 'You have no profile with that name. /profile lists yours.');
+    if (!p || p.memberId !== member.id) throw new ProfileError('NOT_FOUND', 'You have no profile with that name. /profile lists yours.', { key: 'err.profileNone' });
     limitSubmit(member.tgUserId);
     const check = await checkStatement(raw, { now: now(), pinnedKey: p.fingerprint });
     if (!check.ok) throw new ProfileError('STATEMENT', check.error);
     const cur = JSON.parse(p.statement).payload;
-    if (check.payload.subject.agent_id !== cur.subject.agent_id) throw new ProfileError('STATEMENT', `This statement is for agent "${String(check.payload.subject.agent_id).slice(0, 60)}", the profile shows agent "${String(cur.subject.agent_id).slice(0, 60)}". Submit a new profile for another agent.`);
-    if (check.payload.id === cur.id) throw new ProfileError('STATEMENT', 'That is the statement the profile already shows. Issue a fresh one (leeway-mcp verified issue) and send it.');
+    if (check.payload.subject.agent_id !== cur.subject.agent_id) throw new ProfileError('STATEMENT', `This statement is for agent "${String(check.payload.subject.agent_id).slice(0, 60)}", the profile shows agent "${String(cur.subject.agent_id).slice(0, 60)}". Submit a new profile for another agent.`, { key: 'err.profileOtherAgent', params: { agent: String(check.payload.subject.agent_id).slice(0, 60), current: String(cur.subject.agent_id).slice(0, 60) } });
+    if (check.payload.id === cur.id) throw new ProfileError('STATEMENT', 'That is the statement the profile already shows. Issue a fresh one (leeway-mcp verified issue) and send it.', { key: 'err.profileSame' });
     // an id this profile ever carried is refused: an approval can never be steered onto a swapped statement (AO P2-4)
-    if (store.profileIdSeen(p.slug, check.payload.id)) throw new ProfileError('STATEMENT', 'That statement id was already used for this profile. Issue a fresh statement (leeway-mcp verified issue) and send it.');
-    if (Date.parse(check.payload.issued_at) < Date.parse(cur.issued_at)) throw new ProfileError('STATEMENT', 'That statement is older than the one the profile shows.');
+    if (store.profileIdSeen(p.slug, check.payload.id)) throw new ProfileError('STATEMENT', 'That statement id was already used for this profile. Issue a fresh statement (leeway-mcp verified issue) and send it.', { key: 'err.profileIdSeen' });
+    if (Date.parse(check.payload.issued_at) < Date.parse(cur.issued_at)) throw new ProfileError('STATEMENT', 'That statement is older than the one the profile shows.', { key: 'err.profileOlder' });
     const statement = JSON.stringify(check.env);
     store.noteProfileId(p.slug, check.payload.id);
     if (p.status === 'pending') { store.updateProfileStatement(p.slug, { statement, expiresAt: check.expiresAt, pending: false }); return { profile: store.getProfile(p.slug), check, mode: 'replaced-pending', review: reviewCode(statement) }; }
@@ -363,7 +366,7 @@ export function createProfiles(o) {
   /** Member: delete one of their profiles (pending or published): files and record at once. */
   function remove(member, slug) {
     const p = store.getProfile(String(slug || '').toLowerCase());
-    if (!p || p.memberId !== member.id) throw new ProfileError('NOT_FOUND', 'You have no profile with that name. /profile lists yours.');
+    if (!p || p.memberId !== member.id) throw new ProfileError('NOT_FOUND', 'You have no profile with that name. /profile lists yours.', { key: 'err.profileNone' });
     removeFiles(p.slug); store.deleteProfile(p.slug);
     return p;
   }
@@ -432,5 +435,5 @@ export function createProfiles(o) {
     return out;
   }
 
-  return { submit, update, approve, reject, takedown, remove, removeAllOf, queue, refresh, dropLinks, urls, writeFiles, files, dir, reviewCode, nameProblem: (s, n) => nameProblem(s, n, denylist()) };
+  return { submit, update, approve, reject, takedown, remove, removeAllOf, queue, refresh, dropLinks, urls, writeFiles, files, dir, reviewCode, nameProblem: (s, n) => nameProblem(s, n, denylist()), nameIssue: (s, n) => nameIssue(s, n, denylist()) };
 }

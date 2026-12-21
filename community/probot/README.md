@@ -217,6 +217,9 @@ saving the state file).
   broadcasts, no DMs, no greeting when added to a group. The exceptions are the buy feed, which posts only to the group
   chats listed in `PROBOT_BUY_CHATS` (through the same single call site), and the chat guard, which acts only in the group
   chats listed in `PROBOT_GUARD_CHATS` (its own gate) and may notify `CREW_OWNER_ID` (staff-like names, `/guard off`).
+- Languages: every answer is in the language of the user it answers (Telegram's `from.language_code`: zh* -> Simplified
+  Chinese, ko* -> Korean, anything else -> English; in groups, the sender's), read from the update and never stored.
+  Texts: `i18n.mjs` and `i18n/` (docs/telegram/BOT.md "Languages"); the menu is set in all three languages at start.
 - Never asks for a seed phrase, a key or a payment; `/start` and `/faq` say that admins never DM first. A private message
   that looks like a seed phrase or a private key gets a warning to delete it; its text is never logged.
 - Groups: commands (`/burns`, `/burns@LeewayProBot`; a command for another bot is ignored) and mentions only; unknown

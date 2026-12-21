@@ -148,11 +148,11 @@ export function createLinker({ store, cfg, verifier, exclusions, now = Date.now,
   };
 
   /** A one-time join link for a Telegram user (the bot calls this for /crew). label: accountLabel(msg.from). */
-  function issueCode(tgUserId, chatId, label = null) {
+  function issueCode(tgUserId, chatId, label = null, lang = null) {
     open();
     const code = newCode();
-    try { const { expiresAt } = store.createCode(tgUserId, chatId, codeHashOf(code), label); return { code, url: `${JOIN_URL}?c=${code}`, expiresAt }; } catch (e) {
-      if (e instanceof CrewError) fail(429, 'too_many_codes', e.message);
+    try { const { expiresAt } = store.createCode(tgUserId, chatId, codeHashOf(code), label, lang); return { code, url: `${JOIN_URL}?c=${code}`, expiresAt }; } catch (e) {
+      if (e instanceof CrewError) throw Object.assign(new LinkError(429, 'too_many_codes', e.message), e.i18n ? { i18n: e.i18n } : {});
       throw e;
     }
   }
