@@ -27,7 +27,14 @@ if (process.argv[2] === '--child') {
   const dir = process.argv[3];
   const log = path.join(dir, 'ledger.jsonl');
   const MB = (b) => Math.round(b / 1e4) / 100;
-  const mem = () => { globalThis.gc(); globalThis.gc(); const m = process.memoryUsage(); return { heap: m.heapUsed, ext: m.external }; };
+  // V8 releases a dead Buffer's memory (the ledger read buffers) in a sweep it finishes on an event loop turn: read
+  // right after gc() in synchronous code, `external` still counted a freed 13 MB buffer in about 1 run in 15 on Linux
+  const mem = async () => {
+    for (let i = 0; i < 3; i++) { globalThis.gc(); await new Promise((r) => setTimeout(r, 25)); }
+    globalThis.gc();
+    const m = process.memoryUsage();
+    return { heap: m.heapUsed, ext: m.external };
+  };
   // the ledger: K forged lines, chained the way any process that can write the file can chain them
   let prev = '0'.repeat(64), size = 0;
   const ids = [];
@@ -50,7 +57,7 @@ if (process.argv[2] === '--child') {
     fs.writeFileSync(path.join(dir, 'ledger.head.json'), JSON.stringify({ seq: K, hash: prev, at: new Date().toISOString() }));
   }
   const P = await import(srcUrl('policy.js'));
-  const m0 = mem();
+  const m0 = await mem();
   const t0 = performance.now();
   const first = P.ledgerChainState();
   const tFirst = performance.now() - t0;
@@ -64,7 +71,7 @@ if (process.argv[2] === '--child') {
   })();
   // a second read of everything (the memo and the cache in use, as on every decision page) must not grow it either
   P.ledgerPasskeys({ only: new Set() }); P.ledgerDecisionsOf(ids); P.ledgerLive().entriesFrom(K - 5);
-  const m1 = mem();
+  const m1 = await mem();
   process.stdout.write(`RESULT ${JSON.stringify({ ...results, file: MB(size), heap: MB(m1.heap - m0.heap), ext: MB(m1.ext - m0.ext), firstMs: Math.round(tFirst) })}\n`);
   process.exit(0);
 }
