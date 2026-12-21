@@ -546,6 +546,9 @@ function moveAside(file, aside, lines, drop) {
   try {
     const st = lstat(aside);
     if (st && (st.isSymbolicLink() || !st.isFile())) throw new Error(`${aside} is ${notPlain(st)}`);
+    // a file made read-only is left as it is on every platform: on Linux and macOS the rename below would replace it
+    // anyway (a read-only file in a writable folder), and with mode 600, so only Windows kept it (Linux CI, 1.5.3)
+    fs.accessSync(file, fs.constants.W_OK);
     original = fs.readFileSync(file, 'utf8');
     replace(text(keep));
   } catch (e) { return { ok: false, error: err(e) }; }

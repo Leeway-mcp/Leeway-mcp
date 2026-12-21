@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { anchorDirs } from '../src/anchorstore.js';
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-agentproof-'));
 const SRC = path.resolve('src');
@@ -57,7 +58,7 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   const H = home('limits');
   let s = await serve(H.env);
   const recs = ownerRecords(H);
-  check('first start: the owner state is anchored next to the ledger, with its copy outside the state folder', recs.length === 1 && recs[0].kind === 'anchor' && recs[0].state.limits.dailyLimitUsd === 50 && fs.readdirSync(path.join(H.h, 'AppData', 'Local', 'leeway-mcp')).some((f) => /^anchor-/.test(f)), JSON.stringify(recs[0]?.state?.limits ?? recs).slice(0, 200));
+  check('first start: the owner state is anchored next to the ledger, with its copy outside the state folder', recs.length === 1 && recs[0].kind === 'anchor' && recs[0].state.limits.dailyLimitUsd === 50 && fs.readdirSync(anchorDirs(H.h)[0]).some((f) => /^anchor-/.test(f)), JSON.stringify(recs[0]?.state?.limits ?? recs).slice(0, 200));
   check('first start writes one ledger entry: owner_state_anchored, carrying the owner state head (the ledger corroborates the owner state file)', ledgerLines(H).length === 1 && ledgerLines(H)[0].kind === 'owner_state_anchored' && /^[0-9a-f]{64}$/.test(ledgerLines(H)[0].target) && s.budget?.dailyLimitUsd === 50, `${ledgerLines(H).length} entries`);
   s = await serve({ ...H.env, LEEWAY_DAILY_LIMIT_USD: '5000', LEEWAY_PER_TX_LIMIT_USD: '1000', LEEWAY_REQUIRE_APPROVAL: 'false' });
   check('the agent raises the limits in its client config and restarts: the anchored limits stay in force', s.budget?.dailyLimitUsd === 50 && s.budget?.perTxLimitUsd === 25, JSON.stringify(s.budget ?? s.err).slice(0, 200));
