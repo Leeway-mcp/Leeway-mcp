@@ -389,10 +389,16 @@ export function findMnemonics(text, { exactOnly = false } = {}) {
       let lead = 0, trail = 0;
       while (lead < 3 && lead < run.length && NAMING_WORDS.has(run[lead].w)) lead++;
       while (trail < 3 && run.length - trail - 1 > lead && NAMING_WORDS.has(run[run.length - 1 - trail].w)) trail++;
-      const core = run.slice(lead, run.length - trail).map((x) => x.w);
-      let found = null;
-      if (SIZES.includes(core.length) && bip39Valid(core)) found = core;
-      else if (!exactOnly) {
+      // every naming word is on the BIP-39 list too, so one at an end may be the phrase's own first or last word
+      // ("secret …", "… seed": about 1 phrase in 150): fewer of them taken off are tried as well, most taken off first
+      let core = null, found = null;
+      for (let a = lead; a >= 0 && !found; a--) {
+        for (let b = trail; b >= 0 && !found; b--) {
+          const w = run.slice(a, run.length - b).map((x) => x.w);
+          if (SIZES.includes(w.length) && bip39Valid(w)) { core = found = w; lead = a; trail = b; }
+        }
+      }
+      if (!found && !exactOnly) {
         const words = run.map((x) => x.w);
         // a phrase is at most 24 words: in a longer run only its first and last 48 words are searched, so a file of
         // nothing but word-list words costs linear time, not a checksum per window

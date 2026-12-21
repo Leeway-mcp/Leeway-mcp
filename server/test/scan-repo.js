@@ -541,6 +541,14 @@ check('the machine scan still refuses SARIF and --sarif without --repo', cli(['-
     check('AS P2-1: alone on its line with nothing naming it: high (LW003); among other words with nothing naming it: not reported', sev(`"${ph}",`) === 'high' && sev(`we like ${ph} today`) === null);
     let valid24; do { valid24 = rand(24); } while (!core.bip39Valid(valid24));
     check('AS P2-1: a valid 24-word run is critical on its own; a public test phrase stays low (LW004)', sev(`notes: ${valid24.join(' ')}. end`) === 'critical' && core.scanLine('test test test test test test test test test test test junk')[0]?.kind === 'public-test-key');
+    // a phrase whose own first or last word names it (secret, seed, key: all on the word list) is still found: the
+    // naming words taken off an end were the phrase's own (about 1 random phrase in 150 was missed, a random failure
+    // of the check above)
+    const withEnds = (k, first, last) => { for (;;) { const w = rand(k); if (first) w[0] = first; if (last) w[k - 1] = last; if (core.bip39Valid(w)) return w.join(' '); } };
+    const s24 = withEnds(24, 'secret', null), e24 = withEnds(24, null, 'seed'), k12 = withEnds(12, 'key', null);
+    check('AS P2-1: a valid phrase starting or ending with a naming word (secret …, … seed) is found: 24 words critical, 12 words alone on a line high, critical under "mnemonic"',
+      sev(`notes: ${s24}. end`) === 'critical' && sev(`notes: ${e24}. end`) === 'critical' && sev(`"${k12}",`) === 'high' && sev(`mnemonic: ${k12}`) === 'critical' && core.scanLine(`"${k12}",`).find((h) => h.kind === 'seed-phrase')?.secret === k12,
+      `${sev(`notes: ${s24}. end`)} ${sev(`notes: ${e24}. end`)} ${sev(`"${k12}",`)} ${sev(`mnemonic: ${k12}`)}`);
     check('AS P2-1: under a key-like name a phrase stays critical; under another name only an exact phrase counts, as high', core.detectSecretValue(ph, { name: 'MNEMONIC' })?.severity === 'critical' && core.detectSecretValue(ph, { name: 'TAGS' })?.severity === 'high' && core.detectSecretValue(`${ph} more words here`, { name: 'TAGS' }) === null);
     check('AS P2-1: LW002 precision is medium (SARIF)', RULES.find((x) => x.id === 'LW002').precision === 'medium');
     const p7 = mk('p7', { 'README.md': `---\ntitle: Agent payments guide\ntags: [${tags.join(', ')}]\n---\n` });
