@@ -454,20 +454,38 @@ const A1 = 'ABCDEF0123456789';
   // the loops stop on their own when STOP2 appears, between two calls: a process killed in the middle of a ledger write
   // would leave its lock behind for the next test (red team AK-1)
   const STOP2 = path.join(ROOT, 'new2-stop');
-  const loops = Array.from({ length: 6 }, (_, j) => spawn(process.execPath, ['--input-type=module', '-e', `const fs = await import('node:fs'); const I = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'idempotency.js')).href)}); const s = I.firewallScope('evil', 'evil'); for (let i = 0; !fs.existsSync(${JSON.stringify(STOP2)}); i++) await I.withIdempotency({ key: 'y${j}x' + i, scope: s, tool: 't', params: {} }, async () => ({ status: 'sent' }));`], { env: process.env, stdio: 'ignore' }));
+  // Each loop counts what the refused path touches: writes of the store's lock file (taking it, or waiting for it) and
+  // listings of the store folder (a scan), and writes them to its report when it stops. Those counts are the claim; the
+  // other agents' time is shown but not checked: on Linux their fsync waits for the journal the refused calls' ledger
+  // lines fill (ext4), so it measures the file system, not the lock (p95 over 800 ms on a busy machine, no lock taken)
+  const LOCK = path.join(ENV.LEEWAY_IDEMPOTENCY, '.lock');
+  const report = (j) => path.join(ROOT, `new2-loop-${j}.json`);
+  const loops = Array.from({ length: 6 }, (_, j) => spawn(process.execPath, ['--input-type=module', '-e', `const { default: fs } = await import('node:fs'); const path = await import('node:path'); const n = { locks: 0, scans: 0, calls: 0 }; const wf = fs.writeFileSync, rd = fs.readdirSync; fs.writeFileSync = function (p, ...a) { if (path.resolve(String(p)) === ${JSON.stringify(path.resolve(LOCK))}) n.locks++; return wf.call(this, p, ...a); }; fs.readdirSync = function (p, ...a) { if (path.resolve(String(p)) === ${JSON.stringify(path.resolve(ENV.LEEWAY_IDEMPOTENCY))}) n.scans++; return rd.call(this, p, ...a); }; const I = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'idempotency.js')).href)}); const s = I.firewallScope('evil', 'evil'); for (let i = 0; !fs.existsSync(${JSON.stringify(STOP2)}); i++) { await I.withIdempotency({ key: 'y${j}x' + i, scope: s, tool: 't', params: {} }, async () => ({ status: 'sent' })); n.calls++; } wf(${JSON.stringify(report(j))}, JSON.stringify(n));`], { env: process.env, stdio: 'ignore' }));
   await new Promise((r) => setTimeout(r, 1500));
+  // the other agents' calls: how often they found the lock taken (each try that fails waits 10 ms)
+  let victimBusy = 0;
+  const wfMain = fs.writeFileSync;
+  fs.writeFileSync = function (p, d, o, ...rest) {
+    try { return wfMain.call(this, p, d, o, ...rest); } catch (e) { if (p === LOCK && o?.flag === 'wx' && e.code === 'EEXIST') victimBusy++; throw e; }
+  };
   const times = [];
   let threw = 0;
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 50));
-    const t = Date.now();
-    try { await I.withIdempotency({ key: `victim-${i}`, scope: I.toolScope('victim'), tool: 't', params }, async () => ({ status: 'sent', tx_hash: '0x1' })); times.push(Date.now() - t); } catch { threw++; }
-  }
+  try {
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const t = Date.now();
+      try { await I.withIdempotency({ key: `victim-${i}`, scope: I.toolScope('victim'), tool: 't', params }, async () => ({ status: 'sent', tx_hash: '0x1' })); times.push(Date.now() - t); } catch { threw++; }
+    }
+  } finally { fs.writeFileSync = wfMain; }
   fs.writeFileSync(STOP2, '');
   const loopsStopped = await stopAll(loops);
+  const reports = loops.map((_, j) => { try { return JSON.parse(fs.readFileSync(report(j), 'utf8')); } catch { return null; } });
+  const sum = (k) => reports.reduce((a, r) => a + (r?.[k] ?? 0), 0);
   times.sort((a, b) => a - b);
   const p95 = times[Math.floor(times.length * 0.95) - 1] ?? Infinity;
-  check(`NEW-2: a scope at its quota is refused without a scan (${oneRefusal} ms), and with 6 refusal loops the other agents' p95 stays under 500 ms`, r0.idempotency?.state === 'store_full' && oneRefusal < 100 && threw === 0 && p95 < 500 && loopsStopped, `p95 ${p95} ms, max ${times[times.length - 1]} ms, threw ${threw}${loopsStopped ? '' : ', a loop did not stop when asked'}`);
+  check(`NEW-2: a scope at its quota is refused without a scan (${oneRefusal} ms); 6 refusal loops (${sum('calls')} refused calls) never take the lock or scan, and the other agents' calls never wait for the lock (p95 ${p95} ms, not checked: file system time)`,
+    r0.idempotency?.state === 'store_full' && oneRefusal < 100 && threw === 0 && loopsStopped && reports.every(Boolean) && sum('calls') >= 60 && sum('locks') === 0 && sum('scans') === 0 && victimBusy === 0,
+    `refused calls ${sum('calls')}, lock writes ${sum('locks')}, scans ${sum('scans')}, other agents found the lock taken ${victimBusy} time(s), threw ${threw}, max ${times[times.length - 1]} ms${loopsStopped ? '' : ', a loop did not stop when asked'}${reports.every(Boolean) ? '' : ', a loop wrote no report'}`);
   for (const ff of evilFiles) fs.rmSync(ff, { force: true });
   I.maintainForTest(evil);
 
