@@ -77,7 +77,8 @@ r = await vb(profile(statement({ edit: (e) => { e.payload.limits.daily_usd = 500
 check('a payload changed after signing → INVALID (signature), no summary', r.status === 'INVALID' && /signature/.test(r.reason) && r.summary === null, r.reason.slice(0, 80));
 r = await vb(profile(statement(), { fingerprint: newKey().fingerprint }), 'demo-agent', { now: NOW });
 check('a statement signed by another key than the one the profile was approved with → INVALID (issuer, pinned)', r.status === 'INVALID' && /issuer: .*not by the expected key/.test(r.reason) && r.summary === null, r.reason.slice(0, 100));
-r = await vb(profile(statement({ edit: (e) => { e.payload.issuer.fingerprint = 'AA:' + e.payload.issuer.fingerprint.slice(3); } })), 'demo-agent', { now: NOW });
+// another first byte than the key's own (a random key's fingerprint starts with AA: once in 256 runs)
+r = await vb(profile(statement({ edit: (e) => { const fp = e.payload.issuer.fingerprint; e.payload.issuer.fingerprint = (fp.startsWith('AA:') ? 'BB:' : 'AA:') + fp.slice(3); } })), 'demo-agent', { now: NOW });
 check('a fingerprint that does not match the key → INVALID (issuer)', r.status === 'INVALID' && /issuer/.test(r.reason), r.reason.slice(0, 80));
 r = await vb(profile(good, { slug: 'other-agent' }), 'demo-agent', { now: NOW });
 check('a profile document for another name than the link → INVALID before any signature check', r.status === 'INVALID' && /another name/.test(r.reason) && r.checks.length === 0, r.reason);
