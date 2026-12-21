@@ -11,7 +11,7 @@ import os from 'node:os';
 import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createWalletClient, keccak256, parseTransaction, parseEther, toHex } from 'viem';
@@ -552,7 +552,17 @@ const ENV = {
 };
 // the CLI approve, as the owner would run it (no owner key in this test: the CLI is the owner channel)
 const cliEnv = () => { const e = Object.fromEntries(Object.entries(process.env).filter(([k]) => (!k.startsWith('LEEWAY_') || k === 'LEEWAY_UNKEYED_OWNER'))); return { ...e, ...ENV }; };
-const approve = (id) => spawnSync(process.execPath, [SERVER, 'approve', id], { env: cliEnv(), encoding: 'utf8', timeout: 30000 });
+// Asynchronous, so the event loop keeps running while the CLI starts: with spawnSync a slow start (over the firewall's
+// 5 s keep-alive) let fetch reuse a connection the firewall had closed meanwhile, and the next call failed with
+// UND_ERR_SOCKET ("the Leeway Firewall did not answer"), about 1 run in 10 on a busy Linux machine
+const approve = (id) => new Promise((resolve) => {
+  const c = spawn(process.execPath, [SERVER, 'approve', id], { env: cliEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  c.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+  c.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+  const timer = setTimeout(() => c.kill(), 30000);
+  c.on('close', (status, signal) => { clearTimeout(timer); resolve({ status, signal, stdout, stderr }); });
+});
 
 let fw = null, client = null;
 try {
@@ -589,7 +599,7 @@ try {
   const still = await g.run('wallet_send', { to: RECIP, value: eth(9) }, { key: 'f-3' });
   check('resuming before the owner decided: still parked, nothing forwarded', still.status === 'parked' && still.stillPending && sentUp('eth_sendTransaction', n).length === 0);
   const approvalsBefore = JSON.parse(fs.readFileSync(ENV.LEEWAY_APPROVALS, 'utf8')).items.length;
-  const ap = approve(big.approvalId);
+  const ap = await approve(big.approvalId);
   check('the owner approves from the CLI', ap.status === 0 && /approved/.test(ap.stdout), ap.stderr);
   const done = await g.run('wallet_send', { to: RECIP, value: eth(9) }, { key: 'f-3' });
   check('resuming after the owner approved: forwarded once, with that approval', done.status === 'done' && done.data.approved_by === big.approvalId && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(done));
@@ -620,7 +630,7 @@ try {
   const pk1 = await g.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
   const pk2 = await fresh.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
   check('idempotency: a parked send asked again from a fresh process keeps its approval id (one owner request)', pk1.status === 'parked' && pk2.status === 'parked' && pk2.approvalId === pk1.approvalId && JSON.parse(fs.readFileSync(ENV.LEEWAY_APPROVALS, 'utf8')).items.length === parkedBefore + 1, JSON.stringify(pk2));
-  approve(pk1.approvalId);
+  await approve(pk1.approvalId);
   const pk3 = await fresh.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
   const pk4 = await g.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
   check('idempotency: after the owner approved, the approved retry is forwarded once, whichever process asks', pk3.status === 'done' && pk4.status === 'done' && pk4.data.tx_hash === pk3.data.tx_hash && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify([pk3, pk4]));
@@ -689,7 +699,7 @@ try {
   const freshRaw2 = createLeewayGuard({ client, actions: { wallet_send: send, wallet_send_raw: raw } });
   const rp2 = await freshRaw2.run('wallet_send_raw', { to: RECIP, value: eth(12) }, { key: 'raw-idem-2' });
   check('idempotency (local key): a parked raw send asked from a fresh guard keeps its approval id, nothing new signed or parked', rp1.status === 'parked' && rp2.status === 'parked' && rp2.approvalId === rp1.approvalId && sentUp('eth_sendRawTransaction', n).length === 1, JSON.stringify(rp2).slice(0, 200));
-  approve(rp1.approvalId);
+  await approve(rp1.approvalId);
   const rp3 = await g.run('wallet_send_raw', { to: RECIP, value: eth(12) }, { key: 'raw-idem-2' });
   const rp4 = await freshRaw2.run('wallet_send_raw', { to: RECIP, value: eth(12) }, { key: 'raw-idem-2' });
   check('idempotency (local key): the guard holding the bytes forwards the approved retry once; a guard without them gets the recorded hash', rp3.status === 'done' && rp4.status === 'done' && rp4.data.tx_hash === rp3.data.tx_hash && sentUp('eth_sendRawTransaction', n).length === 2, JSON.stringify([rp3.status, rp4]).slice(0, 220));
@@ -762,7 +772,7 @@ try {
   n = seen.length;
   const rp = await g.run('wallet_send_raw', { to: RECIP, value: eth(9) }, { key: 'r-1' });
   check('firewall action (local key): parked, nothing forwarded', rp.status === 'parked' && sentUp('eth_sendRawTransaction', n).length === 0, JSON.stringify(rp));
-  approve(rp.approvalId);
+  await approve(rp.approvalId);
   const rd = await g.run('wallet_send_raw', { to: RECIP, value: eth(9) }, { key: 'r-1' });
   const fwdRaw = sentUp('eth_sendRawTransaction', n);
   check('firewall action (local key): the approved retry sends exactly the bytes the owner approved', rd.status === 'done' && fwdRaw.length === 1 && fwdRaw[0].params[0] === g.recall('r-1').memo.raw, JSON.stringify(rd));
@@ -776,7 +786,7 @@ try {
   check('end to end: a parked firewall spend becomes the framework\'s approval request', req?.type === 'user-approval' && req.reason.includes(g.recall('ai-1').parked.approvalId));
   const pend = JSON.parse(await aiTools.wallet_send.execute(call.input, { toolCallId: 'ai-1' }));
   check('end to end: the app approving does not forward it while the owner has not approved', pend.status === 'pending_owner_approval' && sentUp('eth_sendTransaction', n).length === 0);
-  approve(g.recall('ai-1').parked.approvalId);
+  await approve(g.recall('ai-1').parked.approvalId);
   const fin = JSON.parse(await aiTools.wallet_send.execute(call.input, { toolCallId: 'ai-1' }));
   check('end to end: after the owner approved in Leeway it is forwarded once', fin.status === 'sent' && sentUp('eth_sendTransaction', n).length === 1);
 
@@ -792,7 +802,7 @@ try {
   let pe2 = null;
   try { await wallet.sendRawTransaction({ serializedTransaction: second }); } catch (e) { pe2 = e; }
   check('firewallTransport: a re-signed retry before approval is still parked, and creates no new request', firewallOutcome(pe2)?.status === 'parked' && firewallOutcome(pe2).approvalId === po.approvalId && sentUp('eth_sendRawTransaction', n).length === 0);
-  approve(po.approvalId);
+  await approve(po.approvalId);
   const h = await wallet.sendRawTransaction({ serializedTransaction: second });
   const fwd = sentUp('eth_sendRawTransaction', n);
   check('firewallTransport: after approval the re-signed retry sends the approved bytes instead', fwd.length === 1 && fwd[0].params[0] === first && h === keccak256(first) && parseTransaction(first).gas === 21000n);
