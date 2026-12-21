@@ -4,6 +4,10 @@ How leeway.icu, the Crew Pass service and Leeway Ops are deployed on the shared 
 back. Design, data and privacy: [docs/OPS.md](OPS.md) (Ops), [docs/design/crew-pass.md](design/crew-pass.md) and
 [community/crew/README.md](../community/crew/README.md) (Crew Pass).
 
+> **Moving to a dedicated host** (the shared VPS is down): [deploy/newhost/RUNBOOK.md](../deploy/newhost/RUNBOOK.md)
+> sets up one Leeway-only VPS (one Caddy, the crew service, the same gated pull) and a GitHub Pages fallback. The rules
+> below that name the edge Caddy and `hopdeploy` apply to the shared VPS only.
+
 | Part | What | When |
 |---|---|---|
 | [1. Site deploy gate](#1-site-deploy-gate-pull-only-after-ci-is-green) | how a commit on `main` reaches leeway.icu | always (installed) |

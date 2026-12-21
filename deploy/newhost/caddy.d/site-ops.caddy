@@ -1,0 +1,24 @@
+# Leeway Ops dashboard at ops.leeway.icu (was /opt/edge/sites/leeway-ops.caddy, deploy/leeway-ops/ops.caddy). Installed by
+# bootstrap.sh --with-ops. Needs a DNS record ops.leeway.icu -> this host, or Caddy keeps retrying its certificate.
+ops.leeway.icu {
+	encode gzip
+	# No access log for the dashboard and the API: an access log line would hold the visitor's full IP.
+	log_skip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	@ops path /ops /ops/* /api/*
+	handle @ops {
+		reverse_proxy leeway-ops:8790 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Leeway-Proxy "{$OPS_PROXY_SECRET}"
+		}
+	}
+	handle {
+		redir * /ops/ 302
+	}
+}

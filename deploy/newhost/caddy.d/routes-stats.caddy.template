@@ -1,0 +1,18 @@
+# Private traffic dashboard (the static GoAccess report), basic auth. Written to /opt/leeway/caddy.d/routes-stats.caddy
+# (root, 600) by stats-password.sh or restore.sh, with the placeholder replaced by a bcrypt hash (caddy hash-password).
+# Without that file /_stats/ is simply the site's 404.
+redir /_stats /_stats/
+handle /_stats/* {
+	log_skip
+	basic_auth {
+		leeway __HASH__
+	}
+	header {
+		Cache-Control "no-store"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy no-referrer
+	}
+	uri strip_prefix /_stats
+	root * /stats
+	file_server
+}
