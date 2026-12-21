@@ -11,10 +11,11 @@ name: Announce release on Telegram
 #
 # The job runs in the GitHub environment "telegram": the owner can restrict that environment to v* tags (and main,
 # for manual runs) and keep TELEGRAM_BOT_TOKEN there instead of in the repository secrets (community/announce/README.md).
-# No secret TELEGRAM_BOT_TOKEN on a release that should be announced: the job FAILS with "Telegram announcement NOT
-# posted" (a red run, not a green one that posted nothing: 1.5.2 went unannounced that way). A version announced by hand
-# is listed in community/announce/announced.json in the tagged commit and is skipped before the token is looked at;
-# pre-release versions are skipped too. Every outcome (posted, skipped and why, not posted) is one line in the job summary.
+# No secret TELEGRAM_BOT_TOKEN: the job posts nothing and ends green with a warning "Telegram announcement NOT posted"
+# (an annotation on the run and a bold line in the job summary, so it is not silent as it was for 1.5.2; a red run on
+# every tag for a channel that is posted by hand hid real failures, as on v1.5.3). A version announced by hand is listed
+# in community/announce/announced.json in the tagged commit and is skipped before the token is looked at; pre-release
+# versions are skipped too. Every outcome (posted, skipped and why, not posted) is one line in the job summary.
 # Optional secret TELEGRAM_CHAT (a @channel or a numeric chat id) overrides the channel.
 #
 # Double posts: this workflow writes nothing to the repository (contents: read). After a post it uploads an artifact
@@ -87,8 +88,8 @@ jobs:
           fetch-depth: 0 # the main check below needs the history of main
       - name: "Announced by hand, or token missing?"
         # A version listed in community/announce/announced.json (of the tagged commit) was announced by hand: skipped,
-        # green. Otherwise the token must be there: a release that should be announced and cannot be fails the run, so
-        # a missing secret is never a green run that posted nothing.
+        # green, notice. No token: nothing posted, green, with a warning annotation and a bold summary line (the owner
+        # announces by hand, RELEASE-CHECKLIST step 7). Only a real failure (npm, Telegram, a lost answer) is red.
         id: gate
         if: steps.v.outputs.go == 'true'
         env:
@@ -106,9 +107,10 @@ jobs:
             exit 0
           fi
           if [ "$HAS_TOKEN" != "true" ]; then
-            echo "::error title=Telegram announcement NOT posted::The secret TELEGRAM_BOT_TOKEN is not set, so leeway-mcp $V was not announced. Add it to the \"telegram\" environment (or the repository secrets) and re-run this job, or announce by hand and list $V in community/announce/announced.json (community/announce/README.md)."
-            echo "**Telegram: NOT posted.** TELEGRAM_BOT_TOKEN is not set, so leeway-mcp $V was not announced. Add the secret and re-run, or announce by hand and list $V in community/announce/announced.json." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+            echo "::warning title=Telegram announcement NOT posted::The secret TELEGRAM_BOT_TOKEN is not set, so leeway-mcp $V was not announced by this run. Announce by hand and list $V in community/announce/announced.json, or add the secret to the \"telegram\" environment (or the repository secrets) and run this workflow by hand (community/announce/README.md)."
+            echo "**Telegram: NOT posted.** TELEGRAM_BOT_TOKEN is not set, so leeway-mcp $V was not announced by this run. Announce by hand and list $V in community/announce/announced.json, or add the secret and run the workflow by hand." >> "$GITHUB_STEP_SUMMARY"
+            echo "post=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "post=true" >> "$GITHUB_OUTPUT"
       - name: "The commit is on main"
