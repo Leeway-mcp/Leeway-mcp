@@ -3041,7 +3041,19 @@ function readClaims(live = Date.now()) {
   return [...claims.filter((x) => !covered.has(x.id)), ...j];
 }
 // Callers hold the ledger lock. Expired claims are pruned on every write.
-function writeClaims(claims) { fs.writeFileSync(claimsFile, JSON.stringify({ claims: claims.filter((x) => !x.journal) })); } // journalled spends live in their own file
+// Replaced in one step (a temp file renamed over it), as ledger.head.json: record() and evaluate() read it without the
+// ledger lock, and a rewrite in place showed them an empty file for a moment, so a spend made in parallel by another
+// process was recorded without its agent id (and did not count against that agent's own limits)
+function writeClaims(claims) {
+  const tmp = `${claimsFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ claims: claims.filter((x) => !x.journal) })); // journalled spends live in their own file
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, claimsFile); return; } catch (e) {
+      if (!MARK_RETRY.has(e.code) || i >= 50) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // Windows: a reader holding it a moment
+    }
+  }
+}
 // Only the claims file is read and written here (never the journal: a drain drops one claim per journalled spend)
 function dropClaim(pred) {
   const kept = fileClaims();

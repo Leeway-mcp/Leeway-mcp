@@ -198,6 +198,18 @@ check('a disabled agent is denied', r.decision === 'deny');
   check('an in-flight claim counts against the agent budget', r2.reasons.some((x) => /remaining daily budget of agent beta \(\$25\.00 of \$30\)/.test(x)), why(r2));
   releaseClaim(res.claim);
 }
+{
+  // other processes read the claims file without the ledger lock (record() takes the spending agent from it): it is
+  // replaced in one step, a temp file renamed over it, never rewritten in place, which showed them an empty file for a
+  // moment (a parallel spend recorded with no agent id, about 1 run in 3 of the parallel test below on Linux)
+  const claimsPath = path.resolve(dir, 'ledger.claims.json');
+  const inPlace = [];
+  const wf = fs.writeFileSync;
+  fs.writeFileSync = function (p, ...a) { if (path.resolve(String(p)) === claimsPath) inPlace.push(String(p)); return wf.call(this, p, ...a); };
+  let res = null;
+  try { res = reserveSpend(ev('beta', 5), 5, D1); releaseClaim(res.claim); } finally { fs.writeFileSync = wf; }
+  check('the claims file is replaced in one step (a temp file renamed over it), never rewritten in place', Boolean(res?.claim) && inPlace.length === 0 && !JSON.parse(fs.readFileSync(claimsPath, 'utf8')).claims.some((c) => c.id === res.claim), inPlace.join(', '));
+}
 
 /* ================= global (treasury) cap across agents, in parallel processes ================= */
 {
