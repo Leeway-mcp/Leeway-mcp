@@ -59,7 +59,7 @@ case "$DEPLOY_USER" in ''|root|*[!a-z0-9_-]*) die "bad deploy user name: '$DEPLO
 log "1/11 packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o DPkg::Lock::Timeout=900 update -qq
-apt-get -o DPkg::Lock::Timeout=900 install -y -qq ca-certificates curl git python3 cron openssl ufw logrotate >/dev/null
+apt-get -o DPkg::Lock::Timeout=900 install -y -qq ca-certificates curl git python3 cron openssl ufw logrotate jq gzip >/dev/null
 systemctl enable --now cron >/dev/null 2>&1 || true
 
 log "2/11 Docker Engine + compose plugin (download.docker.com)"
@@ -233,11 +233,23 @@ if [ "$HERE" != "$NEWHOST_DIR" ]; then
     install -m "$( [ "${f%.sh}" != "$f" ] && echo 755 || echo 644)" -o root -g root "$f" "$NEWHOST_DIR/$rel"
   done
 fi
-for f in lib.sh smoke-check.sh restore.sh backup-crew.sh stats-password.sh; do
+for f in lib.sh smoke-check.sh restore.sh backup-crew.sh stats-password.sh traffic-json.sh geoip-update.sh; do
   install_file "$HERE/$f" "$LEEWAY_DIR/bin/$f" 755 || true
 done
 install -d -m 755 "$LEEWAY_DIR/bin/caddy.d"
 install_file "$HERE/caddy.d/routes-stats.caddy.template" "$LEEWAY_DIR/bin/caddy.d/routes-stats.caddy.template" 644 || true
+
+# countries and networks for the private traffic report (TRAFFIC.md): DB-IP lite, downloaded here, never committed.
+# Without them goaccess just leaves the geo panel out; the monthly cron below retries.
+install -d -m 755 -o root -g root "$LEEWAY_DIR/geoip"
+if [ -s "$LEEWAY_DIR/geoip/dbip-country-lite.mmdb" ] && [ -s "$LEEWAY_DIR/geoip/dbip-asn-lite.mmdb" ]; then
+  note "GeoIP databases present (monthly refresh: /etc/cron.d/leeway-geoip)"
+elif GEOIP_DIR="$LEEWAY_DIR/geoip" "$LEEWAY_DIR/bin/geoip-update.sh" >/dev/null \
+  && [ -s "$LEEWAY_DIR/geoip/dbip-country-lite.mmdb" ] && [ -s "$LEEWAY_DIR/geoip/dbip-asn-lite.mmdb" ]; then
+  note "GeoIP databases downloaded (DB-IP lite country + ASN)"
+else
+  warn "GeoIP download failed: the traffic report runs without countries/networks until geoip-update.sh succeeds"
+fi
 
 # ---------------------------------------------------------------------------------------------------------------------
 log "10/11 containers"
@@ -266,7 +278,7 @@ if [ "$WITH_OPS" = 1 ]; then
   fi
 fi
 
-log "11/11 the 10-minute CI-gated pull (as $DEPLOY_USER), crew backup, log rotation"
+log "11/11 the 10-minute CI-gated pull (as $DEPLOY_USER), crew backup, GeoIP refresh, log rotation"
 install_file "$REPO_DIR/deploy/leeway-web/pull-if-green.py" "$LEEWAY_DIR/bin/pull-if-green.py" 755 || true
 [ -e "$LEEWAY_DIR/pull.log" ] || install -m 644 -o "$DEPLOY_USER" -g "$DEPLOY_USER" /dev/null "$LEEWAY_DIR/pull.log"
 T=$(mktemp)
@@ -285,8 +297,15 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 17 3 * * * root $LEEWAY_DIR/bin/backup-crew.sh --quiet >> /var/log/leeway-backup.log 2>&1
 CRON
 install_file "$T" /etc/cron.d/leeway-backup 644 nobak || true
+cat > "$T" <<CRON
+# deploy/newhost/bootstrap.sh: monthly refresh of the DB-IP lite country + ASN databases for the traffic report (TRAFFIC.md).
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+41 4 3 * * root $LEEWAY_DIR/bin/geoip-update.sh >> /var/log/leeway-geoip.log 2>&1
+CRON
+install_file "$T" /etc/cron.d/leeway-geoip 644 nobak || true
 cat > "$T" <<ROT
-$LEEWAY_DIR/pull.log /var/log/leeway-backup.log {
+$LEEWAY_DIR/pull.log /var/log/leeway-backup.log /var/log/leeway-geoip.log {
 	weekly
 	rotate 8
 	compress
@@ -304,4 +323,4 @@ crew_token_set || note "- the owner writes the bot token (RUNBOOK.md step 4), th
 note "- before DNS: sudo $LEEWAY_DIR/bin/smoke-check.sh --local"
 note "- after DNS:  sudo docker compose -f $LEEWAY_DIR/docker-compose.yml restart web   (fresh certificate attempt)"
 note "              sudo $LEEWAY_DIR/bin/smoke-check.sh"
-[ -e "$CADDY_D/routes-stats.caddy" ] || note "- optional: sudo $LEEWAY_DIR/bin/stats-password.sh   (/_stats/ dashboard)"
+[ -e "$CADDY_D/routes-stats.caddy" ] || note "- optional: sudo $LEEWAY_DIR/bin/stats-password.sh   (/_stats/ dashboard, TRAFFIC.md)"

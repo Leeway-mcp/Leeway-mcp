@@ -49,3 +49,6 @@ community/ops/data/
 # Python packaging leftovers (pip install -e)
 *.egg-info/
 __pycache__/
+
+# GeoIP databases (DB-IP lite, ~18 MB): downloaded on the host by deploy/newhost/geoip-update.sh, never committed
+*.mmdb

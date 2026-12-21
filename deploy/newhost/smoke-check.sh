@@ -150,6 +150,17 @@ grep -q "^\*/10 .* $DEPLOY_USER .*pull-if-green.py" /etc/cron.d/leeway-site 2>/d
 LAST=$(tail -n 1 "$LEEWAY_DIR/pull.log" 2>/dev/null)
 note "pull.log last line: ${LAST:-(empty: no new commit on main since setup)}"
 
+echo "[traffic report]"
+for k in country asn; do
+  f=$LEEWAY_DIR/geoip/dbip-$k-lite.mmdb
+  if [ -s "$f" ]; then
+    age=$(( ($(date +%s) - $(stat -c %Y "$f")) / 86400 ))
+    [ "$age" -le 70 ] && ok "GeoIP $k database present (${age} days old)" || soft "GeoIP $k database is ${age} days old: sudo $LEEWAY_DIR/bin/geoip-update.sh"
+  else soft "GeoIP $k database missing: the report has no countries/networks (sudo $LEEWAY_DIR/bin/geoip-update.sh)"; fi
+done
+grep -q 'geoip-update.sh' /etc/cron.d/leeway-geoip 2>/dev/null && ok "/etc/cron.d/leeway-geoip refreshes the databases monthly" || soft "/etc/cron.d/leeway-geoip missing (rerun bootstrap.sh)"
+[ -x "$LEEWAY_DIR/bin/traffic-json.sh" ] && ok "bin/traffic-json.sh present (the owner's HQ reads it over SSH)" || soft "bin/traffic-json.sh missing (rerun bootstrap.sh)"
+
 if [ "$BOT" = 1 ] && crew_token_set; then
   echo "[bot]"
   TOKFILE=$CREW_DIR/bot.env; env_has "$TOKFILE" CREW_BOT_TOKEN || TOKFILE=$CREW_DIR/crew.env

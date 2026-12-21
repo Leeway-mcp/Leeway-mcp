@@ -20,14 +20,14 @@ web panel), **[Telegram]**. Placeholders look like `<THIS>`.
 | Part | Where | Notes |
 |---|---|---|
 | Caddy (`leeway-web-1`, project `leeway`) | `/opt/leeway/docker-compose.yml`, `/opt/leeway/Caddyfile`, `/opt/leeway/caddy.d/` | The only web server: TLS for `leeway.icu` and `www.leeway.icu` (www redirects to the apex), the site from `/opt/leeway/repo/site`, `/api/crew/*` to the crew service (no access log, 32 KB body, `X-Forwarded-For` overwritten, `X-Leeway-Proxy` secret), `/agent/*` profiles, `/_stats/`, the masked access log. Publishes 80, 443 (TCP+UDP) and `127.0.0.1:8081` (test listener) |
-| `leeway-agent-files-1`, `leeway-goaccess-1` | same project | unchanged from the shared VPS |
+| `leeway-agent-files-1`, `leeway-goaccess-1` | same project | as on the shared VPS; since 2026-12-21 goaccess also reads the offline DB-IP lite country + ASN files in `/opt/leeway/geoip` (monthly `/etc/cron.d/leeway-geoip`) and counts visitors per hour. Private traffic panel: [TRAFFIC.md](TRAFFIC.md) |
 | Crew Pass service (`leeway-crew`) | `/opt/leeway/crew/` | `deploy/leeway-crew/docker-compose.yml` unchanged, plus `docker-compose.override.yml` (adds `bot.env`). The API, @LeewayProBot (public commands, `/ca`, buy feed, chat guard, Crew Pass, Wallet Watch, Radar `/alerts`), the only poller of the bot token |
 | Leeway Ops (optional) | `/opt/leeway/ops/` | only with `bootstrap.sh --with-ops` (see "Open points" below) |
 | Secrets | `/opt/leeway/crew/crew.env`, `/opt/leeway/crew/bot.env`, `/opt/leeway/caddy.env` (`/opt/leeway/ops/ops.env`) | root, 600. `caddy.env` is generated from `crew.env`, never edited by hand |
 | State | `/var/lib/leeway-crew` (1000:1000, 700), `/var/lib/leeway-crew-public/agent` (1000:1000, 755) | as on the shared VPS |
 | Repo | `/opt/leeway/repo`, owned by `leeway` | the CI-gated pull: `/etc/cron.d/leeway-site` runs `/opt/leeway/bin/pull-if-green.py` as `leeway` every 10 minutes, log `/opt/leeway/pull.log` |
 | Backups | `/var/backups/leeway-crew/leeway-state-*.tgz` | daily 03:17 UTC (`/etc/cron.d/leeway-backup`), no downtime, 7 days kept, no bot token inside |
-| Scripts | `/opt/leeway/bin/` | `smoke-check.sh`, `restore.sh`, `backup-crew.sh`, `stats-password.sh`, `lib.sh` |
+| Scripts | `/opt/leeway/bin/` | `smoke-check.sh`, `restore.sh`, `backup-crew.sh`, `stats-password.sh`, `lib.sh`, `traffic-json.sh` (the owner's HQ reads traffic through it), `geoip-update.sh` |
 
 The @LeewayProBot service runs **only** as `leeway-crew`. There is no separate `leeway-probot` on this host: the crew
 service serves the same public commands, the buy feed and the chat guard (`PROBOT_BUY_*`, `PROBOT_GUARD_*` in
@@ -283,6 +283,8 @@ to `0` (or delete it) so pushes stop deploying to Pages.
 - New Node image (Dependabot on `server/Dockerfile`, then `deploy/leeway-crew/docker-compose.yml` on `main`):
   `sudo bash /opt/leeway/newhost/bootstrap.sh` copies the compose file, then `cd /opt/leeway/crew && sudo docker compose up -d`.
 - Health: `sudo /opt/leeway/bin/smoke-check.sh` (read-only, any time).
+- Traffic: `https://leeway.icu/_stats/` (basic auth) or the owner's HQ; how both work, what is logged, and what a
+  rebuild must redo by hand (the `/_stats/` password): [TRAFFIC.md](TRAFFIC.md).
 - Git in `/opt/leeway/repo` only as `leeway`, never with `sudo`.
 
 ## Open points

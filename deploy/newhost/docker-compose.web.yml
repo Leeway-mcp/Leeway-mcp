@@ -56,7 +56,9 @@ services:
     mem_limit: 32m
     cpus: 0.1
 
-  # Rebuilds a static HTML report from the access log every 10 minutes. No network, read-only log mount.
+  # Rebuilds a static HTML report from the access log every 10 minutes. No network, read-only log and GeoIP mounts.
+  # Countries and networks come from the offline DB-IP lite files in /opt/leeway/geoip (never committed; bootstrap.sh
+  # fetches them with geoip-update.sh). --date-spec=hr: the visitors panel counts per hour. Private traffic panel: TRAFFIC.md.
   goaccess:
     image: allinurl/goaccess:1.12
     restart: unless-stopped
@@ -68,6 +70,7 @@ services:
     volumes:
       - caddy-logs:/logs:ro
       - stats-report:/report
+      - ./geoip:/geoip:ro # DB-IP lite country + ASN (CC BY 4.0), refreshed by bin/geoip-update.sh
     mem_limit: 128m
     memswap_limit: 128m
     cpus: 0.25
@@ -77,6 +80,11 @@ services:
     command:
       - |
         while true; do
+          # countries and networks (ASN) from the offline DB-IP lite files; without them the geo panel is left out
+          GEO=--ignore-panel=GEO_LOCATION
+          if [ -s /geoip/dbip-country-lite.mmdb ] && [ -s /geoip/dbip-asn-lite.mmdb ]; then
+            GEO='--geoip-database=/geoip/dbip-country-lite.mmdb --geoip-database=/geoip/dbip-asn-lite.mmdb'
+          fi
           if ls /logs/access*.log >/dev/null 2>&1; then
             cat /logs/access*.log | grep -v '"uri":"/_stats' | nice -n 19 goaccess - \
               --log-format=CADDY \
@@ -86,7 +94,8 @@ services:
               --keep-last=30 \
               --http-protocol=no \
               --ignore-panel=KEYPHRASES \
-              --ignore-panel=GEO_LOCATION \
+              $$GEO \
+              --date-spec=hr \
               --ignore-panel=REMOTE_USER \
               --ignore-panel=CACHE_STATUS \
               --html-report-title='leeway.icu traffic (last 30 days)' \
