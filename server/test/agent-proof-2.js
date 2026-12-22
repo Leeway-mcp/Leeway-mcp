@@ -20,7 +20,11 @@ let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
 
 const TOKEN = '123456:TEST-made-up-token-not-a-bot';
-const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && k !== 'TG_MOCK_STATE'));
+// Without the isolation signals the server reads from its environment (INVOCATION_ID: started by systemd; container;
+// SUDO_UID: a separate OS user): the checks below set them where they test them. A GitHub-hosted runner starts every
+// job under systemd, so INVOCATION_ID came in from it and "no isolation seen" got the systemd line, not the banner.
+const ISOLATION_ENV = new Set(['INVOCATION_ID', 'container', 'SUDO_UID']);
+const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && k !== 'TG_MOCK_STATE' && !ISOLATION_ENV.has(k)));
 function home(name) {
   const h = path.join(ROOT, name);
   fs.mkdirSync(h, { recursive: true });
