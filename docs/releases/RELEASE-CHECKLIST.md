@@ -308,6 +308,10 @@ Only after `npm view leeway-mcp@1.9.0 version` prints `1.9.0` and the tag is pus
   - `site/developers.html` `[ Developers · v1.9.0 ]` after re-checking its facts against the 1.9.0 code; its "In the
     lab" section keeps "preview", "facts, not ratings" and "not a certification";
   - `site/compare.html` keeps "repository at v1.4.0" until its facts are re-read against a newer version;
+  - `site/receipts.html` and `site/receipts/runs.json` (the run facts and their `software` field, in the same commit):
+    the Siro run's "leeway-mcp 1.5.3, the version on npm" becomes "leeway-mcp 1.5.3 from npm (the latest release on
+    2026-12-22)", and the Octio run's "A development build of leeway-mcp. USDG payments are not in a published release
+    yet" becomes "A development build of leeway-mcp (USDG payments ship in 1.9.0)"; then `node server/test/receipts-page.js`;
   - `node server/scripts/check-site-claims.mjs --base github/main` still passes.
 - [ ] **Mini App:** `export const VERSION = '1.9.0';` in `site/app/core/game.js` once 1.9.0 is on npm and on the
   homepage, then `node site/app/core/test/game.test.mjs`, `data.test.mjs`, `tg.test.mjs` and
