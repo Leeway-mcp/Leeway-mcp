@@ -79,6 +79,10 @@ check('receipts.html loads only same-origin scripts', scripts.length > 0 && scri
 check('receipts.html loads js/receipts.js', scripts.includes('js/receipts.js'));
 check('receipts.html has no inline script', !/<script\b(?![^>]*\bsrc=)[^>]*>/.test(html.replace(/<script\b[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/g, '')));
 for (const r of doc.runs) check(`receipts.html has a table for run ${r.id}`, new RegExp(`data-run="${r.id}"[\\s\\S]*?<tbody data-rows>`).test(html));
+// red team 1.9.0 pass 3 (R-1): the page makes every visitor's browser call these RPCs as soon as it opens, so the
+// privacy policy's table of services the browser contacts names each of them
+const privacy = fs.readFileSync(path.join(root, 'site', 'privacy.html'), 'utf8');
+for (const c of Object.values(doc.chains)) check(`privacy.html names ${new URL(c.rpc).host}, the RPC the receipts page calls for ${c.name}`, new RegExp(`<small>${new URL(c.rpc).host.replace(/\./g, '\\.')}</small></td><td>[^<]*receipts page`).test(privacy));
 check('sitemap.xml lists receipts.html', /<loc>https:\/\/leeway\.icu\/receipts\.html<\/loc>/.test(sitemap));
 const pageJs = fs.readFileSync(path.join(root, 'site', 'js', 'receipts.js'), 'utf8') + fs.readFileSync(path.join(root, 'site', 'js', 'receipts-core.js'), 'utf8');
 check('the page scripts never ask a wallet for anything (no window.ethereum, no signing methods)', !/ethereum|eth_sign|personal_sign|eth_sendTransaction|eth_requestAccounts|signTypedData/.test(pageJs));
