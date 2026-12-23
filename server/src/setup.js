@@ -440,7 +440,8 @@ const fpShort = (k) => { try { return k ? `${k.slice(0, 12)}…` : ''; } catch {
  *   ownerState() -> {anchored, mode, key}|null                    the owner state as anchored now (read only)
  *   doctor(env) -> Promise<{code, text}>                          `doctor` with one written entry's env
  *   isolation() -> {container, separateUser}                      console.js isolationSignals
- * Returns {wizard, written: [{file, backup}], skipped: [{file, why}], doctor (the first run), doctors}.
+ * Returns {wizard, written: [{file, backup}], skipped: [{file, why}], doctor (the first run), doctors, problems} (problems:
+ * why setup is not done; setupMain exits 1 when there is one).
  */
 export async function runSetup(io) {
   const { ask, out, targets = [], readFile = readText, writeFile = writeWithBackup, canCreate = folderExists } = io;
@@ -467,7 +468,7 @@ export async function runSetup(io) {
   } else if (st?.anchored && st.mode === 'key') out(`\nAn owner key is anchored already (${fpShort(st.key)}): the wizard shows its fingerprint to compare.`);
   out('');
   const w = await io.wizard();
-  if (!w?.written) { out('\nsetup stopped: the wizard wrote nothing, so no client config is changed.'); return { wizard: w, written: [], skipped: [], doctor: null }; }
+  if (!w?.written) { out('\nsetup stopped: the wizard wrote nothing, so no client config is changed.'); return { wizard: w, written: [], skipped: [], doctor: null, problems: ['setup stopped before it wrote anything'] }; }
   const env = { ...(w.clientEnv ?? {}) };
   if (!env.LEEWAY_OWNER_PUBKEY) out('\nWARNING: no owner key is pinned (none was created or confirmed above). The client configs get your other settings; until an owner key is pinned, whoever creates one first is the owner. Run `npx -y leeway-mcp setup` again once you have one.');
   out('\nMCP client configs:');
@@ -540,7 +541,7 @@ export async function runSetup(io) {
   // doctor with each written entry's own env, as its client starts Leeway (P2-1): not the wizard's settings, which leave
   // out what an entry kept and carry the bot token placeholder (P4-1: doctor said "Telegram owner chat on" for a config
   // written without a token). Entries with the same env share one run
-  let doc = null;
+  let doc = null, docFailed = false;
   const doctors = [];
   if (typeof io.doctor === 'function') {
     const runs = [];
@@ -552,7 +553,7 @@ export async function runSetup(io) {
         ? `\nleeway-mcp doctor, with the env of ${r.who.map((d) => `"${d.entry}" in ${d.file}`).join(' and ')} (what ${r.who.length > 1 ? 'those clients start' : 'that client starts'} Leeway with):`
         : '\nleeway-mcp doctor, with the settings of the snippets above (no client config was written; the secrets they leave out are not set):');
       for (const d of r.who.filter((x) => x.pin)) out(`  NOTE: "${d.entry}" runs leeway-mcp@${d.pin}; this doctor is ${VERSION ? `leeway-mcp ${VERSION}` : 'this version'}.`);
-      try { const x = await io.doctor(r.env); doctors.push(x); for (const l of String(x.text ?? '').trimEnd().split('\n')) out(`  ${l}`); } catch (e) { out(`  doctor could not run: ${e.message}`); }
+      try { const x = await io.doctor(r.env); doctors.push(x); for (const l of String(x.text ?? '').trimEnd().split('\n')) out(`  ${l}`); } catch (e) { docFailed = true; out(`  doctor could not run: ${e.message}`); }
     }
     doc = doctors[0] ?? null;
   }
@@ -569,7 +570,16 @@ export async function runSetup(io) {
     out('Next, in your own terminal: run `npx -y leeway-mcp setup` again, answer y to pin the key it shows (compare the fingerprint first), and y to write each client config;');
     out(`or add LEEWAY_OWNER_PUBKEY=${env.LEEWAY_OWNER_PUBKEY} to the env block of your Leeway entry yourself, then restart the client.`);
   } else if (pinnedIn.length) out(`\nThe owner key is pinned (LEEWAY_OWNER_PUBKEY) in ${[...new Set(pinnedIn.map((d) => d.file))].join(' and ')}. A \`leeway-mcp doctor\` run in a shell reads those files when its own environment has no pin.`);
-  return { wizard: w, written, skipped, doctor: doc, doctors, pinned: !keyNotPinned && pinnedIn.length > 0 };
+  // the exit code (hands-on review 1.9.0, P4-5): setup is done only when the owner key is pinned and its own doctor found
+  // no problem; a script or a person who checks $? must not read "success" over a WARNING or a ✗
+  const problems = [];
+  if (!env.LEEWAY_OWNER_PUBKEY) problems.push('no owner key is pinned');
+  else if (keyNotPinned) problems.push('the owner key is not pinned in any client config');
+  const docBad = doctors.filter((x) => x?.code !== 0).length;
+  if (docBad) problems.push(`doctor found ${docBad > 1 ? 'problems' : 'a problem'} (the ✗ rows above)`);
+  if (docFailed) problems.push('doctor could not run');
+  if (problems.length) out(`\nsetup is not done: ${problems.join('; ')}. It exits with 1; fix what is named above, then run \`npx -y leeway-mcp setup\` again.`);
+  return { wizard: w, written, skipped, doctor: doc, doctors, pinned: !keyNotPinned && pinnedIn.length > 0, problems };
 }
 
 /**
@@ -617,7 +627,7 @@ export async function setupMain({ stdin = process.stdin, stdout = process.stdout
     child.on('close', (code) => resolve({ code, text }));
   });
   try {
-    await runSetup({
+    const r = await runSetup({
       ask, out, targets, ownerState: () => anchored, doctor, isolation: () => isolationSignals(),
       wizard: () => runWizard({
         ask, askSecret: (q) => promptPassphrase(q), out, file: configFilePath() || DEFAULT_CONFIG_FILE,
@@ -626,6 +636,6 @@ export async function setupMain({ stdin = process.stdin, stdout = process.stdout
         interactive: true, startSession, ownerProofRequired, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd), grantMaxUsdSetting: process.env.LEEWAY_GRANT_MAX_USD ?? null },
       }),
     });
-    return 0;
+    return r?.problems?.length ? 1 : 0;
   } catch (e) { console.error(e.message); return 1; } finally { stdin.pause?.(); stdin.unref?.(); }
 }

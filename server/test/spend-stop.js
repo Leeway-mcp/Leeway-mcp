@@ -140,7 +140,7 @@ try {
   const sj = cli(env1, 'stop', '--status', '--json');
   check('`stop --status --json`', sj.status === 3 && JSON.parse(sj.stdout).stopped === true && JSON.parse(sj.stdout).stop.seq === st.seq);
   const badFor = cli(env1, 'stop', '--for', '10x');
-  check('`stop --for 10x` is a usage error and writes nothing', badFor.status === 1 && /usage: leeway-mcp stop/.test(badFor.stderr) && ledgerOf(dirA).filter((e) => e.kind === 'spend_stop').length === 1);
+  check('`stop --for 10x` is a usage error and writes nothing', badFor.status === 2 && /usage: leeway-mcp stop/.test(badFor.stderr) && ledgerOf(dirA).filter((e) => e.kind === 'spend_stop').length === 1);
 
   // forged resumes by hand: a bad signature, or a resume naming a stop that is not in this ledger, lift nothing
   appendByHand(dirA, { at: new Date().toISOString(), day: new Date().toISOString().slice(0, 10), kind: 'spend_resume', upTo: st.seq, upToHash: st.hash, by: 'cli', proof: { via: 'owner', sig: Buffer.alloc(64, 7).toString('base64') } });

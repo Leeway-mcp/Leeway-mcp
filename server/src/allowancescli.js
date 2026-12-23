@@ -4,7 +4,9 @@
 //   leeway-mcp allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]...
 //                         [--max-requests 200] [--json]
 // Exit code: 3 when a row says REVOKE (critical or high), else 2 when an allowance could not be read live (RPC trouble),
-// else 0; 1 for a usage or configuration error. A log window not covered in full is a warning (scanned.events_complete).
+// else 0; 2 also for a usage error (an unknown option or chain, a malformed value: no verdict either way, as for `scan`),
+// 1 for a failure (no agent wallet, an unreadable address). A log window not covered in full is a warning
+// (scanned.events_complete). docs/EXIT_CODES.md
 import { CHAINS, rpc, X402_USDC } from './data.js';
 import { TOKENS, pinnedRouter } from './onchain.js';
 import { contractAllowEntries } from './contracts.js';
@@ -56,16 +58,18 @@ export async function runAllowances(argv, { out = (s) => console.log(s), err = (
   const opt = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] != null && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
   const opts = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] ? argv[i + 1].split(',') : [])).map((x) => x.trim()).filter(Boolean);
   const json = argv.includes('--json');
-  const num = (name, def, min, max) => { const v = opt(name); if (v == null) return def; const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw new Error(`--${name} must be a whole number from ${min} to ${max}`); return n; };
+  // a usage error (exit 2, with the usage), not a failure (exit 1)
+  const usage = (msg) => Object.assign(new Error(msg), { usage: true });
+  const num = (name, def, min, max) => { const v = opt(name); if (v == null) return def; const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw usage(`--${name} must be a whole number from ${min} to ${max}`); return n; };
   try {
     const known = new Set(['chain', 'address', 'days', 'stale-days', 'token', 'max-requests', 'json']);
-    for (const a of argv.slice(1)) if (a.startsWith('--') && !known.has(a.slice(2))) throw new Error(`unknown option ${a}`);
+    for (const a of argv.slice(1)) if (a.startsWith('--') && !known.has(a.slice(2))) throw usage(`unknown option ${a}`);
     const names = opts('chain');
-    const chains = names.length ? names.map((n) => chainByNameOrId(n) ?? (() => { throw new Error(`unknown chain "${n}": use one of ${Object.keys(CHAINS).join(', ')} or its chain id`); })()) : execution.chains.length ? execution.chains : ['base-sepolia'];
+    const chains = names.length ? names.map((n) => chainByNameOrId(n) ?? (() => { throw usage(`unknown chain "${n}": use one of ${Object.keys(CHAINS).join(', ')} or its chain id`); })()) : execution.chains.length ? execution.chains : ['base-sepolia'];
     const address = opt('address');
-    if (address != null && !ADDR.test(lc(address))) throw new Error('--address must be a 0x address (40 hex digits)');
+    if (address != null && !ADDR.test(lc(address))) throw usage('--address must be a 0x address (40 hex digits)');
     const tokens = opts('token');
-    for (const t of tokens) if (!ADDR.test(lc(t))) throw new Error(`--token ${t} is not a 0x address`);
+    for (const t of tokens) if (!ADDR.test(lc(t))) throw usage(`--token ${t} is not a 0x address`);
     const days = num('days', 90, 1, 3650), staleDays = num('stale-days', 60, 1, 3650), maxRequests = num('max-requests', 200, 1, 10000);
 
     // the denylist in force: the anchored owner state's (it may hold entries the environment dropped), read-only
@@ -97,7 +101,7 @@ export async function runAllowances(argv, { out = (s) => console.log(s), err = (
     }
     return code;
   } catch (e) {
-    err(printableText(`${e.message}\n${USAGE}`));
-    return 1;
+    err(printableText(e.usage ? `${e.message}\n${USAGE}` : e.message));
+    return e.usage ? 2 : 1;
   }
 }

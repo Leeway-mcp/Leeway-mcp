@@ -254,11 +254,11 @@ check('CLI: LEEWAY_DENYLIST spender CRITICAL, unknown unlimited HIGH, Permit2 ro
 const t = await run(['--chain', 'base-sepolia', '--address', OWNER]);
 check('CLI text: CRITICAL row, revoke lines, read-only footer', t.code === 3 && /^CRITICAL/m.test(t.stdout) && /revoke: revoke_allowance/.test(t.stdout) && /Read-only: nothing was signed/.test(t.stdout) && /not the agent wallet/.test(t.stdout));
 const u = await run(['--chain', 'base-sepolia', '--address', 'nope']);
-check('CLI: a bad --address is a usage error (exit 1)', u.code === 1 && /--address must be a 0x address/.test(u.stderr) && /usage: leeway-mcp allowances/.test(u.stderr));
+check('CLI: a bad --address is a usage error (exit 2)', u.code === 2 && /--address must be a 0x address/.test(u.stderr) && /usage: leeway-mcp allowances/.test(u.stderr));
 const nk = await run(['--chain', 'base-sepolia']);
 check('CLI without an agent wallet and without --address: exit 1, says to pass --address', nk.code === 1 && /pass --address/.test(nk.stderr), nk.stderr.split('\n')[0]);
 const uo = await run(['--chain', 'base-sepolia', '--address', OWNER, '--bogus']);
-check('CLI: an unknown option is refused', uo.code === 1 && /unknown option --bogus/.test(uo.stderr));
+check('CLI: an unknown option is refused (exit 2)', uo.code === 2 && /unknown option --bogus/.test(uo.stderr));
 server.close();
 check('the CLI wrote nothing: no state folder in the scratch HOME', !fs.existsSync(path.join(SCRATCH.HOME, '.leeway-mcp')) && !fs.existsSync(path.join(dir, 'ledger.json')), fs.existsSync(path.join(SCRATCH.HOME, '.leeway-mcp')) ? fs.readdirSync(path.join(SCRATCH.HOME, '.leeway-mcp')).join(',') : '');
 

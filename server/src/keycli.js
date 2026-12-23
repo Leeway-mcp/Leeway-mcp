@@ -20,6 +20,8 @@ import {
 
 export const KEY_USAGE = 'key status [--json] | key import --from-file <path> [--delete-source] | key export --to-file <path> | key remove';
 const MAX_KEY_FILE = 64 * 1024;
+const keyUsage = () => `usage: leeway-mcp ${KEY_USAGE.split(' | ').join('\n       leeway-mcp ')}`;
+const usageError = (msg) => Object.assign(new Error(msg), { usage: true });
 
 /**
  * @param {string[]} args  what follows `key`
@@ -41,11 +43,12 @@ export async function runKeyCli(args, o) {
     if (sub === 'import') return importKey({ keyFile, keyStore, ks, from: opt('from-file'), del: flag('delete-source'), out, err });
     if (sub === 'export') return await exportKey({ keyFile, ks, to: opt('to-file'), confirm, out, err });
     if (sub === 'remove') return await removeKey({ keyFile, ks, confirm, out, err });
-    err(`unknown key command "${String(sub).replace(/[^\x20-\x7e]/g, '?').slice(0, 40)}"\nusage: leeway-mcp ${KEY_USAGE.split(' | ').join('\n       leeway-mcp ')}`);
-    return 1;
+    err(`unknown key command "${String(sub).replace(/[^\x20-\x7e]/g, '?').slice(0, 40)}"\n${keyUsage()}`);
+    return 2;
   } catch (e) {
-    err(`key ${sub}: ${e.message}`);
-    return 1;
+    // a missing argument is a usage error (exit 2, docs/EXIT_CODES.md); a refusal or a failure is 1
+    err(`key ${sub}: ${e.message}${e.usage ? `\n${keyUsage()}` : ''}`);
+    return e.usage ? 2 : 1;
   }
 }
 
@@ -75,7 +78,7 @@ function status({ keyFile, keyStore, env, ks, json, out }) {
 }
 
 function importKey({ keyFile, keyStore, ks, from, del, out, err }) {
-  if (!from) throw new Error(`--from-file <path> is required (Leeway's own key file is ${keyFile})`);
+  if (!from) throw usageError(`--from-file <path> is required (Leeway's own key file is ${keyFile})`);
   const src = path.resolve(from);
   let st;
   try { st = fs.lstatSync(src); } catch (e) { throw new Error(`${src}: ${e.code === 'ENOENT' ? 'no such file' : e.code || e.message}`); }

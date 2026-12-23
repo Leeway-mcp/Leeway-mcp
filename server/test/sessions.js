@@ -258,7 +258,7 @@ check('`session start --template research` with several merchants', multi.status
 check('`session list` shows it', cli('session', 'list').stdout.includes(cliId));
 const en = cli('session', 'end', cliId);
 check('`session end <id>`', en.status === 0 && /ended/.test(en.stdout) && listSessions().find((x) => x.id === cliId)?.status === 'ended', en.stdout.trim());
-check('`session start` without the required options prints usage', cli('session', 'start', '--merchant', 'x.example').status === 1);
+check('`session start` without the required options prints usage (exit 2)', cli('session', 'start', '--merchant', 'x.example').status === 2);
 // review 1.8.0, P4-3: `session --help` printed only the one-line usage; the start flags were shown only after a malformed `session start`
 {
   const bad = cli('session', 'start', '--merchant', 'x.example').stderr.trim();

@@ -2,6 +2,13 @@
 
 ## Server
 
+### Unreleased (after 1.9.0)
+
+**Changed**
+- **One exit-code rule for every command:** 0 done, 1 failed or refused, 2 a usage error (an unknown command, subcommand or option, a missing or malformed argument). Usage errors that exited 1 now exit 2: `stop --for 2q`, `allowances --chain nope` or `--days 0`, `agents bogus`, `key bogus`, `key export` without `--to-file`, `grant` or `session start` with arguments missing, `onchain-limits bogus`, an unknown command, among others. `isolate` swaps its two: a usage error (an unknown option or client, a malformed value) is 2, and a refusal because it cannot run here (no Docker, no systemd, node inside the home folder) is 1. `allowances` keeps 2 for "an allowance could not be read" and gives 2 for a usage error too (no verdict either way); a failure such as no agent wallet is 1, without the usage line. The commands with codes of their own are listed in [docs/EXIT_CODES.md](docs/EXIT_CODES.md).
+- **`setup` exits 1 when it is not done:** when its closing `doctor` finds a problem (✗), the owner key is not pinned in any client config, or no owner key is pinned at all. It says why on its last line. Before, it exited 0 in every case.
+- **`resume` with an owner key on probation refuses before it asks for the passphrase**, as `key export` and `key remove` do. It exits 1 with the probation reason, also without a terminal.
+
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
 Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). 1.9.0 is the first npm release after 1.5.x: it carries the work prepared as 1.6.0, 1.7.0 and 1.8.0 (never published on their own) and adds the owner-first setup, the stop switch, watch, agent self-stop, the circuit breaker, the allowance watchdog and alerts, the OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.
