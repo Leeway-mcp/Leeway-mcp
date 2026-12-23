@@ -52,6 +52,10 @@ export const CHAINS = {
 const EXPLORERS = { ethereum: 'https://etherscan.io', base: 'https://basescan.org', arbitrum: 'https://arbiscan.io', optimism: 'https://optimistic.etherscan.io', polygon: 'https://polygonscan.com', bsc: 'https://bscscan.com', avalanche: 'https://snowtrace.io', robinhood: 'https://robinhoodchain.blockscout.com', gnosis: 'https://gnosisscan.io', celo: 'https://celoscan.io', mode: 'https://explorer.mode.network' };
 for (const [k, v] of Object.entries(EXPLORERS)) CHAINS[k].explorer = v;
 export const CHAIN_NAMES = Object.keys(CHAINS);
+// Chains added after policy files existed, by generation (1: added after 1.9.0). A restricting rule of a policy file that
+// names no chain of a generation keeps treating those chains as unknown, so it applies to them as it did before they were
+// known (policy-core.js LATE; red team rt-hyperevm H-2). A chain added later gets the next generation; never renumber.
+export const LATE_CHAINS = Object.freeze({ hyperevm: 1, elysium: 1, 'elysium-testnet': 1 });
 
 // LEEWAY_RPC_<CHAIN> (rpcenv.js): environment-only per-chain RPC overrides, validated; an invalid or unknown one is a
 // configuration error (the server refuses to start). An overridden chain uses only its override: every reader of
