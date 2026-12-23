@@ -392,16 +392,34 @@
       <div class="container">
         <header class="sec-head reveal">
           <p class="label">[ 最新动态 · v1.9.0 ]</p>
-          <h2 class="title" id="wn-title">一套规则，<span class="fade">守在每个钱包前面</span></h2>
-          <p class="sec-sub">Leeway 1.9.0 是第一个包含 1.6.0、1.7.0 和 1.8.0 工作的 npm 版本（这些版本都没有单独发布），因此这些功能全部 1.9.0 起可用：MCP 支出防火墙（<code>leeway-mcp gateway</code>）把 Leeway 的限额、策略文件、审批和账本放到其他 MCP 服务器前面，并为钱包和支付服务器提供四个预设；Arc 上的 Circle Gateway 纳米支付；由所有者签名的可携带授权书；以及在结算之前一直在账本中预留的授权上限金额。新增部分都是预览功能，默认关闭：这些预设还没有在它们所针对的线上服务器上试用过，网关还没有与真实的 MCP 宿主和上游平台一起运行过，红队测试（含四次复测）只覆盖了网关和预设，Circle 和上游记录还没有进行。仍是 36 个工具。这是针对同一台机器上的智能体的纵深防御，而不是一道边界：只有隔离才能限制总支出。请把共享同一账本的所有 Leeway 进程一起升级。已发布的功能标为已发布；预览功能默认关闭，并会注明。</p>
+          <h2 class="title" id="wn-title">所有者先行，<span class="fade">一条命令停止所有支出</span></h2>
+          <p class="sec-sub">Leeway 1.9.0 让所有者先行：你用一条命令亲自创建所有者密钥；之后才出现、又没有任何确认的所有者密钥会一直处于试用期。一条命令，或在 Telegram 所有者聊天中发送 <code>/stop</code>，即可停止所有支出；<code>leeway-mcp watch</code> 实时显示每个决定；<code>leeway-mcp allowances</code> 列出仍然有效的代币授权。1.9.0 也是第一个包含 1.6.0、1.7.0 和 1.8.0 工作的 npm 版本（这些版本都没有单独发布），因此这些功能全部 1.9.0 起可用：MCP 支出防火墙（<code>leeway-mcp gateway</code>）把 Leeway 的限额、策略文件、审批和账本放到其他 MCP 服务器前面，并为钱包和支付服务器提供四个预设；Arc 上的 Circle Gateway 纳米支付；由所有者签名的可携带授权书；以及在结算之前一直在账本中预留的授权上限金额。新增部分都是预览功能，默认关闭：这些预设还没有在它们所针对的线上服务器上试用过，网关还没有与真实的 MCP 宿主和上游平台一起运行过，红队测试（含四次复测）只覆盖了网关和预设，Circle 和上游记录还没有进行。默认仍是 36 个工具（开启可选的 <code>LEEWAY_AGENT_SELF_STOP=1</code> 后为 37 个）。这是针对同一台机器上的智能体的纵深防御，而不是一道边界：只有隔离才能限制总支出。请把共享同一账本的所有 Leeway 进程一起升级。已发布的功能标为已发布；预览功能默认关闭，并会注明。</p>
         </header>
         <div class="wn">
-          <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/WALLET_PRESETS.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">支出防火墙</span><em class="st st--soon">预览 · 默认关闭</em></span>
+          <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.9.0.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">所有者先行</span><em class="st st--done">1.9.0 新增</em></span>
             <span class="wn__ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z"/></svg></span>
+            <b class="wn__title">所有者密钥由你创建，抢在智能体之前</b>
+            <p>在智能体拿到这台机器的 shell 之前，在你自己的终端里亲自运行 <code>npx -y leeway-mcp setup</code>（1.9.0 起可用）。它用你输入的口令创建所有者密钥，逐个展示差异并征得你同意后，把密钥的固定值（<code>LEEWAY_OWNER_PUBKEY</code>）写入它找到的 MCP 客户端配置，最后运行 <code>doctor</code>。之后才出现、又没有任何确认的所有者密钥处于试用期：它可以审批和收紧设置，但用它签的审批只在现行限额内有效（不超过单笔限额，也不超过今天每日限额的剩余部分），而且它不能放宽任何设置。在该密钥出现之前就已设置好的 Telegram 所有者聊天中按下 Confirm，即可解除试用期。Leeway 仍然无法区分你和一个拥有 shell 的智能体；1.9.0 只是让抢先一步变成一条命令。</p>
+            <span class="wn__btn">1.9.0 有哪些变化 →</span>
+          </a>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/STOP.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">停止开关</span><em class="st st--done">1.9.0 新增</em></span>
+            <b class="wn__title">一条命令停止所有支出</b>
+            <p>运行 <code>leeway-mcp stop</code>（1.9.0 起可用），或在 Telegram 所有者聊天中发送 <code>/stop</code>，Leeway 就会拒绝智能体能发起的每一笔付款和交易：智能体钱包工具、x402 和 MPP、Leeway Firewall 以及 MCP 支出防火墙。任何人都可以停止，无需口令；只有你能解除（<code>leeway-mcp resume</code> 会要求输入所有者口令）。<code>leeway-mcp watch</code> 在终端里实时显示每个决定：已支付、等待你处理、被拒绝或被停止开关拦下，并附上今天预算的剩余额度。它只读取，从不写入文件。</p>
+            <span class="wn__go">停止开关 ↗</span>
+          </a>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ALLOWANCES.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">代币授权</span><em class="st st--done">1.9.0 新增 · 只读</em></span>
+            <b class="wn__title">哪些代币授权仍然有效</b>
+            <p><code>leeway-mcp allowances</code>（1.9.0 起可用）读取链上数据，列出智能体钱包仍然有效的每一个 ERC-20 和 Permit2 授权，并为每一个评级（在拒绝名单上或 Leeway 不认识的被授权方、无限额度、你已不再使用的旧授权），给出确切的撤销操作；撤销和任何交易一样要经过 Leeway 的策略关卡。它不签名，也不写入任何内容。针对新的高风险授权的 Telegram 提醒默认关闭（用 <code>LEEWAY_ALLOWANCE_ALERTS=on</code> 开启）。</p>
+            <span class="wn__go">授权监控 ↗</span>
+          </a>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/WALLET_PRESETS.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">支出防火墙</span><em class="st st--soon">预览 · 默认关闭</em></span>
             <b class="wn__title">一套规则管住智能体的所有钱包</b>
             <p><code>leeway-mcp upstream presets apply coinbase-wallet-mcp</code>（1.9.0 起可用）把 MCP 支出防火墙放到一个钱包或支付 MCP 服务器前面，并用你的所有者密钥签名：它的每个工具都被归为读取、支出、暂扣或拒绝，支出调用要经过与 Leeway 自身工具相同的限额、策略文件、审批和账本。共有四个预设，每个都注明来源和核对日期：Coinbase Wallet MCP、一个社区维护的 Circle Agent Stack MCP 包、PayPal 和 Stripe。签名和任意合约调用会被拒绝；收款方是一个名称的转账，以及 Leeway 读不出收款方的转账，都会等待你处理。Leeway 依据智能体发送的参数做决定，而不是依据上游实际做了什么；这些预设都还没有在它们所针对的线上服务器上试用过。</p>
-            <span class="wn__btn">了解预设原理 →</span>
+            <span class="wn__go">了解预设原理 ↗</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.8.0.md" target="_blank" rel="noopener">
             <span class="wn__top"><span class="chip">版本发布</span><em class="st st--done">v1.8.0</em></span>
