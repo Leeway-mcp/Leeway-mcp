@@ -14,6 +14,8 @@
 //                           vendor documents starting or reaching the server; secrets stay in named variables
 //   match                 { packages: [...], hosts: [...] }: how scan recognises the server in an MCP client config
 //   trust_read_only_hint  false in every shipped preset
+//   unmapped              optional: "deny" refuses (and does not offer) every tool the preset does not name, for a
+//                           server with many tools or one that adds tools often; default "hold" (every call waits)
 //   tools                 tool name -> { class: read|spend|hold|deny, ... } (upstreams.js specErrors)
 //   inputs                spend tool name -> the input fields its sources document (a nested one as parent.child, parent.* for any key under parent): required
 //                           for every spend tool of a product preset. `apply` does not pin a spend tool whose live
@@ -49,6 +51,8 @@ export function presetMetaErrors(doc, name = 'preset') {
   if (!isObj(doc)) return [`${at}: must be an object`];
   if (!line(doc.label, 400)) errs.push(`${at}: label must be one line of up to 400 characters`);
   if (!isObj(doc.tools) || !Object.keys(doc.tools).length) errs.push(`${at}: has no tools`);
+  // what the gateway does with a tool the preset does not name: hold it for the owner (default) or refuse it
+  if (doc.unmapped != null && doc.unmapped !== 'hold' && doc.unmapped !== 'deny') errs.push(`${at}: unmapped must be hold or deny`);
   const v = doc.verification;
   // the two original examples (1.6.0) carry no metadata: they are examples by their label
   if (v == null) return errs;
@@ -114,6 +118,7 @@ export function presetSummary(name, doc = loadPresetDoc(name)) {
     unverified: doc.unverified ?? [],
     inputs: isObj(doc.inputs) ? doc.inputs : {},
     connect: doc.connect ?? null,
+    unmapped: doc.unmapped === 'deny' ? 'deny' : 'hold',
     classes: { spend: by('spend'), read: by('read'), hold: by('hold'), deny: by('deny') },
   };
 }

@@ -194,6 +194,7 @@ export const STEPS = [
   "node test/review-160-mandates.js",
   "node test/review-160-ownerstate.js",
   "node test/wallet-presets.js",
+  "node test/gateway-presets-rh-oak.js",
   "node test/x402-index.js",
   "node test/x402-trust-index.js",
   "node ../community/x402-index/test/x402-index.test.mjs",

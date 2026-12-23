@@ -886,7 +886,7 @@ switch (cmd) {
         for (const e of u.upstreams) {
           const by = (c) => Object.entries(e.tools ?? {}).filter(([, x]) => x.class === c).map(([t]) => t);
           printOut(`${e.name}  ${e.url ? `url ${e.url.replace(/[?#].*$/, '')}` : `stdio ${e.command}${(e.args ?? []).length ? ` (${e.args.length} args)` : ''}`}${e.proof ? '  signed' : '  unsigned'}${u.unconfirmed.some((x) => x.name === e.name) ? `${e.updatedAt ? `  updated ${U.timeText(e.updatedAt)}` : ''}  ADOPTED, NOT CONFIRMED by the owner key` : ''}`);
-          printOut(`  spend: ${by('spend').join(', ') || '-'}\n  read:  ${by('read').join(', ') || '-'}\n  hold:  ${by('hold').join(', ') || '-'} (every call waits for the owner)\n  deny:  ${by('deny').join(', ') || '-'}\n  any other tool: held for the owner${e.trust_read_only_hint ? ' (unless the upstream marks it readOnlyHint)' : ''}`);
+          printOut(`  spend: ${by('spend').join(', ') || '-'}\n  read:  ${by('read').join(', ') || '-'}\n  hold:  ${by('hold').join(', ') || '-'} (every call waits for the owner)\n  deny:  ${by('deny').join(', ') || '-'}\n  any other tool: ${e.unmapped === 'deny' ? 'refused (unmapped: deny)' : 'held for the owner'}${e.trust_read_only_hint ? ' (unless the upstream marks it readOnlyHint)' : ''}`);
         }
         for (const r of u.refused) printOut(`${r.name}  REFUSED: ${r.why}`);
         if (u.pending) printOut('note: these entries are not recorded in the ledger yet; the next `leeway-mcp gateway` start records them as they are now (once). From then on an older copy of an entry you replace or remove is refused. Check each first (an older signed copy put back now would be recorded too), then record them yourself, signed: `leeway-mcp upstream adopt`.');
@@ -930,8 +930,8 @@ switch (cmd) {
             ? `WARNING: ${n} declares input fields the preset's sources do not document: ${x.fields.join(', ')}. Leeway does not read them, so a fee, a second payee or amount, or a destination there would go through unvalued and unscreened. Its schema is NOT pinned: every call of ${n} waits for you until you have checked those fields and run \`leeway-mcp upstream test ${entry.name} --accept-schema\``
             : `note: ${n} declares input fields that look like an amount or a payee the mapping does not read: ${x.fields.join(', ')}. The gateway forwards them as the agent wrote them, unvalued and unscreened: map them, or map the tool as hold`);
           // the upstream's own tool names, one line each (mcpgateway.js toolNameShown; review 180d, P3-A)
-          const unmapped = t.tools.filter((x) => x.class === 'unmapped').map((x) => printable(x.name));
-          if (unmapped.length) pinNote += `; the upstream lists ${unmapped.length} tool(s) the mapping does not name (every call held for you): ${unmapped.slice(0, 8).join(', ')}${unmapped.length > 8 ? ', …' : ''}`;
+          const unmapped = t.tools.filter((x) => x.class === 'unmapped' || (x.class === 'deny' && x.via === 'default')).map((x) => printable(x.name));
+          if (unmapped.length) pinNote += `; the upstream lists ${unmapped.length} tool(s) the mapping does not name (${entry.unmapped === 'deny' ? 'refused, never forwarded' : 'every call held for you'}): ${unmapped.slice(0, 8).join(', ')}${unmapped.length > 8 ? ', …' : ''}`;
         }
         const r = U.addUpstream(entry, { signer, replace: argv.includes('--replace') });
         adoptedWarning(r);
@@ -962,7 +962,7 @@ switch (cmd) {
           for (const x of all) {
             printOut(`${x.name}  ${x.product ? `${x.product} · ${x.category}` : x.label.split(':')[0]}`);
             printOut(`  ${PR.statusText(x)}`);
-            printOut(`  ${x.classes.spend.length} spend · ${x.classes.read.length} read · ${x.classes.hold.length} hold · ${x.classes.deny.length} deny · any other tool: held for you`);
+            printOut(`  ${x.classes.spend.length} spend · ${x.classes.read.length} read · ${x.classes.hold.length} hold · ${x.classes.deny.length} deny · any other tool: ${x.unmapped === 'deny' ? 'refused' : 'held for you'}`);
           }
           printOut('Show one: leeway-mcp upstream presets show <name>. Put one in front of your agent: leeway-mcp upstream presets apply <name>');
           break;
@@ -986,11 +986,11 @@ switch (cmd) {
             printOut(`${c} (${c === 'spend' ? 'checked against your limits, then forwarded and recorded' : c === 'read' ? 'forwarded as is' : c === 'hold' ? 'every call waits for you' : 'never forwarded'}):`);
             for (const n of names) {
               const s = t[n];
-              const where = c === 'spend' ? ` amount ${s.amount} (${s.unit ?? 'decimal'}${s.unit === 'atomic' ? `, ${s.decimals} decimals` : ''}), asset ${s.asset ?? `from ${s.asset_path}`}${s.payee ? `, payee ${s.payee}` : ''}${s.chain_path ? `, chain ${s.chain_path}` : s.chain ? `, chain ${s.chain}` : ''}${s.action === 'swap' ? ', a swap' : ''}` : '';
+              const where = c === 'spend' ? ` amount ${s.amount} (${s.unit ?? 'decimal'}${s.unit === 'atomic' ? `, ${s.decimals} decimals` : ''}), asset ${s.asset ?? `from ${s.asset_path}`}${s.payee ? `, payee ${s.payee}` : ''}${s.chain_path ? `, chain ${s.chain_path}` : s.chain ? `, chain ${s.chain}` : ''}${s.action === 'swap' ? `, a swap${s.asset_out_path ? ` (buys ${s.asset_out_path})` : ''}` : ''}${s.hold_if_present ? `; waits for you when it sets ${s.hold_if_present.join(', ')}` : ''}` : '';
               printOut(`  ${n}${where}${x.unverified.includes(n) ? '  [unverified mapping]' : ''}${s.note ? `  · ${s.note}` : ''}`);
             }
           }
-          printOut('any other tool: every call waits for you');
+          printOut(x.unmapped === 'deny' ? 'any other tool: refused, never forwarded (unmapped: deny)' : 'any other tool: every call waits for you');
           printOut(`apply: leeway-mcp upstream presets apply ${x.name}${x.connect && Object.keys(x.connect).length > 1 ? ` --via ${Object.keys(x.connect).join('|')}` : ''}`);
           break;
         }
@@ -1049,7 +1049,7 @@ switch (cmd) {
         break;
       }
       if (sub === 'add') {
-        if (!name) throw new Error('usage: leeway-mcp upstream add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--replace]');
+        if (!name) throw new Error('usage: leeway-mcp upstream add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--deny-unmapped] [--timeout-ms N] [--replace]');
         if (opt('preset') && opt('mapping')) throw new Error('use --preset or --mapping, not both');
         if (!opt('preset') && !opt('mapping')) throw new Error('a mapping is required: --preset <name> (see `leeway-mcp upstream presets`) or --mapping <file.json> ({"tools": {...}}); tools it does not name are held for the owner');
         let m;
@@ -1058,12 +1058,12 @@ switch (cmd) {
           let doc; try { doc = JSON.parse(fs.readFileSync(opt('mapping'), 'utf8')); } catch (e) { throw new Error(`--mapping ${opt('mapping')}: ${e.message}`); }
           // a mapping file may also name the agents that may use the upstream and require idempotency keys (both signed
           // with the entry); the flags add to it
-          m = { tools: doc?.tools, trust_read_only_hint: doc?.trust_read_only_hint === true, ...(doc?.agents !== undefined && { agents: doc.agents }), ...(doc?.require_idempotency_key !== undefined && { require_idempotency_key: doc.require_idempotency_key }) };
+          m = { tools: doc?.tools, trust_read_only_hint: doc?.trust_read_only_hint === true, ...(doc?.unmapped !== undefined && { unmapped: doc.unmapped }), ...(doc?.agents !== undefined && { agents: doc.agents }), ...(doc?.require_idempotency_key !== undefined && { require_idempotency_key: doc.require_idempotency_key }) };
         }
         const entry = {
           name, ...(opt('command') && { command: opt('command') }), ...(cmdArgs().length && { args: cmdArgs() }), ...(opt('url') && { url: opt('url') }),
           ...(opts('env-from').length && { env_from: opts('env-from') }), ...(opt('bearer-env') && { bearer_env: opt('bearer-env') }),
-          ...((argv.includes('--trust-read-only-hint') || m.trust_read_only_hint) && { trust_read_only_hint: true }), tools: m.tools, ...extras(m),
+          ...((argv.includes('--trust-read-only-hint') || m.trust_read_only_hint) && { trust_read_only_hint: true }), ...((argv.includes('--deny-unmapped') || m.unmapped === 'deny') ? { unmapped: 'deny' } : m.unmapped !== undefined ? { unmapped: m.unmapped } : {}), tools: m.tools, ...extras(m),
         };
         await install(entry, { presetNote: opt('preset') ? m.label.split(':')[0] : null });
         break;
@@ -1126,7 +1126,7 @@ switch (cmd) {
           for (const r of out) {
             printOut(`${r.name}: ${r.ok ? `up, ${r.tools.length} tool(s)` : `NOT REACHABLE: ${r.error}`}`);
             // t.name is the upstream's own text: one line (mcpgateway.js toolNameShown escapes a line break; review 180d, P3-A)
-            for (const t of r.tools) printOut(`  ${t.class.padEnd(9)} ${printable(t.name)}${t.schema_changed || t.via === 'schema_changed' ? '  (input schema changed since pinned: every call held for the owner)' : t.via === 'annotation' ? '  (upstream readOnlyHint, trusted for this upstream)' : t.class === 'unmapped' ? `  (held for the owner${t.readOnlyHint ? '; the upstream marks it readOnlyHint' : ''})` : ''}`);
+            for (const t of r.tools) printOut(`  ${t.class.padEnd(9)} ${printable(t.name)}${t.schema_changed || t.via === 'schema_changed' ? '  (input schema changed since pinned: every call held for the owner)' : t.via === 'annotation' ? '  (upstream readOnlyHint, trusted for this upstream)' : t.class === 'unmapped' ? `  (held for the owner${t.readOnlyHint ? '; the upstream marks it readOnlyHint' : ''})` : t.class === 'deny' && t.via === 'default' ? '  (not in the mapping: refused, unmapped: deny)' : ''}`);
             if (r.missing.length) printOut(`  mapped but not listed by the upstream: ${r.missing.join(', ')}`);
             // spend tools with fields the mapping does not read (red team 1.8.0, P3-1)
             for (const [n, x] of Object.entries(r.unread ?? {})) printOut(`  ${n}: declares ${x.documented ? `fields the preset ${r.preset}'s sources do not document` : 'fields that look like an amount or a payee'}, which the mapping does not read: ${x.fields.join(', ')} (${x.held === 'used' ? `input schemas are not pinned (--no-pin): a call that sets one of them waits for you` : `forwarded unvalued and unscreened${x.held === 'all' ? `; every call held until you check them and accept the schema: leeway-mcp upstream test ${r.name} --accept-schema` : x.documented ? '; you accepted this schema' : ''}`})`);

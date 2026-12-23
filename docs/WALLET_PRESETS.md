@@ -67,6 +67,8 @@ The presets follow these rules:
 | `circle-agent-stack-mcp` | circle-agent-stack-mcp 0.1.3 (community package around the Circle CLI) | stablecoin payments (CLI) | read from published source | 2026-12-15 | 2 | 2 | 1 | 1 |
 | `paypal-mcp` | PayPal MCP server (`@paypal/mcp`, PayPal agent toolkit) | commerce | read from published source | 2026-12-15 | 1 | 17 | 29 | 0 |
 | `stripe-mcp` | Stripe MCP server (remote, `mcp.stripe.com`) | payments | from the vendor's tool reference | 2026-12-15 | 0 | 8 | 8 | 0 |
+| `robinhood-trading-mcp` | Robinhood Trading MCP (remote, OAuth; brokerage agentic account) | brokerage | from the vendor's tool reference (names only) | 2026-12-22 | 0 | 66 | 33 | 4 |
+| `oak-agent-kit-mcp` | Oak Agent Kit (`@oakagentkit/addon` 0.6.2; local wallet on Robinhood Chain) | self-custody wallet and DeFi | from the vendor's tool reference | 2026-12-22 | 1 | 12 | 12 | 7 |
 | `example-wallet-mcp`, `example-trading-mcp` | generic examples (1.6.0) | | example to adapt | | | | | |
 
 "Read from published source" means the tool names and their input fields were read from the server's code at the version named; "from the vendor's tool reference" means from the vendor's public documentation. Neither has been tried against the live server: that is an owner step (see "Open questions" at the end).
@@ -139,6 +141,55 @@ Connection: `https://mcp.stripe.com` with an agent API key from `STRIPE_AGENT_AP
 
 **Two confirmations.** Stripe asks a human to confirm some actions itself (refunds, `send_money`, `transfer_money`, `convert_currency`). Leeway's approval comes first and does not replace Stripe's: a held call you approve in Leeway is forwarded once, and Stripe may then ask for its own confirmation in the client. Approving in Leeway does not confirm it on Stripe's side, and a call Stripe's confirmation stops after Leeway forwarded it is still in Leeway's ledger (at $0 for a `hold` tool). Check Stripe's records for what actually ran.
 
+### `robinhood-trading-mcp`: Robinhood Trading MCP (prototype, branch `feat/gateway-presets-rh-oak`)
+
+Sources, checked 2026-12-22:
+- https://robinhood.com/us/en/support/articles/trading-with-your-agent/: the tool table (names, descriptions, which agent type gets each tool), the order types (market by shares or by dollars, limit, stop limit, stop market), and trade approvals: on by default for Robinhood's built-in agents, **off by default for MCP accounts (external agents)**.
+- https://robinhood.com/us/en/support/articles/onboarding-an-external-agent/ and https://robinhood.com/us/en/support/articles/agentic-trading-overview/: the endpoint `https://agent.robinhood.com/mcp/trading`, the dedicated agentic account the agent trades in (funded only by the owner), read access to every Robinhood account of the owner.
+- https://robinhood.com/us/en/agentic-trading: "Robinhood does not control, supervise, monitor, recommend, or audit these AI agents."
+- https://robinhood.com/us/en/careers/blog/the-day-we-let-agents-trade/: OAuth, a `ref_id` idempotency key on order writes, server-side kill switches and rate limits.
+
+Robinhood offers no per-order or daily dollar limit of its own: the agentic account's balance is the only cap, and an external agent places orders without a per-order confirmation unless the owner turns trade approvals on. Robinhood publishes **tool names and descriptions only, no input schemas**, so every tool of this preset is an unverified mapping.
+
+Mapping:
+- **spend:** none in the preset (no published schema).
+- **read:** account, portfolio, positions, quotes, market data, filings, watchlists, scans, alerts and order lists, and the order previews `review_equity_order`, `review_option_order`, `preview_crypto_order`, `review_advanced_order` (read by their description; pinned when applied).
+- **hold:** every order (`place_equity_order`, `place_option_order`, `exercise_option`, `place_crypto_order`, `place_advanced_order`), every cancel and `decline_trade_approval`, and the writes that move no money (watchlists, scans, alerts, Legend charts).
+- **deny:** the bank and credit card reads (`get_bank_accounts`, `get_banking_transactions`, `get_credit_card_account`, `get_credit_transactions`): the agentic account reads every Robinhood account of the owner, and a trading agent does not need that data. Map them `read` in your own mapping if you want them.
+- **any other tool: refused** (`"unmapped": "deny"`, below). Robinhood went from about 10 to about 90 tools in a year; a tool it adds later is refused until you map it.
+
+**Letting small orders through.** With the preset every order waits for you. To have dollar-based orders decided against your limits instead (under the per-trade limit: forwarded; over it, or over the daily limit: waits for you), use [examples/spend-firewall/robinhood-assumed-mapping.json](../examples/spend-firewall/robinhood-assumed-mapping.json). **It is written against an ASSUMED schema**: `dollar_amount` (USD) for a dollar-based order and `quantity` for a share or coin order. Read the live schema first (`leeway-mcp upstream test robinhood --json`) and rename the fields to match. An order that carries `quantity` waits for you (`hold_if_present`), with or without a dollar amount; sells are counted like buys.
+
+Connection: OAuth only, so the preset starts `npx -y mcp-remote https://agent.robinhood.com/mcp/trading` (the same caveat as Coinbase: the token cache is under the user's home folder; run the gateway as another OS user). Robinhood's own trade approvals and kill switch still apply on their side; Leeway's limits come first.
+
+### `oak-agent-kit-mcp`: Oak Agent Kit (prototype, branch `feat/gateway-presets-rh-oak`)
+
+Sources, checked 2026-12-22:
+- https://raw.githubusercontent.com/OakAgentKit/oak/main/docs/mcp-tools-reference.md: the tool list. Action tools (`swap`, `send`, `bridge`, `lend`, `pay_many`, ...) **prepare** an action and answer with an action ID; `oak_execute` signs it on the user's computer. `swap` takes `from`, `to`, `amountIn` (base units), `slippageBps` or a saved `quoteId`. `oak_auto_run` prepares and executes in one call.
+- https://oakagentkit.org/docs.html: amounts as decimal base-unit strings, the optional USD daily limit, and: "An AI client that remembers "always allow" for `run_tool` lets it request every Oak tool".
+- https://raw.githubusercontent.com/OakAgentKit/oak/main/llms.txt and https://raw.githubusercontent.com/OakAgentKit/oak/main/docs/security.md: field names, what the daily limit counts.
+- https://github.com/OakAgentKit/oak: `@oakagentkit/addon`, Robinhood Chain (4663); the implementation source is not published.
+
+Oak's own guards are a summary and a "yes" in the chat before `oak_execute`, and an optional daily limit that is off unless set. The "yes" is asked for by the agent itself, so a client that always allows `oak_execute` or `run_tool` leaves the daily limit as the only guard.
+
+Mapping:
+- **spend:** `swap`, valued at the amount sold: `amountIn` in 6-decimal base units of `from` (`asset_path`), the bought asset in `to` (`asset_out_path`), chain `robinhood`. USDG and USDC are valued 1:1 (USDG is new in the USD stablecoin list, also by its Robinhood Chain address `0x5fc5…d168`). A swap from any other asset (ETH, a stock token, an 18-decimal stablecoin) is not read as 6-decimal units: it waits for you with its value unknown. A swap with a `quoteId` waits for you (`hold_if_present`): the saved quote may name another amount. `amountIn: "all"` is refused.
+- **read:** `balances`, `price`, `quote`, `positions`, `history`, `account`, `find_token`, `find_tool`, `oak_receipts`, `oak_playbook`, `earn_options`; and `oak_execute`, an unverified mapping: it signs an action that was prepared **through the gateway** and decided there (below).
+- **hold:** `send`, `bridge`, `pay_many` (recipient and item fields not documented), `lend`, `withdraw`, `borrow`, `repay`, `park_cash`, `collect_earnings`, `move_pool`, `oak_cleanup_allowances`, and `run_read_tool` (it runs any of hundreds of reads by name; Oak documents that it refuses actions; map it `read` yourself if you accept that).
+- **deny:** `run_tool` and `oak_prepare` (the action is a name inside the arguments), `oak_plan_run` and `oak_dry_run` (several actions under one yes), `oak_auto_run` (prepares and executes with no `oak_execute` step), `oak_auto_mode` and `oak_spending_limit` (owner settings).
+- **any other tool: refused** (`"unmapped": "deny"`).
+
+**Why `oak_execute` is forwarded.** The decision happens where the amount is: at the prepare step. Every tool that can produce an action ID is either decided (`swap`), held for you (`send`, `bridge`, ...), or refused (`run_tool`, `oak_prepare`, the plan and auto runs, any tool the preset does not name), so the action IDs the agent can execute are the ones the gateway let through. A prepared action is counted once, when it is prepared (one that is never executed is still counted). **What this does not cover:** an action ID made outside the gateway (your own Oak app or CLI, another MCP client on the same wallet) can be executed by an agent that learns it. Keep Oak reachable only through the gateway, and Oak's own daily limit on as a second line.
+
+Connection: `npx -y @oakagentkit/addon@0.6.2 mcp`, with `OAK_RPC_URL` passed from Leeway's environment. The wallet key is in `~/.oak/wallet.enc` and the OS keychain: an agent that runs as the same OS user and can run commands can use it without the gateway (Oak's docs say the same of its own daily limit). Run the gateway and Oak as another OS user ([ISOLATION.md](ISOLATION.md)).
+
+### Mapping fields added on `feat/gateway-presets-rh-oak`
+
+- `"unmapped": "deny"` on an entry, a preset or a mapping file (`upstream add --deny-unmapped`): a tool the mapping does not name is refused and not offered, instead of held for you on every call. The default stays `hold`. It is part of the signed entry; a Leeway version without this field refuses the whole entry (an unknown field), so it fails closed.
+- `asset_out_path` (a `swap` with no payee): where the swap names the asset it buys. The destination check of a swap skips that one field (Oak's `to` would otherwise read as a destination); every other field is still checked.
+- `hold_if_present` (a `spend` tool): argument paths whose presence means the mapped amount is not the whole order (a share `quantity` next to a dollar amount, a saved `quoteId`): such a call waits for you.
+- With `unit: "atomic"` and an `asset_path`, an asset whose decimals Leeway does not know to equal the mapping's `decimals` is not valued: the call waits for you with its value unknown instead of showing an amount off by a power of ten.
+
 ## Direct access: the gateway's blind spot
 
 The gateway only sees calls that go through it. If the agent can still reach a wallet another way, your limits do not apply to those payments:
@@ -182,7 +233,7 @@ Amounts are what the gateway read from the arguments the agent sent; it does not
 - **It decides on the arguments the agent sent.** It cannot see what the upstream actually did: a server that moves a different amount, asset or payee than its arguments say (a bug, a compromised server, a field whose meaning changed without a schema change) is recorded as its arguments said. Compare `upstream report` with each provider's own records.
 - **`hold` calls carry no amount.** They show `Value: unknown`, and once approved they are recorded with their value unknown, so they do not count against your daily limit. Every address in their arguments is still screened: a listed one is refused. Read the arguments before you approve: every approval channel shows them.
 - **Vendors change their tools.** A changed schema of a `read` or `spend` tool holds its calls until you re-pin; a new tool waits for you; a removed tool shows in `upstream test`. A server that keeps its listing but changes what a tool does is not caught.
-- **Only USD stablecoins and USD are valued.** Everything else waits for you.
+- **Only USD stablecoins and USD are valued** (USD, USDC, USDT, DAI, PYUSD, USDS, and USDG on this branch). Everything else waits for you.
 
 ## Keeping presets current
 

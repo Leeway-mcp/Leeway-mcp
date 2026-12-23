@@ -7,6 +7,7 @@ The upstream servers here (`payments`, `trading`) are made up. Tool names and ar
 | File | What it is |
 |---|---|
 | `payments-mapping.json` | A tool mapping for `leeway-mcp upstream add --mapping`: which tools are `read`, `spend` or `deny`, and where the amount, asset, payee and chain are in a spend tool's arguments. |
+| `robinhood-assumed-mapping.json` | The `robinhood-trading-mcp` preset with `place_equity_order` and `place_crypto_order` mapped as `spend`, so dollar-based orders are decided against your limits. **Written against an ASSUMED schema** (`dollar_amount`, `quantity`): Robinhood publishes no input schemas. Check the live schema and rename the fields before use ([WALLET_PRESETS.md](../../docs/WALLET_PRESETS.md)). |
 | `upstreams.example.json` | What `upstreams.json` looks like with two upstreams, one over stdio and one over Streamable HTTP. **Unsigned, for reading only.** Do not copy it into place: with an owner key, an entry without the owner's signature is refused, and without an owner key no entry counts at all (unless you set the `LEEWAY_UNKEYED_OWNER=agent-can-approve` opt-out, which is not a boundary). `leeway-mcp upstream add` writes and signs the real file. |
 
 ## Add an upstream with the mapping
@@ -33,7 +34,7 @@ Add `--agents research,ops` to let only those agents use the upstream (multi-age
 - **`deny`** tools are never forwarded: `add_payment_method`, `export_api_key`.
 - **Any other tool** the upstream offers is held for you on every call. With `"trust_read_only_hint": true`, a tool the upstream marks `readOnlyHint` (and not `destructiveHint`) would pass as a read; the examples leave it `false`.
 
-Only USD stablecoins (`USD`, `USDC`, `USDT`, `DAI`, `PYUSD`, `USDS`) are valued, 1:1. A spend in any other asset, or one whose amount cannot be read, waits for you. A spend tool whose payee field is missing from the arguments waits for you too. Since 1.8 (preview), so does a payee that is not an EVM or Solana address (a host name such as `shop.example.com`, an ENS name, an account id): Leeway's lists screen addresses and cannot see where a name resolves.
+Only USD stablecoins (`USD`, `USDC`, `USDT`, `DAI`, `PYUSD`, `USDS`, and `USDG` on the `feat/gateway-presets-rh-oak` branch) are valued, 1:1. A spend in any other asset, or one whose amount cannot be read, waits for you. A spend tool whose payee field is missing from the arguments waits for you too. Since 1.8 (preview), so does a payee that is not an EVM or Solana address (a host name such as `shop.example.com`, an ENS name, an account id): Leeway's lists screen addresses and cannot see where a name resolves.
 
 ## In `upstreams.example.json`
 

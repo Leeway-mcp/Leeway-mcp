@@ -1,0 +1,438 @@
+{
+  "about": [
+    "Example mapping for `leeway-mcp upstream add robinhood --mapping <this file> ...`. It is the robinhood-trading-mcp preset with two tools mapped as spend.",
+    "ASSUMED SCHEMA: Robinhood does not publish the input schemas of place_equity_order or place_crypto_order. This file assumes a dollar-based order carries its USD amount in `dollar_amount` and a share or coin order its size in `quantity`. Check the live schema first (`leeway-mcp upstream test robinhood --json`) and change the field names to match before you rely on it.",
+    "A dollar-based order is valued at dollar_amount (USD 1:1) and decided against your limits. An order that carries quantity (shares or coins), with or without a dollar amount, waits for you: the mapping cannot value it. Sells are counted like buys (conservative)."
+  ],
+  "unmapped": "deny",
+  "tools": {
+    "get_accounts": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_portfolio": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_realized_pnl": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_pnl_trade_history": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "search": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_limited_margin_upgrade_info": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_trade_approvals": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_trade_approval_setting": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_watchlists": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_watchlist_items": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_watchlist": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_popular_watchlists": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_historicals": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_fundamentals": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_financials": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_price_book": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_technical_indicators": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_earnings_results": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_earnings_calendar": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_indexes": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_index_quotes": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_sec_filing_index": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_sec_filing": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_sec_filing_facts": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_sec_filing_facts_catalog": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_index_historicals": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_politician_trades": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_analyst_ratings": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_news": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_earnings_transcript": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_positions": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_tax_lots": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_quotes": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_orders": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_equity_tradability": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_level_upgrade_info": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_chains": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_historicals": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_instruments": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_quotes": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_positions": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_option_orders": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_currency_pairs": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_crypto_quotes": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_crypto_positions": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_crypto_orders": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_crypto_account_onboarding_info": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_crypto_tax_lots": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_scans": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_scanner_filter_specs": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "run_scan": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_scanner_datapoints": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "preview_scan": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_alerts": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_alert_log": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_advanced_orders": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_legend_charts": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_legend_indicators": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_legend_indicator_catalog": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_legend_layouts": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_legend_chart_values": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "get_legend_drawings": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description"
+    },
+    "review_equity_order": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description (an order preview: places nothing)"
+    },
+    "review_option_order": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description (an order preview: places nothing)"
+    },
+    "preview_crypto_order": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description (an order preview: places nothing)"
+    },
+    "review_advanced_order": {
+      "class": "read",
+      "note": "unverified mapping: Robinhood publishes the name and description only; a read by its description (an order preview: places nothing)"
+    },
+    "place_equity_order": {
+      "class": "spend",
+      "amount": "dollar_amount",
+      "unit": "decimal",
+      "asset": "USD",
+      "action": "swap",
+      "asset_out_path": "symbol",
+      "hold_if_present": [
+        "quantity"
+      ],
+      "note": "ASSUMED schema (not published by Robinhood): dollar_amount in USD; an order with quantity waits for you"
+    },
+    "place_option_order": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; places an options order: moves money, no input schema published"
+    },
+    "exercise_option": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; exercises an option: buys or sells the underlying, no input schema published"
+    },
+    "place_crypto_order": {
+      "class": "spend",
+      "amount": "dollar_amount",
+      "unit": "decimal",
+      "asset": "USD",
+      "action": "swap",
+      "asset_out_path": "symbol",
+      "hold_if_present": [
+        "quantity"
+      ],
+      "note": "ASSUMED schema (not published by Robinhood): dollar_amount in USD; an order with quantity waits for you"
+    },
+    "place_advanced_order": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; places an advanced order: moves money, no input schema published"
+    },
+    "cancel_equity_order": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "cancel_option_order": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "cancel_option_exercise": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "cancel_crypto_order": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "cancel_advanced_order": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "decline_trade_approval": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "create_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "update_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "follow_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "unfollow_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "add_to_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "remove_from_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "add_option_to_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "remove_option_from_watchlist": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "create_scan": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "update_scan_filters": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "update_scan_config": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "create_alert": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "update_alert": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "delete_alert": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "mark_alerts_read": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "set_legend_chart_settings": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "add_legend_indicator": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "update_legend_indicator": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "remove_legend_indicator": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "add_legend_drawing": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "update_legend_drawing": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "delete_legend_drawing": {
+      "class": "hold",
+      "note": "unverified mapping: Robinhood publishes no input schema; a write that moves no money (preset rule 1)"
+    },
+    "get_credit_card_account": {
+      "class": "deny",
+      "note": "unverified mapping: bank and credit card data of your other accounts; a trading agent does not need it (map it read yourself)"
+    },
+    "get_credit_transactions": {
+      "class": "deny",
+      "note": "unverified mapping: bank and credit card data of your other accounts; a trading agent does not need it (map it read yourself)"
+    },
+    "get_bank_accounts": {
+      "class": "deny",
+      "note": "unverified mapping: bank and credit card data of your other accounts; a trading agent does not need it (map it read yourself)"
+    },
+    "get_banking_transactions": {
+      "class": "deny",
+      "note": "unverified mapping: bank and credit card data of your other accounts; a trading agent does not need it (map it read yourself)"
+    }
+  }
+}

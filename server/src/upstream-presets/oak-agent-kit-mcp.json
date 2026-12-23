@@ -1,0 +1,214 @@
+{
+  "label": "Oak Agent Kit (local wallet and DeFi on Robinhood Chain): mapping written from Oak's public tool reference, checked 2026-12-22, not tried against the live server; swaps in USDG are valued, other money tools wait for the owner, and any tool not listed is refused.",
+  "product": "Oak Agent Kit (@oakagentkit/addon 0.6.2, Robinhood Chain 4663)",
+  "category": "self-custody wallet and DeFi",
+  "verification": {
+    "status": "documented",
+    "checked": "2026-12-22",
+    "live_tested": false,
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/OakAgentKit/oak/main/docs/mcp-tools-reference.md",
+        "checked": "2026-12-22",
+        "what": "the tool list: swap (from, to, amountIn in base units, slippageBps or quoteId), prepare then oak_execute, run_tool, pay_many, oak_auto_run"
+      },
+      {
+        "url": "https://oakagentkit.org/docs.html",
+        "checked": "2026-12-22",
+        "what": "base-unit strings, the optional USD daily limit, the run_tool always-allow note, the local wallet"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/OakAgentKit/oak/main/llms.txt",
+        "checked": "2026-12-22",
+        "what": "amountIn and amount field names, default slippageBps 50, previous field names still accepted"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/OakAgentKit/oak/main/docs/security.md",
+        "checked": "2026-12-22",
+        "what": "oak_execute checks the daily limit before signing; what the daily limit counts"
+      },
+      {
+        "url": "https://github.com/OakAgentKit/oak",
+        "checked": "2026-12-22",
+        "what": "the package @oakagentkit/addon, chains 4663 and 46630, the private implementation source"
+      }
+    ],
+    "notes": [
+      "Oak action tools prepare an action and return an action ID; oak_execute signs it on this computer. The gateway decides at the prepare step: swap is valued against your limits and the other action tools wait for you. oak_execute is forwarded, because every action it can sign was prepared through the gateway: run_tool, oak_prepare, oak_plan_run, oak_dry_run and oak_auto_run are refused and so is any tool this preset does not name.",
+      "An action ID made outside the gateway (your own Oak app or CLI, another MCP client on the same wallet) can still be executed by an agent that learns it. Keep Oak reachable only through the gateway.",
+      "Amounts are decimal base-unit strings. swap reads amountIn with 6 decimals (USDG, USDC). A swap from ETH or a stock token is unpriced and waits for you; an 18-decimal stablecoin would be counted far above its value and refused by the hard cap.",
+      "A swap that carries quoteId waits for you: the quote may name another amount than amountIn. amountIn \"all\" is refused (not a plain number).",
+      "Oak accepts previous field names: if the live swap schema declares fields this preset does not list, apply does not pin swap and every call waits until you accept the schema.",
+      "Oak daily limit (optional, off unless set) still applies at oak_execute; it counts a swap into USDG or ETH at its network fee only. Leeway counts the amount sold.",
+      "send, bridge and pay_many are held: their recipient and item fields are not in the part of the reference that documents inputs."
+    ]
+  },
+  "unverified": [
+    "oak_execute",
+    "send",
+    "bridge",
+    "pay_many",
+    "oak_dry_run"
+  ],
+  "connect": {
+    "stdio": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@oakagentkit/addon@0.6.2",
+        "mcp"
+      ],
+      "env_from": [
+        "OAK_RPC_URL"
+      ]
+    }
+  },
+  "match": {
+    "packages": [
+      "@oakagentkit/addon"
+    ],
+    "hosts": []
+  },
+  "trust_read_only_hint": false,
+  "unmapped": "deny",
+  "inputs": {
+    "swap": [
+      "from",
+      "to",
+      "amountIn",
+      "slippageBps",
+      "quoteId"
+    ]
+  },
+  "tools": {
+    "find_token": {
+      "class": "read"
+    },
+    "balances": {
+      "class": "read"
+    },
+    "price": {
+      "class": "read"
+    },
+    "quote": {
+      "class": "read",
+      "note": "a quote with a 60-second quoteId; moves nothing"
+    },
+    "history": {
+      "class": "read"
+    },
+    "positions": {
+      "class": "read"
+    },
+    "account": {
+      "class": "read"
+    },
+    "find_tool": {
+      "class": "read",
+      "note": "searches the 852 tools reachable through run_tool and run_read_tool"
+    },
+    "oak_receipts": {
+      "class": "read"
+    },
+    "oak_playbook": {
+      "class": "read"
+    },
+    "earn_options": {
+      "class": "read"
+    },
+    "swap": {
+      "class": "spend",
+      "amount": "amountIn",
+      "unit": "atomic",
+      "decimals": 6,
+      "asset_path": "from",
+      "asset_out_path": "to",
+      "chain": "robinhood",
+      "action": "swap",
+      "hold_if_present": [
+        "quoteId"
+      ],
+      "note": "valued at the amount sold: USDG or USDC in 6-decimal base units; any other asset waits for you"
+    },
+    "oak_execute": {
+      "class": "read",
+      "note": "unverified mapping: signs an action prepared through the gateway, decided and counted there; see docs"
+    },
+    "send": {
+      "class": "hold",
+      "note": "unverified mapping: sends a token to a recipient; the recipient field name is not documented"
+    },
+    "bridge": {
+      "class": "hold",
+      "note": "unverified mapping: bridges through Relay; amount in origin base units, token addresses on two chains"
+    },
+    "lend": {
+      "class": "hold",
+      "note": "deposits into a lending venue or USDG vault; the asset is set by the venue, not in the arguments"
+    },
+    "withdraw": {
+      "class": "hold",
+      "note": "withdraws from a venue"
+    },
+    "borrow": {
+      "class": "hold",
+      "note": "borrows against collateral: changes the account risk"
+    },
+    "repay": {
+      "class": "hold",
+      "note": "repays a loan"
+    },
+    "park_cash": {
+      "class": "hold",
+      "note": "moves cash into a venue; the asset defaults to USDG"
+    },
+    "collect_earnings": {
+      "class": "hold",
+      "note": "collects (and optionally reinvests) earnings"
+    },
+    "move_pool": {
+      "class": "hold",
+      "note": "moves a liquidity position; may resume an earlier action"
+    },
+    "pay_many": {
+      "class": "hold",
+      "note": "unverified mapping: pays up to 8 wallets in one call; inputs not documented"
+    },
+    "oak_cleanup_allowances": {
+      "class": "hold",
+      "note": "revokes token approvals: a write (gas only)"
+    },
+    "run_read_tool": {
+      "class": "hold",
+      "note": "runs any of hundreds of read tools by name; documented as refusing actions; map it read yourself"
+    },
+    "run_tool": {
+      "class": "deny",
+      "note": "runs any Oak action by a name in its arguments: the action cannot be valued from this call"
+    },
+    "oak_prepare": {
+      "class": "deny",
+      "note": "prepares any Oak action by a name in its arguments: use the named action tools"
+    },
+    "oak_plan_run": {
+      "class": "deny",
+      "note": "prepares 1 to 8 actions (up to 16 transactions) under one yes: not valued per action"
+    },
+    "oak_dry_run": {
+      "class": "deny",
+      "note": "unverified mapping: the unsigned twin of oak_plan_run"
+    },
+    "oak_auto_run": {
+      "class": "deny",
+      "note": "prepares and executes an action with no oak_execute step: it would bypass the gateway decision"
+    },
+    "oak_auto_mode": {
+      "class": "deny",
+      "note": "turns on the mode where the agent trades without asking: an owner setting"
+    },
+    "oak_spending_limit": {
+      "class": "deny",
+      "note": "changes the wallet own daily spending limit: refused, preset rule 4"
+    }
+  }
+}

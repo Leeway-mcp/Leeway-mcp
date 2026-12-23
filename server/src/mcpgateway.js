@@ -328,10 +328,13 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       return failResult({ leeway: 'blocked', reason: `${who} may not use upstream ${conn.name} (its "agents" list in the owner's mapping); nothing was forwarded` });
     }
     const listed0 = conn.tools.find((t) => t.name === tool) ?? null;
-    if (classify(conn.entry, tool, listed0).class === 'deny') {
-      P.recordEvent('policy_denied', { tool: 'mcp_upstream', upstream: conn.name, mcpTool: tool, mcpClass: 'deny', reasons: [`${conn.name}/${tool} is refused by the owner's upstream mapping`], ...(agent?.id && { agentId: agent.id }) });
-      log(`${conn.name}/${tool} [deny]: refused by the mapping`);
-      return failResult({ leeway: 'blocked', reason: `${name} is refused by the owner's mapping for upstream ${conn.name}; nothing was forwarded` });
+    const k0 = classify(conn.entry, tool, listed0);
+    if (k0.class === 'deny') {
+      // refused by name, or (`unmapped: "deny"`) because the mapping does not name it
+      const why = k0.via === 'default' ? `${conn.name}/${shown(tool, 64)} is not in the owner's upstream mapping, which refuses tools it does not name` : `${conn.name}/${tool} is refused by the owner's upstream mapping`;
+      P.recordEvent('policy_denied', { tool: 'mcp_upstream', upstream: conn.name, mcpTool: tool, mcpClass: k0.via === 'default' ? 'unmapped' : 'deny', reasons: [why], ...(agent?.id && { agentId: agent.id }) });
+      log(`${conn.name}/${tool} [deny]: ${k0.via === 'default' ? 'not in the mapping (unmapped: deny)' : 'refused by the mapping'}`);
+      return failResult({ leeway: 'blocked', reason: `${name} ${k0.via === 'default' ? `is not in the owner's mapping for upstream ${conn.name}, which refuses tools it does not name` : `is refused by the owner's mapping for upstream ${conn.name}`}; nothing was forwarded` });
     }
     // reach the upstream before anything is decided, so an approval or a reservation is not used for nothing, and the
     // tool's current listing (annotations, input schema) is what the decision reads
@@ -352,7 +355,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     const listed = conn.tools.find((t) => t.name === tool) ?? null;
     const k = classify(conn.entry, tool, listed);
     const tag = `${conn.name}/${tool} [${k.class}${k.drift ? ', schema changed' : ''}]`;
-    if (k.class === 'deny') return failResult({ leeway: 'blocked', reason: `${name} is refused by the owner's mapping for upstream ${conn.name}; nothing was forwarded` });
+    if (k.class === 'deny') return failResult({ leeway: 'blocked', reason: `${name} ${k.via === 'default' ? `is not in the owner's mapping for upstream ${conn.name}, which refuses tools it does not name` : `is refused by the owner's mapping for upstream ${conn.name}`}; nothing was forwarded` });
     if (k.class === 'read') {
       try { return markForwarded(await conn.call(tool, args), conn.name, tool); } catch (e) {
         log(`${tag}: upstream error`);

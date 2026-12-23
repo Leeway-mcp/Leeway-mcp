@@ -45,9 +45,12 @@ export const TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const quoted = (v, n) => JSON.stringify(String(v).slice(0, n));
 export const SEP = '__';
 export const RESERVED_NAMES = ['leeway'];
-/** USD stablecoins valued 1:1. Every other asset is unpriced: a human decides. */
-export const STABLES = ['USD', 'USDC', 'USDT', 'DAI', 'PYUSD', 'USDS'];
+/** USD stablecoins valued 1:1. Every other asset is unpriced: a human decides. USDG: Paxos's Global Dollar, the dollar
+ *  of Robinhood Chain (6 decimals), named by Oak Agent Kit's swap tool (preset oak-agent-kit-mcp). */
+export const STABLES = ['USD', 'USDC', 'USDT', 'DAI', 'PYUSD', 'USDS', 'USDG'];
 export const CLASSES = ['read', 'spend', 'hold', 'deny'];
+/** What an entry does with a tool its mapping does not name (`unmapped`): hold it for the owner (the default) or refuse it. */
+export const UNMAPPED_MODES = ['hold', 'deny'];
 export const MAX_AMOUNT = 1e15;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const SEG_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -56,8 +59,8 @@ const ASSET_RE = /^[A-Za-z0-9._-]{1,16}$/;
 const CHAIN_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const CTRL = /[\u0000-\u001f\u007f\u2028\u2029]/;
-const ENTRY_KEYS = new Set(['name', 'description', 'command', 'args', 'url', 'env_from', 'bearer_env', 'trust_read_only_hint', 'timeout_ms', 'tools', 'schemas', 'require_idempotency_key', 'agents', 'createdAt', 'updatedAt', 'proof']);
-const SPEC_KEYS = { read: new Set(['class', 'note']), hold: new Set(['class', 'note']), deny: new Set(['class', 'note']), spend: new Set(['class', 'note', 'amount', 'unit', 'decimals', 'asset', 'asset_path', 'payee', 'payee_format', 'chain', 'chain_path', 'action']) };
+const ENTRY_KEYS = new Set(['name', 'description', 'command', 'args', 'url', 'env_from', 'bearer_env', 'trust_read_only_hint', 'timeout_ms', 'tools', 'schemas', 'require_idempotency_key', 'agents', 'unmapped', 'createdAt', 'updatedAt', 'proof']);
+const SPEC_KEYS = { read: new Set(['class', 'note']), hold: new Set(['class', 'note']), deny: new Set(['class', 'note']), spend: new Set(['class', 'note', 'amount', 'unit', 'decimals', 'asset', 'asset_path', 'asset_out_path', 'hold_if_present', 'payee', 'payee_format', 'chain', 'chain_path', 'action']) };
 const MAX_TOOLS = 256, MAX_UPSTREAMS = 16;
 /** What a mapped payee may be (`payee_format`): `address` (the default) is either an EVM or a Solana address. */
 export const PAYEE_FORMATS = ['address', 'evm', 'solana'];
@@ -160,6 +163,20 @@ function specErrors(spec, where) {
   if (spec.chain != null && (typeof spec.chain !== 'string' || !CHAIN_RE.test(spec.chain))) errs.push(`${where}: chain must be a lower-case chain name`);
   if (spec.chain_path != null && pathError(spec.chain_path)) errs.push(`${where}: chain_path ${pathError(spec.chain_path)}`);
   if (spec.action != null && !['transfer', 'swap'].includes(spec.action)) errs.push(`${where}: action must be transfer or swap`);
+  // asset_out_path: where a swap names the asset it buys (Oak's `to`, a stock ticker or token). The destination check of a
+  // swap with no payee skips that one field (its name alone, `to`, reads as a destination), and nothing else
+  if (spec.asset_out_path != null) {
+    if (pathError(spec.asset_out_path)) errs.push(`${where}: asset_out_path ${pathError(spec.asset_out_path)}`);
+    if (spec.action !== 'swap') errs.push(`${where}: asset_out_path applies to action swap only`);
+    if (spec.payee != null) errs.push(`${where}: asset_out_path applies to a swap with no payee`);
+    if ([spec.amount, spec.asset_path, spec.chain_path].includes(spec.asset_out_path)) errs.push(`${where}: asset_out_path must be a field of its own`);
+  }
+  // hold_if_present: fields whose presence means the mapped amount is not the whole order (a share quantity next to a
+  // dollar amount): a call that sets any of them waits for the owner
+  if (spec.hold_if_present != null) {
+    if (!Array.isArray(spec.hold_if_present) || !spec.hold_if_present.length || spec.hold_if_present.length > 16 || spec.hold_if_present.some((p) => pathError(p))) errs.push(`${where}: hold_if_present must be a list of 1 to 16 argument paths`);
+    else if (spec.hold_if_present.includes(spec.amount)) errs.push(`${where}: hold_if_present must not name the amount`);
+  }
   return errs;
 }
 
@@ -212,6 +229,7 @@ export function entryErrors(e, where = 'upstream') {
     else for (const [t, h] of Object.entries(e.schemas)) if (!TOOL_NAME_RE.test(t) || typeof h !== 'string' || !/^[0-9a-f]{64}$/.test(h)) errs.push(`${at}: schemas entry ${quoted(t, 64)} must map a tool name to a lower-case SHA-256`);
   }
   if (e.require_idempotency_key != null && typeof e.require_idempotency_key !== 'boolean') errs.push(`${at}: require_idempotency_key must be true or false`);
+  if (e.unmapped != null && !UNMAPPED_MODES.includes(e.unmapped)) errs.push(`${at}: unmapped must be hold (every call of a tool the mapping does not name waits for the owner) or deny (refused)`);
   if (e.agents != null && (!Array.isArray(e.agents) || !e.agents.length || e.agents.length > 64 || e.agents.some((a) => typeof a !== 'string' || !AGENT_ID_RE.test(a)))) errs.push(`${at}: agents must be a non-empty list of agent ids (multi-agent mode: which agents may use this upstream)`);
   return errs;
 }
@@ -610,6 +628,9 @@ export function classify(entry, name, tool = null) {
   }
   const a = tool?.annotations;
   if (entry?.trust_read_only_hint === true && a?.readOnlyHint === true && a?.destructiveHint !== true) return { class: 'read', spec: null, via: 'annotation' };
+  // `unmapped: "deny"` (a preset for a server with hundreds of tools, or one that adds tools often): a tool the mapping does
+  // not name is refused and not offered, instead of held for the owner on every call
+  if (entry?.unmapped === 'deny') return { class: 'deny', spec: null, via: 'default' };
   return { class: 'unmapped', spec: null, via: 'default' };
 }
 
@@ -731,11 +752,14 @@ export function addressesIn(v, { skip = new Set(), skipKey = null } = {}) {
 // pinned for x402 (data.js X402_USDC), and USDT and DAI on Ethereum. An address on another chain, or not listed, is not a
 // symbol Leeway can price (red team 1.8.0 round 3, R3-4)
 // the decimal places of each USD stablecoin Leeway values (USD: cents)
-const STABLE_DECIMALS = { USD: 2, USDC: 6, USDT: 6, PYUSD: 6, DAI: 18, USDS: 18 };
+const STABLE_DECIMALS = { USD: 2, USDC: 6, USDT: 6, PYUSD: 6, DAI: 18, USDS: 18, USDG: 6 };
 const STABLE_TOKENS = (() => {
   const t = {};
   for (const [chain, x] of Object.entries(X402_USDC)) (t[chain] ??= {})[String(x.address).toLowerCase()] = 'USDC';
   Object.assign(t.ethereum ??= {}, { '0xdac17f958d2ee523a2206206994597c13d831ec7': 'USDT', '0x6b175474e89094c44da98b954eedeac495271d0f': 'DAI' });
+  // USDG (Global Dollar, Paxos) on Robinhood Chain (4663): the address 1.9.0 pins for x402 (read on-chain there: name()
+  // "Global Dollar", symbol() "USDG", decimals() 6)
+  Object.assign(t.robinhood ??= {}, { '0x5fc5360d0400a0fd4f2af552add042d716f1d168': 'USDG' });
   return t;
 })();
 const codePoints = (s) => [...new Set([...s].map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`))].slice(0, 4).join(', ');
@@ -849,13 +873,32 @@ export function extractSpend(spec, args) {
   // address among the argument values counts, whatever the field is called (`payTo`, `dst`), except the asset fields (a
   // token by contract address); each one found is screened too (red team 1.8.0 re-test, N2)
   if ((spec.action ?? 'transfer') === 'swap' && !spec.payee) {
-    const dest = destinationField(a);
-    const { found, tooBig } = addressesIn(a, { skip: new Set([spec.asset_path, spec.chain_path, spec.amount].filter(Boolean).map(String)), skipKey: ASSET_KEY_RE });
+    // the asset a swap buys (asset_out_path, e.g. Oak's `to`) is not a destination; any other field still is
+    const dest = destinationField(a, '', 0, { n: ADDR_SCAN_MAX }, spec.asset_out_path ?? null);
+    const { found, tooBig } = addressesIn(a, { skip: new Set([spec.asset_path, spec.chain_path, spec.amount, spec.asset_out_path].filter(Boolean).map(String)), skipKey: ASSET_KEY_RE });
     also.push(...found);
     if (tooBig) holds.push(`the call's arguments are too large or too deep to read in full (over ${ADDR_SCAN_MAX} values, a string over ${SCAN_STR_MAX} characters, nesting over 8 levels, or more than ${ADDR_PER_STRING_MAX} addresses in one value or ${ADDR_FOUND_MAX} in all): Leeway did not read them all for a destination address, so a human decides`);
     else if (dest || found.length) holds.push(`the call names ${found.length ? `an address (${found.length > 1 ? `${found.length} of them, ` : ''}${shown(found[0], 44)})` : `a destination (${shown(dest, 60)})`} the owner's mapping of this swap does not read: a swap that delivers elsewhere pays someone the owner did not name`);
   }
-  const read = { asset, payee, payeeKind: kind, chain, action: spec.action ?? 'transfer', holds, ...(also.length && { also: [...new Set(also)] }) };
+  // fields whose presence means the mapped amount is not the whole order (hold_if_present: a share quantity next to a
+  // dollar amount, a contract count): the owner decides
+  for (const p of spec.hold_if_present ?? []) {
+    const v = getPath(a, p);
+    if (v !== undefined && v !== null) holds.push(`the call carries ${p}, which the owner's mapping does not value (it values ${spec.amount} only): a human decides`);
+  }
+  // the asset a swap buys: a symbol or one token address, nothing else. The destination check skipped this field, so an
+  // object or array there (which could carry a recipient) is refused with every address inside it screened, a string that
+  // is neither waits for the owner, and a token address is screened by the lists like any other
+  const assetOut = spec.asset_out_path ? getPath(a, spec.asset_out_path) : undefined;
+  if (assetOut !== undefined && assetOut !== null && typeof assetOut !== 'string') {
+    invisible ??= `the asset bought (${spec.asset_out_path}) is ${typeName(assetOut)}, not a symbol or token address: the call is refused`;
+    also.push(...addressesIn(assetOut).found);
+  } else if (typeof assetOut === 'string') {
+    const t = assetOut.trim();
+    if (EVM_ADDR_RE.test(t)) also.push(t.toLowerCase());
+    else if (!ASSET_RE.test(t)) { holds.push(`the asset bought (${spec.asset_out_path}) is neither a symbol nor one token address: a human decides`); also.push(...findAddresses(t)); }
+  }
+  const read = { asset, payee, payeeKind: kind, chain, action: spec.action ?? 'transfer', holds, ...(typeof assetOut === 'string' && { assetOut: shown(assetOut, 64) }), ...(also.length && { also: [...new Set(also)] }) };
   // the amount. Absent: the upstream decides how much moves (a PayPal refund of the whole capture), so the call waits for
   // the owner with its value unknown, never shown or counted as $0. Present but not a plain number in the mapped unit
   // (fullwidth or Arabic-Indic digits, 6_00, 1e3, a value over 1e15): refused, because an upstream may read it as an amount
@@ -876,6 +919,13 @@ export function extractSpend(spec, args) {
   }
   if (amount == null) return { ok: false, refuse: true, reason: `the amount (${spec.amount}) is not a plain non-negative ${atomic ? 'integer in base units (ASCII digits)' : 'decimal number (ASCII digits and one dot)'}: an upstream may read it as an amount Leeway did not check (fullwidth digits, 6_00, 1e3), so the call is refused`, ...read };
   if (!(Number(amount) <= MAX_AMOUNT)) return { ok: false, refuse: true, reason: `the amount (${spec.amount}) is larger than ${MAX_AMOUNT}, so the call is refused`, ...read };
+  // base units of an asset the call names (asset_path): the mapping's fixed `decimals` are right only for an asset that has
+  // them (Oak's swap: 6, for USDG and USDC). For any other asset (ETH and stock tokens have 18, DAI too) the amount read
+  // would be off by a power of ten, shown to the owner and recorded wrong, so it is not read: the call waits for the owner
+  // with its value unknown, and the arguments (raw base units) are what they read
+  if (atomic && spec.asset_path && asset != null && STABLE_DECIMALS[asset.toUpperCase()] !== spec.decimals) {
+    return { ok: false, reason: `the amount (${spec.amount}) is ${shown(String(raw), 40)} base units of ${shown(asset, 16)}; the mapping reads ${spec.decimals} decimals, which Leeway knows only for ${Object.keys(STABLE_DECIMALS).filter((k) => STABLE_DECIMALS[k] === spec.decimals && k !== 'USD').join(', ') || 'no asset it values'}, so its value is unknown`, ...read };
+  }
   const stable = asset != null && STABLES.includes(asset.toUpperCase());
   // an amount of 0, in any asset: some APIs read 0 as "all" or "max", so the owner decides (red team 1.8.0, P4-3 for an
   // unpriced asset; re-test N6: 0 USDC was forwarded with no owner)
@@ -919,7 +969,7 @@ export function readPreset(name) {
   const doc = loadPresetDoc(name);
   const errs = [...presetMetaErrors(doc, name), ...(isObj(doc?.tools) ? Object.entries(doc.tools).flatMap(([t, s]) => (TOOL_NAME_RE.test(t) ? specErrors(s, `preset ${name} tool ${t}`) : [`preset ${name}: tool name ${quoted(t, 64)} is not letters, digits, _ . -`])) : [])];
   if (errs.length) throw new Error(errs.join('\n'));
-  return { label: String(doc.label ?? ''), tools: doc.tools, trust_read_only_hint: doc.trust_read_only_hint === true, inputs: isObj(doc.inputs) ? doc.inputs : {}, summary: presetSummary(name, doc) };
+  return { label: String(doc.label ?? ''), tools: doc.tools, trust_read_only_hint: doc.trust_read_only_hint === true, ...(doc.unmapped === 'deny' && { unmapped: 'deny' }), inputs: isObj(doc.inputs) ? doc.inputs : {}, summary: presetSummary(name, doc) };
 }
 /** The preset an entry was applied from (`presets apply` writes the description `preset <name>`), or null. */
 export function presetOfEntry(e) {
@@ -932,7 +982,7 @@ export const MONEY_FIELD_RE = /amount|value|fee|price|total|recipient|receiver|b
 /** The paths a mapping reads and every prefix of them, array indexes left out (`legs.0.amount`: legs, legs.amount). */
 function mappedPaths(spec) {
   const out = new Set();
-  for (const p of [spec?.amount, spec?.payee, spec?.asset_path, spec?.chain_path].filter(Boolean)) {
+  for (const p of [spec?.amount, spec?.payee, spec?.asset_path, spec?.chain_path, spec?.asset_out_path, ...(Array.isArray(spec?.hold_if_present) ? spec.hold_if_present : [])].filter(Boolean)) {
     const segs = String(p).split('.').filter((x) => !/^\d+$/.test(x));
     for (let i = 1; i <= segs.length; i++) out.add(segs.slice(0, i).join('.'));
   }
@@ -1000,7 +1050,7 @@ export function undocumentedArgs(spec, args, documented) {
 const DEST_FIELD_RE = /recipient|receiver|beneficiary|payee|destination|address|^to$|^to_?(wallet|account|addr)$|^dest$|^dst$|pay_?to|send_?to|^target$/i;
 // fields that name an asset (a token by contract address), not where a swap delivers
 const ASSET_KEY_RE = /^(from|to|in|out|input|output|sell|buy|src|dst)?_?(asset|token|mint|currency|coin)(_?(address|id|mint))?$/i;
-function destinationField(v, at = '', depth = 0, budget = { n: ADDR_SCAN_MAX }) {
+function destinationField(v, at = '', depth = 0, budget = { n: ADDR_SCAN_MAX }, skip = null) {
   if (depth > 4 || v == null || typeof v !== 'object') return null;
   const arr = Array.isArray(v);
   const keys = arr ? null : Object.keys(v);
@@ -1008,8 +1058,9 @@ function destinationField(v, at = '', depth = 0, budget = { n: ADDR_SCAN_MAX }) 
     if (--budget.n < 0) return null;
     const k = arr ? String(i) : keys[i], x = v[k];
     const p = Array.isArray(v) ? `${at}[${k}]` : at ? `${at}.${k}` : k;
+    if (p === skip) continue;
     if (!Array.isArray(v) && DEST_FIELD_RE.test(k) && x != null && x !== '') return p;
-    const deeper = destinationField(x, p, depth + 1, budget);
+    const deeper = destinationField(x, p, depth + 1, budget, skip);
     if (deeper) return deeper;
   }
   return null;
@@ -1039,7 +1090,7 @@ export function presetEntry(name, { upstream = name.replace(/-mcp$/, ''), via = 
       ? { command: x.command, ...(x.args?.length && { args: [...x.args] }), ...((x.env_from?.length || override.env_from?.length) && { env_from: [...new Set([...(x.env_from ?? []), ...(override.env_from ?? [])])] }) }
       : { url: x.url, ...((override.bearer_env ?? x.bearer_env) && { bearer_env: override.bearer_env ?? x.bearer_env }) };
   }
-  const entry = { name: upstream, description: `preset ${name}`.slice(0, 200), ...conn, ...(p.trust_read_only_hint && { trust_read_only_hint: true }), tools: structuredClone(p.tools) };
+  const entry = { name: upstream, description: `preset ${name}`.slice(0, 200), ...conn, ...(p.trust_read_only_hint && { trust_read_only_hint: true }), ...(p.unmapped && { unmapped: p.unmapped }), tools: structuredClone(p.tools) };
   const errs = entryErrors(entry, 'upstream');
   if (errs.length) throw new Error(errs.join('\n'));
   return { entry, preset: p };
