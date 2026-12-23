@@ -77,7 +77,10 @@ check('S-1: it waits for the owner, naming the unread field', smug.verdict === '
 const nul = await call({ symbol: 'TSLA', side: 'buy', notional_usd: '0.5', quantity: null });
 check('S-1: quantity null waits too (an upstream may read null as "all")', !nul.forwarded && nul.verdict === 'needs_approval', JSON.stringify(nul));
 const plain = await call({ symbol: 'TSLA', side: 'buy', notional_usd: '0.5' });
-check('control: the same order without quantity is forwarded as before', plain.forwarded, JSON.stringify(plain));
+// merged with the presets' strict unread-field rule (red team presets R5 to R7, the stricter of the two): a spend tool whose
+// live input schema declares a size field the mapping does not read is held on every call, so the order without
+// quantity waits for the owner too, naming quantity as a field to add to hold_if_present
+check('merged rule: the same order without quantity waits too (the schema declares quantity, the mapping does not read it)', !plain.forwarded && plain.verdict === 'needs_approval' && /declares quantity, which may size the order/.test(JSON.stringify(plain.body?.reasons ?? [])), JSON.stringify(plain));
 
 /* ---------- nested: the walker reads every depth, past any number of other fields ---------- */
 const nestedSpec = { class: 'spend', amount: 'order.notional_usd', unit: 'decimal', asset: 'USD', action: 'swap' };
