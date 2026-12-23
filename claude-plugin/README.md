@@ -61,9 +61,13 @@ The plugin's server never signs. The plugin sets `LEEWAY_PROFILE` and `LEEWAY_EX
 
 The plugin has its own version since 1.1.0. It starts a pinned `leeway-mcp` release, and each plugin release moves the pin to the newest server.
 
-### 1.1.4
+### 1.1.5
 
 - Starts `leeway-mcp@1.9.0`. Skills, commands and the hook are unchanged.
+
+### 1.1.4
+
+- Starts `leeway-mcp@1.5.4`. Skills, commands and the hook are unchanged.
 
 ### 1.1.3
 

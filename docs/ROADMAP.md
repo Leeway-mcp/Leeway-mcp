@@ -194,6 +194,18 @@ Never published on npm separately: 1.8.0 ships inside 1.9.0. Release notes: [v1.
 | Merchant statements | Sellers sign their pay-to addresses and maximum prices per endpoint (`/.well-known/leeway-merchant.json`); the x402 index (method 2.2.0) and policy files compare live 402 answers with them. Facts, not ratings, not a certification ([guide](MERCHANT_STATEMENTS.md), [spec](specs/merchant-statement-v1.md)) | ✅ 1.9.0 (built as 1.6.0), preview; not yet tried with a real merchant |
 | MCP Apps card set | A read-only budget card next to `my_budget` and `list_sessions`, a session offer on pending x402 approvals, approval status states (`LEEWAY_MCP_APPS=preview`) ([design](design/mcp-apps-cards.md)) | ✅ 1.9.0 (built as 1.6.0), preview; tested in a simulated host, not yet in Claude or ChatGPT |
 
+### 1.5.4 · Security patch: the fixes from Break Leeway Round 1 ✅ (on npm)
+
+Published on npm as `leeway-mcp@1.5.4` on 2026-12-23. Release notes: [v1.5.4](releases/v1.5.4.md). Still 36 tools; no new dependency. Same threat model as 1.5.3: defense in depth against an agent running as the server's OS user, not a boundary ([AGENT_PROOF.md](AGENT_PROOF.md)).
+
+| Area | What | Status |
+|---|---|---|
+| Break Leeway Round 1 | 41 issues fixed (38 in the product, 3 on the site; 57 reports counting duplicates); each has a GitHub security advisory, published after the release with the hunters' credits | ✅ 1.5.4 |
+| Spend recording | x402 and MPP payments marked as sent before they leave the process and recorded whatever the merchant answers; the reservations file written in one step and never read as empty; the `execute_swap` route checked again | ✅ 1.5.4 |
+| Policy, Firewall, owner state | Approvals bound to what the owner was shown, grants follow today's caps, priced mandate pins, party budgets, subdomain denylist, Firewall read list and EIP-3009 window cap, held "known address" additions | ✅ 1.5.4 |
+| Leeway Guard 0.4.3 | The Guard fixes of Round 1 (channel, card, request snapshot, typed data, batches, routers, permissions, sign-in messages) | 🔨 built, store review |
+| Still open | Nine low-rated reports (09, 10, 11, 45, 58, 59, 61, 64, 69) | 🧭 still open |
+
 ### 1.5.3 · Session recap in approval requests; a malicious-address list; a micro daily cap ✅ (on npm)
 
 Published on npm as `leeway-mcp@1.5.3` on 2026-12-21. Release notes: [v1.5.3](releases/v1.5.3.md). Still 36 tools; no new dependency. Same threat model as 1.5.2: defense in depth against an agent running as the server's OS user, not a boundary ([AGENT_PROOF.md](AGENT_PROOF.md)).

@@ -131,11 +131,10 @@ The 1.8.0 checklist this one replaces, with the merge history and suite runs of 
     compares them), so change the manifest only in the same commit as the homepages;
   - the owner uploads the zips (`docs/distribution/GUARD-STORES.md`); "live" wording on the site and in
     `extension/README.md` changes only once a store serves that version.
-- [ ] **Claude Code plugin.** `claude-plugin/.mcp.json` pins `leeway-mcp@1.9.0` and the plugin is 1.1.4. After 1.5.4,
-  `main` has its own plugin version and pin (`release/1.5.4-r1` still pins `leeway-mcp@1.5.3` with plugin 1.1.3 today;
-  its release commit moves them): at the port, keep `leeway-mcp@1.9.0` and move this branch's plugin one patch above
-  `main`'s, so `claude plugin update` picks it up. The marketplace reads `main`, so the pin goes live only
-  after the publish (step 4).
+- [ ] **Claude Code plugin.** `claude-plugin/.mcp.json` pins `leeway-mcp@1.9.0` and the plugin is 1.1.5, one patch
+  above 1.5.4's plugin 1.1.4 (which starts `leeway-mcp@1.5.4`; release/1.5.4 is merged into this branch), so
+  `claude plugin update` picks it up. If `main` has moved its plugin past 1.1.4 since, move this one patch above it.
+  The marketplace reads `main`, so the pin goes live only after the publish (step 4).
 
 **GitHub main.** A clone's `origin/main` can be stale. Every `check-site-claims` run here uses the real GitHub `main`:
 
@@ -152,7 +151,7 @@ node server/scripts/check-site-claims.mjs --base github/main
 | `server/src/index.js` `VERSION`, `server/src/tools.js` `McpServer({ version })`, `server/mcpb/manifest.json`, `server/Dockerfile` `ARG VERSION` | `1.9.0` | `1.9.0` |
 | `deploy/docker/docker-compose.yml` (three `LEEWAY_VERSION:-` defaults) | `1.9.0` | `1.9.0` |
 | `examples/adapters/*/package-lock.json`, `examples/paid-mcp/package-lock.json` (the linked `leeway-mcp` entry) | `1.9.0` (`d175974f`) | `1.9.0` |
-| `claude-plugin/.mcp.json`, `claude-plugin/README.md`, `README.md` (plugin section) | `leeway-mcp@1.9.0`, plugin 1.1.4 (`e331f15a`) | `leeway-mcp@1.9.0`, plugin one patch above `main`'s |
+| `claude-plugin/.mcp.json`, `claude-plugin/README.md`, `README.md` (plugin section) | `leeway-mcp@1.9.0`, plugin 1.1.5 | `leeway-mcp@1.9.0`, plugin one patch above `main`'s |
 | `actions/leeway-scan/src/main.mjs` `DEFAULT_VERSION`, `action.yml` `default`, its README inputs table | `1.9.0` (`d175974f`) | `1.9.0` (its `INTEGRITY` entry follows in step 4; until then the action test reports one todo) |
 | `server/scripts/lab-claims.mjs` `LAB_VERSION`, `server/scripts/merchant-claims.mjs` `MERCHANT_RELEASE` | `'1.9.0'` (`e331f15a`) | `'1.9.0'`. Both are under `server/`, which must not change after the publish |
 | `CHANGELOG.md` 1.9.0 heading | `(2026-12-XX, unreleased)` | `(<DATE>)` |
