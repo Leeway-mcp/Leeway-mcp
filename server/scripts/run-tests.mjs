@@ -202,6 +202,7 @@ export const STEPS = [
   "node test/redteam-presets-r5.js",
   "node test/redteam-presets-r6.js",
   "node test/redteam-presets-r7.js",
+  "node test/gateway-presets-stop.js",
   "node test/x402-index.js",
   "node test/x402-trust-index.js",
   "node ../community/x402-index/test/x402-index.test.mjs",

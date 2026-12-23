@@ -2995,11 +2995,15 @@ function radarLayer(r, { now = Date.now() } = {}) {
  * An action decided (and counted) before, signed now: the MCP gateway's `execute` tools sign what a prepare call the
  * policy decided returned (red team presets R2, M1). The owner's brakes are read again, as a call of the decided
  * counterparty that moves no new value: the agent registry (an agent disabled since: deny), the denylist and the
- * screening lists, the policy file, the spend radar pause, a ledger that cannot be trusted (spending stops), and a day's
- * spend above the daily limit as it is now (a limit lowered since; `daily` false skips it for an action the owner approved
- * one by one, which may itself be what took the day over the limit). Two rules are not applied again, since the action
- * was counted when it was decided: the allowlist's park of a call that moves no value, and the velocity limits.
- * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[]}}
+ * screening lists, the policy file, the spend radar pause, the stop switch, a ledger that cannot be trusted (spending
+ * stops), and a day's spend above the daily limit as it is now (a limit lowered since; `daily` false skips it for an action
+ * the owner approved one by one, which may itself be what took the day over the limit). Two rules are not applied again,
+ * since the action was counted when it was decided: the allowlist's park of a call that moves no value, and the velocity
+ * limits.
+ * The stop switch (1.9.0, docs/STOP.md: `leeway-mcp stop`, Telegram /stop, the circuit breaker, the agent's self-stop) is a
+ * deny that names the stop, whatever else the recheck says, and it has no revoke exemption here: what the upstream signs
+ * for an execute is not read by Leeway, so it cannot be told to only take authority away (1.9.0 merge of the presets).
+ * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], stopped?: object}}
  */
 export function recheckDecided({ counterparty = '', parties = [], action = null, agent = null, daily = true, now = Date.now() } = {}) {
   const kinds = [];
@@ -3010,8 +3014,13 @@ export function recheckDecided({ counterparty = '', parties = [], action = null,
     if (r.reasons.length && r.reasons.every((x) => waived.has(x))) r = { ...r, decision: 'allow', reasons: ['within all limits'] };
   }
   r = radarLayer(policyLayer(r, args), args);
+  // an unreadable ledger is refused below (readLog throws), as before; the stop is read from the same state
+  let c = null;
+  try { c = readLog(); } catch { c = null; }
+  const stop = c ? stopIn(c, now) : null;
+  if (stop) return { decision: 'deny', reasons: [stopReason(stop), ...(r.decision === 'deny' ? r.reasons : [])], stopped: stop };
   if (r.decision !== 'allow') return { decision: r.decision, reasons: r.reasons };
-  const c = readLog();
+  if (!c) c = readLog();
   const distrust = ledgerDistrust(c);
   if (distrust) return { decision: 'deny', reasons: [distrust] };
   if (!daily) return { decision: 'allow', reasons: r.reasons };

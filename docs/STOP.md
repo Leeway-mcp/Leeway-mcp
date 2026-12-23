@@ -59,7 +59,7 @@ states (an unverified resume is a `✗ stop switch` row), and so does `leeway-mc
   `owner-state reset` then accepted, still reads as stopped, and `resume` first writes the stop back into the ledger.
 - While stopped, every policy decision is `deny` and names the stop (`policy_check`, `my_budget` and every adapter show
   it). `execute.gate()` checks again when a spend reaches it, so an approval you gave before the stop, a budget session,
-  a grant or a mandate cannot slip through. An approval is checked a third time where it is used, under the ledger
+  a grant or a mandate cannot slip through. The MCP gateway's `execute` tools (Oak's `oak_execute`, [WALLET_PRESETS.md](WALLET_PRESETS.md)) sign an action a prepare call returned; the stop is one of the brakes they read again before that signature, so an action prepared before the stop is refused while it holds, and after the resume it waits for your decision instead of being signed on its own. An approval is checked a third time where it is used, under the ledger
   lock, so a stop written between the gate's check and the approval's use still blocks the signature. The approval is
   not used up: it still works after you resume, if it has not expired by then.
 - The signer checks the stop once more right before every signature: each transaction, each call of a batch sent call
@@ -173,6 +173,11 @@ key (no terminal, wrong passphrase, another key, the right one), the Telegram co
 when stale, two wallet upstreams behind a running gateway stopped together, and a ledger cut back to before the stop
 plus an owner-state reset (the copies outside the state folder keep it stopped). `scripts/demo-one-budget.mjs` is the
 filmable version of the gateway part (`test/demo-one-budget.js`).
+
+`server/test/gateway-presets-stop.js` (offline): the gateway presets' `execute` tools and the stop. An `oak_execute` of
+an action prepared before `leeway-mcp stop` is refused with the stop named and nothing forwarded (no request either),
+a new prepare is refused by the gate, and after `resume` the refused action waits for the owner while one prepared
+before the stop and not tried during it is signed once.
 
 `server/test/redteam-stop-r1.js` (offline): the red team R1 findings as regressions. A queued `/resume` sent before a
 newer stop, a re-delivered one, one without a date and `/resume@SomeOtherBot` do not lift the stop, and a re-delivered
