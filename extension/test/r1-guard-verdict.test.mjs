@@ -204,5 +204,33 @@ console.log('\n5. router parties beyond the first 12');
   check('a short plan with a pull to one contract stays Review carefully (unchanged)', r.verdict === 'REVIEW', brief(r));
 }
 
+/* ---------- 6. ERC-7715 permission requests: every permission judged and shown with its limits (reports 07, 50, 44) ---------- */
+console.log('\n6. ERC-7715 permission lists');
+{
+  const { analyzePermissions } = await import('../lib/delegation.js');
+  const good = (i) => ({ chainId: '0x2105', to: '0x' + (0xd000 + i).toString(16).padStart(40, '0'), permission: { type: 'native-token-periodic', data: { periodAmount: '0x2386f26fc10000', periodDuration: 86400 } }, rules: [{ type: 'expiry', data: { timestamp: now + 86400 } }] });
+  const nokey = { chainId: '0x2105', permission: { type: 'erc20-token-stream', data: { tokenAddress: USDC, amountPerSecond: '0xffffffffffffffff' } } };
+  let r = analyzePermissions({ request: [nokey], chain: 'base' });
+  check('a permission naming no key → Do not sign (unchanged)', r.verdict === 'DO_NOT_SIGN', r.verdict);
+  r = analyzePermissions({ request: [...Array.from({ length: 10 }, (_, i) => good(i)), nokey], chain: 'base' });
+  check('the same permission as the 11th entry → still Do not sign, and the card says 1 more was not listed', r.verdict === 'DO_NOT_SIGN' && r.details.some((d) => /1 more permission\(s\) not listed/.test(d)) && r.warnings.some((w) => /Guard lists 10/.test(w.message)), `${r.verdict} · ${r.details.join(' | ')}`);
+  r = analyzePermissions({ request: Array.from({ length: 26 }, (_, i) => good(i)), chain: 'base' });
+  check('26 permission entries → refused: Do not sign, "more than Guard checks (25)"', r.verdict === 'DO_NOT_SIGN' && r.warnings.some((w) => /more than Guard checks \(25\)/.test(w.message)), brief(r));
+  let threw = null;
+  try { r = analyzePermissions({ request: [{ ...good(0), rules: [{ type: 'expiry', data: { timestamp: 8_640_000_000_001 } }] }], chain: 'base' }); } catch (e) { threw = e; }
+  check('an expiry past the Date range does not throw; it counts as never ending (Review carefully, warned)', !threw && r.verdict === 'REVIEW' && r.details[0].includes('no end date') && r.warnings.some((w) => /never ends/.test(w.message)), threw?.message ?? brief(r));
+  r = analyzePermissions({ request: [{ ...good(0), rules: [{ type: 'expiry', data: { timestamp: 'soon' } }] }], chain: 'base' });
+  check('an unreadable expiry → warned as never ending', r.warnings.some((w) => /expiry Guard cannot read/.test(w.message)), brief(r));
+  const legacy = analyzePermissions({ request: { permissions: [{ type: 'native-token-transfer', data: { allowance: '0xde0b6b3a7640000' } }, { type: 'erc20-token-transfer', data: { address: USDC, allowance: '0x' + 'f'.repeat(64) } }], signer: { data: { address: '0x' + 'd'.repeat(40) } }, expiry: now + 86400 }, chain: 'base' });
+  check('legacy {permissions: [a, b]} → both listed and judged', legacy.details.length === 2 && legacy.details.some((d) => /^native-token-transfer/.test(d)) && legacy.details.some((d) => /^erc20-token-transfer/.test(d)), legacy.details.join(' | '));
+  check('… with their limits: "allowance 1 ETH", the token and "allowance unlimited" (warned: no real limit)', /allowance 1 ETH/.test(legacy.details[0]) && /token 0x8335…2913, allowance unlimited/.test(legacy.details[1]) && legacy.warnings.some((w) => /sets no real limit/.test(w.message)), legacy.details.join(' | '));
+  r = analyzePermissions({ request: [good(0)], chain: 'base' });
+  check('a periodic permission shows its amount and period ("per period 0.01 ETH, period 1 day(s)")', /per period 0\.01 ETH, period 1 day\(s\)/.test(r.details[0]) && r.verdict === 'REVIEW', r.details.join(' | '));
+  r = analyzePermissions({ request: [nokey], chain: 'base' });
+  check('a stream shows its token and rate, and is warned when it has no cap', /token 0x8335…2913, per second 18446744073709551615 \(raw units\)/.test(r.details[0]) && r.warnings.some((w) => /streams with no cap/.test(w.message)), r.details.join(' | '));
+  r = await analyze({ kind: 'permissions', method: 'wallet_requestExecutionPermissions', request: [...Array.from({ length: 10 }, (_, i) => good(i)), { ...good(11), to: LISTED }] });
+  check('background: a sanctioned key as the 11th permission → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
