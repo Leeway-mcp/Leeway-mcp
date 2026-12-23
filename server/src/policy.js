@@ -2336,7 +2336,10 @@ export function selfStopSpending({ reason = '', minutes = null, agentId = null }
     const recent = c.stops.filter((s) => s.by === AGENT_STOP_BY && Date.parse(s.at) <= t && t - Date.parse(s.at) < AGENT_STOP_WINDOW_MS);
     const capped = Boolean(asked) && recent.length >= AGENT_STOP_WRITES_MAX;
     const until = capped ? null : asked;
-    if (before && (!before.until || (until && Date.parse(until) <= Date.parse(before.until)))) return { written: false, stop: before, asked: { until } };
+    // a call without `for` over a timed stop keeps that stop's expiry (hands-on review 1.9.0 pre-final, P4-1: it wrote an
+    // untimed stop over it, while the answer said "calling stop_spending again changes nothing"); only a longer `for`
+    // extends it, and the flood cap below still ends in an untimed stop
+    if (before && (!before.until || !asked || (until && Date.parse(until) <= Date.parse(before.until)))) return { written: false, stop: before, asked: { until }, ...(!asked && before.until && { keptUntil: before.until }) };
     const notified = recent.filter((s) => s.notified).length < AGENT_STOP_NOTIFY_MAX;
     const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: AGENT_STOP_BY, ...(why && { reason: why }), ...(until && { until }), ...agentTag(agentId), ...(notified && { notified: true }) });
     if (HWM_ON) {

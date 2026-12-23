@@ -56,9 +56,9 @@ export async function agentStopSpending({ reason = '', for: dur = null, agentId 
   const s = r.stop;
   const stopped = s ? { since: s.since, by: s.by, ...(s.reason && { reason: s.reason }), until: s.until, note: stopReason(s) } : null;
   const notes = [f.note, r.capped && `more than ten agent stops in an hour: this one lasts until the owner resumes it`].filter(Boolean);
-  const only = `Only the owner can resume (leeway-mcp resume in their terminal${ownerKeyConfigured() ? ', signed with the owner key' : ', or /resume in the Telegram owner chat'}); no tool can, and calling stop_spending again changes nothing.`;
+  const only = `Only the owner can resume (leeway-mcp resume in their terminal${ownerKeyConfigured() ? ', signed with the owner key' : ', or /resume in the Telegram owner chat'}); no tool can. Calling stop_spending again never shortens or lifts a stop, and a call without "for" never changes its end time; only a longer "for" (at most ${MAX_DAYS} days) makes it last longer.`;
   if (!r.written) {
-    return { status: 'already_stopped', written: false, stopped, ...(notes.length && { notes }), owner_notified: false, next: `Spending was already stopped${s?.until ? ` until ${when(s.until)} or later` : ' until the owner resumes it'}; nothing was written and the owner was not notified again. ${only}` };
+    return { status: 'already_stopped', written: false, stopped, ...(notes.length && { notes }), owner_notified: false, next: `Spending was already stopped${s?.until ? ` until ${when(s.until)} or later` : ' until the owner resumes it'}; nothing was written and the owner was not notified again.${r.keptUntil ? ` The stop keeps its end time (${when(r.keptUntil)}): without "for" this call does not make it last until the owner resumes; to extend it, call again with a longer "for".` : ''} ${only}` };
   }
   let via = [];
   if (r.notified) {

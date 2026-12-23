@@ -145,12 +145,18 @@ try {
   // the agent cannot lift it: no tool, and the stop still holds after every tool the agent has that writes nothing
   const mb = await agentA.call('my_budget');
   check('the agent\'s own my_budget shows the stop and says only the owner can resume', mb.j?.stopped?.by === 'agent' && /owner resumes/.test(mb.j?.stopped?.note ?? ''));
-  // tighten: an untimed agent stop replaces a timed one
+  // a call without `for` keeps the timed stop's end time (hands-on review 1.9.0 pre-final, P4-1: it wrote an untimed stop
+  // over it while the answer said "calling stop_spending again changes nothing"), and the answer says so
+  const u0 = P.spendStop()?.until;
   const untimed = await agentA.call('stop_spending', { reason: 'still suspicious' });
-  check('an untimed agent stop over a timed one is written (tightens): until is now null', untimed.j?.status === 'stopped' && untimed.j?.stopped?.until === null && P.spendStop()?.until === null);
+  check('P4-1: a call without "for" over a timed agent stop writes nothing and keeps its end time', untimed.j?.status === 'already_stopped' && untimed.j?.written === false && Boolean(u0) && P.spendStop()?.until === u0 && ledgerOf(dirB).length === n0, `${untimed.j?.status} ${P.spendStop()?.until} ${u0}`);
+  check('P4-1: its answer says the end time is kept and how to extend it, and no longer that a call "changes nothing"', /keeps its end time/.test(untimed.j?.next ?? '') && /longer "for"/.test(untimed.j?.next ?? '') && !/changes nothing/.test(untimed.j?.next ?? ''), untimed.j?.next);
+  // tighten: a longer `for` extends it
+  const longer = await agentA.call('stop_spending', { reason: 'still suspicious', for: '7d' });
+  check('a longer "for" over a timed agent stop is written and extends it (tightens)', longer.j?.status === 'stopped' && Date.parse(P.spendStop()?.until) > Date.parse(u0) + 6 * 86400_000);
   const n1 = ledgerOf(dirB).length;
-  const third = await agentA.call('stop_spending', { reason: 'x', for: '7d' });
-  check('a timed call over an untimed stop writes nothing (cannot shorten)', third.j?.status === 'already_stopped' && ledgerOf(dirB).length === n1 && P.spendStop(Date.now() + 8 * 86400_000) !== null);
+  const third = await agentA.call('stop_spending', { reason: 'x', for: '1d' });
+  check('a shorter timed call over a longer stop writes nothing (cannot shorten)', third.j?.status === 'already_stopped' && ledgerOf(dirB).length === n1 && P.spendStop(Date.now() + 6 * 86400_000) !== null);
 
   // the owner resumes (the opt-out install: no proof needed), then every process allows again
   const res = P.resumeSpending({ signer: null, by: 'cli' });
@@ -337,6 +343,7 @@ console.log('-- part 7: stop copies (default ledger path)');
     out.a = P.selfStopSpending({ reason: 'shorter', minutes: 5 }, t + 1000).written; out.c1 = copies();
     out.b = P.selfStopSpending({ reason: 'longer', minutes: 600 }, t + 2000).written; out.c2 = copies();
     out.c = P.selfStopSpending({ reason: 'untimed' }, t + 3000).written; out.c3 = copies();
+    for (let i = 0; i < 12; i++) P.selfStopSpending({ reason: 'flood', minutes: 601 + i }, t + 3100 + i); out.c3b = copies();
     out.ownerSeq = owner.seq;
     out.r = P.resumeSpending({ signer: null }, t + 4000).resumed;
     const u = P.stopSpending({ by: 'cli', reason: 'owner untimed' }, t + 5000);
@@ -344,7 +351,8 @@ console.log('-- part 7: stop copies (default ledger path)');
     P.resumeSpending({ signer: null }, t + 7000); out.c5 = copies();`);
   check('(default ledger) the copies are kept for this ledger', h.hwm === true, JSON.stringify(h).slice(0, 300));
   check('(default ledger) a shorter agent stop is not written and leaves the owner\'s 2h copy', h.a === false && h.c1.length > 0 && h.c1.every((c) => c.seq === h.ownerSeq && c.by === 'cli'), JSON.stringify(h.c1));
-  check('(default ledger) a longer agent stop replaces the copy, an untimed one replaces that', h.b === true && h.c2.every((c) => c.by === 'agent' && c.until) && h.c === true && h.c3.every((c) => c.by === 'agent' && c.until === null), `${JSON.stringify(h.c2)} ${JSON.stringify(h.c3)}`);
+  check('(default ledger) a longer agent stop replaces the copy; a call without "for" writes nothing and keeps it (P4-1)', h.b === true && h.c2.every((c) => c.by === 'agent' && c.until) && h.c === false && JSON.stringify(h.c3) === JSON.stringify(h.c2), `${JSON.stringify(h.c2)} ${JSON.stringify(h.c3)}`);
+  check('(default ledger) the untimed stop the flood cap writes replaces the timed copy', h.c3b.length > 0 && h.c3b.every((c) => c.by === 'agent' && c.until === null), JSON.stringify(h.c3b));
   check('(default ledger) an owner\'s untimed stop: an agent stop writes nothing and the owner\'s copy stays', h.d === false && h.c4.every((c) => c.seq === h.uSeq && c.by === 'cli' && c.until === null), JSON.stringify(h.c4));
   check('(default ledger) the owner resume clears the copies', h.r === true && h.c5.length === 0, JSON.stringify(h.c5));
 }

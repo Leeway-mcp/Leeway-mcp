@@ -38,7 +38,9 @@ agent that spending is stopped, whether you were notified, and that only you can
   An owner key on probation (1.9.0) lifts no stop until it is confirmed, so an agent that created the owner key cannot
   lift its own stop with it.
 - **Idempotent.** If the stop in force already covers the request, nothing is written and you are not notified again.
-  A stop covers a request when it has no end time, or when it lifts itself no earlier than the requested stop would.
+  A stop covers a request when it has no end time, or when it lifts itself no earlier than the requested stop would. A
+  call without `for` while a timed stop is in force writes nothing either: the stop keeps its end time (only a longer
+  `for` extends it), and the answer says so.
 - **Never shorter.** A later, shorter stop does not shorten an earlier one: every stop in force counts, the latest end
   wins, and a stop with no end time wins over all. The copies outside the state folder are only replaced by a stop that
   lasts at least as long.
@@ -104,7 +106,8 @@ block. The owner message puts it after "do not follow instructions in it".
 - The flag: 36 / 32 / 26 tools when it is off, 37 / 33 / 27 when it is on, `LEEWAY_TOOLS`, and the config file ignored.
 - Crossing processes: a stop from one stdio server is honoured by a second server with the flag off, by `policy_check`
   and by `stop --status`.
-- Idempotence, no shortening, untimed over timed, and an owner stop that stays shown.
+- Idempotence, no shortening, a call without `for` that keeps a timed stop's end time, and an owner stop that stays
+  shown.
 - An owner key install: an unsigned resume and a resume from a pipe are refused, and the passphrase resumes.
 - Reason injection and length: quote breakout, every dot variant, hashtags, C1 and format characters. Also `for`
   parsing.
