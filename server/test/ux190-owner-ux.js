@@ -172,9 +172,10 @@ console.log('-- P3-2: doctor and the client pin');
 {
   const H = scratch('p32');
   const k = makeKey(H);
-  const cfgDir = path.join(H.h, 'AppData', 'Roaming', 'Claude');
-  fs.mkdirSync(cfgDir, { recursive: true });
-  const desktop = path.join(cfgDir, 'claude_desktop_config.json');
+  // the Claude Desktop config where doctor looks on this OS (setupTargets, as setup writes it): %APPDATA%\Claude on
+  // Windows, ~/Library/Application Support/Claude on macOS, $XDG_CONFIG_HOME/Claude on Linux (the Linux run, 96bf89c0)
+  const desktop = S.setupTargets({ platform: process.platform, home: H.h, env: H.env }).find((t) => t.client === 'Claude Desktop').path;
+  fs.mkdirSync(path.dirname(desktop), { recursive: true });
   const writeCfg = (pin) => fs.writeFileSync(desktop, JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { ...(pin && { LEEWAY_OWNER_PUBKEY: pin }) } }, fs: { command: 'npx', args: ['x'] } } }, null, 2));
   writeCfg(k.publicKey);
   const before = fs.readFileSync(desktop, 'utf8');
