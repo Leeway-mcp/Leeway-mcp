@@ -73,7 +73,10 @@ Companion (optional): the `x402-api-consumer` policy template (only the API host
 
 The merchant allowlist in an untrusted config file narrows who may be paid, but it does not make a merchant "known" to
 the new-recipient check ([SCREENING.md](SCREENING.md#new-recipients-first-payments)): the first payment to each listed
-merchant is parked once, and paid ones are known from then on.
+merchant is parked once, and paid ones are known from then on. On an install Leeway has already started on, setting
+the allowlist where there was none (or adding a budget for a new counterparty) is in force from the next start, but
+the change is held until you confirm it, and only then do its entries count as known to you (1.9.0). The plan row says
+so.
 
 ### trading-bot
 
@@ -140,7 +143,7 @@ current `config.env` and Leeway's defaults. Then:
 | `same` | No change in effect (written, so the file says it; "no effect now" when the client env is already stricter) |
 | `kept` | Your install is already stricter: the current value stays. A template never loosens anything by default |
 | `loosen` | Only with `--loosen`: written looser, and held at the next start until you confirm it (below) |
-| `refused` | `--loosen` was asked for a setting Leeway does not hold for confirmation, or with no owner state to hold it |
+| `refused` | `--loosen` was asked for a setting Leeway does not hold for confirmation, with no owner state to hold it, or with the owner key on probation |
 
 Lists are merged the strict way: the radar pause rules and the denylist are added to the file's, per-counterparty
 budgets keep the lower value per name. An allowlist or a tool list replaces the current one only when it is a subset.
@@ -164,12 +167,15 @@ A template never loosens anything unless you pass `--loosen`. Then:
    lists, `LEEWAY_NEW_RECIPIENT` and execution ([AGENT_PROOF.md](AGENT_PROOF.md)). The tool profile is never loosened
    by a template: the owner state does not anchor it, so nothing would hold the change for you.
 2. The owner state must be anchored (Leeway has started on this state folder) with an owner key or a Telegram owner chat
-   that can confirm a change. Before the first start, nothing would hold it, so `--loosen` is refused.
+   that can confirm a change. Before the first start, nothing would hold it, so `--loosen` is refused. While the owner
+   key is on probation (1.9.0: unconfirmed, [AGENT_PROOF.md](AGENT_PROOF.md)), `owner-key confirm` cannot confirm a
+   loosening, so `--loosen` is refused too, unless a Telegram owner chat anchored before that key can confirm it (then
+   the plan says to confirm there).
 3. You type `loosen`, at a terminal. `--yes` never loosens.
 4. The looser value is written to `config.env`. At the next start, Leeway keeps the anchored stricter value in force,
    says `WARNING: owner change … HELD` and records it, exactly as for a limit you raise by hand. It applies only after
    you confirm it: `leeway-mcp owner-key changes`, then `leeway-mcp owner-key confirm <id>` with your owner passphrase
-   (or the button in the Telegram owner chat). A key on probation cannot confirm it ([AGENT_PROOF.md](AGENT_PROOF.md)).
+   (or the button in the Telegram owner chat).
 
 So the template command is not a way around the owner: the hold is Leeway's own, at server start, whatever wrote the
 file.

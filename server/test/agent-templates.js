@@ -157,6 +157,23 @@ const settings = (name) => Object.fromEntries(Object.entries(all.find((t) => t.n
   const keyed = T.planApply({ wanted: want, values: vals, loosen: true, owner: { anchored: true, mode: 'key', key: 'k' } });
   check('--loosen with an owner key anchored: the anchored limit is written looser (status loosen, held at the next start)', row(keyed, 'LEEWAY_PER_TX_LIMIT_USD')?.status === 'loosen' && keyed.values.LEEWAY_PER_TX_LIMIT_USD === '20' && keyed.loosened.includes('LEEWAY_PER_TX_LIMIT_USD') && !keyed.errors.length, JSON.stringify(keyed.rows).slice(0, 300));
   check('... but never the tool profile (the owner state does not anchor it): refused, readonly kept', row(keyed, 'LEEWAY_PROFILE')?.status === 'refused' && keyed.values.LEEWAY_PROFILE === 'readonly');
+  // 1.9.0 probation: `owner-key confirm` refuses a loosening while the owner key is on probation, so --loosen is refused
+  // unless a Telegram owner chat anchored before that key can confirm it
+  const prob = T.planApply({ wanted: want, values: vals, loosen: true, owner: { anchored: true, mode: 'key', key: 'k', probation: true, telegramConfirms: false } });
+  check('1.9.0: --loosen with the owner key on probation: refused (owner-key confirm cannot confirm a loosening), $2 kept', row(prob, 'LEEWAY_PER_TX_LIMIT_USD')?.status === 'refused' && /on probation/.test(row(prob, 'LEEWAY_PER_TX_LIMIT_USD').note) && prob.values.LEEWAY_PER_TX_LIMIT_USD === '2' && !prob.loosened.length, JSON.stringify(row(prob, 'LEEWAY_PER_TX_LIMIT_USD')));
+  const probTg = T.planApply({ wanted: want, values: vals, loosen: true, owner: { anchored: true, mode: 'key', key: 'k', probation: true, telegramConfirms: true } });
+  check('1.9.0: ... on probation with a Telegram owner chat anchored before the key: written, held, confirmed in Telegram only', row(probTg, 'LEEWAY_PER_TX_LIMIT_USD')?.status === 'loosen' && /Telegram owner chat \(anchored before the owner key/.test(row(probTg, 'LEEWAY_PER_TX_LIMIT_USD').note) && !/owner-key confirm/.test(row(probTg, 'LEEWAY_PER_TX_LIMIT_USD').note));
+  // 1.9.0 (round 1, 72): an allowlist set where there was none, or a budget for a new counterparty, is in force at once but
+  // makes counterparties known to the owner, so an anchored owner state holds that part until the owner confirms it
+  const K = { anchored: true, mode: 'key', key: 'k' };
+  const kAllow = T.planApply({ wanted: { LEEWAY_ALLOWLIST: 'shop.example.com' }, values: {}, owner: K });
+  check('1.9.0: an allowlist set from empty, owner state anchored: tighter, written, and the row says known only once confirmed', row(kAllow, 'LEEWAY_ALLOWLIST')?.status === 'tighter' && kAllow.values.LEEWAY_ALLOWLIST === 'shop.example.com' && JSON.stringify(row(kAllow, 'LEEWAY_ALLOWLIST').known) === '["shop.example.com"]' && kAllow.known.includes('LEEWAY_ALLOWLIST') && /known to you[^]*only once you confirm/.test(row(kAllow, 'LEEWAY_ALLOWLIST').note), JSON.stringify(kAllow.rows));
+  const kBud = T.planApply({ wanted: { LEEWAY_COUNTERPARTY_LIMITS: 'a.example=2,b.example=5' }, values: { LEEWAY_COUNTERPARTY_LIMITS: 'a.example=3' }, owner: K });
+  check('1.9.0: ... a budget for a new counterparty: only the new name is held as known; a lowered budget is not', JSON.stringify(row(kBud, 'LEEWAY_COUNTERPARTY_LIMITS')?.known) === '["b.example"]');
+  const kFresh = T.planApply({ wanted: { LEEWAY_ALLOWLIST: 'shop.example.com' }, values: {}, owner: { anchored: false } });
+  check('1.9.0: ... on a state folder not anchored yet: no hold to report (the first start anchors it)', !row(kFresh, 'LEEWAY_ALLOWLIST')?.known && !kFresh.known.length);
+  const kProb = T.planApply({ wanted: { LEEWAY_ALLOWLIST: 'shop.example.com' }, values: {}, owner: { ...K, probation: true } });
+  check('1.9.0: ... with the owner key on probation: the row says it stays held (new-recipient check kept)', /on probation, so it stays held/.test(row(kProb, 'LEEWAY_ALLOWLIST')?.note ?? ''));
   check('a broken current config file stops the plan', T.planApply({ wanted: want, values: { LEEWAY_DAILY_LIMIT_USD: 'lots' } }).errors.length > 0);
   check('answers: counterparties are canonicalised, a bad host or budget refused, a required one cannot be skipped', T.parseAnswer({ kind: 'counterparties', key: 'LEEWAY_ALLOWLIST', required: true, question: 'q' }, 'Shop.Example.COM., 0x' + 'AB'.repeat(20)) === `shop.example.com,0x${'ab'.repeat(20)}`
     && (() => { try { T.parseAnswer({ kind: 'counterparties', key: 'LEEWAY_ALLOWLIST', required: true, question: 'q' }, 'https://shop.example.com/x'); return false; } catch { return true; } })()
@@ -274,6 +291,7 @@ const X402 = (url, usd) => ({ action: 'x402', url, value_usd: usd, chain: 'base-
   check('setup: an owner key, config.env with a $2 per-transaction limit, first start anchors it', Boolean(k.publicKey) && s.budget?.perTxLimitUsd === 2, JSON.stringify(s.budget ?? s.err.slice(-300)));
   const plain = cli(H.env, 'template', 'apply', 'shopping-agent', '--yes', '--merchants', 'shop.example.com');
   check('without --loosen: the stricter $2 is kept (row "kept"), the template\'s other settings tighten', plain.status === 0 && /LEEWAY_PER_TX_LIMIT_USD\s+\$2\s+\$2\s+kept/.test(plain.stdout) && valuesOf(readCfg(H)).LEEWAY_PER_TX_LIMIT_USD === '2' && valuesOf(readCfg(H)).LEEWAY_HARD_CAP_USD === '100', plain.stdout.slice(0, 900));
+  check('1.9.0: ... the allowlist set from empty: the row says its entry counts as known only once confirmed', /LEEWAY_ALLOWLIST[^\n]*tighter: in force at the next start, but this entry counts as known to you/.test(plain.stdout), plain.stdout.slice(0, 1200));
   const text0 = readCfg(H);
   const yes = cli(H.env, 'template', 'apply', 'shopping-agent', '--yes', '--loosen', '--merchants', 'shop.example.com');
   check('--loosen --yes without a terminal: refused, nothing written (loosening needs a person at a terminal)', yes.status === 1 && /loosening needs you at a terminal/.test(yes.stderr) && readCfg(H) === text0, yes.stderr);
@@ -284,12 +302,24 @@ const X402 = (url, usd) => ({ action: 'x402', url, value_usd: usd, chain: 'base-
   s = await serve(H.env);
   const id = /owner change (C[0-9A-F]{16}) HELD/.exec(s.err)?.[1];
   check('the next start HOLDS it: $2 stays in force, a WARNING names LEEWAY_PER_TX_LIMIT_USD 2 -> 20', s.budget?.perTxLimitUsd === 2 && Boolean(id) && /LEEWAY_PER_TX_LIMIT_USD 2 -> 20/.test(s.err), (s.err.match(/WARNING: owner change[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 300));
+  check('1.9.0: ... and the engine holds the allowlist part as the row said (LEEWAY_ALLOWLIST set: known to the owner)', /LEEWAY_ALLOWLIST set \(it was empty\)/.test(s.err), (s.err.match(/WARNING: owner change[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 400));
   const wrong = ttyCli(H.env, 'not the passphrase 1\n', 'owner-key', 'confirm', id ?? 'C0000000000000000');
   s = await serve(H.env);
   check('a wrong passphrase confirms nothing: $2 stays', wrong.status !== 0 && s.budget?.perTxLimitUsd === 2, `${wrong.stdout}${wrong.stderr}`.slice(-200));
   const ok = ttyCli(H.env, `${PASS}\n`, 'owner-key', 'confirm', id ?? 'C0000000000000000');
   s = await serve(H.env);
   check('the owner confirms with the owner key: the looser limit applies ($20)', ok.status === 0 && s.budget?.perTxLimitUsd === 20 && !/HELD/.test(s.err), `${ok.stdout}${ok.stderr}`.slice(-300) + JSON.stringify(s.budget));
+  // 1.9.0 probation through the real owner state reader (index.js): a key adopted after a first start without one is on
+  // probation; --loosen is refused in the plan, and nothing is written
+  const P = home('loosen-probation');
+  fs.mkdirSync(P.d, { recursive: true });
+  fs.writeFileSync(P.cfg, 'LEEWAY_PER_TX_LIMIT_USD=2\n');
+  await serve(P.env);
+  const pk = script(P.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)})));`);
+  const PP = { ...P.env, LEEWAY_OWNER_PUBKEY: pk.publicKey };
+  const ps = await serve(PP);
+  const pr = cli(PP, 'template', 'apply', 'shopping-agent', '--loosen', '--dry-run', '--merchants', 'shop.example.com');
+  check('1.9.0: a key adopted after the first start is on probation; --loosen is refused in the plan (owner-key confirm could not confirm it)', ps.budget?.owner?.probation === true && pr.status === 0 && /LEEWAY_PER_TX_LIMIT_USD\s+\$2\s+\$2\s+refused: not loosened: the owner key in force is on probation/.test(pr.stdout), JSON.stringify(ps.budget?.owner) + pr.stdout.slice(0, 900) + pr.stderr.slice(-300));
   // a state folder nothing has anchored yet: --loosen is refused (the first start would anchor the looser value unheld)
   const F = home('loosen-fresh');
   fs.mkdirSync(F.d, { recursive: true });

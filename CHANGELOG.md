@@ -2,6 +2,20 @@
 
 ## Server
 
+### Unreleased
+
+#### Agent templates: sane limits for a kind of agent in one command
+
+**Added**
+- **`leeway-mcp template list | show <name> | apply <name> [--dry-run] [--yes] [--loosen]` and `leeway-mcp init --template <name>`.** Five shipped templates (`read-only`, suggested for a first install; `research-agent`, `shopping-agent`, `trading-bot`, `devops-agent`) in `server/src/agent-templates`, each setting with the reason it is there, the questions it asks (a merchant allowlist, budgets per provider), companions (a policy-file template, a gateway preset) and what it does not cover. docs/TEMPLATES.md
+- A template writes `config.env` only. Every value must be one the config file's own tighten-only rule applies unchanged on a default install (checked for every template), so on a fresh install it can only tighten. `apply` shows a row per setting and a diff first, keeps the current value where the install is already stricter, merges lists the strict way, checks the whole file before and after, keeps a backup, and needs a yes at a terminal (or `--yes` for a plan that loosens nothing)
+- `--loosen` only for settings the owner state anchors, only with an anchored owner key or Telegram owner chat, only at a terminal after typing `loosen`: the next start holds the change until it is confirmed, exactly like a manual edit. The tool profile is never loosened by a template
+
+**Fitted to 1.9.0**
+- With the owner key on probation, `--loosen` is refused in the plan: `owner-key confirm` cannot confirm a loosening with that key, so the looser value would never apply. A Telegram owner chat anchored before the key still can, and then the plan says to confirm there. The owner-state reader reports probation from ownertrust.js; trust that cannot be read counts as probation
+- An allowlist set where there was none, or a budget for a new counterparty, restricts spending from the next start, but 1.9.0 holds that part until the owner confirms it (round 1, item 72: those counterparties would count as known to the owner). The plan row and the closing lines say so; `--json` lists the keys as `known`
+- Tests: `test/agent-templates.js` (98 checks: validation, plans, CLI, a scripted MCP server run per template, the loosen, hold and owner-key confirm flow, the probation refusal through the real owner state, and the allowlist hold the engine applies)
+
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
 Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). 1.9.0 is the first npm release after 1.5.x: it carries the work prepared as 1.6.0, 1.7.0 and 1.8.0 (never published on their own) and adds the owner-first setup, the stop switch, watch, agent self-stop, the circuit breaker, the allowance watchdog and alerts, the OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.

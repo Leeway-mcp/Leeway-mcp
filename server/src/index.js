@@ -538,9 +538,18 @@ async function runTemplateCli(args, { init = false } = {}) {
   const T = await import('./agenttemplates.js');
   const { loaded } = await import('./configfile.js');
   const OS = await import('./ownerstate.js');
+  const TR = await import('./ownertrust.js');
   T.setOwnerStateReader(() => {
-    const f = OS.fold(OS.readRecords().records);
-    return f.accepted ? { anchored: true, mode: f.accepted.owner?.mode ?? null, telegram: f.accepted.telegram ?? null, held: f.held.size } : { anchored: false, mode: null, telegram: null, held: 0 };
+    const records = OS.readRecords().records;
+    const f = OS.fold(records);
+    if (!f.accepted) return { anchored: false, mode: null, telegram: null, held: 0, probation: false, telegramConfirms: false };
+    // 1.9.0 probation (ownertrust.js): `owner-key confirm` refuses a loosening while the owner key is on probation; only a
+    // Telegram owner chat anchored before that key can confirm one. Unreadable trust counts as probation (fail closed:
+    // --loosen is then refused, never promised a confirmation that cannot happen)
+    let t = null;
+    try { t = TR.ownerTrust({ records }); } catch { t = null; }
+    const probation = t ? Boolean(t.probation) : true;
+    return { anchored: true, mode: f.accepted.owner?.mode ?? null, telegram: f.accepted.telegram ?? null, held: f.held.size, probation, telegramConfirms: probation && Boolean(t?.telegramCounts && t?.telegramAnchored) };
   });
   return T.templateCli(args, { envBefore: loaded.envBefore ?? process.env, init });
 }

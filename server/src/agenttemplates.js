@@ -18,8 +18,9 @@
 //     is written to config.env and, at the next start, Leeway's owner state (ownerstate.js) keeps the anchored stricter
 //     value in force until the owner confirms the change with the anchored owner key (`owner-key confirm`) or the
 //     Telegram owner chat. So `--loosen` is offered only for settings the owner state anchors (TRACKED below), only once an
-//     owner state is anchored with an owner key or a Telegram owner chat that can confirm it, and only at a terminal
-//     (never with --yes). A setting the owner state does not anchor (the tool profile, for example) is never loosened by
+//     owner state is anchored with an owner key or a Telegram owner chat that can confirm it (not with the owner key on
+//     1.9.0 probation, which `owner-key confirm` refuses for a loosening, unless a Telegram owner chat anchored before
+//     that key can), and only at a terminal (never with --yes). A setting the owner state does not anchor (the tool profile, for example) is never loosened by
 //     a template;
 //   - the plan (a row per setting and a diff of config.env) is shown before anything is written, the write needs a yes
 //     (a terminal, or --yes for a plan that only tightens), the old file is kept as a backup, and --dry-run writes nothing.
@@ -333,7 +334,11 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
     : !owner?.anchored ? 'Leeway has not anchored an owner state yet (it has not started on this state folder), so nothing would hold this change for your confirmation'
       : owner.mode === 'opt-out' ? 'the owner state is anchored with LEEWAY_UNKEYED_OWNER (no owner key): nothing would hold this change'
         : owner.mode !== 'key' && !owner.telegram ? 'no owner key or Telegram owner chat is anchored, so nothing could confirm this change'
-          : null;
+          // 1.9.0 probation: `owner-key confirm` refuses a loosening while the owner key is unconfirmed; only a Telegram owner
+          // chat anchored before that key could confirm it (owner.telegramConfirms)
+          : owner.probation && !owner.telegramConfirms ? 'the owner key in force is on probation (unconfirmed: Leeway cannot tell whether you or the agent created it), and `leeway-mcp owner-key confirm` cannot confirm a loosening with it, so the looser value would never apply'
+            : null;
+  const confirmHow = owner?.probation ? 'the button in the Telegram owner chat (anchored before the owner key, which is on probation)' : 'your owner key (`leeway-mcp owner-key changes`, then `owner-key confirm <id>`) or the Telegram owner chat';
   const next = { ...values };
   const rows = [];
   const keys = Object.keys(wanted);
@@ -360,11 +365,21 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
       if (!loosen) { row.note = 'your install is stricter: kept (a template never loosens; see --loosen)'; row.result = row.current; }
       else if (!TRACKED.includes(k)) { row.status = 'refused'; row.note = 'not loosened: Leeway does not hold a change of this setting for your confirmation, so a template never loosens it (change it yourself if you mean to)'; row.result = row.current; }
       else if (loosenWhy) { row.status = 'refused'; row.note = `not loosened: ${loosenWhy}`; row.result = row.current; }
-      else { row.status = 'loosen'; row.note = 'looser than now: written, and HELD at the next start until you confirm it with your owner key (`leeway-mcp owner-key changes`, then `owner-key confirm <id>`) or the Telegram owner chat'; Object.assign(next, cand); if (kind === 'tools') delete next[k === 'LEEWAY_PROFILE' ? 'LEEWAY_TOOLS' : 'LEEWAY_PROFILE']; }
+      else { row.status = 'loosen'; row.note = `looser than now: written, and HELD at the next start until you confirm it with ${confirmHow}`; Object.assign(next, cand); if (kind === 'tools') delete next[k === 'LEEWAY_PROFILE' ? 'LEEWAY_TOOLS' : 'LEEWAY_PROFILE']; }
     } else {
       Object.assign(next, cand);
       if (kind === 'tools') delete next[k === 'LEEWAY_PROFILE' ? 'LEEWAY_TOOLS' : 'LEEWAY_PROFILE'];
       if (over || (ign && d === 'same')) row.note = 'no effect now: the MCP client config env sets a stricter or equal value (written so the file says it too)';
+      // 1.9.0 (ownerstate.js knownGained, round 1 item 72): an allowlist set where there was none, or a budget for a new
+      // counterparty, restricts spending at once, but makes those counterparties known to the owner (no new-recipient or
+      // look-alike check): with an anchored owner state that part is HELD until the owner confirms the change
+      const gained = !owner?.anchored || d !== 'tighter' ? []
+        : kind === 'allowlist' ? (!a.length && b.length ? b : [])
+          : kind === 'budgets' ? Object.keys(b).filter((n) => !Object.hasOwn(a, n)) : [];
+      if (gained.length) {
+        row.known = gained;
+        row.note = `in force at the next start, but ${gained.length > 1 ? 'these entries count' : 'this entry counts'} as known to you (no new-recipient or look-alike check) only once you confirm the change with ${owner.probation && !owner.telegramConfirms ? 'a confirmed owner key (yours is on probation, so it stays held: they keep the new-recipient check)' : confirmHow}`;
+      }
     }
     rows.push(row);
   }
@@ -381,7 +396,7 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
     }
   }
   const same = JSON.stringify(Object.entries(values).sort()) === JSON.stringify(Object.entries(next).sort());
-  return { rows, values: next, changed: !same, loosened, kept: rows.filter((r) => r.status === 'kept').map((r) => r.key), errors };
+  return { rows, values: next, changed: !same, loosened, kept: rows.filter((r) => r.status === 'kept').map((r) => r.key), known: rows.filter((r) => r.known).map((r) => r.key), errors };
 }
 
 /* ---------------- the CLI ---------------- */
@@ -495,7 +510,7 @@ export async function templateMain(argv, io) {
   const date = new Date(io.now ? io.now() : Date.now()).toISOString().slice(0, 10);
   const after = formatConfig(plan.values, header(name, date));
   if (json) {
-    out(JSON.stringify({ template: name, file, dryRun, rows: plan.rows, changed: plan.changed, loosened: plan.loosened, kept: plan.kept, unanswered: unanswered.map((p) => p.flag), errors: plan.errors, after: plan.changed ? after : null }, null, 2));
+    out(JSON.stringify({ template: name, file, dryRun, rows: plan.rows, changed: plan.changed, loosened: plan.loosened, kept: plan.kept, known: plan.known, unanswered: unanswered.map((p) => p.flag), errors: plan.errors, after: plan.changed ? after : null }, null, 2));
   } else {
     out(`${io.init ? 'Leeway setup from a template' : 'Template'} ${name}: ${doc.title}`);
     out(`Config file: ${file ?? '(none: LEEWAY_CONFIG=none)'}${r.exists ? '' : ' (does not exist yet)'}`);
@@ -538,7 +553,8 @@ export async function templateMain(argv, io) {
   if (!json) {
     out(`\n✓ wrote ${file}${backup ? ` (backup: ${backup})` : ''}`);
     out('Restart your MCP client (or the Leeway server) so it starts with these settings, then check: npx -y leeway-mcp doctor');
-    if (plan.loosened.length) out(`At the next start Leeway HOLDS ${plan.loosened.join(', ')} (the stricter value stays in force) until you confirm: npx -y leeway-mcp owner-key changes, then owner-key confirm <id>, in your own terminal.`);
+    if (plan.loosened.length) out(`At the next start Leeway HOLDS ${plan.loosened.join(', ')} (the stricter value stays in force) until you confirm: ${owner?.probation ? 'with the button in the Telegram owner chat (your owner key is on probation, so owner-key confirm cannot)' : 'npx -y leeway-mcp owner-key changes, then owner-key confirm <id>, in your own terminal'}.`);
+    if (plan.known.length) out(`${plan.known.join(' and ')}: the new entries restrict spending from the next start; Leeway holds the change until you confirm it (npx -y leeway-mcp owner-key changes), and until then they still get the new-recipient check.`);
     out('config.env is a file the agent may be able to edit: once Leeway has started, a limit raised there is held for your owner key, but the tool profile is not. For an agent with a shell, also put these settings in the MCP client config env, or isolate Leeway (docs/ISOLATION.md).');
     if (io.init) out('Next, in your own terminal: npx -y leeway-mcp setup   (creates the owner key and writes its pin into your MCP client configs; its wizard starts from these values).');
   }
