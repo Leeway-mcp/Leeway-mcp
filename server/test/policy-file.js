@@ -448,6 +448,13 @@ const cli = (args, env = {}) => spawnSync(process.execPath, ['src/index.js', 'po
   fs.copyFileSync(path.join(dir, 'bad.json'), path.join(empty, 'leeway.policy.json'));
   check('policy test: an invalid policy → exit 2', cli(['test', empty]).status === 2);
   check('policy test: missing directory argument → exit 2 (usage)', cli(['test']).status === 2);
+  {
+    // a shipped example promises only what its rules do: team-treasury's stablecoins-only rule is a list of assets by
+    // name, so its description names them and says that any other token is not refused
+    const tt = JSON.parse(fs.readFileSync(path.join(examples, 'team-treasury.json'), 'utf8')).rules.find((r) => r.name === 'stablecoins-only');
+    const named = tt.when.asset.filter((a) => a !== 'native');
+    check('example team-treasury: the stablecoins-only description names each asset it refuses and says other tokens are not refused', named.every((a) => tt.description.toLowerCase().includes(a)) && /any other token is not/i.test(tt.description) && !/volatile tokens are refused/.test(tt.description), tt.description);
+  }
   for (const ex of ['conservative', 'x402-api-agent', 'trading-agent', 'team-treasury', 'signed-merchants']) {
     const r = cli(['test', path.join(examples, 'tests', ex), '--policy', path.join(examples, `${ex}.json`)]);
     check(`example ${ex}: its fixture cases pass`, r.status === 0, r.stdout.split('\n').filter((l) => l.startsWith('✕')).join(' | ') + r.stderr);
