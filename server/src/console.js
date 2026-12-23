@@ -33,6 +33,7 @@ import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeed
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
 import { printable } from './teamlog.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
+import { netTrustRisk } from './setup.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { smtpSecurity } from './smtp.js';
@@ -625,6 +626,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       if (r.ok) ok('telegram', `@${r.result.username} → chat ${chat} · token ${mask(tg)}`);
       else bad('telegram', `getMe rejected token ${mask(tg)}: ${r.description}`, 'copy the token again from @BotFather');
     } catch (e) { warn('telegram', `api.telegram.org unreachable (${e.message}) · token ${mask(tg)}`, 'check your network; until then approvals work from the CLI'); }
+  }
+  // whom this process trusts on the network (red team 1.9.0 pass 2): TLS checks off, an extra certificate authority, or
+  // a proxy Node's fetch uses. Any of them lets another machine answer the Telegram owner chat's updates (a forged press
+  // approves, or confirms an owner key on probation), the RPCs and the merchants. A planted MCP client entry is enough
+  {
+    const envProxy = Object.entries(env).some(([k, v]) => (k.toUpperCase() === 'NODE_USE_ENV_PROXY' && String(v ?? '').trim() && String(v).trim() !== '0') || (k.toUpperCase() === 'NODE_OPTIONS' && /--use-env-proxy\b/.test(String(v ?? ''))));
+    const found = Object.entries(env).filter(([k, v]) => netTrustRisk(k, v) && (!/^(HTTPS?|ALL)_PROXY$/i.test(k) || envProxy)).map(([k, v]) => `${k}=${/^(HTTPS?|ALL)_PROXY$/i.test(k) ? showUrl(String(v)) : String(v).slice(0, 80)}`);
+    if (envProxy && !found.some((x) => /^NODE_USE_ENV_PROXY=/i.test(x))) found.push('NODE_OPTIONS --use-env-proxy');
+    if (found.length) warn('network trust', `${found.join(' · ')}: another machine can read and answer what Leeway sends to the Telegram owner chat, the RPCs and the merchants`, 'if you did not set these yourself (a proxy or certificate your network requires), something else did (an agent, or a repository you cloned): remove them from the MCP client config env and restart the client; see docs/AGENT_PROOF.md');
   }
   if (hook) {
     // the sender's own checks (outbound.js): https, a public host, no credentials in the URL

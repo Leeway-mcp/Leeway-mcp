@@ -66,6 +66,20 @@ const loosenText = (why) => {
 };
 
 /**
+ * Why environment setting `key`=`value` (any case) changes whom the server trusts on the network, or null: TLS
+ * certificate checks turned off, an extra certificate authority, or a proxy for Node's fetch. Shared with doctor.
+ */
+export function netTrustRisk(key, value) {
+  const k = String(key ?? '').toUpperCase(), v = String(value ?? '').trim();
+  const reach = 'another machine can read and answer what Leeway sends to the Telegram owner chat, the RPCs and the merchants (a forged Telegram update approves a spend or confirms an owner key on probation)';
+  if (k === 'NODE_TLS_REJECT_UNAUTHORIZED') return v === '0' ? `it turns TLS certificate checks off: ${reach}` : null;
+  if (k === 'NODE_EXTRA_CA_CERTS' || k === 'SSL_CERT_FILE' || k === 'SSL_CERT_DIR') return v ? `it adds certificate authorities Leeway trusts: whoever holds one of their keys can pose as any site, so ${reach}` : null;
+  if (k === 'NODE_USE_ENV_PROXY') return v && v !== '0' ? `it sends Leeway's connections through the proxy that HTTPS_PROXY / HTTP_PROXY name: ${reach} once TLS is weakened, and sees every host Leeway talks to` : null;
+  if (/^(HTTPS?|ALL)_PROXY$/.test(k)) return v ? `it names a proxy for Leeway's connections (used with NODE_USE_ENV_PROXY): it sees every host Leeway talks to, and with TLS weakened ${reach}` : null;
+  return null;
+}
+
+/**
  * Why setting `key`=`value`, already in a Leeway entry and kept by setup (not one of `want`, the settings setup writes),
  * loosens or redirects what the person sets up, or null. A non-null answer is a WARNING, and setup asks before keeping it.
  */
@@ -80,6 +94,11 @@ export function keptRisk(key, value, want = {}) {
   if (key === 'LEEWAY_UNKEYED_OWNER') return 'it allows owner actions without an owner key: anything running as your OS user can approve';
   if (STATE_PATHS.has(key)) return 'it points Leeway at another file or folder than its state folder: another ledger, owner state or settings than the ones this setup checks (with a custom ledger path the rewind protection is off)';
   if (OS_REDIRECT.test(key)) return /^NODE_/.test(key) ? 'it changes what code Node.js loads into the server' : 'it moves Leeway\'s state folder (~/.leeway-mcp) and the ledger head copies: another owner state than the one this setup checks';
+  // whom the server trusts on the network (red team 1.9.0 pass 2): TLS checks off, an extra CA, or a proxy that Node's
+  // fetch uses (NODE_USE_ENV_PROXY with HTTPS_PROXY) let another machine read and answer the server's connections to the
+  // Telegram owner chat, the RPCs and merchants: a forged Telegram update approves, or confirms an owner key on probation
+  const netWhy = netTrustRisk(key, v);
+  if (netWhy) return netWhy;
   if (!key.startsWith('LEEWAY_') || NOT_ASKED.has(key) || NOT_ASKED_RE.test(key)) return null;
   if (['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'].includes(key) && !('LEEWAY_TELEGRAM_CHAT_ID' in want)) return 'a Telegram owner chat approves payments and confirms owner changes: keep it only if the bot and the chat are yours';
   const off = (x) => /^(off|false|0|no)$/i.test(String(x ?? '').trim());
