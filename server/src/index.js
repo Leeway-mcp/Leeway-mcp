@@ -903,7 +903,7 @@ switch (cmd) {
         for (const e of u.upstreams) {
           const by = (c) => Object.entries(e.tools ?? {}).filter(([, x]) => x.class === c).map(([t]) => t);
           printOut(`${e.name}  ${e.url ? `url ${e.url.replace(/[?#].*$/, '')}` : `stdio ${e.command}${(e.args ?? []).length ? ` (${e.args.length} args)` : ''}`}${e.proof ? '  signed' : '  unsigned'}${u.unconfirmed.some((x) => x.name === e.name) ? `${e.updatedAt ? `  updated ${U.timeText(e.updatedAt)}` : ''}  ADOPTED, NOT CONFIRMED by the owner key` : ''}`);
-          printOut(`  spend: ${by('spend').join(', ') || '-'}\n  read:  ${by('read').join(', ') || '-'}\n  hold:  ${by('hold').join(', ') || '-'} (every call waits for the owner)\n  deny:  ${by('deny').join(', ') || '-'}${by('execute').length ? `\n  execute: ${by('execute').join(', ')} (signs only an action a call Leeway decided prepared, once; any other waits for the owner)` : ''}\n  any other tool: ${e.unmapped === 'deny' ? 'refused (unmapped: deny)' : 'held for the owner'}${e.trust_read_only_hint && e.unmapped !== 'deny' ? ' (unless the upstream marks it readOnlyHint)' : ''}`);
+          printOut(`  spend: ${by('spend').join(', ') || '-'}\n  read:  ${by('read').join(', ') || '-'}\n  hold:  ${by('hold').join(', ') || '-'} (every call waits for the owner)\n  deny:  ${by('deny').join(', ') || '-'}${by('execute').length ? `\n  execute: ${by('execute').join(', ')} (signs only an action that an earlier call prepared and Leeway allowed, once; any other waits for the owner)` : ''}\n  any other tool: ${e.unmapped === 'deny' ? 'refused (unmapped: deny)' : 'held for the owner'}${e.trust_read_only_hint && e.unmapped !== 'deny' ? ' (unless the upstream marks it readOnlyHint)' : ''}`);
         }
         for (const r of u.refused) printOut(`${r.name}  REFUSED: ${r.why}`);
         if (u.pending) printOut('note: these entries are not recorded in the ledger yet; the next `leeway-mcp gateway` start records them as they are now (once). From then on an older copy of an entry you replace or remove is refused. Check each first (an older signed copy put back now would be recorded too), then record them yourself, signed: `leeway-mcp upstream adopt`.');
@@ -1048,7 +1048,7 @@ switch (cmd) {
         if (uv.held.length) printOut(`  unverified mapping, every call waits for you: ${uv.held.join(', ')}`);
         if (uv.denied.length) printOut(`  unverified mapping, refused (never forwarded): ${uv.denied.join(', ')}`);
         if (uv.read.length) printOut(`  unverified mapping, read by its description (forwarded, schema pinned): ${uv.read.join(', ')}`);
-        if (uv.execute?.length) printOut(`  unverified mapping, signs only an action a call Leeway decided prepared (any other waits for you): ${uv.execute.join(', ')}`);
+        if (uv.execute?.length) printOut(`  unverified mapping, signs only an action that an earlier call prepared and Leeway allowed (any other waits for you): ${uv.execute.join(', ')}`);
         if (entry.command === 'npx' && !(entry.args ?? []).some((a) => /^(@[^/]+\/)?[^@/-][^@]*@\d/.test(a))) printOut('  the package version is not pinned: an update can change what the server does (the schema pins catch a changed tool listing, not changed behaviour). Pin one with --command npx --arg -y --arg <package>@<version> ...');
         await install(entry, { presetNote: `${x.name}: the agent must reach this server only through \`leeway-mcp gateway\`; remove any direct entry for it from your MCP client, then run \`leeway-mcp scan --suggest\` to check` });
         break;
