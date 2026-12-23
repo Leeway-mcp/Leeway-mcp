@@ -250,26 +250,20 @@ console.log('\n7. diamondCut');
 /* ---------- 8. a dApp-supplied sender is compared with the connected account; the card names the sender (report 77) ---------- */
 console.log('\n8. the sender');
 {
-  const vm = await import('node:vm');
+  // the unmodified inject.js and content.js on a fake tab (fake-page.mjs: the private channel handshake of
+  // fix/r1-guard-channel); the payload each request is checked with is what content.js sends to the background
+  const { makeTab, until } = await import('./fake-page.mjs');
   const OTHER = '0x' + '5'.repeat(40);
-  const checks = [];
-  const sandbox = {
-    location: { host: 'dapp.example' }, crypto: globalThis.crypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON,
-    setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; }, setInterval: () => 0, clearInterval: () => {},
-    addEventListener: () => {},
-    postMessage(msg, _o, transfer) {
-      if (msg?.__leewayGuard !== 'hello' || !transfer?.[0]) return;
-      const port = transfer[0];
-      port.onmessage = (e) => { if (e.data?.type === 'check') { checks.push(e.data.payload); port.postMessage({ id: e.data.id, decision: 'reject' }); } };
-      port.postMessage({ type: 'ack' });
-    },
+  const tab = makeTab();
+  tab.install({ async request({ method }) { if (method === 'eth_chainId') return '0x2105'; if (method === 'eth_accounts') return [FROM, OTHER.replace('5', '6')]; return '0xok'; } });
+  const call = async (method, params) => {
+    const n = tab.checks().length;
+    const out = tab.main.window.ethereum.request({ method, params }).catch(() => null);
+    await until(() => tab.checks().length > n && tab.buttons('reject').length > 0);
+    tab.key('Escape'); // reject the card (Escape works even while a following card is still arming)
+    await out;
+    return tab.checks()[n];
   };
-  sandbox.window = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(here, '..', 'inject.js'), 'utf8'), sandbox);
-  sandbox.window.ethereum = { async request({ method }) { if (method === 'eth_chainId') return '0x2105'; if (method === 'eth_accounts') return [FROM, OTHER.replace('5', '6')]; return '0xok'; } };
-  await new Promise((r) => setTimeout(r, 20));
-  const call = (method, params) => sandbox.window.ethereum.request({ method, params }).catch(() => null).then(() => checks[checks.length - 1]);
   let p = await call('eth_sendTransaction', [{ from: OTHER, to: USDC, data: '0x', value: '0x0' }]);
   check('inject: a tx whose from is not a connected account reaches the check with the connected account', p?.kind === 'tx' && p.from === OTHER && p.account === FROM, JSON.stringify(p));
   p = await call('eth_sendTransaction', [{ from: FROM.toUpperCase().replace('0X', '0x'), to: USDC, data: '0x' }]);
@@ -278,6 +272,7 @@ console.log('\n8. the sender');
   check('inject: no from → the connected account is the sender (unchanged)', p?.tx?.from === FROM && !('account' in p), JSON.stringify(p));
   p = await call('wallet_sendCalls', [{ version: '2.0.0', chainId: '0x2105', from: OTHER, calls: [{ to: USDC, data: '0x' }] }]);
   check('inject: wallet_sendCalls with a from that is not connected → the connected account too', p?.kind === 'batch' && p.from === OTHER && p.account === FROM, JSON.stringify(p));
+  tab.stop();
 
   simCalls = [];
   let r = await analyze({ kind: 'tx', method: 'eth_sendTransaction', from: OTHER, account: FROM, tx: { from: OTHER, to: USDC, data: '0xa9059cbb' + pad(FROM) + num(1), value: '0x0' } });
