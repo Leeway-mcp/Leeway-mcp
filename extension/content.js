@@ -41,11 +41,36 @@
   };
   const timeout = (ms) => new Promise((_, bad) => setTimeout(() => bad(new Error('the check took too long')), ms));
 
+  /* One card at a time: requests that arrive while a card is open wait in order, and the open card says how many are
+     waiting, so the user approves the request they read (up to 1.5.3 every request got its own full-screen card on top
+     of the others, and Enter went to the newest). A card that follows another accepts no click or Enter for ARM_MS, so
+     a double click meant for the first card cannot land on the next. More than MAX_WAITING waiting requests are
+     rejected at once. */
+  const MAX_WAITING = 5, ARM_MS = 600;
+  const pending = [];
+  let current = null; // the open card's ui
+  const waitingChanged = () => current?.waiting(pending.length);
   async function handle(id, payload) {
     let st = {};
     try { st = await api.runtime.sendMessage({ type: 'state' }); } catch { /* extension reloaded: still protect */ }
     if (st.enabled === false || (st.paused || []).includes(location.host)) return answer(id, 'continue');
-    const ui = overlay(payload);
+    if (pending.length >= MAX_WAITING) {
+      toast({ tone: 'bad', title: 'Request rejected', body: [h('p', null, `This page sent more than ${MAX_WAITING} requests at once. Leeway Guard rejected the extra one; ask the site again if you meant it.`)] });
+      return answer(id, 'reject');
+    }
+    pending.push({ id, payload, behind: !!current });
+    waitingChanged();
+    if (!current) next();
+  }
+  async function next() {
+    const job = pending.shift();
+    if (!job) return;
+    try { await review(job); } finally { current = null; next(); }
+  }
+  async function review({ id, payload, behind }) {
+    const ui = overlay(payload, { arm: behind ? ARM_MS : 0 });
+    current = ui;
+    waitingChanged();
     let result;
     try {
       result = await Promise.race([api.runtime.sendMessage({ type: 'analyze', payload }), timeout(12_000)]);
@@ -136,11 +161,12 @@
     return mo;
   }
 
-  function overlay(payload) {
+  function overlay(payload, { arm = 0 } = {}) {
     const { el, root } = host();
     el.style.cssText = HOST_CSS;
+    const queueLine = h('p', { class: 'queue', 'aria-live': 'polite' });
     const card = h('div', { class: 'card is-loading', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leeway Guard' },
-      header(payload.origin),
+      header(payload.origin), queueLine,
       h('div', { class: 'verdict' }, h('i', { class: 'dot' }), h('div', null, h('b', null, 'Checking…'), h('span', null, LOADING[payload.kind] || LOADING.typed))),
       h('div', { class: 'shimmer' }, h('i'), h('i'), h('i')));
     root.append(h('div', { class: 'bd' }, card));
@@ -161,6 +187,7 @@
     return {
       close,
       get finished() { return finished; }, // rejected already (the page took the card away)
+      waiting(n) { if (n) queueLine.replaceChildren(`${n} more request${n === 1 ? '' : 's'} from this site waiting after this one`); else queueLine.replaceChildren(); },
       show(r) {
         if (finished) return picked;
         const [tone, title, sub] = VERDICT[r.verdict] || VERDICT.REVIEW;
@@ -172,7 +199,7 @@
         const go = h('button', { class: `b ${bad ? 'b-ghost b-small' : 'b-primary'}`, 'data-d': 'continue', onclick: () => finish('continue') }, bad ? 'Sign anyway' : 'Continue to wallet');
         card.className = `card t-${tone}`;
         card.replaceChildren(...[
-          header(payload.origin),
+          header(payload.origin), queueLine,
           h('div', { class: 'verdict' }, h('i', { class: 'dot' }), h('div', null, h('b', null, title), h('span', null, r.error || r.summary || sub))),
           meta ? h('p', { class: 'meta' }, meta) : null,
           r.revert_reason ? h('p', { class: 'revert' }, `↯ ${r.revert_reason}`) : null,
@@ -182,7 +209,11 @@
           h('small', { class: 'foot' }, 'Checked locally · nothing was signed · ', h('span', null, 'See what you sign.')),
         ].filter(Boolean));
         document.addEventListener('keydown', onKey, true);
-        (bad ? reject : go).focus();
+        if (!arm) (bad ? reject : go).focus();
+        else {
+          reject.disabled = go.disabled = true; // Escape still rejects
+          setTimeout(() => { if (finished) return; reject.disabled = go.disabled = false; (bad ? reject : go).focus(); }, arm);
+        }
         return picked;
       },
     };
@@ -324,6 +355,8 @@
     .t-warn .verdict { border-color: rgba(255, 176, 32, .4); background: rgba(255, 176, 32, .06); } .t-warn .dot { background: #ffb020; box-shadow: 0 0 0 4px rgba(255, 176, 32, .18), 0 0 14px #ffb020; } .t-warn .verdict b { color: #ffc04d; }
     .t-bad { border-color: rgba(255, 70, 70, .45); box-shadow: 0 40px 100px -30px rgba(0, 0, 0, .9), 0 0 70px -25px rgba(255, 59, 59, .55); }
     .t-bad .verdict { border-color: rgba(255, 70, 70, .45); background: rgba(255, 59, 59, .08); } .t-bad .dot { background: #ff4545; box-shadow: 0 0 0 4px rgba(255, 69, 69, .2), 0 0 16px #ff4545; } .t-bad .verdict b { color: #ff6b6b; }
+    .queue { margin: -4px 2px 10px; font: 600 11.5px/1.4 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #e7b94f; } .queue:empty { display: none; }
+    .b:disabled { opacity: .55; cursor: default; }
     .meta { margin: 10px 2px 0; font: 11.5px/1.5 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #8a8a99; overflow-wrap: anywhere; }
     .revert { margin: 10px 0 0; padding: 9px 11px; border-radius: 9px; font: 12px/1.4 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #ffd0d0; background: rgba(255, 59, 59, .07); border: 1px dashed rgba(255, 59, 59, .4); }
     .rows { display: grid; gap: 6px; margin-top: 12px; }

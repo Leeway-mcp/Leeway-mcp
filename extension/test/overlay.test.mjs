@@ -2,6 +2,7 @@
 // tab (test/fake-page.mjs), with a stub background and a fake wallet. No browser, no network, mocks only.
 // Covers what Break Leeway Round 1 found in the card:
 //   1. a page that removes or hides the card never gets the request through; no timeout counts as "continue"
+//   2. one card at a time: concurrent requests wait in order, the user approves the one they read
 // Usage: node test/overlay.test.mjs
 import { makeTab, sleep, until, settle } from './fake-page.mjs';
 
@@ -13,7 +14,7 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? 'ok  ' : 'FAIL
 const drain = (eth) => settle(eth.request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: ATTACKER, value: ONE_ETH }] }));
 const host = (t) => t.hosts().find((h) => h.isConnected && h.shadow.all((n) => (n.attrs.class || '').includes('card')).length);
 const toasts = (t) => t.hosts().filter((h) => h.isConnected && h.shadow.all((n) => (n.attrs.class || '').includes('toast')).length);
-const fast = (ms) => (ms >= 300_000 ? ms / 1000 : ms); // the 5-minute timers run in 0.3 s here
+const fast = (ms) => (ms >= 300_000 ? ms / 10_000 : ms); // the 5-minute card timer runs in 30 ms here, the backstop in 0.24 s
 
 console.log('1. a page that removes or hides the card');
 {
@@ -92,6 +93,44 @@ console.log('1. a page that removes or hides the card');
   const eth = t.install();
   const r = await drain(eth);
   check('control: a paused site still goes straight to the wallet', r.ok === '0xhash' && t.wallet.length === 1);
+  t.stop();
+}
+
+console.log('2. one card at a time');
+{
+  // report 25: three requests at once used to stack three cards, Enter went to the newest
+  const to = (i) => '0x' + String(i).repeat(40);
+  const t = makeTab({ verdict: (p) => ({ verdict: 'SAFE_TO_SIGN', kind: p.kind, method: p.method, summary: `pays ${p.tx.to}` }) });
+  const eth = t.install();
+  const outs = [1, 2, 3].map((i) => settle(eth.request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: to(i), value: '0x1' }] })));
+  await until(() => t.buttons('continue').length && t.checks().length >= 1);
+  await sleep(30);
+  const one = t.cards().length === 1 && t.cards()[0].textContent.includes(`pays ${to(1)}`) && t.cards()[0].textContent.includes('2 more requests from this site waiting');
+  check('three requests at once: one card, the first request, saying 2 more are waiting', one, t.cards().map((c) => c.textContent.slice(0, 160)).join(' || '));
+  t.key('Enter');
+  const r1 = await Promise.race([outs[0], sleep(1000).then(() => 'held')]);
+  check('Enter on that card continues the request it shows (the first), not the newest', r1.ok === '0xhash' && t.wallet.length === 1 && t.wallet[0].params[0].to === to(1), JSON.stringify(t.wallet));
+  await until(() => t.buttons('reject').length);
+  const second = t.cards().length === 1 && t.cards()[0].textContent.includes(`pays ${to(2)}`) && t.cards()[0].textContent.includes('1 more request from this site waiting');
+  t.click('continue'); t.key('Enter'); // a double click / double Enter meant for the first card
+  await sleep(100);
+  const armed = t.wallet.length === 1;
+  await sleep(600);
+  t.click('reject');
+  const r2 = await Promise.race([outs[1], sleep(1000).then(() => 'held')]);
+  check('the next card follows (the second request, 1 more waiting); for a moment it ignores a click or Enter meant for the previous one; then Reject → 4001', second && armed && r2.code === 4001 && t.wallet.length === 1, JSON.stringify({ second, armed, r2 }));
+  await until(() => t.buttons('reject').length);
+  t.key('Escape');
+  const r3 = await Promise.race([outs[2], sleep(1000).then(() => 'held')]);
+  check('the last card: Escape rejects even while its buttons are not armed yet', r3.code === 4001 && t.wallet.length === 1 && t.cards().length === 0, JSON.stringify(r3));
+  t.stop();
+}
+{
+  const t = makeTab();
+  const eth = t.install();
+  const outs = Array.from({ length: 7 }, (_, i) => settle(eth.request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: ATTACKER, value: '0x' + (i + 1).toString(16) }] })));
+  const extra = await Promise.race([outs[6], sleep(1500).then(() => 'held')]);
+  check('one card open and 5 waiting: a 7th request is rejected at once (4001) with a toast; the others still wait for the user', extra.code === 4001 && t.cards().length === 1 && toasts(t).length === 1 && !t.wallet.length, JSON.stringify(extra));
   t.stop();
 }
 

@@ -54,13 +54,14 @@
   // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage (THREAT_MODEL L9).
   // Connected: the card answers (the user decides; content.js rejects a card left alone for 5 minutes or taken away
   // by the page), so this is only a backstop, and it rejects: a timeout never counts as "continue" once connected.
+  // Cards are shown one at a time and up to 6 can be waiting, so the backstop is longer than 6 cards of 5 minutes.
   // The timer follows the state: a request made before the channel was ready is re-armed when it connects.
   const arm = (id) => {
     const w = waiting[id];
     if (!w) return;
     cancel(w.timer);
     w.timer = mode
-      ? later(() => settle(id, { decision: 'reject', reason: 'timeout' }), 330_000)
+      ? later(() => settle(id, { decision: 'reject', reason: 'timeout' }), 2_400_000)
       : later(() => settle(id, { decision: 'continue', reason: 'guard not connected' }), 2_500);
   };
   const ready = (how) => {
