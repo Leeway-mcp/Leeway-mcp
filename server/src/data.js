@@ -26,7 +26,7 @@ export const CHAINS = {
   // hyperevm; elysium.kinetiq.xyz/docs/connecting-to-elysium). Chain ids read from both RPCs on 2026-12-23. Read tools by
   // default; execution needs LEEWAY_EXECUTION_CHAINS like every mainnet. No curated tokens: every ERC-20 there counts as
   // unknown (risk-scanned, approval for contract calls). HyperEVM's public RPC answers eth_simulateV1 with "Method not
-  // found", so contract calls there need a human unless LEEWAY_RPC_HYPEREVM points at a node that simulates. Elysium's
+  // found", so every transaction there (plain HYPE transfers too) needs a human unless LEEWAY_RPC_HYPEREVM points at a node that simulates. Elysium's
   // public RPC simulates but is shared ("not suited to production traffic"): LEEWAY_RPC_ELYSIUM takes a keyed endpoint.
   // No explorer: none is named in Hyperliquid's docs, and Elysium's explorer page (elysium.kinetiq.xyz/explorer) could
   // not be read to confirm its transaction link format.
