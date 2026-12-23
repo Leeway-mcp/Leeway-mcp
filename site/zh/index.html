@@ -393,7 +393,7 @@
         <header class="sec-head reveal">
           <p class="label">[ 最新动态 · v1.9.0 ]</p>
           <h2 class="title" id="wn-title">所有者先行，<span class="fade">一条命令停止所有支出</span></h2>
-          <p class="sec-sub">Leeway 1.9.0 让所有者先行：你用一条命令亲自创建所有者密钥；之后才出现、又没有任何确认的所有者密钥会一直处于试用期。一条命令，或在 Telegram 所有者聊天中发送 <code>/stop</code>，即可停止所有支出；<code>leeway-mcp watch</code> 实时显示每个决定；<code>leeway-mcp allowances</code> 列出仍然有效的代币授权。1.9.0 也是第一个包含 1.6.0、1.7.0 和 1.8.0 工作的 npm 版本（这些版本都没有单独发布），因此这些功能全部 1.9.0 起可用：MCP 支出防火墙（<code>leeway-mcp gateway</code>）把 Leeway 的限额、策略文件、审批和账本放到其他 MCP 服务器前面，并为钱包和支付服务器提供四个预设；Arc 上的 Circle Gateway 纳米支付；由所有者签名的可携带授权书；以及在结算之前一直在账本中预留的授权上限金额。新增部分都是预览功能，默认关闭：这些预设还没有在它们所针对的线上服务器上试用过，网关还没有与真实的 MCP 宿主和上游平台一起运行过，红队测试（含四次复测）只覆盖了网关和预设，Circle 和上游记录还没有进行。默认仍是 36 个工具（开启可选的 <code>LEEWAY_AGENT_SELF_STOP=1</code> 后为 37 个）。这是针对同一台机器上的智能体的纵深防御，而不是一道边界：只有隔离才能限制总支出。请把共享同一账本的所有 Leeway 进程一起升级。已发布的功能标为已发布；预览功能默认关闭，并会注明。</p>
+          <p class="sec-sub">Leeway 1.9.0 让所有者先行：你用一条命令亲自创建所有者密钥；之后才出现、又没有任何确认的所有者密钥会一直处于试用期。一条命令，或在 Telegram 所有者聊天中发送 <code>/stop</code>，即可停止所有支出；<code>leeway-mcp watch</code> 实时显示每个决定；<code>leeway-mcp allowances</code> 列出仍然有效的代币授权。1.9.0 也是第一个包含 1.6.0、1.7.0 和 1.8.0 工作的 npm 版本（这些版本都没有单独发布），因此这些功能全部 1.9.0 起可用：MCP 支出防火墙（<code>leeway-mcp gateway</code>）把 Leeway 的限额、策略文件、审批和账本放到其他 MCP 服务器前面，并为钱包和支付服务器提供四个预设；Arc 上的 Circle Gateway 纳米支付；由所有者签名的可携带授权书；以及在结算之前一直在账本中预留的授权上限金额。1.6.0 至 1.8.0 的部分都是预览功能，默认关闭：这些预设还没有在它们所针对的线上服务器上试用过，网关还没有与真实的 MCP 宿主和上游平台一起运行过，红队测试（含四次复测）只覆盖了网关和预设，Circle 和上游记录还没有进行。默认仍是 36 个工具（开启可选的 <code>LEEWAY_AGENT_SELF_STOP=1</code> 后为 37 个）。这是针对同一台机器上的智能体的纵深防御，而不是一道边界：只有隔离才能限制总支出。请把共享同一账本的所有 Leeway 进程一起升级。已发布的功能标为已发布；预览功能默认关闭，并会注明。</p>
         </header>
         <div class="wn">
           <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.9.0.md" target="_blank" rel="noopener">
@@ -424,7 +424,7 @@
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.8.0.md" target="_blank" rel="noopener">
             <span class="wn__top"><span class="chip">版本发布</span><em class="st st--done">v1.8.0</em></span>
             <b class="wn__title">1.8.0：发布说明（随 1.9.0 发布）</b>
-            <p>仍是 36 个工具。没有新增依赖。1.6.0、1.7.0 和 1.8.0 从未单独发布：它们的发布说明是 1.9.0 的一部分。<b>升级：</b>把共享同一账本的所有 Leeway 进程一起升级，每个网关也包括在内。然后启动一次网关，阅读它给出的警告，运行 <code>leeway-mcp upstream list</code>，再用 <code>leeway-mcp upstream adopt</code> 确认这些条目。<b>从 1.5.x 升级：</b>请先阅读 1.6.0 和 1.7.0 的发布说明；不运行网关的 stdio、HTTP 或防火墙安装，只会发生说明中所写的变化。</p>
+            <p>仍是 36 个工具。没有新增依赖。1.6.0、1.7.0 和 1.8.0 从未单独发布：它们的发布说明是 1.9.0 的一部分。<b>升级：</b>把共享同一账本的所有 Leeway 进程一起升级，每个网关也包括在内。然后启动一次网关，阅读它给出的警告，运行 <code>leeway-mcp upstream list</code>，再用 <code>leeway-mcp upstream adopt</code> 确认这些条目。<b>从 1.5.x 升级：</b>请先阅读 1.9.0 发布说明中的“Before you upgrade”（升级之前）一节；不运行网关的 stdio、HTTP 或防火墙安装，只会发生该节中所写的变化。</p>
             <span class="wn__go">发布说明 ↗</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/integrations/CIRCLE.md" target="_blank" rel="noopener">
