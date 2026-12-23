@@ -147,6 +147,7 @@ export const STEPS = [
   "node test/redteam-breaker-r1.js",
   "node test/demo-one-budget.js",
   "node test/agent-self-stop.js",
+  "node test/rt1-resume-wording.js",
   "node test/mandates-core.js",
   "node test/mandates.js",
   "node test/anchor.js",

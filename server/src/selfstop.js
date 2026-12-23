@@ -12,6 +12,7 @@
 import { selfStopSpending, stopReason, AGENT_REASON_LABEL, AGENT_STOP_MAX_MINUTES, AGENT_STOP_NOTIFY_MAX } from './policy.js';
 import { escapeTelegramText as esc } from './telegram.js';
 import { notifyOwner } from './notify.js';
+import { ownerKeyConfigured } from './owner.js';
 
 const when = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
 const MAX_DAYS = AGENT_STOP_MAX_MINUTES / 1440;
@@ -40,7 +41,8 @@ export function selfStopMessage(r, { agentId = null } = {}) {
   // the agent's text never hides a stop someone else wrote: name the one in force before it
   if (r.before && !r.before.agentWritten) lines.push(`Also in force: the stop by ${esc(r.before.by)} since ${when(r.before.since)}${r.before.reason ? ` (${esc(r.before.reason)})` : ''}. A resume lifts every stop in force.`);
   if (r.unnotified) lines.push(`${r.unnotified} other agent stop${r.unnotified > 1 ? 's' : ''} in the last hour ${r.unnotified > 1 ? 'were' : 'was'} not sent to you (at most ${AGENT_STOP_NOTIFY_MAX} an hour).`);
-  lines.push('Check what the agent was doing before you resume: <code>leeway-mcp resume</code> in your own terminal, or <code>/resume</code> in the Telegram owner chat.');
+  // with an owner key the Telegram owner chat only stops: /resume there is refused (red team 1.9.0 pass 1, RT1-3)
+  lines.push(`Check what the agent was doing before you resume: <code>leeway-mcp resume</code> in your own terminal${ownerKeyConfigured() ? ' (signed with the owner key)' : ', or <code>/resume</code> in the Telegram owner chat'}.`);
   return lines.join('\n');
 }
 
@@ -54,7 +56,7 @@ export async function agentStopSpending({ reason = '', for: dur = null, agentId 
   const s = r.stop;
   const stopped = s ? { since: s.since, by: s.by, ...(s.reason && { reason: s.reason }), until: s.until, note: stopReason(s) } : null;
   const notes = [f.note, r.capped && `more than ten agent stops in an hour: this one lasts until the owner resumes it`].filter(Boolean);
-  const only = 'Only the owner can resume (leeway-mcp resume in their terminal, or /resume in the Telegram owner chat); no tool can, and calling stop_spending again changes nothing.';
+  const only = `Only the owner can resume (leeway-mcp resume in their terminal${ownerKeyConfigured() ? ', signed with the owner key' : ', or /resume in the Telegram owner chat'}); no tool can, and calling stop_spending again changes nothing.`;
   if (!r.written) {
     return { status: 'already_stopped', written: false, stopped, ...(notes.length && { notes }), owner_notified: false, next: `Spending was already stopped${s?.until ? ` until ${when(s.until)} or later` : ' until the owner resumes it'}; nothing was written and the owner was not notified again. ${only}` };
   }

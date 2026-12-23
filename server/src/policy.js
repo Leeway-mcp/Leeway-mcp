@@ -2112,7 +2112,7 @@ function rejectedWhy(r) {
 // an agent stop's reason (stop_spending) already carries AGENT_REASON_LABEL (stopShown): shown once, not labelled twice
 export const stopReasonLabel = (s) => (!s?.reason ? '' : s.agentWritten ? `reason: ${s.reason}` : `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"`);
 /** The one-line reason a stopped spend carries. */
-export const stopReason = (s) => `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (\`leeway-mcp resume\` in the owner's terminal, or /resume in the Telegram owner chat)`;
+export const stopReason = (s) => `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (\`leeway-mcp resume\` in the owner's terminal${ownerKeyConfigured() ? ', signed with the owner key' : ', or /resume in the Telegram owner chat'})`; // with an owner key the Telegram chat only stops (red team 1.9.0 pass 1, RT1-3)
 /**
  * Whether an action may still pass the gate while spending is stopped: only a revoke (an ERC-20 approve(spender, 0)
  * that grants nothing). Cutting allowances is what an owner wants during an incident; it still goes through every other check.
