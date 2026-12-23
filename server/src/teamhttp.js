@@ -412,8 +412,10 @@ async function call(server, signer, method, path, payload, { nonce } = {}) {
   const read = async (r) => { const res = (await r.text()).slice(0, 1_000_000); try { return JSON.parse(res); } catch { return null; } };
   let r = await send(signAuthV2(signer, { method, path, host: new URL(base).host, body: text, ...(nonce && { nonce }) }));
   let d = await read(r);
-  // a team server before 1.0.2 knows version 1 only: the team approval routes (never /team/grants) retry once with it
-  if (r.status === 401 && d?.error === V1_ONLY_ERROR && !path.startsWith('/team/grants')) { r = await send(signAuth(signer, method, path)); d = await read(r); }
+  // a team server before 1.0.2 knows version 1 only. The CLI does not fall back to it: a version 1 header binds no host,
+  // body or nonce, and any server can give this answer, so it would hand out a header that works for another body on
+  // every server that knows this approver (for two minutes)
+  if (r.status === 401 && d?.error === V1_ONLY_ERROR && !path.startsWith('/team/grants')) throw new Error(`${base}: the team server answers like a version before 1.0.2, which takes only version 1 request signatures (they bind no server, body or nonce). This CLI does not send them: update leeway-mcp on the team server`);
   // the grant routes on a server with the preview off answer like any unknown route (404): the CLI runs them without
   // its own flag, so it says what that means (a server before 1.0.2 has no grant routes and refuses the version 2 header)
   if (path.startsWith('/team/grants') && ((r.status === 404 && (d?.error === 'not found' || d?.error === TEAM_OFF_ERROR)) || (r.status === 401 && d?.error === V1_ONLY_ERROR))) {

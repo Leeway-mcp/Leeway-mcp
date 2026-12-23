@@ -161,15 +161,17 @@ try {
     check('L1: a header signed for one body does not carry another body (401, nothing proposed)', swapped.status === 401 && G.listTeamGrantProposals({ pendingOnly: true }).length === pending0, JSON.stringify(swapped));
     const otherHost = await raw('GET', '/team/grants', { Authorization: H.signAuthV2(signed('alice'), { method: 'GET', path: '/team/grants', host: 'team.other.example' }) });
     check('L1: a header signed for another server (host) is refused here', otherHost.status === 401, JSON.stringify(otherHost));
-    // a team server before 1.0.2 (version 1 only): the CLI falls back to version 1 on the approval routes, never on /team/grants
+    // a team server before 1.0.2 (version 1 only), or any server that answers like one: the CLI never falls back to a
+    // version 1 header (it binds no host, body or nonce; Round 1 report 69), and /team/grants says grants are off there
     const seen = [];
     const old = http.createServer((req, res) => { const v2 = /^Leeway-Approver-2 /.test(req.headers.authorization || ''); seen.push(`${req.url}:${v2 ? 2 : 1}`); if (v2) return send(res, 401, { error: H.V1_ONLY_ERROR }); send(res, 200, { approver: 'alice', pending: [] }); });
     await new Promise((r) => old.listen(0, '127.0.0.1', r));
     const OLD = `http://127.0.0.1:${old.address().port}`;
     try {
-      const okOld = await H.remotePending(OLD, signed('alice')).then((x) => Array.isArray(x.pending), () => false);
+      const refusedOld = await rejects(() => H.remotePending(OLD, signed('alice')), /answers like a version before 1\.0\.2.*does not send them: update leeway-mcp on the team server/);
+      const rosterOld = await rejects(() => H.remotePropose(OLD, signed('alice'), { op: 'quorum', quorum: 'default=1' }), /answers like a version before 1\.0\.2/);
       const grantsOld = await rejects(() => H.remoteGrantProposals(OLD, signed('alice')), /distributed-team grants are off on that server \(it runs a version before 1\.0\.2\)/);
-      check('L1 compatibility: against a pre-1.0.2 team server the approval routes retry once with version 1; /team/grants never does (the CLI says grants are off on that server)', okOld && grantsOld && seen.join() === '/team/approvals:2,/team/approvals:1,/team/grants:2', seen.join());
+      check('L1: a server that answers like a pre-1.0.2 team server gets no version 1 header on any route (the CLI says to update the server; /team/grants says grants are off there)', refusedOld && rosterOld && grantsOld && seen.every((x) => x.endsWith(':2')) && seen.length === 3, seen.join());
     } finally { old.close(); }
   }
 

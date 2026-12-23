@@ -12,6 +12,7 @@ Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports 
 - Fixed an issue in how Leeway Guard's badge check handles pages that link more than one agent profile (GHSA-gpfr-qcwx-pqfv, Radz91).
 - Fixed an issue in how paid MCP servers are identified for pay-to and price pins (preview; GHSA-c5gq-6q8c-p2f9, Radenlingga).
 - Clarified what the stablecoins-only rule of the team-treasury example policy refuses (GHSA-jfrx-43hh-pp6x, Radz91).
+- Fixed an issue in how the approver CLI talks to team servers older than 1.0.2; such a server is now refused with a request to update it (GHSA-cxh3-g943-3443, Radenlingga).
 
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
