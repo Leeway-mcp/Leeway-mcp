@@ -364,6 +364,28 @@ export function planConfigEdit(text, { kind, env = {}, create = false, drop = {}
   return { ok: true, changed: after !== before, before, after, entries, added, pinReplaced, skipped, kept, envs, tokenKept, oldPins, unmatched, ...(container.length && { container }) };
 }
 
+/**
+ * The owner key pins the Leeway entries of the client configs `targets` carry (read only): {client, file, entry, pin}[],
+ * one per Leeway entry (`pin`: its LEEWAY_OWNER_PUBKEY, or null). What `setup` wrote is what a client starts Leeway with, while a shell's
+ * own environment usually has no pin (hands-on review 1.9.0 pre-final, P3-2); `setup` defaults its "Pin it?" question
+ * from it (P2-1). A file that is missing or not plain JSON pins nothing here.
+ */
+export function clientPins(targets = setupTargets(), readFile = readText) {
+  const found = [];
+  for (const t of targets) {
+    let text;
+    try { text = readFile(t.path); } catch { continue; }
+    if (text == null) continue;
+    const p = planConfigEdit(text, { kind: t.kind, env: {} });
+    if (!p.ok) continue;
+    for (const [entry, e] of Object.entries(p.envs ?? {})) {
+      const pin = typeof e?.LEEWAY_OWNER_PUBKEY === 'string' ? e.LEEWAY_OWNER_PUBKEY.trim() : '';
+      found.push({ client: t.client, file: t.path, entry, pin: pin || null });
+    }
+  }
+  return found;
+}
+
 /** A short line diff (the changed block with `context` lines around it): `- ` removed, `+ ` added, `  ` kept. */
 export function lineDiff(before, after, context = 2) {
   const a = String(before).split('\n'), b = String(after).split('\n');
@@ -535,10 +557,31 @@ export async function runSetup(io) {
     doc = doctors[0] ?? null;
   }
   const iso = typeof io.isolation === 'function' ? io.isolation() : null;
+  // the pin is in no client config this run wrote (declined, none found, or not writable): never "pinned" (P2-1)
+  const pinnedIn = env.LEEWAY_OWNER_PUBKEY ? docTargets.filter((d) => d.env?.LEEWAY_OWNER_PUBKEY === env.LEEWAY_OWNER_PUBKEY) : [];
+  const keyNotPinned = Boolean(env.LEEWAY_OWNER_PUBKEY) && !pinnedIn.length;
   out('');
   if (iso?.container || iso?.separateUser) out(`Lock or diary: Leeway runs ${iso.container ? `in a container (${iso.container})` : 'as a separate OS user'}. With the owner key above and the agent unable to reach this ${iso.container ? 'container or the Docker daemon' : 'user'}, the limits are a lock.`);
   else out('Lock or diary: Leeway runs as your OS user. The owner key stops forged approvals, but an agent with a shell as your user can read the wallet key or rewrite Leeway\'s files: for real money, isolate Leeway (docs/ISOLATION.md). Until then the limits are a lock against an agent without a shell, and an honest record (a diary) against one with it.');
-  return { wizard: w, written, skipped, doctor: doc, doctors };
+  if (keyNotPinned) {
+    out('');
+    out(`WARNING: the owner key exists${w.ownerKeyCreated ? ` (${w.ownerKeyCreated})` : ''} but it is NOT pinned: no client config was written with its pin. Until it is pinned, anything running as your OS user could replace the key file and be trusted as the owner.`);
+    out('Next, in your own terminal: run `npx -y leeway-mcp setup` again, answer y to pin the key it shows (compare the fingerprint first), and y to write each client config;');
+    out(`or add LEEWAY_OWNER_PUBKEY=${env.LEEWAY_OWNER_PUBKEY} to the env block of your Leeway entry yourself, then restart the client.`);
+  } else if (pinnedIn.length) out(`\nThe owner key is pinned (LEEWAY_OWNER_PUBKEY) in ${[...new Set(pinnedIn.map((d) => d.file))].join(' and ')}. A \`leeway-mcp doctor\` run in a shell reads those files when its own environment has no pin.`);
+  return { wizard: w, written, skipped, doctor: doc, doctors, pinned: !keyNotPinned && pinnedIn.length > 0 };
+}
+
+/**
+ * The default answer to setup's "Pin it?" for an owner key that is configured already (P2-1): yes, unless the
+ * environment, a client config or the anchored owner state names another key (then the key file may have been replaced,
+ * and the person compares first). `pk`: the key file's base64 public key.
+ */
+export function pinDefaultFor(pk, { envPin = null, clientPins = [], anchoredKey = null } = {}) {
+  const k = String(pk ?? '').trim();
+  if (!k) return false;
+  const others = [envPin, anchoredKey, ...clientPins.map((c) => c.pin)].map((x) => String(x ?? '').trim()).filter((x) => x && x !== k);
+  return others.length === 0;
 }
 
 /** Terminal entry point for `leeway-mcp setup`. Resolves to the exit code. */
@@ -563,6 +606,7 @@ export async function setupMain({ stdin = process.stdin, stdout = process.stdout
     const f = OS.fold(OS.readRecords().records);
     if (f.accepted) anchored = { anchored: true, mode: f.accepted.owner.mode, key: f.accepted.owner.key ?? null };
   } catch { /* unreadable: doctor says so */ }
+  const targets = setupTargets({ project });
   const startSession = sessionStarter({ ownerKeyConfigured, unlockOwnerKey, promptPassphrase, createSession: P.createSession });
   const self = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.js');
   const doctor = (env) => new Promise((resolve) => {
@@ -574,10 +618,10 @@ export async function setupMain({ stdin = process.stdin, stdout = process.stdout
   });
   try {
     await runSetup({
-      ask, out, targets: setupTargets({ project }), ownerState: () => anchored, doctor, isolation: () => isolationSignals(),
+      ask, out, targets, ownerState: () => anchored, doctor, isolation: () => isolationSignals(),
       wizard: () => runWizard({
         ask, askSecret: (q) => promptPassphrase(q), out, file: configFilePath() || DEFAULT_CONFIG_FILE,
-        ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive() },
+        ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive(), pinDefault: (pk) => pinDefaultFor(pk, { envPin: process.env.LEEWAY_OWNER_PUBKEY, clientPins: (() => { try { return clientPins(targets); } catch { return []; } })(), anchoredKey: anchored?.mode === 'key' ? anchored.key : null }) },
         ownerKeyAlways: true, fromSetup: true,
         interactive: true, startSession, ownerProofRequired, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd), grantMaxUsdSetting: process.env.LEEWAY_GRANT_MAX_USD ?? null },
       }),

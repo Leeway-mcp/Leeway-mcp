@@ -33,7 +33,7 @@ import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeed
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
 import { printable } from './teamlog.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
-import { netTrustRisk } from './setup.js';
+import { netTrustRisk, clientPins, setupTargets } from './setup.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { smtpSecurity } from './smtp.js';
@@ -813,7 +813,20 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const optOutMainnets = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => CHAINS[c]?.testnet !== true);
   if (keyErrors.length) for (const e of keyErrors) bad('owner key', e, 'the server and every command refuse to start until the owner key is valid again (it is never ignored)');
   else if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
-  else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
+  else if (ownerKeyConfigured()) {
+    // no pin in this process's environment: a doctor in the owner's own shell, while setup pinned the key in the client
+    // configs the MCP client starts Leeway with (hands-on review 1.9.0 pre-final, P3-2). Those files are read (never
+    // written) and named: the shell differs from the client, and the advice says so instead of "set the pin" again
+    const pk = ownerPublicKeyB64(), fp = ownerKeyFingerprint(pk);
+    let entries = [];
+    try { entries = clientPins(setupTargets({ project: process.cwd() })); } catch { entries = []; }
+    const where = (xs) => [...new Set(xs.map((x) => `"${x.entry}" in ${x.file}`))].join(', ');
+    const same = entries.filter((x) => x.pin === pk), other = entries.filter((x) => x.pin && x.pin !== pk), none = entries.filter((x) => !x.pin);
+    if (other.length) bad('owner key', `the key file ${ownerKeyFile} (${fp}) is not the key your MCP client config pins: ${where(other)} pins ${[...new Set(other.map((x) => { try { return ownerKeyFingerprint(x.pin); } catch { return 'an invalid key'; } }))].join(', ')}. A server that client starts trusts only its pin; this shell trusts the file`, 'if you did not replace the key file, something running as your OS user did: do not sign with it (docs/AGENT_PROOF.md). Compare with `leeway-mcp owner-key show` and the fingerprint setup showed you');
+    else if (same.length && !none.length) ok('owner key', `pinned (LEEWAY_OWNER_PUBKEY) in ${where(same)} · ${fp}: the server that client starts trusts only that key. This shell's environment has no pin (it is not the client's), so this doctor read the key file ${ownerKeyFile}, which matches`);
+    else if (same.length) warn('owner key', `pinned in ${where(same)} · ${fp}, but not in ${where(none)}, and not in this shell's environment (this doctor read the key file ${ownerKeyFile})`, `run \`npx -y leeway-mcp setup\` again to pin it in the other entries too, or add LEEWAY_OWNER_PUBKEY=${pk} to their env`);
+    else warn('owner key', `on, but not pinned: no MCP client config Leeway knows (${entries.length ? where(entries) : 'none found'}) and not this environment pins it. Trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${fp})`, `run \`npx -y leeway-mcp setup\` in your own terminal to pin it (or set LEEWAY_OWNER_PUBKEY=${pk} in the MCP client config env)`);
+  }
   // the opt-out with a chain that is not a testnet in LEEWAY_EXECUTION_CHAINS is a problem: anything running as this OS
   // user, including the agent, can then approve its own spends on a chain where real funds move
   else if (unkeyedOwnerActions() && optOutMainnets.length) bad('owner key', `NONE, ${UNKEYED_ENV}=${UNKEYED_VALUE} is set and LEEWAY_EXECUTION_CHAINS names a chain that is not a testnet (${optOutMainnets.join(', ')}): ${NO_OWNER_KEY_WARNING}, on a chain where real funds move`, `run \`leeway-mcp owner-key init\` in your own terminal, set LEEWAY_OWNER_PUBKEY to the printed key and remove ${UNKEYED_ENV}; or keep LEEWAY_EXECUTION_CHAINS to testnets (the opt-out is for throwaway testnet demos only)`);

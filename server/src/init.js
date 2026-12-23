@@ -83,9 +83,12 @@ export async function runWizard(io) {
   const scrub = (s) => [...secrets].reduce((a, x) => a.split(x).join('[hidden]'), String(s));
   const out = (s = '') => io.out(scrub(s)); // nothing the wizard prints can contain a secret it read
 
+  // the owner key file this run created (step 5): an abort after it must not say "nothing was written" (hands-on review
+  // 1.9.0 pre-final, P2-1)
+  let created = null;
   const retry = async (fn) => {
     for (let i = 0; i < MAX_TRIES; i++) { const r = await fn(); if (r.ok) return r.value; out(`  ${r.why}`); }
-    throw new Error('too many invalid answers, nothing was written');
+    throw new Error(created ? abortAfterKeyText(created, Boolean(io.fromSetup)) : 'too many invalid answers, nothing was written');
   };
   const choose = (q, options, def) => retry(async () => {
     const a = String(await ask(`${q} [${options.join('/')}] (${def}): `, def)).trim().toLowerCase() || def;
@@ -209,7 +212,10 @@ export async function runWizard(io) {
     out(`  An owner key is configured, read from ${ownerKey.source ? ownerKey.source() : 'the owner key file'}.`);
     out(`  Fingerprint (SHA-256 of the public key): ${ownerKeyFingerprint(pk)}`);
     out('  Compare it with `leeway-mcp owner-key show`, run yourself in your own terminal. If it differs, the key file was replaced: do not pin it.');
-    if (await yes('Does it match? Pin it in the client config (LEEWAY_OWNER_PUBKEY)?', false)) pin = pk;
+    // the default (P2-1): yes when no other key is pinned anywhere setup can see (an unpinned key is the state 1.9.0 exists
+    // to prevent), no when the environment or a client config pins another key
+    const pinDef = typeof ownerKey.pinDefault === 'function' ? Boolean(ownerKey.pinDefault(pk)) : false;
+    if (await yes('Does it match? Pin it in the client config (LEEWAY_OWNER_PUBKEY)?', pinDef)) pin = pk;
     else out('  Not pinned. Run `leeway-mcp owner-key show` and pin the key you trust by hand.');
   } else if (ownerKey && await yes('Create an owner key now? (recommended)', true)) {
     try {
@@ -222,8 +228,10 @@ export async function runWizard(io) {
         }
       }
       pin = k.publicKey;
+      created = k.file;
       out(`  ✓ owner key created: ${k.file}`);
-      out(`  Fingerprint (SHA-256 of the public key): ${ownerKeyFingerprint(k.publicKey)}. It is pinned in the client config below.`);
+      // not "pinned" yet: nothing is written until the end (and setup asks for each client config) (P2-1)
+      out(`  Fingerprint (SHA-256 of the public key): ${ownerKeyFingerprint(k.publicKey)}. ${io.fromSetup ? 'It is NOT pinned yet: setup offers to write its pin (LEEWAY_OWNER_PUBKEY) into each client config at the end.' : 'It is NOT pinned yet: put LEEWAY_OWNER_PUBKEY (below) in your MCP client config env.'}`);
     } catch (e) { out(`  ✕ owner key not created: ${e.message}. Run \`leeway-mcp owner-key init\` later.`); }
   }
 
@@ -287,8 +295,14 @@ export async function runWizard(io) {
   if (canSpend) out('Create the agent wallet with `npx -y leeway-mcp init-wallet` and fund it with a small amount (testnet first).');
   const started = session ? await startSessionStep({ session, out, yes, io, signed: Boolean(pin) || Boolean(ownerKey?.configured?.()) }) : null;
   out('\nMore, when you need it (environment settings, docs/): a policy file of named rules (LEEWAY_POLICY_FILE, docs/POLICY.md), spend radar alerts (docs/RADAR.md), Slack, Discord or email approvals with decision links (docs/APPROVAL_CHANNELS.md), several agents with their own budgets (docs/MULTI_AGENT.md), team approvals with a quorum (docs/TEAM_APPROVALS.md), other signers such as a Safe, Privy or Turnkey (docs/SIGNERS.md), the JSON-RPC firewall (docs/FIREWALL.md) and Leeway Verified statements (docs/VERIFIED.md).');
-  return { written: true, file, values: fileValues, clientEnv, snippets, ...(session && { session: { terms: session, command: sessionCommand(session), started } }) };
+  return { written: true, file, values: fileValues, clientEnv, snippets, ...(created && { ownerKeyCreated: created }), ...(session && { session: { terms: session, command: sessionCommand(session), started } }) };
 }
+
+/**
+ * The error a wizard abort gives once step 5 created the owner key file `file` (P2-1): the key exists, nothing else was
+ * written and nothing pins it, and what to do next.
+ */
+export const abortAfterKeyText = (file, fromSetup = false) => `too many invalid answers. The owner key WAS created (${file}), but nothing else was written and it is NOT pinned in any client config. Next: run \`npx -y leeway-mcp setup\` again in your own terminal: it offers this key (compare the fingerprint, answer y to pin it) and writes the pin into your client configs${fromSetup ? '' : '; or add LEEWAY_OWNER_PUBKEY (\`leeway-mcp owner-key show\`) to the env block of your MCP client config yourself'}`;
 
 /** Narrow defaults for the session the wizard proposes: small, short and counted. */
 export const SESSION_DEFAULTS = { budgetUsd: 1, perPaymentUsd: 0.1, maxPayments: 10, hours: 8 };
@@ -311,8 +325,9 @@ async function askSession({ ask, out, yes, money, retry, daily, hard, grantMax =
     return null;
   }
   const merchants = await retry(async () => {
-    const a = String(await ask('Merchant hosts, comma-separated (exact host names, e.g. api.example.com): ', '')).trim();
-    if (!a) return { ok: false, why: 'enter at least one host, e.g. api.example.com (no https://, no path)' };
+    const a = String(await ask('Merchant hosts, comma-separated (exact host names, e.g. api.example.com), or Enter to skip: ', '')).trim();
+    // Enter skips the session (P2-1: an Enter-through wizard ended on "too many invalid answers" after the key existed)
+    if (!a) return { ok: true, value: [] };
     const list = [];
     for (const raw of [...new Set(a.split(/[,\s]+/).filter(Boolean))]) {
       let m;
@@ -344,6 +359,7 @@ async function askSession({ ask, out, yes, money, retry, daily, hard, grantMax =
     if (local && !await yes(`${m} is ${local}, not a public merchant host name. Keep it?`, false)) { out(`  ${m} left out.`); continue; }
     if (!kept.includes(m)) kept.push(m);
   }
+  if (!merchants.length) { out('  No host: no session. Later, `leeway-mcp session suggest` proposes one from the payments you approved, and `leeway-mcp session start` starts one.'); return null; }
   if (!kept.length) { out('  No host left: no session.'); return null; }
   const budgetUsd = await retry(async () => {
     const n = await money('Session budget, in total', Math.min(SESSION_DEFAULTS.budgetUsd, daily, maxUsd));
