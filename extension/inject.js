@@ -152,25 +152,56 @@
     if (r.decision !== 'continue') throw rejected();
   }
 
+  // > 0 while a checked request is handed to the wallet: a wallet whose send() or request() calls its own wrapped
+  // methods for that request is not checked a second time (only synchronous nested calls; the copy is still used)
+  let passing = 0;
+  const pass = (fn, self, ...args) => { passing++; try { return fn.call(self, ...args); } finally { passing--; } };
+  const BATCHED = 'a signing request inside a JSON-RPC batch cannot be checked, so the batch was not sent; send it on its own';
+  const SYNC = 'a signing request sent with the synchronous send(payload) cannot be checked, so it was not sent; use request()';
+  const watched = (req) => !passing && (Array.isArray(req) ? req.some((p) => WATCH.has(p?.method)) : WATCH.has(req?.method));
+
   function wrap(provider) {
     if (!provider || typeof provider !== 'object' || provider[TAG] || typeof provider.request !== 'function') return provider;
     const original = provider.request;
     const request = async function (args) {
       let req;
       try { req = snapshot(args); } catch { throw rejected(UNREADABLE); }
-      if (WATCH.has(req?.method)) await guard(this || provider, original, req);
-      return original.call(this || provider, req);
+      if (!watched(req)) return original.call(this || provider, req);
+      await guard(this || provider, original, req);
+      return pass(original, this || provider, req);
+    };
+    // the legacy callback forms, sendAsync(payload, cb) and send(payload, cb): a JSON-RPC payload ({ id, jsonrpc,
+    // method, params }) or a batch of them, copied once; only the copy is decided on, checked and sent
+    const legacy = (fn, self, payload, cb) => {
+      let req;
+      try { req = payload && typeof payload === 'object' ? clone(payload) : payload; } catch { return cb(rejected(UNREADABLE), null); }
+      if (!watched(req)) return fn.call(self, req, cb);
+      if (Array.isArray(req)) return cb(rejected(BATCHED), null);
+      guard(self, original, req).then(() => pass(fn, self, req, cb), (err) => cb(err, null));
     };
     try {
       Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true });
       if (typeof provider.sendAsync === 'function') {
         const sendAsync = provider.sendAsync;
-        Object.defineProperty(provider, 'sendAsync', { configurable: true, writable: true, value(payload, cb) {
-          // JSON-RPC payload ({ id, jsonrpc, method, params }): the whole object is copied once and only the copy is used
+        Object.defineProperty(provider, 'sendAsync', { configurable: true, writable: true, value(payload, cb) { return legacy(sendAsync, this || provider, payload, cb); } });
+      }
+      // MetaMask-style send() in all its forms: send(method, params) returns a promise, send(payload, cb) is the callback
+      // form, send(payload) is synchronous (wallets answer only a few reads that way)
+      if (typeof provider.send === 'function') {
+        const send = provider.send;
+        Object.defineProperty(provider, 'send', { configurable: true, writable: true, value(a, b) {
+          const self = this || provider;
+          if (typeof a === 'string') {
+            if (passing || !WATCH.has(a)) return send.call(self, a, b);
+            let params;
+            try { params = b === undefined ? undefined : clone(b); } catch { return Promise.reject(rejected(UNREADABLE)); }
+            return guard(self, original, { method: a, params: params ?? [] }).then(() => pass(send, self, a, params));
+          }
+          if (typeof b === 'function') return legacy(send, self, a, b);
           let req;
-          try { req = payload && typeof payload === 'object' ? clone(payload) : payload; } catch { return cb(rejected(UNREADABLE), null); }
-          if (!WATCH.has(req?.method)) return sendAsync.call(this || provider, req, cb);
-          guard(this || provider, original, req).then(() => sendAsync.call(this || provider, req, cb), (err) => cb(err, null));
+          try { req = a && typeof a === 'object' ? clone(a) : a; } catch { throw rejected(UNREADABLE); }
+          if (watched(req)) throw rejected(SYNC);
+          return send.call(self, req, b);
         } });
       }
       Object.defineProperty(provider, TAG, { value: true });

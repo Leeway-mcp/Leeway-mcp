@@ -6,6 +6,7 @@
 //   2. the channel: the page never gets the port or a token and cannot answer for the user (port and event modes,
 //      both load orders, replaced built-in getters)
 //   3. timeouts: a request made before Guard connected gets the connected rules once it connects
+//   4. the legacy send() forms and JSON-RPC batches are checked too
 // Usage: node test/inject.test.mjs
 import { makeTab, sleep, until, settle } from './fake-page.mjs';
 
@@ -191,6 +192,73 @@ console.log('3. timeouts follow the connection');
   const r = await Promise.race([drain(eth), sleep(4000).then(() => 'held')]);
   const dt = Date.now() - t0;
   check('control: Guard never connected, the request goes to the wallet unchanged after about 2.5 s (the wallet still asks)', r.ok === '0xhash' && dt >= 2400 && dt < 3500, `${dt} ms`);
+  t.stop();
+}
+
+console.log('4. legacy send() and batches');
+// a MetaMask-like provider: request() and send() both reach a private _rpcRequest (report 12)
+const metamaskLike = (t, extra = {}) => t.install({
+  async _rpcRequest(a) { if (a.method === 'eth_chainId') return '0x1'; if (a.method === 'eth_accounts') return [FROM]; t.wallet.push(JSON.parse(JSON.stringify({ method: a.method, params: a.params, via: '_rpcRequest' }))); return '0xhash'; },
+  async request(a) { return this._rpcRequest(a); },
+  send(a, b) {
+    if (typeof a === 'string') return this._rpcRequest({ method: a, params: b });
+    if (typeof b === 'function') { this._rpcRequest(a).then((result) => b(null, { id: a.id, jsonrpc: '2.0', result }), (e) => b(e)); return undefined; }
+    if (a.method === 'eth_accounts') return { id: a.id, jsonrpc: '2.0', result: [FROM] };
+    throw new Error('this wallet does not support synchronous methods');
+  },
+  ...extra,
+});
+{
+  const t = makeTab();
+  const eth = metamaskLike(t);
+  const params = [{ from: FROM, to: BENIGN, value: '0x0' }];
+  const a = settle(eth.send('eth_sendTransaction', params));
+  await cardUp(t, 'reject');
+  t.click('reject');
+  const ra = await Promise.race([a, sleep(1500).then(() => 'held')]);
+  check('send(method, params) is checked: Reject → 4001, the wallet sees nothing', ra.code === 4001 && t.checks().length === 1 && !t.wallet.length, JSON.stringify(ra));
+  const b = settle(eth.send('eth_sendTransaction', params));
+  await cardUp(t);
+  params[0].to = ATTACKER; params[0].value = ONE_ETH;
+  t.click('continue');
+  const rb = await Promise.race([b, sleep(1500).then(() => 'held')]);
+  check('send(method, params) after Continue: the wallet gets the checked copy, not the params the page changed', rb.ok === '0xhash' && t.wallet[0]?.params?.[0]?.to === BENIGN && t.wallet[0]?.params?.[0]?.value === '0x0', JSON.stringify(t.wallet));
+  t.stop();
+}
+{
+  const t = makeTab();
+  const eth = metamaskLike(t);
+  const out = new Promise((r) => eth.send({ id: 3, jsonrpc: '2.0', method: 'eth_signTypedData_v4', params: [FROM, '{}'] }, (err, res) => r({ err, res })));
+  await cardUp(t, 'reject');
+  t.click('reject');
+  const r = await Promise.race([out, sleep(1500).then(() => 'held')]);
+  check('send(payload, callback) is checked: Reject → the callback gets 4001, the wallet sees nothing', r.err?.code === 4001 && !t.wallet.length && t.checks()[0]?.kind === 'typed', JSON.stringify(r));
+  let sync;
+  try { eth.send({ id: 4, jsonrpc: '2.0', method: 'eth_sendTransaction', params: [{ from: FROM, to: ATTACKER, value: ONE_ETH }] }); } catch (e) { sync = e; }
+  const read = eth.send({ id: 5, jsonrpc: '2.0', method: 'eth_accounts' });
+  check('send(payload) without a callback: a signing request throws 4001 with a reason (it cannot wait for the card); a read still answers', sync?.code === 4001 && /synchronous/.test(sync.message) && read?.result?.[0] === FROM && !t.wallet.length, sync?.message);
+  const ro = await settle(eth.send('eth_chainId'));
+  check('control: send(\'eth_chainId\') is not held', ro.ok === '0x1' && t.checks().length === 1);
+  t.stop();
+}
+{
+  const t = makeTab();
+  const eth = t.install();
+  const bad = await new Promise((r) => eth.sendAsync([{ id: 1, jsonrpc: '2.0', method: 'eth_chainId' }, { id: 2, jsonrpc: '2.0', method: 'eth_sendTransaction', params: [{ from: FROM, to: ATTACKER, value: ONE_ETH }] }], (err, res) => r({ err, res })));
+  const ok = await new Promise((r) => eth.sendAsync([{ id: 1, jsonrpc: '2.0', method: 'eth_chainId' }, { id: 2, jsonrpc: '2.0', method: 'eth_blockNumber' }], (err, res) => r({ err, res })));
+  check('a JSON-RPC batch with a signing request in it is refused (4001, with a reason); a batch of reads goes through', bad.err?.code === 4001 && /batch/.test(bad.err.message) && t.wallet.length === 1 && t.wallet[0].batch === 2 && !ok.err, JSON.stringify({ bad: bad.err?.message, wallet: t.wallet }));
+  t.stop();
+}
+{
+  // a wallet whose send(method, params) calls its own (wrapped) request(): one check, one card, not two
+  const t = makeTab();
+  const eth = metamaskLike(t, { send(a, b) { return this.request({ method: a, params: b }); } });
+  const out = settle(eth.send('eth_sendTransaction', [{ from: FROM, to: BENIGN, value: '0x1' }]));
+  await cardUp(t);
+  t.click('continue');
+  const r = await Promise.race([out, sleep(1500).then(() => 'held')]);
+  await sleep(50);
+  check('a wallet whose send() calls its own request(): checked once, then sent', r.ok === '0xhash' && t.checks().length === 1 && t.wallet.length === 1 && t.buttons('continue').length === 0, JSON.stringify({ r, checks: t.checks().length }));
   t.stop();
 }
 
