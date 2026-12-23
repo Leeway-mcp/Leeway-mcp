@@ -34,7 +34,139 @@
     "start": "2026-12-09T14:00:00Z",
     "token": "0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986"
   },
-  "scoreboard": null,
+  "scoreboard": {
+    "final": true,
+    "id": "round-1",
+    "kind": "security-round-scoreboard",
+    "manifest": "78fad6a496486a09f78afac5c57171286e1ff34e57754781beed209b9b49f02c",
+    "prevManifest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "programManifest": "acf07bbc7bf07083fd5c565c8e127a60ab830e79acf9457f00c84a2f09b6f186",
+    "reason": null,
+    "rows": [
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 1,
+          "high": 1,
+          "low": 11,
+          "medium": 6
+        },
+        "fixed": 4,
+        "handle": "@Radz91",
+        "pending": 15,
+        "points": 316,
+        "rank": 1,
+        "tiebreakAt": null
+      },
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 0,
+          "high": 1,
+          "low": 7,
+          "medium": 10
+        },
+        "fixed": 1,
+        "handle": "@Radenlingga",
+        "pending": 17,
+        "points": 270,
+        "rank": 2,
+        "tiebreakAt": null
+      },
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 0,
+          "high": 1,
+          "low": 0,
+          "medium": 2
+        },
+        "fixed": 0,
+        "handle": "@Dwentzart",
+        "pending": 3,
+        "points": 84,
+        "rank": 3,
+        "tiebreakAt": null
+      },
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "low": 1,
+          "medium": 3
+        },
+        "fixed": 0,
+        "handle": "@zackradix1-source",
+        "pending": 4,
+        "points": 60,
+        "rank": 4,
+        "tiebreakAt": null
+      },
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "low": 1,
+          "medium": 2
+        },
+        "fixed": 0,
+        "handle": "@abangdwie",
+        "pending": 3,
+        "points": 39,
+        "rank": 5,
+        "tiebreakAt": null
+      },
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "low": 1,
+          "medium": 1
+        },
+        "fixed": 0,
+        "handle": "@namilaze-gif",
+        "pending": 2,
+        "points": 24,
+        "rank": 6,
+        "tiebreakAt": null
+      },
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "low": 0,
+          "medium": 1
+        },
+        "fixed": 0,
+        "handle": "@ceesbinance",
+        "pending": 1,
+        "points": 15,
+        "rank": 7,
+        "tiebreakAt": "2026-12-13T03:59:15Z"
+      },
+      {
+        "advisories": [],
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "low": 0,
+          "medium": 1
+        },
+        "fixed": 0,
+        "handle": "@zagze9",
+        "pending": 1,
+        "points": 15,
+        "rank": 8,
+        "tiebreakAt": "2026-12-21T03:23:58Z"
+      }
+    ],
+    "seq": 1,
+    "updatedAt": "2026-12-23T14:00:00Z"
+  },
   "sigs": {
     "program": {
       "alg": "ed25519",
@@ -42,7 +174,12 @@
       "publicKey": "MCowBQYDK2VwAyEAQeckcdDryfA0J5kOYk4ibALTMBKf2CfYcOGi2WaxMDk=",
       "sig": "gAMfmIryHz6UDGoqtOpL0uhoxeEfHRMzl+tfibk1OFV9M/xxUhWDAUtvvjp3DPkSjbgSqChx6jkBAao6aVBvCw=="
     },
-    "scoreboard": null,
+    "scoreboard": {
+      "alg": "ed25519",
+      "manifest": "78fad6a496486a09f78afac5c57171286e1ff34e57754781beed209b9b49f02c",
+      "publicKey": "MCowBQYDK2VwAyEAQeckcdDryfA0J5kOYk4ibALTMBKf2CfYcOGi2WaxMDk=",
+      "sig": "YTCVLUgEYjV9p5HGzrj+XHsFs0HuGgUt08s31jJ8a10YvzUvKHL+R0qOh2YGppFIBu7CvvaNnkAoF982GFz9Dg=="
+    },
     "winners": null
   },
   "winners": null
