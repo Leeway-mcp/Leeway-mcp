@@ -159,11 +159,48 @@ function containerEntry(e) {
 const detectIndent = (text) => { const m = /\n([ \t]+)"/.exec(String(text)); return m ? m[1] : 2; };
 const containerKey = (kind) => (kind === 'vscode-servers' ? 'servers' : 'mcpServers');
 const serverEntry = (kind, env) => ({ ...(kind === 'vscode-servers' && { type: 'stdio' }), command: 'npx', args: ['-y', 'leeway-mcp'], ...(Object.keys(env).length && { env }) });
+// What an entry runs, as setup reads it: three forms that run leeway-mcp which scan-core.js identify (shared with the
+// scanner, which stays as it is) does not name (red-team 2 of 1.9.0, F5). Without them setup said "no Leeway server" and
+// offered to add a second one, and the entry it did not see kept all its env, unchecked:
+//   - cmd /c "npx -y leeway-mcp": the one string after /c (or /k) is the command line cmd.exe runs; it is split on spaces
+//     only when it holds none of cmd.exe's special characters (& | < > ^ ( ) % ! "), so `npx -y leeway-mcp & other` is
+//     not read as Leeway (it is named in a WARNING: unmatchedEntries)
+//   - npx -y npm:leeway-mcp@1.5.3: an npm alias spec names the package after `npm:`
+//   - an image pinned by digest (ghcr.io/leeway-mcp/leeway-mcp@sha256:<64 hex>, with or without a tag): the digest is
+//     not part of the image name (identify drops a 64-hex token as a possible secret)
+const CMD_RE = /(^|[\\/])cmd(\.exe)?$/i;
+const CMD_SPECIAL = /[&|<>^()%!"\r\n]/;
+export function setupView(s) {
+  let args = s.args.map(String);
+  if (CMD_RE.test(String(s.command))) {
+    const i = args.findIndex((a) => /^\/[ck]$/i.test(a));
+    if (i >= 0 && i === args.length - 2 && /\s/.test(args[i + 1].trim()) && !CMD_SPECIAL.test(args[i + 1])) args = [...args.slice(0, i + 1), ...args[i + 1].trim().split(/\s+/)];
+  }
+  args = args.map((a) => a.replace(/^npm:(?=(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9])/i, '').replace(/^([^@\s]+(?::[\w.-]+)?)@sha256:[0-9a-f]{64}$/i, '$1'));
+  return { ...s, args };
+}
+// The entries setup does not see as Leeway although they look like it (hands-on review of the release head, P4-4;
+// red-team 2, F5): named leeway (any case, also leeway-mcp) or naming leeway-mcp on their command line. Setup neither
+// changes nor checks them, so each one is named in a WARNING: {entry, why, command (its program, no arguments: they may
+// hold secrets)}.
+function unmatchedEntries(servers, matched) {
+  const out = [];
+  for (const s of servers) {
+    if (matched.includes(s.name)) continue;
+    const named = /^leeway(-mcp)?$/i.test(s.name);
+    const mentions = [s.command, ...s.args].some((t) => /leeway-mcp/i.test(String(t)));
+    if (!named && !mentions) continue;
+    const program = s.url ? `a remote server (${String(s.url).replace(/[?#].*$/, '').slice(0, 80)})` : path.basename(String(s.command || '(no command)').replace(/\\/g, '/')).slice(0, 40);
+    out.push({ entry: s.name, why: s.url ? 'it is a remote (url) entry: its env is not the server\'s, so setup does not write it' : named && !mentions ? 'it is only named leeway: it runs something setup does not recognise as leeway-mcp (another package or image)' : 'it mentions leeway-mcp, but not in a form setup recognises as running it', command: program });
+  }
+  return out;
+}
+// an entry name or program as setup prints it: JSON-quoted, control characters escaped
+const q = (t) => JSON.stringify(String(t)).replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 // the version an entry pins (npx leeway-mcp@1.5.3, or an image tag :1.5.3), or null (hands-on review of the release
 // head, P4-3: an entry pinned before 1.9.0 runs without probation while the closing doctor is this version's)
 const pinnedVersion = (id) => { const m = /^leeway-mcp@(\d+\.\d+\.\d+)$/.exec(String(id?.pkg ?? '')) ?? /^ghcr\.io\/leeway-mcp\/leeway-mcp:v?(\d+\.\d+\.\d+)$/.exec(String(id?.pkg ?? '')); return m ? m[1] : null; };
 const below = (v, w) => { const a = v.split('.').map(Number), b = w.split('.').map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
-
 /**
  * What writing `env` into one client config changes. `text`: the file's content, or null when it does not exist; `create`:
  * add a Leeway entry when the file has none (or create the file). Returns {ok, why?, changed, before, after, entries
@@ -171,7 +208,8 @@ const below = (v, w) => { const a = v.split('.').map(Number), b = w.split('.').m
  * written), kept ({entry, key, value, warn}[]: the env keys an entry already has that setup keeps; `warn` says how one
  * loosens or redirects, keptRisk), envs ({entry: env}: each written entry's env after the change, what its client starts
  * with), tokenKept (entries that keep the bot token they have while setup writes a Telegram chat), oldPins ({entry,
- * version}[]: entries pinned to a version before 1.9.0)}. Only the Leeway
+ * version}[]: entries pinned to a version before 1.9.0), unmatched ({entry, why, command}[]: entries named leeway or
+ * naming leeway-mcp that setup does not see as Leeway, and leaves alone)}. Only the Leeway
  * entries (matched by the package they run, scan-core.js leewayInfo) are touched; their other env keys, and every other
  * server, are kept, except the keys `drop` names ({entry: [keys]}).
  */
@@ -193,7 +231,9 @@ export function planConfigEdit(text, { kind, env = {}, create = false, drop = {}
   const box = data[key] && typeof data[key] === 'object' && !Array.isArray(data[key]) ? data[key] : null;
   if (data[key] != null && !box) return { ok: false, why: `"${key}" is not an object`, changed: false };
   const entries = [], oldPins = [];
-  for (const s of normalizeServers(kind, data)) {
+  const servers = normalizeServers(kind, data);
+  for (const s0 of servers) {
+    const s = setupView(s0);
     const id = identify(s);
     const info = leewayInfo(s, id);
     if (info?.match === 'package' && !s.url) {
@@ -202,6 +242,7 @@ export function planConfigEdit(text, { kind, env = {}, create = false, drop = {}
       if (v && below(v, '1.9.0')) oldPins.push({ entry: s.name, version: v });
     }
   }
+  const unmatched = unmatchedEntries(servers, entries);
   const pinReplaced = [];
   // container entries: what the env block cannot pass is not written there; the plan says where it goes instead
   const container = [];
@@ -213,12 +254,12 @@ export function planConfigEdit(text, { kind, env = {}, create = false, drop = {}
     entries.splice(entries.indexOf(name), 1);
     container.push({ entry: name, envFiles: c.files, keys: missing, why: c.files.length ? `entry "${name}" runs a container with --env-file: add ${missing.map((k) => `${k}=${want[k]}`).join(', ')} to ${c.files.join(' or ')} (the env block of the MCP config does not reach the container), then restart the client` : `entry "${name}" runs a container: the env block does not reach it; pass ${missing.join(', ')} with -e NAME=value in its args (or an --env-file), then restart the client` });
   }
-  if (container.length && !entries.length) return { ok: false, why: container.map((c) => c.why).join('; '), changed: false, container, before: text == null ? '' : String(text), after: text == null ? '' : String(text), entries, added: null, pinReplaced, skipped };
+  if (container.length && !entries.length) return { ok: false, why: container.map((c) => c.why).join('; '), changed: false, container, before: text == null ? '' : String(text), after: text == null ? '' : String(text), entries, added: null, pinReplaced, skipped, unmatched };
   let added = null;
   const out = JSON.parse(JSON.stringify(data));
   const kept = [], envs = {}, tokenKept = [];
   if (!entries.length) {
-    if (!create) return { ok: true, changed: false, before, after: before, entries, added, pinReplaced, skipped, kept, envs, tokenKept, oldPins, none: true };
+    if (!create) return { ok: true, changed: false, before, after: before, entries, added, pinReplaced, skipped, kept, envs, tokenKept, oldPins, unmatched, none: true };
     out[key] = out[key] ?? {};
     added = !('leeway' in out[key]) ? 'leeway' : !('leeway-mcp' in out[key]) ? 'leeway-mcp' : `leeway-${Date.now()}`;
     out[key][added] = serverEntry(kind, want);
@@ -240,7 +281,7 @@ export function planConfigEdit(text, { kind, env = {}, create = false, drop = {}
   }
   const indent = detectIndent(before);
   const after = JSON.stringify(out, null, indent) + (before === '' || before.endsWith('\n') ? '\n' : '');
-  return { ok: true, changed: after !== before, before, after, entries, added, pinReplaced, skipped, kept, envs, tokenKept, oldPins, ...(container.length && { container }) };
+  return { ok: true, changed: after !== before, before, after, entries, added, pinReplaced, skipped, kept, envs, tokenKept, oldPins, unmatched, ...(container.length && { container }) };
 }
 
 /** A short line diff (the changed block with `context` lines around it): `- ` removed, `+ ` added, `  ` kept. */
@@ -336,8 +377,15 @@ export async function runSetup(io) {
     if (text == null && !create) { skipped.push({ file: t.path, why: 'not found' }); continue; }
     const plan = planConfigEdit(text, { kind: t.kind, env, create: false });
     let p = plan, adding = false;
+    // entries that look like Leeway but are not seen as it: never changed or checked here, so named first (P4-4, F5)
+    const um = plan.unmatched ?? [];
+    if (um.length) {
+      out(`\n  ${t.client} · ${t.path}:`);
+      for (const u of um) out(`    WARNING: the entry ${q(u.entry)} (runs ${q(u.command)}) is not changed or checked by this setup: ${u.why}. If it is your Leeway server, replace its command with \`npx -y leeway-mcp\` and run setup again, or add these settings to its env yourself; if you did not add it, something else did (an agent, or a repository you cloned): see docs/AGENT_PROOF.md.`);
+    }
     if (plan.ok && plan.none) {
-      if (!await yes(`${t.client} (${t.path}) has no Leeway server${text == null ? ' (the file does not exist yet)' : ''}. Add one with these settings?`, false)) { skipped.push({ file: t.path, why: 'no Leeway entry; not added' }); continue; }
+      const also = um.length ? `; ${um.map((u) => q(u.entry)).join(', ')} ${um.length > 1 ? 'are' : 'is'} only ${um.some((u) => /named leeway/.test(u.why)) ? 'named like Leeway' : 'mentioning leeway-mcp'} (see the WARNING above) and ${um.length > 1 ? 'stay' : 'stays'} as ${um.length > 1 ? 'they are' : 'it is'}` : '';
+      if (!await yes(`${t.client} (${t.path}) has no server that runs leeway-mcp${text == null ? ' (the file does not exist yet)' : ''}${also}. Add ${um.length ? 'a second' : 'one'}, with these settings?`, false)) { skipped.push({ file: t.path, why: 'no Leeway entry; not added' }); continue; }
       adding = true;
       p = planConfigEdit(text, { kind: t.kind, env, create: true });
     } else if (text == null) {

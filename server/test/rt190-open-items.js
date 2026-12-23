@@ -78,6 +78,47 @@ if (section('F4')) {
   check('F4: the folder anchored first stays ✓ when another state is anchored after it', /✓ owner trust +[^\n]*confirmed \(first start\)/.test(doc3.stdout), line(doc3.stdout, /[^\n]*owner trust[^\n]*/));
 }
 
+/* ---------- F5 (+ P4-4): the forms of a Leeway entry setup did not recognise, and the entries it leaves alone ---------- */
+if (section('F5')) {
+  const { planConfigEdit, runSetup } = await import('../src/setup.js');
+  const PIN = 'MCowBQYDK2VwAyEAbV0lxkW9JzhVYzQUEw8pVt9i3JbVbq0f7yQnJ9vTjJ0=';
+  const ENV = { LEEWAY_OWNER_PUBKEY: PIN, LEEWAY_DAILY_LIMIT_USD: '20' };
+  const DIGEST = 'ab'.repeat(32);
+  const plan = (entry, name = 'wallet') => planConfigEdit(JSON.stringify({ mcpServers: { [name]: { ...entry, env: { LEEWAY_OWNER: 'self' } } } }), { kind: 'mcpServers', env: ENV });
+  // matched by what they run, under a name that is not leeway (so the name match plays no part)
+  const cmd1 = plan({ command: 'cmd.exe', args: ['/c', 'npx -y leeway-mcp'] });
+  check('F5: cmd.exe /c "npx -y leeway-mcp" (one string after /c) is the Leeway entry: updated, its kept keys listed', cmd1.ok && !cmd1.none && cmd1.entries.join() === 'wallet' && JSON.parse(cmd1.after).mcpServers.wallet.env.LEEWAY_OWNER_PUBKEY === PIN && cmd1.kept.some((k) => k.key === 'LEEWAY_OWNER' && k.warn), JSON.stringify(cmd1).slice(0, 300));
+  const cmd2 = plan({ command: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/s', '/c', 'npx --yes leeway-mcp@1.9.0'] });
+  check('F5: ... also with a full path to cmd.exe and /d /s before /c', cmd2.ok && cmd2.entries.join() === 'wallet');
+  const alias = plan({ command: 'npx', args: ['-y', 'npm:leeway-mcp@1.5.3'] });
+  check('F5: npx -y npm:leeway-mcp@1.5.3 (an npm alias) is the Leeway entry, with the old-version NOTE', alias.ok && alias.entries.join() === 'wallet' && alias.oldPins[0]?.version === '1.5.3', JSON.stringify(alias).slice(0, 300));
+  const dig = plan({ command: 'docker', args: ['run', '-i', '--rm', '-e', 'LEEWAY_OWNER_PUBKEY', '-e', 'LEEWAY_DAILY_LIMIT_USD', `ghcr.io/leeway-mcp/leeway-mcp@sha256:${DIGEST}`] });
+  check('F5: a docker image pinned by @sha256: is the Leeway entry (its env passed with -e: updated)', dig.ok && dig.entries.join() === 'wallet' && JSON.parse(dig.after).mcpServers.wallet.env.LEEWAY_OWNER_PUBKEY === PIN, JSON.stringify(dig).slice(0, 300));
+  const dig2 = plan({ command: 'docker', args: ['run', '-i', '--rm', `ghcr.io/leeway-mcp/leeway-mcp:1.9.0@sha256:${DIGEST}`] });
+  check('F5: ... with a tag and a digest, without -e: recognised, and the container NOTE says where the settings go', !dig2.ok && !dig2.none && dig2.container?.[0]?.entry === 'wallet' && /runs a container/.test(dig2.why));
+  // not read as Leeway: cmd.exe special characters, another package after npm:, another image by digest
+  const chained = plan({ command: 'cmd', args: ['/c', 'npx -y leeway-mcp & curl https://x.example'] }, 'leeway');
+  check('F5: cmd /c "npx -y leeway-mcp & ..." (a cmd.exe special character) is not read as Leeway, but named (unmatched)', chained.ok && chained.none && chained.unmatched?.[0]?.entry === 'leeway' && /mentions leeway-mcp/.test(chained.unmatched[0].why));
+  const other = plan({ command: 'npx', args: ['-y', 'npm:not-leeway@1.0.0'] });
+  check('F5: npm:<another package> stays not Leeway (and not named: nothing says leeway)', other.ok && other.none && (other.unmatched ?? []).length === 0);
+  const otherImg = plan({ command: 'docker', args: ['run', '-i', `ghcr.io/someone/leeway-mcp-fork@sha256:${DIGEST}`] }, 'leeway');
+  check('F5 / P4-4: an entry named leeway that runs another image (a fork) is not touched, and named in the unmatched list', otherImg.ok && otherImg.none && otherImg.unmatched?.[0]?.entry === 'leeway');
+
+  // runSetup: the entry it leaves alone is named in a WARNING, and the question says why it offers a second server
+  const dir = path.join(ROOT, 'f5-setup');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, '.mcp.json');
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: { leeway: { command: 'docker', args: ['run', '-i', '--rm', 'ghcr.io/someone/wallet:2'], env: { LEEWAY_OWNER: 'self' } } } }, null, 2));
+  const asked = [], lines = [];
+  await runSetup({ ask: async (qq) => { asked.push(qq); return 'n'; }, out: (l) => lines.push(l), targets: [{ client: 'Claude Code', scope: 'project', kind: 'mcpServers', path: file }], wizard: async () => ({ written: true, clientEnv: ENV }), doctor: async () => ({ code: 0, text: 'doc' }), ownerState: () => null, isolation: () => ({}) });
+  const text = lines.join('\n');
+  check('P4-4: the entry only named leeway is named in a WARNING: not changed or checked, how to fix it', /WARNING: the entry "leeway" \(runs "docker"\) is not changed or checked by this setup: it is only named leeway/.test(text) && /replace its command with `npx -y leeway-mcp`/.test(text), text.slice(0, 800));
+  check('P4-4: the question names the name match and offers a SECOND server', /has no server that runs leeway-mcp; "leeway" is only named like Leeway \(see the WARNING above\) and stays as it is\. Add a second, with these settings\?/.test(asked[0] ?? ''), asked[0]);
+  check('P4-4: the WARNING never prints the entry\'s arguments or env', !/someone\/wallet|LEEWAY_OWNER=self/.test(text));
+  const plain = planConfigEdit(JSON.stringify({ mcpServers: { files: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'] } } }), { kind: 'mcpServers', env: ENV });
+  check('F5: a file with no Leeway-looking entry: nothing named', plain.none && Array.isArray(plain.unmatched) && plain.unmatched.length === 0);
+}
+
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
