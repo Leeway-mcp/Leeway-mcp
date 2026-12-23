@@ -312,7 +312,8 @@
   /* ---------------- "Guarded by Leeway" badge ----------------
      A page that links a Leeway agent profile (https://leeway.icu/agent/<slug>) claims the agent is guarded. The
      background fetches the profile (/agent/<slug>.json) and verifies its signed statement locally with the approved key
-     pinned (lib/badge.js, docs/specs/agent-profile-v1.md); this shows the verdict once per page load. The pattern is
+     pinned (lib/badge.js, docs/specs/agent-profile-v1.md); this shows the verdict of the first profile the page links, once
+     per page load, and names any other profile it links as not checked. The pattern is
      the same as PROFILE_RE in lib/badge.js (content scripts cannot import; test/badge.test.mjs checks they match). */
   const PROFILE_RE = /^https:\/\/leeway\.icu\/agent\/((?![a-z0-9-]*--)[a-z0-9][a-z0-9-]{1,30}[a-z0-9])\/?(?:[?#].*)?$/;
   // NOT_FOUND: leeway.icu answered that no profile is published under this name (a claim nobody backs); UNAVAILABLE:
@@ -320,21 +321,35 @@
   const BADGE_TONE = { VALID: 'good', EXPIRED: 'warn', INVALID: 'bad', NOT_FOUND: 'warn', UNAVAILABLE: 'neutral' };
   const BADGE_TITLE = { UNAVAILABLE: 'not checked', NOT_FOUND: 'no profile found' };
   const fp = (f) => { const x = String(f || '').replace(/:/g, ''); return x.length > 16 ? `${x.slice(0, 8)}…${x.slice(-8)}` : x || '?'; };
-  let badgeDone = false;
+  const MAX_SLUGS = 3; // as in lib/badge.js (test/badge.test.mjs checks they match)
+  // the distinct profiles the page links, in order: at most MAX_SLUGS + 1, enough to say "more than MAX_SLUGS"
+  const pageSlugs = () => {
+    const out = [];
+    for (const a of document.querySelectorAll('a[href]')) { const m = PROFILE_RE.exec(a.href); if (m && !out.includes(m[1])) { out.push(m[1]); if (out.length > MAX_SLUGS) break; } }
+    return out;
+  };
+  const named = (xs, more = false) => xs.map((x) => `leeway.icu/agent/${x}`).join(', ') + (more ? ', …' : '');
+  // one profile is fetched per page load (the first one linked: docs/specs/agent-profile-v1.md section 7). Any other
+  // profile the page links, then or later, is named on the card as not checked, and a VALID check is no longer green
+  let badgeDone = false, badgeShown = false, checked = null, lateWarned = false, badgeObserver = null;
   async function badgeCheck() {
-    if (badgeDone || location.hostname === 'leeway.icu') return;
-    let slug = null;
-    for (const a of document.querySelectorAll('a[href]')) { const m = PROFILE_RE.exec(a.href); if (m) { slug = m[1]; break; } }
-    if (!slug) return;
+    if (location.hostname === 'leeway.icu' || lateWarned) return;
+    const slugs = pageSlugs();
+    if (!slugs.length) return;
+    if (badgeDone) { if (badgeShown) lateLink(slugs); return; }
     badgeDone = true;
+    const slug = slugs[0], others = slugs.slice(1);
+    checked = new Set(slugs);
     let st = {};
-    try { st = await api.runtime.sendMessage({ type: 'state' }); } catch { return; }
-    if (st.enabled === false || (st.paused || []).includes(location.host)) return;
+    try { st = await api.runtime.sendMessage({ type: 'state' }); } catch { return stopBadgeWatch(); }
+    if (st.enabled === false || (st.paused || []).includes(location.host)) return stopBadgeWatch();
     let r;
     try { r = await api.runtime.sendMessage({ type: 'badge', slug }); } catch (e) { r = { status: 'UNAVAILABLE', reason: e.message }; }
     const status = r?.status in BADGE_TONE ? r.status : 'UNAVAILABLE';
-    toast({ tone: BADGE_TONE[status], title: `Guarded by Leeway · ${BADGE_TITLE[status] ?? status}`, body: [
-      h('p', { class: 'sub' }, 'Profile ', h('code', null, `leeway.icu/agent/${slug}`), r?.name ? [' · ', String(r.name).slice(0, 80)] : null, r?.agent ? [' · agent ', h('code', null, String(r.agent).slice(0, 32))] : null),
+    badgeShown = true;
+    toast({ tone: others.length && status === 'VALID' ? 'warn' : BADGE_TONE[status], title: `Guarded by Leeway · ${BADGE_TITLE[status] ?? status}`, body: [
+      h('p', { class: 'sub' }, 'This page links the profile ', h('code', null, `leeway.icu/agent/${slug}`), r?.name ? [' · ', String(r.name).slice(0, 80)] : null, r?.agent ? [' · agent ', h('code', null, String(r.agent).slice(0, 32))] : null),
+      others.length ? h('p', null, `It also links ${others.length === 1 ? 'another profile' : 'other profiles'} (${named(others, slugs.length > MAX_SLUGS)}), not checked: this card is about the first one only.`) : null,
       (status === 'VALID' || status === 'EXPIRED') && r.summary ? h('p', null, String(r.summary).slice(0, 240)) : null,
       status === 'VALID' ? h('p', { class: 'sub' }, `Signed statement, valid until ${String(r.expires_at).slice(0, 10)}, by owner key ${fp(r.fingerprint)}: the key Leeway reviewed for this profile.`) : null,
       status === 'EXPIRED' ? h('p', { class: 'sub' }, `The statement expired on ${String(r.expires_at).slice(0, 10)}: the badge is not current.`) : null,
@@ -343,8 +358,28 @@
       status === 'NOT_FOUND' ? h('p', null, 'No Leeway profile found for this agent.') : null,
       status === 'NOT_FOUND' ? null : h('p', { class: 'sub' }, 'Checked locally with the Leeway Verified verifier. Not a certification.'),
     ] });
+    lateLink(pageSlugs());
   }
-  const scheduleBadge = () => { badgeCheck().catch(() => {}); setTimeout(() => badgeCheck().catch(() => {}), 3000); }; // once more for links rendered by scripts
+  // a profile link the page added after the check: named once, never fetched
+  function lateLink(slugs) {
+    const added = slugs.filter((x) => !checked.has(x));
+    if (!added.length || lateWarned) return;
+    lateWarned = true;
+    stopBadgeWatch();
+    toast({ tone: 'warn', title: 'Guarded by Leeway · another profile linked', body: [
+      h('p', null, `After the check, this page added a link to ${named(added)}. It was not checked: the Guarded by Leeway card shown on this page is about the profile checked first only.`),
+    ] });
+  }
+  function stopBadgeWatch() { badgeObserver?.disconnect(); badgeObserver = null; }
+  // links rendered by scripts, now or later: a mutation schedules one scan, at most one a second
+  let badgeTimer = null;
+  const scheduleBadge = () => {
+    if (location.hostname === 'leeway.icu') return;
+    badgeCheck().catch(() => {});
+    if (typeof MutationObserver !== 'function' || badgeObserver) return;
+    badgeObserver = new MutationObserver(() => { if (!badgeTimer) badgeTimer = setTimeout(() => { badgeTimer = null; badgeCheck().catch(() => {}); }, 1000); });
+    badgeObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scheduleBadge, { once: true }); else scheduleBadge();
 
   const CSS = `

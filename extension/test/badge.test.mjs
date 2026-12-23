@@ -171,5 +171,47 @@ check('background: a slug the site cannot serve is refused without a fetch', ref
   check('vectors: every slug in a link is a SLUG_RE slug, and the profile URL is the contract\'s', vec.links.every((l) => l.slug === null || SLUG_RE.test(l.slug)) && profileUrl('research-agent') === vec.urls.profile_json);
 }
 
+/* ---------- 6. the content script: every profile link the page shows is accounted for ---------- */
+// One profile is fetched per page load (spec section 7): the first one linked. Other profiles linked then or later are
+// named as not checked, and a VALID check next to them is not green. content.js runs unmodified in test/fake-page.mjs.
+{
+  const { makeTab, until, sleep } = await import('./fake-page.mjs');
+  const src = fs.readFileSync(path.join(ext, 'content.js'), 'utf8');
+  check('content.js caps the profiles it names at the same MAX_SLUGS as lib/badge.js', /const MAX_SLUGS = (\d+);/.exec(src)?.[1] === String(MAX_SLUGS));
+  const VALID = { status: 'VALID', summary: 'Limits $25 per payment', expires_at: '2027-01-01T00:00:00Z', fingerprint: 'AB'.repeat(32) };
+  const tabOf = () => makeTab({ badge: () => VALID, timerScale: (ms) => (ms === 1000 ? 10 : ms) });
+  const link = (tab, slug) => { const a = tab.document.createElement('a'); a.setAttribute('href', `https://leeway.icu/agent/${slug}`); tab.document.body.appendChild(a); };
+  const toasts = (tab) => tab.hosts().filter((x) => x.isConnected).map((x) => ({ text: x.shadow.textContent, tone: x.shadow.all((n) => /\btoast\b/.test(n.attrs.class || ''))[0]?.attrs.class ?? '' }));
+  const fetched = (tab) => tab.sent.filter((m) => m.type === 'badge').map((m) => m.slug);
+
+  let tab = tabOf();
+  link(tab, 'first-agent'); link(tab, 'second-agent');
+  await until(() => toasts(tab).length > 0, 1000);
+  let t = toasts(tab);
+  check('two profiles linked: one profile fetched (the first), one card', fetched(tab).join() === 'first-agent' && t.length === 1, `${fetched(tab)} · ${t.length}`);
+  check('… the card is not green and names the second profile as not checked', /t-warn/.test(t[0]?.tone) && t[0].text.includes('leeway.icu/agent/second-agent') && /not checked/.test(t[0].text), JSON.stringify(t[0]));
+  tab.stop();
+
+  tab = tabOf();
+  link(tab, 'first-agent');
+  await until(() => toasts(tab).length > 0, 1000);
+  check('one profile linked: the VALID card is green and says the page links it', /t-good/.test(toasts(tab)[0]?.tone) && toasts(tab)[0].text.includes('This page links the profile leeway.icu/agent/first-agent'), JSON.stringify(toasts(tab)[0]));
+  link(tab, 'other-agent');
+  await until(() => toasts(tab).length > 1, 1000);
+  t = toasts(tab);
+  check('a profile link added after the check: a warning names it as not checked, nothing more is fetched', t.length === 2 && /t-warn/.test(t[1].tone) && t[1].text.includes('leeway.icu/agent/other-agent') && /not checked/.test(t[1].text) && fetched(tab).join() === 'first-agent', JSON.stringify(t.map((x) => x.text.slice(0, 120))));
+  link(tab, 'third-agent');
+  await sleep(80);
+  check('… once: a further link adds no card', toasts(tab).length === 2);
+  tab.stop();
+
+  tab = tabOf();
+  await sleep(50);
+  link(tab, 'late-agent');
+  await until(() => toasts(tab).length > 0, 1000);
+  check('the first profile link appears only after the page loaded: it is checked', fetched(tab).join() === 'late-agent' && toasts(tab).length === 1, `${fetched(tab)} · ${toasts(tab).length}`);
+  tab.stop();
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall badge checks passed');
 process.exit(failed ? 1 : 0);

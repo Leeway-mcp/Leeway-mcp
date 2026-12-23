@@ -42,7 +42,15 @@ class Node {
   focus() { doc.activeElement = this; }
   click() { if (!this.disabled) this.fire('click', { target: this }); }
   all(pred, out = []) { for (const c of this.childNodes) { if (pred(c)) out.push(c); c.all(pred, out); } if (this.shadow) this.shadow.all(pred, out); return out; }
-  querySelectorAll() { return []; }
+  // enough for content.js's badge scan: 'a[href]' (links in the light DOM, not in shadow roots; the href is read as
+  // written, so tests use absolute URLs)
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => { for (const c of n.childNodes) { if (sel === 'a[href]' && c.tagName === 'A' && 'href' in c.attrs) out.push(c); walk(c); } };
+    walk(this);
+    return out;
+  }
+  get href() { return this.attrs.href ?? ''; }
 }
 let doc;
 function makeDocument() {
@@ -76,7 +84,8 @@ const contains = (a, b) => { for (let n = b; n; n = n.parentNode) if (n === a) r
 // verdict(payload) -> the background's answer to { type: 'analyze' } (default: Looks safe; may return a promise);
 // state: { enabled, paused } or a function returning it (a promise that never settles: the background never answers)
 // timerScale(ms) -> ms: speeds up long timers (both worlds)
-export function makeTab({ order = 'content-first', lateMs = 150, ports = true, verdict, state = { enabled: true }, timerScale = (ms) => ms } = {}) {
+// badge(slug) -> the background's answer to { type: 'badge', slug } (default: {})
+export function makeTab({ order = 'content-first', lateMs = 150, ports = true, verdict, badge, state = { enabled: true }, timerScale = (ms) => ms } = {}) {
   observers = [];
   const document = makeDocument();
   const bus = {};
@@ -113,6 +122,7 @@ export function makeTab({ order = 'content-first', lateMs = 150, ports = true, v
       sent.push(msg);
       if (msg.type === 'state') return typeof state === 'function' ? state() : state;
       if (msg.type === 'analyze') return verdict ? verdict(msg.payload) : { verdict: 'SAFE_TO_SIGN', kind: msg.payload.kind, method: msg.payload.method };
+      if (msg.type === 'badge' && badge) return badge(msg.slug);
       return {};
     },
     onMessage: { addListener() {} },
