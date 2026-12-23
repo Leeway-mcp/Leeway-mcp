@@ -155,6 +155,8 @@ await refused('upto, paymentFlow "escrow"', 'flow.example', F.v2([F.upto('10000'
 await refused('upto, assetTransferMethod "eip3009" (x402UptoERC3009Proxy)', 'flow.example', F.v2([F.uptoEip3009('10000')]), /"upto" with assetTransferMethod "eip3009" is not supported: Leeway signs "upto" through Permit2 only/, undefined, { recorded: false });
 await refused('exact, assetTransferMethod "erc7710"', 'flow.example', F.v2([F.exact('10000', { assetTransferMethod: 'erc7710' })]), /"exact" with assetTransferMethod "erc7710" is not supported/, undefined, { recorded: false });
 await refused('exact with extra.splits', 'flow.example', F.v2([F.exact('10000', { splits: [{ payTo: F.EVIL, amount: '5000' }] })]), /"exact" with extra\.splits .* is not supported/, undefined, { recorded: false });
+// Round 1, report 62: upto with extra.splits is refused the same way (the split recipients are never screened or shown)
+await refused('upto with extra.splits', 'flow.example', F.v2([F.upto('10000', { splits: [{ payTo: F.EVIL, amount: '5000' }] })]), /"upto" with extra\.splits .* is not supported/, undefined, { recorded: false });
 x = await refused('a hidden character in paymentFlow', 'flow.example', F.v2([F.exact('10000', { paymentFlow: 'authorization\u200B' })]), /extra\.paymentFlow "authorization" is not supported/, undefined, { recorded: false });
 
 /* ================= mixed offers: only a supported option's own fields are signed ================= */

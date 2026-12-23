@@ -238,9 +238,13 @@ const A1 = 'ABCDEF0123456789';
   const REAL = '0x' + 'ab'.repeat(32);
   const guardReal = async (ctx) => { forwards++; ctx.commit({ jsonrpc: '2.0', id: 1, result: REAL }); try { P.record({ valueUsd: 1, counterparty: '0x1', memo: 'firewall eth_sendTransaction', policy: { decision: 'allow' } }); } catch (e) { ctx.flag('ledger_write_failed', e.message); } return { jsonrpc: '2.0', id: 1, result: REAL }; };
   const saved = fs.readFileSync(ledgerDir);
-  fs.rmSync(ledgerDir); fs.mkdirSync(ledgerDir); // the ledger file cannot be appended (EISDIR stands in for ENOSPC / EACCES)
+  // the ledger file cannot be appended (EISDIR stands in for ENOSPC / EACCES), and neither can the pending-spend journal
+  // record() falls back to on such an error since 1.5.4 (Round 1, report 37): the spend can be written nowhere
+  const journalPaths = ['.pending.jsonl', '.pending.jsonl.draining'].map((x) => ledgerDir.replace(/\.jsonl$/, x));
+  fs.rmSync(ledgerDir); fs.mkdirSync(ledgerDir);
+  for (const j of journalPaths) fs.mkdirSync(j, { recursive: true });
   let first;
-  try { first = await I.withIdempotency({ ...fwOpts, key: 'fw-2' }, guardReal); } finally { fs.rmSync(ledgerDir, { recursive: true, force: true }); fs.writeFileSync(ledgerDir, saved); }
+  try { first = await I.withIdempotency({ ...fwOpts, key: 'fw-2' }, guardReal); } finally { for (const j of journalPaths) fs.rmSync(j, { recursive: true, force: true }); fs.rmSync(ledgerDir, { recursive: true, force: true }); fs.writeFileSync(ledgerDir, saved); }
   const second = await I.withIdempotency({ ...fwOpts, key: 'fw-2' }, guardReal);
   const h = I.idempotencyHealth();
   check('a ledger write failure after the forward keeps the key completed with ledger_write_failed; the replay returns the hash, doctor reports the gap', first.result === REAL && second.result === REAL && second.idem.state === 'replayed' && forwards === 2 && I.idempotencyRecord(fwScope, 'fw-2').flags?.ledger_write_failed && h.ledgerGaps.some((g) => g.tx === REAL), JSON.stringify(h.ledgerGaps));
