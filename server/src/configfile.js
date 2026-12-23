@@ -166,7 +166,7 @@ export const KEY_GROUPS = [
 // the owner). Classified in mergeConfig below.
 export const SP_ENV_ONLY = ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_CHAIN', 'LEEWAY_SP_TOKEN', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_FILE', 'LEEWAY_SP_RPC', 'LEEWAY_SP_PERMIT_URL', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_ALLOW_EOA', 'LEEWAY_SP_RENEW_HOURS'];
 // numeric settings where a lower value is stricter, with their defaults (null: the effective daily limit)
-const NUM = {
+export const NUM = {
   LEEWAY_DAILY_LIMIT_USD: 50, LEEWAY_PER_TX_LIMIT_USD: 25, LEEWAY_HARD_CAP_USD: 500, LEEWAY_MICRO_ALLOWANCE_USD: 1,
   LEEWAY_MAX_TX_PER_HOUR: 20, LEEWAY_MAX_MICRO_PER_HOUR: 10, LEEWAY_MICRO_DAILY_USD: 5, LEEWAY_GRANT_MAX_HOURS: 24, LEEWAY_GRANT_MAX_USD: null,
   LEEWAY_APPROVAL_TTL_MIN: 15, LEEWAY_APPROVAL_USE_MIN: 15, LEEWAY_EQ_MAX_TRADE_USD: 100, LEEWAY_EQ_MAX_POSITION_USD: 500,
@@ -199,7 +199,7 @@ const NUM = {
 // (an authorized-maximum reservation held longer counts against the limits longer: a file may only lengthen it)
 // (the circuit breaker's windows: a longer one counts more evidence, so it trips sooner)
 // (allowance alerts: more cards an hour, a longer first scan window and a bigger log request budget: a file may only raise them)
-const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24, LEEWAY_RESERVATION_TTL_SECONDS: 900,
+export const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24, LEEWAY_RESERVATION_TTL_SECONDS: 900,
   LEEWAY_BREAKER_OUTFLOW_MIN: 15, LEEWAY_BREAKER_DENIALS_MIN: 10, LEEWAY_BREAKER_NEW_PAYEES_MIN: 60, LEEWAY_BREAKER_FAILED_PAYMENTS_MIN: 30,
   LEEWAY_ALLOWANCE_ALERTS_MAX_PER_HOUR: 6, LEEWAY_ALLOWANCE_ALERTS_DAYS: 90, LEEWAY_ALLOWANCE_ALERTS_MAX_REQUESTS: 200 };
 // lists where more entries are stricter: the file's entries are added to the environment's (more rules that pause, more quiet hours)

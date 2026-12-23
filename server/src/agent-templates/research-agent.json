@@ -1,0 +1,52 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "research-agent",
+  "title": "Research agent: x402 micro-payments for paid APIs, tiny caps",
+  "for": "An agent that buys data from paid APIs over x402, a few cents a call, and does nothing else with money: no transfers, no swaps, no contract calls.",
+  "settings": {
+    "LEEWAY_PROFILE": {
+      "value": "payments",
+      "why": "The read-only tools plus x402_pay and the approval status tools. No send_transaction, execute_swap or revoke_allowance: the agent can pay for an API call and nothing else."
+    },
+    "LEEWAY_MICRO_ALLOWANCE_USD": {
+      "value": "0.05",
+      "why": "An API call of up to 5 cents is paid without asking you. Anything above it waits for your approval (LEEWAY_REQUIRE_APPROVAL is on by default)."
+    },
+    "LEEWAY_MICRO_DAILY_USD": {
+      "value": "1",
+      "why": "At most $1 a UTC day of those unattended micro-payments; after that every call asks."
+    },
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "0.5",
+      "why": "A single payment above 50 cents is over the per-transaction limit and asks you. A spend grant or budget session you start can cover it; the hard cap below cannot be waived."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "3",
+      "why": "Everything together, $3 a UTC day; above it, you decide. The caps for grants, budget sessions and intent mandates follow it."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "2",
+      "why": "A single payment above $2 is refused outright, even with an approval: a research call never costs that much, so a price like that is a mistake or a trap."
+    },
+    "LEEWAY_GRANT_MAX_HOURS": {
+      "value": "8",
+      "why": "A spend grant you give lasts a working day at most."
+    },
+    "LEEWAY_SESSION_MAX_HOURS": {
+      "value": "8",
+      "why": "A budget session (approve once for named API hosts) lasts a working day at most."
+    }
+  },
+  "prompts": [],
+  "companions": [
+    {
+      "kind": "policy-template",
+      "name": "x402-api-consumer",
+      "why": "Optional: a policy file that refuses everything but x402, allows only the API hosts you list and gives each a per-call and daily budget. Replace its placeholder hosts first."
+    }
+  ],
+  "not_covered": [
+    "Signing on Base mainnet: a config file can only narrow LEEWAY_EXECUTION_CHAINS (base-sepolia by default). To pay on Base, add LEEWAY_EXECUTION_CHAINS=base to the MCP client config env yourself; once Leeway has started, that change is held until you confirm it with your owner key.",
+    "Which API hosts the agent may pay: add a budget session (`leeway-mcp session start`) or the x402-api-consumer policy template."
+  ]
+}
