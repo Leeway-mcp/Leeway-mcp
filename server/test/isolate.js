@@ -372,6 +372,14 @@ const runAsync = (args, env) => new Promise((ok) => {
   check('CLI: no docker on PATH: exit 2 with guidance, no stack trace', nod.status === 2 && /Docker was not found/.test(nod.stderr) && !/at .*\.js:\d+/.test(nod.stderr), nod.stderr.slice(0, 300));
   const h = spawnSync(process.execPath, ['src/index.js', 'isolate', '--help'], { cwd: SERVER, env: childEnv(scratch()), encoding: 'utf8', timeout: 60000 });
   check('CLI: `isolate --help` prints its usage', h.status === 0 && /usage: leeway-mcp isolate \[--mode docker\|user\]/.test(h.stdout) && /isolate --undo/.test(h.stdout));
+  // The top-level help (index.js) and isolate.js USAGE list the same flags: `--build [--i-know]` and `--carry-owner` were missing from the first.
+  const flags = (t) => [...new Set(t.match(/--[a-z][a-z-]*/g) || [])].sort().join(' ');
+  const isoLines = (t) => t.split(/\r?\n/).filter((l) => /leeway-mcp isolate /.test(l)).join(' ');
+  const root = spawnSync(process.execPath, ['src/index.js', '--help'], { cwd: SERVER, env: childEnv(scratch()), encoding: 'utf8', timeout: 60000 });
+  const rootIso = isoLines(root.stdout + root.stderr);
+  check('CLI: `isolate --help` lists `--build`, `--i-know` and `--carry-owner`', /--image <ref>\|--build \[--i-know\]/.test(h.stdout) && /\[--carry-owner\]/.test(h.stdout), isoLines(h.stdout));
+  check('CLI: `isolate --help` has the same flags as isolate.js USAGE', flags(isoLines(h.stdout)) === flags(I.USAGE), `${flags(isoLines(h.stdout))} · ${flags(I.USAGE)}`);
+  check('CLI: the root `--help` isolate lines have the same flags as isolate.js USAGE', flags(rootIso) === flags(I.USAGE), `${flags(rootIso)} · ${flags(I.USAGE)}`);
 }
 
 fs.rmSync(base, { recursive: true, force: true });
