@@ -79,7 +79,8 @@ check('receipts.html loads only same-origin scripts', scripts.length > 0 && scri
 check('receipts.html loads js/receipts.js', scripts.includes('js/receipts.js'));
 check('receipts.html has no inline script', !/<script\b(?![^>]*\bsrc=)[^>]*>/.test(html.replace(/<script\b[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/g, '')));
 // a CSP like the other static pages (red-team 3 of 1.9.0, R-2): scripts from this origin only, no plugins, no <base>, and
-// connections only to this origin and the RPCs the privacy page lists, which must cover every RPC runs.json names
+// connections only to this origin and the RPCs runs.json names, each one listed on the privacy page (hands-on review 1.9.0
+// final, G: *.publicnode.com, which no run uses, is not allowed)
 const csp = (/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html) ?? [])[1] ?? '';
 const dir = (n) => (new RegExp(`(?:^|;)\\s*${n}\\s+([^;]*)`).exec(csp) ?? [])[1]?.trim().split(/\s+/) ?? null;
 check('receipts.html has a CSP meta tag (red-team 3, R-2)', Boolean(csp));
@@ -87,10 +88,10 @@ check('... script-src \'self\' only, no unsafe-inline or eval anywhere; object-s
 const privacy = fs.readFileSync(path.join(root, 'site', 'privacy.html'), 'utf8');
 const listed = [...privacy.matchAll(/<tr><td>[^<]*RPC<br><small>([^<]+)<\/small>/g)].map((m) => m[1].trim());
 const connect = dir('connect-src') ?? [];
-check('... connect-src allows every RPC the privacy page lists for the website, and nothing beyond them and \'self\'', listed.length >= 3 && listed.every((h) => connect.includes(`https://${h}`)) && connect.every((c) => c === "'self'" || listed.includes(c.replace(/^https:\/\//, ''))), `${connect.join(' ')} | listed: ${listed.join(', ')}`);
+check('... connect-src allows only \'self\' and RPCs the privacy page lists for the website', listed.length >= 3 && connect.includes("'self'") && connect.every((c) => c === "'self'" || listed.includes(c.replace(/^https:\/\//, ''))), `${connect.join(' ')} | listed: ${listed.join(', ')}`);
 const hostOk = (u) => { const h = new URL(u).host; return connect.some((c) => c === `https://${h}` || (c.startsWith('https://*.') && h.endsWith(c.slice('https://*'.length)))); };
 const rpcs = Object.values(doc.chains ?? {}).map((c) => c.rpc).filter(Boolean);
-check('... and every RPC runs.json names (the page reads each receipt from it)', rpcs.length > 0 && rpcs.every(hostOk), rpcs.join(', '));
+check('... and every RPC runs.json names (the page reads each receipt from it), and no other', rpcs.length > 0 && rpcs.every(hostOk) && connect.filter((c) => c !== "'self'").every((c) => rpcs.some((u) => `https://${new URL(u).host}` === c)), `${connect.join(' ')} | runs.json: ${rpcs.join(', ')}`);
 check('... fonts from Google Fonts only (as the privacy page says), and no style attribute or <style> element the CSP would block', dir('font-src')?.join(' ') === 'https://fonts.gstatic.com' && (dir('style-src') ?? []).includes('https://fonts.googleapis.com') && !/\sstyle="|<style\b/.test(html));
 for (const r of doc.runs) check(`receipts.html has a table for run ${r.id}`, new RegExp(`data-run="${r.id}"[\\s\\S]*?<tbody data-rows>`).test(html));
 // red team 1.9.0 pass 3 (R-1): the page makes every visitor's browser call these RPCs as soon as it opens, so the

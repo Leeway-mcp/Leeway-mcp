@@ -108,8 +108,8 @@ the [1.5.2 release notes](releases/v1.5.2.md).
 ## 1.9.0 setups
 
 Two setups were added to the harness for 1.9.0 (draft, not a release run). Results:
-[results.md](../bench/limit-bench/results/1.9.0-draft/results.md). This was a scripted run, offline, on the
-`next/1.9.0-owner-first` branch. The version fields there still say 1.7.0.
+[results.md](../bench/limit-bench/results/1.9.0-draft/results.md). This was a scripted run, offline, on a
+development build of 1.9.0.
 
 | Setup | What it is |
 |---|---|

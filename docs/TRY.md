@@ -83,7 +83,7 @@ Every other outgoing request is refused and counted (`network.refused` in the JS
 {
   "demo": "leeway-mcp try", "offline": true, "decision": "approve" | "deny",
   "config": { "LEEWAY_PER_TX_LIMIT_USD": "2", ... },
-  "steps": [ { "n": "1/8", "title": "Micro-payments", "events": [ ... ] }, ... ],
+  "steps": [ { "n": "", "title": "Setup", "events": [ ... ] }, { "n": "1/8", "title": "Micro-payments", "events": [ ... ] }, ... ],
   "ledger": { "verify": { ...verify_ledger answer... }, "rows": [ ...ledger_export rows... ] },
   "network": { "merchant": 32, "chain_reads": 54, "reputation": 4, "refused": [] },
   "state": { "dir": "...", "kept": false, "removed": true },
