@@ -2,6 +2,23 @@
 
 ## Server
 
+### Unreleased
+
+#### HyperEVM and Elysium (chains)
+
+**Added**
+- **Chains `hyperevm` (HyperEVM, chain id 999), `elysium` (Kinetiq's Elysium, an Arbitrum Orbit L2 that settles to HyperEVM, 99901) and `elysium-testnet` (99801).** Gas in HYPE on all three, valued at the HYPE price (CoinGecko `hyperliquid`). RPCs are the ones the chains' docs publish: `https://rpc.hyperliquid.xyz/evm`, `https://rpc.elysium.kinetiq.xyz`, `https://testnet-rpc.elysium.kinetiq.xyz`; `LEEWAY_RPC_HYPEREVM`, `LEEWAY_RPC_ELYSIUM` and `LEEWAY_RPC_ELYSIUM_TESTNET` override them (Kinetiq calls its public RPC shared and recommends a keyed endpoint for production). Read tools work there by default; signing is opt-in through `LEEWAY_EXECUTION_CHAINS` like every chain, testnet included
+- **Leeway Guard** knows the three chains, so a request on HyperEVM or Elysium is simulated and explained instead of "chain not supported". The extension needs no new permission: the three RPCs allow cross-origin requests. PRIVACY.md lists them
+- `swap_quote` on `hyperevm` through KyberSwap (slug `hyperevm`, the same router address as on every chain, its bytecode checked); CoinGecko platforms `hyperevm` and `elysium-kinetiq` and DefiLlama `hyperliquid` price ERC-20s
+- Policy files and templates: the chain lists that name every mainnet (conservative, trading-agent, x402-api-agent, testnet-only, screening-strict, robinhood-stock-trader) name `hyperevm` and `elysium` too, so what they refuse on other mainnets they refuse there; `testnet-only` allows `elysium-testnet` and has three new cases. Their sha256 pins in `test/policy-v2.js` are recomputed
+
+**Honest gaps**
+- No curated tokens on the three chains: every ERC-20 there counts as unknown (risk-scanned before a buy; contract calls ask the owner). x402 is not paid there (no pinned asset)
+- GoPlus does not cover chain 999 or 99901 ("The main chain is not supported"): `scan_token` returns the limited on-chain scan without asking GoPlus and says why; `list_allowances` reads only the `pairs` passed
+- HyperEVM's public RPC answers `eth_simulateV1` with "Method not found": with `hyperevm` in `LEEWAY_EXECUTION_CHAINS`, contract calls always need a human and only plain HYPE transfers can pass on their own, unless `LEEWAY_RPC_HYPEREVM` points at a node that simulates; `doctor` warns. Elysium's public RPC simulates
+- No KyberSwap routes on Elysium (`swap_quote` says why); DefiLlama is not used for Elysium tokens (CoinGecko's `elysium` is another chain, so the name is ambiguous). No explorer links: Hyperliquid's docs name no explorer, and Elysium's explorer page could not be read to confirm its link format
+- Tests: `test/hyperevm-elysium.js` (offline: chain table, RPC override names, opt-in gate, coverage notes, scan_token without GoPlus, swap refusal on Elysium, Guard chain names, policy templates; no network)
+
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
 Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). 1.9.0 is the first npm release after 1.5.x: it carries the work prepared as 1.6.0, 1.7.0 and 1.8.0 (never published on their own) and adds the owner-first setup, the stop switch, watch, agent self-stop, the circuit breaker, the allowance watchdog and alerts, the OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.

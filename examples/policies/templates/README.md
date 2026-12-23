@@ -42,7 +42,7 @@ they point at leeway.icu (the page is part of the 1.2.0 site; from a checkout, s
 | `screening-strict` | 1 | 15 | [Open in playground](https://leeway.icu/playground.html#t=screening-strict) |
 | `subscription-payments` | 2 | 14 | [Open in playground](https://leeway.icu/playground.html#t=subscription-payments) |
 | `team-budget` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=team-budget) |
-| `testnet-only` | 1 | 8 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
+| `testnet-only` | 1 | 11 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
 | `treasury-payouts` | 2 | 18 | [Open in playground](https://leeway.icu/playground.html#t=treasury-payouts) |
 | `x402-api-consumer` | 2 | 25 | [Open in playground](https://leeway.icu/playground.html#t=x402-api-consumer) |
 <!-- END playground-links -->
@@ -183,5 +183,5 @@ For owners who want unknown counterparties kept out.
 For building and testing an agent.
 
 - Every mainnet refused, whoever approves; an action whose chain is not stated is refused.
-- On Base Sepolia, Sepolia and Polygon Amoy: $5 an action and $20 a UTC day, then the owner decides (test ETH counts at
+- On Base Sepolia, Sepolia, Polygon Amoy and Elysium testnet: $5 an action and $20 a UTC day, then the owner decides (test ETH counts at
   the USD value of ETH).

@@ -15,12 +15,13 @@ export const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 export const SYSTEM_7708 = '0xfffffffffffffffffffffffffffffffffffffffe';
 export const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 
-const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood' };
-const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche', robinhood: 'robinhood', gnosis: 'xdai', celo: 'celo', mode: 'mode' };
-const LLAMA_CHAIN = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avax', gnosis: 'xdai', celo: 'celo', mode: 'mode' };
+const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood', hyperevm: 'hyperevm' };
+const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche', robinhood: 'robinhood', gnosis: 'xdai', celo: 'celo', mode: 'mode', hyperevm: 'hyperevm', elysium: 'elysium-kinetiq' };
+const LLAMA_CHAIN = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avax', gnosis: 'xdai', celo: 'celo', mode: 'mode', hyperevm: 'hyperliquid' };
 const KYBER_HEADERS = { 'x-client-id': 'leeway-mcp' };
 // KyberSwap MetaAggregationRouterV2: the only contract a swap route may call. Same address on every
-// supported chain (KyberSwap docs; bytecode and the routes API's routerAddress checked on each chain 2026-12-04).
+// supported chain (KyberSwap docs; bytecode and the routes API's routerAddress checked on each chain 2026-12-04; on
+// hyperevm, routes API slug "hyperevm" and bytecode at the router checked 2026-12-23).
 const KYBER_ROUTER = Object.fromEntries(Object.keys(KYBER_SLUG).map((c) => [c, '0x6131b5fae19ea4f9d964eac0408e4408b66337b5']));
 
 // Third-party coverage gaps, checked live on 2026-12-03. Tools report these as
@@ -30,6 +31,21 @@ const UNSUPPORTED = {
   robinhood: {
     defillama_prices: 'DefiLlama has no price index for Robinhood Chain tokens; ERC-20 prices come from CoinGecko (platform "robinhood") only',
     goplus_approvals: 'the GoPlus approval index does not cover chain 4663 ("Main chain does not exist"); pass `pairs` to read allowances on-chain',
+  },
+  // HyperEVM (999) and Elysium (99901), checked live on 2026-12-23: GoPlus answers "The main chain is not supported" for
+  // both, so scan_token gives the limited on-chain scan. HyperEVM is covered by KyberSwap (slug "hyperevm"), CoinGecko
+  // (platform "hyperevm", chain_identifier 999) and DefiLlama ("hyperliquid"); Elysium by CoinGecko only (platform
+  // "elysium-kinetiq", chain_identifier 99901). DefiLlama's "elysium" key is not used: CoinGecko's "elysium" is another
+  // chain (1339), so the name alone does not say which chain DefiLlama means.
+  hyperevm: {
+    goplus_tokens: 'GoPlus token security does not cover chain 999 ("The main chain is not supported"); scan_token reads on-chain facts only',
+    goplus_approvals: 'the GoPlus approval index does not cover chain 999; pass `pairs` to read allowances on-chain',
+  },
+  elysium: {
+    goplus_tokens: 'GoPlus token security does not cover chain 99901 ("The main chain is not supported"); scan_token reads on-chain facts only',
+    goplus_approvals: 'the GoPlus approval index does not cover chain 99901; pass `pairs` to read allowances on-chain',
+    defillama_prices: 'DefiLlama is not used for Elysium tokens; ERC-20 prices come from CoinGecko (platform "elysium-kinetiq") only',
+    kyberswap: 'KyberSwap has no route API for Elysium',
   },
 };
 export function unsupported(chain, source) {
@@ -1907,7 +1923,7 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
  */
 export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 50, sender, fundSender = false, includeTx = false, fundingCalls = [], funding = null }) {
   const slug = KYBER_SLUG[chain];
-  if (!slug) throw new Error(`swaps are not supported on "${chain}"`);
+  if (!slug) throw new Error(`swaps are not supported on "${chain}"${UNSUPPORTED[chain]?.kyberswap ? `: ${UNSUPPORTED[chain].kyberswap}` : ''}`);
   const [tin, tout] = await Promise.all([resolveToken(ctx, chain, sell), resolveToken(ctx, chain, buy)]);
   if (lc(tin.address) === lc(tout.address)) throw new Error('sell and buy tokens are the same');
   const amountIn = parseUnits(amount, tin.decimals);

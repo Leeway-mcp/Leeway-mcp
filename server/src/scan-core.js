@@ -973,7 +973,7 @@ export function isOwnerPubkey(s) {
 }
 // The testnets of data.js (CHAINS entries with testnet: true). Kept here because scan must not load data.js (which
 // reads the config file); test/scan.js checks that the two lists agree. Any other chain name counts as a mainnet.
-export const SCAN_TESTNETS = Object.freeze(['base-sepolia', 'sepolia', 'polygon-amoy']);
+export const SCAN_TESTNETS = Object.freeze(['base-sepolia', 'sepolia', 'polygon-amoy', 'elysium-testnet']);
 const UNKEYED_OPT_OUT = 'agent-can-approve';
 /**
  * LW404: the owner-key opt-out (LEEWAY_UNKEYED_OWNER=agent-can-approve) in one config entry or env file. Without an owner

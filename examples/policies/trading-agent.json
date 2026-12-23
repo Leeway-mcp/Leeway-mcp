@@ -10,7 +10,7 @@
     },
     {
       "name": "base-only",
-      "when": { "action": "swap", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "gnosis", "celo", "mode", "sepolia"] },
+      "when": { "action": "swap", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "gnosis", "celo", "mode", "hyperevm", "elysium", "sepolia"] },
       "effect": "deny"
     },
     {

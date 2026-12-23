@@ -85,7 +85,7 @@ check(`${totalCases} template cases in all (at least 100)`, totalCases >= 100);
 
 /* ---------------- "only these chains" rules cover every chain the engine knows ---------------- */
 {
-  const ALLOWED = { 'x402-api-consumer': ['base-only', ['base', 'base-sepolia']], 'dex-trader': ['base-only', ['base']], 'robinhood-stock-trader': ['robinhood-chain-only', ['robinhood']], 'treasury-payouts': ['base-and-ethereum-only', ['base', 'ethereum']], 'subscription-payments': ['base-only', ['base']], 'team-budget': ['base-and-testnets-only', ['base', 'base-sepolia', 'sepolia', 'polygon-amoy']], 'screening-strict': ['x402-on-base-only', ['base']], 'testnet-only': ['testnets-only', ['base-sepolia', 'sepolia', 'polygon-amoy']] };
+  const ALLOWED = { 'x402-api-consumer': ['base-only', ['base', 'base-sepolia']], 'dex-trader': ['base-only', ['base']], 'robinhood-stock-trader': ['robinhood-chain-only', ['robinhood']], 'treasury-payouts': ['base-and-ethereum-only', ['base', 'ethereum']], 'subscription-payments': ['base-only', ['base']], 'team-budget': ['base-and-testnets-only', ['base', 'base-sepolia', 'sepolia', 'polygon-amoy']], 'screening-strict': ['x402-on-base-only', ['base']], 'testnet-only': ['testnets-only', ['base-sepolia', 'sepolia', 'polygon-amoy', 'elysium-testnet']] };
   for (const [n, [rule, allowed]] of Object.entries(ALLOWED)) {
     const r = doc[n].rules.find((x) => x.name === rule);
     // version 2 templates say it as `not_in` the allowed chains (release review P3-9): every other chain, a new one included

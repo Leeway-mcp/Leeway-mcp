@@ -463,7 +463,7 @@ writes the table from the template folders and `sync-site --check` (in `npm test
 | `screening-strict` | 1 | 15 | [Open in playground](https://leeway.icu/playground.html#t=screening-strict) |
 | `subscription-payments` | 2 | 14 | [Open in playground](https://leeway.icu/playground.html#t=subscription-payments) |
 | `team-budget` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=team-budget) |
-| `testnet-only` | 1 | 8 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
+| `testnet-only` | 1 | 11 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
 | `treasury-payouts` | 2 | 18 | [Open in playground](https://leeway.icu/playground.html#t=treasury-payouts) |
 | `x402-api-consumer` | 2 | 25 | [Open in playground](https://leeway.icu/playground.html#t=x402-api-consumer) |
 <!-- END playground-links -->

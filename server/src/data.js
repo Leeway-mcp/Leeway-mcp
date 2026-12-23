@@ -21,11 +21,25 @@ export const CHAINS = {
   gnosis: { id: 100, rpc: 'https://rpc.gnosischain.com', symbol: 'xDAI', cg: 'xdai' },
   celo: { id: 42220, rpc: 'https://forno.celo.org', symbol: 'CELO', cg: 'celo' },
   mode: { id: 34443, rpc: 'https://mainnet.mode.network', symbol: 'ETH', cg: 'ethereum' },
+  // HyperEVM (Hyperliquid's EVM, gas in HYPE, 18 decimals) and Elysium (Kinetiq's Arbitrum Orbit L2 that settles to
+  // HyperEVM, gas in HYPE bridged 1:1): the RPCs their docs publish (hyperliquid.gitbook.io/hyperliquid-docs/for-developers/
+  // hyperevm; elysium.kinetiq.xyz/docs/connecting-to-elysium). Chain ids read from both RPCs on 2026-12-23. Read tools by
+  // default; execution needs LEEWAY_EXECUTION_CHAINS like every mainnet. No curated tokens: every ERC-20 there counts as
+  // unknown (risk-scanned, approval for contract calls). HyperEVM's public RPC answers eth_simulateV1 with "Method not
+  // found", so contract calls there need a human unless LEEWAY_RPC_HYPEREVM points at a node that simulates. Elysium's
+  // public RPC simulates but is shared ("not suited to production traffic"): LEEWAY_RPC_ELYSIUM takes a keyed endpoint.
+  // No explorer: none is named in Hyperliquid's docs, and Elysium's explorer page (elysium.kinetiq.xyz/explorer) could
+  // not be read to confirm its transaction link format.
+  hyperevm: { id: 999, rpc: 'https://rpc.hyperliquid.xyz/evm', symbol: 'HYPE', cg: 'hyperliquid' },
+  elysium: { id: 99901, rpc: 'https://rpc.elysium.kinetiq.xyz', symbol: 'HYPE', cg: 'hyperliquid' },
   // testnets: where agent execution is enabled by default (test ETH is still valued at the ETH price, so limits behave like mainnet)
   'base-sepolia': { id: 84532, rpc: 'https://base-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true, explorer: 'https://sepolia.basescan.org' },
   sepolia: { id: 11155111, rpc: 'https://ethereum-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true, explorer: 'https://sepolia.etherscan.io' },
   // Polygon PoS testnet: added for x402 (Circle USDC on Amoy). Gas is test POL; execution still needs LEEWAY_EXECUTION_CHAINS.
   'polygon-amoy': { id: 80002, rpc: 'https://polygon-amoy-bor-rpc.publicnode.com', symbol: 'POL', cg: 'polygon-ecosystem-token', testnet: true, explorer: 'https://amoy.polygonscan.com' },
+  // Elysium testnet (settles to HyperEVM testnet 998, gas in test HYPE): Kinetiq's public testnet RPC. Execution still needs
+  // LEEWAY_EXECUTION_CHAINS. Test HYPE is valued at the HYPE price, so limits behave like mainnet.
+  'elysium-testnet': { id: 99801, rpc: 'https://testnet-rpc.elysium.kinetiq.xyz', symbol: 'HYPE', cg: 'hyperliquid', testnet: true },
 };
 // Arc (Circle's chain, gas in USDC): known only with LEEWAY_CIRCLE=preview (circle.js, docs/integrations/CIRCLE.md), so a
 // policy file names "arc" / "arc-testnet" only then. Execution stays opt-in (LEEWAY_EXECUTION_CHAINS) like every chain.

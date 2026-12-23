@@ -66,6 +66,7 @@ export const STEPS = [
   "node test/robinhood.js",
   "node test/robinhood-stocks.js",
   "node test/robinhood-sim-reads.js",
+  "node test/hyperevm-elysium.js",
   "node test/parity-guard-demo.js",
   "node test/replay.js",
   "node test/console.js",

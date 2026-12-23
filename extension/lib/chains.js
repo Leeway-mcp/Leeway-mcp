@@ -10,8 +10,12 @@ export const CHAINS = {
   polygon: { id: 137, rpc: 'https://polygon-bor-rpc.publicnode.com', symbol: 'POL', cg: 'polygon-ecosystem-token' },
   bsc: { id: 56, rpc: 'https://bsc-rpc.publicnode.com', symbol: 'BNB', cg: 'binancecoin' },
   avalanche: { id: 43114, rpc: 'https://avalanche-c-chain-rpc.publicnode.com', symbol: 'AVAX', cg: 'avalanche-2' },
+  // HyperEVM and Elysium (Kinetiq's L2 on HyperEVM): gas in HYPE, the public RPCs their docs publish (server/src/data.js)
+  hyperevm: { id: 999, rpc: 'https://rpc.hyperliquid.xyz/evm', symbol: 'HYPE', cg: 'hyperliquid' },
+  elysium: { id: 99901, rpc: 'https://rpc.elysium.kinetiq.xyz', symbol: 'HYPE', cg: 'hyperliquid' },
   'base-sepolia': { id: 84532, rpc: 'https://base-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true },
   sepolia: { id: 11155111, rpc: 'https://ethereum-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true },
+  'elysium-testnet': { id: 99801, rpc: 'https://testnet-rpc.elysium.kinetiq.xyz', symbol: 'HYPE', cg: 'hyperliquid', testnet: true },
 };
 const BY_ID = Object.fromEntries(Object.entries(CHAINS).map(([name, c]) => [c.id, name]));
 export const chainName = (id) => BY_ID[typeof id === 'string' ? Number(BigInt(id)) : Number(id)] ?? null;
