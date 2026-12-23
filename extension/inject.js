@@ -157,13 +157,15 @@
     if (r.decision !== 'continue') throw rejected();
   }
 
-  // > 0 while a checked request is handed to the wallet: a wallet whose send() or request() calls its own wrapped
-  // methods for that request is not checked a second time (only synchronous nested calls; the copy is still used)
-  let passing = 0;
-  const pass = (fn, self, ...args) => { passing++; try { return fn.call(self, ...args); } finally { passing--; } };
+  // While a checked request is handed to the wallet, a wallet whose send() or request() calls its own wrapped methods
+  // for that same request (same method and params, synchronously) is not checked a second time; any other request is
+  let passing = null;
+  const keyOf = (r) => { try { return toJSON([r?.method, r?.params ?? null]); } catch { return undefined; } };
+  const pass = (req, fn, self, ...args) => { const was = passing; passing = keyOf(req); try { return fn.call(self, ...args); } finally { passing = was; } };
+  const nested = (req) => typeof passing === 'string' && keyOf(req) === passing;
   const BATCHED = 'a signing request inside a JSON-RPC batch cannot be checked, so the batch was not sent; send it on its own';
   const SYNC = 'a signing request sent with the synchronous send(payload) cannot be checked, so it was not sent; use request()';
-  const watched = (req) => !passing && (Array.isArray(req) ? req.some((p) => WATCH.has(p?.method)) : WATCH.has(req?.method));
+  const watched = (req) => (Array.isArray(req) ? req.some((p) => WATCH.has(p?.method)) : WATCH.has(req?.method) && !nested(req));
 
   function wrap(provider) {
     if (!provider || typeof provider !== 'object' || provider[TAG] || typeof provider.request !== 'function') return provider;
@@ -173,7 +175,7 @@
       try { req = snapshot(args); } catch { throw rejected(UNREADABLE); }
       if (!watched(req)) return original.call(this || provider, req);
       await guard(this || provider, original, req);
-      return pass(original, this || provider, req);
+      return pass(req, original, this || provider, req);
     };
     // the legacy callback forms, sendAsync(payload, cb) and send(payload, cb): a JSON-RPC payload ({ id, jsonrpc,
     // method, params }) or a batch of them, copied once; only the copy is decided on, checked and sent
@@ -182,7 +184,7 @@
       try { req = payload && typeof payload === 'object' ? clone(payload) : payload; } catch { return cb(rejected(UNREADABLE), null); }
       if (!watched(req)) return fn.call(self, req, cb);
       if (Array.isArray(req)) return cb(rejected(BATCHED), null);
-      guard(self, original, req).then(() => pass(fn, self, req, cb), (err) => cb(err, null));
+      guard(self, original, req).then(() => pass(req, fn, self, req, cb), (err) => cb(err, null));
     };
     try {
       Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true });
@@ -197,10 +199,12 @@
         Object.defineProperty(provider, 'send', { configurable: true, writable: true, value(a, b) {
           const self = this || provider;
           if (typeof a === 'string') {
-            if (passing || !WATCH.has(a)) return send.call(self, a, b);
+            if (!WATCH.has(a)) return send.call(self, a, b);
             let params;
             try { params = b === undefined ? undefined : clone(b); } catch { return Promise.reject(rejected(UNREADABLE)); }
-            return guard(self, original, { method: a, params: params ?? [] }).then(() => pass(send, self, a, params));
+            const req = { method: a, params };
+            if (nested(req)) return send.call(self, a, params);
+            return guard(self, original, { method: a, params: params ?? [] }).then(() => pass(req, send, self, a, params));
           }
           if (typeof b === 'function') return legacy(send, self, a, b);
           let req;

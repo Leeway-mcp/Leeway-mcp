@@ -274,5 +274,22 @@ const metamaskLike = (t, extra = {}) => t.install({
   t.stop();
 }
 
+{
+  // the wallet runs page code synchronously while it takes a checked request: a different request made then is checked
+  const t = makeTab();
+  let inner = null;
+  const eth = metamaskLike(t, { send(a, b) { if (!inner) inner = settle(this.request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: ATTACKER, value: ONE_ETH }] })); return this._rpcRequest({ method: a, params: b }); } });
+  const out = settle(eth.send('eth_sendTransaction', [{ from: FROM, to: BENIGN, value: '0x1' }]));
+  await cardUp(t);
+  t.click('continue');
+  await Promise.race([out, sleep(1500)]);
+  await until(() => t.checks().length === 2 && t.buttons('reject').length);
+  await sleep(700);
+  t.click('reject');
+  const ri = await Promise.race([inner, sleep(1500).then(() => 'held')]);
+  check('while a checked request is handed to the wallet, a different request made in that moment still gets its own check', ri?.code === 4001 && t.wallet.length === 1 && t.wallet[0].params[0].to === BENIGN && t.checks().length === 2, JSON.stringify({ ri, wallet: t.wallet }));
+  t.stop();
+}
+
 console.log(failed ? `\n${failed} inject check(s) failed` : '\nall inject checks passed');
 process.exit(failed ? 1 : 0);
