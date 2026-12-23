@@ -34,7 +34,7 @@ import crypto from 'node:crypto';
 import { configErrors, counterpartyEntryError, normCounterparty } from './config.js';
 import { readConfigFile, writeConfigFile, MAX_CONFIG_BYTES } from './configfile.js';
 import { ownerKeyConfigured, ownerProofRequired, requireOwnerKey, proofFor, verifyProof, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
-import { resolveTools, activeTools, PROFILES } from './profiles.js';
+import { resolveTools, activeTools, PROFILES, toolFlagEnv } from './profiles.js';
 import { policy, setAgentResolver, recordAgentEvent, agentRevocations, ledgerRewind } from './policy.js';
 import { execution } from './wallet.js';
 import { CHAINS } from './data.js';
@@ -103,7 +103,9 @@ export function parseRegistry(text, where = 'LEEWAY_AGENTS') {
     if (a.profile != null && (typeof a.profile !== 'string' || !Object.hasOwn(PROFILES, a.profile))) bad(`profile must be one of ${Object.keys(PROFILES).join(', ')}`);
     if (a.tools != null) {
       if (!Array.isArray(a.tools) || !a.tools.length || a.tools.some((t) => typeof t !== 'string')) bad('tools must be a non-empty array of tool names');
-      else { const r = resolveTools({ LEEWAY_TOOLS: a.tools.join(',') }); for (const x of r.errors) bad(x.replace(/^LEEWAY_TOOLS/, 'tools')); }
+      // with the server's tool flags: a tool that exists only behind a flag (stop_spending, list_mandates, the on-chain limit
+      // tools, x402_mcp_pay) may be listed when that flag is on, and is an error when it is off
+      else { const r = resolveTools({ ...toolFlagEnv(), LEEWAY_TOOLS: a.tools.join(',') }); for (const x of r.errors) bad(x.replace(/^LEEWAY_TOOLS/, 'tools')); }
     }
     if (a.profile != null && a.tools != null) bad('give a profile or a tools list, not both');
     for (const k of LIMITS) if (a[k] != null && !(typeof a[k] === 'number' && Number.isFinite(a[k]) && a[k] >= 0)) bad(`${k} must be a number from 0`);
@@ -127,7 +129,8 @@ export function parseRegistry(text, where = 'LEEWAY_AGENTS') {
  * @returns {{id, name, profile, tools: string[], chains: string[], limits: {dailyLimitUsd, perTxLimitUsd, hardCapUsd, maxTxPerHour, maxMicroPerHour, allowlist: string[]|null, chains: string[]}}}
  */
 export function effectiveAgent(a) {
-  const own = a.tools ? resolveTools({ LEEWAY_TOOLS: a.tools.join(',') }) : resolveTools({ LEEWAY_PROFILE: a.profile ?? 'readonly' });
+  const flags = toolFlagEnv(); // the server's tool flags (red team R1 B-1): a registry agent's profile has the same flag-gated tools
+  const own = a.tools ? resolveTools({ ...flags, LEEWAY_TOOLS: a.tools.join(',') }) : resolveTools({ ...flags, LEEWAY_PROFILE: a.profile ?? 'readonly' });
   const tools = own.errors.length ? [] : own.tools.filter((t) => activeTools.tools.includes(t));
   const min = (k, g) => (a[k] == null ? g : Math.min(Number(a[k]), g));
   const glob = { dailyLimitUsd: policy.dailyLimitUsd, perTxLimitUsd: policy.perTxLimitUsd, hardCapUsd: policy.hardCapUsd, maxTxPerHour: policy.maxTxPerHour, maxMicroPerHour: policy.maxMicroPerHour };

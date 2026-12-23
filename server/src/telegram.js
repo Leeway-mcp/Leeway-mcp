@@ -407,9 +407,10 @@ export const STOP_CMD_MAX_AGE_MS = 120_000;
 const STOP_CMD_RE = /^\/(stop|resume|status)(?:@([A-Za-z0-9_]{5,32}))?(?:\s+([\s\S]*))?$/;
 const when = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
 // the reason is text whoever stopped wrote (an agent can stop too): labelled as theirs, never as a word from Leeway (red team R1)
+// an agent-written reason (stop_spending) in <code>: no client autolinks or turns anything in it into a command (self-stop red team R1 B-3)
 // an owner key (loaded, or a key file created after this process started): Telegram is stop-only (owner decision 8)
 const keyed = () => ownerKeyConfigured() || ownerKeyFileWaiting();
-const stopLine = (s) => `since ${when(s.since)} by ${esc(s.by)}${s.until ? `; lifts itself at ${when(s.until)}` : '; until the owner resumes'}${s.reason ? `\nReason given by ${esc(s.by)} (their words, not Leeway's): <i>${esc(printableText(s.reason))}</i>` : ''}`;
+const stopLine = (s) => `since ${when(s.since)} by ${esc(s.by)}${s.until ? `; lifts itself at ${when(s.until)}` : '; until the owner resumes'}${s.reason ? `\nReason given by ${esc(s.by)} (their words, not Leeway's): ${s.agentWritten ? `<code>${esc(printableText(s.reason))}</code>` : `<i>${esc(printableText(s.reason))}</i>`}` : ''}`;
 export function handleStopCommand(message, { now = Date.now() } = {}) {
   if (!message || String(message.chat?.id) !== String(chatId)) return null;
   const m = STOP_CMD_RE.exec(String(message.text ?? '').trim());

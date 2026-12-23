@@ -118,6 +118,7 @@ export const STEPS = [
   "node test/watch.js",
   "node test/watch-probation.js",
   "node test/demo-one-budget.js",
+  "node test/agent-self-stop.js",
   "node test/mandates-core.js",
   "node test/mandates.js",
   "node test/anchor.js",

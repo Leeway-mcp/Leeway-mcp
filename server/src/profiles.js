@@ -7,6 +7,9 @@
 //   LEEWAY_PROFILE=full       all 36 tools (the default, for compatibility)
 //   LEEWAY_TOOLS=a,b,c        an explicit list of tool names; replaces the profile
 //
+// LEEWAY_AGENT_SELF_STOP=1 adds stop_spending (the agent freezes its own spending; only the owner resumes) to every
+// profile, readonly included. Off by default: then no profile has it and naming it in LEEWAY_TOOLS is a configuration error.
+//
 // 0.8 on-chain limits (LEEWAY_ONCHAIN_LIMITS=spend-permissions) add two tools, and only while the flag is on:
 // onchain_limits (read-only status) in every profile, revoke_onchain_permission (the agent's kill switch: it
 // signs a revokeAsSpender transaction) in payments and full, never in readonly. With the flag off they are not
@@ -52,8 +55,14 @@ export const PAID_MCP_TOOLS = ['x402_mcp_pay'];
  * issues and revokes mandates in a terminal, with the owner key), so it is in every profile while the flag is on.
  */
 export const MANDATE_READ_TOOLS = ['list_mandates'];
+/**
+ * The agent's own stop (selfstop.js), only with LEEWAY_AGENT_SELF_STOP=1: `stop_spending` freezes every spend until the owner
+ * resumes. It can only tighten (no tool resumes, shortens or lifts a stop), so it is in every profile while the flag is on,
+ * readonly included: an agent that only reads can still be the one that notices a prompt injection.
+ */
+export const SELF_STOP_TOOLS = ['stop_spending'];
 /** Every tool name tools.js can register, whatever the flags (the catalogue the drift test compares against). */
-export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS, ...PAID_MCP_TOOLS, ...MANDATE_READ_TOOLS];
+export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS, ...PAID_MCP_TOOLS, ...MANDATE_READ_TOOLS, ...SELF_STOP_TOOLS];
 
 /** True when LEEWAY_ONCHAIN_LIMITS turns the 0.8 on-chain limits on (same reading as onchainLimits.js; an unsupported value is reported there). */
 export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
@@ -61,18 +70,27 @@ export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0']
 export const paidMcpPreview = (env = process.env) => String(env.LEEWAY_PAID_MCP ?? '').trim().toLowerCase() === 'preview';
 /** True when LEEWAY_MANDATES=preview (same reading as mandates.js; an invalid value is reported there and counts as off). */
 export const mandatesOn = (env = process.env) => String(env.LEEWAY_MANDATES ?? '').trim().toLowerCase() === 'preview';
+/** True when LEEWAY_AGENT_SELF_STOP turns the agent's own stop tool on (1, on or true; anything else is off). */
+export const agentSelfStopOn = (env = process.env) => ['1', 'on', 'true'].includes(String(env.LEEWAY_AGENT_SELF_STOP ?? '').trim().toLowerCase());
 
+/**
+ * The flags that add tools (on-chain limits, paid MCP, mandates, the agent's own stop), taken from `env`: what a per-agent
+ * tool list or profile (agents.js) must be resolved with, so a registry agent sees the same flag-gated tools as the server.
+ */
+export const TOOL_FLAG_KEYS = ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_PAID_MCP', 'LEEWAY_MANDATES', 'LEEWAY_AGENT_SELF_STOP'];
+export const toolFlagEnv = (env = process.env) => Object.fromEntries(TOOL_FLAG_KEYS.filter((k) => env[k] != null).map((k) => [k, env[k]]));
 /** The tool catalogue and profiles for an environment (the on-chain limit tools exist only with the flag on). */
 export function catalogue(env = process.env) {
   const ol = onchainLimitsOn(env);
   const pm = paidMcpPreview(env);
   const md = mandatesOn(env) ? MANDATE_READ_TOOLS : [];
-  const all = [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])];
+  const ss = agentSelfStopOn(env) ? SELF_STOP_TOOLS : [];
+  const all = [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : []), ...ss];
   return {
     all,
     profiles: {
-      readonly: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : [])],
-      payments: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])],
+      readonly: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : []), ...ss],
+      payments: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : []), ...ss],
       full: all,
     },
   };
@@ -98,9 +116,11 @@ export function resolveTools(env = process.env) {
     const names = rawTools.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
     const off = names.filter((n) => !ALL.includes(n) && ONCHAIN_LIMIT_TOOLS.includes(n));
     const offMd = names.filter((n) => !ALL.includes(n) && MANDATE_READ_TOOLS.includes(n));
-    const unknown = names.filter((n) => !ALL.includes(n) && !ONCHAIN_LIMIT_TOOLS.includes(n) && !MANDATE_READ_TOOLS.includes(n));
+    const offSs = names.filter((n) => !ALL.includes(n) && SELF_STOP_TOOLS.includes(n));
+    const unknown = names.filter((n) => !ALL.includes(n) && !ONCHAIN_LIMIT_TOOLS.includes(n) && !MANDATE_READ_TOOLS.includes(n) && !SELF_STOP_TOOLS.includes(n));
     if (off.length) errors.push(`LEEWAY_TOOLS names ${off.join(', ')}, which exist${off.length > 1 ? '' : 's'} only with LEEWAY_ONCHAIN_LIMITS=spend-permissions`);
     if (offMd.length) errors.push(`LEEWAY_TOOLS names ${offMd.join(', ')}, which exists only with LEEWAY_MANDATES=preview`);
+    if (offSs.length) errors.push(`LEEWAY_TOOLS names ${offSs.join(', ')}, which exists only with LEEWAY_AGENT_SELF_STOP=1`);
     if (unknown.length) errors.push(`LEEWAY_TOOLS has unknown tool name${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')} (valid: ${ALL.join(', ')})`);
     if (!names.length) errors.push('LEEWAY_TOOLS is set but lists no tool');
     const tools = errors.length ? [] : ALL.filter((n) => names.includes(n));

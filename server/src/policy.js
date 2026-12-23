@@ -231,6 +231,13 @@ const HOUR_MS = 60 * 60 * 1000;
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 // the longest stop reason kept (stop switch, stopSpending): defined here, before the ledger is first read
 export const STOP_REASON_MAX = 160;
+// the agent's own stop (stop_spending, LEEWAY_AGENT_SELF_STOP=1; selfstop.js): the `by` of a stop the agent wrote through the
+// MCP tool. Its reason is the agent's text: wherever a stop is shown (deny reasons, my_budget, stop --status, doctor, Telegram
+// /status) it carries AGENT_REASON_LABEL, so it never reads as Leeway's
+export const AGENT_STOP_BY = 'agent';
+export const AGENT_REASON_LABEL = '[agent-written, not from Leeway]';
+const agentReasonShown = (r) => (r ? `${AGENT_REASON_LABEL} "${r}"` : `${AGENT_REASON_LABEL} no reason given`);
+const stopShown = (s) => (s.by === AGENT_STOP_BY ? { by: s.by, reason: agentReasonShown(s.reason), agentWritten: true } : { by: s.by, reason: s.reason });
 const round = (n) => Number(n.toFixed(6));
 // Budget sums compared exactly (1.6.x, Circle nanopayments): spends of a fraction of a cent add up with float error
 // (0.1 + 0.2 > 0.3), which refused spends that fit a budget exactly. When every term is a whole number of micro-dollars
@@ -783,7 +790,7 @@ function ingest(c, line, off = 0, end = 0) {
   // it names); a resume is kept with its proof, which spendStop checks against the owner key or Telegram chat in force
   if (e?.kind === 'spend_stop') {
     const until = typeof e.until === 'string' && Number.isFinite(Date.parse(e.until)) ? new Date(Date.parse(e.until)).toISOString() : null;
-    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...tgTag(e.tg) });
+    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...tgTag(e.tg), ...(e.notified === true && { notified: true }) });
     c.valid++; c.last = e; return;
   }
   // a revoke that passed a stop without the owner (takeStopRevoke, red team R2-4): counted per stop, under the ledger lock
@@ -2024,7 +2031,7 @@ function stopIn(c, now) {
   // a stop the copies outside the state folder hold that this ledger no longer has (cut back or rebuilt to before it, and
   // then perhaps accepted by an owner-state reset): it still holds. Resuming restores it in the ledger first (resumeSpending)
   const lost = stopCopies().filter((x) => !(x.until && t >= Date.parse(x.until)) && !c.stops.some((s) => s.seq === x.seq && s.hash === x.hash));
-  if (lost.length) { const x = lost.sort((a, b) => b.seq - a.seq)[0]; return { since: x.at, lastAt: x.at, seq: x.seq, hash: x.hash, by: x.by, reason: x.reason, until: x.until, count: live.length + 1, fromCopy: true }; }
+  if (lost.length) { const x = lost.sort((a, b) => b.seq - a.seq)[0]; return { since: x.at, lastAt: x.at, seq: x.seq, hash: x.hash, ...stopShown(x), until: x.until, count: live.length + 1, fromCopy: true }; }
   if (!live.length) return null;
   const last = live[live.length - 1];
   const timed = live.every((s) => s.until);
@@ -2032,7 +2039,11 @@ function stopIn(c, now) {
   // P2-1, R2-5): here the stop holds, but a process with another configuration (the bot token, no owner key loaded yet,
   // the unkeyed opt-out) may treat spending as resumed. Reported, never obeyed
   const unv = c.resumes.filter((r) => r.upTo >= last.seq && r.seq > r.upTo && c.stops.some((s) => s.seq === r.upTo && s.hash === r.upToHash)).at(-1);
-  return { since: live[0].at, lastAt: last.at, seq: last.seq, hash: last.hash, by: last.by, reason: last.reason, until: timed ? live.map((s) => s.until).sort().at(-1) : null, count: live.length, ...(lifted >= 0 && { resumedUpTo: lifted }), ...(unv && { unverifiedResume: { seq: unv.seq, at: unv.at, by: unv.by, via: unv.proof?.via ?? 'unsigned', upTo: unv.upTo, why: rejectedWhy(unv) } }) };
+  // the agent's own stop (stop_spending) never hides why someone else stopped: the latest stop in force not written by the
+  // agent is the one shown (seq, hash and lastAt stay the latest stop's: the one a resume names)
+  const shown = live.findLast((s) => s.by !== AGENT_STOP_BY) ?? last;
+  const byAgent = live.filter((s) => s.by === AGENT_STOP_BY).length;
+  return { since: live[0].at, lastAt: last.at, seq: last.seq, hash: last.hash, ...stopShown(shown), until: timed ? live.map((s) => s.until).sort().at(-1) : null, count: live.length, ...(byAgent && { byAgent }), ...(lifted >= 0 && { resumedUpTo: lifted }), ...(unv && { unverifiedResume: { seq: unv.seq, at: unv.at, by: unv.by, via: unv.proof?.via ?? 'unsigned', upTo: unv.upTo, why: rejectedWhy(unv) } }) };
 }
 // why this process does not accept a resume (stopIn's unverifiedResume)
 function rejectedWhy(r) {
@@ -2170,6 +2181,59 @@ export function claimResumeAnnouncements(now = Date.now()) {
     const at = new Date().toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'resume_announced', upTo: Math.max(...rs.map((r) => r.seq)) });
     return rs.map((r) => resumeView(c2, r));
+  });
+}
+
+/*
+ * The agent's own stop (MCP tool stop_spending, only with LEEWAY_AGENT_SELF_STOP=1; selfstop.js): an agent that suspects a
+ * prompt injection freezes spending, and only the owner lifts it (the same spend_resume as every stop: there is no tool for
+ * it). It can only tighten:
+ *  - nothing is written while the stop in force already covers it (untimed, or lifting itself no earlier than this one
+ *    would): a repeated call changes nothing and notifies nobody;
+ *  - it never shortens or lifts a stop: spendStop keeps every stop in force (the latest end wins, an untimed one wins over
+ *    all), and the copies outside the state folder are only replaced by a stop that lasts at least as long;
+ *  - more than AGENT_STOP_WRITES_MAX agent stops in an hour (an agent extending a timed stop a minute at a time): the next
+ *    one is written untimed, after which every call is a no-op;
+ *  - `notified` in the entry says whether the owner is told: at most AGENT_STOP_NOTIFY_MAX agent stops an hour, decided
+ *    under the ledger lock so every process sharing the ledger agrees.
+ * The reason is the agent's text: agentReasonText neutralises what a chat app would turn into a command, a link or a
+ * mention, and every place that shows it labels it (stopShown).
+ */
+export const AGENT_STOP_NOTIFY_MAX = 3;
+export const AGENT_STOP_WRITES_MAX = 10;
+export const AGENT_STOP_WINDOW_MS = HOUR_MS;
+export const AGENT_STOP_MAX_MINUTES = 7 * 24 * 60;
+/** The agent's stop reason as written to the ledger: one line, at most STOP_REASON_MAX characters, nothing a chat renders as a command, link or mention. */
+// (red team R1 B-2..B-4) every control (C0 and C1) and line or paragraph separator becomes a space and every format
+// character (bidi marks and overrides incl. U+061C, zero-width, tags) is dropped before anything is stored; every
+// double-quote mark becomes ' so the text cannot seem to close the label's quotes; every full stop (ASCII before a letter or
+// digit, IDN and IPs included; the full-width, ideographic and halfwidth ones always) becomes U+2024; # and a $ before a
+// letter (hashtags, cashtags) are swapped for look-alikes
+const AGENT_QUOTES_RE = /["\u00ab\u00bb\u201c-\u201f\u2033\u2036\u275d\u275e\u2e42\u301d-\u301f\uff02]/g;
+export const agentReasonText = (s) => stopText(String(s ?? '').slice(0, 4096).replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/\p{Cf}/gu, ''), 4 * STOP_REASON_MAX)
+  .replace(/[/\uff0f]/g, '\u2215').replace(/[\\\uff3c]/g, '\u2216').replace(/@/g, '\uff20').replace(/[`\uff40]/g, "'").replace(/[<\uff1c]/g, '\u2039').replace(/[>\uff1e]/g, '\u203a')
+  .replace(AGENT_QUOTES_RE, "'").replace(/[#\uff03]/g, '\u266f').replace(/\$(?=\p{L})/gu, '\uff04')
+  .replace(/[\uff0e\u3002\uff61\ufe52]/g, '\u2024').replace(/\.(?=[\p{L}\p{N}])/gu, '\u2024').slice(0, STOP_REASON_MAX).trim();
+export function selfStopSpending({ reason = '', minutes = null, agentId = null } = {}, now = Date.now()) {
+  const why = agentReasonText(reason);
+  const t = new Date(now).getTime();
+  const at = new Date(t).toISOString();
+  const asked = Number(minutes) > 0 ? new Date(t + Math.min(Number(minutes), AGENT_STOP_MAX_MINUTES) * 60_000).toISOString() : null;
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const c = readLog();
+    const before = stopIn(c, t);
+    const recent = c.stops.filter((s) => s.by === AGENT_STOP_BY && Date.parse(s.at) <= t && t - Date.parse(s.at) < AGENT_STOP_WINDOW_MS);
+    const capped = Boolean(asked) && recent.length >= AGENT_STOP_WRITES_MAX;
+    const until = capped ? null : asked;
+    if (before && (!before.until || (until && Date.parse(until) <= Date.parse(before.until)))) return { written: false, stop: before, asked: { until } };
+    const notified = recent.filter((s) => s.notified).length < AGENT_STOP_NOTIFY_MAX;
+    const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: AGENT_STOP_BY, ...(why && { reason: why }), ...(until && { until }), ...agentTag(agentId), ...(notified && { notified: true }) });
+    if (HWM_ON) {
+      const copy = stopCopies().filter((x) => !(x.until && t >= Date.parse(x.until))).sort((a, b) => (a.until ? Date.parse(a.until) : Infinity) - (b.until ? Date.parse(b.until) : Infinity)).at(-1);
+      if (!copy || (copy.until && (!until || Date.parse(until) >= Date.parse(copy.until)))) writeStopCopies(logFile, { seq: e.seq, hash: e.hash, at, by: AGENT_STOP_BY, reason: why, until });
+    }
+    return { written: true, seq: e.seq, hash: e.hash, at, until, reason: why, notified, ...(capped && { capped: true }), unnotified: recent.filter((s) => !s.notified).length, before, stop: stopIn(sync(), t) };
   });
 }
 
@@ -3610,7 +3674,7 @@ export function agentBudget(agent = null, now = Date.now()) {
     // the owner's active budget sessions this agent may pay under (x402 only), with what each has left
     sessions: activeSessionsFor(c, claims, agent, now),
     // the stop switch: while it holds nothing can be spent, whatever the numbers above say
-    ...(() => { const st = stopIn(c, now); return st ? { stopped: { since: st.since, by: st.by, ...(st.reason && { reason: st.reason }), until: st.until, note: stopReason(st) }, effectiveRemainingUsd: 0 } : {}; })(),
+    ...(() => { const st = stopIn(c, now); return st ? { stopped: { since: st.since, by: st.by, ...(st.reason && { reason: st.reason }), ...(st.agentWritten && { reasonWrittenBy: 'agent' }), ...(st.byAgent && { stopsByAgent: st.byAgent }), until: st.until, note: stopReason(st) }, effectiveRemainingUsd: 0 } : {}; })(),
   };
 }
 // Active sessions as my_budget shows them: the terms and what is left, nothing the agent could use to widen one. Only

@@ -93,6 +93,9 @@ export const ENV_ONLY = {
   LEEWAY_AGENTS_FILE: 'the agent registry path is env-only: a config file cannot point at another registry',
   LEEWAY_UPSTREAMS_FILE: 'the MCP spend firewall upstreams file is env-only: a config file cannot point at another tool mapping',
   LEEWAY_AGENT_ID: 'the stdio agent identity is env-only: a config file cannot switch agents',
+  // the agent's own stop tool (selfstop.js): it changes the tool list the client sees (on) and takes a tighten-only tool
+  // away (off), so neither is a writable file's call
+  LEEWAY_AGENT_SELF_STOP: 'the agent self-stop tool (stop_spending) is env-only: set LEEWAY_AGENT_SELF_STOP in the MCP client config env',
   // LEEWAY_POLICY_FILE names the policy file (policyfile.js); it can only tighten anyway, but which reviewed file is in
   // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
   // switch off
@@ -291,6 +294,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_OTEL_ENDPOINT', 'LEEWAY_OTEL_HEADERS', 'LEEWAY_OTEL_INCLUDE_MEMO', 'LEEWAY_OTEL_SERVICE_NAME', 'LEEWAY_OTEL_TIMEOUT_MS',
   // unattended mode (execute.js): on-only in a config file
   'LEEWAY_UNATTENDED',
+  // the agent's own stop tool (selfstop.js): env-only (ENV_ONLY)
+  'LEEWAY_AGENT_SELF_STOP',
   // first payments to new recipients (policy.js): tighten-only in a config file; allowance pins (approvalpins.js): an
   // untrusted file can only narrow the environment's pins
   'LEEWAY_NEW_RECIPIENT', 'LEEWAY_APPROVE_ALLOW',

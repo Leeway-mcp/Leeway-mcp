@@ -297,7 +297,8 @@ const PAYMENTS = READONLY.size + ['x402_pay', 'wallet_info', 'approval_status', 
 const profDesc = sj.packages?.[0]?.environmentVariables?.find((v) => v.name === 'LEEWAY_PROFILE')?.description ?? '';
 check(`server.json LEEWAY_PROFILE counts match profiles.js (readonly ${READONLY.size}, payments ${PAYMENTS}, full ${FULL.length})`, profDesc.includes(`readonly (${READONLY.size} `) && profDesc.includes(`payments (${PAYMENTS}:`) && profDesc.includes(`full (${FULL.length},`), profDesc);
 // flag-gated tools: the on-chain limit tools (LEEWAY_ONCHAIN_LIMITS) and x402_mcp_pay (LEEWAY_PAID_MCP=preview) and list_mandates (LEEWAY_MANDATES=preview, 1.6.0)
-check('every tool in tools.js is in the full profile', [...TOOLS].every((t) => FULL.includes(t) || ['onchain_limits', 'revoke_onchain_permission', 'x402_mcp_pay', 'list_mandates'].includes(t)));
+// and stop_spending (LEEWAY_AGENT_SELF_STOP=1)
+check('every tool in tools.js is in the full profile', [...TOOLS].every((t) => FULL.includes(t) || ['onchain_limits', 'revoke_onchain_permission', 'x402_mcp_pay', 'list_mandates', 'stop_spending'].includes(t)));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
