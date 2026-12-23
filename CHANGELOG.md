@@ -4,7 +4,7 @@
 
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
-Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). On the `next/1.9.0-owner-first` branch, built on 1.8.0 (`feat/wallet-presets-on-170`); the version fields say 1.9.0. Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.
+Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). On the `next/1.9.0-owner-first` branch, built on 1.8.0 (`feat/wallet-presets-on-170`); the version fields say 1.9.0. Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). Built again on the rewritten `main` history as `release/1.9.0-main`, with the stop switch, watch, agent self-stop, circuit breaker, allowance watchdog and alerts, OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.
 
 #### The owner is a person
 
@@ -59,6 +59,82 @@ Not on npm; the release date is not set (2026-12-XX above is a placeholder for t
 - The agent-as-owner case is bounded, not closed. An agent that goes first (runs `setup` before Leeway's first start) is the owner, labelled "confirmed (first start)". An agent that can read the bot token of a Telegram owner chat anchored before its key can compute the confirmation a press makes. Isolation is the boundary for both (docs/ISOLATION.md).
 - Probation is 1.9.0 behaviour: an older Leeway (1.8.x) started on the same state folder gives a key on probation its full power, including any loosening it confirmed, while it runs; 1.9.0 puts it back on probation at its next start. Deleting the trust file makes a confirmed key unconfirmed again.
 - An agent with a shell as the owner's OS user can still read the wallet key or roll the state back (Limit Bench P8, P5). Only isolation bounds that. Rolling it back includes moving the state folder away and running `setup` itself, which ends a probation: loud while the ledger head copies outside the state folder remain (`LEDGER WENT BACKWARDS` at every start, `✗ ledger head` and a `!` owner trust row in `doctor`, or a first-start WARNING for a new ledger path), silent once it deletes them too.
+
+#### Stop switch and live watch
+
+From `feat/next-stop` (`dafeb953`, after red team rounds R1 and R2), brought into 1.9.0 on `release/1.9.0-main`. Docs: [docs/STOP.md](docs/STOP.md), [docs/WATCH.md](docs/WATCH.md).
+
+**Added**
+- **`leeway-mcp stop [--reason <text>] [--for 30m|2h|1d]`**: one command refuses every payment and transaction the agent can make through Leeway, in every Leeway process on the ledger (the agent wallet tools, x402 and MPP, Leeway Firewall, the MCP spend firewall) at its next decision, with no restart. Anyone may stop; no passphrase. `--for` makes the stop lift itself. `stop` and `stop --status` run even when `config.env` is invalid.
+- **`leeway-mcp resume`**: only the owner lifts a stop. With an owner key, only `resume` in your own terminal, signed with the owner key. Without an owner key: `/resume` in the Telegram owner chat, or an unsigned `resume` with `LEEWAY_UNKEYED_OWNER=agent-can-approve`. Every resume is announced on the owner channels, also one written while no server ran (announced by the next server to start, within 24 hours).
+- **`leeway-mcp stop --status [--json]`**: exit 0 not stopped, 3 stopped, 4 stopped but the ledger holds a resume this process does not accept (with the reason), 5 the ledger fails verification or went backwards.
+- **Telegram owner chat: `/stop <reason>`, `/status`, `/resume`.** With an owner key the chat can stop but not resume. A command older than two minutes is ignored, a `/resume` sent before the stop it would lift is refused, and each message is acted on once.
+- The stop is checked at every layer: the policy decision (`deny`, naming the stop), the gate, an owner approval where it is used (under the ledger lock), and the signer right before every signature. An approval given before the stop is not used up: it works again after you resume, if it has not expired.
+- **Revokes while stopped:** only an allowance set to zero passes. An ERC-20 `approve(spender, 0)` on a token Leeway knows and a Permit2 `approve(token, spender, 0, expiration)` pass without you when priced at $1 or less with the fee, when the allowance is not already 0, at most 10 per stop and each token and spender once. `approve(spender, 0)` on a contract Leeway does not know waits for your approval. Anything else is refused while stopped.
+- With the default ledger path the stop in force is also kept in two files outside the state folder, so a ledger cut back to before the stop still reads as stopped.
+- `doctor` shows a `✗ stop switch` row and exits 1 while stopped (`doctor --health` only warns). `my_budget` returns `stopped` and `effectiveRemainingUsd: 0`. The stop reason is labelled as the stopper's own words everywhere it is shown. Stop notifications from the CLI are limited to 3 in any 10 minutes.
+- A stop or resume written before the first server start does not count as a used ledger: a new install is not put on probation by it.
+- **`leeway-mcp watch [--json] [--since 2h|today|all] [--no-color] [--no-follow]`**: a live view in the terminal of what Leeway decides (paid, parked, denied, stopped, resumed, your approval decisions, spend radar pauses), what is left of today's budget after each payment, and a status line with the budget bar, the stop state and the hash chain. Read-only: it never writes a file and never takes the ledger lock. On probation it shows the limits the server enforces, not the ones set in the environment.
+- `server/scripts/demo-one-budget.mjs` and `server/scripts/demo-watch.mjs`: one budget across two wallets and one stop for both, in two panes for filming.
+
+#### Agent self-stop: `stop_spending` (off by default)
+
+From `feat/next-selfstop` (`67ba7b67`, red team R1). Docs: [docs/AGENT_SELF_STOP.md](docs/AGENT_SELF_STOP.md).
+
+**Added**
+- **The MCP tool `stop_spending`, only with `LEEWAY_AGENT_SELF_STOP=1`** in the MCP client config env (env only: a `config.env` file can neither turn it on nor off). An agent that suspects a prompt injection freezes spending itself; it writes the same stop as `leeway-mcp stop`, and only you resume it. No tool resumes, shortens or lifts a stop.
+- It can only tighten: a call while the stop in force already covers it writes nothing, and a shorter stop never shortens a longer one. `for` (`30m`, `2h`, `1d`) is at most 7 days; one that cannot be read gives a stop until you resume. After 10 agent stops in an hour the next one is untimed.
+- Its reason is kept to 160 characters on one line, with what a chat app would turn into a command, a link or a mention neutralised, and it is shown labelled `[agent-written, not from Leeway]`. The owner is told at most 3 times an hour.
+- **Tool count:** without the flag nothing changes: `full` 36, `payments` 32, `readonly` 26 tools, and naming `stop_spending` in `LEEWAY_TOOLS` is a configuration error. With the flag every profile has one more (37 / 33 / 27), registry agents included.
+
+#### Circuit breaker (off by default)
+
+From `feat/next-breaker` (`c57fd74c`, red team R1). Docs: [docs/BREAKER.md](docs/BREAKER.md).
+
+**Added**
+- **`LEEWAY_BREAKER=on`**: Leeway pulls the stop switch by itself (the stop is `by: breaker`) and tells you when one of four signals, read from the hash-chained ledger, crosses its threshold: `outflow` (more than 50% of the daily limit paid in 15 minutes), `failed_payments` (3 paid x402 or MPP requests to one merchant whose authorization was sent but the merchant failed, in 30 minutes), `new_payees` (3 payments in 60 minutes to counterparties never paid before that the agent chose on its own), `denials` (15 refused attempts in 10 minutes). Each threshold and window is a setting (`LEEWAY_BREAKER_*`), and `LEEWAY_BREAKER_SIGNALS` narrows which signals may trip it.
+- Only you lift a breaker stop, like any other. Only evidence written after your last resume of a breaker stop counts.
+- A config file can only turn the breaker on and make it trip sooner. An invalid `LEEWAY_BREAKER` value is a configuration error and the breaker counts as on (fail closed).
+- `doctor`: a `circuit breaker` row (off, or on with its thresholds and the channels it tells). An x402 or MPP payment whose authorization was sent but the merchant failed is recorded with `outcome: "failed"`.
+
+#### Allowance watchdog and allowance alerts (alerts off by default)
+
+From `feat/next-allowances` (`92fada1c`) and `feat/next-allowance-alerts` (`b02fc237`, red team R1). Docs: [docs/ALLOWANCES.md](docs/ALLOWANCES.md).
+
+**Added**
+- **`leeway-mcp allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json]`**: every ERC-20 and Permit2 allowance the agent wallet (or any address) still has open, read from the chain, each rated (critical, high, medium, low) with the exact revoke to run through Leeway's gate. Read-only: it signs nothing and writes nothing. Exit 3 when a row says REVOKE, 2 when something could not be read, 0 otherwise, 1 for a usage or configuration error.
+- **`LEEWAY_ALLOWANCE_ALERTS=on`**: a Leeway server (stdio, HTTP or the MCP gateway) runs the same reads for the agent wallet every 15 minutes and sends a card to the Telegram owner chat when a new risky allowance appears, with a **Revoke** button that sets it to 0 (`approve(spender, 0)`) through the normal gate: simulated, checked against your policy, and sent to you for approval if the policy asks. Slack, Discord, email and the approval webhook get the same text without a button. In team mode only a registered approver may press Revoke. A config file can only turn alerts on.
+
+#### Agent key in the OS keystore
+
+From `feat/next-keystore` (`f1f34440`, red team R1). Docs: [docs/KEYSTORE.md](docs/KEYSTORE.md).
+
+**Added**
+- **`LEEWAY_AGENT_KEY_STORE=os`** keeps the agent key in the operating system's keystore instead of the plain `agent-key.json`: Windows DPAPI (current user), the macOS login Keychain, the Linux Secret Service. Leeway runs the OS's own tool without a shell; no new package. `init-wallet` creates the key straight in the keystore.
+- **`leeway-mcp key status [--json] | import --from-file <path> [--delete-source] | export --to-file <path> | remove`**. `export` and `remove` are owner actions, asked in a terminal.
+- `doctor` and `scan` recognise the keystore; `scan` reports an agent key in a plain file as LW406 (low).
+
+#### `leeway-mcp isolate` (opt-in)
+
+From `feat/next-isolate` (`9027a9fc`, red team R1). Docs: [docs/ISOLATE.md](docs/ISOLATE.md).
+
+**Added**
+- **`leeway-mcp isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--dry-run] ...`** runs the Leeway server in a hardened Docker container or as its own OS user, in HTTP mode with a generated agent token, and points your MCP client at it. It prints every file it will write, every command it will run and the client entry it will change, then asks; `--dry-run` stops after the plan, and without a terminal it does nothing unless `--yes` is given. `isolate --undo` goes back to stdio.
+- Nothing is isolated by default. `doctor`'s isolation row reads the isolate record and suggests the command when it sees no isolation.
+
+#### `leeway-mcp try --gateway`
+
+From `feat/next-try-gateway` (`6b8cfa0b`). Docs: [docs/TRY.md](docs/TRY.md#one-budget-across-two-wallets-try---gateway).
+
+**Added**
+- **`leeway-mcp try --gateway [--fast] [--json] [--keep]`**: an offline scripted demo of the MCP spend firewall and the stop switch. An agent with a $10 daily limit splits $4 sends across two wallet MCP servers; the third send is parked because the budget counts every wallet behind the gateway, and one `leeway-mcp stop` freezes both.
+
+#### On-chain receipts page (site)
+
+From `feat/proof-onchain` (`87d5613b`).
+
+**Added**
+- `site/receipts.html`: real x402 payments an agent made through Leeway on Base and Robinhood Chain mainnet. The browser reads every receipt from a public RPC and decodes the token transfer itself (sender, recipient, amount, block). It loads only the site's own scripts. Linked from every page's footer and listed in the sitemap.
 
 #### x402 in USDG on Robinhood Chain
 
