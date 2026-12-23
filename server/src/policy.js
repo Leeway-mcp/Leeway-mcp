@@ -2065,7 +2065,8 @@ function rejectedWhy(r) {
   return 'its owner signature does not verify under the owner key here; a process with another owner key may accept it';
 }
 /** The stop's reason as the owner's tools show it: text whoever stopped wrote, labelled as such (not from Leeway). */
-export const stopReasonLabel = (s) => (s?.reason ? `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"` : '');
+// an agent stop's reason (stop_spending) already carries AGENT_REASON_LABEL (stopShown): shown once, not labelled twice
+export const stopReasonLabel = (s) => (!s?.reason ? '' : s.agentWritten ? `reason: ${s.reason}` : `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"`);
 /** The one-line reason a stopped spend carries. */
 export const stopReason = (s) => `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (\`leeway-mcp resume\` in the owner's terminal, or /resume in the Telegram owner chat)`;
 /**
@@ -2259,6 +2260,8 @@ export const agentReasonText = (s) => stopText(String(s ?? '').slice(0, 4096).re
   .replace(/[\uff0e\u3002\uff61\ufe52]/g, '\u2024').replace(/\.(?=[\p{L}\p{N}])/gu, '\u2024').slice(0, STOP_REASON_MAX).trim();
 export function selfStopSpending({ reason = '', minutes = null, agentId = null } = {}, now = Date.now()) {
   const why = agentReasonText(reason);
+  // `now` is never the agent's: the stop_spending tool has no time argument (tools.js, selfstop.js take the clock), so the
+  // stop switch's future-date clamp (red team R2 I-3, stopSpending) is not needed here, and the tests move `now` forward
   const t = new Date(now).getTime();
   const at = new Date(t).toISOString();
   const asked = Number(minutes) > 0 ? new Date(t + Math.min(Number(minutes), AGENT_STOP_MAX_MINUTES) * 60_000).toISOString() : null;

@@ -722,7 +722,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const sp = typeof ledger.spendStop === 'function' ? ledger.spendStop() : null;
   // (with --health a warning: a stopped server is still healthy, and a container restart would not lift the stop anyway)
   // the reason is the stopper's own text (an agent can stop too): labelled, never shown as Leeway's (red team R1)
-  const spWhy = sp?.reason ? `; reason given by ${sp.by} (their words, not Leeway's): "${sp.reason}"` : '';
+  // an agent stop's reason (stop_spending) already carries its agent-written label (policy.js stopShown): not labelled twice
+  const spWhy = !sp?.reason ? '' : sp.agentWritten ? `; reason: ${sp.reason}` : `; reason given by ${sp.by} (their words, not Leeway's): "${sp.reason}"`;
   // a Telegram resume this process cannot check (no bot token here): processes that hold the token may be paying (red team R1 P2-1)
   // `doctor --health` (the container health check) only warns: a stopped server is healthy, and a failing check would make
   // the orchestrator restart it in a loop
