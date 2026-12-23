@@ -39,6 +39,20 @@ const list = (name) => {
   }
   return out;
 };
+/**
+ * The LEEWAY_DENYLIST entry that denies counterparty `who` (canonical), or null. A host entry denies the host and every
+ * subdomain of it, on a label boundary: "evil.example" denies "pay.evil.example" but not "notevil.example" (before
+ * 1.5.4 only the exact host was denied, so a subdomain of a denied merchant was paid: round 1, report 74). 0x addresses,
+ * IP addresses and grant scopes match exactly. Over-denying is the safe side, so there is no public-suffix guard.
+ */
+export function deniedBy(who, list = policy.denylist) {
+  const w = String(who ?? '');
+  if (!w) return null;
+  if (list.includes(w)) return w;
+  if (/^0x/.test(w) || w.startsWith('[') || w.includes(':') || /^\d{1,3}(\.\d{1,3}){3}$/.test(w)) return null;
+  return list.find((e) => e && !/^0x/.test(e) && !e.startsWith('[') && !e.includes(':') && w.endsWith(`.${e}`)) ?? null;
+}
+const deniedWhy = (who, e) => (e === who ? `${who} is on the denylist` : `${who} is on the denylist (a subdomain of ${e})`);
 // "api.example.com=5,0xabc...=20" -> { 'api.example.com': 5, '0xabc...': 20 }. Names are normalised, and a name
 // given twice (or in two spellings: case, trailing dot, port) keeps the LOWEST budget. A malformed entry is a
 // configuration error (the server refuses to start), never silently dropped.
@@ -2412,9 +2426,9 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
 
   if (!(valueUsd >= 0)) deny('value must be a non-negative number');
   if (flagged) deny('counterparty is flagged as malicious');
-  if (who && policy.denylist.includes(who)) deny(`${who} is on the denylist`);
+  { const e = who && deniedBy(who); if (e) deny(deniedWhy(who, e)); }
   // whoever really receives the value (x402 pay-to, token transfer recipients, allowance spenders)
-  for (const p of new Set(parties.map(normCounterparty))) if (p && p !== who && policy.denylist.includes(p)) deny(`${p} is on the denylist`);
+  for (const p of new Set(parties.map(normCounterparty))) { const e = p && p !== who && deniedBy(p); if (e) deny(deniedWhy(p, e)); }
   // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
   // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
   // every from and to of every traced transfer and the spenders that receive rights (a plain revoke's spender is left
@@ -3222,7 +3236,7 @@ function newGrantRecord({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent =
   const swap = SWAP_SCOPE_RE.exec(who);
   if (swap && !CHAINS[swap[1]]) throw new Error(`unknown chain "${swap[1]}" in swap grant scope`);
   if (!swap && !COUNTERPARTY_RE.test(who)) throw new Error(`counterparty must be a merchant host, a 0x address or kyberswap:<chain>:<sellTokenAddress>, got "${counterparty}"`);
-  if (policy.denylist.includes(who) || (swap && policy.denylist.includes('kyberswap'))) throw new Error(`${swap ? 'kyberswap' : who} is on the denylist`);
+  if (deniedBy(who) || (swap && policy.denylist.includes('kyberswap'))) throw new Error(swap ? 'kyberswap is on the denylist' : deniedWhy(who, deniedBy(who)));
   // recipient screening: a grant for a listed address could never cover anything (the policy denies it): refused here
   const listed = screenReasons([who]);
   if (listed.length) throw new Error(`no grant: ${listed[0]}`);
@@ -3429,7 +3443,7 @@ function newSessionRecord({ merchants, budgetUsd, perPaymentUsd, hours, maxPayme
   const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
   if (!pats.length) throw new Error('a session needs at least one merchant host (--merchant api.example.com, a comma list, or *.api.example.com)');
   if (pats.length > SESSION_MAX_MERCHANTS) throw new Error(`a session covers at most ${SESSION_MAX_MERCHANTS} merchants`);
-  for (const p of pats) if (!p.startsWith('*.') && policy.denylist.includes(normCounterparty(p))) throw new Error(`${normCounterparty(p)} is on the denylist`);
+  for (const p of pats) { const h = normCounterparty(p.startsWith('*.') ? p.slice(2) : p), e = deniedBy(h); if (e) throw new Error(deniedWhy(h, e)); }
   if (!(total > 0)) throw new Error('session budget must be a positive USD value');
   if (total > maxUsd) throw new Error(`session budget $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
   if (!(per > 0 && per <= total)) throw new Error('per-payment cap must be positive and at most the session budget');
