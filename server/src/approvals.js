@@ -290,8 +290,11 @@ const BUDGET_REASONS = [
   /\bdoe?s? not cover this payment:/i, /^spend radar pause:/i, /^(session|grant) \S+ no longer covers/i, /^other spends in flight changed the decision$/i,
   /^within micro-payment allowance|^moves no priced value|^within all limits|^covered by /i,
 ];
-// the comparable form of a reason or warning: one line, numbers as #, 0x words kept exactly
-const effectKey = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').split(/(0x[0-9a-fA-F]+)/).map((p, i) => (i % 2 ? p.toLowerCase() : p.replace(/\d[\d,]*(\.\d+)?/g, '#'))).join('').replace(/\s+/g, ' ').trim().slice(0, 240);
+// the comparable form of a reason or warning: one line, numbers as #, 0x words kept exactly, and per-request ids (a
+// 16+ character word of letters and digits, such as an MPP challenge id, which is new on every request) as ~. The
+// approval binds the parameters themselves, so an id never stands for a changed recipient or amount here
+const ONE_TIME_ID = /[A-Za-z0-9_-]{16,}/g;
+const effectKey = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').split(/(0x[0-9a-fA-F]+)/).map((p, i) => (i % 2 ? p.toLowerCase() : p.replace(ONE_TIME_ID, (w) => (/\d/.test(w) && /[A-Za-z]/.test(w) ? '~' : w)).replace(/\d[\d,]*(\.\d+)?/g, '#'))).join('').replace(/\s+/g, ' ').trim().slice(0, 240);
 const effectKeys = (xs) => [...new Set((Array.isArray(xs) ? xs : []).map(effectKey).filter(Boolean))].slice(0, 24);
 // what a request was parked for (execute.js gate passes the same list it parks with)
 const parkReasons = (reasons) => (Array.isArray(reasons) ? reasons : []).filter((r) => !BUDGET_REASONS.some((re) => re.test(String(r))));

@@ -75,6 +75,15 @@ const status = (id) => A.getApproval(id);
   const used = await run(p, 30, 'OK', id);
   check('the approval is still used when only the remaining daily budget changed', used.ok === true && used.approvedBy === id, used.out);
 }
+// 3b. a warning that carries a per-request id (an MPP challenge id is new on every request) is the same warning
+{
+  const p = mk();
+  const a = await run(p, 30, 'OK', undefined, ['MPP preview: usdc charge, challenge l2loOj91FBOX0N8KGLUdn5Ee']);
+  const id = a.out.approval_id;
+  approve(id);
+  const used = await run(p, 30, 'OK', id, ['MPP preview: usdc charge, challenge 6gyxYemXI4kTIrEPMjkH68Uv']);
+  check('a warning that differs only in a per-request id uses the approval', used.ok === true && used.approvedBy === id, used.out);
+}
 // 4. controls: the hard cap still denies with an approval; an approval for other params is refused, not re-parked
 {
   const p = mk();
