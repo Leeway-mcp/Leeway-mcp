@@ -228,6 +228,8 @@ else {
   out.write('\n');
   say('demo', `the wallets received: ${WALLETS.map((w) => `${w} ${transcript.received[w]} send${transcript.received[w] === 1 ? '' : 's'}`).join(', ')}`);
   say('demo', `${refused.length ? `${refused.length} outside request(s) refused` : 'nothing left this machine'} · ${KEEP ? `state kept in ${dir}` : transcript.state.removed ? 'throwaway folder removed' : `could not remove ${dir}`}`);
-  say('demo', C.dim('your own setup: npx -y leeway-mcp init, then leeway-mcp upstream add'));
+  // owner key first, as `leeway-mcp try` ends (try.js): `setup`, run by the person, not the wizard alone
+  say('demo', C.dim('your own setup, owner key first: npx -y leeway-mcp setup (yourself,'));
+  say('demo', C.dim('in your own terminal), then leeway-mcp upstream add'));
 }
 process.exit(transcript.state.removed === false && !KEEP ? 1 : 0);

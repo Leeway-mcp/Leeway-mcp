@@ -93,6 +93,7 @@ check('B: the third $4 on payments-b is "parked for the owner", with Leeway\'s r
 check('B: one daily total line: $8.00 of $10.00 across wallet-a and payments-b', has(/^ {2}leeway +today \$8\.00 of \$10\.00 · wallet-a \$8\.00 · payments-b \$0\.00 · 1 parked$/), B.stdout);
 check('B: the stop line, then a refusal on each wallet with "spending is stopped"', has(/^ {2}owner +leeway-mcp stop --reason ".+" +■ STOPPED$/) && has(/^ {2}agent +(wallet-a|payments-b)__send +\$1 .*■ refused$/, 2) && has(/^ {2}leeway +spending is stopped/, 2), B.stdout);
 check('B: the end says what the wallets received and that nothing left the machine', has(/the wallets received: wallet-a 2 sends, payments-b 0 sends/) && has(/nothing left this machine · throwaway folder removed/), B.stdout);
+check('B: the end points at `setup` (owner key first), not the wizard alone', has(/^ {2}demo +your own setup, owner key first: npx -y leeway-mcp setup \(yourself,$/) && !/leeway-mcp init\b/.test(B.stdout), B.stdout);
 check('B: it says it is an offline demo on testnet USDC', /offline demo, testnet USDC/.test(B.stdout) && !/mainnet/i.test(B.stdout));
 const Bc = run(['--gateway', '--fast'], { FORCE_COLOR: '1' });
 check('B: FORCE_COLOR gives colour', Bc.status === 0 && ESC.test(Bc.stdout));

@@ -198,6 +198,6 @@ At the end the demo prints how many sends each wallet actually received (`wallet
 - **Approval channels.** Telegram, Slack, Discord and email are not contacted. The approval text is the one they would show.
 - **Settlement.** Nothing reaches a chain or a facilitator.
 - **Reputation.** The GoPlus answer is the demo's ("not flagged"), not a lookup.
-- **Your own setup.** For that, run `leeway-mcp init` (the setup wizard) and `leeway-mcp doctor`.
+- **Your own setup.** For that, run `npx -y leeway-mcp setup` yourself, in your own terminal, before the agent has a shell (the wizard, the owner key and its pin in your MCP client configs, then `doctor`; available from 1.9.0). On an earlier version: `leeway-mcp init` (the setup wizard), `leeway-mcp owner-key init` and `leeway-mcp doctor`.
 
 A hosted, testnet-only sandbox is still a later idea on the [roadmap](ROADMAP.md#later-ideas-).
