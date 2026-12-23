@@ -43,7 +43,7 @@ const stubFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => (/^http:\/\/(127\.0\.0\.1|localhost):/.test(typeof input === 'string' ? input : input?.url ?? String(input)) ? realFetch(input, init) : stubFetch(input, init));
 
 const { startPaidMcpServer, requirement } = await import('./fixtures/paid-mcp-server.mjs');
-const { payMcpTool, pinsForTest, challengeFromResult, serverUrlProblem } = await import('../src/paidmcp.js');
+const { payMcpTool, pinsForTest, challengeFromResult, serverUrlProblem, pinReasons } = await import('../src/paidmcp.js');
 const { BATCH_REFUSAL } = await import('../src/execute.js');
 const { contextFor, createServer } = await import('../src/tools.js');
 const { decide } = await import('../src/approvals.js');
@@ -443,6 +443,16 @@ console.log('— approvals used out of order');
   await c2.close();
   await srv2.close();
   delete process.env.LEEWAY_PAID_MCP;
+}
+
+/* ---------- one server, one pin: a trailing dot is the same host (Round 1 report 61) ---------- */
+console.log('— host spellings');
+{
+  const ASSET = '0x036cbd53842c5426634e7929541ec2318f3dcf7e', at = new Date().toISOString();
+  const pins = { v: 2, payTo: { '|merchant.example': { payTo: PAY_TO, at } }, price: { '|merchant.example|weather|base-sepolia|0x036cbd53842c5426634e7929541ec2318f3dcf7e': { amount: '10000', scheme: 'exact', at } } };
+  const reasons = (serverUrl) => pinReasons({ scope: '', serverUrl, tool: 'weather', payTo: '0x6666666666666666666666666666666666666666', atomic: 50000n, chain: 'base-sepolia', asset: ASSET, pins });
+  check('pins: a changed pay-to and a raised price give two reasons for https://merchant.example/', reasons('https://merchant.example/mcp').length === 2, JSON.stringify(reasons('https://merchant.example/mcp')));
+  check('pins: the same server spelled with a trailing dot (merchant.example.) or in upper case finds the same pins', reasons('https://merchant.example./mcp').length === 2 && reasons('https://MERCHANT.example../mcp').length === 2, JSON.stringify(reasons('https://merchant.example./mcp')));
 }
 
 await agentClient.close();
