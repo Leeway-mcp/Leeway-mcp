@@ -52,6 +52,7 @@ export const STEPS = [
   "node test/rt154-revoke-readonly-ledger.js",
   "node test/grant-race.js",
   "node test/reservations.js",
+  "node test/reservation-claims-copy.js",
   "node test/hold-day-boundary.js",
   "node test/round1-grant-caps.js",
   "node test/x402.js",

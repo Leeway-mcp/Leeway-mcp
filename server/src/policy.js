@@ -3911,7 +3911,9 @@ function claimsDoc() {
   let d;
   try { d = JSON.parse(text); } catch { throw claimsUnreadable('it is not valid JSON (a write that stopped in the middle, or an edit)'); }
   if (!d || typeof d !== 'object' || !Array.isArray(d.claims) || (d.converted != null && !Array.isArray(d.converted)) || (d.sentReservations != null && !Array.isArray(d.sentReservations))) throw claimsUnreadable('it does not hold a list of reservations');
-  return { claims: d.claims.filter((x) => x && typeof x === 'object'), converted: (d.converted ?? []).filter((x) => x && typeof x.id === 'string'), sentReservations: (d.sentReservations ?? []).filter((x) => x && isReservationId(x.id) && Number.isFinite(x.sentAt)) };
+  // a ledger reservation (R…) is counted from the ledger only (reservationClaims): a copy in this file (one written before
+  // the fix below) is never read as a claim
+  return { claims: d.claims.filter((x) => x && typeof x === 'object' && !isReservationId(x.id)), converted: (d.converted ?? []).filter((x) => x && typeof x.id === 'string'), sentReservations: (d.sentReservations ?? []).filter((x) => x && isReservationId(x.id) && Number.isFinite(x.sentAt)) };
 }
 /** Why the reservations file stops spending (it is there but cannot be read), or null. */
 function claimsProblem() {
@@ -3965,7 +3967,9 @@ function writeClaims(claims, converted, sentReservations) {
   const marks = sentReservations.filter((x) => t - x.sentAt < SENT_MARK_KEEP_MS);
   const tmp = `${claimsFile}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ claims: claims.filter((x) => !x.journal), ...(kept.length && { converted: kept }), ...(marks.length && { sentReservations: marks }) })); // journalled spends live in their own file
+    // journalled spends live in their own file, ledger reservations in the ledger: callers pass readClaims(), which holds
+    // both, and a copy here was counted a second time (and after its settlement) until its `until`
+    fs.writeFileSync(tmp, JSON.stringify({ claims: claims.filter((x) => !x.journal && x.reservation !== true && !isReservationId(x.id)), ...(kept.length && { converted: kept }), ...(marks.length && { sentReservations: marks }) }));
     renameRetry(tmp, claimsFile);
   } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
 }
