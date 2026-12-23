@@ -413,6 +413,38 @@ check('flag unset: off', (await payMcpTool(ctx, { serverUrl: srv.url, tool: 'wea
   check('AJ-7: a config file (even trusted) cannot turn LEEWAY_PAID_MCP_LOCAL on', loc.LEEWAY_PAID_MCP_LOCAL === undefined);
 }
 
+/* ---------- an owner approval of older terms, used after a newer approval moved the pins (Round 1 report 58: already
+   refused since 1.5.4; this keeps it so) ---------- */
+console.log('— approvals used out of order');
+{
+  process.env.LEEWAY_PAID_MCP = 'preview';
+  const B = '0x7777777777777777777777777777777777777777';
+  const st2 = { amount: '10000', payTo: PAY_TO };
+  const srv2 = await startPaidMcpServer(st2);
+  const c2 = await clientFor(srv2.url);
+  const pay2 = async (approvalId) => payMcpTool(ctx, { serverUrl: srv2.url, tool: 'weather', args: {}, accepts: challengeFromResult(await c2.callTool({ name: 'weather', arguments: {} })).paymentRequired.accepts, approvalId });
+  const pins2 = () => { const host = new URL(srv2.url).host, p = pinsForTest(); return { payTo: Object.entries(p.payTo).filter(([k]) => k.endsWith(`|${host}`)).map(([, v]) => v.payTo), price: Object.entries(p.price).filter(([k]) => k.includes(`|${host}|weather|`)).map(([, v]) => v.amount) }; };
+  const first = await pay2();
+  check('out of order: the first payment pins the pay-to and price', first.status === 'authorized' && pins2().payTo.join() === PAY_TO && pins2().price.join() === '10000', `${first.status} ${JSON.stringify(pins2())}`);
+  st2.amount = '20000';
+  const older = await pay2();
+  decide(older.approval_id, 'approve', 'test-owner');      // approved, not used yet
+  Object.assign(st2, { amount: '30000', payTo: B });
+  const newer = await pay2();
+  decide(newer.approval_id, 'approve', 'test-owner');
+  const newerPaid = await pay2(newer.approval_id);
+  check('out of order: the newer approval pays and moves the pins', older.status === 'pending_approval' && newer.status === 'pending_approval' && newerPaid.status === 'authorized' && pins2().payTo.join() === B && pins2().price.join() === '30000', `${newerPaid.status} ${JSON.stringify(pins2())}`);
+  Object.assign(st2, { amount: '20000', payTo: PAY_TO });
+  const olderPaid = await pay2(older.approval_id);
+  // the pay-to switch back is new since the older approval was given (approvals.js, the 1.5.4 reason-drift check): not used
+  check('out of order: the older approval is not used (the switch back is new since it was approved), the pins stay where the newer approval put them', olderPaid.status === 'pending_approval' && /approval \w+ was not used: new since it was approved: paid MCP pay-to switch/.test(why(olderPaid)) && pins2().payTo.join() === B && pins2().price.join() === '30000', `${olderPaid.status} ${why(olderPaid)} ${JSON.stringify(pins2())}`);
+  const again = await pay2();
+  check('out of order: the older terms again, without an approval, park as a pay-to switch', again.status === 'pending_approval' && /pay-to switch/.test(why(again)), `${again.status} ${why(again)}`);
+  await c2.close();
+  await srv2.close();
+  delete process.env.LEEWAY_PAID_MCP;
+}
+
 await agentClient.close();
 await srv.close();
 if (failed) { console.log(`\n${failed} paid MCP check(s) failed`); process.exit(1); }
