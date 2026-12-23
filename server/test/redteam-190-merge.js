@@ -88,6 +88,10 @@ const APPLY = `
   const st = cli(E, 'stop', '--status', '--json');
   let j = null; try { j = JSON.parse(st.stdout); } catch { /* */ }
   check('probation: a resume entry the key signed, written without the trust, lifts nothing where the trust applies (stop --status exit 4, stopped, unverified resume says probation)', w.written === true && st.status === 4 && j?.stopped === true && /probation/.test(JSON.stringify(j?.unverified_resume ?? '')), `exit ${st.status} ${st.stdout.slice(0, 400)} ${st.stderr.slice(-200)} ${JSON.stringify(w).slice(0, 200)}`);
+  // doctor applies no owner state of its own: its stop row judges the resume with the trust a server applies (RT1-2)
+  const dr = cli(E, 'doctor');
+  const drOut = `${dr.stdout}${dr.stderr}`;
+  check('probation: doctor shows the stop row too (the resume the key on probation signed is not taken as a lift)', /stop switch/.test(drOut) && /UNVERIFIED RESUME|spending STOPPED/.test(drOut) && /probation/.test(drOut.slice(drOut.indexOf('stop switch'), drOut.indexOf('stop switch') + 900)), drOut.slice(drOut.indexOf('stop switch') - 20, drOut.indexOf('stop switch') + 600) || drOut.slice(-600));
 }
 
 /* ---------- approvals.js consume(): a use the stop refuses releases the probation claim it took ---------- */

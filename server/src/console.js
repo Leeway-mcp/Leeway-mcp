@@ -39,7 +39,8 @@ import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
 import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
-import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF } from './ownertrust.js';
+import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
+import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
 import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 import { otelSettings, otelSourceEnv, otelStats, readOtelStatus, otelActiveSettings } from './otel.js';
@@ -720,7 +721,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else if (!rch.length) warn('spend radar', `on, but no channel: alerts are only visible in \`leeway-mcp radar\`, radar_alerts and /dashboard/radar${refused.length ? ` (refused: ${refused.join('; ')})` : ''}`, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID, Slack, Discord, email or an https LEEWAY_APPROVAL_WEBHOOK to be pinged');
   else ok('spend radar', `alerts to ${rch.join(' + ')} · max ${rc.maxAlertsPerHour}/h${rc.digestHour != null ? ` · digest ${String(rc.digestHour).padStart(2, '0')}:00 UTC` : ''} · ${rc.pauseOn.length ? `pause on ${rc.pauseOn.length === RADAR_RULES.length ? 'all rules' : rc.pauseOn.join(', ')} (${rc.pauseMin} min)` : 'alerts only, never blocks'}`);
   // the stop switch (leeway-mcp stop, Telegram /stop): a ✗ row while it holds, so doctor exits 1 (docs/STOP.md)
-  const sp = typeof ledger.spendStop === 'function' ? ledger.spendStop() : null;
+  // judged with the owner trust a server on this state folder applies (red team 1.9.0 pass 1, RT1-2): doctor applies no
+  // owner state, so the probation of the owner key in force is switched on here, in memory, for this one read; a resume
+  // signed with a key on probation then counts for nothing, as in every server (probation.js PROBATION_RESUME)
+  let spTrust = null;
+  if (ownerKeyConfigured() && !onProbation()) { try { spTrust = ownerTrust({ records: evaluateOwnerState().records }); } catch { spTrust = null; } }
+  const spScoped = Boolean(spTrust?.probation);
+  if (spScoped) setOwnerTrust(trustView(spTrust), { perTxUsd: () => 0, dailyProblem: () => null, telegramCounts: spTrust.telegramCounts === true });
+  let sp = null;
+  try { sp = typeof ledger.spendStop === 'function' ? ledger.spendStop() : null; } finally { if (spScoped) setOwnerTrust(null, null); }
   // (with --health a warning: a stopped server is still healthy, and a container restart would not lift the stop anyway)
   // the reason is the stopper's own text (an agent can stop too): labelled, never shown as Leeway's (red team R1)
   // an agent stop's reason (stop_spending) already carries its agent-written label (policy.js stopShown): not labelled twice
@@ -729,8 +738,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // `doctor --health` (the container health check) only warns: a stopped server is healthy, and a failing check would make
   // the orchestrator restart it in a loop
   // an owner key on probation (1.9.0) lifts no stop until it is confirmed (red team 1.9.0 pass 1, RT1-1)
-  let spProbation = false;
-  if (sp && ownerKeyConfigured()) { try { spProbation = Boolean(ownerTrust({ records: evaluateOwnerState().records })?.probation); } catch { /* the owner trust row says why */ } }
+  let spProbation = spScoped || onProbation();
+  if (sp && ownerKeyConfigured() && !spProbation && spTrust === null) { try { spProbation = Boolean(ownerTrust({ records: evaluateOwnerState().records })?.probation); } catch { /* the owner trust row says why */ } }
   if (sp?.unverifiedResume) (health ? warn : bad)('stop switch', `UNVERIFIED RESUME (${sp.unverifiedResume.via === 'telegram' ? 'Telegram' : sp.unverifiedResume.via}, ledger entry ${sp.unverifiedResume.seq} at ${String(sp.unverifiedResume.at).slice(0, 16).replace('T', ' ')} UTC): not accepted here (${sp.unverifiedResume.why ?? 'its proof does not count here'}); other Leeway processes may treat spending as RESUMED. Here the stop since ${sp.since.slice(0, 16).replace('T', ' ')} UTC still holds${spWhy}`, 'if you did not resume: run `leeway-mcp stop` again now; restart the servers so they load the owner key in force');
   else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: every spend is refused${spWhy}`, spProbation ? `the owner key is on probation, so it lifts no stop until it is confirmed (see the owner trust row and docs/STOP.md#who-can-resume)${sp.until ? '; this stop lifts itself at its end' : ''}; then \`leeway-mcp resume\` in your own terminal` : `when it is safe: \`leeway-mcp resume\` in your own terminal (owner key)${ownerKeyConfigured() ? '' : ', or /resume in the Telegram owner chat'}`);
   // the loss-rate circuit breaker (breaker.js, docs/BREAKER.md): pulls the stop switch by itself; off by default
