@@ -119,6 +119,36 @@ if (section('F5')) {
   check('F5: a file with no Leeway-looking entry: nothing named', plain.none && Array.isArray(plain.unmatched) && plain.unmatched.length === 0);
 }
 
+/* ---------- F6 (P4-3): the "version before 1.9.0" NOTE for ranges and partial pins, not only x.y.z ---------- */
+if (section('F6')) {
+  const { planConfigEdit, runSetup } = await import('../src/setup.js');
+  const ENV = { LEEWAY_OWNER_PUBKEY: 'MCowBQYDK2VwAyEAbV0lxkW9JzhVYzQUEw8pVt9i3JbVbq0f7yQnJ9vTjJ0=' };
+  const pin = (a, command = 'npx') => planConfigEdit(JSON.stringify({ mcpServers: { lw: { command, args: a } } }), { kind: 'mcpServers', env: ENV }).oldPins ?? [];
+  const fires = ['1.5.3', '1.5', '1', '^1.5.3', '~1.5.3', '1.5.3-beta.0', '1.9.0-rc.1', '1.x', '<2.0.0', '<=1.9', '>1.8.0', '~1', '^0.9.0', 'v1.8.1', '>=1.5'];
+  const quiet = ['1.9.0', '1.9', '^1.9.0', '~1.9.0', '>=1.9.0', '>1.8', '2', '2.x', '^2.0.0', 'latest', 'next', '*', 'x'];
+  const missF = fires.filter((v) => pin(['-y', `leeway-mcp@${v}`]).length !== 1);
+  check('F6: a pin or range that admits a version below 1.9.0 gets the NOTE (@1.5, @^1.5.3, @1.5.3-beta.0, ...)', missF.length === 0, `missing for: ${missF.join(', ')}`);
+  const missQ = quiet.filter((v) => pin(['-y', `leeway-mcp@${v}`]).length !== 0);
+  check('F6: a pin or range that cannot resolve below 1.9.0 (or a tag, or *) gets none', missQ.length === 0, `NOTE for: ${missQ.join(', ')}`);
+  // the range grammar itself: sets, hyphen ranges, || (an npx argument can hold them quoted)
+  const { rangeAdmitsBelow } = await import('../src/setup.js');
+  const table = [['>=1.5.0 <2.0.0', true], ['1.5.0 - 2.0.0', true], ['^1.9.0 || 1.5.x', true], ['>=1.9.0 <3', false], ['1.9.0 - 2.0.0', false], ['>=1.9.0 || >=2', false], ['>= 1.5', true], ['>2.0.0 <1.0.0', false], ['not a range', null], ['1.x.3', null]];
+  const admits = (r) => (typeof rangeAdmitsBelow === 'function' ? rangeAdmitsBelow(r, '1.9.0') : 'missing');
+  const wrong = table.filter(([r, want]) => admits(r) !== want);
+  check('F6: rangeAdmitsBelow: comparator sets, hyphen ranges, ||, an empty set, and what is not a range', wrong.length === 0, wrong.map(([r]) => `${r} -> ${admits(r)}`).join('; '));
+  check('F6: no pin at all: no NOTE', pin(['-y', 'leeway-mcp']).length === 0);
+  check('F6: an image tag :1.5 gets the NOTE; :1.9.0 and :latest do not', pin(['run', '-i', '--rm', '-e', 'LEEWAY_OWNER_PUBKEY', 'ghcr.io/leeway-mcp/leeway-mcp:1.5'], 'docker').length === 1 && pin(['run', '-i', '-e', 'LEEWAY_OWNER_PUBKEY', 'ghcr.io/leeway-mcp/leeway-mcp:1.9.0'], 'docker').length === 0 && pin(['run', '-i', '-e', 'LEEWAY_OWNER_PUBKEY', 'ghcr.io/leeway-mcp/leeway-mcp:latest'], 'docker').length === 0);
+  const exact = pin(['-y', 'leeway-mcp@1.5.3'])[0], range = pin(['-y', 'leeway-mcp@^1.5.3'])[0];
+  check('F6: the NOTE keeps the pin as written and says whether it is one version', exact?.version === '1.5.3' && exact.exact === true && range?.version === '^1.5.3' && range.exact === false, JSON.stringify({ exact, range }));
+  const dir = path.join(ROOT, 'f6-setup');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, '.mcp.json');
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp@^1.5.3'] } } }, null, 2));
+  const lines = [];
+  await runSetup({ ask: async () => 'n', out: (l) => lines.push(l), targets: [{ client: 'Claude Code', scope: 'project', kind: 'mcpServers', path: file }], wizard: async () => ({ written: true, clientEnv: ENV }), doctor: async () => ({ code: 0, text: 'doc' }), ownerState: () => null, isolation: () => ({}) });
+  check('F6: setup prints the NOTE for @^1.5.3: a range that can start a version before 1.9.0', /NOTE: "leeway" runs leeway-mcp@\^1\.5\.3, a range that can start a version before 1\.9\.0/.test(lines.join('\n')), lines.join('\n').slice(0, 600));
+}
+
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

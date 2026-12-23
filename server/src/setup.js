@@ -197,10 +197,90 @@ function unmatchedEntries(servers, matched) {
 }
 // an entry name or program as setup prints it: JSON-quoted, control characters escaped
 const q = (t) => JSON.stringify(String(t)).replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-// the version an entry pins (npx leeway-mcp@1.5.3, or an image tag :1.5.3), or null (hands-on review of the release
-// head, P4-3: an entry pinned before 1.9.0 runs without probation while the closing doctor is this version's)
-const pinnedVersion = (id) => { const m = /^leeway-mcp@(\d+\.\d+\.\d+)$/.exec(String(id?.pkg ?? '')) ?? /^ghcr\.io\/leeway-mcp\/leeway-mcp:v?(\d+\.\d+\.\d+)$/.exec(String(id?.pkg ?? '')); return m ? m[1] : null; };
-const below = (v, w) => { const a = v.split('.').map(Number), b = w.split('.').map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+// the version or range an entry pins (npx leeway-mcp@1.5.3, @1.5, @^1.5.3, an image tag :1.5.3), or null: no pin, a
+// dist-tag (latest, next), `*`, or an image digest without a tag (hands-on review of the release head, P4-3: an entry
+// pinned before 1.9.0 runs without probation while the closing doctor is this version's)
+const pinnedSpec = (id) => {
+  const pkg = String(id?.pkg ?? '');
+  const m = /^leeway-mcp@(.+)$/i.exec(pkg) ?? /^(?:ghcr\.io\/)?leeway-mcp\/leeway-mcp:(v?\d[\w.-]*)$/i.exec(pkg);
+  return m ? m[1].trim() : null;
+};
+// npm's range grammar, enough to tell whether a range admits a version below another (red-team 2 of 1.9.0, F6: only an
+// exact x.y.z got the NOTE, so @1.5, @^1.5.3 and @1.5.3-beta.0 did not). A range admits one when one of its `||` sets
+// has a lower bound below it (and is not empty): npx runs a version already in its cache when it satisfies the range, so
+// `^1.5.3` can start 1.5.4 long after 1.9.0 is out. Anything that does not parse (a tag, a URL) counts as no pin.
+const cmpVer = (a, b) => {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  if (a[3] === b[3]) return 0;
+  if (a[3] == null) return 1;
+  if (b[3] == null) return -1;
+  const x = a[3].split('.'), y = b[3].split('.');
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if (x[i] == null) return -1;
+    if (y[i] == null) return 1;
+    const nx = /^\d+$/.test(x[i]), ny = /^\d+$/.test(y[i]);
+    if (x[i] !== y[i]) return nx && ny ? (Number(x[i]) < Number(y[i]) ? -1 : 1) : nx ? -1 : ny ? 1 : x[i] < y[i] ? -1 : 1;
+  }
+  return 0;
+};
+const PART = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+// one comparator as {lo, loIn, hi, hiIn} (null: unbounded), or undefined when it does not parse
+function comparator(tok) {
+  const m = /^(<=|>=|<|>|=|\^|~>|~)?\s*(.*)$/.exec(tok);
+  const op = m[1] ?? '', p = PART.exec(m[2]);
+  if (!p) return undefined;
+  const wild = (x) => x == null || /^[xX*]$/.test(x);
+  const n = [p[1], p[2], p[3]].map((x) => (wild(x) ? null : Number(x)));
+  const known = n.findIndex((x) => x == null) === -1 ? 3 : n.findIndex((x) => x == null);
+  if (n.slice(known).some((x) => x != null)) return undefined; // 1.x.3
+  const pre = known === 3 ? p[4] ?? null : null;
+  const v = (a, b, c, r = null) => [a, b, c, r];
+  const floor = v(n[0] ?? 0, n[1] ?? 0, n[2] ?? 0, pre);
+  const next = known === 0 ? null : known === 1 ? v(n[0] + 1, 0, 0) : known === 2 ? v(n[0], n[1] + 1, 0) : null; // end of a partial
+  if (known === 0) return op === '<' || op === '>' ? { empty: true } : { lo: null, hi: null };
+  if (op === '>=') return { lo: floor, loIn: true, hi: null };
+  if (op === '>') return next ? { lo: next, loIn: true, hi: null } : { lo: floor, loIn: false, hi: null };
+  if (op === '<') return { lo: null, hi: floor, hiIn: false };
+  if (op === '<=') return next ? { lo: null, hi: next, hiIn: false } : { lo: null, hi: floor, hiIn: true };
+  if (op === '^') {
+    const hi = n[0] > 0 || known === 1 ? v(n[0] + 1, 0, 0) : (n[1] ?? 0) > 0 || known === 2 ? v(0, n[1] + 1, 0) : v(0, 0, n[2] + 1);
+    return { lo: floor, loIn: true, hi, hiIn: false };
+  }
+  if (op === '~' || op === '~>') return { lo: floor, loIn: true, hi: known === 1 ? v(n[0] + 1, 0, 0) : v(n[0], n[1] + 1, 0), hiIn: false };
+  return next ? { lo: floor, loIn: true, hi: next, hiIn: false } : { lo: floor, loIn: true, hi: floor, hiIn: true };
+}
+/** Whether npm range (or exact version) `spec` admits a version below `w` (x.y.z); null when `spec` is not a range. */
+export function rangeAdmitsBelow(spec, w) {
+  const target = [...w.split('.').map(Number), null];
+  const sets = String(spec ?? '').trim().split('||').map((x) => x.trim());
+  if (!sets.length || sets.some((x) => x === '') && sets.length > 1) return null;
+  let any = false;
+  for (const set of sets) {
+    const h = /^(\S+)\s+-\s+(\S+)$/.exec(set);
+    const toks = h ? [`>=${h[1]}`, `<=${h[2]}`] : set.replace(/(<=|>=|<|>|=|\^|~>|~)\s+/g, '$1').split(/\s+/);
+    let lo = null, loIn = true, hi = null, hiIn = true, empty = false;
+    for (const t of toks) {
+      const c = comparator(t);
+      if (c === undefined) return null;
+      if (c.empty) { empty = true; continue; }
+      if (c.lo && (!lo || cmpVer(c.lo, lo) > 0 || (cmpVer(c.lo, lo) === 0 && !c.loIn))) { lo = c.lo; loIn = c.loIn; }
+      if (c.hi && (!hi || cmpVer(c.hi, hi) < 0 || (cmpVer(c.hi, hi) === 0 && !c.hiIn))) { hi = c.hi; hiIn = c.hiIn; }
+    }
+    if (empty || (lo && hi && (cmpVer(lo, hi) > 0 || (cmpVer(lo, hi) === 0 && !(loIn && hiIn))))) continue;
+    // a range with no lower bound (<2.0.0) admits anything below; otherwise its lowest version must be below w
+    if (!lo || cmpVer(lo, target) < 0) any = true;
+  }
+  return any;
+}
+// a pin whose lowest version is below 1.9.0: {version: the spec as written, exact: whether it is one version}; `*`, x and
+// a range with no bound (>=0.0.0 included) are not pins
+const oldPin = (id) => {
+  const spec = pinnedSpec(id);
+  if (!spec || /^(\*|x|X|>=\s*0(\.0){0,2})$/.test(spec)) return null;
+  const below = rangeAdmitsBelow(spec, '1.9.0');
+  return below ? { version: spec, exact: /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(spec) } : null;
+};
+
 /**
  * What writing `env` into one client config changes. `text`: the file's content, or null when it does not exist; `create`:
  * add a Leeway entry when the file has none (or create the file). Returns {ok, why?, changed, before, after, entries
@@ -208,7 +288,7 @@ const below = (v, w) => { const a = v.split('.').map(Number), b = w.split('.').m
  * written), kept ({entry, key, value, warn}[]: the env keys an entry already has that setup keeps; `warn` says how one
  * loosens or redirects, keptRisk), envs ({entry: env}: each written entry's env after the change, what its client starts
  * with), tokenKept (entries that keep the bot token they have while setup writes a Telegram chat), oldPins ({entry,
- * version}[]: entries pinned to a version before 1.9.0), unmatched ({entry, why, command}[]: entries named leeway or
+ * version, exact}[]: entries pinned to a version, or a range that admits one, before 1.9.0), unmatched ({entry, why, command}[]: entries named leeway or
  * naming leeway-mcp that setup does not see as Leeway, and leaves alone)}. Only the Leeway
  * entries (matched by the package they run, scan-core.js leewayInfo) are touched; their other env keys, and every other
  * server, are kept, except the keys `drop` names ({entry: [keys]}).
@@ -238,8 +318,8 @@ export function planConfigEdit(text, { kind, env = {}, create = false, drop = {}
     const info = leewayInfo(s, id);
     if (info?.match === 'package' && !s.url) {
       entries.push(s.name);
-      const v = pinnedVersion(id);
-      if (v && below(v, '1.9.0')) oldPins.push({ entry: s.name, version: v });
+      const o = oldPin(id);
+      if (o) oldPins.push({ entry: s.name, ...o });
     }
   }
   const unmatched = unmatchedEntries(servers, entries);
@@ -415,7 +495,7 @@ export async function runSetup(io) {
     }
     for (const c of p.container ?? []) out(`  NOTE: ${c.why}.`);
     for (const r of p.pinReplaced) out(`  WARNING: "${r.entry}" pins another owner key now (${fpShort(r.from)}). If you did not pin that one yourself, something else did (the agent?): see docs/AGENT_PROOF.md.`);
-    for (const o of p.oldPins ?? []) out(`  NOTE: "${o.entry}" runs leeway-mcp@${o.version}, a version before 1.9.0: it has no probation and no owner trust labels, and the doctor below is ${VERSION ? `leeway-mcp ${VERSION}` : 'this version'}, not that version. To run what this setup checks, change the pin to leeway-mcp${VERSION ? `@${VERSION}` : ''} (or remove it).`);
+    for (const o of p.oldPins ?? []) out(`  NOTE: "${o.entry}" runs leeway-mcp@${o.version}, ${o.exact ? 'a version before 1.9.0' : 'a range that can start a version before 1.9.0 (npx runs a version already in its cache when it satisfies the range)'}: it has no probation and no owner trust labels, and the doctor below is ${VERSION ? `leeway-mcp ${VERSION}` : 'this version'}, not that version. To run what this setup checks, change the pin to leeway-mcp${VERSION ? `@${VERSION}` : ''} (or remove it).`);
     // the bot token (a secret) is never written: an entry without one starts with no Telegram owner chat, whatever the
     // wizard's chat id (hands-on review of the release head, P4-1)
     const chat = Boolean(env.LEEWAY_TELEGRAM_CHAT_ID);
