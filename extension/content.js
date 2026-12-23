@@ -49,6 +49,9 @@
   const MAX_WAITING = 5, ARM_MS = 600;
   const pending = [];
   let current = null; // the open card's ui
+  // when the last card closed: a page sees the click that closed it (it bubbles out to the host) and can send the next
+  // request at once, so a card shown within ARM_MS of the last one keeps Continue disabled for ARM_MS too
+  let lastClosed = 0;
   const waitingChanged = () => current?.waiting(pending.length);
   async function handle(id, payload) {
     let st = {};
@@ -181,6 +184,7 @@
     const finish = (d) => {
       if (finished) return;
       finished = true;
+      lastClosed = Date.now();
       if (onKey) document.removeEventListener('keydown', onKey, true);
       close();
       done(d);
@@ -213,7 +217,9 @@
           h('small', { class: 'foot' }, 'Checked locally · nothing was signed · ', h('span', null, 'See what you sign.')),
         ].filter(Boolean));
         document.addEventListener('keydown', onKey, true);
-        if (!arm) (bad ? reject : go).focus();
+        const soon = !arm && Date.now() - lastClosed < ARM_MS;
+        if (soon) { go.disabled = true; setTimeout(() => { if (!finished) go.disabled = false; }, ARM_MS); }
+        if (!arm) (bad || soon ? reject : go).focus();
         else {
           reject.disabled = go.disabled = true; // Escape still rejects
           setTimeout(() => { if (finished) return; reject.disabled = go.disabled = false; (bad ? reject : go).focus(); }, arm);
