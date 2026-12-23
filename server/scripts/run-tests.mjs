@@ -151,6 +151,7 @@ export const STEPS = [
   "node test/agent-self-stop.js",
   "node test/rt1-resume-wording.js",
   "node test/ux190-owner-ux.js",
+  "node test/setup-enter-pin.js",
   "node test/mandates-core.js",
   "node test/mandates.js",
   "node test/anchor.js",

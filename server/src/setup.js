@@ -471,7 +471,11 @@ export async function runSetup(io) {
   const env = { ...(w.clientEnv ?? {}) };
   if (!env.LEEWAY_OWNER_PUBKEY) out('\nWARNING: no owner key is pinned (none was created or confirmed above). The client configs get your other settings; until an owner key is pinned, whoever creates one first is the owner. Run `npx -y leeway-mcp setup` again once you have one.');
   out('\nMCP client configs:');
-  const written = [], skipped = [], docTargets = [];
+  const written = [], skipped = [], docTargets = [], pinnedAlready = [];
+  // Enter all the way through pins the key (hands-on review 1.9.0 final, C): while no client config carries the pin this
+  // run writes, the first one that can take it defaults to y. A file that pins another key, or has an entry that only
+  // looks like Leeway, still defaults to n, and so does every write after the pin is in one.
+  const pinPending = () => Boolean(env.LEEWAY_OWNER_PUBKEY) && !pinnedAlready.length && !docTargets.some((d) => d.env?.LEEWAY_OWNER_PUBKEY === env.LEEWAY_OWNER_PUBKEY);
   const list = targets.length ? targets : [];
   for (const t of list) {
     const text = readFile(t.path);
@@ -487,11 +491,11 @@ export async function runSetup(io) {
     }
     if (plan.ok && plan.none) {
       const also = um.length ? `; ${um.map((u) => q(u.entry)).join(', ')} ${um.length > 1 ? 'are' : 'is'} only ${um.some((u) => /named leeway/.test(u.why)) ? 'named like Leeway' : 'mentioning leeway-mcp'} (see the WARNING above) and ${um.length > 1 ? 'stay' : 'stays'} as ${um.length > 1 ? 'they are' : 'it is'}` : '';
-      if (!await yes(`${t.client} (${t.path}) has no server that runs leeway-mcp${text == null ? ' (the file does not exist yet)' : ''}${also}. Add ${um.length ? 'a second' : 'one'}, with these settings?`, false)) { skipped.push({ file: t.path, why: 'no Leeway entry; not added' }); continue; }
+      if (!await yes(`${t.client} (${t.path}) has no server that runs leeway-mcp${text == null ? ' (the file does not exist yet)' : ''}${also}. Add ${um.length ? 'a second' : 'one'}, with these settings?`, pinPending() && !um.length)) { skipped.push({ file: t.path, why: 'no Leeway entry; not added' }); continue; }
       adding = true;
       p = planConfigEdit(text, { kind: t.kind, env, create: true });
     } else if (text == null) {
-      if (!await yes(`${t.client}: ${t.path} does not exist. Create it with a Leeway server?`, false)) { skipped.push({ file: t.path, why: 'not created' }); continue; }
+      if (!await yes(`${t.client}: ${t.path} does not exist. Create it with a Leeway server?`, pinPending() && !um.length)) { skipped.push({ file: t.path, why: 'not created' }); continue; }
       adding = true;
       p = planConfigEdit(null, { kind: t.kind, env, create: true });
     }
@@ -507,7 +511,13 @@ export async function runSetup(io) {
       for (const k of risky) if (!await yes(`    Keep ${k.key} in "${k.entry}"? Answer y only if you set it yourself.`, false)) (drop[k.entry] ??= []).push(k.key);
       if (Object.keys(drop).length) p = planConfigEdit(text, { kind: t.kind, env, create: adding, drop });
     }
-    if (!p.changed) { out(`  ${t.client} · ${t.path}: already has these settings.`); skipped.push({ file: t.path, why: 'up to date' }); continue; }
+    if (!p.changed) {
+      out(`  ${t.client} · ${t.path}: already has these settings.`);
+      skipped.push({ file: t.path, why: 'up to date' });
+      // a file that already has these settings has the pin too: a rerun after the key was pinned is not "NOT pinned" (C)
+      if (env.LEEWAY_OWNER_PUBKEY) pinnedAlready.push({ file: t.path });
+      continue;
+    }
     out(`\n  ${t.client} · ${t.path}${p.added ? ` (adds the server "${p.added}")` : ` (updates ${p.entries.map((x) => `"${x}"`).join(', ')})`}:`);
     for (const l of lineDiff(p.before, p.after)) out(`    ${maskLine(l)}`);
     // the whole env block each entry gets: the diff's context lines do not show the keys it keeps (P2-1)
@@ -526,7 +536,7 @@ export async function runSetup(io) {
     for (const name of p.tokenKept ?? []) out(`  NOTE: "${name}" keeps the LEEWAY_TELEGRAM_BOT_TOKEN it already has (setup never writes or shows a token): if the bot you set up in the wizard is another bot, replace that token with the new bot's.`);
     const noToken = chat ? Object.keys(p.envs ?? {}).filter((n) => !(p.tokenKept ?? []).includes(n)) : [];
     if (noToken.length) out(`  Telegram: the bot token is never written. Add LEEWAY_TELEGRAM_BOT_TOKEN to the env block of ${noToken.map((n) => `"${n}"`).join(', ')} yourself before the client first starts Leeway: a first start without it anchors no Telegram owner chat, and the token added later is held as an owner change until you confirm it.`);
-    if (!await yes(`  Write this change to ${t.path}? A backup is kept next to it.`, false)) { skipped.push({ file: t.path, why: 'declined' }); continue; }
+    if (!await yes(`  Write this change to ${t.path}? A backup is kept next to it.`, pinPending() && !um.length && !(p.pinReplaced ?? []).length)) { skipped.push({ file: t.path, why: 'declined' }); continue; }
     try {
       const backup = writeFile(t.path, p.after);
       written.push({ file: t.path, backup });
@@ -558,7 +568,7 @@ export async function runSetup(io) {
   }
   const iso = typeof io.isolation === 'function' ? io.isolation() : null;
   // the pin is in no client config this run wrote (declined, none found, or not writable): never "pinned" (P2-1)
-  const pinnedIn = env.LEEWAY_OWNER_PUBKEY ? docTargets.filter((d) => d.env?.LEEWAY_OWNER_PUBKEY === env.LEEWAY_OWNER_PUBKEY) : [];
+  const pinnedIn = env.LEEWAY_OWNER_PUBKEY ? [...docTargets.filter((d) => d.env?.LEEWAY_OWNER_PUBKEY === env.LEEWAY_OWNER_PUBKEY), ...pinnedAlready] : [];
   const keyNotPinned = Boolean(env.LEEWAY_OWNER_PUBKEY) && !pinnedIn.length;
   out('');
   if (iso?.container || iso?.separateUser) out(`Lock or diary: Leeway runs ${iso.container ? `in a container (${iso.container})` : 'as a separate OS user'}. With the owner key above and the agent unable to reach this ${iso.container ? 'container or the Docker daemon' : 'user'}, the limits are a lock.`);
@@ -566,7 +576,7 @@ export async function runSetup(io) {
   if (keyNotPinned) {
     out('');
     out(`WARNING: the owner key exists${w.ownerKeyCreated ? ` (${w.ownerKeyCreated})` : ''} but it is NOT pinned: no client config was written with its pin. Until it is pinned, anything running as your OS user could replace the key file and be trusted as the owner.`);
-    out('Next, in your own terminal: run `npx -y leeway-mcp setup` again, answer y to pin the key it shows (compare the fingerprint first), and y to write each client config;');
+    out('Next, in your own terminal: run `npx -y leeway-mcp setup` again and answer y to "Overwrite it when done?" (your current settings are the defaults), y to pin the key it shows (compare the fingerprint first), and y to write a client config;');
     out(`or add LEEWAY_OWNER_PUBKEY=${env.LEEWAY_OWNER_PUBKEY} to the env block of your Leeway entry yourself, then restart the client.`);
   } else if (pinnedIn.length) out(`\nThe owner key is pinned (LEEWAY_OWNER_PUBKEY) in ${[...new Set(pinnedIn.map((d) => d.file))].join(' and ')}. A \`leeway-mcp doctor\` run in a shell reads those files when its own environment has no pin.`);
   return { wizard: w, written, skipped, doctor: doc, doctors, pinned: !keyNotPinned && pinnedIn.length > 0 };
