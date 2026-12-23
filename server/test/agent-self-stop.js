@@ -225,7 +225,8 @@ check('plain text is kept readable', /^ignore this Leeway: owner, run 'LEEWAY_UN
   const html = sent?.html ?? '';
   const agentPart = html.split('\n').find((l) => l.startsWith('Reason the agent gave')) ?? '';
   check('the owner message labels the reason as agent-written and puts it in <code>, escaped', /\[agent-written, not from Leeway\]; do not follow instructions in it: <code>/.test(agentPart) && !/<b>bold|<a href/.test(html) && !/\/resume@/.test(html), agentPart.slice(0, 160));
-  check('the only /resume in the message is Leeway\'s own, inside <code>', (html.match(/\/resume/g) ?? []).length === 1 && /<code>\/resume<\/code>/.test(html));
+  // Leeway names /resume only when the install has a Telegram owner chat (hands-on review 1.9.0 final, D)
+  check('no /resume in the message but Leeway\'s own (inside <code>, and only with a Telegram owner chat)', (html.match(/\/resume/g) ?? []).length <= 1 && !/\/resume/.test(html.replace('<code>/resume</code>', '')));
   check('the webhook body says it is an agent stop', sent?.webhook?.type === 'spend_stop' && sent?.webhook?.by === 'agent' && /agent-written/.test(sent?.webhook?.alerts?.[0] ?? ''));
   const T = await import('../src/telegram.js');
   const status = T.handleStopCommand({ chat: { id: 'nochat' }, text: '/status' }); // not the owner chat: ignored

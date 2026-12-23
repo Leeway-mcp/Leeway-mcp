@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
-import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, probationNotCounted, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag, telegramCanAttest, attestTelegram, ownerKeyFileWaiting } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, probationNotCounted, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag, telegramCanAttest, attestTelegram, ownerKeyFileWaiting, unkeyedOwnerActions } from './owner.js';
+import { resumeWays, NO_RESUME_WAY } from './stopadvice.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
@@ -2129,8 +2130,13 @@ export const stopReasonLabel = (s) => {
   if (kind === 'leeway') return `${OWN_REASON_LABEL}: ${s.reason}`;
   return `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"`;
 };
+/**
+ * The ways this process's owner can resume (stopadvice.js resumeWays): with an owner key the Telegram chat only stops (red
+ * team 1.9.0 pass 1, RT1-3); without one, only the ways this install has (hands-on review 1.9.0 final, D).
+ */
+export const resumeWaysHere = (fmt) => resumeWays({ keyed: ownerKeyConfigured(), optOut: unkeyedOwnerActions(), telegram: telegramCanAttest() && Boolean(String(process.env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim()) }, fmt);
 /** The one-line reason a stopped spend carries. */
-export const stopReason = (s) => `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (\`leeway-mcp resume\` in the owner's terminal${ownerKeyConfigured() ? ', signed with the owner key' : ', or /resume in the Telegram owner chat'})`; // with an owner key the Telegram chat only stops (red team 1.9.0 pass 1, RT1-3)
+export const stopReason = (s) => { const w = resumeWaysHere(); return `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (${w.length ? w.join(', or ') : `nothing on this install can resume it yet: ${NO_RESUME_WAY}`})`; };
 /**
  * Whether an action may still pass the gate while spending is stopped: only a revoke (an ERC-20 approve(spender, 0)
  * that grants nothing). Cutting allowances is what an owner wants during an incident; it still goes through every other check.

@@ -17,6 +17,21 @@ export const STOP_WAY_OUT = 'run `npx -y leeway-mcp setup` yourself on a fresh s
 /** Why `owner-key init` does not help here: Leeway already ran without an owner key, so a new one starts on probation. */
 export const NEW_KEY_PROBATION = 'an owner key created now (`leeway-mcp owner-key init`) starts on probation, because Leeway already ran on this state folder without one, and a key on probation lifts no stop';
 
+/** What the texts below say when nothing on the install can resume. */
+export const NO_RESUME_WAY = 'there is no owner key, no Telegram owner chat and no LEEWAY_UNKEYED_OWNER opt-out; see docs/STOP.md#who-can-resume';
+
+/**
+ * The ways the owner resumes, as the short texts the agent and the owner's chat see name them (policy.js stopReason,
+ * selfstop.js): only the ways this install has (hands-on review 1.9.0 final, D). An empty list: none (NO_RESUME_WAY).
+ *   keyed     an owner key is in force (the Telegram chat can stop, not resume)
+ *   optOut    the unkeyed opt-out is honoured          telegram   a Telegram owner chat this process trusts
+ *   cli, tg, terminal: how the command, the chat command and the terminal are written (plain text or HTML)
+ */
+export function resumeWays({ keyed = false, optOut = false, telegram = false } = {}, { cli = '`leeway-mcp resume`', tg = '/resume', terminal = "the owner's terminal" } = {}) {
+  if (keyed) return [`${cli} in ${terminal}, signed with the owner key`];
+  return [optOut && `${cli} in ${terminal}`, telegram && `${tg} in the Telegram owner chat`].filter(Boolean);
+}
+
 /**
  * The advice for a stop in force: {text, dead}. `dead`: nothing on this install can lift it before it lifts itself (or
  * ever, without `until`).

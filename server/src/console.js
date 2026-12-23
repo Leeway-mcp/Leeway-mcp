@@ -20,6 +20,7 @@ import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls, X402_USDC, pinSymbol } from './data.js';
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint, unkeyedOwnerActions, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
+import { resumeAdvice } from './stopadvice.js';
 import { configErrors, elicitSetting, mcpAppsSetting } from './config.js';
 import { checkDecisionPage } from './decisions.js';
 import { shownText } from './content.js';
@@ -769,8 +770,17 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // an owner key on probation (1.9.0) lifts no stop until it is confirmed (red team 1.9.0 pass 1, RT1-1)
   let spProbation = spScoped || onProbation();
   if (sp && ownerKeyConfigured() && !spProbation && spTrust === null) { try { spProbation = Boolean(ownerTrust({ records: evaluateOwnerState().records })?.probation); } catch { /* the owner trust row says why */ } }
+  // the fix line names only the ways this install has (stopadvice.js, as `leeway-mcp stop` says them; hands-on review 1.9.0
+  // final, D): an install with no owner key and no Telegram owner chat was told "(owner key), or /resume in the Telegram chat"
+  const spFix = () => {
+    let acc = null;
+    try { acc = evaluateOwnerState().accepted ?? null; } catch { acc = null; }
+    const telegram = Boolean(acc?.telegram) || Boolean(String(env.LEEWAY_TELEGRAM_BOT_TOKEN ?? '').trim() && String(env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim());
+    const a = resumeAdvice({ keyed: ownerKeyConfigured(), optOut: unkeyedOwnerActions(), telegram, anchoredUnkeyed: Boolean(acc) && acc.owner?.mode !== 'key', until: sp.until ?? null });
+    return a.dead ? a.text : `when it is safe: ${a.text.replace(/^Lift it/, 'lift it')}`;
+  };
   if (sp?.unverifiedResume) (health ? warn : bad)('stop switch', `UNVERIFIED RESUME (${sp.unverifiedResume.via === 'telegram' ? 'Telegram' : sp.unverifiedResume.via}, ledger entry ${sp.unverifiedResume.seq} at ${String(sp.unverifiedResume.at).slice(0, 16).replace('T', ' ')} UTC): not accepted here (${sp.unverifiedResume.why ?? 'its proof does not count here'}); other Leeway processes may treat spending as RESUMED. Here the stop since ${sp.since.slice(0, 16).replace('T', ' ')} UTC still holds${spWhy}`, 'if you did not resume: run `leeway-mcp stop` again now; restart the servers so they load the owner key in force');
-  else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: every spend is refused${spWhy}`, spProbation ? `the owner key is on probation, so it lifts no stop until it is confirmed (see the owner trust row and docs/STOP.md#who-can-resume)${sp.until ? '; this stop lifts itself at its end' : ''}; then \`leeway-mcp resume\` in your own terminal` : `when it is safe: \`leeway-mcp resume\` in your own terminal (owner key)${ownerKeyConfigured() ? '' : ', or /resume in the Telegram owner chat'}`);
+  else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: every spend is refused${spWhy}`, spProbation ? `the owner key is on probation, so it lifts no stop until it is confirmed (see the owner trust row and docs/STOP.md#who-can-resume)${sp.until ? '; this stop lifts itself at its end' : ''}; then \`leeway-mcp resume\` in your own terminal` : spFix());
   // the loss-rate circuit breaker (breaker.js, docs/BREAKER.md): pulls the stop switch by itself; off by default
   const bc = breakerConfig;
   if (!bc.enabled) ok('circuit breaker', 'off (LEEWAY_BREAKER=off, the default): spending stops only when you stop it');
