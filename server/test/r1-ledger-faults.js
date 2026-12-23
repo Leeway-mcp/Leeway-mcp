@@ -60,7 +60,16 @@ check('76: a file that is not a reservations list stops spending too', evaluate(
 fs.rmSync(claimsFile);
 const back = evaluate({ valueUsd: 1, merchant: 'shop.example' });
 check('76: once the owner moves the file away, spending resumes', back.decision === 'allow', JSON.stringify(back.reasons));
-check('report still adds up', report({}).spentUsd === 4.5, String(report({}).spentUsd));
+// a sent reservation written into the (unhashed) claims file by another process: converted into a spend with only the
+// fields record() writes, and an owner approval it names is kept only when the ledger shows that approval used
+const longAgo = Date.now() - 11 * 60 * 1000;
+const planted = { at: new Date(longAgo).toISOString(), valueUsd: 0.25, counterparty: 'shop.example', memo: 'x402 shop.example authorization sent; its outcome was not recorded by the paying process', approval: 'ABCDEF12', approvedBy: 'approval:ABCDEF12', confirmed: ['0x' + '99'.repeat(20)], journaled: 'P0123456789abcdef', safeTx: '0x' + '77'.repeat(32), claim: 'C00000000beef', pid: 1, sentAt: longAgo };
+fs.writeFileSync(claimsFile, JSON.stringify({ claims: [{ id: 'C00000000beef', usd: 0.25, who: 'shop.example', at: longAgo, pid: 1, until: Number.MAX_SAFE_INTEGER, sent: planted }] }));
+record({ valueUsd: 0, counterparty: 'shop.example', memo: 'any write converts it' });
+const conv = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').find((l) => l.includes('recorded from its reservation C00000000beef')) ?? 'null');
+check('a planted sent reservation becomes a spend, without the fields record() never writes', conv && conv.valueUsd === 0.25 && !('journaled' in conv) && !('safeTx' in conv), JSON.stringify(conv));
+check('... and without an owner approval the ledger never saw used', conv && !conv.approval && conv.approvedBy === 'policy' && !conv.confirmed, JSON.stringify(conv));
+check('report still adds up', report({}).spentUsd === 4.75, String(report({}).spentUsd));
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall ledger fault checks passed');

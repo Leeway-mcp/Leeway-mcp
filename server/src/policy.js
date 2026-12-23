@@ -3273,6 +3273,7 @@ export function releaseClaim(claim) {
  * add a spend, never an owner approval.
  */
 const SENT_RECORD_MS = CLAIM_MS;
+const SENT_FIELDS = new Set(['at', 'valueUsd', 'counterparty', 'memo', 'grant', 'session', 'mandate', 'funding', 'action', 'rules', 'meta', 'agentId', 'approvedBy', 'approval', 'sim', 'envDigest', 'screened', 'confirmed']);
 const CONVERTED_KEEP_MS = 7 * 24 * HOUR_MS;
 const sentHere = new Map(); // claim id -> 'inflight' (markSent) | 'unrecorded' (its record() failed), this process
 const undropped = new Set(); // sent reservations whose spend this process recorded but could not drop
@@ -3320,7 +3321,9 @@ function convertSent() {
       lockHeartbeat();
       let entry = null;
       if (!undropped.has(x.id)) {
-        const { sentAt, claim, pid, ...s } = x.sent;
+        // only the fields record() writes for a spend (spendSpec): nothing else in the file (a `journaled` id, a Safe
+        // settlement) reaches the ledger through a sent reservation
+        const s = Object.fromEntries(Object.entries(x.sent).filter(([k]) => SENT_FIELDS.has(k)));
         // a sent spec that cannot be read is still a spend: the reservation's own amount, time and counterparty
         const valid = Number.isFinite(s.valueUsd) && s.valueUsd >= 0 && Number.isFinite(Date.parse(s.at));
         const fields = valid ? s : { at: new Date(Number.isFinite(x.at) ? x.at : now).toISOString(), valueUsd: Number(x.usd) || 0, counterparty: x.who || '', memo: 'payment authorization sent; its outcome was not recorded (recorded from its reservation)', ...(x.grant && { grant: x.grant }), ...(x.session && { session: x.session }), ...(x.mandate && { mandate: x.mandate }), ...(x.agent != null && { agentId: x.agent }) };
