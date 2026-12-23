@@ -1,6 +1,6 @@
 # E2E · x402 in USDG on Robinhood Chain (first live payment)
 
-Status: **part of 1.9.0 (`next/1.9.0-owner-first`), not on npm yet.** Offline end to end against a recording of Robinhood Chain mainnet: **done** (`test/x402-usdg-e2e.js` and `scripts/e2e-usdg-live.mjs --mock`, both in `run-tests.mjs`). Read-only run against mainnet (`--live` of the test): **passed on 2026-12-21**, nothing broadcast. First live payment: **not done yet, an owner step** (below).
+Status: **part of 1.9.0 (`next/1.9.0-owner-first`), not on npm yet.** Offline end to end against a recording of Robinhood Chain mainnet: **done** (`test/x402-usdg-e2e.js` and `scripts/e2e-usdg-live.mjs --mock`, both in `run-tests.mjs`). Read-only run against mainnet (`--live` of the test): **passed on 2026-12-21**, nothing broadcast. First live payment: **done on 2026-12-21** (below): $0.008623 (8623 base units) to the merchant's pre-trade check, from a throwaway wallet under a $0.02 budget session, by `scripts/e2e-usdg-live.mjs --live` on `2b9c9a52` (all 15 checks passed), settled by the merchant's facilitator in Robinhood Chain block 143,520,070 (transaction `0x09b9cad89a1403beb72bc48217872b6930ae079cab6c5eed90cb98450fcead9c`, also on the site's [on-chain receipts page](https://leeway.icu/receipts.html)).
 
 ## The merchant's rules for Robinhood Chain, and where Leeway meets them
 
