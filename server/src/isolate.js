@@ -537,22 +537,21 @@ export async function planIsolate(args, io) {
   const sudo = mode === 'user' && io.uid !== 0;
   const cmd = (c, a, why, extra = {}) => ({ cmd: sudo && extra.root ? 'sudo' : c, args: sudo && extra.root ? [c, ...a] : a, why, ...extra });
   let launch = null;
+  let dockerMissing = null;
 
   if (mode === 'docker') {
     const docker = findOnPath('docker', { env: io.env, platform: io.platform, exists: io.exists });
-    if (!docker) {
-      return {
-        code: 2,
-        error: [
-          'Docker was not found on this PATH, so `isolate --mode docker` cannot run here. Nothing was changed.',
-          io.platform === 'win32' || io.platform === 'darwin'
-            ? '  Install Docker Desktop (https://docs.docker.com/desktop/), start it, open a new terminal and run this again.'
-            : '  Install Docker Engine with the Compose plugin (https://docs.docker.com/engine/install/), or use --mode user (systemd).',
-          '  Or run Leeway on another machine, or as another OS user: docs/ISOLATION.md.',
-          `  Until then Leeway keeps working as before (stdio, as your user): nothing about it changed. Guide: ${GUIDE}`,
-        ].join('\n'),
-      };
-    }
+    const install = [
+      io.platform === 'win32' || io.platform === 'darwin'
+        ? '  Install Docker Desktop (https://docs.docker.com/desktop/), start it, open a new terminal and run this again.'
+        : '  Install Docker Engine with the Compose plugin (https://docs.docker.com/engine/install/), or use --mode user (systemd).',
+      '  Or run Leeway on another machine, or as another OS user: docs/ISOLATION.md.',
+      `  Until then Leeway keeps working as before (stdio, as your user): nothing about it changed. Guide: ${GUIDE}`,
+    ];
+    // --dry-run prints the plan without Docker too (hands-on review 1.9.0 pre-final, P4-3): an owner deciding whether to
+    // install Docker sees what isolate would do; every other run refuses here
+    if (!docker && !args.flags.has('dry-run')) return { code: 2, error: ['Docker was not found on this PATH, so `isolate --mode docker` cannot run here. Nothing was changed.', ...install].join('\n') };
+    if (!docker) dockerMissing = ['NOTE: Docker was not found on this PATH. This is the plan isolate would run once it is installed; without --dry-run it refuses until then.', ...install];
     if (args.values.image && args.flags.has('build')) return { error: '--image and --build exclude each other', code: 1 };
     if (args.values.image && !IMAGE_RE.test(args.values.image)) return { error: `--image ${quoted(args.values.image, 80)} is not an image reference`, code: 1 };
     let build = null;
@@ -613,7 +612,7 @@ export async function planIsolate(args, io) {
   files.push({ path: path.join(dir, 'agent.env'), text: agentEnvText({ httpToken, url }), mode: 0o600, secret: true, what: `what an agent gets: LEEWAY_HTTP_TOKEN=${maskToken(httpToken)}, LEEWAY_MCP_URL=${url}` });
   if (client?.id === 'claude-code') notes.push('Claude Code rewrites ~/.claude.json while it runs: quit every Claude Code session before you confirm, or the change can be lost.');
   notes.push('The isolated server has its own state (new ledger, no wallet yet). Your old ~/.leeway-mcp folder and any agent key in it are not touched and stay readable by the agent: see "Your old wallet" in docs/ISOLATE.md.');
-  return { mode, port, dir, url, files, checks, steps, notes, client, carried, anchors, carryOwner, skipped, ownerState: st, httpToken, adminToken, launch,
+  return { mode, port, dir, url, files, checks, steps, notes, client, carried, anchors, carryOwner, skipped, ownerState: st, httpToken, adminToken, launch, ...(dockerMissing && { dockerMissing }),
     serverDoctor: mode === 'docker' ? `docker compose -f ${path.join(dir, 'docker-compose.yml')} run --rm leeway doctor` : 'leeway-owner doctor' };
 }
 
@@ -622,6 +621,7 @@ const showCmd = (c) => [c.cmd, ...c.args].map((a) => (/^[\w@%+=:,./\\{}-]+$/.tes
 export function planLines(p, { dryRun }) {
   const L = [];
   L.push(`leeway-mcp isolate: ${p.mode === 'docker' ? 'the server in a Docker container' : 'the server as its own OS user (systemd)'}${dryRun ? ' (dry run: nothing is changed)' : ''}`);
+  if (p.dockerMissing) L.push('', ...p.dockerMissing);
   L.push('', p.mode === 'docker' ? `Files it writes in ${p.dir} (mode 600 for the env files where the OS supports it):` : `Files it writes (root's, piped from memory; only agent.env goes to ${p.dir}):`);
   for (const f of p.files) L.push(`  ${(f.root ? f.path : path.basename(f.path)).padEnd(19)} ${f.what}\n${' '.repeat(22)}sha256 ${f.sha ?? sha256(f.text)}`);
   L.push('', 'Settings of the isolated server:');

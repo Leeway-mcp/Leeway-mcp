@@ -369,8 +369,14 @@ const runAsync = (args, env) => new Promise((ok) => {
   const o = r.stdout + r.stderr;
   check('CLI: `isolate --dry-run --client cursor` exits 0 and prints the plan', r.status === 0 && /Commands it runs, in order/.test(o) && /docker compose -p leeway-isolate -f - up -d leeway/.test(o), o.slice(-400));
   check('CLI: the dry run created no .leeway-mcp folder in the home', !fs.existsSync(leewayDir(home)));
-  const nod = spawnSync(process.execPath, ['src/index.js', 'isolate', '--dry-run'], { cwd: SERVER, env: childEnv(scratch(), { PATH: path.join(base, 'empty-bin') }), encoding: 'utf8', timeout: 60000 });
+  const nod = spawnSync(process.execPath, ['src/index.js', 'isolate'], { cwd: SERVER, env: childEnv(scratch(), { PATH: path.join(base, 'empty-bin') }), encoding: 'utf8', timeout: 60000 });
   check('CLI: no docker on PATH: exit 2 with guidance, no stack trace', nod.status === 2 && /Docker was not found/.test(nod.stderr) && !/at .*\.js:\d+/.test(nod.stderr), nod.stderr.slice(0, 300));
+  // P4-3 (hands-on review 1.9.0 pre-final): --dry-run prints the plan without Docker, says Docker is missing, changes nothing
+  const ndHome = scratch();
+  const ndr = spawnSync(process.execPath, ['src/index.js', 'isolate', '--dry-run', '--client', 'cursor'], { cwd: SERVER, env: childEnv(ndHome, { PATH: path.join(base, 'empty-bin') }), encoding: 'utf8', timeout: 60000 });
+  const ndo = ndr.stdout + ndr.stderr;
+  check('P4-3: no docker on PATH, `isolate --dry-run`: exit 0, the plan printed, with a note that Docker is missing and how to install it', ndr.status === 0 && /Commands it runs, in order/.test(ndo) && /docker compose -p leeway-isolate -f - up -d leeway/.test(ndo) && /Docker was not found on this PATH/.test(ndo) && /without --dry-run it refuses/.test(ndo) && /Install Docker/.test(ndo), ndo.slice(0, 400));
+  check('P4-3: that dry run created nothing in the home', !fs.existsSync(leewayDir(ndHome)));
   const h = spawnSync(process.execPath, ['src/index.js', 'isolate', '--help'], { cwd: SERVER, env: childEnv(scratch()), encoding: 'utf8', timeout: 60000 });
   check('CLI: `isolate --help` prints its usage', h.status === 0 && /usage: leeway-mcp isolate \[--mode docker\|user\]/.test(h.stdout) && /isolate --undo/.test(h.stdout));
   // The top-level help (index.js) and isolate.js USAGE list the same flags: `--build [--i-know]` and `--carry-owner` were missing from the first.
