@@ -119,10 +119,12 @@ export const rosterPayloadV2 = (r) => ({ t: ROSTER_V2, version: Number(r.version
 
 export const fingerprint = (b64) => { try { return sha256(Buffer.from(String(b64).trim(), 'base64')).toUpperCase().slice(0, 16).match(/../g).join(':'); } catch { return '?'; } };
 
-function publicKeyOf(b64) {
+// `canonical`: an approver key must be the canonical SPKI DER byte for byte, as team.js parsePublic requires (red team round 1, 39)
+function publicKeyOf(b64, { canonical = true } = {}) {
   try {
-    const k = crypto.createPublicKey({ key: Buffer.from(String(b64), 'base64'), format: 'der', type: 'spki' });
-    return k.asymmetricKeyType === 'ed25519' ? k : null;
+    const der = Buffer.from(String(b64), 'base64');
+    const k = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+    return k.asymmetricKeyType === 'ed25519' && (!canonical || k.export({ format: 'der', type: 'spki' }).equals(der)) ? k : null;
   } catch { return null; }
 }
 function verifyEd25519(payload, key, sig) {
@@ -267,8 +269,8 @@ const ruleOk = (n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n) &
  */
 export function walkTeamEntries(entries, { ownerKey = null, denyVeto = true, unchecked = false, hashAt = null, otherKeys = [] } = {}) {
   const list = Array.isArray(entries) ? entries : [];
-  const ownerPub = ownerKey ? publicKeyOf(ownerKey) : null;
-  const others = (Array.isArray(otherKeys) ? otherKeys : []).filter((k) => k && typeof k.key === 'string').map((k) => ({ ...k, pub: publicKeyOf(k.key) })).filter((k) => k.pub);
+  const ownerPub = ownerKey ? publicKeyOf(ownerKey, { canonical: false }) : null;
+  const others = (Array.isArray(otherKeys) ? otherKeys : []).filter((k) => k && typeof k.key === 'string').map((k) => ({ ...k, pub: publicKeyOf(k.key, { canonical: false }) })).filter((k) => k.pub);
   let bySeq = null;
   const hashOf = typeof hashAt === 'function' ? hashAt : (seq) => {
     if (!bySeq) { bySeq = new Map(); for (const e of list) if (e && Number.isSafeInteger(e.seq) && typeof e.hash === 'string') bySeq.set(e.seq, e.hash); }

@@ -41,8 +41,8 @@ import { CHAINS, X402_USDC as X402_PINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { ACCOUNT_CALL } from './contracts.js';
 import { screenPayload } from './sanctions.js';
+import { withFileLock } from './lockfile.js';
 
-const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 const HOUR_MS = 3600_000;
 const lc = (s) => String(s ?? '').toLowerCase();
 const round = (n) => Number(Number(n).toFixed(6));
@@ -68,18 +68,12 @@ function write(intents) {
   fs.writeFileSync(tmp, JSON.stringify({ intents }, null, 2));
   fs.renameSync(tmp, intentsFile);
 }
-function locked(fn, lock = intentsFile + '.lock') {
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  for (let i = 0; ; i++) {
-    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
-      if (!LOCK_BUSY.has(e.code)) throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
-      if (i > 500) throw new Error(`intents store is locked: ${lock}`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
-}
+// Cross-process lock around every read-modify-write of intents.json: the shared lock file of lockfile.js (owner, token and
+// heartbeat), as approvals.js uses since 1.5.1. A waiter breaks it only when its holder is gone or its heartbeat is older
+// than LOCK.staleMs, never because it is held long (a holder waiting for the ledger lock inside it keeps its heartbeat
+// fresh), and a holder removes it only while it still holds its own token (red team round 1, 19). Lock order: the intents
+// lock first, then the ledger lock inside it.
+const locked = (fn) => withFileLock(fn, intentsFile + '.lock');
 // the one stored request with this id; two sharing an id (a hand-edited file) are never acted on
 function only(items, id) {
   const key = String(id ?? '').trim().toUpperCase();
@@ -106,6 +100,26 @@ function asset(chain, raw) {
   if (hit) return lc(hit[0]);
   if (s.toUpperCase() === 'USDC' && X402_USDC[chain]) return X402_USDC[chain];
   throw new Error(`unknown asset "${s}" on ${chain}: use native, a curated symbol (${[CHAINS[chain].symbol, ...Object.keys(TOKENS[chain] || {})].join(', ')}) or a 0x token address`);
+}
+// Allowance pins are priced (red team round 1, 32/68): an allowance moves nothing when it is signed, but its spender can
+// take up to the pinned amount later, so a pin is charged to the mandate like a spend of that amount. Only USD stablecoins
+// Leeway knows are priced, at $1 per token (the curated USDC, USDT and DAI and the x402 USDC of each network, with their
+// decimals): a pin in any other token cannot be bounded by the mandate budget and is refused (fail closed).
+const PIN_STABLES = (() => {
+  const m = new Map();
+  for (const [chain, list] of Object.entries(TOKENS)) for (const [sym, [addr, dec]] of Object.entries(list)) if (['USDC', 'USDT', 'DAI'].includes(sym)) m.set(`${chain}:${lc(addr)}`, { symbol: sym, decimals: dec });
+  for (const [chain, p] of Object.entries(X402_PINS)) if (p?.address && Number.isInteger(p.decimals)) m.set(`${chain}:${lc(p.address)}`, { symbol: 'USDC', decimals: p.decimals });
+  return m;
+})();
+const unitsText = (raw, dec) => { const v = BigInt(raw), d = 10n ** BigInt(dec), f = (v % d).toString().padStart(dec, '0').replace(/0+$/, ''); return `${(v / d).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${f ? `.${f}` : ''}`; };
+/** A pin's token, human amount and USD value ({symbol, decimals, amount, usd}), or null when Leeway cannot price it. */
+export function pinValue(chain, token, amountRaw) {
+  const st = PIN_STABLES.get(`${chain}:${lc(token)}`);
+  if (!st) return null;
+  let raw;
+  try { raw = BigInt(String(amountRaw)); } catch { return null; }
+  if (raw < 0n) return null;
+  return { symbol: st.symbol, decimals: st.decimals, amount: unitsText(raw, st.decimals), usd: Number(raw) / 10 ** st.decimals };
 }
 const set = (xs) => [...new Set(xs)].sort();
 const none = (v) => v == null || (Array.isArray(v) && !v.length) || v === '';
@@ -188,6 +202,9 @@ export function canonScope(input = {}) {
         must(ADDR.test(token) && ADDR.test(spender), 'an allowance pin needs token and spender addresses');
         must(/^\d+$/.test(amount) && BigInt(amount) > 0n, 'an allowance pin needs amount_atomic, a positive whole number of the token\'s smallest unit');
         must(BigInt(amount) < MAX_UNLIMITED, 'an allowance pin cannot be unlimited');
+        const pv = pinValue(chain, token, amount);
+        must(pv, `an allowance pin must be in a USD stablecoin Leeway can price (USDC, USDT or DAI on ${chain}): ${token} cannot be charged to the mandate budget, so an allowance of it needs the owner each time`);
+        must(pv.usd <= maxPerTxUsd, `the allowance pin of ${pv.amount} ${pv.symbol} (about $${round(pv.usd)}) is above max_per_tx_usd ($${maxPerTxUsd}): a pin is charged to the mandate like a spend of its amount`);
         deny(spender);
         return { token, spender, amount: BigInt(amount).toString() };
       }).sort((a, b) => canonical(a).localeCompare(canonical(b)));
@@ -249,7 +266,7 @@ const pubScope = (s) => ({
   ...(s.buyAssets && { buy_assets: s.buyAssets.map((a) => ({ asset: a, symbol: symbolOf(s.chain, a) })) }),
   ...(s.counterparties && { counterparties: s.counterparties }),
   ...(s.contract && { contract: s.contract, methods: s.methods }),
-  ...(s.allowances && { allowances: s.allowances.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })) }),
+  ...(s.allowances && { allowances: s.allowances.map((x) => { const pv = pinValue(s.chain, x.token, x.amount); return { token: x.token, spender: x.spender, amount_atomic: x.amount, ...(pv ? { symbol: pv.symbol, decimals: pv.decimals, amount: pv.amount, value_usd: round(pv.usd) } : { symbol: symbolOf(s.chain, x.token), value_usd: null }) }; }) }),
   ...(s.maxSlippageBps != null && { max_slippage_bps: s.maxSlippageBps }),
   ...(s.schemes && { schemes: s.schemes }),
   ...(s.protocols && { protocols: s.protocols }),
@@ -474,9 +491,18 @@ export function coverByMandate(fact, prior, now = Date.now()) {
   if (!cands.length) return { refused: [] };
   const why = factRefusal(fact, prior);
   if (why) return { refused: [{ why: `no mandate covers this: ${why}` }] };
-  const value = Number(fact.valueUsd) || 0; // unrounded: the spend is re-evaluated and charged at its exact value
+  // the pinned allowances the transaction grants are charged with the spend (pinValue): an unpriced one is never covered
+  let allowanceUsd = 0;
+  for (const g of fact.allowances ?? []) {
+    if (g?.amount == null) continue; // not an amount allowance: scopeMismatch refuses it (never pinned)
+    const pv = pinValue(fact.chain, g.token, g.amount);
+    if (!pv) return { refused: [{ why: `no mandate covers this: the allowance of ${lc(g.token)} cannot be priced, so it cannot be charged to a mandate budget` }] };
+    allowanceUsd += pv.usd;
+  }
+  const value = (Number(fact.valueUsd) || 0) + allowanceUsd; // unrounded: the spend is re-evaluated and charged at its exact value
+  if (allowanceUsd > 0) fact = { ...fact, valueUsd: value };
   return claimMandate({
-    prior, valueUsd: value, now,
+    prior, valueUsd: value, allowanceUsd, now,
     // `at`: the time claimMandate decides at, once it holds the ledger lock (later than `now` by the wait)
     pick: (usage, at = now) => {
       const refused = [];

@@ -185,7 +185,7 @@ export function intentCard(i, { visible = null, tg } = {}) {
     assets: sym(s.assets), buy_assets: sym(s.buy_assets), counterparties: list(s.counterparties, 20, 100),
     contract: s.contract ? cardText(s.contract, 42) : null, methods: list(s.methods, 10, 10), max_slippage_bps: num(s.max_slippage_bps), schemes: list(s.schemes, 2, 8),
     // exact allowance pins (contract-call): what the mandate lets the agent grant, never left out
-    allowances: Array.isArray(s.allowances) ? s.allowances.slice(0, 5).map((x) => ({ amount_atomic: cardText(x?.amount_atomic, 80), token: cardText(x?.token, 42), spender: cardText(x?.spender, 42) })) : null,
+    allowances: Array.isArray(s.allowances) ? s.allowances.slice(0, 5).map((x) => ({ amount_atomic: cardText(x?.amount_atomic, 80), token: cardText(x?.token, 42), spender: cardText(x?.spender, 42), amount: x?.amount != null ? cardText(x.amount, 60) : null, symbol: x?.symbol != null ? cardText(x.symbol, 16) : null, value_usd: num(x?.value_usd) })) : null,
     agent: s.agent ? { id: cardText(s.agent, 64), name: cardText(s.agent, 64) } : null,
     scope_hash: i.scope_hash ? cardText(i.scope_hash, 64) : null,
     created_at: iso(i.created_at), expires_at: iso(i.expires_at), valid_until: iso(i.valid_until),
@@ -511,7 +511,7 @@ function render() {
     row(dl, 'x402 schemes', strings(m.schemes).length ? strings(m.schemes).join(', ') + (strings(m.schemes).indexOf('upto') >= 0 ? ' (upto is charged at its maximum)' : '') : null);
     row(dl, x402 ? 'Merchants' : 'Recipients', strings(m.counterparties), 'mono');
     row(dl, 'Contract', m.contract ? m.contract + (strings(m.methods).length ? ' · methods ' + strings(m.methods).join(', ') : '') : null, 'mono');
-    var pins = Array.isArray(m.allowances) ? m.allowances.filter(function (a) { return a && typeof a === 'object'; }).map(function (a) { return String(a.amount_atomic) + ' (smallest unit) of ' + String(a.token) + ' to ' + String(a.spender); }) : [];
+    var pins = Array.isArray(m.allowances) ? m.allowances.filter(function (a) { return a && typeof a === 'object'; }).map(function (a) { return (a.amount != null ? String(a.amount) + ' ' + String(a.symbol || '') + (a.value_usd != null ? ' ($' + String(a.value_usd) + ')' : '') + ', ' + String(a.amount_atomic) + ' smallest units' : String(a.amount_atomic) + ' (smallest unit, no price)') + ' of ' + String(a.token) + ' to ' + String(a.spender); }) : [];
     row(dl, 'Allowances it may grant (exact)', pins.length ? pins : m.scope_action === 'contract-call' ? 'none' : null, 'mono');
     row(dl, 'Scope hash', m.scope_hash ? String(m.scope_hash).slice(0, 16) : null, 'mono');
     row(dl, 'Used', m.spent_usd != null ? money(m.spent_usd) + ' spent, ' + money(m.remaining_usd) + ' left' + (m.transactions_left != null ? ', ' + m.transactions_left + ' transactions left' : '') : null);

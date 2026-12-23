@@ -316,7 +316,9 @@ const mandateEndedSeen = new Set();
 // count of micro-payments (for the allowance in force); otherwise the window's entries are scanned from the first
 // candidate.
 const ALL_AGENTS = Symbol('all agents');
-const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), mono: true, micro: null, mp: null });
+const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), byParty: new Map(), mono: true, micro: null, mp: null });
+// the parties of a spend other than its counterparty (x402 pay-to, traced recipients, spenders: the action's parties)
+const partiesOf = (e) => (Array.isArray(e?.action?.parties) ? [...new Set(e.action.parties.filter((x) => typeof x === 'string' && x && x !== e.counterparty))] : []);
 const isMicro = (e, micro) => e.valueUsd > 0 && e.valueUsd <= micro;
 // a spend the policy let through on its own: no owner approval, grant, session or intent mandate covered it (what
 // LEEWAY_MICRO_DAILY_USD caps; 1.5.3). Counted whatever the micro-allowance is now: lowering the allowance must not empty
@@ -338,6 +340,7 @@ function addToSlot(s, e) {
   if (s.mp) s.mp.push(s.mp[s.mp.length - 1] + (isMicro(e, s.micro) ? 1 : 0));
   s.sum += e.valueUsd;
   if (e.counterparty) s.byCp.set(e.counterparty, (s.byCp.get(e.counterparty) ?? 0) + e.valueUsd); // raw; stateAt rounds once
+  for (const p of partiesOf(e)) s.byParty.set(p, (s.byParty.get(p) ?? 0) + e.valueUsd); // LEEWAY_COUNTERPARTY_LIMITS on parties
 }
 function addDayAgg(c, e) {
   let d = c.dayAgg.get(e.day);
@@ -501,7 +504,7 @@ function knownContracts(chain) {
   contractCache.set(k, out);
   return out;
 }
-const OWNER_GRANT_STATUSES = new Set(['active', 'used_up', 'expired', 'revoked']); // not: unsigned, unscoped
+const OWNER_GRANT_STATUSES = new Set(['active', 'used_up', 'expired', 'revoked', 'over_limit']); // not: unsigned, unscoped
 const OWNER_SESSION_STATUSES = new Set(['active', 'used_up', 'expired', 'ended']); // not: invalid, unsigned
 export const RECIPIENTS_MAX = 4096;
 /**
@@ -706,7 +709,7 @@ function ingest(c, line, off = 0, end = 0) {
   // raw running sums, rounded where they are read: rounding at each step would drop amounts below the rounding unit
   if (e.grant) c.byGrant.set(e.grant, (c.byGrant.get(e.grant) ?? 0) + e.valueUsd);
   if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: u.usd + e.valueUsd, n: u.n + 1 }); }
-  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: u.usd + e.valueUsd, n: u.n + 1 }); }
+  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: u.usd + e.valueUsd + allowanceOf(e), n: u.n + 1 }); }
   if (c.chainOk) rememberCounterparty(c, e);
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, pos)); }
@@ -876,7 +879,7 @@ export function reverifyLedger() {
 // mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
 // entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
 // backstop.
-const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId']);
+const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
@@ -1298,8 +1301,11 @@ const cpText = (v) => { const s = normCounterparty(v) || ''; return s.length > C
 const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX * 2 ? s.slice(0, MEMO_MAX * 2) : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MEMO_MAX); };
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
+// a mandate_used entry's `allowanceUsd` (1.5.4): the USD of the pinned allowances the spend granted, charged to the mandate
+// (its budget and LEEWAY_INTENT_DAILY_CAP_USD) on top of valueUsd, never to the daily spend; older entries have none
+function allowanceOf(e) { return e?.kind === 'mandate_used' && Number.isFinite(e.allowanceUsd) && e.allowanceUsd > 0 ? e.allowanceUsd : 0; }
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, allowanceUsd }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate), ...(Number(allowanceUsd) > 0 && { allowanceUsd: Number(allowanceUsd) }) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -2227,6 +2233,11 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   if (s) for (const [k, v] of s.byCp) byCounterparty[k] = v;
   for (const e of pendingToday) if (e.counterparty) byCounterparty[e.counterparty] = (byCounterparty[e.counterparty] ?? 0) + e.valueUsd;
   for (const k of Object.keys(byCounterparty)) byCounterparty[k] = round(byCounterparty[k]); // summed raw, rounded once
+  // what reached an address or host as a party of a spend (not its counterparty) today: LEEWAY_COUNTERPARTY_LIMITS
+  const byParty = {};
+  if (s?.byParty) for (const [k, v] of s.byParty) byParty[k] = v;
+  for (const e of pendingToday) for (const p of partiesOf(e)) byParty[p] = (byParty[p] ?? 0) + e.valueUsd;
+  for (const k of Object.keys(byParty)) byParty[k] = round(byParty[k]);
   // the rolling 60-minute window: entries of this day and the day an hour ago whose time is in (t - 1 h, t]
   const lo = t - HOUR_MS;
   let transactions = 0, microPayments = 0;
@@ -2251,7 +2262,7 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   let microSpent = s ? ownMicroSum(s) : 0;
   for (const e of pendingToday) if (isMicro(e, policy.microAllowanceUsd)) microSpent += e.valueUsd;
   return {
-    day, byCounterparty,
+    day, byCounterparty, byParty,
     spentUsd: round(spent),
     microSpentUsd: round(microSpent),
     lastHour: { transactions, microPayments },
@@ -2484,9 +2495,16 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
     else if (A && micro && valueUsd > 0 && la.lastHour.microPayments >= A.maxMicroPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
     if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`, 'velocity'); }
     else if (A && la.lastHour.transactions >= A.maxTxPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxTxPerHour} transactions in the last hour`, 'velocity'); }
-    const cap = who ? policy.counterpartyLimits[who] : undefined;
-    const spentWho = l.byCounterparty[who] ?? 0;
-    if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`, 'counterparty_budget');
+    // LEEWAY_COUNTERPARTY_LIMITS: a daily budget for an address or host counts what reached it today as the counterparty
+    // or as a party of a spend (an x402 pay-to, a token recipient, a spender), and applies when it is either one now, as the
+    // denylist and the policy file's party rules do (red team round 1, 87)
+    const spentOn = (x) => round((l.byCounterparty[x] ?? 0) + (l.byParty?.[x] ?? 0));
+    for (const x of new Set([who, ...parties.map(normCounterparty)])) {
+      const cap = x ? policy.counterpartyLimits[x] : undefined;
+      if (cap == null) continue;
+      const spentX = spentOn(x);
+      if (spentX + valueUsd > cap) ask(`above daily budget for ${x} ($${spentX.toFixed(2)} of $${cap})`, 'counterparty_budget');
+    }
     if (microOk && decision === 'allow' && !reputationUnavailable) {
       reasons.push(valueUsd === 0 ? `moves no priced value (counts toward the limit of ${policy.maxTxPerHour} transactions per hour)` : `within micro-payment allowance ($${policy.microAllowanceUsd})`);
     } else if (!microOk) {
@@ -2622,8 +2640,11 @@ function spendSpec({ valueUsd, counterparty = '', memo, grant, session, mandate,
   // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
   if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
   // the agent that spent: given by the executor, or the one its reservation (claim) was made for
-  const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-  return { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, pid: process.pid };
+  const held = claim ? readClaims().find((x) => x.id === claim) : null;
+  const agentId = agent ?? held?.agent ?? null;
+  // a mandate claim that covered pinned allowances: their USD goes to the entry (allowanceOf), so the mandate stays charged
+  const allowanceUsd = mandate && held?.mandate === String(mandate) && Number(held.allowanceUsd) > 0 ? round(Number(held.allowanceUsd)) : 0;
+  return { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, ...(allowanceUsd > 0 && { allowanceUsd }), funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, pid: process.pid };
 }
 export function record(args) {
   const spec = spendSpec(args);
@@ -2702,7 +2723,7 @@ const JOURNAL_SET_ASIDE_MAX = 64 * 1024; // characters of an unreadable line kep
 const bigintSafe = (k, v) => (typeof v === 'bigint' ? v.toString() : v);
 let journalTimer = null, draining = false;
 // What decides what a journalled spend counts against and who it was for: never cut (as ENTRY_KEEP for ledger entries)
-const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid']);
+const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'grant', 'session', 'mandate', 'allowanceUsd', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid']);
 function boundJournalSpec(spec) {
   const s = { ...spec, counterparty: cpText(spec.counterparty), memo: memoText(spec.memo), ...(spec.meta && { meta: cleanMeta(spec.meta) }) };
   const size = (v) => Buffer.byteLength(JSON.stringify(v, bigintSafe) ?? '');
@@ -3124,6 +3145,18 @@ const grantCtx = (g) => ({ kind: 'grant', valueUsd: g.maxUsdTotal, agentId: g.ag
 // attestation can then sign a grant, so a grant written by the CLI or into grants.json by another process covers nothing
 const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met : ownerProofRequired() && !verifyProof(grantPayload(g), g.proof));
 
+// A stored grant above today's limits covers nothing (red team round 1, 52): its total above LEEWAY_GRANT_MAX_USD or the
+// hard cap, its per-transaction cap above the hard cap, or its window longer than LEEWAY_GRANT_MAX_HOURS (the owner
+// tightened them after the grant was made). Mirrors the session check (wellFormed). Why, or null when it fits.
+function grantOverLimit(g) {
+  const cap = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
+  const total = Number(g.maxUsdTotal), perTx = g.maxUsdPerTx == null ? null : Number(g.maxUsdPerTx);
+  if (!(total <= cap + 1e-9)) return `its $${g.maxUsdTotal} total is above today's grant cap of $${cap} (LEEWAY_GRANT_MAX_USD, hard cap)`;
+  if (perTx != null && !(perTx <= policy.hardCapUsd + 1e-9)) return `its $${g.maxUsdPerTx} per-transaction cap is above today's hard cap of $${policy.hardCapUsd}`;
+  const span = Date.parse(g.expiresAt) - Date.parse(g.createdAt);
+  if (!(span <= policy.grantMaxHours * HOUR_MS + 1000)) return `its window is longer than today's LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`;
+  return null;
+}
 function grantView(g, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
   const spentUsd = round(c.byGrant.get(g.id) ?? 0);
@@ -3131,10 +3164,11 @@ function grantView(g, c, now, claims = readClaims()) {
   const scope = scopeOf(g.counterparty);
   // !(t < expiry): an unparseable or missing expiry counts as expired, never as forever
   if (c.grantsRevoked.has(g.id)) grantsRevokedSeen.add(g.id);
-  const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
+  const over = grantOverLimit(g);
+  const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : over ? 'over_limit' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = g;
   // unsigned with no owner key loaded: say why it counts for nothing and what to do (an upgrade from 1.0.x, a key made later)
-  const why = status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
+  const why = status === 'over_limit' ? over : status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
   return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(why && { why }), ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
 }
 function matchGrant(c, key, valueUsd, now, agentId = null) {
@@ -3273,7 +3307,7 @@ export function releaseClaim(claim) {
  * add a spend, never an owner approval.
  */
 const SENT_RECORD_MS = CLAIM_MS;
-const SENT_FIELDS = new Set(['at', 'valueUsd', 'counterparty', 'memo', 'grant', 'session', 'mandate', 'funding', 'action', 'rules', 'meta', 'agentId', 'approvedBy', 'approval', 'sim', 'envDigest', 'screened', 'confirmed']);
+const SENT_FIELDS = new Set(['at', 'valueUsd', 'counterparty', 'memo', 'grant', 'session', 'mandate', 'allowanceUsd', 'funding', 'action', 'rules', 'meta', 'agentId', 'approvedBy', 'approval', 'sim', 'envDigest', 'screened', 'confirmed']);
 const CONVERTED_KEEP_MS = 7 * 24 * HOUR_MS;
 const sentHere = new Map(); // claim id -> 'inflight' (markSent) | 'unrecorded' (its record() failed), this process
 const undropped = new Set(); // sent reservations whose spend this process recorded but could not drop
@@ -3326,7 +3360,7 @@ function convertSent() {
         const s = Object.fromEntries(Object.entries(x.sent).filter(([k]) => SENT_FIELDS.has(k)));
         // a sent spec that cannot be read is still a spend: the reservation's own amount, time and counterparty
         const valid = Number.isFinite(s.valueUsd) && s.valueUsd >= 0 && Number.isFinite(Date.parse(s.at));
-        const fields = valid ? s : { at: new Date(Number.isFinite(x.at) ? x.at : now).toISOString(), valueUsd: Number(x.usd) || 0, counterparty: x.who || '', memo: 'payment authorization sent; its outcome was not recorded (recorded from its reservation)', ...(x.grant && { grant: x.grant }), ...(x.session && { session: x.session }), ...(x.mandate && { mandate: x.mandate }), ...(x.agent != null && { agentId: x.agent }) };
+        const fields = valid ? s : { at: new Date(Number.isFinite(x.at) ? x.at : now).toISOString(), valueUsd: Number(x.usd) || 0, counterparty: x.who || '', memo: 'payment authorization sent; its outcome was not recorded (recorded from its reservation)', ...(x.grant && { grant: x.grant }), ...(x.session && { session: x.session }), ...(x.mandate && { mandate: x.mandate }), ...(x.mandate && Number(x.allowanceUsd) > 0 && { allowanceUsd: Number(x.allowanceUsd) }), ...(x.agent != null && { agentId: x.agent }) };
         entry = append({ ...journalTrusted(fields), memo: memoText(`${fields.memo ?? ''} [recorded from its reservation ${x.id}]`) });
       }
       undropped.delete(x.id);
@@ -3388,17 +3422,27 @@ function storeGrantRecord(g, t) {
   withLock(() => writeGrants([...readGrants().filter((x) => t - Date.parse(x.expiresAt) < 7 * 24 * HOUR_MS), g]), grantsFile + '.lock');
 }
 
-/** Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. */
+/**
+ * Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. Like a team revocation
+ * (revokeTeamGrantStored), grant_revoked goes to the hash-chained ledger first, then revokedAt to grants.json: removing
+ * revokedAt from the file (or restoring an older copy) does not bring the grant back, with or without an owner key.
+ */
 export function revokeGrant(id, by = 'owner', now = Date.now()) {
   const key = String(id).trim().toUpperCase();
+  const g0 = readGrants().find((x) => x.id === key);
+  if (!g0) throw new Error(`no grant with id ${id}`);
+  if (g0.revokedAt || readLog().grantsRevoked.has(key) || grantsRevokedSeen.has(key)) throw new Error(`grant ${key} is already revoked`);
+  withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
+  });
+  grantsRevokedSeen.add(key);
   return withLock(() => {
     const all = readGrants();
     const g = all.find((x) => x.id === key);
-    if (!g) throw new Error(`no grant with id ${id}`);
-    if (g.revokedAt) throw new Error(`grant ${g.id} is already revoked`);
-    Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) });
-    writeGrants(all);
-    return grantView(g, readLog(), now);
+    if (g && !g.revokedAt) { Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) }); writeGrants(all); }
+    return grantView(g ?? g0, readLog(), now);
   }, grantsFile + '.lock');
 }
 
@@ -3896,7 +3940,7 @@ export const mandateLedgerOk = () => sessionLedgerOk(readLog());
  * coverage (the normal approval flow runs). Each spend is charged to exactly one permission.
  * @returns {{claim?: string, mandate?: string, policy?: object, refused?: {mandate?: string, why: string}[]}}
  */
-export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
+export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Date.now() }) {
   const entered = Date.now();
   return withLock(() => {
     if (!sync().lines) importLegacy();
@@ -3927,7 +3971,7 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     const claims = readClaims();
     // LEEWAY_INTENT_DAILY_CAP_USD: everything spent (or in flight) under any mandate today, this spend included
     const day = dayOf(new Date(now).getTime());
-    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
+    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd + allowanceOf(e), 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
     if (round(today + (Number(valueUsd) || 0)) > policy.intentDailyCapUsd) return { refused: [{ why: `$${Number(valueUsd) || 0} is above what is left today of the daily cap for mandate-covered spending ($${today.toFixed(2)} of $${policy.intentDailyCapUsd}, LEEWAY_INTENT_DAILY_CAP_USD)` }], policy: p };
     const r = pick((id) => mandateUsageIn(c, claims, String(id)), now);
     if (!r?.mandate) return { refused: r?.refused?.length ? r.refused : [{ why: 'no active mandate covers this' }], policy: p };
@@ -3935,7 +3979,8 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     // layers 2 and 3 (tighten only): the policy file and the radar pause apply to the mandate's decision as well
     const layered = radarLayer(policyLayer(covered, args), args);
     if (layered.decision !== 'allow') return { refused: [{ mandate: r.mandate, why: `the mandate covers it, but ${layered.radarPause ? 'the spend radar pause' : 'the policy file'} tightens the decision: ${layered.reasons.filter((x) => !p.reasons.includes(x)).join('; ') || layered.reasons.join('; ')}` }], policy: layered };
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    // `allowanceUsd`: the part of `usd` that is pinned allowances (intents.js pinValue), written to the mandate_used entry
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, ...(Number(allowanceUsd) > 0 && { allowanceUsd: round(Number(allowanceUsd)) }), who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, mandate: r.mandate, policy: layered };
   });
