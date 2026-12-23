@@ -1,10 +1,10 @@
-# E2E · x402 in USDG on Robinhood Chain (first live payment)
+# E2E · x402 in USDG on Robinhood Chain (the live payment)
 
-Status: **part of 1.9.0 (`next/1.9.0-owner-first`), not on npm yet.** Offline end to end against a recording of Robinhood Chain mainnet: **done** (`test/x402-usdg-e2e.js` and `scripts/e2e-usdg-live.mjs --mock`, both in `run-tests.mjs`). Read-only run against mainnet (`--live` of the test): **passed on 2026-12-21**, nothing broadcast. First live payment: **done on 2026-12-21** (below): $0.008623 (8623 base units) to the merchant's pre-trade check, from a throwaway wallet under a $0.02 budget session, by `scripts/e2e-usdg-live.mjs --live` on `2b9c9a52` (all 15 checks passed), settled by the merchant's facilitator in Robinhood Chain block 143,520,070 (transaction `0x09b9cad89a1403beb72bc48217872b6930ae079cab6c5eed90cb98450fcead9c`, also on the site's [on-chain receipts page](https://leeway.icu/receipts.html)).
+Status: **part of 1.9.0, the first npm release that carries USDG; not on npm yet.** Offline end to end against a recording of Robinhood Chain mainnet: **done** (`test/x402-usdg-e2e.js` and `scripts/e2e-usdg-live.mjs --mock`, both in `run-tests.mjs`). Read-only run against mainnet (`--live` of the test): **passed on 2026-12-21**, nothing broadcast. One live payment, with a development build: **done on 2026-12-21** (below): $0.008623 (8623 base units) to the merchant's pre-trade check, from a throwaway wallet under a $0.02 budget session, by `scripts/e2e-usdg-live.mjs --live` on `2b9c9a52` (all 15 checks passed), settled by the merchant's facilitator in Robinhood Chain block 143,520,070 (transaction `0x09b9cad89a1403beb72bc48217872b6930ae079cab6c5eed90cb98450fcead9c`, also on the site's [on-chain receipts page](https://leeway.icu/receipts.html)).
 
 ## The merchant's rules for Robinhood Chain, and where Leeway meets them
 
-A merchant on Robinhood Chain (an x402 pre-trade check, the first merchant paid in USDG) sent these on 2026-12-21:
+A merchant on Robinhood Chain (an x402 pre-trade check, the merchant this guide pays) sent these on 2026-12-21:
 
 | The merchant's rule | Leeway | Checked by |
 |---|---|---|
@@ -27,7 +27,7 @@ The merchant asked to be sent the transaction hash once it is out.
 
 `node test/x402-usdg-e2e.js --live` does the same with read-only calls to `https://rpc.mainnet.chain.robinhood.com` (any method that is not a read is refused before it is sent) and executes each new payment in `eth_simulateV1` on the current chain state. It also fails if `DOMAIN_SEPARATOR()`, the typehash or the EIP-1967 implementation (`0x68184C449E1a8f34fA18d289737129FD27B66f8F` on 2026-12-21) changed: run it before the live payment. `--live --record` rewrites the recording. No anvil or hardhat is needed: the node's `eth_simulateV1` with a state override is the fork.
 
-## The first live payment (owner step)
+## The live payment (owner step)
 
 One payment of **$0.008623 in USDG** to the merchant's pre-trade check (symbol NVDA; its URL is given in `E2E_USDG_URL`, there is no default), from a **throwaway wallet**, by the real Leeway MCP server, through `scripts/e2e-usdg-live.mjs`. The script is in the repository, not in the npm package: run it from a checkout of the branch, in the `server` folder, after `npm ci`.
 

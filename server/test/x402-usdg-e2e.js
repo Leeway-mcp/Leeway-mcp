@@ -119,7 +119,7 @@ function calldataOf(auth, signature, value = auth.value) {
   return encodeFunctionData({ abi: TOKEN_ABI, functionName: 'transferWithAuthorization', args: [auth.from, auth.to, BigInt(value), BigInt(auth.validAfter), BigInt(auth.validBefore), auth.nonce, Number(v), r, s] });
 }
 const RELAYER = '0x000000000000000000000000000000000000dEaD'; // who submits it in the simulation (a facilitator would)
-const FUNDED = 100_000n; // $0.10 of USDG, as the owner funds the throwaway wallet for the first live payment
+const FUNDED = 100_000n; // $0.10 of USDG, as the owner funds the throwaway wallet for the live payment
 // what the chain does with this authorization: unfunded (eth_call), one unit more (eth_call), funded (eth_simulateV1)
 async function settleOnChain(auth, signature) {
   const data = calldataOf(auth, signature);
@@ -277,7 +277,7 @@ if (LIVE) {
 e = lastSpend();
 check('ledger: the spend records tool x402, asset USDG on robinhood, the USDG token, 8623 base units, $0.008623, the pay_to', e.asset === 'USDG' && e.chain === 'robinhood' && e.token === USDG.toLowerCase() && e.amountRaw === '8623' && e.valueUsd === 0.008623 && e.payTo === '0x3c7022c492bad845106430db43d1a3fbfb88f3eb', JSON.stringify({ asset: e.asset, chain: e.chain, token: e.token, amountRaw: e.amountRaw, valueUsd: e.valueUsd }));
 
-/* ---------- 5. a session with a tiny budget, as in the first live payment (docs/E2E-USDG.md) ---------- */
+/* ---------- 5. a session with a tiny budget, as in the live payment (docs/E2E-USDG.md) ---------- */
 const s = createSession({ merchants: [MERCHANT_HOST], budgetUsd: 0.01, perPaymentUsd: 0.01, hours: 1, maxPayments: 1 });
 const sess = () => listSessions().find((x) => x.id === s.id);
 r = await pay();

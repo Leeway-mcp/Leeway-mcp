@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The first live x402 payment in USDG on Robinhood Chain (eip155:4663), and its offline rehearsal. docs/E2E-USDG.md.
+// A live x402 payment in USDG on Robinhood Chain (eip155:4663), and its offline rehearsal. docs/E2E-USDG.md.
 //
 //   --mock       offline: a loopback stand-in for the merchant (its captured 402, its rules for Robinhood Chain) and
 //                Robinhood Chain as recorded (test/fixtures/x402-usdg/robinhood-chain.json), a throwaway key.
