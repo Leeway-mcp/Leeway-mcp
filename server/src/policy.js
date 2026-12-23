@@ -3980,7 +3980,8 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     now = lockedNow(asked, entered);
     const c = sync();
     if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
-    // the re-evaluation below sees only the counterparty: a look-alike the first evaluation found among the parties
+    // the re-evaluation below sees the counterparty and the parties of the first decision (prior.action.parties, as
+    // reserveSpend reads them: LEEWAY_COUNTERPARTY_LIMITS binds a party too, round 1 87); a look-alike the first evaluation found among the parties
     // (a pay-to, a token recipient, a spender) still refuses the mandate
     // a hold only the simulation can know (onchain.js simulationHolds: an address argument with non-zero upper bytes, an
     // unattributed balance drop, an untraced smart-account call, ...): the re-evaluation below cannot see it, so no
@@ -3991,7 +3992,7 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     // a recipient no mandate names (LEEWAY_NEW_RECIPIENT; a counterparty an approved mandate names is known already)
     if (policy.newRecipient !== 'off' && Array.isArray(prior?.newRecipients) && prior.newRecipients.length) return { refused: [{ why: `a mandate never covers a first payment to a recipient the owner does not know (${prior.newRecipients.join(', ')})` }], policy: prior };
     const kinds = [];
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
     const p = evaluateEnv({ ...args, kindsOut: kinds, ledgerLocked: true });
     if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
     const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));
