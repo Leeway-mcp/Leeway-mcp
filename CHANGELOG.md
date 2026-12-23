@@ -138,6 +138,7 @@ Docs: [docs/TRY.md](docs/TRY.md#one-budget-across-two-wallets-try---gateway).
 
 **Added**
 - `site/receipts.html`: real x402 payments an agent made through Leeway on Base and Robinhood Chain mainnet. The browser reads every receipt from a public RPC and decodes the token transfer itself (sender, recipient, amount, block). It loads only the site's own scripts. Linked from every page's footer and listed in the sitemap.
+- `site/receipts.html` has a Content-Security-Policy like the other static pages (red-team 3, R-2): scripts from the site only, no plugins, no `<base>`, no form posts, and connections only to the site and the RPCs the privacy page lists. The privacy page now lists the Base RPC (`mainnet.base.org`) the receipts page reads, and its Robinhood Chain RPC row names the receipts page.
 
 #### x402 in USDG on Robinhood Chain
 
