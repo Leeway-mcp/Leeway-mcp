@@ -72,7 +72,9 @@ check('requirements.txt says leeway-guard is not on PyPI yet and how to install 
 const settings = fs.readFileSync(path.join(demo, 'settings.py'), 'utf8');
 check('settings.py: CHAIN "base-sepolia", ALLOW_MAINNET False', /^CHAIN: str = "base-sepolia"$/m.test(settings) && /^ALLOW_MAINNET: bool = False$/m.test(settings));
 const setup = fs.readFileSync(path.join(demo, 'leeway_setup.py'), 'utf8');
-check('leeway_setup.py: TESTNETS are exactly the testnets of data.js', /TESTNETS: tuple\[str, \.\.\.\] = \("base-sepolia", "sepolia", "polygon-amoy"\)/.test(setup));
+// the testnets of data.js, as scan-core.js lists them (test/scan.js checks the two agree)
+const { SCAN_TESTNETS } = await import('../src/scan-core.js');
+check('leeway_setup.py: TESTNETS are exactly the testnets of data.js', setup.includes(`TESTNETS: tuple[str, ...] = (${SCAN_TESTNETS.map((t) => `"${t}"`).join(', ')})`), SCAN_TESTNETS.join(','));
 check('leeway_setup.py: always this project\'s server over stdio (url="" and an explicit command)', /LeewayGuard\.connect\(url="", command=\["node", \*preload, str\(node_entry\(\)\)\]/.test(setup));
 check('leeway_setup.py: the owner-key opt-out is set once, for testnets only, in the project\'s own settings (never taken from the shell)', (setup.match(/"LEEWAY_UNKEYED_OWNER": "agent-can-approve"/g) ?? []).length === 1 && /def owner_key_settings[^\n]*\n(?:[^\n]*\n){0,6}?    if chain in TESTNETS:\n        return \{"LEEWAY_UNKEYED_OWNER": "agent-can-approve"\}\n/.test(setup) && /def leeway_settings[\s\S]*\*\*owner_key_settings\(chain\),[\s\S]*def node_entry/.test(setup));
 check('settings.py ships no owner key (OWNER_PUBKEY empty)', /^OWNER_PUBKEY: str = ""$/m.test(settings));
