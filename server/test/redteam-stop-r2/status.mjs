@@ -3,10 +3,13 @@
 // Run from server/: node test/redteam-stop-r2/status.mjs (or all of them: node test/redteam-stop-r2.js)
 import fs from 'node:fs';
 import path from 'node:path';
+import { anchorDirs } from '../../src/anchorstore.js';
 import { envFor, js, jsBg, cli, cliIn, ledgerOf, tgCalls, held, note, finish, sleep, waitFor, stateDir, SRC, TG, ROOT } from './lib.mjs';
 
 const PASS = 'correct horse battery staple 42';
-const filesOf = (env, prefix) => ['Local', 'Roaming'].flatMap((d) => { const dir = path.join(env.HOME, 'AppData', d, 'leeway-mcp'); try { return fs.readdirSync(dir).filter((f) => f.startsWith(prefix)).map((f) => path.join(dir, f)); } catch { return []; } });
+// the stop copies live in the OS state folders of the run's HOME (anchorstore.js anchorDirs: AppData on Windows,
+// ~/.local/state and ~/.config on Linux, Library on macOS)
+const filesOf = (env, prefix) => anchorDirs(env.HOME).flatMap((dir) => { try { return fs.readdirSync(dir).filter((f) => f.startsWith(prefix)).map((f) => path.join(dir, f)); } catch { return []; } });
 const stopCopiesOf = (env) => filesOf(env, 'stop-');
 const snapshot = (root) => { const m = {}; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else { const st = fs.statSync(p); m[p] = `${st.size}:${st.mtimeMs}`; } } }; walk(root); return m; };
 
@@ -150,7 +153,10 @@ try {
     const torn = cli(env, 'stop', '--status');
     // (b) cut back to before the stop, the stop field of the copies outside the state folder nulled (head copies kept)
     fs.writeFileSync(ledger, lines.slice(0, 1).join('\n') + '\n');
-    out_copies: { const fs2 = stopCopiesOf(env); note('P4-1', `stop copies found: ${fs2.length}`); for (const f of fs2) { const d = JSON.parse(fs.readFileSync(f, 'utf8')); d.stop = null; fs.writeFileSync(f, JSON.stringify(d)); } }
+    const copies = stopCopiesOf(env);
+    // with no copy found the check below would pass without testing anything: the copies must be there to be emptied
+    held('P4-1', 'the stop copies outside the state folder are found (at least one), so emptying them is tested', copies.length > 0, `found ${copies.length} under ${anchorDirs(env.HOME).join(', ')}`);
+    out_copies: { const fs2 = copies; note('P4-1', `stop copies found: ${fs2.length}`); for (const f of fs2) { const d = JSON.parse(fs.readFileSync(f, 'utf8')); d.stop = null; fs.writeFileSync(f, JSON.stringify(d)); } }
     const back = cli(env, 'stop', '--status');
     const backJ = cli(env, 'stop', '--status', '--json');
     const spend = js(env, `const P = await import(${SRC('policy.js')}); const r = P.evaluate({ valueUsd: 1, recipient: 'shop.example' }); out.d = r.decision; out.why = (r.reasons || []).join(' | ').slice(0, 140);`);
@@ -186,7 +192,10 @@ try {
     const wj = cli(env, 'watch', '--no-follow', '--json');
     const after = snapshot(env.HOME);
     const changed = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k] && !k.endsWith('tg.json'));
-    const stopRow = w.stdout.split('\n').find((l) => /SPENDING STOPPED/.test(l)) ?? '';
+    // the banner and, since watch fits rows to the terminal (red team 1.9.0 pass 3, W-1), the indented lines a long
+    // reason is put on (at most four)
+    const wl = w.stdout.split('\n'), si = wl.findIndex((l) => /SPENDING STOPPED/.test(l));
+    const stopRow = si < 0 ? '' : [wl[si], ...wl.slice(si + 1, si + 5).filter((l, i, a) => /^\s+\S/.test(l) && a.slice(0, i).every((x) => /^\s+\S/.test(x)))].join(' ');
     held('WATCH', 'watch labels the stop reason as the stopper\'s words (as CLI / doctor / Telegram now do)', /their words|not Leeway/.test(stopRow), stopRow.trim().slice(0, 140));
     const all = w.stdout + wj.stdout;
     held('WATCH', 'watch prints no memo text, tool arguments or meta calldata from ledger entries', !all.includes(SM) && !all.includes(SA) && !/a9059cbb(1111|2222)/.test(all), `memo secret shown ${all.includes(SM)}; argument secret shown ${all.includes(SA)}; calldata shown ${/a9059cbb(1111|2222)/.test(all)}`);

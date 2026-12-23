@@ -33,7 +33,9 @@ const userState = ['ledger.json', 'ledger.jsonl', 'approvals.json', 'upstreams.j
 fs.writeFileSync(userState[3], '{"version":1,"upstreams":[]}\n');
 // the OS account's own home (os.userInfo(), which HOME does not change): no leeway-mcp folder may appear there
 const osHome = (() => { try { return os.userInfo().homedir; } catch { return null; } })();
-const osDirs = osHome ? [path.join(osHome, '.leeway-mcp'), path.join(osHome, 'AppData', 'Local', 'leeway-mcp'), path.join(osHome, 'AppData', 'Roaming', 'leeway-mcp')] : [];
+// ~/.leeway-mcp and the OS state folders on every platform (anchorstore.js anchorDirs)
+const { anchorDirs } = await import('../src/anchorstore.js');
+const osDirs = osHome ? [...new Set([path.join(osHome, '.leeway-mcp'), path.join(osHome, 'AppData', 'Local', 'leeway-mcp'), path.join(osHome, 'AppData', 'Roaming', 'leeway-mcp'), ...anchorDirs(osHome)])] : [];
 const osBefore = osDirs.map((d) => fs.existsSync(d));
 
 let failed = 0;

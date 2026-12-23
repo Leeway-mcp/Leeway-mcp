@@ -19,7 +19,9 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(here, '..');
 const realHome = os.homedir();
-const realState = [path.join(realHome, '.leeway-mcp'), path.join(realHome, 'AppData', 'Local', 'leeway-mcp'), path.join(realHome, 'AppData', 'Roaming', 'leeway-mcp')];
+// the real state folders on every platform: ~/.leeway-mcp and the OS state folders (anchorstore.js anchorDirs)
+const { anchorDirs } = await import('../src/anchorstore.js');
+const realState = [...new Set([path.join(realHome, '.leeway-mcp'), path.join(realHome, 'AppData', 'Local', 'leeway-mcp'), path.join(realHome, 'AppData', 'Roaming', 'leeway-mcp'), ...anchorDirs(realHome)])];
 const realBefore = realState.map((p) => fs.existsSync(p));
 // scratch: on Windows a leeway-tmp folder on the checkout's drive (never under the real profile), elsewhere the temp folder
 const scratchRoot = process.platform === 'win32' ? path.join(path.parse(serverDir).root, 'leeway-tmp') : os.tmpdir();
