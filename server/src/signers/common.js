@@ -4,6 +4,9 @@
 import { serializeTransaction, parseTransaction, recoverTransactionAddress, keccak256, getAddress, verifyTypedData } from 'viem';
 import { CHAINS } from '../data.js';
 import { SECRET_KEYS } from './config.js';
+// stopguard.js (and through it policy.js) is loaded on first send, not on import: common.js is imported by code and tests
+// that set the state folder (LEEWAY_LEDGER and the like) after their static imports (test/signers-e2e/cassette.mjs)
+const stopguard = () => import('../stopguard.js');
 
 const lc = (s) => String(s ?? '').toLowerCase();
 export const toHex = (n) => '0x' + BigInt(n).toString(16);
@@ -196,10 +199,13 @@ export async function receiptOf(rpc, chain, hash, { timeoutMs = 45_000, interval
  * does), so the executor records them and reports a partial outcome instead of "nothing was sent".
  */
 export async function sendSequentially(signer, chain, calls) {
+  const { stopCalls } = await stopguard();
   const out = [];
   for (const c of calls) {
     let sent;
-    try { sent = await signer.sendTransaction(chain, c); } catch (e) { if (out.length && e && typeof e === 'object') e.sentBefore = [...out]; throw e; }
+    // the stop switch before every call (stopguard.js; red team R2-3): each call waits for the receipt of the one before,
+    // so a stop written meanwhile refuses the rest ('not_sent' for this call; the error carries what was sent before)
+    try { stopCalls(chain, [c]); sent = await signer.sendTransaction(chain, c); } catch (e) { if (out.length && e && typeof e === 'object') e.sentBefore = [...out]; throw e; }
     out.push(sent);
     if (sent.onchain_status !== 'confirmed') break;
   }

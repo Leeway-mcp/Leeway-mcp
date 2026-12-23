@@ -389,6 +389,11 @@ Token work (burns, Break Leeway, the treasury, Crew Pass) has its own section: [
 
 Being built on their own branches. Not shipped and not on npm; each one ships only after tests, a hands-on review and, where it touches money, a red-team pass. The items that were listed here last (the MCP spend firewall and its wallet presets, portable mandates and ledger head anchors, reservations for authorized maximums, merchant statements, the MCP Apps card set) and the Circle Gateway nanopayments shipped in 1.8.0, above, as previews where they say so. The four listed before them (ledger export additions, recipient screening additions, the decision page from the approval card, the x402 Trust Index) shipped in 1.5.0.
 
+| Area | What | Status |
+|---|---|---|
+| Stop switch | `leeway-mcp stop` or `/stop` in the Telegram owner chat refuses every spend in every Leeway process on the ledger at once (agent wallet, x402, MPP, Firewall, MCP gateway); only the owner resumes it, with the owner key or the Telegram owner chat; revokes still pass ([STOP.md](STOP.md)) | 🔨 branch, tests offline |
+| Watch | `leeway-mcp watch`: a live, read-only terminal view of every decision (paid, parked, denied, stopped) with the amount, merchant, what covered it, today's remaining budget and the stop state; `--json` for scripts; never writes or takes the ledger lock ([WATCH.md](WATCH.md)) | 🔨 branch, tests offline |
+
 ## Next 🧭
 
 ### 1.0 follow-ups · signers out of preview, distributed-team grants 🧭

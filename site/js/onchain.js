@@ -1821,17 +1821,23 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
 // the contract and 4-byte method. A caller that knows more (a swap: type, slippage, both tokens) passes `action`,
 // which this completes with the assets the simulation saw. Hosts that ignore it (the extension) lose nothing.
 const SEL_TRANSFER = '0xa9059cbb', SEL_APPROVE = '0x095ea7b3';
+// the Permit2 allowance to zero: approve(token, spender, 0, expiration) on the canonical Permit2 (a revoke like an ERC-20
+// approve(spender, 0); stop switch, integration report 12-22)
+const PERMIT2_REVOKE_RE = /^0x87517c45000000000000000000000000[0-9a-f]{40}000000000000000000000000[0-9a-f]{40}0{64}0{52}[0-9a-f]{12}$/;
+const PERMIT2_CANON = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 // Allowances the call grants (approve, increaseAllowance, setApprovalForAll, Permit2 approve and the like, seen in the
 // simulated logs) are assets it touches: their tokens are added, and `approvals` counts them, so an asset allow-list
 // applies to a stand-alone approve too (red team AA-4). Revokes add nothing: revoking stays possible.
 export function txAction({ action, chain, to, data, changes, symbol, approvals = [], metas = [] }) {
   const sel = data === '0x' ? null : data.slice(0, 10).toLowerCase();
-  const revoke = sel === SEL_APPROVE && data.length === 138 && /^0+$/.test(data.slice(74));
+  const permit2Revoke = lc(to) === PERMIT2_CANON && PERMIT2_REVOKE_RE.test(lc(data));
+  const revoke = (sel === SEL_APPROVE && data.length === 138 && /^0+$/.test(data.slice(74))) || permit2Revoke;
   const assets = (changes || []).flatMap((x) => (x.token === 'native' ? ['native', symbol] : [x.token, x.symbol])).filter((x) => x && x !== '???');
   const symbolOf = new Map((metas || []).filter((m) => m && m.address).map((m) => [lc(m.address), m.symbol]));
   for (const g of approvals || []) if (g?.token) { assets.push(lc(g.token)); const s = symbolOf.get(lc(g.token)); if (s && s !== '???') assets.push(s); }
   const base = { type: !sel || sel === SEL_TRANSFER ? 'transfer' : revoke ? 'revoke' : 'contract_call', chain, ...(sel && { contract: lc(to), method: sel }) };
-  if (sel === SEL_TRANSFER || revoke) assets.push(lc(to));
+  if (permit2Revoke) assets.push(`0x${lc(data).slice(34, 74)}`);
+  else if (sel === SEL_TRANSFER || revoke) assets.push(lc(to));
   const a = { ...base, ...(action || {}) };
   return { ...a, assets: [...new Set([...(action?.assets || []), ...assets].map(lc))], ...((approvals || []).length && { approvals: approvals.length }) };
 }

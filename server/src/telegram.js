@@ -13,13 +13,13 @@
 import { printableText } from './teamlog.js';
 import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
 import { createHash } from 'node:crypto';
-import { createGrant, createSession, normSessionMerchant, policy, recordEvent } from './policy.js';
-import { numEnv, mcpAppsSetting } from './config.js';
+import { createGrant, createSession, normSessionMerchant, policy, recordEvent, spendStop, stopSpending, resumeSpending, telegramCommandSeen } from './policy.js';
+import { numEnv } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
 import { agentLine, argumentsLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText } from './content.js';
 import { RECAP_LINE_MAX } from './sessiontext.js';
-import { telegramTrustedNow } from './owner.js';
+import { telegramTrustedNow, ownerKeyConfigured, ownerKeyFileWaiting } from './owner.js';
 import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
 import { applyOwnerStateWithTrust, decideKeyByTelegram, keyConfirmMessage } from './ownertrust.js';
 
@@ -399,11 +399,62 @@ export const POLL_CONFLICT_MS = 30_000;
 export const POLL_ERROR_MS = 5_000;
 export const pollRetryMs = (r) => (r?.ok === true ? 200 : r?.error_code === 409 ? POLL_CONFLICT_MS : POLL_ERROR_MS);
 
+// The stop switch from the owner chat (docs/STOP.md): /stop [reason] stops every spend on this ledger (anyone in the owner
+// chat may: it only tightens), /resume lifts it with the chat's attestation (the owner chat is an owner channel, as for
+// approvals; not in team mode, where a group member is not the owner: resume from the CLI there), /status shows it.
+// Messages from any other chat are ignored. Returns the reply (HTML), or null when the message is not one of these.
+export const STOP_CMD_MAX_AGE_MS = 120_000;
+const STOP_CMD_RE = /^\/(stop|resume|status)(?:@([A-Za-z0-9_]{5,32}))?(?:\s+([\s\S]*))?$/;
+const when = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
+// the reason is text whoever stopped wrote (an agent can stop too): labelled as theirs, never as a word from Leeway (red team R1)
+// an owner key (loaded, or a key file created after this process started): Telegram is stop-only (owner decision 8)
+const keyed = () => ownerKeyConfigured() || ownerKeyFileWaiting();
+const stopLine = (s) => `since ${when(s.since)} by ${esc(s.by)}${s.until ? `; lifts itself at ${when(s.until)}` : '; until the owner resumes'}${s.reason ? `\nReason given by ${esc(s.by)} (their words, not Leeway's): <i>${esc(printableText(s.reason))}</i>` : ''}`;
+export function handleStopCommand(message, { now = Date.now() } = {}) {
+  if (!message || String(message.chat?.id) !== String(chatId)) return null;
+  const m = STOP_CMD_RE.exec(String(message.text ?? '').trim());
+  if (!m) return null;
+  const [, cmd, toBot = null, rest = ''] = m;
+  // /cmd@OtherBot in a group is addressed to another bot (red team R1 P4-2). While this bot's name is not known yet, only
+  // a /resume is ignored (a /stop or /status only tightens or reads)
+  if (toBot && (botUsername ? toBot.toLowerCase() !== botUsername.toLowerCase() : cmd === 'resume')) return null;
+  // Telegram keeps updates for 24 hours: a command sent while no Leeway process was polling is not acted on later (a queued
+  // /resume must not lift a stop written after it). A message without a date counts as stale (red team R1 P2-2)
+  const sent = Number(message.date) * 1000;
+  const tNow = new Date(now).getTime();
+  if (!(Number.isFinite(sent) && sent > 0)) return `Ignored /${cmd}: the message carries no date. Send it again.`;
+  if (tNow - sent > STOP_CMD_MAX_AGE_MS) return `Ignored /${cmd}: it was sent ${Math.round((tNow - sent) / 60_000)} min ago, while Leeway was not reading this chat. Send it again if you still mean it.`;
+  const tg = Number.isSafeInteger(Number(message.message_id)) && Number(message.message_id) > 0 ? { chat: String(message.chat.id), msg: Number(message.message_id) } : null;
+  try {
+    if (cmd === 'status') { const s = spendStop(now); return s ? `⛔ <b>Spending is STOPPED</b> ${stopLine(s)}.\n${keyed() ? 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key).' : 'Send /resume to lift it.'}` : '✅ Spending is not stopped. Send /stop to stop every spend at once.'; }
+    // one message acts once, in every process and after any restart (Telegram re-delivers an update until a later poll
+    // confirms it): its id is in the ledger entry it made, attested under the bot token, matched exactly (red team R1 P2-2,
+    // R2-2). Never silent: the owner is told it was already done
+    const seen = tg ? telegramCommandSeen(tg.chat, tg.msg, cmd === 'stop' ? 'stop' : 'resume') : 0;
+    if (seen) return `Already done: this /${cmd} is ledger entry ${seen}. Nothing changed. Send /status to see the stop state.`;
+    if (cmd === 'stop') {
+      stopSpending({ by: 'telegram', reason: rest, tg }, now);
+      const s = spendStop(now);
+      return `⛔ <b>Spending STOPPED</b> ${s ? stopLine(s) : ''}.\nEvery Leeway process on this ledger refuses every spend from its next decision on (revokes still pass). ${keyed() ? 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key): this chat can stop, not resume.' : 'Send /resume to lift it.'}`;
+    }
+    if (teamEnabled()) return 'In team mode a stop is lifted from the CLI with the owner key (<code>leeway-mcp resume</code>): a member of the group chat is not the owner.';
+    // with an owner key Telegram is stop-only (owner decision 8, red team R1 P2-1)
+    if (keyed()) return `An owner key is set${ownerKeyConfigured() ? '' : ' (created after this server started)'}: this chat can stop spending, but only the owner key lifts a stop. Run <code>leeway-mcp resume</code> in your own terminal.`;
+    const r = resumeSpending({ signer: 'telegram', by: 'telegram', notBefore: sent, tg }, now);
+    if (!r.resumed) return r.why === 'spending is not stopped' ? '✅ Spending is not stopped: nothing to resume.' : `Not resumed: ${esc(r.why ?? 'a stop is still in force')}`;
+    return '✅ <b>Resumed.</b> Spending follows the limits and approvals again.';
+  } catch (e) { return `The ledger could not be written: ${esc(String(e?.message ?? e).split('\n')[0].slice(0, 200))}. Nothing changed.`; }
+}
+
+// The getUpdates offset lives in memory only (red team R2-1: a persisted offset file in the agent-writable state folder
+// could be set so high that Telegram confirms and drops every update, /stop and approval buttons included). After a restart
+// Telegram re-delivers what was not confirmed yet: a command older than STOP_CMD_MAX_AGE_MS is refused, a command already
+// acted on is matched by its message id in the ledger, and an approval already decided says so.
 let polling = false;
 export function startTelegramPolling() {
   if (!telegramEnabled || polling || !telegramTrustedNow()) return;
   polling = true;
-  if (mcpAppsSetting().on) {
+  {
     const getMe = (retry) => api('getMe', {}).then((r) => { const u = r?.ok ? r.result?.username : null; if (BOT_USERNAME_RE.test(String(u ?? ''))) botUsername = String(u); else throw new Error('no username'); })
       .catch(() => { if (retry) setTimeout(() => getMe(false), 60_000).unref?.(); });
     getMe(true);
@@ -412,7 +463,7 @@ export function startTelegramPolling() {
   let conflictSeen = false;
   const tick = async () => {
     try {
-      const r = await api('getUpdates', { offset, timeout: 25, allowed_updates: OL_ON ? ['callback_query', 'message'] : ['callback_query'] });
+      const r = await api('getUpdates', { offset, timeout: 25, allowed_updates: ['callback_query', 'message'] });
       if (r?.ok !== true) {
         const conflict = r?.error_code === 409;
         if (conflict && !conflictSeen) console.error(`Telegram: another process polls this bot token (409 Conflict); polling again every ${POLL_CONFLICT_MS / 1000} s while it does`);
@@ -421,12 +472,14 @@ export function startTelegramPolling() {
       }
       conflictSeen = false;
       for (const u of r.result || []) {
-        offset = u.update_id + 1;
+        if (Number.isSafeInteger(u.update_id) && u.update_id >= offset) offset = u.update_id + 1;
         if (OL_ON && u.message && String(u.message.chat?.id) === String(chatId) && /^\/limits\b/.test(u.message.text || '')) {
           const text = await olSummary().then((s) => limitsText(s), (e) => `on-chain limit status unavailable: ${esc(e.message)}`);
           await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' });
           continue;
         }
+        const stopReply = u.message ? handleStopCommand(u.message) : null;
+        if (stopReply) { await api('sendMessage', { chat_id: chatId, text: stopReply, parse_mode: 'HTML' }); continue; }
         const q = u.callback_query;
         if (!q) continue;
         const note = handleCallback(q);

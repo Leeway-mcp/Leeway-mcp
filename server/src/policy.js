@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
-import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, probationNotCounted, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag } from './owner.js';
+import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, probationNotCounted, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag, telegramCanAttest, attestTelegram, ownerKeyFileWaiting } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
@@ -23,7 +23,7 @@ import { sessionLeftText } from './sessiontext.js';
 import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
 import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
-import { readAnchors, writeHwm, anchorFiles } from './anchorstore.js';
+import { readAnchors, writeHwm, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
 import { forEachLedgerLine } from './ledgerscan.js';
 import { onProbation, probationBinds, probationTeamProblem } from './probation.js';
 import { isSolanaAddress } from './hosts-core.js';
@@ -224,9 +224,13 @@ export const isReservationId = (id) => RESERVATION_RE.test(String(id ?? ''));
 // LEEWAY_LEDGER is the pre-0.6 daily JSON ledger: only read, once, to import today's entries.
 const ledgerFile = env.LEEWAY_LEDGER || path.join(os.homedir(), '.leeway-mcp', 'ledger.json');
 const logFile = env.LEEWAY_LEDGER_LOG || path.join(path.dirname(ledgerFile), path.basename(ledgerFile, path.extname(ledgerFile)) + '.jsonl');
+/** The ledger files of this process (leeway-mcp watch): the hash-chained log and the pre-0.6 daily ledger it imports once. */
+export const ledgerPaths = () => ({ log: logFile, legacy: ledgerFile });
 const GENESIS = '0'.repeat(64);
 const HOUR_MS = 60 * 60 * 1000;
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
+// the longest stop reason kept (stop switch, stopSpending): defined here, before the ledger is first read
+export const STOP_REASON_MAX = 160;
 const round = (n) => Number(n.toFixed(6));
 // Budget sums compared exactly (1.6.x, Circle nanopayments): spends of a fraction of a cent add up with float error
 // (0.1 + 0.2 > 0.3), which refused spends that fit a budget exactly. When every term is a whole number of micro-dollars
@@ -343,7 +347,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -775,6 +779,28 @@ function ingest(c, line, off = 0, end = 0) {
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
   if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
+  // the stop switch (stopSpending / resumeSpending): not spends. Every stop is kept (a resume lifts the ones up to the stop
+  // it names); a resume is kept with its proof, which spendStop checks against the owner key or Telegram chat in force
+  if (e?.kind === 'spend_stop') {
+    const until = typeof e.until === 'string' && Number.isFinite(Date.parse(e.until)) ? new Date(Date.parse(e.until)).toISOString() : null;
+    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...tgTag(e.tg) });
+    c.valid++; c.last = e; return;
+  }
+  // a revoke that passed a stop without the owner (takeStopRevoke, red team R2-4): counted per stop, under the ledger lock
+  if (e?.kind === 'stop_revoke') {
+    if (Number.isInteger(e.stop) && typeof e.key === 'string') c.stopRevokes.push({ stop: e.stop, key: e.key.slice(0, 200) });
+    c.valid++; c.last = e; return;
+  }
+  // resumes announced to the owner up to seq `upTo` (claimResumeAnnouncements, red team R2-6). It covers only resumes
+  // written before it (an entry cannot announce what comes after it)
+  if (e?.kind === 'resume_announced') {
+    if (Number.isInteger(e.upTo) && e.upTo > 0) c.announced = Math.max(c.announced, Math.min(e.upTo, e.seq - 1));
+    c.valid++; c.last = e; return;
+  }
+  if (e?.kind === 'spend_resume') {
+    if (Number.isInteger(e.upTo) && typeof e.upToHash === 'string') c.resumes.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, upTo: e.upTo, upToHash: e.upToHash, at: typeof e.at === 'string' ? e.at : '', by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', proof: e.proof && typeof e.proof === 'object' ? { via: String(e.proof.via), sig: String(e.proof.sig) } : null, ...tgTag(e.tg) });
+    c.valid++; c.last = e; return;
+  }
   // intent mandates (intents.js): approved (scope hash and validity bound here) and ended; not spends. A spend under a
   // mandate is a normal spend entry of kind mandate_used carrying the mandate id (counted below)
   if (e?.kind === 'mandate_created' && typeof e.mandate === 'string') { if (!c.mandateCreated.has(e.mandate)) c.mandateCreated.set(e.mandate, { scopeHash: String(e.scopeHash), validUntil: String(e.validUntil), seq: e.seq }); c.valid++; c.last = e; return; }
@@ -1181,7 +1207,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+)$/;
+export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -1907,6 +1933,246 @@ export function setRadarPause({ rules = [], minutes, seqs = [] }, now = Date.now
 /** Tests only: forget the in-memory pause and remove the pause file. */
 export function _clearRadarPause() { pauseMem = null; try { pauseIgnoreSeq = sync().lines; } catch { /* none */ } pauseFileCache = { mtimeMs: -1, size: -1, value: null }; try { fs.rmSync(pauseFile, { force: true }); } catch { /* none */ } }
 
+/* ---------------- stop switch (leeway-mcp stop / resume, Telegram /stop, /resume) ---------------- */
+// Anyone may stop spending (it only tightens): a `spend_stop` entry in the hash-chained ledger, read by every process that
+// shares the ledger at its next decision, so the stdio server, the HTTP server, the Firewall and the MCP gateway stop
+// together without a restart. Removing the entry breaks the hash chain (and a broken or rewound ledger stops spending on
+// its own). A stop is lifted only by a `spend_resume` entry whose proof verifies: the owner key in force, or the Telegram
+// owner chat; unsigned only where owner actions need no proof (no owner key and LEEWAY_UNKEYED_OWNER set). A resume names
+// the stop it lifts by seq and entry hash, so it lifts that stop and every one before it, on this ledger only; a stop
+// written after it needs a resume of its own. A stop with `until` lifts itself at that time.
+const STOP_BY_RE = /^[a-z0-9][a-z0-9:_.@-]{0,47}$/i;
+// the Telegram message a stop or resume was made from (red team R1 P2-2): { chat, msg }, so a re-delivered update is not
+// acted on twice, in any process, after any restart
+// A tag counts only with `att`: an attestation under the bot token over (chat, message id, kind), which the process that
+// handled the Telegram message makes and an agent without the token cannot (red team R2-2: a planted message id used to
+// silence every later /stop). Without a token here no tag is written
+function tgTag(t) {
+  if (!t || typeof t !== 'object') return {};
+  const chat = String(t.chat ?? ''), msg = Number(t.msg);
+  if (!(/^-?\d{1,20}$/.test(chat) && Number.isSafeInteger(msg) && msg > 0)) return {};
+  return { tg: { chat, msg, ...(typeof t.att === 'string' && /^[A-Za-z0-9+/=]{20,64}$/.test(t.att) && { att: t.att }) } };
+}
+const tgCmdPayload = (chat, msg, kind) => ({ v: 'leeway-telegram-command-1', chat: String(chat), msg: Number(msg), kind });
+function tgStamp(t, kind) {
+  const x = tgTag(t).tg;
+  const att = x ? attestTelegram(tgCmdPayload(x.chat, x.msg, kind)) : null;
+  return att ? { tg: { chat: x.chat, msg: x.msg, att } } : {};
+}
+/**
+ * The ledger seq of the stop (kind 'stop') or resume (kind 'resume') that this exact Telegram message (chat, message id)
+ * already made, or 0. Only entries whose tag attestation verifies under the bot token in force count, and only an exact
+ * id match (red team R2-2).
+ */
+export function telegramCommandSeen(chat, msg, kind) {
+  let c;
+  try { c = readLog(); } catch { return 0; }
+  const want = attestTelegram(tgCmdPayload(chat, msg, kind));
+  if (!want) return 0;
+  const hit = (kind === 'stop' ? c.stops : c.resumes).find((x) => x.tg && x.tg.chat === String(chat) && x.tg.msg === Number(msg) && x.tg.att === want);
+  return hit ? hit.seq : 0;
+}
+// with an owner key, or an owner key file this process did not load (created after it started: its key is pinned at
+// start), a Telegram attestation does not lift a stop (red team R1 P2-1, R2-5)
+const telegramResumeBarred = () => ownerKeyConfigured() || ownerKeyFileWaiting();
+/** The most a revoke may cost (fee included) to pass while spending is stopped; above it the owner decides (red team R1 P3-1). */
+export const STOP_REVOKE_MAX_USD = 1;
+/** How many revokes may pass a stop without the owner, per stop (red team R1 P3-1). */
+export const STOP_REVOKES_PER_STOP = 10;
+const stopText = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+/** The payload a resume proof signs: the stop it lifts (seq and ledger entry hash) and when. */
+export const resumePayload = ({ upTo, upToHash, at }) => ({ v: 'leeway-spend-resume-1', upTo, upToHash, at });
+const resumeChecked = new Map(); // `${resume seq}:${hash}:${owner trust tag}` -> boolean (an Ed25519 check per decision is wasteful)
+function resumeValid(c, r) {
+  const stop = c.stops.find((s) => s.seq === r.upTo);
+  if (!stop || stop.hash !== r.upToHash || !(r.seq > r.upTo)) return false;
+  if (r.proof == null) return !ownerProofRequired();
+  // with an owner key, only the owner key lifts a stop: a Telegram attestation (the bot token, which an agent that reads the
+  // MCP client config has) counts for nothing there
+  if (r.proof.via === 'telegram' && telegramResumeBarred()) return false;
+  const k = `${r.seq}:${r.hash}:${ownerTrustTag()}`;
+  if (!resumeChecked.has(k)) { if (resumeChecked.size > 256) resumeChecked.clear(); resumeChecked.set(k, verifyProof(resumePayload({ upTo: r.upTo, upToHash: r.upToHash, at: r.at }), r.proof)); }
+  return resumeChecked.get(k);
+}
+// the stop copies outside the state folder (anchorstore.js), default ledger only (like the head copies); read again only
+// when one of the files changed (size or mtime)
+let stopCopyCache = { key: null, value: [] };
+let stopCopyPaths = null;
+function stopCopies() {
+  if (!HWM_ON) return [];
+  stopCopyPaths ??= stopCopyFiles(logFile);
+  const key = stopCopyPaths.map((f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return '-'; } }).join('|');
+  if (key !== stopCopyCache.key) stopCopyCache = { key, value: readStopCopies(logFile) };
+  return stopCopyCache.value;
+}
+/**
+ * The stop in force at `now`, or null: `{ since, seq, hash, by, reason, until, count, resumedUpTo }` where seq/hash name the
+ * latest stop still in force (the one a resume must name), `until` is null unless every stop in force is timed.
+ */
+export function spendStop(now = Date.now()) {
+  let c;
+  try { c = readLog(); } catch { return null; } // an unreadable ledger stops spending through the ledger checks
+  return stopIn(c, now);
+}
+// spendStop over a ledger state already read (evaluate's own read: no second pass over the file per decision)
+function stopIn(c, now) {
+  if (!c.stops.length && !stopCopies().length) return null;
+  const t = new Date(now).getTime();
+  let lifted = -1;
+  for (const r of c.resumes) if (r.upTo > lifted && resumeValid(c, r)) lifted = r.upTo;
+  const live = c.stops.filter((s) => s.seq > lifted && !(s.until && t >= Date.parse(s.until)));
+  // a stop the copies outside the state folder hold that this ledger no longer has (cut back or rebuilt to before it, and
+  // then perhaps accepted by an owner-state reset): it still holds. Resuming restores it in the ledger first (resumeSpending)
+  const lost = stopCopies().filter((x) => !(x.until && t >= Date.parse(x.until)) && !c.stops.some((s) => s.seq === x.seq && s.hash === x.hash));
+  if (lost.length) { const x = lost.sort((a, b) => b.seq - a.seq)[0]; return { since: x.at, lastAt: x.at, seq: x.seq, hash: x.hash, by: x.by, reason: x.reason, until: x.until, count: live.length + 1, fromCopy: true }; }
+  if (!live.length) return null;
+  const last = live[live.length - 1];
+  const timed = live.every((s) => s.until);
+  // a resume that names the latest stop in force and that this process does not accept, whatever the reason (red team R1
+  // P2-1, R2-5): here the stop holds, but a process with another configuration (the bot token, no owner key loaded yet,
+  // the unkeyed opt-out) may treat spending as resumed. Reported, never obeyed
+  const unv = c.resumes.filter((r) => r.upTo >= last.seq && r.seq > r.upTo && c.stops.some((s) => s.seq === r.upTo && s.hash === r.upToHash)).at(-1);
+  return { since: live[0].at, lastAt: last.at, seq: last.seq, hash: last.hash, by: last.by, reason: last.reason, until: timed ? live.map((s) => s.until).sort().at(-1) : null, count: live.length, ...(lifted >= 0 && { resumedUpTo: lifted }), ...(unv && { unverifiedResume: { seq: unv.seq, at: unv.at, by: unv.by, via: unv.proof?.via ?? 'unsigned', upTo: unv.upTo, why: rejectedWhy(unv) } }) };
+}
+// why this process does not accept a resume (stopIn's unverifiedResume)
+function rejectedWhy(r) {
+  if (r.proof?.via === 'telegram') {
+    if (ownerKeyConfigured()) return 'an owner key is set here, so a Telegram resume does not count; a server started before the key was created may still obey it until it restarts';
+    if (ownerKeyFileWaiting()) return 'an owner key file exists, so a Telegram resume does not count here; a server started before the key may still obey it until it restarts';
+    if (!telegramCanAttest()) return 'this process has no bot token, so it cannot check the Telegram attestation; processes that hold the token may treat spending as resumed';
+    return 'its Telegram attestation does not verify under the bot token here';
+  }
+  if (r.proof == null) return 'it is unsigned; a process run with the unkeyed opt-out (LEEWAY_UNKEYED_OWNER) would accept it';
+  return 'its owner signature does not verify under the owner key here; a process with another owner key may accept it';
+}
+/** The stop's reason as the owner's tools show it: text whoever stopped wrote, labelled as such (not from Leeway). */
+export const stopReasonLabel = (s) => (s?.reason ? `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"` : '');
+/** The one-line reason a stopped spend carries. */
+export const stopReason = (s) => `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (\`leeway-mcp resume\` in the owner's terminal, or /resume in the Telegram owner chat)`;
+/**
+ * Whether an action may still pass the gate while spending is stopped: only a revoke (an ERC-20 approve(spender, 0)
+ * that grants nothing). Cutting allowances is what an owner wants during an incident; it still goes through every other check.
+ */
+export const stopExempt = (action) => { const a = normAction(action && typeof action === 'object' ? action : {}); return a.type === 'revoke' && !(a.approvals > 0); };
+/** Records a stop (anyone may: it only tightens). `minutes` > 0 makes it lift itself. Returns the entry's seq, hash and times. */
+export function stopSpending({ by = 'cli', reason = '', minutes = null, tg = null } = {}, now = Date.now()) {
+  const who = STOP_BY_RE.test(String(by)) ? String(by) : 'unknown';
+  const why = stopText(reason, STOP_REASON_MAX);
+  // never in the future (red team R2 I-3: a stop dated a year ahead made every /resume "sent before the stop")
+  const t = Math.min(new Date(now).getTime(), Date.now());
+  const at = new Date(t).toISOString();
+  const until = Number(minutes) > 0 ? new Date(t + Math.min(Number(minutes), 366 * 24 * 60) * 60_000).toISOString() : null;
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, 'stop') });
+    // the stop in force, outside the state folder too (a verified resume clears it). A later stop replaces it unless it
+    // ends sooner: a stop already over, or a timed one while the copy holds one in force that lasts as long or longer, never
+    // replaces it (red team R2-8)
+    if (HWM_ON) {
+      const clock = Date.now();
+      const cur = stopCopies().filter((x) => !(x.until && clock >= Date.parse(x.until)));
+      const over = until && clock >= Date.parse(until);
+      const outlasted = until && cur.some((x) => !x.until || Date.parse(x.until) >= Date.parse(until));
+      if (!over && !outlasted) writeStopCopies(logFile, { seq: e.seq, hash: e.hash, at, by: who, reason: why, until });
+    }
+    return { seq: e.seq, hash: e.hash, at, until, by: who, reason: why };
+  });
+}
+/**
+ * Lifts the stop in force (and every stop before it) with a proof from `signer`: an owner private key (the CLI after the
+ * passphrase), 'telegram' (the Telegram owner chat), or null where owner actions need no proof. Refused, and nothing
+ * written, when nothing is stopped or the proof would not count.
+ */
+export function resumeSpending({ signer = null, by = 'cli', notBefore = null, tg = null } = {}, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    let s = spendStop(now);
+    if (!s) return { resumed: false, why: 'spending is not stopped' };
+    // with an owner key, Telegram may stop but not resume (owner decision 8; red team R1 P2-1): the bot token is in the MCP
+    // client config an agent with a shell can read
+    if (signer === 'telegram' && telegramResumeBarred()) return { resumed: false, why: `an owner key is set${ownerKeyConfigured() ? '' : ' (created after this server started: restart it to load the key)'}: the Telegram owner chat can stop spending, but only the owner key lifts a stop (\`leeway-mcp resume\` in your own terminal, with the passphrase)` };
+    // `notBefore`: when the resume was asked for (a Telegram message's date). One asked for before the latest stop in force
+    // was written does not lift it (a queued or re-delivered /resume; red team R1 P2-2). Same second counts as before
+    if (notBefore != null && !(Number(notBefore) > Date.parse(s.lastAt ?? s.since))) return { resumed: false, why: `the /resume was sent before the stop it would lift (stop ${s.seq} at ${String(s.lastAt ?? s.since).slice(0, 19).replace('T', ' ')} UTC): send /resume again if you mean it` };
+    const tgT = tgTag(tg).tg ?? null;
+    const seen = tgT ? telegramCommandSeen(tgT.chat, tgT.msg, 'resume') : 0;
+    if (seen) return { resumed: false, why: `Telegram message ${tgT.msg} was already acted on (resume at ledger entry ${seen})` };
+    const at = new Date(Math.min(new Date(now).getTime(), Date.now())).toISOString();
+    // a stop only the copies outside the state folder still hold (the ledger lost it): restored as a ledger entry first, so
+    // the resume names an entry of this ledger
+    if (s.fromCopy) {
+      const r = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: 'restored', reason: stopText(`restored from the copy outside the state folder (stop ${s.seq} by ${s.by}${s.reason ? `: ${s.reason}` : ''}); the ledger no longer had it`, STOP_REASON_MAX) });
+      s = { ...s, seq: r.seq, hash: r.hash, fromCopy: false };
+    }
+    const payload = resumePayload({ upTo: s.seq, upToHash: s.hash, at });
+    const proof = signer == null ? null : proofFor(signer, payload);
+    if (signer != null && !proof) return { resumed: false, why: signer === 'telegram' ? 'the Telegram owner chat is not trusted by this server (no bot token, or a chat the owner state does not hold)' : 'no proof could be made' };
+    if (proof == null && ownerProofRequired()) return { resumed: false, why: `a stop is lifted only by the owner: ${ownerKeyConfigured() ? 'sign the resume with the owner key (leeway-mcp resume asks for the passphrase)' : `${OWNER_KEY_HINT}, or send /resume from the Telegram owner chat`}` };
+    if (proof && !verifyProof(payload, proof)) return { resumed: false, why: proof.via === 'owner' ? 'the key that signed is not the owner key in force' : 'the Telegram attestation does not verify' };
+    const who = STOP_BY_RE.test(String(by)) ? String(by) : 'unknown';
+    const e = appendEntry({ at, day: dayOf(at), kind: 'spend_resume', upTo: s.seq, upToHash: s.hash, by: who, ...(proof && { proof }), ...(tgT && tgStamp(tgT, 'resume')) });
+    if (HWM_ON) writeStopCopies(logFile, null);
+    const after = spendStop(now);
+    return { resumed: !after, seq: e.seq, lifted: s, ...(after && { still: after }) };
+  });
+}
+
+/** How many stops were written at or after `t` (the CLI's notification rate limit). */
+export function stopsSince(t) {
+  let c;
+  try { c = readLog(); } catch { return 0; }
+  return c.stops.filter((s) => Date.parse(s.at) >= t).length;
+}
+/**
+ * Takes one of the revoke slots a stop allows without the owner (red team R1 P3-1, R2-4), under the ledger lock and
+ * recorded there (a `stop_revoke` entry) before anything is signed, so parallel calls and other processes cannot pass
+ * more than STOP_REVOKES_PER_STOP, or the same allowance (`key`: chain, token, spender) twice, per stop. A slot is kept
+ * even when the revoke then fails (the owner decides the rest). Returns { ok } or { ok: false, why }.
+ */
+export function takeStopRevoke(key) {
+  return withLock(() => {
+    const c = readLog();
+    const s = stopIn(c, Date.now());
+    if (!s) return { ok: true, stopped: false };
+    const mine = c.stopRevokes.filter((x) => x.stop === s.seq);
+    if (mine.some((x) => x.key === key)) return { ok: false, why: 'spending is stopped: this allowance was already revoked once during this stop' };
+    if (mine.length >= STOP_REVOKES_PER_STOP) return { ok: false, why: `spending is stopped: ${STOP_REVOKES_PER_STOP} revokes already passed this stop without you` };
+    const at = new Date().toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'stop_revoke', stop: s.seq, key: String(key).slice(0, 200) });
+    return { ok: true };
+  });
+}
+// whether a resume's proof counts here: 'verifies', 'fails', or 'unchecked' (a Telegram attestation without the bot token)
+const resumeCheck = (c, r) => (r.proof?.via === 'telegram' && !telegramCanAttest() && !telegramResumeBarred() ? 'unchecked' : resumeValid(c, r) ? 'verifies' : 'fails');
+const resumeView = (c, r) => ({ seq: r.seq, at: r.at, by: r.by, upTo: r.upTo, via: r.proof?.via ?? null, check: resumeCheck(c, r), ...(r.tg && { tg: { chat: r.tg.chat, msg: r.tg.msg } }) });
+/** The spend_resume entries after seq `afterSeq`, with whether each proof counts here. */
+export function resumesAfter(afterSeq) {
+  let c;
+  try { c = readLog(); } catch { return []; }
+  return c.resumes.filter((r) => r.seq > afterSeq).map((r) => resumeView(c, r));
+}
+/** How long a resume nobody announced yet is still announced at a server start (red team R2-6). */
+export const RESUME_ANNOUNCE_WINDOW_MS = 24 * 3600_000;
+/**
+ * The resumes no server announced yet (written in the last RESUME_ANNOUNCE_WINDOW_MS, after the last
+ * `resume_announced` entry), claimed for this process: a `resume_announced` entry is written under the ledger lock, so
+ * one process announces each resume, also one written while no server ran (red team R2-6). Lock-free when there is none.
+ */
+export function claimResumeAnnouncements(now = Date.now()) {
+  const pick = (c) => c.resumes.filter((r) => r.seq > c.announced && now - Date.parse(r.at) < RESUME_ANNOUNCE_WINDOW_MS);
+  let c;
+  try { c = readLog(); } catch { return []; }
+  if (!pick(c).length) return [];
+  return withLock(() => {
+    const c2 = readLog();
+    const rs = pick(c2);
+    if (!rs.length) return [];
+    const at = new Date().toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'resume_announced', upTo: Math.max(...rs.map((r) => r.seq)) });
+    return rs.map((r) => resumeView(c2, r));
+  });
+}
+
 /* ---------------- append listeners (radar) ---------------- */
 const appendListeners = new Set();
 /** Calls `fn(entry)` after every entry this process appends. Listener errors are ignored. */
@@ -1917,9 +2183,13 @@ export function onLedgerAppend(fn) { appendListeners.add(fn); return () => appen
  * anything is signed. An approval is single-use for good: once its entry exists this refuses it again,
  * whatever approvals.json says (a flag set back to unused, a fresh process). It also refuses while the
  * ledger fails verification, so the entry cannot be edited out without stopping every approval.
+ * It also refuses while spending is stopped (stop switch), read here under the ledger lock: execute.gate() checks the stop
+ * before it takes the lock, so a stop written between that check and this use would otherwise let an approval the owner
+ * gave before the stop sign once. The approval is not used and still holds after the owner resumes. `stopExempt`: the
+ * action is a revoke (execute.js revokeShaped), which may pass a stop.
  * @returns {string|null} null when recorded, otherwise why the approval may not be used
  */
-export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = null) {
+export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = null, { stopExempt = false } = {}) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const v = verifyLedger();
@@ -1931,6 +2201,7 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
     const jp = journalProblem();
     if (jp) return `${jp.replace(/^the /, 'approvals are refused: the ')}`;
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
+    if (!stopExempt) { const s = stopIn(sync(), now); if (s) return `${stopReason(s)}. Approval ${id} was not used: it still holds after the resume, until its use-by time`; }
     const at = new Date(now).toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash), ...agentTag(agentId) });
     return null;
@@ -2517,9 +2788,31 @@ export function evaluate(args = {}) {
   const t0 = otelEvalStart(); // OpenTelemetry (otel.js, opt-in): 0 and no work when the export is off
   // the policy file's recipient condition needs the new-recipient status even with LEEWAY_NEW_RECIPIENT off
   const doc = args.policyDoc === undefined ? policyFile.doc : args.policyDoc;
-  const r = radarLayer(policyLayer(evaluateEnv({ ...args, recipientStatus: docUsesRecipient(doc) }), args), args);
+  const r = stopLayer(radarLayer(policyLayer(evaluateEnv({ ...args, recipientStatus: docUsesRecipient(doc) }), args), args), args);
   if (t0) otelNoteEvaluation(r, args, t0);
   return r;
+}
+
+/**
+ * The stop switch, the very last layer (leeway-mcp stop, Telegram /stop): while spending is stopped every decision is a
+ * deny that names the stop, whatever a grant, session, mandate or the micro-allowance would cover; only a revoke
+ * (stopExempt) keeps the decision it had. execute.js gate() checks the stop again before anything is signed.
+ */
+function stopLayer(r, { now = Date.now(), action, valueUsd } = {}) {
+  if (r.decision === 'deny' && r.stopped) return r;
+  // evaluateEnv read the ledger a moment ago in this same synchronous call: its state is the module cache
+  const s = cache ? stopIn(cache, now) : spendStop(now);
+  if (!s) return r;
+  if (stopExempt(action ?? r.action)) {
+    // a revoke passes a stop only when it costs next to nothing (the fee is what the policy prices for it): one that would
+    // burn fees goes to the owner, never refused (revokes must stay possible during an incident)
+    const v = Number(valueUsd) || 0;
+    if (!(v > STOP_REVOKE_MAX_USD) || r.decision === 'deny') return r;
+    const { grant, session, mandate, coveredReasons, ...rest } = r;
+    return { ...rest, decision: 'needs_approval', reasons: [`${stopReason(s)}; a revoke may pass it only when it costs at most $${STOP_REVOKE_MAX_USD} (fee included), this one is priced at $${v.toFixed(2)}: the owner decides`], stopped: s };
+  }
+  const { grant, session, mandate, coveredReasons, ...rest } = r;
+  return { ...rest, decision: 'deny', reasons: [stopReason(s), ...(r.decision === 'deny' ? r.reasons : [])], stopped: s };
 }
 
 /**
@@ -3312,6 +3605,8 @@ export function agentBudget(agent = null, now = Date.now()) {
     requireApproval: policy.requireApproval,
     // the owner's active budget sessions this agent may pay under (x402 only), with what each has left
     sessions: activeSessionsFor(c, claims, agent, now),
+    // the stop switch: while it holds nothing can be spent, whatever the numbers above say
+    ...(() => { const st = stopIn(c, now); return st ? { stopped: { since: st.since, by: st.by, ...(st.reason && { reason: st.reason }), until: st.until, note: stopReason(st) }, effectiveRemainingUsd: 0 } : {}; })(),
   };
 }
 // Active sessions as my_budget shows them: the terms and what is left, nothing the agent could use to widen one. Only
@@ -4634,5 +4929,6 @@ export const stateFiles = { ledgerLog: logFile, pendingJournal: pendingFile, gra
 
 // `leeway-mcp session suggest` only reads: it never writes the first-start head marker either (a ledger without one is
 // refused by it, and the next command that may write creates the marker as before)
-const readOnlyRun = (process.argv[2] === 'session' || process.argv[2] === 'sessions') && process.argv[3] === 'suggest';
+// read-only commands: `session suggest` and `watch` (docs/WATCH.md) never write the head marker either
+const readOnlyRun = ((process.argv[2] === 'session' || process.argv[2] === 'sessions') && process.argv[3] === 'suggest') || process.argv[2] === 'watch';
 if (!readOnlyRun) initHeadMarker();

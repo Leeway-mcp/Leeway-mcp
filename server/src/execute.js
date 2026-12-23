@@ -15,8 +15,10 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, recordEvent, GUARD_CLASSES, reserveSpend, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
-import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions } from './data.js';
+import { passRevokeOnce } from './stopguard.js';
+import { record, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
+import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
+import { readAllowance } from './allowances.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
 import { X402_NETWORKS, x402AssetsText } from './x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem, gatewayValiditySeconds, gatewayRequiredValidity, gatewayDomain, gatewayWalletOf, GATEWAY_WALLET_ABI, TRANSFER_WITH_AUTHORIZATION_TYPES } from './circle.js';
@@ -286,6 +288,65 @@ export function assertAgentChain(ctx, chain) {
   if (a?.chains && !a.chains.includes(chain)) throw new Error(`agent ${a.id} may not execute on ${chain}. Its chains: ${a.chains.join(', ') || 'none'}`);
 }
 
+// What kind of pure allowance-to-zero a call is, from its calldata (stop switch; integration report 12-22): a plain
+// transaction with no value from the agent wallet (tx) or through Leeway Firewall (proxy_tx) that is
+//   'erc20'    approve(spender, 0) on a token Leeway knows (contracts.js knownToken)
+//   'permit2'  approve(token, spender, 0, expiration) on the canonical Permit2: the Permit2 allowance to zero
+//   'unknown'  approve(spender, 0) on a contract Leeway does not know: on an ERC-721 it would approve token #0, on an
+//              unknown contract it could do anything, so only the owner may let it pass a stop
+// or null (anything else, which never passes a stop).
+const APPROVE_ZERO_RE = /^0x095ea7b3000000000000000000000000[0-9a-f]{40}0{64}$/;
+const PERMIT2_LC = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const PERMIT2_REVOKE_RE = /^0x87517c45000000000000000000000000([0-9a-f]{40})000000000000000000000000([0-9a-f]{40})0{64}0{52}[0-9a-f]{12}$/;
+const ZERO_ADDR_HEX = '0'.repeat(40);
+export function revokeKind(params) {
+  if (!(params?.kind === 'tx' || params?.kind === 'proxy_tx') || String(params.value ?? '') !== '0' || typeof params.to !== 'string') return null;
+  const data = String(params.data ?? '').toLowerCase(), to = params.to.toLowerCase();
+  if (APPROVE_ZERO_RE.test(data) && data.slice(34, 74) !== ZERO_ADDR_HEX) return knownToken(params.chain, to) ? 'erc20' : 'unknown';
+  const p2 = PERMIT2_REVOKE_RE.exec(data);
+  if (p2 && to === PERMIT2_LC && p2[1] !== ZERO_ADDR_HEX && p2[2] !== ZERO_ADDR_HEX) return 'permit2';
+  return null;
+}
+/** A revoke that may pass a stop under the bounded rules (stopRevokeHold): an ERC-20 revoke on a known token or a Permit2 revoke. */
+export const revokeShaped = (params) => { const k = revokeKind(params); return k === 'erc20' || k === 'permit2'; };
+// a refusal that comes from the stop says so (not "policy denied"), with the stop
+const deniedOut = (p) => (p?.stopped ? { reason: stopReason(p.stopped), stopped: { since: p.stopped.since, by: p.stopped.by, ...(p.stopped.reason && { reason: p.stopped.reason }), until: p.stopped.until } } : { reason: 'policy denied' });
+
+// While spending is stopped a revoke passes without the owner only when it is cheap, really revokes something and is one of
+// few (red team R1 P3-1, R2-4): priced at most STOP_REVOKE_MAX_USD with its fee, the allowance it zeroes is not 0 already
+// (read on chain; unreadable counts as no), and a slot is free: at most STOP_REVOKES_PER_STOP per stop and each token +
+// spender once, taken under the ledger lock and recorded there before anything is signed (policy.js takeStopRevoke), so
+// parallel calls and other processes cannot pass more. Otherwise it goes to the owner (never refused: revokes must stay
+// possible). Returns why it needs the owner, or null.
+const stopRevokesReading = new Set(); // token+spender keys whose allowance this process is reading right now
+const PERMIT2_ALLOWANCE = '0x927da105'; // allowance(address owner, address token, address spender) -> (uint160 amount, uint48, uint48)
+const word = (a) => a.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+async function readPermit2Amount(chain, owner, token, spender) {
+  const hex = await chainRpc(chain, 'eth_call', [{ to: PERMIT2_LC, data: PERMIT2_ALLOWANCE + word(owner) + word(token) + word(spender) }, 'latest']).catch(() => null);
+  return typeof hex === 'string' && /^0x[0-9a-f]{64,}$/i.test(hex) ? BigInt('0x' + hex.slice(2, 66)) : null;
+}
+async function stopRevokeHold(stop, params, valueUsd) {
+  const v = Number(valueUsd);
+  if (!(Number.isFinite(v) && v >= 0) || v > STOP_REVOKE_MAX_USD) return `spending is stopped: a revoke passes the stop without you only when it costs at most $${STOP_REVOKE_MAX_USD} (fee included); this one is priced at ${Number.isFinite(v) ? `$${v.toFixed(2)}` : 'an unknown amount'}`;
+  const permit2 = revokeKind(params) === 'permit2';
+  const data = String(params.data).toLowerCase();
+  const token = permit2 ? `0x${data.slice(34, 74)}` : String(params.to).toLowerCase();
+  const spender = permit2 ? `0x${data.slice(98, 138)}` : `0x${data.slice(34, 74)}`;
+  const key = `${params.chain}:${permit2 ? 'permit2:' : ''}${token}:${spender}`;
+  if (stopRevokesReading.has(key)) return 'spending is stopped: a revoke of this allowance is already on its way';
+  stopRevokesReading.add(key);
+  try {
+    let owner = params.kind === 'proxy_tx' ? params.from : null;
+    if (!owner) { try { owner = await agentAddress(params.chain); } catch { owner = null; } }
+    const raw = owner && isAddress(owner) ? await (permit2 ? readPermit2Amount(params.chain, owner, token, spender) : readAllowance({ rpc: chainRpc }, params.chain, token, owner, spender).catch(() => null)) : null;
+    if (raw == null) return 'spending is stopped: the allowance this revoke would zero could not be read on chain';
+    if (raw === 0n) return 'spending is stopped: the allowance is already 0, so this revoke would only spend gas';
+    let t;
+    try { t = takeStopRevoke(key); } catch (e) { return `spending is stopped: the revoke could not be counted in the ledger (${String(e?.message ?? e).split('\n')[0].slice(0, 120)})`; }
+    return t.ok ? null : t.why;
+  } finally { stopRevokesReading.delete(key); }
+}
+
 // `intent`: what the executor verified about this action (intents.js txFact, or the swap / x402 facts), so an intent
 // mandate the owner approved can stand in for the approval when it covers the action exactly. Never with on-chain
 // limits routing (a spend the on-chain permission does not cover goes to the owner, as for grants and sessions).
@@ -298,6 +359,31 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // multi-agent mode: the agent is part of the approved parameters (the owner's signature covers it), so an approval
   // is only ever usable by the agent that asked for it. agent.id labels ledger entries (radar events included);
   // agent.bindId binds approvals, grants, sessions and intent mandates to that one agent.
+  // the stop switch (leeway-mcp stop, Telegram /stop): checked here as well as in the policy layers, so nothing that
+  // reaches the gate is signed while spending is stopped (an approval the owner gave before the stop, a mandate, a session,
+  // a decision taken just before the stop). The approval is not used. Only a revoke passes (revokeShaped)
+  const stop = spendStop();
+  const rk = stop ? revokeKind(params) : null;
+  if (stop && !rk) {
+    const why = stopReason(stop);
+    denied({ ...policy, decision: 'deny', reasons: [why] }, meta, valueUsd);
+    return { ok: false, out: { status: 'blocked', reason: why, stopped: { since: stop.since, by: stop.by, ...(stop.reason && { reason: stop.reason }), until: stop.until } } };
+  }
+  // approve(spender, 0) on a contract Leeway does not know while stopped: never without the owner (never refused either)
+  if (stop && rk === 'unknown' && !approvalId && policy.decision !== 'deny') {
+    const { grant, session, mandate, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: [`spending is stopped: approve(spender, 0) on ${String(params.to).toLowerCase()}, a contract Leeway does not know as a token (on an ERC-721 it would approve token #0), passes the stop only with your approval`, ...(policy.decision === 'needs_approval' ? policy.reasons ?? [] : [])] };
+    intent = null;
+  }
+  // a revoke while stopped: bounded, or the owner decides (an owner approval for it is used below as usual)
+  if (stop && (rk === 'erc20' || rk === 'permit2') && !approvalId && policy.decision !== 'deny') {
+    const hold = await stopRevokeHold(stop, params, valueUsd);
+    if (hold) {
+      const { grant, session, mandate, coveredReasons, ...rest } = policy;
+      policy = { ...rest, decision: 'needs_approval', reasons: [hold, ...(policy.decision === 'needs_approval' ? policy.reasons ?? [] : [])] };
+      intent = null; // no mandate stands in for the owner here
+    }
+  }
   const bindId = agent?.bindId ?? null;
   if (bindId) params = { ...params, agent: bindId };
   const label = agent?.id ?? null;
@@ -317,7 +403,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const probationUnbounded = onProbation() && ((Array.isArray(policy.simulationHolds) && policy.simulationHolds.length > 0) || (Array.isArray(unbounded) && unbounded.length > 0));
   const unpriced = probationUnbounded || valueUsd == null || !Number.isFinite(Number(valueUsd)) || (Array.isArray(policy.simulationHolds) && policy.simulationHolds.includes('unpriced')) || (Array.isArray(policy.reasons) && policy.reasons.includes(UNPRICED_REASON));
   // a deny (denylist, flagged counterparty, hard cap, allowlist) holds even with an owner approval
-  if (policy.decision === 'deny') { denied(policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy } }; }
+  if (policy.decision === 'deny') { denied(policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', ...deniedOut(policy), policy } }; }
   // an authorized maximum is held in the ledger before anything is signed. Fail closed: no reservation, no signature
   const hold = (g) => {
     if (!reserve || !g.ok) return g;
@@ -334,9 +420,18 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
     // is recorded in the ledger), and the spend is recorded like any other
     // on probation (1.9.0) the use reserves its value against the daily limits in force (`use.claim`, settled by record())
     // `usd: null`: unpriced (probation refuses it; the value approvals.json stores is never read for that)
-    const use = { usd: unpriced ? null : Number(valueUsd) || 0 };
+    // the stop is checked again under the ledger lock where the approval is used (a stop written after the check above)
+    // an owner-approved allowance-to-zero of any kind passes the stop (the owner decided); nothing else does
+    const ownerRevoke = Boolean(revokeKind(params));
+    const use = { usd: unpriced ? null : Number(valueUsd) || 0, stopExempt: ownerRevoke };
     const why = consume(approvalId, params, bindId, use);
-    if (why) return { ok: false, out: { status: 'blocked', reason: why } };
+    if (why) {
+      const late = /^spending is stopped/.test(why) ? spendStop() : null;
+      if (late) denied({ ...policy, decision: 'deny', reasons: [why] }, meta, valueUsd);
+      return { ok: false, out: { status: 'blocked', reason: why, ...(late && { stopped: { since: late.since, by: late.by, ...(late.reason && { reason: late.reason }), until: late.until } }) } };
+    }
+    // the signer's own stop check (stopguard.js) lets this one owner-approved revoke through, once
+    if (ownerRevoke && revokeKind(params) === 'unknown' && params.kind === 'tx') passRevokeOnce(params.chain, params.to, params.data);
     return hold({ ok: true, approvedBy: approvalId, approval: approvalId, agent: label, sim, ...(use.claim && { claim: use.claim }) });
   }
   let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
@@ -348,7 +443,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
     // but counts toward the hourly transaction limit, so a loop of $0 calls cannot run (or burn gas) unseen.
     const r = reserveSpend(policy, Number(valueUsd) || 0, Date.now(), reserve ? { reservation: { ...reserve, meta } } : {});
     if (r.claim) return { ok: true, claim: r.claim, agent: label, sim, ...(r.reservation && { reservation: r.reservation }), ...(r.grant && { grant: r.grant, approvedBy: `grant:${r.grant}` }), ...(r.session && { session: r.session, approvedBy: `session:${r.session}` }) };
-    if (r.policy.decision === 'deny') { denied(r.policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy: r.policy } }; }
+    if (r.policy.decision === 'deny') { denied(r.policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', ...deniedOut(r.policy), policy: r.policy } }; }
     policy = { ...r.policy, reasons: [...r.policy.reasons, policy.session ? `session ${policy.session} no longer covers this payment` : policy.grant ? `grant ${policy.grant} no longer covers this spend` : 'other spends in flight changed the decision'] };
     needsHuman = true;
   }
@@ -573,7 +668,7 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;
   const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...rawOut(outChange), ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
-  if (policy.decision === 'deny') { denied(policy, meta, sim.value_out_usd); return { status: 'blocked', reason: 'policy denied', policy, simulation: sim, signer: signer.name, note: 'nothing was proposed' }; }
+  if (policy.decision === 'deny') { denied(policy, meta, sim.value_out_usd); return { status: 'blocked', ...deniedOut(policy), policy, simulation: sim, signer: signer.name, note: 'nothing was proposed' }; }
   // a loop of proposals would flood the owners' queue: the hourly transaction limit counts proposals too. Checked here
   // (cheap), then again when the slot is reserved under the ledger lock, together with the nonce (reserveSafeProposal):
   // parallel calls cannot all pass the count, nor take the same nonce
@@ -1314,7 +1409,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
   const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
-  if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
+  if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', ...deniedOut(policy), policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
   // owner is asked: the payer refuses a listed address anyway, so the owner is never asked to approve it. A facilitator
   // an exact option names is not signed, but it is screened too, as in 1.6.0 (a listed one refuses the payment)
@@ -1590,7 +1685,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
   const x402Host = sessionHostOf(url);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [recipient], recipients: [], x402: true, x402Host: x402Host || '', action: mppAction(f) });
   const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(recipient), method, challengeId: f.ref, nonce, ...(/^\d+$/.test(String(f.atomic ?? '')) && { amountRaw: String(f.atomic), token: lc(f.pin?.address ?? '') }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
-  if (policy.decision === 'deny') { denied(policy, meta, usd); return { status: 'blocked', reason: 'policy denied', policy, protocol: 'mpp', ...(flags.length && { pay_to_flags: flags }) }; }
+  if (policy.decision === 'deny') { denied(policy, meta, usd); return { status: 'blocked', ...deniedOut(policy), policy, protocol: 'mpp', ...(flags.length && { pay_to_flags: flags }) }; }
   // the approval is bound to the protocol, method and intent as well as the URL, recipient, asset, amount and network: an
   // approval for an x402 option never pays an MPP challenge and the reverse. Not to the challenge id: a merchant issues a
   // fresh challenge (new id, new expires) for the retry that carries the approval, and what the owner approved is the

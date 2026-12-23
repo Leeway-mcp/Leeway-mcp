@@ -706,6 +706,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (!rc.enabled) warn('spend radar', 'off (LEEWAY_RADAR=off): no anomaly alerts', 'unset LEEWAY_RADAR to get alerts when the agent does something unusual');
   else if (!rch.length) warn('spend radar', `on, but no channel: alerts are only visible in \`leeway-mcp radar\`, radar_alerts and /dashboard/radar${refused.length ? ` (refused: ${refused.join('; ')})` : ''}`, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID, Slack, Discord, email or an https LEEWAY_APPROVAL_WEBHOOK to be pinged');
   else ok('spend radar', `alerts to ${rch.join(' + ')} · max ${rc.maxAlertsPerHour}/h${rc.digestHour != null ? ` · digest ${String(rc.digestHour).padStart(2, '0')}:00 UTC` : ''} · ${rc.pauseOn.length ? `pause on ${rc.pauseOn.length === RADAR_RULES.length ? 'all rules' : rc.pauseOn.join(', ')} (${rc.pauseMin} min)` : 'alerts only, never blocks'}`);
+  // the stop switch (leeway-mcp stop, Telegram /stop): a ✗ row while it holds, so doctor exits 1 (docs/STOP.md)
+  const sp = typeof ledger.spendStop === 'function' ? ledger.spendStop() : null;
+  // (with --health a warning: a stopped server is still healthy, and a container restart would not lift the stop anyway)
+  // the reason is the stopper's own text (an agent can stop too): labelled, never shown as Leeway's (red team R1)
+  const spWhy = sp?.reason ? `; reason given by ${sp.by} (their words, not Leeway's): "${sp.reason}"` : '';
+  // a Telegram resume this process cannot check (no bot token here): processes that hold the token may be paying (red team R1 P2-1)
+  // `doctor --health` (the container health check) only warns: a stopped server is healthy, and a failing check would make
+  // the orchestrator restart it in a loop
+  if (sp?.unverifiedResume) (health ? warn : bad)('stop switch', `UNVERIFIED RESUME (${sp.unverifiedResume.via === 'telegram' ? 'Telegram' : sp.unverifiedResume.via}, ledger entry ${sp.unverifiedResume.seq} at ${String(sp.unverifiedResume.at).slice(0, 16).replace('T', ' ')} UTC): not accepted here (${sp.unverifiedResume.why ?? 'its proof does not count here'}); other Leeway processes may treat spending as RESUMED. Here the stop since ${sp.since.slice(0, 16).replace('T', ' ')} UTC still holds${spWhy}`, 'if you did not resume: run `leeway-mcp stop` again now; restart the servers so they load the owner key in force');
+  else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: every spend is refused${spWhy}`, `when it is safe: \`leeway-mcp resume\` in your own terminal (owner key)${ownerKeyConfigured() ? '' : ', or /resume in the Telegram owner chat'}`);
   const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
   if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');
   const r = report();

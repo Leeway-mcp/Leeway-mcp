@@ -69,7 +69,11 @@ export function realAdapter(cfg, { stateOverride, client } = {}) {
  * `policy` gives the cap for the configuration check, `ledgerEntries()` returns ledger entries for
  * reconciliation, `now()` is unix seconds.
  */
-export function createFunding({ cfg, adapter, send, policy, ledgerEntries = () => [], now = () => Date.now() / 1000 }) {
+export function createFunding({ cfg, adapter, send: rawSend, policy, ledgerEntries = () => [], now = () => Date.now() / 1000 }) {
+  // the stop switch right before every on-chain limits send (stopguard.js; red team R2-3): the executor awaits a recheck
+  // (RPC reads) between the gate and this send, and an x402 funded pull sends here before the payer signs. Only a revoke
+  // or the agent's own revokeAsSpender passes while stopped
+  const send = async (chain, calls) => { (await import('./stopguard.js')).stopCalls(chain, calls); return rawSend(chain, calls); };
   const fmt = (u) => `${formatUnits(u, cfg.decimals)} ${cfg.token}`;
   const covers = (chain, token) => chain === cfg.chain && Boolean(token) && /^0x[0-9a-fA-F]{40}$/.test(String(token)) && isAddressEqual(token, cfg.tokenAddress);
 

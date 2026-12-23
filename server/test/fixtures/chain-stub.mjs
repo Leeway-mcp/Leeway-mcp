@@ -6,7 +6,7 @@
 //  - ERC-4337 bundler -> recorded and refused
 //  - KyberSwap / GoPlus / DefiLlama / CoinGecko -> canned answers
 //  - anything else -> blocked
-// Env: STUB_LOG (jsonl record), STUB_NO_SIMV1=1 (node without eth_simulateV1), STUB_ALLOWANCE,
+// Env: STUB_LOG (jsonl record), STUB_NO_SIMV1=1 (node without eth_simulateV1), STUB_ALLOWANCE, STUB_PERMIT2_AMOUNT,
 // STUB_KYBER_MODE (normal | extra-approval | token-as-router), STUB_GOPLUS (ok | 4029),
 // STUB_BALANCE_READS (ok | unsupported | revert: how eth_simulateV1 answers the balance reads, see sim-v1.mjs),
 // STUB_NO_TRACE_TRANSFERS=1 (a node that ignores traceTransfers: no 0xeeee logs, balances still move),
@@ -183,6 +183,7 @@ function ethCall(c) {
   if (sel === '0x06fdde03') return viem.encodeAbiParameters([{ type: 'string' }], [NAME[to] ?? SYM[to] ?? 'TKN']);
   if (sel === '0x54fd4d50') return viem.encodeAbiParameters([{ type: 'string' }], [TOKEN_VERSION()]);
   if (sel === '0xdd62ed3e') return word(ALLOWANCE());
+  if (sel === '0x927da105') return word(BigInt(process.env.STUB_PERMIT2_AMOUNT ?? '1')); // Permit2 allowance(owner, token, spender): amount word
   if (sel === '0x7ecebe00') return word(7); // EIP-2612 nonces(owner)
   // EIP-3009 (MPP): authorizationState(authorizer, nonce) is "used" for the nonces listed in STUB_AUTH_USED (comma separated,
   // or "all"); a static transferWithAuthorization(v,r,s) reverts with STUB_AUTH_REVERT=1 (nothing can settle, nothing is sent)

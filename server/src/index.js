@@ -20,6 +20,10 @@
 //   leeway-mcp grant propose <counterparty> <usd> <hours> | session propose ... | grant approve|deny|withdraw|revoke <id> | grant proposals
 //                                    --as <approver> [--server <url>]   distributed-team grants (LEEWAY_TEAM_GRANTS=preview)
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
+//   leeway-mcp stop [--reason <text>] [--for 30m|2h|1d] | stop --status [--json] | resume   the stop switch: anyone may stop
+//                                    every spend in every process on this ledger; only the owner resumes (docs/STOP.md)
+//   leeway-mcp watch [--json] [--since 2h|today|all] [--no-color] [--no-follow]   live, read-only view of the decisions
+//                                    (paid, parked, denied, stopped), today's budget and the stop state (docs/WATCH.md)
 //   leeway-mcp intent list | show <id> | approve <id> [--as <approver>] | deny <id> [--as <approver>] | end <id>     intent mandates (agent proposes, owner decides)
 //   leeway-mcp doctor [--health [--probe <loopback url>]]   check config, RPC, approval channel and ledger (exit 1 on a
 //                                    problem); --health: offline checks + this server's /health (Docker HEALTHCHECK)
@@ -134,6 +138,7 @@ import { configErrors, mcpAppsSetting } from './config.js';
 import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
+import { startResumeNotifier } from './resumenotify.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey, passkeyRevocations } from './passkeys.js';
@@ -147,7 +152,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | setup [--project <dir>] | init | init-wallet | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http]]|report [--days N] [--json] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | setup [--project <dir>] | init | init-wallet | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
 const TEAM_SIGN_USAGE = [
   'usage: leeway-mcp team sign [--entry <ledger entry>]',
   '  owner only, in your own terminal: when the team roster chain does not verify (`leeway-mcp team log`, `doctor`), records',
@@ -187,7 +192,7 @@ const sessionUsage = () => [
   ...(teamGrantsEnabled() ? TEAM_GRANT_USAGE.session.split(' | ').map((a) => `       leeway-mcp ${a}`) : []),
   `merchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`,
 ].join('\n');
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -204,7 +209,9 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // `mandate verify` checks an owner-signed mandate someone shows (a merchant's or auditor's machine): no configuration either
 const verifyOnly = (cmd === 'verified' && argv[1] === 'verify') || (cmd === 'ledger' && argv[1] === 'verify-export') || (cmd === 'mandate' && argv[1] === 'verify');
 // `approvers` and `approver-key` manage the team registry itself: they run while it is missing or cannot meet the quorum yet
-if (configErrors.length && !verifyOnly && !['doctor', 'setup', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key', 'sanctions', 'team'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file; `sanctions` shows and refreshes a broken list
+// `stop` (and `stop --status`) too: an agent that can write config.env must not be able to disable the owner's emergency
+// stop with one bad line (red team R1 P2-3); the errors are printed after the stop is written. `resume` still refuses
+if (configErrors.length && !verifyOnly && !['doctor', 'setup', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key', 'sanctions', 'team', 'stop'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file; `sanctions` shows and refreshes a broken list
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.map(printable).join('\n  ')}`);
   process.exit(1);
 }
@@ -217,7 +224,7 @@ if (configErrors.length && !verifyOnly && !['doctor', 'setup', 'init', 'help', '
 const SERVER_CMDS = ['stdio', 'http', 'proxy', 'firewall', 'gateway'];
 // `mandate` (issue signs, revoke takes authority away; `mandate verify` stays verifyOnly) and `upstream` (add and remove sign
 // upstreams.json) sign with the owner key: the anchored one, like the other owner commands
-const OWNER_STATE_CLI = ['approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream'];
+const OWNER_STATE_CLI = ['approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
 let ownerEval = null;
 if (SERVER_CMDS.includes(cmd)) {
   // read only here: a server that then refuses to start on its own settings writes nothing (hands-on re-review P3-3);
@@ -705,6 +712,78 @@ switch (cmd) {
     }
     break;
   }
+  case 'stop': {
+    // the stop switch (docs/STOP.md): anyone may stop (it only tightens), so no passphrase is asked; every process that
+    // shares this ledger refuses every spend at its next decision. --status shows the stop in force (exit 3 while stopped)
+    const { spendStop, stopSpending, STOP_REASON_MAX, stopReasonLabel, verifyLedgerFull, stopsSince } = await import('./policy.js');
+    const cfgWarn = () => { if (configErrors.length) console.error(`[leeway-mcp] warning: the configuration is invalid (the stop works anyway; other commands refuse until it is fixed):\n  ${configErrors.map(printable).join('\n  ')}`); };
+    const t16 = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
+    const show = (s) => (s ? `STOPPED since ${t16(s.since)} by ${s.by}${s.until ? `, lifts itself at ${t16(s.until)}` : ', until the owner resumes'}${s.count > 1 ? ` · ${s.count} stops in force` : ''}${s.reason ? `\n  ${printable(stopReasonLabel(s))}` : ''}` : 'not stopped: spending follows the limits and approvals as usual');
+    if (argv.includes('--status')) {
+      // exit codes (docs/STOP.md): 0 not stopped, 3 stopped, 4 stopped here but the ledger holds a resume of that stop this
+      // process does not accept (another process may treat spending as resumed), 5 the ledger fails verification or went
+      // backwards (every spend refused, stop state unknown; red team R1 P4-1, R2-7)
+      const v = verifyLedgerFull();
+      const s = v.ok ? spendStop() : null;
+      const unv = s?.unverifiedResume ?? null;
+      const code = !v.ok ? 5 : unv ? 4 : s ? 3 : 0;
+      const ledgerWhy = v.ok ? null : v.chain_ok === false ? `fails verification: ${v.error ?? 'hash chain broken'} (entry ${v.firstBadSeq ?? '?'})` : `went backwards: ${v.rewind?.detail ?? v.error ?? 'the head copies name entries this ledger no longer has'}`;
+      // stopped: every spend is refused here (a stop, or a ledger that fails); servers_may_pay: whether some Leeway process
+      // may be paying (not stopped, or a resume this process does not accept; red team R2 I-5)
+      if (argv.includes('--json')) console.log(JSON.stringify({ stopped: Boolean(s) || !v.ok, servers_may_pay: v.ok && (Boolean(unv) || !s), ledger_ok: v.ok, ...(!v.ok && { ledger_error: ledgerWhy }), ...(s && { stop: s }), ...(unv && { unverified_resume: unv }) }, null, 2));
+      else if (!v.ok) console.log(`LEDGER ${v.chain_ok === false ? 'FAILS VERIFICATION' : 'WENT BACKWARDS'} (${printable(ledgerWhy)}): every spend is refused by every Leeway process; the stop state is unknown. Run \`leeway-mcp ledger verify\`.`);
+      else if (unv) console.log(`${show(s)}\nUNVERIFIED RESUME (${unv.via}, ledger entry ${unv.seq} at ${t16(unv.at)}, lifting stop ${unv.upTo}): this process does not accept it (${printable(unv.why ?? '')}). Other Leeway processes may treat spending as RESUMED and may be paying. If you did not resume, stop again from here: \`leeway-mcp stop\`.`);
+      else console.log(show(s));
+      cfgWarn();
+      process.exitCode = code;
+      break;
+    }
+    const dur = opt('for');
+    const m = dur == null ? null : /^(\d{1,6})(m|h|d)$/.exec(String(dur).trim());
+    if (dur != null && !m) { console.error('usage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time)'); process.exit(1); }
+    const minutes = m ? Number(m[1]) * { m: 1, h: 60, d: 1440 }[m[2]] : null;
+    if (minutes === 0) { console.error('--for must be more than 0'); process.exit(1); }
+    const reason = String(opt('reason', '') ?? '');
+    if (reason.length > STOP_REASON_MAX) console.error(`[leeway-mcp] the reason is cut to ${STOP_REASON_MAX} characters`);
+    let r;
+    try { r = stopSpending({ by: 'cli', reason, minutes }); } catch (e) { console.error(`the stop could not be written to the ledger: ${e.message}`); process.exit(1); }
+    cfgWarn();
+    const s = spendStop();
+    console.log(`${show(s)}\nledger entry ${r.seq}. Every Leeway process on this ledger (MCP server, HTTP, Firewall, gateway) refuses every spend from its next decision on; a small revoke (approve(spender, 0) on a token Leeway knows, docs/STOP.md) still passes. Lift it with \`leeway-mcp resume\`${ownerKeyConfigured() ? ' (owner key; the Telegram chat can stop, not resume, while an owner key is set)' : ' or /resume in the Telegram owner chat'}.`);
+    const line = `Spending STOPPED from the CLI${r.until ? ` (lifts itself at ${r.until.slice(0, 16).replace('T', ' ')} UTC)` : ''}. Only the owner can resume it.${r.reason ? ` ${stopReasonLabel({ by: 'cli', reason: r.reason })}` : ''}`;
+    // rate-limited (red team R1): a loop of `leeway-mcp stop` must not flood the owner's channels and bury approval prompts.
+    // Counted from the ledger, so it holds across processes: at most 3 stop notifications in any 10 minutes
+    const recent = stopsSince(Date.now() - 10 * 60_000);
+    if (recent > 3) { console.error(`[leeway-mcp] the owner was not notified again: ${recent} stops in the last 10 minutes (stop notifications are rate-limited)`); break; }
+    await notifyOwner({ html: `<b>Leeway · stop</b>\n${printableText(line).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'spend_stop', alerts: [printableText(line)] } }).catch(() => {});
+    break;
+  }
+  case 'watch': {
+    // read-only (docs/WATCH.md): never writes, never takes the ledger lock. The limits shown are those a server on this
+    // state folder holds: the owner state is read (never written) and applied in memory, as a server does at start
+    try { applyOwnerState(evaluateOwnerState()); } catch { /* the limits from the environment; doctor reports the owner state */ }
+    const { watchMain } = await import('./watch.js');
+    process.exitCode = await watchMain(argv.slice(1));
+    break;
+  }
+  case 'resume': {
+    // owner only: the resume entry carries the owner key's signature (or, unkeyed, needs LEEWAY_UNKEYED_OWNER); the
+    // Telegram owner chat resumes with /resume
+    const { spendStop, resumeSpending } = await import('./policy.js');
+    const s = spendStop();
+    if (!s) { console.log('not stopped: nothing to resume'); break; }
+    console.error(`stopped since ${s.since.slice(0, 16).replace('T', ' ')} UTC by ${s.by}${s.reason ? ` (${printable(s.reason)})` : ''}${s.count > 1 ? `; ${s.count} stops in force, the resume lifts all of them` : ''}`);
+    let r;
+    try {
+      if (!ownerKeyConfigured()) ownerGate('resume');
+      const signer = await ownerSigner();
+      r = resumeSpending({ signer, by: 'cli' });
+    } catch (e) { console.error(`${e.message}${ownerKeyConfigured() ? '' : '\nWithout an owner key: send /resume in the Telegram owner chat, or wait for a stop given with --for.'}`); process.exit(1); }
+    if (!r.resumed) { console.error(`not resumed: ${r.why ?? 'a stop is still in force'}`); process.exit(1); }
+    console.log(`resumed: spending follows the limits and approvals again (ledger entry ${r.seq})`);
+    await notifyOwner({ html: '<b>Leeway · resumed</b>\nSpending was resumed by the owner from the CLI.', webhook: { type: 'spend_resume', alerts: ['Spending was resumed by the owner from the CLI.'] } }).catch(() => {});
+    break;
+  }
   case 'intents':
   case 'intent': {
     // the agent proposes (propose_intent); only the owner approves, denies or ends a mandate
@@ -1076,7 +1155,7 @@ switch (cmd) {
     for (const x of st) glog(`upstream ${x.name}: ${x.ok ? `up, ${x.tools} tool(s)` : `not reachable (${x.error}); retried on the next call`}`);
     // a Gateway hold that lapsed while no Leeway process ran is booked now, so the ledger has the spend the limits count
     bookLapsedReservations();
-    startTelegramPolling();
+    startTelegramPolling(); startResumeNotifier();
     startRadar();
     await startStdioDecisions();
     glog(`v${VERSION} MCP spend firewall (preview) ready over stdio · ${u.upstreams.length} upstream(s)`);
@@ -2068,7 +2147,7 @@ switch (cmd) {
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
     await startAnchor({ log: (l) => console.error(`[leeway-firewall] ${l}`) }); // tganchor.js, before the first request
     try { await startProxy(s, { version: VERSION }); } catch (e) { console.error(`[leeway-firewall] refusing to start: ${e.message}`); process.exit(1); }
-    startTelegramPolling();
+    startTelegramPolling(); startResumeNotifier();
     for (const l of noOwnerKeyLines()) console.error(`[leeway-firewall] ${l}`);
     ownerStateStartup((l) => console.error(`[leeway-firewall] ${l}`));
     break;
@@ -2085,7 +2164,7 @@ switch (cmd) {
     await server.connect(new StdioServerTransport());
     // a Gateway hold that lapsed while no Leeway process ran is booked now, so the ledger has the spend the limits count
     bookLapsedReservations();
-    startTelegramPolling();
+    startTelegramPolling(); startResumeNotifier();
     startRadar();
     await startStdioDecisions();
     banner('stdio', agent);
@@ -2258,7 +2337,7 @@ async function serveHttp() {
   await startAnchor({ log }); // the ledger head pinned in the Telegram owner chat, read before any request (tganchor.js)
   await new Promise((ok) => srv.listen(port, host, ok));
   bookLapsedReservations(); // as in stdio mode
-  startTelegramPolling();
+  startTelegramPolling(); startResumeNotifier();
   startRadar();
   banner(`http://${host}:${port}/mcp`);
   ownerStateStartup(log);

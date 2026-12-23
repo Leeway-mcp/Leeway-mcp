@@ -18,6 +18,9 @@ import { configErrors } from './config.js';
 import { ownerKeyConfigured, unkeyedOptOutSet, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { screenCalls } from './sanctions.js';
 import { signerConfig, usesLocalKey } from './signers/config.js';
+// stopguard.js (and through it policy.js) is loaded on first send, not on import: wallet.js is imported by tools and tests
+// that set the state folder (LEEWAY_LEDGER and the like) after their static imports
+const stopguard = () => import('./stopguard.js');
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
@@ -139,10 +142,16 @@ function bundlerFor(name, account) {
 export async function sendCalls(name, calls) {
   assertCanExecute(name);
   screenOrThrow(calls);
+  // the stop switch at the last step (stopguard.js; red team R2-3): this is also the on-chain limits sender (ol.send) and
+  // the x402 funded pull, which reach it without the screened signer. Checked again before the user operation and before
+  // every call of the EOA loop (each waits for the receipt of the one before)
+  const { stopCalls } = await stopguard();
+  stopCalls(name, calls);
   if (accountMode === 'smart') {
     const account = await smartAccount(name);
     const bundler = bundlerFor(name, account);
     let userOpHash;
+    stopCalls(name, calls);
     try {
       userOpHash = await bundler.sendUserOperation({ calls: calls.map((c) => ({ to: c.to, data: c.data || '0x', value: c.valueWei ?? 0n })) });
     } catch (e) {
@@ -165,7 +174,7 @@ export async function sendCalls(name, calls) {
   for (const c of calls) {
     let sent;
     // a later step that fails still leaves the earlier ones on chain: the error says so (execute.js failed)
-    try { sent = await sendTransaction(name, c); } catch (e) { if (out.length) e.sentBefore = out; throw e; }
+    try { stopCalls(name, [c]); sent = await sendTransaction(name, c); } catch (e) { if (out.length) e.sentBefore = out; throw e; }
     out.push(sent);
     if (sent.onchain_status !== 'confirmed') break;
   }

@@ -1,0 +1,194 @@
+# Stop switch: freeze every spend at once
+
+> In development on the `feat/next-stop` branch. Not on npm yet.
+
+If an agent starts doing something you did not expect, one command, or `/stop` in your Telegram owner chat, makes
+Leeway refuse every payment and transaction the agent can make. That includes the agent wallet tools, x402 and MPP,
+Leeway Firewall in front of your own wallet, and the MCP spend firewall in front of other wallet and payment servers.
+Only you can lift the stop.
+
+```bash
+leeway-mcp stop --reason "agent looped on x402"     # anyone may stop: no passphrase
+leeway-mcp stop --for 30m                            # a stop that lifts itself after 30 minutes
+leeway-mcp stop --status                             # exit 0 / 3 / 4 / 5, see below (--json for scripts)
+leeway-mcp resume                                    # owner only: asks for the owner passphrase
+```
+
+`stop` and `stop --status` work even when `config.env` is invalid (they warn about the file); every other command,
+`resume` included, still refuses to run until the configuration is fixed.
+
+In the Telegram owner chat: `/stop <reason>`, `/status`, `/resume` (`/resume` only on an install without an owner key,
+see [Who can resume](#who-can-resume)). Commands from any other chat are ignored. Telegram keeps messages sent while no
+Leeway process was reading the chat and may deliver an update twice, so:
+
+- a command older than two minutes is ignored, and so is one that carries no date;
+- a `/resume` sent before the stop it would lift is refused (the message date is compared with the latest stop), so a
+  queued `/resume` never lifts a stop written after it;
+- each command is acted on once: the stop or resume entry records the Telegram chat and message id with an attestation
+  under the bot token (an agent without the token cannot plant one), and a message whose exact id is already in the
+  ledger is not acted on again; the chat is told so ("Already done: this /stop is ledger entry N"), never silence;
+- the polling position is kept in memory only, never in a file an agent could set so high that Telegram drops every
+  update (a `telegram-offset.json` from an earlier build is ignored). After a restart Telegram delivers what was not
+  confirmed yet, and the rules above decide;
+- `/resume@SomeOtherBot` (a command addressed to another bot in a group) is ignored.
+
+In a group owner chat, any member can send them, as any member can press the approval buttons there.
+
+### `stop --status` exit codes
+
+| Exit | Meaning |
+|---|---|
+| 0 | not stopped |
+| 3 | stopped |
+| 4 | stopped here, but the ledger holds a resume of that stop that this process does not accept, and says why: a Telegram attestation it cannot check (no bot token here), a Telegram resume next to an owner key (a server started before the key may still obey it), an unsigned resume (a process run with the unkeyed opt-out would accept it), or a signature that does not verify here. Other processes may treat spending as **resumed** and may be paying. If you did not resume, run `leeway-mcp stop` again |
+| 5 | the ledger fails verification or went backwards (cut back or replaced: the head copies name entries it no longer has): every Leeway process refuses every spend, the stop state is unknown (`leeway-mcp ledger verify`) |
+
+`--json` carries `stopped` (every spend is refused here), `servers_may_pay` (some Leeway process may be paying: not stopped, or an unverified resume; read this one in a monitor), `ledger_ok` (and `ledger_error`), `stop` and `unverified_resume` (with `why`). `doctor` shows the same
+states (an unverified resume is a `✗ stop switch` row), and so does `leeway-mcp watch`.
+
+## How it works
+
+- `stop` writes a `spend_stop` entry to the hash-chained ledger. Every Leeway process that uses that ledger reads it at
+  its next decision: the stdio MCP server, the HTTP server, the Firewall, the MCP gateway and the CLI. Nothing needs a
+  restart. To remove the entry, someone would have to break the hash chain, and a broken or rewound ledger already
+  stops all spending. With the default ledger path, the stop in force is also copied to two files outside the state
+  folder (next to the ledger head copies, `stop-*.json`): a ledger cut back to before the stop, even one an
+  `owner-state reset` then accepted, still reads as stopped, and `resume` first writes the stop back into the ledger.
+- While stopped, every policy decision is `deny` and names the stop (`policy_check`, `my_budget` and every adapter show
+  it). `execute.gate()` checks again when a spend reaches it, so an approval you gave before the stop, a budget session,
+  a grant or a mandate cannot slip through. An approval is checked a third time where it is used, under the ledger
+  lock, so a stop written between the gate's check and the approval's use still blocks the signature. The approval is
+  not used up: it still works after you resume, if it has not expired by then.
+- The signer checks the stop once more right before every signature: each transaction, each call of a batch sent call
+  by call (each waits for the receipt of the one before), each smart-account user operation, typed data and the x402 /
+  MPP payer, and every send on the on-chain limits path (a funded spend, the x402 funded pull from your wallet). A spend
+  that passed the gate just before the stop landed is refused at the last step too; for a batch, the calls already
+  confirmed stay on chain and the error says which. A
+  revoke (below) and the agent's own kill switch on an on-chain spend permission (`revokeAsSpender`) still sign. Only a
+  signature already handed to the wallet before the stop completes.
+- One thing still passes the stop: a pure allowance-to-zero with no value, from the agent wallet or through Leeway
+  Firewall. During an incident cutting allowances is exactly what you want. Calldata decides:
+  - an ERC-20 `approve(spender, 0)` on a token Leeway knows (its token registry: USDC, WETH and the other listed
+    tokens), and a Permit2 `approve(token, spender, 0, expiration)` on the canonical Permit2
+    (`0x000000000022D473030F116dDEE9F6B43aC78BA3`): they pass under the bounds below;
+  - `approve(spender, 0)` on a contract Leeway does not know (on an ERC-721 the same calldata approves token #0) is
+    parked for your approval, never refused; once you approve it, that exact call passes the gate and the signer;
+  - anything else (an approve with an amount, `increaseAllowance`, `setApprovalForAll`, Permit2 `lockdown`, a batch,
+    a value) is refused while stopped.
+
+  A revoke still goes through every other check, so it may still ask you.
+- A revoke passes the stop **without you** only when it is cheap and real, so an agent cannot burn the wallet's gas on
+  revokes while stopped: priced at most $1 with its fee (fee fields a client sets count), the allowance it zeroes is not
+  0 already (read on chain at that moment; an unreadable allowance counts as 0), at most 10 such revokes per stop, and
+  each token + spender once per stop. The slot is taken under the ledger lock and recorded there (a `stop_revoke`
+  entry) before anything is signed, so parallel calls and other processes cannot pass more; a second revoke of the same
+  allowance while the first is on its way goes to you. Any other revoke while stopped is parked for you (an approval
+  request), never refused.
+- Refused spends are written as `policy_denied` events, so spend radar sees them. What the agent gets back says
+  "spending is stopped" with the stop (x402, MPP, transactions, swaps), not a bare "policy denied".
+- The stop reason is the stopper's own text (an agent can stop too). Leeway shows it labelled as such everywhere
+  (`reason given by cli (their words, not Leeway's): "…"`), so an instruction in it does not read as Leeway's.
+- Stop notifications from the CLI are rate-limited: at most 3 in any 10 minutes (counted from the ledger, so across
+  processes). A loop of `leeway-mcp stop` cannot flood your channels and bury approval prompts; the stops themselves
+  are all written.
+- `doctor` shows a `✗ stop switch` row and exits 1 while stopped, and for an unverified resume (`doctor --health`, the
+  container health check, only warns in both cases: a stopped server is healthy, and a failing check would restart the
+  container in a loop). `my_budget` returns `stopped` and
+  `effectiveRemainingUsd: 0`.
+
+## Who can resume
+
+A `spend_resume` entry lifts the stop it names (by ledger seq and entry hash) and every stop before it. It counts only
+with a proof:
+
+| Install | What resumes |
+|---|---|
+| Owner key | `leeway-mcp resume` in your own terminal, signed with the owner key in force. The Telegram owner chat can stop, not resume |
+| No owner key, Telegram owner chat | `/resume` in the Telegram owner chat |
+| No owner key, `LEEWAY_UNKEYED_OWNER=agent-can-approve` | `leeway-mcp resume` without a signature. Nothing tells it apart from the agent, as for every owner action without a key |
+| No owner key, no opt-out, no Telegram | Nothing but time: use `--for`, or create an owner key (`leeway-mcp owner-key init`) and resume with it |
+
+A resume with a signature that does not verify, a resume signed by another key, an unsigned resume where a proof is
+needed, or a valid resume copied from another ledger counts for nothing. A stop written after a resume needs a resume of
+its own. In team mode, `/resume` in the group chat is refused: resume from the CLI with the owner key.
+
+With an owner key, Telegram is stop-only: a `/resume` in the chat is refused and a resume with a Telegram attestation
+counts for nothing. This holds from the moment the owner key file exists: a server started before `owner-key init` (its
+key is loaded at start) already refuses Telegram resumes, and keeps a stop until it is restarted with the key. The bot token sits in files an agent on the same machine can often read, and with it the agent could
+make the chat's attestation itself; the owner key is the proof it cannot make. (Owner decision: this is the safe default.
+Allowing Telegram resumes next to an owner key again would be a setting of its own.)
+
+A process reports every resume of the stop in force that it does not accept as **unverified** (`stop --status` exit 4
+with the reason, a `✗` row in `doctor`, an amber status in `watch`), and keeps the stop. The usual case: a Telegram
+resume read by a process without the bot token (often your own shell), which cannot tell a real one from a forged one,
+while the servers that hold the token treat spending as resumed. Also a Telegram resume read where an owner key is set,
+since a server started before the key may still obey it.
+
+Every resume is announced: each Leeway server process with an owner channel checks the ledger for resume entries every
+few seconds, and once when it starts, and sends "spending RESUMED" with who wrote it, how it was proven and whether that
+proof verifies there, whatever process wrote it. A resume written while no server ran is announced by the next server
+to start (within 24 hours). Which resumes were announced is recorded in the ledger (`resume_announced`, under the lock),
+so each is announced once. An agent that holds the bot token could also write that record; on an install with an owner
+key a Telegram resume does not count anyway. If it was not you, `/stop` or `leeway-mcp stop` again.
+
+## Limits
+
+- **Against an agent with a shell running as your OS user, this is defense in depth, not a boundary.** Such an agent
+  can always stop spending (harmless; it can also keep spending stopped, which is intended: stopping only tightens). To lift a stop it needs one of: the owner passphrase; the Telegram bot token
+  (usually in the MCP client config or `leeway.env`, which it can read: with the token it can make the chat's
+  attestation itself, as it can for Telegram approvals; this only works on an install without an owner key, and the
+  resume is announced to you); or to cut the ledger back and also delete the stop copies
+  outside the state folder and the head copies (loud while any of them remain). It could also read the wallet key and
+  sign outside Leeway, as described in [AGENT_PROOF.md](AGENT_PROOF.md). Only isolation bounds all of that
+  ([ISOLATION.md](ISOLATION.md)).
+- **What was signed before the stop is not called back.** An x402 or Circle Gateway authorization already given (Gateway
+  authorizations stay valid for days and settle in batches), an `upto` hold, an on-chain token allowance, a Safe
+  proposal already made, an on-chain spend permission: the stop keeps Leeway from signing anything new, it does not undo
+  these. Revoke allowances (allowed while stopped, above), `revoke_onchain_permission`, and reject pending Safe
+  proposals in the Safe.
+- A resume is checked against the owner key and the Telegram bot in force **now**. After an owner key rotation, a new
+  bot token, or creating an owner key on an install that used Telegram resumes, an older resume no longer counts, so a
+  stop it lifted holds again until you resume once more. This is on purpose: when in doubt, Leeway stays stopped.
+- If `leeway-mcp stop` says the ledger is locked, something holds the ledger lock (an agent can keep a lock file fresh).
+  Spending is frozen then too (no spend is reserved without the lock); find the holder (`doctor`).
+- A stop's time is the clock's: a stop asked for with a later date is dated now. Two installs with separate ledgers
+  that share one bot token: whichever process polls gets `/stop`, and stops its own ledger only.
+- The copies outside the state folder are kept for the default ledger path only, like the head copies; a custom
+  `LEEWAY_LEDGER` / `LEEWAY_LEDGER_LOG` path (a Docker volume) relies on the ledger alone.
+- Leeway versions without the stop switch ignore `spend_stop` entries. Do not start an older Leeway on the same state
+  folder during an incident.
+- The stop covers what goes through Leeway. A wallet the agent can reach without Leeway (a key in its own environment,
+  another MCP server not behind the gateway) is not stopped. `leeway-mcp scan --suggest` lists such bypasses.
+
+## Tests
+
+`server/test/spend-stop.js` (offline): the decision and the gate while stopped, an x402 payment refused and nothing
+recorded as spent, the revoke exemption (calldata decides, not the label), an owner approval from before the stop not
+used, a second process seeing the stop, `stop --status`, timed stops, forged and copied resumes, the CLI with an owner
+key (no terminal, wrong passphrase, another key, the right one), the Telegram commands from the owner chat only and not
+when stale, two wallet upstreams behind a running gateway stopped together, and a ledger cut back to before the stop
+plus an owner-state reset (the copies outside the state folder keep it stopped). `scripts/demo-one-budget.mjs` is the
+filmable version of the gateway part (`test/demo-one-budget.js`).
+
+`server/test/redteam-stop-r1.js` (offline): the red team R1 findings as regressions. A queued `/resume` sent before a
+newer stop, a re-delivered one, one without a date and `/resume@SomeOtherBot` do not lift the stop, and a re-delivered
+`/stop` writes one stop; a forged Telegram resume reads as unverified in a shell without the token (exit 4, `doctor`)
+and is announced; with an owner key Telegram can stop but not resume; `stop` works with an invalid `config.env` and
+`resume` refuses; revokes while stopped (a $20 fee, an allowance already 0, the same revoke twice, more than 10 per
+stop) go to the owner; the signer refuses payments, batches, typed data and payer signatures while stopped but signs a
+revoke and `revokeAsSpender`; `stop --status` on an edited ledger exits 5; stop notifications are rate-limited and the
+reason is labelled.
+
+`server/test/redteam-stop-r2.js` (offline, `test/redteam-stop-r2/`): the red team R2 proofs of concept as regressions.
+Through the real Telegram polling loop and across restarts: a planted `telegram-offset.json` and a planted message id
+silence nothing, a re-delivered command is answered "already done", `@OtherBot` and undated or queued commands. A stop
+written between the calls of a sequential batch, in the on-chain limits send, and `wallet.js sendCalls` while stopped.
+Revoke bounds with 15 parallel calls and 12 processes. An owner key created while a server runs, a resume written while
+no server ran, the notice's proof labels and size, `stop --status` after a rewind (exit 5), timed stop copies, the
+`watch` label, broken agent-writable files. From the integration run: a Permit2 revoke and an `approve(spender, 0)` on an
+unknown contract while stopped (bounded, or the owner), and `doctor --health` while stopped.
+
+`server/test/spend-stop-race.js` (offline): the race between a stop and an approval's use. A second process holds the
+ledger lock while the gate passes its first stop check and waits; that process writes the stop and lets go; the
+approval is refused under the lock, not used, nothing is recorded as spent, and the same approval works once after the
+resume. Without the check under the lock this test fails (the payment is signed).

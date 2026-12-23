@@ -117,3 +117,26 @@ export function resetAnchorCopies(ledgerFile, hwm) {
 export function unreadableAnchors(ledgerFile) {
   return anchorFiles(ledgerFile).filter((f) => { try { fs.statSync(f); } catch { return false; } return readOne(f) == null; });
 }
+
+/* the stop switch (policy.js stopSpending): the stop in force, copied outside the state folder in files of their own, so an
+ * owner-state reset (resetAnchorCopies) leaves them alone and a ledger cut back to before the stop still reads stopped */
+const stopNameOf = (ledgerFile) => nameOf(ledgerFile).replace(/^anchor-/, 'stop-');
+/** The stop copy files of one ledger. */
+export const stopCopyFiles = (ledgerFile) => anchorDirs().map((d) => path.join(d, stopNameOf(ledgerFile)));
+/** Records `stop` ({seq, hash, at, by, reason, until}) in every copy, or clears them with null. Returns the copies written. */
+export function writeStopCopies(ledgerFile, stop) {
+  let n = 0;
+  for (const f of stopCopyFiles(ledgerFile)) {
+    try { writeOne(f, (cur) => ({ ...cur, v: 1, ledger: ledgerFile, stop: stop ?? null })); n++; } catch { /* best effort */ }
+  }
+  return n;
+}
+/** The stops the copies hold (each well-formed one; the caller decides which still holds). */
+export function readStopCopies(ledgerFile) {
+  const out = [];
+  for (const f of stopCopyFiles(ledgerFile)) {
+    const s = readOne(f)?.stop;
+    if (s && Number.isSafeInteger(s.seq) && s.seq > 0 && typeof s.hash === 'string' && /^[0-9a-f]{64}$/.test(s.hash)) out.push({ seq: s.seq, hash: s.hash, at: String(s.at ?? ''), by: String(s.by ?? 'unknown').slice(0, 48), reason: String(s.reason ?? '').slice(0, 160), until: typeof s.until === 'string' && Number.isFinite(Date.parse(s.until)) ? new Date(Date.parse(s.until)).toISOString() : null, file: f });
+  }
+  return out;
+}

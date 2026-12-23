@@ -607,10 +607,13 @@ export function checkApproval(id, params, agentId = null) {
 /**
  * Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not.
  * `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
+ * `stopExempt`: the action is a revoke (execute.js revokeShaped), which may pass the stop switch; anything else is refused
+ * while spending is stopped (markApprovalUsed checks the stop under the ledger lock) and the approval is not used.
  */
 // `out` (optional): {usd} the value about to be spent; on probation (probation.js) `out.claim` is set to the in-flight
-// claim reserved for it, which the caller settles with record() or drops with releaseClaim()
+// claim reserved for it, which the caller settles with record() or drops with releaseClaim(); `out.stopExempt`: see above
 export function consume(id, params, agentId = null, out = null) {
+  const stopExempt = Boolean(out?.stopExempt);
   // the ledger lock around the whole use: the probation check, its claim and the single-use record are one step, so
   // parallel uses cannot each pass against the same remaining daily budget (hands-on review 1.9.0, P1-4)
   return locked(() => withLock(() => {
@@ -635,7 +638,7 @@ export function consume(id, params, agentId = null, out = null) {
       claim = r.claim;
     }
     // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
-    const spent = markApprovalUsed(a.id, hash, Date.now(), a.agentId ?? null);
+    const spent = markApprovalUsed(a.id, hash, Date.now(), a.agentId ?? null, { stopExempt });
     if (spent) { if (claim) releaseClaim(claim); return spent; }
     if (out && claim) out.claim = claim;
     a.used = true;

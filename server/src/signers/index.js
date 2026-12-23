@@ -27,6 +27,7 @@ import { safeProposeSigner } from './safe-propose.js';
 import { safeRolesSigner } from './safe-roles.js';
 import { signerError } from './common.js';
 import { screenCalls, screenPayload } from '../sanctions.js';
+import { stopCalls, stopTyped } from '../stopguard.js';
 
 export { signerConfig } from './config.js';
 
@@ -73,16 +74,19 @@ const wrapped = new WeakMap();
 const refuseListed = (why) => { throw signerError(`refused before signing: ${why}`, 'not_sent', { kind: 'sanctioned' }); };
 const checkCalls = (xs) => { const why = screenCalls(xs); if (why) refuseListed(why); };
 const checkTyped = (t) => { const why = screenPayload(t); if (why) refuseListed(why); };
+// The stop switch at the last step (stopguard.js; red team R1 P3-2, R2-3): every transaction, batch and typed-data
+// signature is refused while spending is stopped (revokes and the agent's kill switch excepted). A batch sent call by call
+// is checked again before each call (signers/common.js sendSequentially).
 const GUARDS = {
-  sendTransaction: (chain, call) => checkCalls([call]),
-  signTransaction: (chain, call) => checkCalls([call]),
-  sendCalls: (chain, xs) => checkCalls(xs),
-  signTypedData: (chain, t) => checkTyped(t),
-  plan: (ctx, chain, call) => checkCalls([call]),
-  propose: (ctx, chain, call) => checkCalls([call]),
+  sendTransaction: (chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
+  signTransaction: (chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
+  sendCalls: (chain, xs) => { stopCalls(chain, xs); checkCalls(xs); },
+  signTypedData: (chain, t) => { stopTyped(); checkTyped(t); },
+  plan: (ctx, chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
+  propose: (ctx, chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
 };
 /** An account-like payer ({address, signTypedData}) whose typed-data signatures are screened first. */
-const screenedPayer = (p) => (p && typeof p.signTypedData === 'function' ? new Proxy(p, { get: (t, k, r) => (k === 'signTypedData' ? async (typed, ...rest) => { checkTyped(typed); return t.signTypedData(typed, ...rest); } : Reflect.get(t, k, r)) }) : p);
+const screenedPayer = (p) => (p && typeof p.signTypedData === 'function' ? new Proxy(p, { get: (t, k, r) => (k === 'signTypedData' ? async (typed, ...rest) => { stopTyped(); checkTyped(typed); return t.signTypedData(typed, ...rest); } : Reflect.get(t, k, r)) }) : p);
 export function screened(s) {
   if (!s || typeof s !== 'object') return s;
   if (wrapped.has(s)) return wrapped.get(s);

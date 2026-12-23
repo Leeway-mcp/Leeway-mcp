@@ -264,6 +264,8 @@ export const signAsOwner = (privateKey, payload) => crypto.sign(null, Buffer.fro
 // Telegram attestation: the server writes it when the configured owner chat pressed a button. Its key is
 // derived from the bot token, which an agent that can only edit files does not have.
 const tgKey = () => (env.LEEWAY_TELEGRAM_BOT_TOKEN && telegramTrusted ? crypto.createHmac('sha256', 'leeway-owner-telegram-v1').update(env.LEEWAY_TELEGRAM_BOT_TOKEN).digest() : null);
+/** Whether this process can make (and so check) a Telegram owner-chat attestation: it has the bot token and trusts the chat. */
+export const telegramCanAttest = () => Boolean(tgKey());
 export const attestTelegram = (payload) => { const k = tgKey(); return k ? crypto.createHmac('sha256', k).update(canonical(payload)).digest('base64') : null; };
 
 /** Signs a payload for one decision channel: `signer` is an owner private key, or 'telegram'. */
