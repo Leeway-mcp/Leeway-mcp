@@ -185,5 +185,24 @@ console.log('\n4. Uniswap v4 multi-hop swaps');
   check('a multi-hop output taken to a plain wallet → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
 }
 
+/* ---------- 5. the router check reads every party, or says it cannot (report 51) ---------- */
+console.log('\n5. router parties beyond the first 12');
+{
+  const contract = (i) => '0x' + (0xc0de0000 + i).toString(16).padStart(40, '0');
+  const pull = (to, amount = 1n * E6) => [P2_FROM, three(USDC, to, amount)];
+  let r = await tx(exec([...Array.from({ length: 12 }, (_, i) => pull(contract(i))), pull(ATTACKER, 25_000n * E6)]));
+  const s13 = r.calls?.find((c) => c.ref === '13');
+  check('a Permit2 pull to a plain wallet placed 13th, after 12 contracts → Do not sign ("moves tokens from your wallet straight to a plain wallet")', r.verdict === 'DO_NOT_SIGN' && s13?.verdict === 'DO_NOT_SIGN' && /plain wallet/.test(s13.note), brief(r) + JSON.stringify(s13));
+  r = await tx(exec([...Array.from({ length: 24 }, (_, i) => pull(contract(i))), pull(ATTACKER, 25_000n * E6)]));
+  check('… placed 25th (the step bound) → Do not sign', r.verdict === 'DO_NOT_SIGN' && r.calls?.find((c) => c.ref === '25')?.verdict === 'DO_NOT_SIGN', brief(r));
+  const fromBatch = (list) => '0x' + num(0x20) + num(list.length) + list.map((t) => pad(t.from) + pad(t.to) + num(t.amount) + pad(t.token)).join('');
+  r = await tx(exec([[0x0d, fromBatch(Array.from({ length: 30 }, (_, i) => ({ from: FROM, to: contract(i), amount: 1n, token: USDC })))]]));
+  check('one batch pull to 30 different addresses → Do not sign, "more than Guard checks (25)", never a quiet Review', r.verdict === 'DO_NOT_SIGN' && r.warnings.some((w) => w.severity === 'high' && /names 30 addresses that are not you or the router, more than Guard checks \(25\)/.test(w.message)), brief(r));
+  r = await tx(exec([[0x0d, fromBatch(Array.from({ length: 30 }, (_, i) => ({ from: FROM, to: ROUTER, amount: 1n, token: contract(100 + i) })))], [SWEEP, three(USDC, FROM, 0)]]));
+  check('a plan naming 31 tokens → Do not sign, "names 31 tokens"', r.verdict === 'DO_NOT_SIGN' && r.warnings.some((w) => /names 31 tokens/.test(w.message)), brief(r));
+  r = await tx(exec([pull(contract(1), 5n * E6), [SWEEP, three(USDC, FROM, 0)]]));
+  check('a short plan with a pull to one contract stays Review carefully (unchanged)', r.verdict === 'REVIEW', brief(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -40,6 +40,11 @@ const INCOMPLETE = 'Could not decode all inner calls · review carefully';
 const UNCONFIRMED = 'could not confirm your allowance changes';
 const INCOMPLETE_STEPS = 'Could not decode all steps · review carefully';
 const ZERO_ADDR = '0x' + '0'.repeat(40);
+// Addresses and tokens a router call may name that Guard reads one by one (code, symbol and decimals): one per step of
+// the plan bound. More than that is never a swap a site builds for you, and nothing is skipped quietly: the call is
+// "Do not sign" with the reason (TOO_MANY), and the code of every party up to the bound is still read.
+const MAX_ROUTER_PARTIES = MAX_STEPS;
+const TOO_MANY = (n, what) => `names ${n} ${what}, more than Guard checks (${MAX_ROUTER_PARTIES}): a real swap names a few`;
 /** "Universal Router execute · 4 steps", or "execute-shaped call on 0xabcd…1234 · 4 steps" */
 const routerLabel = (rs, n) => `${rs.canonical ? 'Universal Router execute' : rs.name} · ${plural(n, 'step')}`;
 
@@ -52,9 +57,11 @@ async function routerCheck(rs, tx, chain, you, mem) {
   let value = 0n;
   try { value = BigInt(tx.value || 0); } catch { /* not a number: nothing counted as sent */ }
   const env = { you, router: lc(tx.to), canonical: rs.canonical, native: ctx.CHAINS[chain]?.symbol, now: Math.floor(Date.now() / 1000), value };
-  const tokens = [...new Set(rs.steps.flatMap(stepTokens).map(lc).filter((t) => t !== ZERO_ADDR))].slice(0, 12);
+  const allTokens = [...new Set(rs.steps.flatMap(stepTokens).map(lc).filter((t) => t !== ZERO_ADDR))];
+  const tokens = allTokens.slice(0, MAX_ROUTER_PARTIES);
   const others = [...new Set(rs.steps.flatMap((s) => stepParties(s).map((p) => resolve(p.address, env))).filter((w) => w.who === 'other').map((w) => w.address))];
-  const probed = others.slice(0, 12);
+  const probed = others.slice(0, MAX_ROUTER_PARTIES);
+  const tooMany = [others.length > MAX_ROUTER_PARTIES ? TOO_MANY(others.length, 'addresses that are not you or the router') : null, allTokens.length > MAX_ROUTER_PARTIES ? TOO_MANY(allTokens.length, 'tokens') : null].filter(Boolean);
   const [metas, codes] = await Promise.all([
     Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => null))),
     Promise.all(probed.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).then((c) => (c == null ? null : c !== '0x')).catch(() => null))),
@@ -68,7 +75,8 @@ async function routerCheck(rs, tx, chain, you, mem) {
   // a line in the card for every step that is not "Looks safe" (look-alike and sanctions lines come from their own checks)
   const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned)/.test(s.note || ''))
     .map((s) => ({ severity: s.verdict === 'DO_NOT_SIGN' ? 'high' : 'medium', message: `Step ${s.ref} (${s.label}): ${s.note}` }));
-  return { steps, checks: [...checks.values()].filter(Boolean), warnings, env, meta };
+  for (const t of tooMany) warnings.unshift({ severity: 'high', message: `This router call ${t}` });
+  return { steps, checks: [...checks.values()].filter(Boolean), warnings, env, meta, tooMany };
 }
 const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
 
@@ -112,11 +120,12 @@ async function analyzeCalls(p, chain, list, batch) {
     if (!e.inner && from && d.to === from && lc(e.tx.data || e.tx.input || '0x') !== '0x') { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'calls your own account: runs its delegated or smart-account code, which can change the account itself'; }
     if (rs) {
       // a Universal Router call: every step in words, the worst step (or anything not decoded) drives this call
-      const { steps, checks, warnings, env, meta } = await routerCheck(rs, e.tx, chain, e.inner ? e.inner.runsAs ?? null : from, mem);
+      const { steps, checks, warnings, env, meta, tooMany } = await routerCheck(rs, e.tx, chain, e.inner ? e.inner.runsAs ?? null : from, mem);
       Object.assign(c, { router: rs, steps, stepChecks: checks, routerEnv: env, routerMeta: meta, label: routerLabel(rs, steps.length), warnings: [...c.warnings, ...warnings] });
       c.verdict = worst(c.verdict, steps.map((s) => s.verdict), rs.problems.length || !rs.canonical ? 'REVIEW' : null);
       if (!rs.canonical) c.note = 'not a canonical Universal Router deployment';
       else if (rs.problems.length) c.note = INCOMPLETE_STEPS;
+      if (tooMany.length) { c.verdict = 'DO_NOT_SIGN'; c.note = tooMany[0]; }
     }
     return c;
   }));
@@ -204,9 +213,16 @@ async function analyzeCalls(p, chain, list, batch) {
     const ins = (r.asset_changes || []).filter((x) => x.direction === 'in' && mine(x));
     if (outs.length && !ins.length) {
       const skip = new Set([from, ZERO_ADDR, ...routedTop.map((c) => c.d.to)]);
-      const cands = [...traced].filter((a) => /^0x[0-9a-f]{40}$/.test(a) && !skip.has(a) && !/^0x0{36}/.test(a)).slice(0, 12);
+      const all = [...traced].filter((a) => /^0x[0-9a-f]{40}$/.test(a) && !skip.has(a) && !/^0x0{36}/.test(a));
+      const cands = all.slice(0, MAX_ROUTER_PARTIES);
       const codes = await Promise.all(cands.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).then((c) => (c == null ? null : c !== '0x')).catch(() => null)));
       const plainWallet = cands.find((a, i) => codes[i] === false);
+      if (!plainWallet && all.length > MAX_ROUTER_PARTIES) { // too many parties to read them all: never a quiet "no plain wallet"
+        const c = routedTop[0];
+        c.verdict = 'DO_NOT_SIGN';
+        c.note = `your assets leave, nothing comes back, and the transfers involve ${all.length} addresses, more than Guard checks (${MAX_ROUTER_PARTIES})`;
+        r.warnings.unshift({ severity: 'high', message: `${c.label}: the simulation shows your assets leaving and nothing coming back, through ${all.length} addresses, more than Guard checks (${MAX_ROUTER_PARTIES})` });
+      }
       if (plainWallet) {
         const c = routedTop[0];
         c.verdict = 'DO_NOT_SIGN';
