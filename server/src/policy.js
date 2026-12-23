@@ -408,13 +408,31 @@ function rememberOwnerSeen(c, e, approved) {
 // Leeway Verified uses it), or a trusted file. An untrusted file (writable by the agent's OS user, and every file on
 // Windows) may add an allowlist or a counterparty budget, which only tightens spending, but it never makes an address
 // known: a look-alike it names stays a look-alike.
+// While an owner change is held (ownerstate.js applyOwnerState), only the entries the anchored owner state has count:
+// an allowlist entry or a counterparty budget the held change adds is in force (it only tightens spending) but makes
+// nothing known until the owner confirms it (round 1, report 72). null: nothing held, every configured entry counts.
+let ownerKnown = null;
+/** Called by applyOwnerState: { allowlist, budgets } (canonical names) the anchored owner state has, or null. */
+export function setOwnerKnownFilter(f) {
+  ownerKnown = f ? { allow: new Set(f.allowlist ?? []), budgets: new Set(f.budgets ?? []) } : null;
+  configKnown = null; configCps = null;
+}
+// The owner's allowlist and budget names as configured (see above), filtered by the anchored owner state while a change is held
+function configKnownNames(st, before) {
+  let allow, budgets;
+  if (st?.exists && !st.trusted && before) {
+    allow = String(before.LEEWAY_ALLOWLIST ?? '').split(',');
+    budgets = String(before.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; });
+  } else { allow = [...policy.allowlist]; budgets = Object.keys(policy.counterpartyLimits); }
+  if (ownerKnown) {
+    const keep = (set) => (x) => { const s = String(x).trim(); return Boolean(s) && !counterpartyEntryError(s) && set.has(normCounterparty(s)); };
+    allow = allow.filter(keep(ownerKnown.allow)); budgets = budgets.filter(keep(ownerKnown.budgets));
+  }
+  return [...allow, ...budgets];
+}
 let configKnown = null;
 export function configKnownAddresses(st = configLoaded.status, before = configLoaded.envBefore) {
-  if (st?.exists && !st.trusted && before) {
-    const budgets = String(before.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; });
-    return [...String(before.LEEWAY_ALLOWLIST ?? '').split(','), ...budgets].map(normAddress).filter(Boolean);
-  }
-  return [...policy.allowlist, ...Object.keys(policy.counterpartyLimits)].map(normAddress).filter(Boolean);
+  return configKnownNames(st, before).map(normAddress).filter(Boolean);
 }
 function configKnownIndex() {
   if (configKnown) return configKnown;
@@ -483,9 +501,7 @@ export function setMandateNamesResolver(fn) { mandateNames = typeof fn === 'func
 let configCps = null;
 /** The counterparties (addresses and hosts) of the owner's own allowlist and counterparty budgets (see configKnownAddresses). */
 export function configKnownCounterparties(st = configLoaded.status, before = configLoaded.envBefore) {
-  const names = st?.exists && !st.trusted && before
-    ? [...String(before.LEEWAY_ALLOWLIST ?? '').split(','), ...String(before.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; })]
-    : [...policy.allowlist, ...Object.keys(policy.counterpartyLimits)];
+  const names = configKnownNames(st, before);
   return [...new Set(names.map((x) => String(x).trim()).filter((x) => x && !counterpartyEntryError(x)).map(normCounterparty))];
 }
 const configCpSet = () => (configCps ??= new Set(configKnownCounterparties()));

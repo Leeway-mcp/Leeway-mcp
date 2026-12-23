@@ -57,6 +57,7 @@ export const STEPS = [
   "node test/micro-daily.js",
   "node test/day-boundary.js",
   "node test/owner-state-invalid.js",
+  "node test/r1-owner-known.js",
   "node test/roster-chain.js",
   "node test/telegram-poll.js",
   "node test/approvals-write-failure.js",
