@@ -2,6 +2,20 @@
 
 ## Server
 
+### Notes · Strict unread-field rule for spend tools (unreleased)
+
+Branch `feat/gateway-presets-rh-oak`, in no release yet: for the notes of the release that ships it.
+
+**Changed: every field of a `spend` tool must be read or vouched for** (MCP spend firewall, red team presets R5 and R6).
+- Before, only a field that looked like a size or amount, or any field of a tool with `hold_if_present`, had to be read. Now `upstream add`, `presets apply`, `upstream test` and the gateway check every field a `spend` tool's live input schema declares, at any depth.
+- On upgrade, a mapping whose spend tool leaves a field unread (a `memo`, a note, a client reference) gets an `ERROR`. The tool is not pinned, or, when it was pinned before, every call of it is held. Every call of it waits for you until the mapping is fixed. `doctor` shows it as ✗, and `upstream test` names the fields.
+- To fix it, edit the mapping and add it again with `leeway-mcp upstream add <name> ... --replace`:
+  - read the field in the mapping;
+  - or list a size or amount field in `hold_if_present`;
+  - or list a field that cannot change what or how much is bought or paid in `"unread_ok": [...]`.
+- `unread_ok` takes leaf fields (`opts.kind`), never a parent with fields inside. It refuses a size or amount name (fee, tip, gas, total, ratio, ...). Never list a field there that switches the unit of the amount, such as OKX `tgtCcy` or Kraken `oflags`.
+- A preset's documented inputs count as listed, so the shipped presets need no change. `example-wallet-mcp` lists `memo`.
+
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
 Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). On the `next/1.9.0-owner-first` branch, built on 1.8.0 (`feat/wallet-presets-on-170`); the version fields say 1.9.0. Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). Built again on the rewritten `main` history as `release/1.9.0-main`, with the stop switch, watch, agent self-stop, circuit breaker, allowance watchdog and alerts, OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.

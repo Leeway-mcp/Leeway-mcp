@@ -245,13 +245,13 @@ const cX = await call('oak__oak_execute', { actionId: prep?.actionId });
 const L3 = ledger().length;
 check('F-H1 fixed: an action the gateway decided (a $3 swap, under the limits) is signed once, without the owner; nothing counted twice', prep?.prepared === true && /"executed":true/.test(cX.text) && L3 === L2 && upCalls().filter((x) => x.tool === 'oak_execute' && x.args.actionId === prep?.actionId).length === 1, `${c.text.slice(0, 100)} | ${cX.text.slice(0, 100)} | ${L2} ${L3}`);
 const cX2 = await call('oak__oak_execute', { actionId: prep?.actionId });
-check('F-H1 fixed: … a second execute of the same ID waits for the owner ("signed through the gateway already"), not forwarded', cX2.j?.leeway === 'needs_approval' && /signed through the gateway already \(prepared by swap\)/.test(reasons(cX2)) && upCalls().filter((x) => x.tool === 'oak_execute' && x.args.actionId === prep?.actionId).length === 1, cX2.text.slice(0, 400));
+check('F-H1 fixed: … a second execute of the same ID is refused ("signed through the gateway already"; R6-L1: never forwarded again, no request), not forwarded', cX2.j?.leeway === 'blocked' && /signed through the gateway already \(prepared by swap\)/.test(cX2.j?.reason ?? '') && upCalls().filter((x) => x.tool === 'oak_execute' && x.args.actionId === prep?.actionId).length === 1, cX2.text.slice(0, 400));
 c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'NVDA', amountIn: '1000000' });
 try { prep = JSON.parse(c.text); } catch { prep = null; }
 const cXo = await call('oak__oak_execute', { actionId: prep?.actionId, override: { to: '0x4444444444444444444444444444444444444444' } });
 check('F-H1 fixed: an execute with any argument besides actionId waits for the owner, even for a decided ID; nothing forwarded', cXo.j?.leeway === 'needs_approval' && /other arguments than actionId \(override\)/.test(reasons(cXo)) && !upCalls().some((x) => x.tool === 'oak_execute' && x.args.actionId === prep?.actionId), cXo.text.slice(0, 400));
 const cXok = await call('oak__oak_execute', { actionId: prep?.actionId });
-check('… (that ID was not consumed by the held call: the plain execute is forwarded)', /"executed":true/.test(cXok.text), cXok.text.slice(0, 200));
+check('… (R6-M1: the held call\'s request is bound to that ID: the plain execute waits on that same request, not signed without the owner)', !/"executed":true/.test(cXok.text) && cXok.j?.leeway === 'needs_approval' && cXok.j?.approval_id === cXo.j?.approval_id, cXok.text.slice(0, 200));
 
 // F-L1 end to end
 check('F-L1 fixed: with --trust-read-only-hint, the unnamed brand_new_tool (readOnlyHint) is NOT offered on oakt (unmapped: deny)', !by.oakt__brand_new_tool, Object.keys(by).filter((x) => /brand/.test(x)).join());

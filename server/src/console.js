@@ -930,7 +930,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // MCP spend firewall (`leeway-mcp gateway`, preview): the upstreams file, each entry's signature and, unless --health,
   // whether each upstream answers and how its tools are classified (tools are listed, never called)
   {
-    const { loadUpstreams, unconfirmedText, ignoredText, signedEntryOf } = await import('./upstreams.js');
+    const { loadUpstreams, unconfirmedText, ignoredText, signedEntryOf, fieldProblemsText } = await import('./upstreams.js');
     const { testUpstream } = await import('./mcpgateway.js');
     // the mapping the gateway enforces (hands-on review 1.9.0c, P3): doctor applies no owner trust to its own process, so
     // the probation view (a key-signed read or spend mapping is hold) is computed here, as the gateway's start applies it
@@ -961,6 +961,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
         if (!t.ok) { bad('mcp spend firewall', `${head} · not reachable: ${t.error}`, `run \`leeway-mcp upstream test ${e.name}\``); continue; }
         const unmapped = t.tools.filter((x) => x.class === 'unmapped').map((x) => x.name);
         ok('mcp spend firewall', `${head} · up, ${t.tools.length} tool(s)`);
+        // a mapping that does not fit the live schema (since 1.9 every unread field of a spend tool): held on every call, also
+        // when the entry was pinned before the upgrade (red team presets R6, I1: doctor said ✓)
+        const misfit = Object.keys(t.missingFields ?? {});
+        if (misfit.length) bad('mcp spend firewall', `upstream ${e.name}: the mapping does not fit the live input schema of ${misfit.slice(0, 6).join(', ')}${misfit.length > 6 ? ', …' : ''}: every call of those tools is held for the owner (${String(fieldProblemsText(t.missingFields[misfit[0]].fields)).slice(0, 300)})`, `read each field in the mapping, list the ones that cannot change what or how much is paid in unread_ok (size fields in hold_if_present), then \`leeway-mcp upstream add ${e.name} ... --replace\`; \`leeway-mcp upstream test ${e.name}\` lists the fields`);
         if (t.drifted.length) bad('mcp spend firewall', `upstream ${e.name}: input schema CHANGED since the owner pinned it for ${t.drifted.slice(0, 6).join(', ')}${t.drifted.length > 6 ? ', …' : ''}: every call of those tools is held for the owner`, `check what changed upstream, then \`leeway-mcp upstream test ${e.name} --accept-schema\` (owner signature)`);
         else if (!t.pinned) warn('mcp spend firewall', `upstream ${e.name}: input schemas not pinned: a tool whose arguments change meaning is not noticed`, `\`leeway-mcp upstream test ${e.name} --accept-schema\``);
         if (unmapped.length) warn('mcp spend firewall', `upstream ${e.name}: ${unmapped.length} tool(s) not in the mapping, every call held for the owner: ${unmapped.slice(0, 6).join(', ')}${unmapped.length > 6 ? ', …' : ''}`, 'map them as read, spend, hold or deny with `leeway-mcp upstream add ... --replace`');

@@ -249,6 +249,9 @@ export function executeErrors(tools, at) {
     const [a, sa] = ex[i], [b, sb] = ex[j];
     const both = sa.issued_by.filter((t) => sb.issued_by.includes(t));
     if (both.length && !(sa.shared_issued_by === true && sb.shared_issued_by === true)) errs.push(`${at} tools ${a} and ${b}: both are issued_by ${both.slice(0, 3).map((t) => quoted(t, 64)).join(', ')}: one prepare tool feeds one execute tool (or set "shared_issued_by": true on both, if both really sign the same actions)`);
+    // shared tools sign the same action, so they read its ID at the same place of the prepare's answer (red team presets
+    // R6, L2: two result paths armed two actions on one decided prepare)
+    else if (both.length && sa.result_id_path !== sb.result_id_path) errs.push(`${at} tools ${a} and ${b}: shared_issued_by needs the same result_id_path on both (${quoted(sa.result_id_path, 64)} and ${quoted(sb.result_id_path, 64)}): one decided prepare is one action`);
   }
   return errs;
 }
@@ -766,14 +769,17 @@ export function mappedFieldsMissing(spec, inputSchema) {
 //   SIZE_WORDS: a short word that is only matched as a whole word of the name (snake_case, camelCase, kebab-case, digits),
 //     so `slot`, `pilot`, `account`, `community` or `weight` are not `lot`, `count`, `unit` or `wei`;
 //   SIZE_NAMES: a whole name that means the whole balance (`max`, `all`, `useMax`, `sell_all`).
-//   A fee, tip or gas price, a second amount in dollars or cash, a cost, total, collateral or margin (R5, L3) are words too.
+//   A fee, tip or gas price, a second amount in dollars or cash, a cost, total, collateral or margin (R5, L3) are words too,
+//   and so are a ratio, a mult(iplier), a factor or lev(erage) (R6, L3). The name with its separators removed (`quan_tity`,
+//   `q-t-y`, `qu.antity`, a name split by a space) is tested as well, as one word and for the stems.
 // The name is folded first (foldName): compatibility forms (fullwidth, superscript), accents, invisible characters and
 // Cyrillic or Greek letters that look Latin. A name that is still not ASCII after folding is never read as harmless.
 const SIZE_STEMS = /qty|quantit|share|fraction|size|notional|volume|contracts|nominal|amount|leverage|lamport|satoshi|percent/i;
 const SIZE_WORDS = new Set(['unit', 'units', 'contract', 'lot', 'lots', 'count', 'counts', 'amt', 'amts', 'amnt', 'qtty', 'shrs', 'sz', 'funds', 'value', 'values', 'wei', 'gwei', 'sats', 'pct', 'multiplier', 'notionals',
-  'fee', 'fees', 'tip', 'tips', 'gas', 'cost', 'costs', 'total', 'totals', 'sum', 'usd', 'dollar', 'dollars', 'cash', 'collateral', 'margin', 'budget', 'principal', 'money']);
+  'fee', 'fees', 'tip', 'tips', 'gas', 'cost', 'costs', 'total', 'totals', 'sum', 'usd', 'dollar', 'dollars', 'cash', 'collateral', 'margin', 'budget', 'principal', 'money',
+  'ratio', 'ratios', 'mult', 'mults', 'factor', 'factors', 'lev']);
 const SIZE_NAMES = new Set(['max', 'all', 'usemax', 'sendmax', 'sellmax', 'ismax', 'sellall', 'sendall', 'spendall', 'useall', 'entirebalance', 'fullbalance', 'wholebalance',
-  's', 'q', 'n', 'num', 'number', 'howmany']);
+  's', 'q', 'n', 'x', 'num', 'number', 'howmany']);
 // letters of other scripts that render like Latin ones (Cyrillic, Greek): `quantіty` with a Cyrillic і is `quantity`
 const CONFUSABLE = Object.fromEntries([...'аaеeоoрpсcуyхxіiјjѕsһhԛqԝwӏlԁdѵvкkαaοoιiκkνvρpτtυuχxАAВBЕEКKМMНHОOРPСCТTХXЅSІIЈJԚQԜWΑAΒBΕEΖZΗHΙIΚKΜMΝNΟOΡPΤTΥYΧX'].reduce((a, ch, i, arr) => (i % 2 ? a : [...a, [ch, arr[i + 1]]]), []));
 /** A field name as matched: NFKD, combining marks and invisible characters removed, look-alike letters mapped to Latin, NFKC. */
@@ -783,7 +789,8 @@ export const fieldWords = (name) => foldName(name).replace(/([a-z0-9])([A-Z])/g,
 /** Whether a field name reads as an order size or a second amount (SIZE_STEMS, SIZE_WORDS, SIZE_NAMES; non-ASCII after foldName). */
 export const isSizeField = (name) => {
   const f = foldName(name);
-  return /[^\x20-\x7e]/.test(f) || SIZE_STEMS.test(f) || fieldWords(f).some((w) => SIZE_WORDS.has(w)) || SIZE_NAMES.has(f.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  const joined = f.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return /[^\x20-\x7e]/.test(f) || SIZE_STEMS.test(f) || SIZE_STEMS.test(joined) || fieldWords(f).some((w) => SIZE_WORDS.has(w)) || SIZE_WORDS.has(joined) || SIZE_NAMES.has(joined);
 };
 // kept for callers of 1.9 previews: the same rule as a test on a whole name
 export const SIZE_FIELD_RE = { test: (name) => isSizeField(name) };
@@ -795,7 +802,10 @@ export const SIZE_FIELD_RE = { test: (name) => isSizeField(name) };
  *   'unread_size': the name reads as an order size or a second amount (isSizeField): a $1 order of 1000 shares would be
  *     forwarded at $1 (red team presets R2, L2; R3, L1). Looked for under unread objects too;
  *   'unread': any other unread field: every field a spend tool does not read must be vouched for, in unread_ok or by the
- *     preset's documented inputs (R3, L1; every spend tool since R5, L3). An unread object is named once, not its fields;
+ *     preset's documented inputs (R3, L1; every spend tool since R5, L3). An unread object or array with fields is not
+ *     named itself: its fields are, down to the leaves (R6, L3: the owner vouched `opts` blind, and opts.ratio went unread);
+ *   'vouched_container': an unread_ok path the schema declares as an object or array with fields: the owner vouches for
+ *     leaves only, one by one (R6, L3). Its fields are still looked at for size names;
  *   'too_large': path '(input schema)': the schema declares more than SCHEMA_WALK_MAX fields, not checked (R4, R5-I1).
  */
 // the fields (properties, counted at every depth and in every branch) the walk reads; a schema with more is not checked
@@ -807,38 +817,63 @@ export function unreadSizeFields(spec, inputSchema, documented = null) {
   const read = mappedPaths(spec);
   const ok = Array.isArray(spec.unread_ok) ? spec.unread_ok : [];
   const doc = Array.isArray(documented) ? documented : [];
-  // the owner's unread_ok (a path or a parent of it), or a field the preset's sources document (`inputs`: a path, or under
-  // `parent.*`): the preset author vouched for it
-  const vouched = (p) => ok.some((o) => p === o || p.startsWith(`${o}.`)) || doc.includes(p) || underWildcard(p, doc);
   // every spend tool is strict (red team presets R5, L3): a field it neither reads nor vouches for may carry a fee, a tip
-  // or an amount in another unit under a name no word list knows
+  // or an amount in another unit under a name no word list knows. Vouched: a leaf the owner lists in unread_ok, a field
+  // the preset's sources document (`inputs`: a path, or under `parent.*`, where the preset author vouched for everything
+  // under the parent). A parent with fields is never vouched as a whole by the owner (R6, L3)
   const out = new Map();
   let budget = SCHEMA_WALK_MAX, steps = SCHEMA_STEPS_MAX;
-  const walk = (sc, at, depth, underUnread) => {
-    if (!isObj(sc) || depth > 8 || out.size >= 32) return;
-    if (--steps < 0) { out.set('(input schema)', 'too_large'); return; }
+  const tooLarge = () => out.set('(input schema)', { role: 'too_large' });
+  // the field names a schema declares inside it (its properties, those of its items and of its anyOf, oneOf or allOf
+  // branches, at any depth up to 8), at most 65: whether it is a parent with fields, and which, for the owner
+  const fieldsOf = (sc, depth = 0, acc = new Set()) => {
+    if (!isObj(sc) || depth > 8 || acc.size > 64) return acc;
+    if (--steps < 0) { tooLarge(); return acc; }
+    if (isObj(sc.properties)) for (const f of Object.keys(sc.properties)) { acc.add(f); if (acc.size > 64) return acc; }
+    if (sc.items) for (const it of Array.isArray(sc.items) ? sc.items : [sc.items]) fieldsOf(it, depth + 1, acc);
+    for (const kk of ['anyOf', 'oneOf', 'allOf']) if (Array.isArray(sc[kk])) for (const br of sc[kk]) fieldsOf(br, depth + 1, acc);
+    return acc;
+  };
+  // underVouched: a parent the owner or the preset vouched for; only size names under it are flagged
+  // at most 32 problems are kept, but the walk goes on, so a schema past the bounds is still too_large (R4, I1)
+  const put = (p, v) => { if (out.size < 32) out.set(p, v); };
+  const walk = (sc, at, depth, underVouched) => {
+    if (!isObj(sc) || out.has('(input schema)')) return;
+    if (depth > 8) {
+      // nested deeper than the walk reads: an unread parent with fields there is named itself
+      if (at && !underVouched && !read.has(at) && !out.has(at) && fieldsOf(sc).size) put(at, { role: 'unread' });
+      return;
+    }
+    if (--steps < 0) { tooLarge(); return; }
     for (const b of [sc, ...['anyOf', 'oneOf', 'allOf'].flatMap((k) => (Array.isArray(sc[k]) ? sc[k] : []))]) {
       if (!isObj(b)) continue;
-      if (b.items) for (const it of Array.isArray(b.items) ? b.items : [b.items]) walk(it, at, depth + 1, underUnread);
-      if (b !== sc && b.items === undefined && !isObj(b.properties)) walk(b, at, depth + 1, underUnread);
+      if (b.items) for (const it of Array.isArray(b.items) ? b.items : [b.items]) walk(it, at, depth + 1, underVouched);
+      if (b !== sc && b.items === undefined && !isObj(b.properties)) walk(b, at, depth + 1, underVouched);
       if (!isObj(b.properties)) continue;
       for (const [k, sub] of Object.entries(b.properties)) {
-        if (--budget < 0) { out.set('(input schema)', 'too_large'); return; }
+        if (--budget < 0) { tooLarge(); return; }
         const p = at ? `${at}.${k}` : k;
         if (out.has(p)) continue;
-        // a path the mapping reads is walked, whatever unread_ok says; a size name is flagged before unread_ok is read; a
-        // vouched field is walked for size names under it (red team presets R4, L3: `type` vouched hid type.quantity)
+        // a path the mapping reads is walked, whatever unread_ok says; a size name is flagged before anything vouches for it
+        // (red team presets R4, L3: `type` vouched hid type.quantity)
         if (read.has(p)) { walk(sub, p, depth + 1, false); continue; }
-        if (isSizeField(k)) { out.set(p, 'unread_size'); continue; }
-        if (vouched(p)) { walk(sub, p, depth + 1, true); continue; }
-        if (!underUnread) out.set(p, 'unread');
-        walk(sub, p, depth + 1, true);
+        if (isSizeField(k)) { put(p, { role: 'unread_size' }); continue; }
+        const inner = fieldsOf(sub);
+        if (underVouched || underWildcard(p, doc)) { if (inner.size) walk(sub, p, depth + 1, true); continue; }
+        if (ok.includes(p)) {
+          if (inner.size) { put(p, { role: 'vouched_container', fields: [...inner].slice(0, 8).map((f) => `${p}.${f}`), more: inner.size > 8 ? inner.size - 8 : 0 }); walk(sub, p, depth + 1, true); }
+          continue;
+        }
+        // a parent with fields, unread or documented as a whole: its fields are named, down to the leaves
+        if (inner.size) { walk(sub, p, depth + 1, false); continue; }
+        if (doc.includes(p)) continue;
+        put(p, { role: 'unread' });
       }
     }
   };
   walk(inputSchema, '', 0, false);
-  const list = [...out];
-  return [...list.filter(([, r]) => r === 'too_large'), ...list.filter(([, r]) => r !== 'too_large')].slice(0, 32).map(([path, role]) => ({ path, role }));
+  const list = [...out].map(([path, v]) => ({ path, ...v }));
+  return [...list.filter((f) => f.role === 'too_large'), ...list.filter((f) => f.role !== 'too_large')].slice(0, 32);
 }
 /**
  * What makes a spend or execute mapping unfit for the tool's listed input schema: the mapped paths the schema does not
@@ -848,12 +883,13 @@ export function unreadSizeFields(spec, inputSchema, documented = null) {
 export const mappingFieldProblems = (spec, inputSchema, documented = null) => [...mappedFieldsMissing(spec, inputSchema), ...unreadSizeFields(spec, inputSchema, documented)];
 /** The owner-facing text of mappingFieldProblems (`name`: the field names as shown). */
 export function fieldProblemsText(fields, name = (x) => x) {
-  const miss = fields.filter((f) => !['unread_size', 'unread', 'too_large'].includes(f.role)), size = fields.filter((f) => f.role === 'unread_size'), other = fields.filter((f) => f.role === 'unread');
+  const miss = fields.filter((f) => !['unread_size', 'unread', 'too_large', 'vouched_container'].includes(f.role)), size = fields.filter((f) => f.role === 'unread_size'), other = fields.filter((f) => f.role === 'unread'), box = fields.filter((f) => f.role === 'vouched_container');
   return [
     ...(fields.some((f) => f.role === 'too_large') ? [`the input schema declares more fields than Leeway checks (${SCHEMA_WALK_MAX}): its order-size fields cannot be read`] : []),
     ...(miss.length ? [`the mapping reads ${miss.map((f) => `${name(f.path)} (${f.role})`).join(', ')}, which the input schema does not declare: the mapping was written for another schema, so the field the server really uses there is read by nobody`] : []),
     ...(size.length ? [`the input schema declares ${size.map((f) => name(f.path)).join(', ')}, which may size the order or carry another amount and which the mapping does not read (add it to hold_if_present, or map the tool as hold)`] : []),
     ...(other.length ? [`the input schema declares ${other.map((f) => name(f.path)).join(', ')}, which the mapping does not read: a spend mapping must read every field or list it in unread_ok (only fields that cannot change what or how much is bought or paid, never one that switches the unit of the amount, such as OKX tgtCcy or Kraken oflags)`] : []),
+    ...(box.length ? [`unread_ok lists ${box.map((f) => `${name(f.path)} (fields: ${(f.fields ?? []).map(name).join(', ')}${(f.more ?? 0) ? ', …' : ''})`).join(', ')}, which the input schema declares with fields inside: list in unread_ok each field inside that cannot change what or how much is bought or paid, not the parent`] : []),
   ].join('; ');
 }
 /**

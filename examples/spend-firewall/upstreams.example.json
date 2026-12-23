@@ -14,8 +14,8 @@
         "get_balance": { "class": "read" },
         "list_payments": { "class": "read" },
         "create_invoice": { "class": "read", "note": "an invoice asks to be paid: it moves no funds" },
-        "pay_invoice": { "class": "spend", "amount": "amount", "unit": "decimal", "asset_path": "currency", "payee": "payee", "chain": "base-sepolia", "note": "amount in whole units of the currency" },
-        "send_usdc": { "class": "spend", "amount": "value", "unit": "atomic", "decimals": 6, "asset": "USDC", "payee": "to", "chain_path": "network", "note": "value in USDC base units (6 decimals)" },
+        "pay_invoice": { "class": "spend", "amount": "amount", "unit": "decimal", "asset_path": "currency", "payee": "payee", "chain": "base-sepolia", "unread_ok": ["memo"], "note": "amount in whole units; every other live field must be read here or listed in unread_ok if it cannot change what or how much is paid, else every call waits for you" },
+        "send_usdc": { "class": "spend", "amount": "value", "unit": "atomic", "decimals": 6, "asset": "USDC", "payee": "to", "chain_path": "network", "unread_ok": ["memo"], "note": "value in USDC base units (6 decimals); list any other harmless live field in unread_ok" },
         "add_payment_method": { "class": "deny", "note": "changes where money can come from: refused" },
         "export_api_key": { "class": "deny" }
       }

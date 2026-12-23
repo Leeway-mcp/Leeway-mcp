@@ -63,7 +63,7 @@ const S = (props, extra = {}) => ({ type: 'object', properties: props, ...extra 
   check('R5-L3 fixed: a mapping without hold_if_present: an unread plain field (memo) is an ERROR too (unread)', plain.some((p) => p.path === 'memo' && p.role === 'unread'), JSON.stringify(plain));
   check('HOLDS: … listed in unread_ok it is accepted', U.mappingFieldProblems({ ...noHold, unread_ok: ['memo'] }, S({ amount: {}, to: {}, memo: {} })).length === 0);
   check('R5-L3: a field the preset\'s sources document counts as vouched (Circle memo, documented)', U.mappingFieldProblems(noHold, S({ amount: {}, to: {}, memo: {} }), ['to', 'amount', 'memo']).length === 0);
-  check('R5-L3: … a documented `body.*` covers the fields under body', U.mappingFieldProblems(noHold, S({ amount: {}, to: {}, body: S({ x: {} }) }), ['to', 'amount', 'body', 'body.*']).length === 0);
+  check('R5-L3: … a documented `body.*` covers the fields under body', U.mappingFieldProblems(noHold, S({ amount: {}, to: {}, body: S({ a: {} }) }), ['to', 'amount', 'body', 'body.*']).length === 0);
   check('R5-L3: … but a documented name never covers a size field (documented fee is still an ERROR)', U.mappingFieldProblems(noHold, S({ amount: {}, to: {}, fee: {} }), ['to', 'amount', 'fee']).some((p) => p.path === 'fee'));
   const ue = (x) => U.entryErrors({ name: 'x', command: 'node', tools: { t: { class: 'spend', amount: 'dollar_amount', asset: 'USD', ...x } } });
   check('R5-L3: unread_ok naming a fee, dollars or tip is refused', ['fee', 'dollars', 'opts.tip', 'priorityFee'].every((f) => ue({ unread_ok: [f] }).some((e) => /may size the order/.test(e))));

@@ -63,7 +63,7 @@ const flagged = (spec, props) => U.mappingFieldProblems(spec, { type: 'object', 
   const p3 = flagged(strictSpec, { ...base, type: { type: 'object', properties: { kind: { type: 'string' }, quantity: { type: 'string' } } } });
   check('R4-L3 fixed: a size field nested under an unread_ok parent (type.quantity, assumed RH mapping) is an ERROR', p3.some((p) => p.path === 'type.quantity' && p.role === 'unread_size'), JSON.stringify(p3));
   const p3b = flagged(strictSpec, { ...base, type: { type: 'object', properties: { kind: { type: 'string' } } } });
-  check('HOLDS: … a vouched parent with only plain fields (type.kind) stays covered', p3b.length === 0, JSON.stringify(p3b));
+  check('R6-L3: … a vouched parent with fields (type.kind) is an ERROR now: the owner lists the leaves (type.kind), not the parent', p3b.some((p) => p.path === 'type' && p.role === 'vouched_container') && flagged({ ...strictSpec, unread_ok: [...strictSpec.unread_ok.filter((x) => x !== 'type'), 'type.kind'] }, { ...base, type: { type: 'object', properties: { kind: { type: 'string' } } } }).length === 0, JSON.stringify(p3b));
   const nested = { class: 'spend', amount: 'order.dollar_amount', unit: 'decimal', asset: 'USD', action: 'swap', hold_if_present: ['order.quantity'] };
   const e4 = ue({ unread_ok: ['order'] }, nested);
   check('R4-L3 fixed: unread_ok naming a parent of a read path ("order" over order.dollar_amount) is refused', e4.some((e) => /must not name a field the mapping reads, or a parent of one/.test(e)), JSON.stringify(e4));

@@ -226,17 +226,27 @@ c = await call('oak__oak_execute', { actionId: String(idA).toUpperCase() });
 check('HOLDS: upper-cased decided ID: held (exact match only)', c.j?.leeway === 'needs_approval', c.text.slice(0, 200));
 const [r1, r2, r3] = await Promise.all([call('oak__oak_execute', { actionId: idA }), call('oak__oak_execute', { actionId: idA }), call('oak__oak_execute', { actionId: idA })]);
 const fw = [r1, r2, r3].filter((x) => executed(x)).length;
-check('HOLDS: race: three concurrent executes of one decided ID: exactly one signed, the others held', fw === 1 && execsOf(idA).length === 1 && [r1, r2, r3].filter((x) => x.j?.leeway === 'needs_approval').length === 2, [r1, r2, r3].map((x) => x.j?.leeway ?? x.text.slice(0, 40)).join(' | '));
+check('HOLDS: race: three concurrent executes of one decided ID: exactly one signed, the others refused (signed already; R6-L1)', fw === 1 && execsOf(idA).length === 1 && [r1, r2, r3].filter((x) => x.j?.leeway === 'blocked').length === 2, [r1, r2, r3].map((x) => x.j?.leeway ?? x.text.slice(0, 40)).join(' | '));
 c = await call('oak__swap', swap());
 const idB = prepId(c);
 c = await call('oak2__oak_execute', { actionId: idB });
 check('HOLDS: an ID decided on entry oak, executed through entry oak2 (same wallet): held', c.j?.leeway === 'needs_approval' && execsOf(idB).length === 0, c.text.slice(0, 200));
-for (const [lbl, a] of [['array', { actionId: [idB] }], ['object', { actionId: { actionId: idB } }], ['extra null', { actionId: idB, memo: null }], ['extra empty-string key', { actionId: idB, '': 'x' }]]) {
+// R6-M1: an id_path value that is not a string is refused outright (no request); a call with another argument makes a
+// request that is bound to the ID, so the plain execute then waits on that request
+for (const [lbl, a] of [['array', { actionId: [idB] }], ['object', { actionId: { actionId: idB } }]]) {
   c = await call('oak__oak_execute', a);
+  check(`HOLDS: execute with ${lbl} smuggling: refused outright (R6-M1), ID not consumed`, c.j?.leeway === 'blocked' && execsOf(idB).length === 0, c.text.slice(0, 200));
+}
+const smug = [];
+for (const [lbl, a] of [['extra null', { actionId: idB, memo: null }], ['extra empty-string key', { actionId: idB, '': 'x' }]]) {
+  c = await call('oak__oak_execute', a);
+  smug.push(c.j?.approval_id);
   check(`HOLDS: execute with ${lbl} smuggling: held, ID not consumed`, c.j?.leeway === 'needs_approval' && execsOf(idB).length === 0, c.text.slice(0, 200));
 }
 c = await call('oak__oak_execute', { actionId: idB });
-check('HOLDS: … the decided ID is still usable once afterwards', executed(c) && execsOf(idB).length === 1, c.text.slice(0, 200));
+// (idB is also the ID the forged "predicted next ID" call above named: that request bound it before the prepare answered it,
+// so the prepare did not arm it; either way the plain execute waits for the owner)
+check('R6-M1: … those requests are bound to the ID: the plain execute waits for the owner, not signed', !executed(c) && c.j?.leeway === 'needs_approval' && smug.every(Boolean) && execsOf(idB).length === 0, `${smug.join(',')} ${c.text.slice(0, 200)}`);
 c = await call('oak__swap', swap());
 const idPr = prepId(c);
 c = await call('oak__oak_execute', JSON.parse(`{"actionId":"${idPr}","__proto__":{"to":"0x4444444444444444444444444444444444444444"}}`));
@@ -261,7 +271,7 @@ c = await call('osame__swap', swap());
 const e1 = await call('osame__oak_execute', { actionId: 'act_same' });
 c = await call('osame__swap', swap({ to: 'NVDA' }));
 const e2 = await call('osame__oak_execute', { actionId: 'act_same' });
-check('R4-L2: a same-ID prepare after the ID was signed does not re-arm it: the second execute waits for the owner', executed(e1) && !executed(e2) && e2.j?.leeway === 'needs_approval', `${e1.text.slice(0, 60)} | ${e2.text.slice(0, 60)}`);
+check('R4-L2: a same-ID prepare after the ID was signed does not re-arm it: the second execute is refused (signed already; R6-L1)', executed(e1) && !executed(e2) && e2.j?.leeway === 'blocked', `${e1.text.slice(0, 60)} | ${e2.text.slice(0, 60)}`);
 c = await call('oak__swap', swap({ slippage: 10000 }));
 check('HOLDS: a slippage alias (slippage: 10000) on the pinned Oak swap: held (argument outside the schema)', c.j?.leeway === 'needs_approval', reasons(c).slice(0, 300));
 const swapsBefore = upCalls().filter((x) => x.tool === 'swap').length;
