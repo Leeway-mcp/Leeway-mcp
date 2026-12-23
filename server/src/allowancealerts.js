@@ -57,6 +57,11 @@ const future = (t, now) => Number.isFinite(t) && t > now + SLACK;
 const STALE_SENDING = 2 * MIN;
 // at most this many cards on tokens Leeway knows wait in the queue; more go into the summary (no button)
 const QUEUE_CAP = 60;
+// cards on a token Leeway knows only because the agent used it (the ledger; it may be the attacker's own contract): they
+// rank after the cards on tokens Leeway lists, at most LEDGER_QUEUE_CAP of them wait (more fold into the summary), and
+// they use at most half the hourly budget, so a flood of them never holds back a card on USDC (red team 1.9.0 pass 3, L-1)
+const LEDGER_QUEUE_CAP = 20;
+const listedToken = (c) => SYMBOL_SOURCES.has(c?.symbolSource);
 // the summary of new allowances on unknown tokens: at most this many an hour, listing at most SUMMARY_KEEP of them
 const SUMMARY_PER_HOUR = 1, SUMMARY_KEEP = 8;
 // symbols Leeway itself lists for a token (the others are what the token contract says about itself)
@@ -297,7 +302,8 @@ export async function checkAllowances({ now = Date.now(), cfg = alertConfig, cha
             const card = cardFrom(row, report, now);
             for (const id of s.queue) { const q = s.cards[id]; if (q && q.kind !== 'summary' && q.chain === card.chain && q.owner === card.owner && q.kind === card.kind && q.token === card.token && q.spender === card.spender) { delete s.cards[id]; } }
             s.queue = s.queue.filter((id) => s.cards[id]);
-            if (s.queue.filter((id) => s.cards[id]?.kind !== 'summary').length >= QUEUE_CAP) { folded.push(row); continue; }
+            const sameClass = s.queue.filter((id) => s.cards[id] && s.cards[id].kind !== 'summary' && listedToken(s.cards[id]) === listedToken(card)).length;
+            if (sameClass >= (listedToken(card) ? QUEUE_CAP : LEDGER_QUEUE_CAP)) { folded.push(row); continue; }
             s.cards[card.id] = card;
             s.queue.push(card.id);
             cards.push(card);
@@ -375,17 +381,21 @@ export async function deliverQueued({ now = Date.now(), cfg = alertConfig, send 
       }
     }
     // cards on tokens Leeway knows first (highest severity first), then the summary of the unknown ones (A-2)
-    const trust = (c) => (c.kind !== 'summary' && c.tokenKnown ? 0 : 1);
+    // and on tokens Leeway lists (curated, x402) before tokens it knows only from the ledger (L-1)
+    const trust = (c) => (c.kind !== 'summary' && c.tokenKnown ? (listedToken(c) ? 0 : 0.5) : 1);
     const order = s.queue.map((id) => s.cards[id]).filter(Boolean).sort((a, b) => trust(a) - trust(b) || (RANK[a.severity] ?? 4) - (RANK[b.severity] ?? 4) || a.createdAt - b.createdAt);
     const out = [];
     for (const c of order) {
-      if (trust(c)) {
+      if (trust(c) === 1) {
         // a summary (or an older single card on an unknown token) has its own budget and is never sent at once
         if (s.summaryDeliveries.length >= SUMMARY_PER_HOUR) continue;
         s.summaryDeliveries.push(now);
-      } else if (c.severity !== 'critical') {
-        // a critical card on a token Leeway knows (denylisted or listed spender) is never held back and does not count
+      } else if (c.severity !== 'critical' || !listedToken(c)) {
+        // a critical card on a token Leeway lists (denylisted or listed spender) is never held back and does not count; on
+        // a token known only from the ledger it goes first within that token class's budget (its contract may emit Approval
+        // events naming any listed address, so a bypass there would let it flood the chat)
         if (s.deliveries.length >= cfg.maxPerHour) continue;
+        if (!listedToken(c) && s.deliveries.length >= Math.ceil(cfg.maxPerHour / 2)) continue;
         s.deliveries.push(now);
       }
       c.status = 'sending'; c.sentAt = now; c.attempts = (c.attempts ?? 0) + 1;

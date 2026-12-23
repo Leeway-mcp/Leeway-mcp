@@ -77,6 +77,16 @@ if (!child) {
   check('A-6 a seen record dated in the future does not silence the pair: the drainer gets its card', c.cards === 1 && c.seenAt === c.now, JSON.stringify(c));
   check('A-6 delivery times dated in the future do not use up the hourly budget', c.budgetOk === true, JSON.stringify(c));
 
+  // red team 1.9.0 pass 3, L-1: a token that reached the ledger (the agent swapped into it once) counts as known; its
+  // contract emitting 400 Approval events naming the wallet must not be read without a cap, fill the card queue, or hold
+  // back a real card on USDC
+  const l1 = run('l1');
+  if (l1.error) console.log(l1.error);
+  check('L-1 a token in a ledger spend (action.assets) is a candidate with source "ledger"', l1.source === 'ledger', JSON.stringify(l1).slice(0, 200));
+  check('L-1 its 400 Approval events: at most 300 pairs read in a pass (no uncapped trusted tier), the rest rotate', l1.pairsRead <= 300 && l1.skipped > 0, JSON.stringify(l1));
+  check('L-1 at most 20 cards on it wait in the queue, and they use at most half the hourly budget', l1.junkQueued + l1.junkSent <= 20 && l1.junkSent <= 3, JSON.stringify(l1));
+  check('L-1 the real drainer approval on USDC right after is sent at once, with its Revoke button', l1.drainerAtOnce === true, JSON.stringify(l1));
+
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `\n${failed} FAILED` : '\nall red team R1 allowance-alerts checks passed');
   process.exit(failed ? 1 : 0);
@@ -244,5 +254,24 @@ if (child === 'a6') {
   await pass(now);
   const st = AA.allowanceAlertState();
   out({ cards: drainerCards().length, now, seenAt: st.seen[`base-sepolia:${OWNER}:erc20:${USDC}:${DRAINER}`]?.at, budgetOk: drainerCards().length === 1 && !st.deliveries.some((t) => t > now) });
+}
+if (child === 'l1') {
+  const CLI = await import('../src/allowancescli.js');
+  const JUNK = `0x${'6b'.repeat(20)}`;
+  const inputs = CLI.chainInputs('base-sepolia', { ledgerEntries: [{ valueUsd: 1, action: { type: 'swap', chain: 'base-sepolia', assets: [USDC, 'usdc', JUNK, 'junk'] } }] });
+  const source = inputs.tokens.find((t) => t.address === JUNK)?.source;
+  const lpass = (now) => AA.checkAllowances({ rpc, chains: ['base-sepolia'], force: true, now, cfg, owners: async () => OWNER, send, notify, inputs: () => inputs });
+  reset(); S.junk.add(JUNK); S.junkAnswer = MAX;
+  await lpass(NOW0);
+  for (let i = 0; i < 400; i++) S.logs.push({ address: JUNK, blockNumber: `0x${(LATEST - 600 + (i % 40)).toString(16)}`, topics: [W.TOPICS.approval, pad(OWNER), pad(`0x00000000000000000000000000000000000ee${i.toString(16).padStart(3, '0')}`)], data: `0x${word(MAX)}` });
+  const r = await lpass(NOW0 + 60_000);
+  const st = AA.allowanceAlertState();
+  const junkQueued = st.queue.map((id) => st.cards[id]).filter((c) => c?.kind === 'erc20' && c.token === JUNK).length;
+  const junkSent = sent.filter((x) => x.html.includes(JUNK) && x.kb?.[0]?.[0]?.callback_data?.startsWith('rv:')).length;
+  const n0 = sent.length;
+  approve(USDC, DRAINER, MAX, LATEST - 100);
+  await lpass(NOW0 + 120_000);
+  const drainerAtOnce = sent.slice(n0).some((x) => x.html.includes(DRAINER) && x.kb?.[0]?.[0]?.callback_data?.startsWith('rv:'));
+  out({ source, pairsRead: r.chains[0].rows, skipped: r.chains[0].skipped ?? 0, junkQueued, junkSent, drainerAtOnce, rows: r.chains[0].rows });
 }
 out({ error: `unknown case ${child}` });

@@ -133,7 +133,10 @@ Leeway's own, the others are what the contract says about itself), and at most 3
 order, so a flood of junk Approval events cannot push a real pair out of view:
 
 1. **Always read:** event pairs on a candidate token (only that token's contract can emit its Approval events), the
-   `LEEWAY_APPROVE_ALLOW` pins, and every candidate token against every spender Leeway knows.
+   `LEEWAY_APPROVE_ALLOW` pins, and every candidate token against every spender Leeway knows. A token that is a
+   candidate only because the agent used it (the ledger) may be the attacker's own contract, which can emit any number
+   of Approval events naming the wallet: only its first 10 event pairs (unlimited, then newest) are read here, the rest
+   go to step 3. Its pairs with the spenders Leeway knows are always read.
 2. Event pairs on other tokens to a denylisted or screening-listed spender (at most 50).
 3. The other event pairs: unlimited amounts first, then the newest, at most 5 per emitting contract in the first round.
    When they do not all fit, half the room goes by that order and half to a window that moves pass by pass in the
@@ -240,9 +243,12 @@ while another process checked the chain within the interval, and a card is taken
 it is sent, so it is sent once.
 
 At most `LEEWAY_ALLOWANCE_ALERTS_MAX_PER_HOUR` cards an hour (default 6, 1 to 60). A critical card (denylisted or listed
-spender) is never held back and does not count. The rest wait in the queue, highest severity first, and follow as the
-limit allows. Cards on tokens Leeway knows go first; the summary of unknown tokens has its own budget (one an hour) and
-is never sent ahead of them. At most 60 cards wait in the queue; more fold into the summary. A card that reached no
+spender) on a token Leeway lists (curated, x402) is never held back and does not count. The rest wait in the queue,
+highest severity first, and follow as the limit allows. Cards on tokens Leeway lists go first, then cards on tokens it
+knows only from the ledger (the agent used them; such a token may be the attacker's own contract), which use at most
+half the hourly budget, critical ones included; the summary of unknown tokens has its own budget (one an hour) and is
+never sent ahead of them. At most 60 cards on listed tokens and 20 on ledger tokens wait in the queue; more fold into
+the summary. A card that reached no
 channel is tried again (three attempts). A queued card for a pair is replaced by a newer one for the same pair. A card
 whose send was cut off (the process exited mid-send) goes back to the queue once it has been 'sending' for two minutes
 and is sent by the next process, with the same id (a send still running in a live process is left alone for ten

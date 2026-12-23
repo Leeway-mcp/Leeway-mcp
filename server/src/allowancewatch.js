@@ -64,6 +64,12 @@ const MAX_PAIRS = 300, MAX_META = 40, MAX_CODE = 100, MAX_TOKENS = 100;
 // event pairs on a token Leeway does not know: at most this many per emitting contract in the first round, and at most
 // MAX_LISTED_EVENTS pairs to a listed spender (red team R1 A-1: an Approval flood must not push real pairs out of view)
 const PER_EMITTER = 5, MAX_LISTED_EVENTS = 50;
+// event pairs on a token that is a candidate only because the agent used it (source "ledger": any token a swap or a
+// transfer touched, the attacker's own included): at most this many go into the trusted tier, unlimited and newest
+// first; the rest are ranked with the untrusted pairs (red team 1.9.0 pass 3, L-1: a token contract that once reached the
+// ledger could otherwise emit any number of Approval events naming the wallet and have every one read, and carded, as
+// trusted). Its pairs with the spenders Leeway knows are still always read
+const LEDGER_TOKEN_EVENTS = 10;
 // a token's symbol comes from the chain: printable ASCII only, short (it reaches a terminal and a chat)
 const cleanSymbol = (s) => (typeof s === 'string' && s.trim() ? s.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, 16) : null);
 const hex = (n) => `0x${BigInt(n).toString(16)}`;
@@ -293,7 +299,13 @@ export async function watchAllowances({ chain, chainId = null, owner, rpc, now =
   const risky = (a) => deny.has(lc(a)) || Boolean(listed(lc(a)));
   const evs = fromLogs.sort((a, b) => b.block - a.block);
   const onTrusted = (p) => tokenInfo.has(lc(p.token));
-  for (const p of evs) if (onTrusted(p)) put({ ...p, source: 'events' }, 'trusted');
+  const ledgerOnly = (t) => tokenInfo.get(lc(t))?.source === 'ledger';
+  const perLedgerToken = new Map();
+  for (const p of [...evs].sort((a, b) => (Number(isUnlimited(b.value)) - Number(isUnlimited(a.value))) || b.block - a.block)) {
+    if (!onTrusted(p)) continue;
+    if (ledgerOnly(p.token)) { const n = perLedgerToken.get(lc(p.token)) ?? 0; perLedgerToken.set(lc(p.token), n + 1); if (n >= LEDGER_TOKEN_EVENTS) continue; }
+    put({ ...p, source: 'events' }, 'trusted');
+  }
   for (const p of pairs) if (ADDR.test(lc(p.token)) && ADDR.test(lc(p.spender))) put({ kind: p.kind ?? 'erc20', token: p.token, spender: p.spender, source: p.source ?? 'pin' }, 'trusted');
   for (const t of tokenInfo.keys()) for (const s of known.values()) for (const kind of s.kinds ?? ['erc20']) put({ kind, token: t, spender: s.address, source: 'known' }, 'trusted');
   const listedEv = evs.filter((p) => !onTrusted(p) && risky(p.spender));
@@ -317,7 +329,7 @@ export async function watchAllowances({ chain, chainId = null, owner, rpc, now =
     if (p.kind === 'permit2' && cand.size < MAX_PAIRS) put({ kind: 'erc20', token: p.token, spender: PERMIT2, source: 'permit2' }, 'untrusted');
   }
   const skipped = ranked.filter((p) => !cand.has(keyOf(p))).length;
-  if (skipped) warnings.push(`${ranked.length} Approval event pair(s) on tokens Leeway does not know: ${skipped} not read this time (at most ${PER_EMITTER} per emitting contract first, ${MAX_PAIRS} pairs in all; allowance alerts rotate through the rest pass by pass). Every pair on a token Leeway knows was included.`);
+  if (skipped) warnings.push(`${ranked.length} Approval event pair(s) on tokens Leeway does not know (or knows only from the ledger, past the first ${LEDGER_TOKEN_EVENTS} per token): ${skipped} not read this time (at most ${PER_EMITTER} per emitting contract first, ${MAX_PAIRS} pairs in all; allowance alerts rotate through the rest pass by pass). Every pair on a token Leeway lists, and with every spender it knows, was included.`);
   const list = [...cand.values()];
 
   // 4. live reads
