@@ -29,6 +29,7 @@ export const STEPS = [
   "node test/equities.js",
   "node test/round1-equities.js",
   "node test/execution.js",
+  "node test/round1-approval-drift.js",
   "node test/smart.js",
   "node test/allowances.js",
   "node test/grants.js",

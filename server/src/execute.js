@@ -9,7 +9,7 @@ import { assertCanExecute, publicClient, agentAddress, sendCalls, accountMode, l
 import { signerFor, assertSignerReady, payerFor } from './signers/index.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
-import { createApproval, consume, checkApproval } from './approvals.js';
+import { createApproval, consume, checkApproval, approvalDrift } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
@@ -294,14 +294,24 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const sim = { sha256: simulationDigest(details, verdict), verdict: String(verdict ?? 'OK') };
   // a deny (denylist, flagged counterparty, hard cap, allowlist) holds even with an owner approval
   if (policy.decision === 'deny') { denied(policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy } }; }
+  let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
+  // what the evaluation now parks the action for (the same list a new request below records)
+  const parkWhy = () => [...(policy.decision === 'needs_approval' ? policy.reasons : []), ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])]
+    .filter((r) => !/^within micro-payment allowance|^moves no priced value/.test(r));
   if (approvalId) {
     // the owner approved this exact action once: it may exceed the daily budget that one time (single use
-    // is recorded in the ledger), and the spend is recorded like any other
-    const why = consume(approvalId, params, bindId);
-    if (why) return { ok: false, out: { status: 'blocked', reason: why } };
-    return { ok: true, approvedBy: approvalId, approval: approvalId, agent: label, sim };
+    // is recorded in the ledger), and the spend is recorded like any other. The approval also binds the effect it was
+    // shown with (approvals.js approvalDrift, red team round 1, 38/85): when the action still needs a human and is now
+    // worth more, or the simulation or the policy raises something new, it is not used and a new request is parked
+    const unusable = checkApproval(approvalId, params, bindId);
+    const drift = unusable || !needsHuman ? [] : approvalDrift(approvalId, { valueUsd, verdict, reasons: parkWhy(), warnings: details.warnings });
+    if (!drift.length) {
+      const why = consume(approvalId, params, bindId);
+      if (why) return { ok: false, out: { status: 'blocked', reason: why } };
+      return { ok: true, approvedBy: approvalId, approval: approvalId, agent: label, sim };
+    }
+    policy = { ...policy, decision: 'needs_approval', reasons: [...(policy.decision === 'needs_approval' ? policy.reasons : []), ...drift] };
   }
-  let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
   if (!needsHuman) {
     // Allowed at evaluation time: re-check against the ledger plus every in-flight spend (this and other
     // processes) and reserve it, atomically, right before signing. Parallel requests that each fit the
@@ -340,7 +350,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // records the address as confirmed, so a later spend to it is no longer a look-alike). The owner's channels get both
   // full addresses and the source; the agent's answer below keeps the shortened reasons
   const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
-  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
+  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
   // why it was parked (the first three reasons, as policy_denied records them): the export's policy_rules column and
   // radar read it from the ledger; a new optional field, so older verifiers and exports read the entry as before
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at, reasons, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }) });
