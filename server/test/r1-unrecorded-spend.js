@@ -13,7 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const MODES = ['baseline', 'x402-exact', 'x402-upto', 'x402-body'];
+const MODES = ['baseline', 'x402-exact', 'x402-upto', 'x402-body', 'mpp-baseline', 'mpp-body'];
 const mode = process.argv[2];
 if (!mode) {
   let bad = 0;
