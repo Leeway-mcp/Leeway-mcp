@@ -137,23 +137,26 @@
   }
   const header = (origin) => h('header', null, mark(), h('b', null, 'Leeway Guard'), h('span', { class: 'site' }, origin));
 
-  // The page cannot reach into the closed shadow root, but it can remove or restyle the host element. While a card is
-  // open its host is put back (and its style restored) each time; after MAX_TAMPER times the request is rejected, so a
-  // page that takes the card away never gets the request through (up to 1.5.3 it waited for inject.js's 300 s timeout,
-  // which continued). A card with no decision after DECIDE_MS is rejected too: no timeout ever counts as "continue".
+  // The page cannot reach into the closed shadow root, but it can remove, move or restyle the host element. The card's
+  // host is a child of <html> whose inline style (all:initial !important) beats any page stylesheet; while the card is
+  // open, a host that is removed, moved under another element, restyled or given an attribute that hides it is put
+  // back each time, and after MAX_TAMPER times the request is rejected, so a page that takes the card away never gets
+  // the request through (up to 1.5.3 it waited for inject.js's 300 s timeout, which continued). A card with no
+  // decision after DECIDE_MS is rejected too: no timeout ever counts as "continue".
   const HOST_CSS = 'all:initial !important;position:fixed !important;inset:0 !important;z-index:2147483647 !important;';
+  const HIDING = ['hidden', 'inert', 'popover'];
   const MAX_TAMPER = 3, DECIDE_MS = 300_000;
   function protect(el, giveUp) {
     const want = el.getAttribute('style');
     let n = 0;
     const mo = new MutationObserver(() => {
-      const gone = !el.isConnected;
-      const restyled = el.getAttribute('style') !== want || el.getAttributeNames().some((a) => a !== 'style');
-      if (!gone && !restyled) return;
+      const moved = el.parentNode !== document.documentElement;
+      const restyled = el.getAttribute('style') !== want || HIDING.some((a) => el.hasAttribute(a));
+      if (!moved && !restyled) return;
       if (++n > MAX_TAMPER) { mo.disconnect(); el.remove(); giveUp(); return; }
-      for (const a of el.getAttributeNames()) if (a !== 'style') el.removeAttribute(a);
+      for (const a of HIDING) el.removeAttribute(a);
       if (restyled) el.style.cssText = HOST_CSS;
-      if (gone) document.documentElement.appendChild(el);
+      if (moved) document.documentElement.appendChild(el);
       mo.takeRecords(); // our own repairs are not tampering
     });
     mo.observe(document, { childList: true, subtree: true });
@@ -164,6 +167,7 @@
   function overlay(payload, { arm = 0 } = {}) {
     const { el, root } = host();
     el.style.cssText = HOST_CSS;
+    document.documentElement.appendChild(el); // not under <body>, which a page may hide or replace
     const queueLine = h('p', { class: 'queue', 'aria-live': 'polite' });
     const card = h('div', { class: 'card is-loading', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leeway Guard' },
       header(payload.origin), queueLine,

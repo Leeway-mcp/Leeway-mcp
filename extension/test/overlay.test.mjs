@@ -40,9 +40,13 @@ console.log('1. a page that removes or hides the card');
   h.setAttribute('hidden', '');
   await sleep(20);
   const restored = h.isConnected && h.getAttribute('style').includes('position:fixed !important') && !h.hasAttribute('hidden');
+  const hiddenBox = t.document.createElement('div'); hiddenBox.setAttribute('style', 'display:none'); t.document.body.appendChild(hiddenBox);
+  hiddenBox.appendChild(h); // moved under an element the page hides
+  await sleep(20);
+  const movedBack = h.parentNode === t.document.documentElement;
   t.click('reject');
   const r = await Promise.race([out, sleep(2000).then(() => 'held')]);
-  check('the page hides the card (style, hidden): its style is restored and the extra attribute removed', restored && r.code === 4001 && !t.wallet.length, JSON.stringify(h.attrs));
+  check('the page hides the card (style, hidden, a hidden parent): its style is restored, the attribute removed, the card moved back', restored && movedBack && r.code === 4001 && !t.wallet.length, JSON.stringify(h.attrs));
   t.stop();
 }
 {
