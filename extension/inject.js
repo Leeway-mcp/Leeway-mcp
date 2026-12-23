@@ -11,7 +11,17 @@
   const WATCH = { has: (m) => typeof m === 'string' && (WATCH_LIST.has(m) || AUTH_METHOD.test(m)) };
   const TAG = Symbol.for('leeway.guard.wrapped');
   const ADDR = /^0x[0-9a-fA-F]{40}$/;
-  const rejected = () => Object.assign(new Error('User rejected the request (Leeway Guard)'), { code: 4001 });
+  const rejected = (why) => Object.assign(new Error(why ? `Leeway Guard: ${why}` : 'User rejected the request (Leeway Guard)'), { code: 4001 });
+  // One plain copy of a request, taken before anything reads it: the watch decision, the check and the call the wallet
+  // gets all use this copy, so a page that changes the object (a timer, a getter, a Proxy) while the card is open cannot
+  // make the wallet receive something other than what was checked. Captured now, before page scripts can replace it.
+  const clone = typeof structuredClone === 'function' ? structuredClone : (v) => JSON.parse(JSON.stringify(v));
+  const UNREADABLE = 'this request is not plain data, so it was not sent';
+  const snapshot = (args) => {
+    if (!args || typeof args !== 'object') return args;
+    const method = args.method, params = args.params;
+    return clone(params === undefined ? { method } : { method, params });
+  };
 
   /* ---------- channel to the extension ----------
      Primary: a private MessageChannel whose port is transferred before page scripts run.
@@ -107,16 +117,21 @@
     if (!provider || typeof provider !== 'object' || provider[TAG] || typeof provider.request !== 'function') return provider;
     const original = provider.request;
     const request = async function (args) {
-      if (WATCH.has(args?.method)) await guard(this || provider, original, args);
-      return original.call(this || provider, args);
+      let req;
+      try { req = snapshot(args); } catch { throw rejected(UNREADABLE); }
+      if (WATCH.has(req?.method)) await guard(this || provider, original, req);
+      return original.call(this || provider, req);
     };
     try {
       Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true });
       if (typeof provider.sendAsync === 'function') {
         const sendAsync = provider.sendAsync;
         Object.defineProperty(provider, 'sendAsync', { configurable: true, writable: true, value(payload, cb) {
-          if (!WATCH.has(payload?.method)) return sendAsync.call(this || provider, payload, cb);
-          guard(this || provider, original, payload).then(() => sendAsync.call(this || provider, payload, cb), (err) => cb(err, null));
+          // JSON-RPC payload ({ id, jsonrpc, method, params }): the whole object is copied once and only the copy is used
+          let req;
+          try { req = payload && typeof payload === 'object' ? clone(payload) : payload; } catch { return cb(rejected(UNREADABLE), null); }
+          if (!WATCH.has(req?.method)) return sendAsync.call(this || provider, req, cb);
+          guard(this || provider, original, req).then(() => sendAsync.call(this || provider, req, cb), (err) => cb(err, null));
         } });
       }
       Object.defineProperty(provider, TAG, { value: true });

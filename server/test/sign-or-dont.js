@@ -76,7 +76,7 @@ check(`${CASES.length} cases, unique ids, each names its fixture in extension/te
 async function injectPayload(built) {
   let captured = null;
   const sandbox = {
-    location: { host: built.origin }, crypto: globalThis.crypto ?? webcrypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON,
+    location: { host: built.origin }, crypto: globalThis.crypto ?? webcrypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON, structuredClone,
     setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; }, setInterval: () => 0, clearInterval: () => {},
     addEventListener: () => {},
     postMessage(msg, _o, transfer) {

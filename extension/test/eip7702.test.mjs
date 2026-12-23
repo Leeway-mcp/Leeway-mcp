@@ -44,7 +44,7 @@ check('the known delegate list names its source and date', Object.values(KNOWN_D
   const checks = [];
   let decision = 'reject';
   const sandbox = {
-    location: { host: 'dapp.example' }, crypto: globalThis.crypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON,
+    location: { host: 'dapp.example' }, crypto: globalThis.crypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON, structuredClone,
     setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; }, setInterval: () => 0, clearInterval: () => {},
     addEventListener: () => {},
     postMessage(msg, _o, transfer) {
