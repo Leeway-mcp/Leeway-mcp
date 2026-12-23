@@ -3461,19 +3461,28 @@ export function revokeGrant(id, by = 'owner', now = Date.now()) {
   const key = String(id).trim().toUpperCase();
   const g0 = readGrants().find((x) => x.id === key);
   if (!g0) throw new Error(`no grant with id ${id}`);
-  if (g0.revokedAt || readLog().grantsRevoked.has(key) || grantsRevokedSeen.has(key)) throw new Error(`grant ${key} is already revoked`);
-  withLock(() => {
-    if (!sync().lines) importLegacy();
-    const at = new Date(now).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
-  });
+  // already revoked: in the ledger. A grant revoked only in grants.json (by 1.5.3, or while the ledger could not be
+  // written) gets its ledger entry now
+  if (readLog().grantsRevoked.has(key)) throw new Error(`grant ${key} is already revoked`);
+  // A ledger that cannot be written now (a system error such as EPERM / ENOSPC, or a busy lock) never keeps the grant
+  // alive: spends still reach the pending-spend journal then (round 1, 37), so revokedAt is written to grants.json all the
+  // same, and the answer says the ledger entry is missing (revoke again once the ledger can be written)
+  let ledgerError = null;
+  try {
+    withLock(() => {
+      if (!sync().lines) importLegacy();
+      const at = new Date(now).toISOString();
+      appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
+    });
+  } catch (e) { if (!e?.code) throw e; ledgerError = e; }
   grantsRevokedSeen.add(key);
-  return withLock(() => {
+  const v = withLock(() => {
     const all = readGrants();
     const g = all.find((x) => x.id === key);
     if (g && !g.revokedAt) { Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) }); writeGrants(all); }
     return grantView(g ?? g0, readLog(), now);
   }, grantsFile + '.lock');
+  return ledgerError ? { ...v, ledger_warning: `grant_revoked could not be written to the ledger (${ledgerError.code}): the grant is revoked in grants.json and stops covering spends now; run the revoke again once the ledger can be written, so that an older copy of grants.json cannot bring it back` } : v;
 }
 
 /**
