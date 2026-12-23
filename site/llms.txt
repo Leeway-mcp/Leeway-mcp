@@ -29,5 +29,6 @@ Facts on these pages come from the repository (README, docs/, CHANGELOG). Previe
 - [Leeway Guard browser extension](https://leeway.icu/index.html#guard)
 - [Sign or Don't? daily quiz](https://leeway.icu/sign-or-dont.html): five wallet requests a day; guess, then see the verdict of Leeway Guard 0.4.2 (live in Chrome and Firefox) from its own code, run in the browser with recorded simulation answers
 - [Public metrics](https://leeway.icu/metrics.html)
+- [On-chain receipts](https://leeway.icu/receipts.html): live x402 payments made through Leeway on Base and Robinhood Chain mainnet, each receipt read from a public RPC and checked in the browser
 - [Break Leeway bug bounty](https://leeway.icu/break-leeway.html)
 - [Privacy policy](https://leeway.icu/privacy.html)

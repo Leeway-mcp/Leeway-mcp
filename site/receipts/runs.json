@@ -1,0 +1,61 @@
+{
+  "_note": "Public list of live Leeway payments shown on receipts.html. Only the hashes and what each payment is expected to be come from here: the page reads every receipt from the chain's public RPC in the visitor's browser and decodes the token Transfer itself. Checked by server/test/receipts-page.js.",
+  "chains": {
+    "base": {
+      "name": "Base",
+      "chainId": 8453,
+      "rpc": "https://mainnet.base.org",
+      "explorer": "https://basescan.org",
+      "token": { "symbol": "USDC", "name": "USD Coin", "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "decimals": 6 }
+    },
+    "robinhood": {
+      "name": "Robinhood Chain",
+      "chainId": 4663,
+      "rpc": "https://rpc.mainnet.chain.robinhood.com",
+      "explorer": "https://robinhoodchain.blockscout.com",
+      "token": { "symbol": "USDG", "name": "Global Dollar", "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", "decimals": 6 }
+    }
+  },
+  "runs": [
+    {
+      "id": "siro-base",
+      "title": "Eleven paid calls to Siro on Base",
+      "partner": { "name": "Siro", "x": "siro_agent", "url": "https://siroagent.com" },
+      "date": "2026-12-22",
+      "chain": "base",
+      "software": "leeway-mcp 1.5.3, the version on npm",
+      "endpoint": "https://siroagent.com/v1/market-snapshot",
+      "from": "0xf6cb2ca472104f58fa17d989b4c9bdf0fe1c5a3c",
+      "to": "0xb2291782DF6E6eF830aC5fBF203e7f81180F89b9",
+      "amountRaw": "10000",
+      "payments": [
+        { "label": "NVDA", "approval": "session", "tx": "0xa8f23774d4a56956528d77ae8722007292cade440e2a24c0d08c556dcc96599e", "block": 73726986 },
+        { "label": "AAPL", "approval": "session", "tx": "0xce99c1737c1f946f1bf9370676df73ce93d73225aae8a207664861641541abb2", "block": 73726999 },
+        { "label": "MSFT", "approval": "session", "tx": "0x2bfbc277ce78fb0748e4ec522f5270cc1d1b0d75ea8d25af828d72ced36eef59", "block": 73727011 },
+        { "label": "TSLA", "approval": "session", "tx": "0xe181e6fd4cf44841ce56b74398f10d58e64b214233bddc9bcf55130aa2ccd8a3", "block": 73727021 },
+        { "label": "AMD", "approval": "session", "tx": "0x91d48bf995e128f4e41812bd1f9a74ac4ca1aeb2dd41c65b59f8438e0282e05c", "block": 73727031 },
+        { "label": "META", "approval": "session", "tx": "0xd9612b8bc0960b39d6842ffdfdd0aebd5e235645cf0f71e470bd6026d25ac523", "block": 73727043 },
+        { "label": "AMZN", "approval": "session", "tx": "0xb7b2f0d46672e591466f71275395d58cf04d858517010c23749b32cd24456387", "block": 73727056 },
+        { "label": "GOOGL", "approval": "session", "tx": "0x09b2fe7efc9be35b4816f7269f1e61809b48851675b1ed614372f0ef8abddfb1", "block": 73727068 },
+        { "label": "COIN", "approval": "session", "tx": "0xa8ea54526afab5fc3832ffa5dbd735890408f6a795e013e3107900ae441e9a75", "block": 73727079 },
+        { "label": "HOOD", "approval": "session", "tx": "0x4255b5762ddc95daf0794671a33edc1298c1245169e4d912c6ad6f697165974f", "block": 73727089 },
+        { "label": "PLTR", "approval": "owner", "tx": "0xa77561122b693e39f493983944396e5d1d191a5fce7bc4195769782569d5be77", "block": 73727523 }
+      ]
+    },
+    {
+      "id": "octio-robinhood",
+      "title": "A USDG payment to Octio on Robinhood Chain",
+      "partner": { "name": "Octio", "x": "octiohq", "url": "https://www.octio.xyz" },
+      "date": "2026-12-21",
+      "chain": "robinhood",
+      "software": "a development build of leeway-mcp: USDG payments are not in a published release yet",
+      "endpoint": "https://www.octio.xyz/v1/robinhood/pretrade-check",
+      "from": "0xea97b3e827500BC2A0573f2b5717BaF04717E2D1",
+      "to": "0x3c7022c492bAD845106430dB43D1A3fBFB88f3eB",
+      "amountRaw": "8623",
+      "payments": [
+        { "label": "NVDA", "approval": "session", "tx": "0x09b9cad89a1403beb72bc48217872b6930ae079cab6c5eed90cb98450fcead9c", "block": 143520070 }
+      ]
+    }
+  ]
+}

@@ -55,6 +55,8 @@ jobs:
           node server/test/break-leeway-history.js
           node server/test/break-leeway-page.js
           node server/test/break-leeway-reports.js
+      - name: "On-chain receipts page: payment list, receipt decoding against recorded mainnet receipts (offline)"
+        run: node server/test/receipts-page.js
       - name: "No points for holding, no holder rewards: site and season claims test (offline)"
         run: node server/test/no-hold-points-claims.js
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"

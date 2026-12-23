@@ -217,6 +217,7 @@ export const STEPS = [
   "node test/template-cloudflare-agent.js",
   "node test/early-dispatch.js",
   "node test/try-page.js",
+  "node test/receipts-page.js",
   "node bench/run.mjs --quick --check",
   "node test/no-hold-points-claims.js",
   "node scripts/container-smoke.mjs",

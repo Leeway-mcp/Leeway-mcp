@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Leeway On-Chain Receipts: Live Agent Payments, Verified in Your Browser</title>
+  <meta name="description" content="Real x402 payments an AI agent made through Leeway on Base and Robinhood Chain mainnet, with Siro and Octio. Your browser reads every receipt from a public RPC and decodes the token transfer itself: sender, recipient, amount and block." />
+  <meta name="theme-color" content="#06060a" />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="ops.css" />
+  <link rel="stylesheet" href="receipts.css" />
+  <link rel="canonical" href="https://leeway.icu/receipts.html" />
+  <meta property="og:title" content="Leeway: on-chain receipts" />
+  <meta property="og:description" content="Live agent payments through Leeway on Base and Robinhood Chain mainnet. Every receipt is read from the chain in your browser, not taken from us." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/receipts.html" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:title" content="Leeway: on-chain receipts" />
+  <meta name="twitter:description" content="Live agent payments through Leeway on Base and Robinhood Chain mainnet, verified in your browser." />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+</head>
+<body class="rc-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="rc-skip" href="#main">Skip to content</a>
+
+  <!-- ============ NAV ============ -->
+  <header class="nav" id="nav">
+    <div class="container nav__inner">
+      <a href="index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient>
+            <linearGradient id="lg2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d77a"/><stop offset="1" stop-color="#5a380b"/></linearGradient>
+          </defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="index.html#protocol">Protocol</a>
+        <a href="index.html#playground">Playground</a>
+        <a href="index.html#guard">Extension</a>
+        <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
+        <a href="token.html">Token</a>
+        <a href="leaderboard.html">Leaderboard</a>
+        <a href="index.html#roadmap">Roadmap</a>
+        <a href="developers.html" class="nav-dev">Developers</a>
+        <a href="docs.html">Docs</a>
+      </nav>
+      <div class="nav__cta">
+        <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on Chrome and Firefox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp" class="nav__gh" aria-label="GitHub" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+        <a href="index.html#install" class="btn btn--gold btn--sm">Get started</a>
+        <button class="nav__burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu"><span></span><span></span></button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="developers.html">Developers</a><a href="docs.html">Docs</a>
+      <a href="index.html#install" class="btn btn--gold">Get started ✦</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="rc-hero">
+      <div class="rc-hero__frame">
+        <div class="hero__glow" aria-hidden="true"></div>
+        <div class="hero__grid" aria-hidden="true"></div>
+        <div class="container rc-hero__inner">
+          <p class="label reveal">[ On-chain receipts ]</p>
+          <h1 class="rc-hero__title reveal">Don't take our word for it.<br /><span class="rc-gold">Read the chain.</span></h1>
+          <p class="rc-hero__lead reveal">Real x402 payments on mainnet, made through Leeway's <code>x402_pay</code> tool from an agent wallet, to two outside services: Siro on Base and Octio on Robinhood Chain. Only the list of transaction hashes comes from us. Your browser reads every receipt from the chain's public RPC right now and decodes the token transfer itself: who paid, who was paid, how much, in which block.</p>
+          <div class="rc-meta reveal" aria-live="polite">
+            <span class="rc-badge is-wait" id="rStatus"><i aria-hidden="true"></i><b>Loading</b></span>
+            <span>Verified <b id="rCount">—</b> of <b id="rTotal">—</b> payments</span>
+            <span>Checked <b id="rChecked">not yet</b></span>
+            <button class="rc-recheck" type="button" id="rRecheck" disabled>Check again</button>
+          </div>
+        </div>
+        <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
+      </div>
+    </section>
+
+    <!-- ============ RUNS ============ -->
+    <section class="section rc-sec" id="runs">
+      <div class="container">
+        <noscript><p class="rc-note card">This page checks the chain with JavaScript. The list of payments is public: <a href="receipts/runs.json">receipts/runs.json</a>. Open any hash on <a href="https://basescan.org">Basescan</a> or the <a href="https://robinhoodchain.blockscout.com">Robinhood Chain explorer</a>.</p></noscript>
+        <p class="rc-note rc-note--warn card" id="rError" role="alert" hidden></p>
+
+        <!-- run 1: Siro, Base -->
+        <article class="rc-run" data-run="siro-base" id="siro">
+          <header class="rc-run__head reveal">
+            <div>
+              <p class="rc-run__kicker">Live run 01 · Base mainnet · 22 Dec 2026</p>
+              <h2>Eleven paid calls to Siro, ten on one budget, the eleventh waited for the owner</h2>
+            </div>
+            <span class="rc-run-status" data-run-status>waiting for the list…</span>
+          </header>
+          <div class="rc-run__body reveal">
+            <dl class="rc-facts">
+              <div><dt>Partner</dt><dd><a href="https://siroagent.com" target="_blank" rel="noopener">Siro</a> · <a href="https://x.com/siro_agent" target="_blank" rel="noopener">@siro_agent</a></dd></div>
+              <div><dt>Paid endpoint</dt><dd><code>siroagent.com/v1/market-snapshot</code>, one call per stock symbol</dd></div>
+              <div><dt>Leeway</dt><dd>leeway-mcp 1.5.3, the version on <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">npm</a></dd></div>
+              <div><dt>Price per call</dt><dd data-f="amount">0.01 USDC</dd></div>
+              <div><dt>Agent wallet (payer)</dt><dd data-f="from"><code>0xf6cb…5a3c</code></dd></div>
+              <div><dt>Siro's pay-to</dt><dd data-f="to"><code>0xb229…89b9</code></dd></div>
+              <div class="is-wide"><dt>Token</dt><dd data-f="token">USDC on Base</dd></div>
+            </dl>
+            <div class="rc-story">
+              <h3>What happened</h3>
+              <ol>
+                <li>Before the run, the owner signed a <b>session</b> for <code>siroagent.com</code>: up to $0.10 in total, at most $0.01 per payment, at most 10 payments, for one hour. Outside a session every payment waits for the owner.</li>
+                <li><b>Calls 1 to 10</b> were paid inside that session, with no prompt to the owner. Leeway counted each one against the budget.</li>
+                <li><b>Call 11 (PLTR)</b> found the session used up. Leeway did not pay it: it parked the payment and asked the owner.</li>
+                <li>The owner approved it, and only then was <b>call 11</b> paid. Siro's payments API listed all 11 transaction hashes when we checked after the run.</li>
+              </ol>
+            </div>
+          </div>
+          <div class="rc-table reveal">
+            <table>
+              <caption class="rc-sr">Siro run: eleven USDC payments on Base, checked live</caption>
+              <thead><tr><th scope="col">#</th><th scope="col">Call</th><th scope="col">Approved by</th><th scope="col">On chain</th><th scope="col">Transfer (from → to)</th><th scope="col">Amount</th><th scope="col">Block</th><th scope="col">Time (UTC)</th><th scope="col">Transaction</th></tr></thead>
+              <tbody data-rows></tbody>
+            </table>
+          </div>
+        </article>
+
+        <!-- run 2: Octio, Robinhood Chain -->
+        <article class="rc-run" data-run="octio-robinhood" id="octio">
+          <header class="rc-run__head reveal">
+            <div>
+              <p class="rc-run__kicker">Live run 02 · Robinhood Chain mainnet · 21 Dec 2026</p>
+              <h2>A USDG payment to Octio on Robinhood Chain</h2>
+            </div>
+            <span class="rc-run-status" data-run-status>waiting for the list…</span>
+          </header>
+          <div class="rc-run__body reveal">
+            <dl class="rc-facts">
+              <div><dt>Partner</dt><dd><a href="https://www.octio.xyz" target="_blank" rel="noopener">Octio</a> · <a href="https://x.com/octiohq" target="_blank" rel="noopener">@octiohq</a></dd></div>
+              <div><dt>Paid endpoint</dt><dd><code>octio.xyz/v1/robinhood/pretrade-check</code> for NVDA</dd></div>
+              <div><dt>Leeway</dt><dd>A development build of leeway-mcp. USDG payments are not in a published release yet</dd></div>
+              <div><dt>Price</dt><dd data-f="amount">0.008623 USDG</dd></div>
+              <div><dt>Agent wallet (payer)</dt><dd data-f="from"><code>0xea97…E2D1</code></dd></div>
+              <div><dt>Octio's pay-to</dt><dd data-f="to"><code>0x3c70…f3eB</code></dd></div>
+              <div class="is-wide"><dt>Token</dt><dd data-f="token">USDG (Global Dollar) on Robinhood Chain, chain id 4663</dd></div>
+            </dl>
+            <div class="rc-story">
+              <h3>What happened</h3>
+              <ol>
+                <li>The owner signed a <b>session</b> for <code>www.octio.xyz</code>: up to $0.02, at most $0.01 per payment, one payment, for one hour.</li>
+                <li>Octio's endpoint answered <b>HTTP 402</b> with a price in USDG on Robinhood Chain. Leeway checked the token contract on chain before signing and signed the exact amount Octio asked for: <b>8623 base units</b>, $0.008623.</li>
+                <li>The session covered it, Leeway signed, and Octio settled the payment on Robinhood Chain in block <b>143,520,070</b>.</li>
+              </ol>
+            </div>
+          </div>
+          <div class="rc-table reveal">
+            <table>
+              <caption class="rc-sr">Octio run: one USDG payment on Robinhood Chain, checked live</caption>
+              <thead><tr><th scope="col">#</th><th scope="col">Call</th><th scope="col">Approved by</th><th scope="col">On chain</th><th scope="col">Transfer (from → to)</th><th scope="col">Amount</th><th scope="col">Block</th><th scope="col">Time (UTC)</th><th scope="col">Transaction</th></tr></thead>
+              <tbody data-rows></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ HOW ============ -->
+    <section class="section rc-sec" id="how">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ How the check works ]</p>
+          <h2 class="title">Your browser, a public RPC, <span class="fade">and nothing of ours in between</span></h2>
+          <p class="sec-sub">No wallet, no signature, no server of ours. The same four steps run for every payment, every time the page loads.</p>
+        </header>
+        <ol class="rc-steps reveal">
+          <li class="rc-step"><span class="rc-step__n">01</span><h3>The list</h3><p><a href="receipts/runs.json">receipts/runs.json</a> holds each transaction hash and what the payment should be: payer, recipient, amount, block. That is all that comes from us.</p></li>
+          <li class="rc-step"><span class="rc-step__n">02</span><h3>The right chain</h3><p>The page asks <code>mainnet.base.org</code> and <code>rpc.mainnet.chain.robinhood.com</code> for their chain id first (8453 and 4663), then for each receipt with <code>eth_getTransactionReceipt</code>.</p></li>
+          <li class="rc-step"><span class="rc-step__n">03</span><h3>The transfer</h3><p>It finds the token's <code>Transfer</code> event in the receipt and decodes it: sender and recipient from the indexed topics, the amount from the data. The receipt must have succeeded, in the listed block.</p></li>
+          <li class="rc-step"><span class="rc-step__n">04</span><h3>Match or say so</h3><p>Verified only if there is exactly one transfer from the agent wallet, to the listed recipient, for the listed amount. Anything else is shown in red with the reason.</p></li>
+        </ol>
+        <div class="rc-diy card reveal">
+          <div>
+            <h3>Check it without this page</h3>
+            <p>Ask the RPC yourself. In the answer, look for the log whose <code>address</code> is the USDC contract <code>0x8335…2913</code> and whose first topic is <code>0xddf252ad…</code> (Transfer). The second and third topics end in the agent wallet and Siro's pay-to; the data is <code>0x…2710</code>, which is 10000 base units, $0.01.</p>
+            <p>Why the transaction's sender is not the agent wallet: an x402 payment is a signed authorization (EIP-3009). The merchant's facilitator submits it and pays the gas; the money still moves from the agent wallet, in the Transfer event.</p>
+          </div>
+          <div class="rc-code">
+            <button class="copy copy--sm" type="button" data-copy="curl -s https://mainnet.base.org -H 'content-type: application/json' -d '{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;eth_getTransactionReceipt&quot;,&quot;params&quot;:[&quot;0xa8f23774d4a56956528d77ae8722007292cade440e2a24c0d08c556dcc96599e&quot;]}'">Copy</button>
+            <pre>curl -s https://mainnet.base.org \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,
+       "method":"eth_getTransactionReceipt",
+       "params":["0xa8f23774d4a56956528d77ae8722007292cade440e2a24c0d08c556dcc96599e"]}'</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FACTS ============ -->
+    <section class="section rc-sec" id="facts">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ More you can check ]</p>
+          <h2 class="title">The rest of Leeway, <span class="fade">each with its source</span></h2>
+        </header>
+        <div class="rc-grid reveal">
+          <article class="rc-card"><p class="rc-card__k">Open source</p><h3>All the code is public</h3><p>The MCP server, the Leeway Guard extension and this site, MIT licensed. Every limit and approval described here is in the code.</p><p class="rc-card__src"><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">github.com/Leeway-mcp/Leeway-mcp ↗</a></p></article>
+          <article class="rc-card"><p class="rc-card__k">Package</p><h3>leeway-mcp on npm</h3><p>The MCP server anyone can install with one command. The Siro run used version 1.5.3 from the registry; every version and its release date are listed there.</p><p class="rc-card__src"><a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">npmjs.com/package/leeway-mcp ↗</a></p></article>
+          <article class="rc-card"><p class="rc-card__k">Independent tracker</p><h3>HEY Research Lab: Verified Builder</h3><p>HEY Research Lab tracks builder activity on Robinhood Chain and lists Leeway as a Verified Builder, from the project's own public sources.</p><p class="rc-card__src"><a href="https://heyresearch.xyz/project/leeway" target="_blank" rel="noopener">heyresearch.xyz/project/leeway ↗</a></p></article>
+          <article class="rc-card"><p class="rc-card__k">Weekly numbers</p><h3>Public metrics</h3><p>Stars, releases, extension users, burns and holders, read from public sources every week, each with its source and fetch time. Small numbers, told straight.</p><p class="rc-card__src"><a href="metrics.html">leeway.icu/metrics.html →</a></p></article>
+          <article class="rc-card"><p class="rc-card__k">Bug bounty</p><h3>Break Leeway</h3><p>Make an agent overspend without the owner's key and we want to hear from you first. Scope, rules, safe harbor and private reporting are public, and every valid report is credited once it is fixed or disclosed.</p><p class="rc-card__src"><a href="break-leeway.html">leeway.icu/break-leeway.html →</a></p></article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ LIMITS ============ -->
+    <section class="section rc-sec" id="limits">
+      <div class="container">
+        <div class="rc-state card reveal">
+          <div>
+            <p class="label">Honest limits</p>
+            <h2>What this proves, and what it doesn't</h2>
+            <blockquote>
+              <p>The chain proves that these payments happened: from these wallets, to these recipients, for these amounts, in these blocks. Anyone can check that, with this page or without it.</p>
+              <p>The chain cannot show which software signed a payment. That link rests on our run records, the hash-chained Leeway ledger of each run (it verified after each run; it is not published here) and the partners' own records of the payments.</p>
+              <p>The amounts are tiny on purpose: these runs test the whole path with real money on mainnet, not volume.</p>
+            </blockquote>
+          </div>
+          <dl class="rc-proof">
+            <div><dt>Raw list</dt><dd><a href="receipts/runs.json">receipts/runs.json</a></dd></div>
+            <div><dt>Check code</dt><dd><a href="js/receipts-core.js">js/receipts-core.js</a>: no dependencies, read it in a minute</dd></div>
+            <div><dt>Explorers</dt><dd><a href="https://basescan.org" target="_blank" rel="noopener">Basescan ↗</a> · <a href="https://robinhoodchain.blockscout.com" target="_blank" rel="noopener">Robinhood Chain Blockscout ↗</a></dd></div>
+            <div><dt>Partners</dt><dd><a href="https://x.com/siro_agent" target="_blank" rel="noopener">@siro_agent</a> · <a href="https://x.com/octiohq" target="_blank" rel="noopener">@octiohq</a></dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+  </main>
+
+
+  <footer class="footer">
+    <div class="footer__glow" aria-hidden="true"></div>
+    <div class="container">
+      <div class="footer__top">
+        <div class="fbox fbox--brand">
+          <a href="index.html" class="logo"><svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true"><g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg><span>LEEWAY</span></a>
+          <p>Give your agents leeway, not a private key.</p>
+          <div class="follow" aria-label="Follow the build">
+            <p class="follow__lbl">Follow the build</p>
+            <div class="follow__links">
+              <a href="https://x.com/Leewayicu" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z"/></svg><span>X</span></a>
+              <a href="https://t.me/leewaymcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.4 13.2 1.7 11.7c-1-.3-1-1 .2-1.5l18.5-7.1c.9-.3 1.6.2 1.5 1.2Z"/></svg><span>Telegram</span></a>
+              <a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg><span>GitHub</span></a>
+            </div>
+          </div>
+        </div>
+        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="token.html">Token utility</a><a href="crew.html">Crew Pass</a><a href="index.html#burns">Burns</a><a href="giveaway.html">Giveaway</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="receipts.html">On-chain receipts</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h4>Developers</h4><a href="docs.html">Documentation</a><a href="developers.html">Build with Leeway</a><a href="compare.html">Payments side by side</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Scripted demo</a></div>
+        <div class="fbox"><h4>Support</h4><a href="https://t.me/LeewayProBot" target="_blank" rel="noopener">Official bot: @LeewayProBot</a><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="feedback.html" data-feedback>Feedback</a><a href="privacy.html#cookies" data-consent-open>Cookie settings</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+      </div>
+      <div class="footer__bottom">
+        <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>
+        <div class="fbox fbox--row socials">
+          <a href="https://x.com/Leewayicu" aria-label="X" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z" fill="currentColor"/></svg></a>
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp" aria-label="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+          <a href="https://t.me/leewaymcp" aria-label="Telegram" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2l-11 6.9-4.7-1.5c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3Z"/></svg></a>
+        </div>
+      </div>
+    </div>
+    <div class="footer__word" aria-hidden="true">LEEWAY</div>
+  </footer>
+
+  <script type="module" src="js/subpage.js"></script>
+  <script type="module" src="js/receipts.js"></script>
+  <script type="module" src="js/cursor.js"></script>
+  <script type="module" src="js/consent.js"></script>
+  <script type="module" src="js/analytics.js"></script>
+  <script type="module" src="js/feedback.js"></script>
+</body>
+</html>
