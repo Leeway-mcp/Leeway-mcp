@@ -51,6 +51,8 @@ export const STEPS = [
   "node test/parity-guard-demo.js",
   "node test/replay.js",
   "node test/console.js",
+  "node test/isolate.js",
+  "node test/redteam-isolate-r1.js",
   "node test/channels.js",
   "node test/passkeys.js",
   "node test/decision-pages-browser.js",

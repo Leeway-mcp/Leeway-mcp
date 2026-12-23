@@ -868,7 +868,13 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const s = iso.separateUser;
     ok('isolation', `running as ${s.user ? `${s.user} (uid ${s.uid})` : `uid ${s.uid}`}, started via sudo by ${s.fromUser ? `${s.fromUser} (uid ${s.from})` : `uid ${s.from}`}: a separate OS user`);
   } else {
-    warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user; ${guide}`);
+    // `leeway-mcp isolate` (isolate.js): this doctor runs outside the isolated server; its record, the server's /health and
+    // the client entry it rewrote are the signals. Without a record (or in --health, which runs inside the server) the row
+    // is what it always was
+    const ir = health ? null : await import('./isolate.js').then((m) => m.isolateDoctorCheck()).catch((e) => ({ ok: false, detail: `the isolate record cannot be checked: ${e.message}`, fix: guide }));
+    if (ir?.ok) ok('isolation', ir.detail);
+    else if (ir) warn('isolation', ir.detail, ir.fix);
+    else warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user (\`leeway-mcp isolate\` does it in one command); ${guide}`);
   }
   const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, ledger.stateFiles.pendingJournal, idempotencyDir, env.LEEWAY_AGENT_KEY ? null : keyStore.mode === 'os' ? keystoreMetaFile : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }

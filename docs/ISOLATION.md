@@ -15,6 +15,8 @@ configuration directly. This guide shows how to put the server behind an OS boun
 2. [A separate OS user with systemd](#2-separate-os-user-with-systemd-linux) (Linux servers).
 3. [A separate user with launchd](#3-macos-without-docker-launchd) (macOS without Docker).
 
+`leeway-mcp isolate` sets up 1a or 2 in one command and points your MCP client at it: [ISOLATE.md](ISOLATE.md).
+
 Then: [the owner key](#the-owner-key-where-the-private-key-lives), [owner channels](#owner-channels-telegram-slack-discord-email),
 [operations](#operations-ports-health-backups-upgrades), [checking your setup](#check-your-setup) and an honest
 [residual-risk section](#what-isolation-does-not-solve).
@@ -401,6 +403,8 @@ for systemd. The `isolation` line reports what the process can detect:
 - `running as leeway (uid 998), started via sudo by …: a separate OS user` for the sudo wrapper;
 - otherwise a warning: doctor cannot see which user the agent runs as, so it never claims you are isolated when it has
   no signal.
+- run as your user next to a [`leeway-mcp isolate`](ISOLATE.md#what-doctor-shows) setup: green when its server answers
+  `/health` at the recorded URL and the client entry still points there, a warning naming what is missing otherwise.
 
 These are signals, not proof. Doctor cannot tell whether the agent can reach the Docker daemon or which user it runs
 as. That part is up to you.
