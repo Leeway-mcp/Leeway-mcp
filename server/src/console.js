@@ -979,7 +979,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // MCP spend firewall (`leeway-mcp gateway`, preview): the upstreams file, each entry's signature and, unless --health,
   // whether each upstream answers and how its tools are classified (tools are listed, never called)
   {
-    const { loadUpstreams, unconfirmedText, ignoredText, signedEntryOf, fieldProblemsText } = await import('./upstreams.js');
+    const { loadUpstreams, unconfirmedText, ignoredText, signedEntryOf, fieldProblemsText, refusedFix } = await import('./upstreams.js');
     const { testUpstream } = await import('./mcpgateway.js');
     // the mapping the gateway enforces (hands-on review 1.9.0c, P3): doctor applies no owner trust to its own process, so
     // the probation view (a key-signed read or spend mapping is hold) is computed here, as the gateway's start applies it
@@ -990,12 +990,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (u.errors.length) bad('mcp spend firewall', `${u.file}: ${u.errors[0]}${u.errors.length > 1 ? ` (+${u.errors.length - 1} more)` : ''}`, 'fix the upstreams file: `leeway-mcp gateway` offers no upstream until then');
     else if (!u.exists) ok('mcp spend firewall', 'not configured · `leeway-mcp upstream add` puts this policy in front of other MCP servers (preview)');
     else {
-      for (const r of u.refused) bad('mcp spend firewall', `upstream ${r.name} refused: ${r.why}`);
+      for (const r of u.refused) bad('mcp spend firewall', `upstream ${r.name} refused: ${r.why}`, refusedFix(r) ?? undefined);
       if (u.pending) warn('mcp spend firewall', 'the upstream entries are not recorded in the ledger yet: the next `leeway-mcp gateway` start records them as they are now (once)', 'check that each is the mapping you set first: `leeway-mcp upstream list`, then record them yourself, signed: `leeway-mcp upstream adopt`');
       // entries used on the unsigned adoption record alone, and records that do not count (review 180b, P3-B): shown until
       // the owner confirms them, whoever wrote the adoption record
       if (u.unconfirmed.length) warn('mcp spend firewall', `upstream ${unconfirmedText(u.unconfirmed)}`, 'compare each entry\'s mapping and date with what you set, then `leeway-mcp upstream adopt`; an entry you did not set: apply yours again with `leeway-mcp upstream add <name> ... --replace`');
-      if (u.ignored) warn('mcp spend firewall', ignoredText(u.ignored), 'nothing to do if a Leeway build from before records were bound to the ledger (1.6.0, 1.7.0 or an early 1.8.0) ran here: confirm its entries with `leeway-mcp upstream adopt <name>`; otherwise something running as your OS user wrote to the ledger (docs/AGENT_PROOF.md)');
+      if (u.ignored) warn('mcp spend firewall', ignoredText(u.ignored), 'nothing to do if a Leeway build from before records were bound to the ledger (1.6.0, 1.7.0 or an early 1.8.0) ran here: confirm its entries with `leeway-mcp upstream adopt <name>`. An `upstream add` made before the owner key existed (under the opt-out) is such a record too: its entry is refused, and the ✗ row of that upstream says what to do. Otherwise something running as your OS user wrote to the ledger (docs/AGENT_PROOF.md)');
       if (!u.upstreams.length && !u.refused.length) ok('mcp spend firewall', `${u.file} · no upstreams`);
       for (const e of u.upstreams) {
         const where = e.url ? showUrl(e.url) : `stdio ${String(e.command).split(/[\\/]/).pop()}`;

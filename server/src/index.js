@@ -1118,7 +1118,7 @@ switch (cmd) {
         ownerGate('upstream adopt');
         const names = argv.slice(2).filter((a) => !a.startsWith('--'));
         const plan = U.adoptPlan(names);
-        for (const r of plan.refused) printOut(`${r.name}: not confirmed: ${r.why}`);
+        for (const r of plan.refused) printOut(`${r.name}: not confirmed: ${r.why}${r.fix ? `\n  what to do: ${r.fix}` : ''}`);
         if (!plan.take.length) { printOut(names.length ? 'nothing to confirm' : 'nothing to confirm: every entry in the file is recorded by the owner (or refused: `leeway-mcp upstream list`; a refused entry is confirmed only by name)'); if (plan.refused.length) process.exitCode = 1; break; }
         printOut(`To confirm with the owner key, as they are in ${plan.file} now (an older copy restored by something else would look the same: check the date and the mapping):`);
         for (const { entry: e, state } of plan.take) {
@@ -1207,7 +1207,8 @@ switch (cmd) {
         commitOwnerState('[leeway-gateway]');
         await Promise.race([ownerStateStartup((l) => printErr(`[leeway-gateway] ${l}`)), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
       }
-      printErr(`[leeway-gateway] refusing to start: no usable upstream in ${u.file}${u.refused.some((r) => r.keyHeld) ? ' (an owner key change is held: see above)' : ' (leeway-mcp upstream add <name> ...)'}`);
+      const fixes = [...new Set(u.refused.map((r) => U.refusedFix(r)).filter(Boolean))];
+      printErr(`[leeway-gateway] refusing to start: no usable upstream in ${u.file}${u.refused.some((r) => r.keyHeld) ? ' (an owner key change is held: see above)' : fixes.length ? `. What to do: ${fixes.join(' · ')}` : ' (leeway-mcp upstream add <name> ...)'}`);
       process.exit(1);
     }
     let agent;

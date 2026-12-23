@@ -12,6 +12,7 @@
 
 **Fixed**
 - **Windows: `key export --to-file` gives the plain key file an owner-only ACL** (inheritance removed, full control for your Windows user only, set with the Windows folder's `icacls`) before the key is written into it. Before, the file inherited its folder's ACL, which on a second drive let Authenticated Users modify it. When the ACL cannot be set, nothing is written and the empty file is removed.
+- **An upstream added before the owner key existed (under the opt-out)** is refused once a key exists, as before, but doctor's ✗ row, `upstream adopt` and the gateway's refusal to start now say what to do: add it again with the owner key (`upstream add <name> ... --replace`), or remove it. `upstream adopt`, which doctor pointed at, cannot confirm an entry that has no owner signature.
 
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
