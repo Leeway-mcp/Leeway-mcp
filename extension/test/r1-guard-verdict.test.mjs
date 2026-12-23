@@ -232,5 +232,18 @@ console.log('\n6. ERC-7715 permission lists');
   check('background: a sanctioned key as the 11th permission → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
 }
 
+/* ---------- 7. EIP-2535 diamondCut is an authority change, in the shared core (report 84) ---------- */
+console.log('\n7. diamondCut');
+{
+  const guardCore = await import('../lib/onchain.js');
+  const serverCore = await import('../../server/src/onchain.js');
+  const INIT = '0x' + 'e1'.repeat(20);
+  const cut = '0x1f931c1c' + num(0x60) + pad(INIT) + num(0x80) + num(0) + num(4) + 'e1c7392a'.padEnd(64, '0'); // ([], init, init())
+  check('diamondCut (0x1f931c1c) changes authority in the Guard core and the server core', guardCore.changesAuthority(cut) && serverCore.changesAuthority(cut));
+  check('the DiamondCut event is an authority event in both', /diamondCut|DiamondCut/.test(guardCore.authorityEventLabel('0x8faa70878671ccd212d20771b795c50af8fd3ff6cf27f4bde57e5d4de0aeb673') ?? '') && serverCore.authorityEventLabel('0x8faa70878671ccd212d20771b795c50af8fd3ff6cf27f4bde57e5d4de0aeb673') != null);
+  const r = await analyze({ kind: 'tx', method: 'eth_sendTransaction', tx: { from: FROM, to: '0x' + 'd1'.repeat(20), data: cut, value: '0x0' } });
+  check('background: a diamondCut with an init delegatecall → not Looks safe, "changes who controls that contract"', r.verdict !== 'SAFE_TO_SIGN' && r.warnings.some((w) => /diamondCut.*changes who controls/.test(w.message)), brief(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
