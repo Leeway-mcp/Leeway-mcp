@@ -298,6 +298,22 @@ check('an untrusted file cannot narrow the signals (unset is all of them)', m.en
 m = merge({ LEEWAY_BREAKER_SIGNALS: 'denials' }, { LEEWAY_BREAKER_SIGNALS: 'outflow' });
 check('it can add signals to a list the environment set', m.env.LEEWAY_BREAKER_SIGNALS === 'denials,outflow', m.env.LEEWAY_BREAKER_SIGNALS);
 check('every breaker setting is a known key', B.BREAKER_KEYS.every((k) => C.KNOWN_KEYS.has(k)));
+// configfile.js keeps its own copy of each default (the reference an untrusted file is compared with): it must be
+// breaker.js's. With 10 against the real 15 (red team R1 A-2 moved denials to 15), a file saying 11 to 15 was pinned to 10.
+const dflt = B.loadBreakerConfig({ LEEWAY_BREAKER: 'on' }).cfg;
+const numKeys = Object.keys(dflt).filter((k) => typeof dflt[k] === 'number');
+const envName = (k) => `LEEWAY_BREAKER_${k.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`;
+// the reference equals the default exactly: one step stricter applies, one step looser is refused (windows: longer is stricter)
+const refOff = numKeys.filter((k) => {
+  const n = envName(k), d = dflt[k], longer = k.endsWith('Min');
+  const strict = merge({}, { [n]: String(longer ? d + 1 : d - 1) }), loose = merge({}, { [n]: String(longer ? d - 1 : d + 1) });
+  return strict.env[n] !== String(longer ? d + 1 : d - 1) || (loose.env[n] ?? String(d)) !== String(d) || !loose.st.ignored.some((x) => x.key === n && x.why.includes(` ${d}:`));
+});
+check(`configfile.js compares an untrusted file with breaker.js's own default, for every number (${numKeys.length})`, numKeys.length === 8 && numKeys.every((k) => B.BREAKER_KEYS.includes(envName(k))) && refOff.length === 0, refOff.map(envName).join(', '));
+m = merge({}, { LEEWAY_BREAKER_DENIALS: '12' });
+check('a file may lower denials below the default 15 (12 applies)', m.env.LEEWAY_BREAKER_DENIALS === '12' && !m.st.ignored.length, JSON.stringify(m));
+m = merge({}, { LEEWAY_BREAKER_DENIALS: '40' });
+check('a file cannot raise denials above 15: it pins the default and says so', m.env.LEEWAY_BREAKER_DENIALS === '15' && m.st.ignored.some((x) => x.key === 'LEEWAY_BREAKER_DENIALS' && /above the default 15/.test(x.why)), JSON.stringify(m.st.ignored));
 
 if (failed) { console.log(`\n${failed} circuit breaker check(s) failed`); process.exit(1); }
 console.log('\nall circuit breaker checks passed');

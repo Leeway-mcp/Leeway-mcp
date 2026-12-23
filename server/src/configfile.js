@@ -181,7 +181,7 @@ const NUM = {
   LEEWAY_RADAR_PRICE_CHANGE_PCT: 10, LEEWAY_RADAR_EXPIRED_APPROVALS: 3, LEEWAY_RADAR_DEDUP_MIN: 60,
   LEEWAY_RADAR_RESERVED_PCT: 50, LEEWAY_RADAR_RESERVED_COUNT: 5,
   // loss-rate circuit breaker (breaker.js): a lower count or amount trips sooner (no absolute outflow cap: the daily limit)
-  LEEWAY_BREAKER_OUTFLOW_PCT: 50, LEEWAY_BREAKER_OUTFLOW_USD: null, LEEWAY_BREAKER_DENIALS: 10, LEEWAY_BREAKER_NEW_PAYEES: 3, LEEWAY_BREAKER_FAILED_PAYMENTS: 3,
+  LEEWAY_BREAKER_OUTFLOW_PCT: 50, LEEWAY_BREAKER_OUTFLOW_USD: null, LEEWAY_BREAKER_DENIALS: 15, LEEWAY_BREAKER_NEW_PAYEES: 3, LEEWAY_BREAKER_FAILED_PAYMENTS: 3,
   // allowance alerts (allowancealerts.js): a shorter interval reads the chain more often, so a file may only lower it
   LEEWAY_ALLOWANCE_ALERTS_INTERVAL_MIN: 15,
   // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them (the daily
