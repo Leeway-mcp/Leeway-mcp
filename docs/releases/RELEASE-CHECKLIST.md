@@ -302,7 +302,8 @@ Only after `npm view leeway-mcp@1.9.0 version` prints `1.9.0` and the tag is pus
   policy check action tests (`diff`, `diff-soundness`, `action`; `export` separately).
 - [ ] **Leeway scan action README:** the usage example becomes `actions/leeway-scan@v1.9.0` with `leeway-version: 1.9.0`.
 - [ ] **Site, the labels go** (rule 11e no longer needs them, and keeping them would call a release unreleased):
-  - "available from 1.9.0" leaves `site/developers.html`, `site/verify.html`, `site/x402-index.html` and the What's new
+  - "available from 1.9.0" leaves `site/developers.html`, `site/verify.html`, `site/x402-index.html`, `site/docs.html`
+    (the quick start callout and the Owner commands heading) and the What's new
     cards and shipping-log post of `site/index.html`; "1.9.0 起可用" and "1.9.0부터 사용 가능" leave `site/zh/index.html`
     and `site/ko/index.html` in the same places, in the same commit (i18n-claims compares the counts);
   - `site/developers.html` `[ Developers · v1.9.0 ]` after re-checking its facts against the 1.9.0 code; its "In the
