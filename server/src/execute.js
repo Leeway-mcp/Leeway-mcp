@@ -1753,9 +1753,11 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
   if (used) return { status: 'blocked', reason: `challenge ${f.ref} was already settled on ${chain} (its EIP-3009 nonce is used): a second payment of the same challenge is impossible; call x402_quote again for a fresh challenge. Nothing was signed`, protocol: 'mpp' };
   if (balance < atomic) return { status: 'blocked', reason: `the payer ${account.address} holds ${Number(balance) / 10 ** pin.decimals} USDC on ${chain}, less than the $${usd} charge: the authorization would revert, nothing signed`, protocol: 'mpp' };
   // the same challenge signed before and not seen settled: while that authorization can still be settled, signing it again
-  // would only let a merchant that withholds settlement burn budget k times for one settleable amount (S34)
+  // would only let a merchant that withholds settlement burn budget k times for one settleable amount (S34). The same
+  // challenge is the same nonce or the same challenge id from the same merchant: the usdc nonce also binds the request, so
+  // a merchant that re-issues an id with another request would get a new nonce signed
   const nowSec = Math.floor(Date.now() / 1000);
-  const earlier = ledgerEntries({ days: 2 }).find((e) => e.tool === 'mpp' && e.chain === chain && e.nonce === nonce && e.settlement !== 'confirmed_onchain' && Number(e.validUntil) > nowSec);
+  const earlier = ledgerEntries({ days: 2 }).find((e) => e.tool === 'mpp' && e.chain === chain && (e.nonce === nonce || (e.challengeId === f.ref && e.counterparty === merchant)) && e.settlement !== 'confirmed_onchain' && Number(e.validUntil) > nowSec);
   if (earlier) return { status: 'blocked', reason: `challenge ${f.ref} was already signed at ${String(earlier.at).slice(0, 19)}Z and the merchant has not settled it (its authorization is valid until ${new Date(Number(earlier.validUntil) * 1000).toISOString().slice(11, 19)} UTC); it is not signed again until then. Nothing was signed`, protocol: 'mpp', earlier_seq: earlier.seq ?? null };
   let flags = [], reputationUnavailable = false;
   try {

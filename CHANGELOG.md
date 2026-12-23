@@ -2,6 +2,12 @@
 
 ## Server
 
+### Unreleased · the remaining Break Leeway Round 1 fixes (unreleased)
+
+Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports still open after 1.9.0. Each has a private GitHub security advisory; the details are published there after the release. Credits are GitHub handles.
+
+- Fixed an issue in how MPP challenges are matched before signing again (GHSA-f94x-36vh-49ch, namilaze-gif).
+
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
 Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). 1.9.0 is the first npm release after 1.5.x: it carries the work prepared as 1.6.0, 1.7.0 and 1.8.0 (never published on their own) and adds the owner-first setup, the stop switch, watch, agent self-stop, the circuit breaker, the allowance watchdog and alerts, the OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.

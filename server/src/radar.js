@@ -456,16 +456,13 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
   }
   for (const [k, es] of odd) out.push(A.unusualHours(k, es, cfg));
 
-  // 6b. re-signed MPP nonce: the same challenge (chain, EIP-3009 nonce) signed again. payMPP refuses it while the earlier
-  // authorization can still be settled; a second signing after that means a merchant that withholds settlement, or an
-  // older server: each signing was charged in full for one settleable amount
+  // 6b. re-signed MPP nonce: the same challenge (chain and EIP-3009 nonce, or chain, merchant and challenge id) signed
+  // again. payMPP refuses it while the earlier authorization can still be settled; a second signing after that means a
+  // merchant that withholds settlement, or an older server: each signing was charged in full for one settleable amount
   const byNonce = new Map();
   for (const e of spends) {
-    if (e.tool !== 'mpp' || !e.nonce) continue;
-    const k = `${chainOf(e)}:${e.nonce}`;
-    const prev = byNonce.get(k);
-    byNonce.set(k, e);
-    if (prev && recent(e)) out.push(A.reSignedNonce(prev, e, k));
+    const hit = sameChallenge(byNonce, e);
+    if (hit && recent(e)) out.push(A.reSignedNonce(hit.prev, e, hit.k));
   }
 
   // 7. x402 price change: the same paid URL (by its key) at a price LEEWAY_RADAR_PRICE_CHANGE_PCT away from the last one
@@ -501,6 +498,17 @@ function listPush(l, e, x, extra) {
   l.pmax.push(l.pmax.length && l.pmax[l.pmax.length - 1] > x ? l.pmax[l.pmax.length - 1] : x);
   if (extra !== undefined) l.extra.push(extra);
 }
+// rule 6b's keys of an MPP signing: its chain and nonce, and its chain, merchant and challenge id (a usdc nonce also binds
+// the request, so the same id re-issued with another request has another nonce). Records `e` under both; returns the
+// earlier signing of the same challenge, if any
+function sameChallenge(seen, e) {
+  if (e.tool !== 'mpp' || !e.nonce) return null;
+  const keys = [`${chainOf(e)}:${e.nonce}`];
+  if (e.challengeId && e.counterparty) keys.push(`${chainOf(e)}:${e.counterparty}:id:${e.challengeId}`);
+  let hit = null;
+  for (const k of keys) { const prev = seen.get(k); if (prev && !hit) hit = { prev, k }; seen.set(k, e); }
+  return hit;
+}
 const newIndex = (gen) => ({
   gen, n: 0, maxT: -Infinity, exact: true,
   spends: newList(), firstCp: newList(), seenCp: new Set(), daily: new Map(), spendsByDay: new Map(),
@@ -520,11 +528,8 @@ function indexAdd(ix, e) {
     ix.daily.set(e.day, (ix.daily.get(e.day) ?? 0) + e.valueUsd);
     if (!ix.spendsByDay.has(e.day)) ix.spendsByDay.set(e.day, []);
     ix.spendsByDay.get(e.day).push(e);
-    if (e.tool === 'mpp' && e.nonce) {
-      const k = `${chainOf(e)}:${e.nonce}`, prev = ix.byNonce.get(k);
-      ix.byNonce.set(k, e);
-      if (prev) listPush(ix.nonces, e, x, { prev, k });
-    }
+    const hit = sameChallenge(ix.byNonce, e);
+    if (hit) listPush(ix.nonces, e, x, hit);
   }
   if (e.kind === 'link_auth_failed') listPush(ix.guesses, e, x);
   if (e.kind === 'policy_denied' || (e.kind === 'approval_decided' && e.decision === 'deny')) listPush(ix.denials, e, x);
