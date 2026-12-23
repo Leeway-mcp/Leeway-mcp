@@ -428,6 +428,8 @@ export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, 
     else if (!r || r.verdict === 'NO_REFERENCE' || r.verdict === 'NO_PRICE') add('parity', 'warn', 'could not compare with the exchange price');
     else if (r.verdict === 'ABOVE_BAND') add('parity', 'fail', `${entry.token} trades ${r.premium_pct}% above ${t} (band ${p.band_pct}%): paying more than the real share`);
     else if (r.verdict === 'BELOW_BAND') add('parity', 'warn', `${entry.token} trades ${r.premium_pct}% below ${t}: possible depeg or stale price`);
+    // a token price older than an hour (parityCheck stale) says nothing about parity now: a human decides (red team round 1, 08)
+    else if (r.stale) add('parity', 'warn', `${entry.token} price is stale (${Math.round(Number(r.price_age_s) / 60)} min old, ${r.premium_pct}% vs ${t}): could not compare with the exchange price now`);
     else add('parity', 'pass', `${r.premium_pct}% vs ${t}, within ±${p.band_pct}%`);
   } catch (e) { add('parity', rh ? 'fail' : 'warn', `parity check failed: ${e.message}`); }
 
