@@ -410,6 +410,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       if (vetoOffIgnored()) warn('deny veto', 'LEEWAY_QUORUM_DENY_VETO=off is set in the environment but not confirmed by the owner: ignored, the deny veto stays on', 'if you want it off, run `leeway-mcp team veto off` in your own terminal (owner passphrase); if you did not set it, something running as your OS user (the agent?) did: see docs/TEAM_APPROVALS.md, "The deny veto"');
       if (teamNeedsOwnerKey()) { /* said above */ } else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (then sign the anchored roster with \`leeway-mcp team sign\`: a roster the owner key did not sign does not count)');
     }
+    // version 1 approver headers (bind no host, body or nonce): deprecated in 1.9.1, refused from 1.10
+    warn('approver signatures', 'version 1 request signatures are still accepted on the approval, intent and roster routes: deprecated, refused from 1.10 (the server logs each approver that uses one)', 'update leeway-mcp on every approver\'s machine: 1.0.2 and later sign version 2');
   }
 
   // policy

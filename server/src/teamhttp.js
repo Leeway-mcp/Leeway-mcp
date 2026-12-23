@@ -86,6 +86,14 @@ function nonceProblem(nonce, ts, now) {
   return null;
 }
 
+// version 1 headers (deprecated in 1.9.1, refused from 1.10): one warning per approver and hour on stderr
+const V1_WARN_MS = 3600_000;
+const v1Warned = new Map();
+function warnV1(id, now) {
+  if (now - (v1Warned.get(id) ?? -Infinity) < V1_WARN_MS) return;
+  v1Warned.set(id, now);
+  try { process.stderr.write(`leeway-mcp: approver ${id} signed a team request with a version 1 header. Version 1 is deprecated and refused from 1.10: update leeway-mcp on that approver's machine (1.0.2 or later signs version 2)\n`); } catch { /* no stderr */ }
+}
 /**
  * The active approver a request authenticates as ({ok, approver, version, nonce} or {ok: false, error}). `body`: the raw
  * request body (version 2 binds its sha256). `legacy`: whether this route still accepts version 1 headers.
@@ -104,6 +112,7 @@ export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0),
   try { good = crypto.verify(null, Buffer.from(canonical(payload)), ap.key, Buffer.from(m2 ? m2[4] : m1[3], 'base64')); } catch { good = false; }
   if (!good) return { ok: false, error: `the request signature does not verify for this approver${m2 ? ' (signed for another server, path or body?)' : ''}` };
   if (m2) { const why = nonceProblem(m2[3], Number(ts), now); if (why) return { ok: false, error: why }; }
+  else warnV1(id, now);
   return { ok: true, approver: ap, version: m2 ? 2 : 1, nonce: m2?.[3] ?? null };
 }
 /** The request body as bytes (at most 1 MB). */

@@ -180,6 +180,22 @@ try {
   check('the client refuses plain http off this machine and URLs with credentials', /must be https/.test(H.serverUrlError('http://leeway.example.com')) && /credentials/.test(H.serverUrlError('https://u:p@leeway.example.com')) && H.serverUrlError('https://leeway.example.com') === null && H.serverUrlError(SRV) === null);
   const raw = (method, p, headers = {}, payload) => realFetch(`${SRV}${p}`, { method, headers: { ...headers, ...(payload && { 'Content-Type': 'application/json' }) }, ...(payload && { body: JSON.stringify(payload) }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
   check('no signature: 401', (await raw('GET', '/team/approvals')).status === 401);
+  {
+    // version 1 headers (deprecated in 1.9.1, refused from 1.10; Round 1 report 69): still accepted, one warning per approver and hour
+    const said = [], write = process.stderr.write;
+    process.stderr.write = (chunk, ...rest) => { if (/version 1 header/.test(String(chunk))) { said.push(String(chunk)); return true; } return write.call(process.stderr, chunk, ...rest); };
+    let a1, a2;
+    try {
+      a1 = await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/approvals') });
+      a2 = await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/approvals') });
+    } finally { process.stderr.write = write; }
+    check('a version 1 header is still accepted, and the server warns once an hour per approver that it is deprecated and refused from 1.10', a1.status === 200 && a2.status === 200 && said.length === 1 && /approver alice .*deprecated and refused from 1\.10/.test(said[0]), `${a1.status} ${a2.status} ${JSON.stringify(said)}`);
+    // doctor: the deprecation row (Round 1 report 69)
+    const { doctor } = await import('../src/console.js');
+    const rows = async (extra) => { const keep = { ...process.env }; Object.assign(process.env, extra); const o = []; try { await doctor({ out: (...l) => o.push(l.join(' ')) }); } finally { for (const k of Object.keys(extra)) { if (k in keep) process.env[k] = keep[k]; else delete process.env[k]; } } return o.join('\n'); };
+    const d1 = await rows({ LEEWAY_HTTP_HOST: '0.0.0.0' });
+    check('doctor: version 1 approver signatures are shown as deprecated, refused from 1.10', /! approver signatures\s+version 1 request signatures are still accepted .*refused from 1\.10/.test(d1), d1.split('\n').filter((l) => /approver sig/.test(l)).join(' | '));
+  }
   check('a bearer token is not an approver: 401', (await raw('GET', '/team/approvals', { Authorization: 'Bearer o-token' })).status === 401);
   check('a signature by a key that is not in the roster: 401', (await raw('GET', '/team/approvals', { Authorization: H.signAuth({ id: 'alice', key: K.mallory.privateKey }, 'GET', '/team/approvals') })).status === 401);
   check('a signature over another path or method: 401', (await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/roster') })).status === 401 && (await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'POST', '/team/approvals') })).status === 401);
