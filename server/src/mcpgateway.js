@@ -835,6 +835,17 @@ export async function createGateway({ upstreams, agent = null, env = process.env
           if (undocumented.length) forced.push(`${conn.name}/${tool}: the call has arguments the preset ${pr.name}'s sources do not document (${undocumented.slice(0, 5).map((x) => shown(x, 60)).join(', ')}${undocumented.length > 5 ? ', …' : ''}): the mapping does not read them, so a fee, a second payee or a destination there is neither valued nor screened; a human decides`);
         }
       }
+      // without a preset's documented inputs for this tool: a field the input schema declares and the mapping does not
+      // read, whose name looks like an amount, a size or a payee (unreadFields, what `upstream add` warns about), set in
+      // this call (null included). A second size field (`quantity` beside `notional_usd`) or a fee moves another amount
+      // than the one valued, so the call waits for the owner (red team 1.9.0 pass 2, S-1)
+      {
+        const pr = presetFor(conn.entry);
+        if (!Array.isArray(pr?.inputs?.[tool])) {
+          const set = unreadFields(k.spec, listed?.inputSchema, null).filter((f) => Object.hasOwn(args, f));
+          if (set.length) forced.push(`${conn.name}/${tool}: the call sets ${set.slice(0, 5).map((x) => shown(x, 60)).join(', ')}${set.length > 5 ? ', …' : ''}, which the input schema declares and the owner's mapping does not read: it may change how much moves or who is paid, so a human decides`);
+        }
+      }
       // multi-agent mode: the agent's chains bound what it may spend on; a chain the call does not name cannot be checked
       if (Array.isArray(agent?.chains) && !ex.refuse && (ex.ok || chain) && !(chain && agent.chains.includes(chain))) {
         const reason = chain ? `${who} may not spend on ${chain} (its chains: ${agent.chains.join(', ') || 'none'})` : `${who} is limited to chains ${agent.chains.join(', ') || '(none)'}, and the owner's mapping of ${conn.name}/${tool} names no chain for this call`;

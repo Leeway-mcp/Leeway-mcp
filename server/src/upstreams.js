@@ -1288,8 +1288,14 @@ export function presetOfEntry(e) {
 }
 // a field name that may carry an amount or a payee (a fee, a second amount, a recipient, a destination address), or the
 // size of an order in other units than the mapped amount (shares, contracts, a notional: red team presets R1, M1). It
-// drives warnings only, so a false positive costs a line
-export const MONEY_FIELD_RE = /amount|value|fee|price|total|recipient|receiver|beneficiary|payee|destination|address|quantity|qty|shares|fraction|units|size|notional|contracts|lots|volume|^to$|^to_?(address|wallet|account)$/i;
+// drives `upstream add` warnings, and the gateway's hold on a spend call that sets such a field the mapping does not
+// read (red team 1.9.0 pass 2, S-1; with isSizeField, isPayeeField and isValueSwitchField: moneyFieldName)
+export const MONEY_FIELD_RE = /amount|value|fee|price|total|recipient|receiver|beneficiary|payee|destination|address|quantity|qty|shares?|fraction|units?|size|notional|contracts?|lots?|volume|^to$|^to_?(address|wallet|account)$/i;
+/**
+ * Whether an argument name may carry an amount, an order size, a payee or a switch on how much moves: one rule for the
+ * gateway's unread-argument hold, the same name tests unread_ok refuses (red team presets R7) and MONEY_FIELD_RE.
+ */
+export const moneyFieldName = (k) => MONEY_FIELD_RE.test(k) || isSizeField(k) || isPayeeField(k) || isValueSwitchField(k);
 /** The paths a mapping reads and every prefix of them, array indexes left out (`legs.0.amount`: legs, legs.amount). */
 function mappedPaths(spec) {
   const out = new Set();

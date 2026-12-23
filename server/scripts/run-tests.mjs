@@ -188,6 +188,7 @@ export const STEPS = [
   "node test/mcp-apps-ui.js",
   "node test/mcp-spend-firewall.js",
   "node test/mcp-spend-firewall-hardening.js",
+  "node test/rt190b-size-field.js",
   "node test/integration-160.js",
   "node test/lab-claims.js",
   "node test/examples-160.js",
