@@ -8,6 +8,7 @@ Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports 
 
 - Fixed an issue in how MPP challenges are matched before signing again (GHSA-f94x-36vh-49ch, namilaze-gif).
 - Fixed an issue in how the Leeway Verified verifier reads document fields (GHSA-83p3-m7rh-58fw, Radz91).
+- Fixed an issue in how the Leeway Verified verifier checks and prints key fingerprints (GHSA-m6m4-26vc-w8v3, Radz91).
 
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 

@@ -104,6 +104,9 @@ export async function verify(statement, { key, keys, ledger, statement: stmt, wa
 }
 
 const MARK = { pass: '✓', fail: '✗', warn: '!', skip: '·' };
+// the report quotes the checked document (ids, fingerprints, approvers, details): a control, format or line-separator
+// character in it is shown as a \u escape, so a document cannot add rows to the report or drive the terminal
+const printable = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]|\p{Cf}/gu, (c) => `\\u${c.codePointAt(0).toString(16).padStart(4, '0')}`);
 const KIND_LABEL = { statement: 'statement', attestation: 'attestation', keys: 'key document', unknown: 'document' };
 /** Plain-text report. */
 export function formatResult(r) {
@@ -126,7 +129,7 @@ export function formatResult(r) {
   if (r.kind === 'attestation') lines.push('  Proves what the issuing server\'s ledger recorded about this one payment and which policy guarded it. It does not prove the payment was wise, that the host was uncompromised, or that anyone audited anything: not a certification (docs/VERIFIED.md).');
   else if (r.kind === 'keys') lines.push('  Proves which keys the holder of this owner key declares valid, rotated out or revoked. Trust in the owner key itself comes from a fingerprint published out of band: not a certification.');
   else lines.push('  Proves what the owner configured and signed, and the ledger head when it was issued. It does not prove that the agent has no other wallet, or how it behaves later: not a certification (docs/VERIFIED.md).');
-  return lines.join('\n') + '\n';
+  return lines.map(printable).join('\n') + '\n';
 }
 
 /** CLI entry: argv without the command words. Returns the exit code. */

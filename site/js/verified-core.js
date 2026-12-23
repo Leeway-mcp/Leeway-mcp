@@ -155,7 +155,10 @@ function envelopeErrors(env, what) {
   return { e, stop: false };
 }
 /** Every key block ({alg, public_key, fingerprint}) is bounded: an Ed25519 SPKI DER is 44 bytes = 60 base64 characters, a fingerprint 95. */
-const keyBlockErrors = (k, what) => (!isObj(k) || k.alg !== 'Ed25519' || typeof k.public_key !== 'string' || k.public_key.length > MAX_PUBLIC_KEY_B64 || typeof k.fingerprint !== 'string' || k.fingerprint.length > MAX_FINGERPRINT ? [`${what} must be {alg: "Ed25519", public_key (at most ${MAX_PUBLIC_KEY_B64} characters), fingerprint (at most ${MAX_FINGERPRINT})}`] : []);
+// a fingerprint as Leeway writes it (hex pairs and colons): normFingerprint drops every other character before comparing,
+// and a fingerprint is printed in the verifier's report, so nothing else is accepted
+const isFingerprint = (s) => typeof s === 'string' && s.length > 0 && s.length <= MAX_FINGERPRINT && /^[0-9A-Fa-f:]+$/.test(s);
+const keyBlockErrors = (k, what) => (!isObj(k) || k.alg !== 'Ed25519' || typeof k.public_key !== 'string' || k.public_key.length > MAX_PUBLIC_KEY_B64 || !isFingerprint(k.fingerprint) ? [`${what} must be {alg: "Ed25519", public_key (at most ${MAX_PUBLIC_KEY_B64} characters), fingerprint (hex and colons, at most ${MAX_FINGERPRINT})}`] : []);
 const isShortList = (xs, n = MAX_LIST, len = MAX_LIST_ITEM) => Array.isArray(xs) && xs.length <= n && xs.every((x) => typeof x === 'string' && x.length <= len);
 const issuerErrors = (iss, roles = null) => {
   const bad = keyBlockErrors(iss, 'issuer');
@@ -354,7 +357,7 @@ export function keysShapeErrors(env) {
     const seen = new Set();
     for (const k of p.keys) { if (isObj(k) && typeof k.public_key === 'string') { if (seen.has(k.public_key)) e.push('keys lists one public key twice'); seen.add(k.public_key); } }
   }
-  if (!Array.isArray(p.revoked) || p.revoked.length > 64 || p.revoked.some((r) => !isObj(r) || typeof r.fingerprint !== 'string' || normFingerprint(r.fingerprint).length !== 64 || !isIso(r.revoked_at) || (r.reason != null && !isShort(r.reason, 160)))) e.push('revoked must be a list (at most 64) of {fingerprint (a SHA-256 fingerprint, 64 hex), revoked_at, reason?}');
+  if (!Array.isArray(p.revoked) || p.revoked.length > 64 || p.revoked.some((r) => !isObj(r) || !isFingerprint(r.fingerprint) || normFingerprint(r.fingerprint).length !== 64 || !isIso(r.revoked_at) || (r.reason != null && !isShort(r.reason, 160)))) e.push('revoked must be a list (at most 64) of {fingerprint (a SHA-256 fingerprint, 64 hex), revoked_at, reason?}');
   if (p.publish != null && !isHttps(p.publish)) e.push('publish must be the https URL the document is published at');
   if (env.disclosures != null) e.push('a key document has no disclosures');
   return e;
@@ -565,7 +568,7 @@ export function attestationShapeErrors(env) {
       else if (A.team != null) {
         const T = A.team;
         if (!isObj(T) || !Array.isArray(T.quorum) || T.quorum.length > 32 || T.quorum.some((q) => !isShort(q, 120)) || !isInt(T.required) || !isInt(T.approved) || !Array.isArray(T.votes) || T.votes.length > 32
-          || T.votes.some((v) => !isObj(v) || !isShort(v.approver, 32) || (v.fingerprint != null && !isShort(v.fingerprint, 95)) || !['key', 'telegram'].includes(v.via) || !['approve', 'deny'].includes(v.decision))) e.push('decision.approval.team must be {quorum, required, approved, votes: [{approver, fingerprint, via, decision}]}');
+          || T.votes.some((v) => !isObj(v) || !isShort(v.approver, 32) || (v.fingerprint != null && !isFingerprint(v.fingerprint)) || !['key', 'telegram'].includes(v.via) || !['approve', 'deny'].includes(v.decision))) e.push('decision.approval.team must be {quorum, required, approved, votes: [{approver, fingerprint, via, decision}]}');
       }
     }
     if (D.path === 'approval' && !isObj(D.approval)) e.push('decision.path approval needs decision.approval');
