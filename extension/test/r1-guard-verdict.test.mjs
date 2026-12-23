@@ -135,5 +135,55 @@ const LISTED = (await import('../lib/sanctions-list.js')).SANCTIONS.addresses[0]
   check('a single deployment transaction → Review carefully, "contract deployment" (unchanged)', r.verdict === 'REVIEW' && r.method === 'contract deployment', brief(r));
 }
 
+/* ---------- Universal Router fixtures (router.test.mjs; the v4 path encoding is checked against viem's abi encoder) ---------- */
+const { routerSteps, describeStep, judgeStep, slippageFindings } = await import('../lib/router.js');
+const hex = (h) => h.replace(/^0x/, '');
+const words = (h) => hex(h).length / 2;
+const bytes = (h) => { const x = hex(h); return num(x.length / 2) + x.padEnd(Math.ceil(x.length / 64) * 64, '0'); };
+const bytesArray = (list) => { let off = list.length * 32; const heads = list.map((b) => { const o = num(off); off += words(bytes(b)); return o; }); return num(list.length) + heads.join('') + list.map(bytes).join(''); };
+const cmdBytes = (steps) => '0x' + steps.map(([c]) => c.toString(16).padStart(2, '0')).join('');
+const exec = (steps, deadline = now + 1800) => { const c = bytes(cmdBytes(steps)); return '0x3593564c' + num(0x60) + num(0x60 + words(c)) + num(deadline) + c + bytesArray(steps.map(([, i]) => i)); };
+const subPlan = (steps) => { const c = bytes(cmdBytes(steps)); return '0x' + num(0x40) + num(0x40 + words(c)) + c + bytesArray(steps.map(([, i]) => i)); };
+const two = (a, n) => '0x' + pad(a) + num(n);
+const three = (a, b, n) => '0x' + pad(a) + pad(b) + num(n);
+const ZERO = '0x' + '0'.repeat(40);
+// v4 ExactInputParams / ExactOutputParams: (currency, PathKey(intermediateCurrency, fee, tickSpacing, hooks, hookData)[], amount, limit)
+const pathKey = (c) => pad(c) + num(500) + num(10) + pad(ZERO) + num(0xa0) + bytes('0x');
+const v4multi = (edge, hops, amount, limit) => { const keys = hops.map(pathKey); let off = hops.length * 32; const heads = keys.map((k) => { const o = num(off); off += words(k); return o; }); return '0x' + num(0x20) + pad(edge) + num(0x80) + num(amount) + num(limit) + num(hops.length) + heads.join('') + keys.join(''); };
+const ROUTER = '0x6ff5693b99212da76ad316178a184ab56d299b43'; // UniversalRouterV2 on Base
+const WETH = '0x4200000000000000000000000000000000000006';
+const CBBTC = '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf';
+const E6 = 10n ** 6n, E18 = 10n ** 18n;
+const ENV = { you: FROM, router: ROUTER, canonical: true, native: 'ETH', now };
+const V4 = 0x10, P2_FROM = 0x02, SWEEP = 0x04;
+const tx = (data, extra = {}) => analyze({ kind: 'tx', method: 'eth_sendTransaction', tx: { from: FROM, to: ROUTER, data, value: '0x0' }, ...extra });
+
+/* ---------- 4. v4 multi-hop swaps: the limits are read and judged (reports 49, 89) ---------- */
+console.log('\n4. Uniswap v4 multi-hop swaps');
+{
+  const plan = (action, params) => exec([[V4, subPlan([[action, params], [0x0c, two(USDC, 1000n * E6)], [0x0f, two(CBBTC, 0)]])]]);
+  let u = routerSteps({ to: ROUTER, data: plan(0x07, v4multi(USDC, [WETH, CBBTC], 1000n * E6, 0n)) }, { chain: 'base' });
+  const swap = u.steps.find((s) => s.multihop);
+  check('0x07 (exact in): currencyIn, the path, amountIn and amountOutMinimum are decoded', u.problems.length === 0 && swap?.tokenIn === USDC && swap.tokenOut === CBBTC && swap.amount === 1000n * E6 && swap.limit === 0n && swap.hops === 2, JSON.stringify(u, (k, v) => (typeof v === 'bigint' ? `${v}` : v)));
+  check('… in words: "Swap 1000 USDC → cbBTC via V4 (2 pools), min out …"', /^Swap 1000 USDC → cbBTC via V4 \(2 pools\), min out 0 cbBTC/.test(describeStep(swap, (t) => ({ [USDC]: { symbol: 'USDC', decimals: 6 }, [CBBTC]: { symbol: 'cbBTC', decimals: 8 } })[t] ?? null, ENV)), describeStep(swap, () => null, ENV));
+  check('… with no minimum output → Review carefully, "no minimum output"', judgeStep(swap, {}, ENV).verdict === 'REVIEW' && /no minimum output/.test(judgeStep(swap, {}, ENV).note), JSON.stringify(judgeStep(swap, {}, ENV)));
+  let r = await tx(plan(0x07, v4multi(USDC, [WETH, CBBTC], 1000n * E6, 0n)));
+  check('background: a v4 multi-hop exact-in with min out 0 → Review carefully, never Looks safe', r.verdict === 'REVIEW', brief(r));
+  u = routerSteps({ to: ROUTER, data: plan(0x07, v4multi(USDC, [WETH, CBBTC], 1000n * E6, 1_000_000n)) }, { chain: 'base' });
+  const fair = u.steps.find((s) => s.multihop);
+  check('… with a real minimum output → Looks safe (the normal Uniswap route)', judgeStep(fair, {}, ENV).verdict === 'SAFE_TO_SIGN', JSON.stringify(judgeStep(fair, {}, ENV)));
+  check('… and the slippage rule compares that minimum with what arrives (more than 5% below → Review)', slippageFindings(u.steps, (t) => (t === CBBTC ? 2_000_000n : null), ENV).some((f) => f.verdict === 'REVIEW'), '');
+  u = routerSteps({ to: ROUTER, data: plan(0x09, v4multi(CBBTC, [USDC, WETH], 1_000_000n, 1000n * E6)) }, { chain: 'base' });
+  const out = u.steps.find((s) => s.multihop);
+  check('0x09 (exact out): currencyOut is the output and path[0] the input; amountOut and amountInMaximum decoded', out?.exact === 'out' && out.tokenOut === CBBTC && out.tokenIn === USDC && out.amount === 1_000_000n && out.limit === 1000n * E6, JSON.stringify(out, (k, v) => (typeof v === 'bigint' ? `${v}` : v)));
+  u = routerSteps({ to: ROUTER, data: plan(0x07, v4multi(USDC, [], 1000n * E6, 1n)) }, { chain: 'base' });
+  check('an empty v4 path → a problem (Review carefully), not a swap', u.problems.some((x) => /empty path/.test(x)), JSON.stringify(u.problems));
+  u = routerSteps({ to: ROUTER, data: plan(0x07, v4multi(USDC, [WETH], 1n << 128n, 1n)) }, { chain: 'base' });
+  check('an amount above uint128 → a problem', u.problems.some((x) => /above uint128/.test(x)), JSON.stringify(u.problems));
+  // the router-held rule (red team AE) now knows the multi-hop output: a take of all owed cbBTC to a plain wallet
+  r = await tx(exec([[V4, subPlan([[0x07, v4multi(USDC, [WETH, CBBTC], 1000n * E6, 1_000_000n)], [0x0c, two(USDC, 1000n * E6)], [0x0e, three(CBBTC, ATTACKER, 0)]])]]));
+  check('a multi-hop output taken to a plain wallet → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
