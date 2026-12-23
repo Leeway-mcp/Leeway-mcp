@@ -4,7 +4,7 @@ Status: preview since 1.5.0, off by default (`LEEWAY_MCP_APPS=preview`, environm
 
 Roadmap item: "Approval cards in Claude and ChatGPT through MCP Apps, as a preview. The approve button must never be something the model can call, and approving stays bound to the owner key."
 
-This note builds on the 1.0.0 card ([mcp-apps-approval-cards.md](mcp-apps-approval-cards.md), `LEEWAY_MCP_APPS=on`, a read-only mirror) and on the chat-client links of the elicitation preview ([elicitation-approvals.md](elicitation-approvals.md), `LEEWAY_ELICIT=preview`). Sections 1 to 9 cover the decision page: **the card of a pending approval can open the owner's own decision page, where the owner passphrase approves.** Sections 10 to 15 (1.6.0, on npm from 1.8.0; built on `feat/apps-approve-in-chat`) add, under the same `preview` value, a budget card, a session offer on pending x402 approvals, approval status states and a refreshed look. They are UI and read paths only: no decision code, no new tool, no change to how approving is bound to the owner.
+This note builds on the 1.0.0 card ([mcp-apps-approval-cards.md](mcp-apps-approval-cards.md), `LEEWAY_MCP_APPS=on`, a read-only mirror) and on the chat-client links of the elicitation preview ([elicitation-approvals.md](elicitation-approvals.md), `LEEWAY_ELICIT=preview`). Sections 1 to 9 cover the decision page: **the card of a pending approval can open the owner's own decision page, where the owner passphrase approves.** Sections 10 to 15 (1.6.0, on npm from 1.9.0; built on `feat/apps-approve-in-chat`) add, under the same `preview` value, a budget card, a session offer on pending x402 approvals, approval status states and a refreshed look. They are UI and read paths only: no decision code, no new tool, no change to how approving is bound to the owner.
 
 ## 1. MCP Apps today (what changed since the 1.0 research)
 
@@ -142,7 +142,7 @@ The 1.0 card's suite (`test/mcp-apps.js`) passes unchanged. The elicitation suit
 4. **Red team re-check** of the fixes before any release, including the shared chat-client budget now that two features hand out those links.
 5. **Threat ID.** The new threat-model row is S50. It was S49 until 1.4.0 took S49 for the merchant request guard (the x402 and MPP SSRF fix) when 1.4.0 was merged into 1.5.0; the other 1.5.0 rows moved up by one too (S51 to S53).
 
-## 10. The preview card set: budget, session offer, status (1.6.0, on npm from 1.8.0)
+## 10. The preview card set: budget, session offer, status (1.6.0, on npm from 1.9.0)
 
 Goal: make what Leeway does visible inside the chat, and cut approval fatigue, without giving the model or the card any new power. Everything here is display: the cards read what the agent may already read with its own tools, and the only button that leads to a decision is the decision-page button of sections 4 to 6.
 

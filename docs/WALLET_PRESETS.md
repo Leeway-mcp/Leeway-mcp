@@ -1,6 +1,6 @@
 # Wallet presets: one set of rules for all of an agent's wallets
 
-Status: **preview, available from 1.8.0.** It builds on the MCP spend firewall (`leeway-mcp gateway`, [SPEND_FIREWALL.md](SPEND_FIREWALL.md)), itself a preview (built as 1.6.0, on npm from 1.8.0). The gateway and these presets had a red-team pass with four re-tests on 2026-12-21 and 22, offline against mock servers; what remains is under [Known limits in the 1.8.0 notes](releases/v1.8.0.md#known-limits). None of the presets below has been tried against the live server it is written for.
+Status: **preview, available from 1.9.0.** It builds on the MCP spend firewall (`leeway-mcp gateway`, [SPEND_FIREWALL.md](SPEND_FIREWALL.md)), itself a preview (built as 1.6.0, on npm from 1.9.0). The gateway and these presets had a red-team pass with four re-tests on 2026-12-21 and 22, offline against mock servers; what remains is under [Known limits in the 1.8.0 notes](releases/v1.8.0.md#known-limits). None of the presets below has been tried against the live server it is written for.
 
 An agent often has more than one way to pay: a crypto wallet over MCP, a payments account, a commerce account. Each has its own limits and its own approval screen, and nothing adds them up. Leeway's gateway sits between the agent and those MCP servers. A preset is a ready mapping of one server's tools, so you put the gateway in front of it with one command. You then get:
 

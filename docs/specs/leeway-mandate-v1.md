@@ -1,6 +1,6 @@
 # Leeway Mandate v1: portable owner-signed spending mandates and ledger head anchors
 
-Status: **preview** (1.6.0, on npm from 1.8.0, behind `LEEWAY_MANDATES=preview`). Implemented in `leeway-mcp` (`mandate` and
+Status: **preview** (1.6.0, on npm from 1.9.0, behind `LEEWAY_MANDATES=preview`). Implemented in `leeway-mcp` (`mandate` and
 `ledger anchor` commands, MCP tool `list_mandates`, the browser verifier). Licence: MIT. Anyone may implement it.
 
 > **Alignment, not conformance.** A Leeway mandate is aligned with the *shape* of AP2 mandates and of Verifiable

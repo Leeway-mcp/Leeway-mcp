@@ -1,6 +1,6 @@
 # Circle Agent Stack with Leeway (preview)
 
-Status: **preview, ships in 1.8.0** (built as 1.7.0, which was not published on its own). Everything on this page is off unless the MCP client's environment sets `LEEWAY_CIRCLE=preview`. A config file can only set it to `off`. Gateway nanopayments on Arc testnet were run live by the owner on 2026-12-20 ([E2E-CIRCLE.md](../E2E-CIRCLE.md#live-run-on-2026-12-20): 16 of 16 after the validity fix); the `circle` signer and Circle's hosted facilitator have not been run against Circle's live services yet. The tests run offline against mocked endpoints and a local stand-in for Arc testnet; the first live run is an owner-run script on Arc testnet ([E2E-CIRCLE.md](../E2E-CIRCLE.md)), and the owner's release gate applies.
+Status: **preview, ships in 1.9.0** (built as 1.7.0, which was not published on its own). Everything on this page is off unless the MCP client's environment sets `LEEWAY_CIRCLE=preview`. A config file can only set it to `off`. Gateway nanopayments on Arc testnet were run live by the owner on 2026-12-20 ([E2E-CIRCLE.md](../E2E-CIRCLE.md#live-run-on-2026-12-20): 16 of 16 after the validity fix); the `circle` signer and Circle's hosted facilitator have not been run against Circle's live services yet. The tests run offline against mocked endpoints and a local stand-in for Arc testnet; the first live run is an owner-run script on Arc testnet ([E2E-CIRCLE.md](../E2E-CIRCLE.md)), and the owner's release gate applies.
 
 Leeway is the control layer in front of the agent's wallet. Before anything is signed, it decides the limits, the policy file, budget sessions, grants, owner approvals, reservations and the hash-chained ledger. Circle provides the rails and, optionally, the wallet that signs:
 
@@ -34,7 +34,7 @@ Leeway is not a wallet, a facilitator or a settlement service. It does not hold 
 
 `LEEWAY_CIRCLE` accepts `off` (default) or `preview`. Any other value is a configuration error and counts as `off`.
 
-**Upgrade every Leeway process that shares the ledger to 1.8.0 or later before you turn it on, a 1.6.0 or 1.7.0 build included** (other MCP clients, the firewall, containers, pinned `npx` versions). A Gateway payment is a ledger reservation first (step 3 below). After a crash, a 1.6.0 process releases a lapsed `x402-gateway` hold as expired instead of recording it as a spend (step 5), and once it is released 1.7.0 never books it: a Gateway authorization that may have been sent would not be counted. A process older than 1.6.0 does not count the reservation at all.
+**Upgrade every Leeway process that shares the ledger to 1.9.0 or later (or a 1.8.0 build) before you turn it on, a 1.6.0 or 1.7.0 build included** (other MCP clients, the firewall, containers, pinned `npx` versions). A Gateway payment is a ledger reservation first (step 3 below). After a crash, a 1.6.0 process releases a lapsed `x402-gateway` hold as expired instead of recording it as a spend (step 5), and once it is released 1.7.0 never books it: a Gateway authorization that may have been sent would not be counted. A process older than 1.6.0 does not count the reservation at all.
 
 ## Arc
 

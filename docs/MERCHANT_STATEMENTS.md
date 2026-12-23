@@ -1,6 +1,6 @@
-# Merchant statements: a guide for sellers (preview, since 1.8.0)
+# Merchant statements: a guide for sellers (preview, since 1.9.0)
 
-**A preview, on npm from 1.8.0** (built as 1.6.0, which was not published on its own). `leeway-mcp merchant`, the x402 index's statement facts and the policy facts below need leeway-mcp 1.8.0 or later. Format: [specs/merchant-statement-v1.md](specs/merchant-statement-v1.md). Test vectors: [specs/vectors/merchant-statement-v1.json](specs/vectors/merchant-statement-v1.json).
+**A preview, on npm from 1.9.0** (built as 1.6.0; 1.6.0 to 1.8.0 were not published on their own). `leeway-mcp merchant`, the x402 index's statement facts and the policy facts below need leeway-mcp 1.9.0 or later. Format: [specs/merchant-statement-v1.md](specs/merchant-statement-v1.md). Test vectors: [specs/vectors/merchant-statement-v1.json](specs/vectors/merchant-statement-v1.json).
 
 A **merchant statement** is a small JSON document you, an x402 seller, sign with your own Ed25519 key. It lists, per endpoint of your domain, the pay-to address of each payment option (network, asset, x402 scheme) and the most a 402 for it asks (`max_amount`). You serve it at `https://<your domain>/.well-known/leeway-merchant.json`. A buyer compares a live 402 with it: is the pay-to one you signed for this endpoint, and is the price at or below what you signed?
 

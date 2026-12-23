@@ -1,6 +1,6 @@
 # E2E · Circle Gateway nanopayments on Arc testnet (preview)
 
-Status: **preview, ships in 1.8.0** (the Circle preview was built as 1.7.0, which was not published on its own). Offline run against a local stand-in for Arc testnet and Circle's Gateway API: **done** (`test/circle-e2e-arc.js`, part of `run-tests.mjs`). Live run on Arc testnet: **run by the owner on 2026-12-20: 16 of 16 checks passed after the validity fix** ("Live run on 2026-12-20" below; the first run found that Gateway now requires 7 days). The Circle preview ([integrations/CIRCLE.md](integrations/CIRCLE.md)) stays off by default (`LEEWAY_CIRCLE=preview`) and stays a preview after the live run.
+Status: **preview, ships in 1.9.0** (the Circle preview was built as 1.7.0, which was not published on its own). Offline run against a local stand-in for Arc testnet and Circle's Gateway API: **done** (`test/circle-e2e-arc.js`, part of `run-tests.mjs`). Live run on Arc testnet: **run by the owner on 2026-12-20: 16 of 16 checks passed after the validity fix** ("Live run on 2026-12-20" below; the first run found that Gateway now requires 7 days). The Circle preview ([integrations/CIRCLE.md](integrations/CIRCLE.md)) stays off by default (`LEEWAY_CIRCLE=preview`) and stays a preview after the live run.
 
 The script is `server/scripts/e2e-arc-testnet.mjs`. It is in the repository, not in the npm package: run it from a checkout.
 

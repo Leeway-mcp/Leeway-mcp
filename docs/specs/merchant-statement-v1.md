@@ -1,6 +1,6 @@
 # Leeway merchant statements v1: a seller's signed pay-to addresses and maximum prices
 
-Status: **draft, preview** (December 2026). Implemented in `leeway-mcp` 1.6.0, on npm from 1.8.0
+Status: **draft, preview** (December 2026). Implemented in `leeway-mcp` 1.6.0, on npm from 1.9.0
 (`leeway-mcp merchant`, the x402 Endpoint Facts probe, the policy facts `merchant_statement_valid`,
 `pay_to_in_merchant_statement` and `price_within_statement`); not in a published release yet. Licence: MIT. Anyone may
 implement it.

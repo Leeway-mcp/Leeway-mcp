@@ -153,9 +153,9 @@ Exit 0 when nothing fails, 1 otherwise; `--json` prints the checks and `anchored
 - **An issuer-key signature** shows only that the manifest was signed where the Leeway Verified issuer key is: that key sits in the state directory unencrypted (as for Verified attestations), so any process that can read that directory, the agent included, can sign with it. It does not show that the owner made or approved the export. `--sign owner` (the owner key, passphrase-protected, typed in a terminal) shows that someone with the owner passphrase signed it. Neither signature makes the numbers true: only the comparison with a ledger copy (`--ledger`) checks them.
 - Neither shows that the ledger is complete (see above).
 
-## Since 1.8.0: mandates, anchors and reservations
+## Since 1.9.0: mandates, anchors and reservations
 
-On npm from 1.8.0 (built as 1.6.0, which was not published on its own). Exports gain rows for the entries the 1.6.0 work writes; nothing changes for a ledger without them.
+On npm from 1.9.0 (built as 1.6.0; 1.6.0 to 1.8.0 were not published on their own). Exports gain rows for the entries the 1.6.0 work writes; nothing changes for a ledger without them.
 
 | Entry kind | Row |
 |---|---|

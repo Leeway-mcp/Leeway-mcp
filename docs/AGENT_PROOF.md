@@ -222,7 +222,7 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
   `LEEWAY_REQUIRE_APPROVAL`;
 - the allowlist, denylist, counterparty limits and `LEEWAY_NEW_RECIPIENT`;
 - whether execution is on, and on which chains;
-- since 1.8.0 (built as 1.6.0): the reservation TTL, `LEEWAY_RESERVATION_TTL_SECONDS` (a lower value is held). The
+- since 1.9.0 (built as 1.6.0): the reservation TTL, `LEEWAY_RESERVATION_TTL_SECONDS` (a lower value is held). The
   1.6.0 MCP spend firewall (`leeway-mcp gateway`) anchors and checks these like the other servers. Not anchored:
   `LEEWAY_MANDATES` and `upstreams.json` (mandates and upstream mappings count only when signed with the anchored owner
   key), and the radar thresholds. A "ledger head anchor" in 1.6.0 is an on-chain one (`leeway-mcp ledger anchor`), not the
@@ -326,7 +326,7 @@ in the ledger (`owner_state_anchored`, `owner_state_changed`) with a hash of the
   `leeway-mcp owner-state reset` (a backup of the owner state file lacks that change too).
 
 On a ledger that already has entries, anchoring again gives a WARNING and an `owner_state_anchored` ledger entry, which
-the exported ledger shows. This is also what the first 1.5.2 start does on an existing install. Since 1.8.0 one ledger
+the exported ledger shows. This is also what the first 1.5.2 start does on an existing install. Since 1.9.0 one ledger
 is not counted as having entries: with an owner key, a ledger that holds only upstream records signed with that owner
 key (what `leeway-mcp upstream add` or `presets apply` writes before the first server or gateway start of a new
 install) anchors without the WARNING (review 180c); since 1.9.0 agent records (`agents add`) and the gateway's upstream
@@ -454,7 +454,7 @@ What still works for a same-user agent, and stays documented in [THREAT_MODEL.md
   or runs `accept-reset` with an owner key it anchored itself, can keep the start quiet; the `doctor` row and, with a
   Telegram owner chat whose bot token it cannot read, the message there remain;
 - rewriting the ledger, its head marker, the head copies and the owner state consistently, when no Telegram owner chat
-  is configured or the agent can use the bot token or keep the server from reaching Telegram. Since 1.8.0 this includes
+  is configured or the agent can use the bot token or keep the server from reaching Telegram. Since 1.9.0 this includes
   a cut-back to the owner's first upstream record with the head marker rewritten and the outside copies and the owner
   state deleted: the start anchors with the one-line NOTE above, not a WARNING;
 - a custom `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` path: no head copies and no check of the owner state against the

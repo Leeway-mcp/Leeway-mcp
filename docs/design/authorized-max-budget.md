@@ -1,6 +1,6 @@
 # Budget accounting for authorized maximums
 
-Status: 1.6.0, on npm from 1.8.0 (built on `feat/authorized-max-budget` from `next/1.5.0`). No flag. Threat model: [THREAT_MODEL.md S65](../THREAT_MODEL.md). Code: `server/src/policy.js`
+Status: 1.6.0, on npm from 1.9.0 (built on `feat/authorized-max-budget` from `next/1.5.0`). No flag. Threat model: [THREAT_MODEL.md S65](../THREAT_MODEL.md). Code: `server/src/policy.js`
 (reservations), `server/src/execute.js` (gate, x402 `upto`, MPP charge), `server/src/radar.js` (rule
 `reserved_at_risk`), `server/src/ledgerexport.js` (rows). Tests: `server/test/reservations.js`,
 `server/test/reserve-x402-upto.js`.
