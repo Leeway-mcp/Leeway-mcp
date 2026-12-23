@@ -29,6 +29,8 @@
 //     as account-like here (accountTargets: #account entries, detected targets, their wrapper chains) toward the limits,
 //     the denylist and the reputation check; balances it cannot measure, and a call through an account whose transfers
 //     could not be traced, need a human.
+// HyperEVM's CoreWriter is not exempt either, allowlisted or not: its HyperCore actions move balances no simulation sees,
+// so onchain.js simulateTx holds every one for a human (hyperCoreActions, red team rt-hyperevm H-1).
 // The pinned KyberSwap router is NOT exempt here: only the swap route execute_swap builds and re-checks itself
 // is sent to it automatically. LEEWAY_STRICT_CONTRACT_CALLS=off restores the pre-0.7.4 behaviour: unsafe.
 import { pinnedApproveCall } from './approvalpins.js';
