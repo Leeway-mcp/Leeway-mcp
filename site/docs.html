@@ -1002,8 +1002,8 @@ npx -y leeway-mcp doctor   <span class="c"># shows the config file, the active p
           <img src="docs/img/policy-decisions.jpg" alt="Terminal showing three policy decisions: allow, needs approval and deny" loading="lazy" width="2224" height="870" />
           <figcaption>Real decisions from the test suite with <code>LEEWAY_DAILY_LIMIT_USD=50</code> and <code>LEEWAY_ALLOWLIST=uniswap</code>.</figcaption>
         </figure>
-        <h3>Why it's injection-proof</h3>
-        <p>Limits are read from environment variables when the process starts and enforced in code. The model can only <em>ask</em> for a decision through <code>policy_check</code>; no tool exists that changes the policy at runtime. A prompt-injected agent can request a $10,000 transfer, and the engine returns <code>deny</code>.</p>
+        <h3>Why a prompt cannot change the limits</h3>
+        <p>The limits live outside the model, in the server. They are read from environment variables when the process starts and enforced in code. The model can only <em>ask</em> for a decision through <code>policy_check</code>; no tool exists that changes the policy at runtime. A prompt-injected agent can request a $10,000 transfer, and the engine returns <code>deny</code>.</p>
         <h3>Velocity and counterparty limits</h3>
         <p>The micro allowance makes small payments frictionless, so the engine also watches the rate. An agent stuck in a loop could otherwise make fifty $1 payments and drain a $50 budget without a human ever seeing one. Over a rolling 60 minutes of recorded spends:</p>
         <ul>
@@ -1263,7 +1263,7 @@ LEEWAY_AGENT_ID=buyer npx leeway-mcp                      <span class="c"># or s
         <ul>
           <li><b>Pydantic AI</b> (<code>leeway_guard.pydantic_ai</code>): a spend Leeway parks becomes a deferred tool call. Approving it in <code>DeferredToolResults</code> makes the guard ask Leeway again, and the call is sent only once the owner approved it in Leeway.</li>
           <li><b>CrewAI</b> (<code>leeway_guard.crewai</code>): CrewAI cannot pause a crew inside a tool call, so no interrupt is faked. A parked spend returns a structured <code>pending_owner_approval</code> result (or waits a bounded time), and the next kickoff sends the same call once with the owner's approval.</li>
-          <li><b>Same guarantees as the JS adapters:</b> every signing call carries an <a href="#idempotency">idempotency key</a> from the tool call, refusals reach the model as tool errors, and an "outcome unknown" is asked again under the same key, never sent as a new spend.</li>
+          <li><b>The same three checks as the JS adapters:</b> every signing call carries an <a href="#idempotency">idempotency key</a> from the tool call, refusals reach the model as tool errors, and an "outcome unknown" is asked again under the same key, never sent as a new spend.</li>
         </ul>
         <p>Tutorials: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/pydantic-ai.md" target="_blank" rel="noopener">guard your Pydantic AI agent</a> and <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/crewai.md" target="_blank" rel="noopener">guard your CrewAI crew</a>. Package guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md#python-leeway-guard-preview" target="_blank" rel="noopener">docs/ADAPTERS.md</a>.</p>
       </section>

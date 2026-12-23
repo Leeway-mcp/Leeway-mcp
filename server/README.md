@@ -4,7 +4,7 @@
 
 **Give your agents leeway, not a private key.**
 
-MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded access to on-chain value. No API keys needed.
+MCP server that gives Claude, Cursor and any AI agent policy-guarded access to on-chain value: every spend is simulated, checked against limits enforced in code outside the model, and sent to you when it needs approval. No API keys needed.
 
 ```json
 {
