@@ -500,7 +500,7 @@ function knownContracts(chain) {
   contractCache.set(k, out);
   return out;
 }
-const OWNER_GRANT_STATUSES = new Set(['active', 'used_up', 'expired', 'revoked']); // not: unsigned, unscoped
+const OWNER_GRANT_STATUSES = new Set(['active', 'used_up', 'expired', 'revoked', 'over_limit']); // not: unsigned, unscoped
 const OWNER_SESSION_STATUSES = new Set(['active', 'used_up', 'expired', 'ended']); // not: invalid, unsigned
 export const RECIPIENTS_MAX = 4096;
 /**
@@ -3073,6 +3073,18 @@ const grantCtx = (g) => ({ kind: 'grant', valueUsd: g.maxUsdTotal, agentId: g.ag
 // attestation can then sign a grant, so a grant written by the CLI or into grants.json by another process covers nothing
 const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met : ownerProofRequired() && !verifyProof(grantPayload(g), g.proof));
 
+// A stored grant above today's limits covers nothing (red team round 1, 52): its total above LEEWAY_GRANT_MAX_USD or the
+// hard cap, its per-transaction cap above the hard cap, or its window longer than LEEWAY_GRANT_MAX_HOURS (the owner
+// tightened them after the grant was made). Mirrors the session check (wellFormed). Why, or null when it fits.
+function grantOverLimit(g) {
+  const cap = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
+  const total = Number(g.maxUsdTotal), perTx = g.maxUsdPerTx == null ? null : Number(g.maxUsdPerTx);
+  if (!(total <= cap + 1e-9)) return `its $${g.maxUsdTotal} total is above today's grant cap of $${cap} (LEEWAY_GRANT_MAX_USD, hard cap)`;
+  if (perTx != null && !(perTx <= policy.hardCapUsd + 1e-9)) return `its $${g.maxUsdPerTx} per-transaction cap is above today's hard cap of $${policy.hardCapUsd}`;
+  const span = Date.parse(g.expiresAt) - Date.parse(g.createdAt);
+  if (!(span <= policy.grantMaxHours * HOUR_MS + 1000)) return `its window is longer than today's LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`;
+  return null;
+}
 function grantView(g, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
   const spentUsd = round(c.byGrant.get(g.id) ?? 0);
@@ -3080,10 +3092,11 @@ function grantView(g, c, now, claims = readClaims()) {
   const scope = scopeOf(g.counterparty);
   // !(t < expiry): an unparseable or missing expiry counts as expired, never as forever
   if (c.grantsRevoked.has(g.id)) grantsRevokedSeen.add(g.id);
-  const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
+  const over = grantOverLimit(g);
+  const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : over ? 'over_limit' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = g;
   // unsigned with no owner key loaded: say why it counts for nothing and what to do (an upgrade from 1.0.x, a key made later)
-  const why = status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
+  const why = status === 'over_limit' ? over : status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null;
   return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(why && { why }), ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
 }
 function matchGrant(c, key, valueUsd, now, agentId = null) {
