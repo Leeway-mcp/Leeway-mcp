@@ -176,6 +176,7 @@ export const STEPS = [
   "node test/mpp.js",
   "node test/r1-unrecorded-spend.js",
   "node test/r1-ledger-faults.js",
+  "node test/rt154-claims-transient.js",
   "node test/r1-swap-regate.js",
   "node test/paid-mcp.js",
   "node test/mpp-e2e/run.mjs",

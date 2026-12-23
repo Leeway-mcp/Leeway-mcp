@@ -3118,7 +3118,11 @@ const CLAIM_MS = 10 * 60 * 1000;
 // (a torn write from before 1.5.4, a disk error, an edit) is never taken for "no reservations" (Round 1, report 76): it
 // may hold a payment authorization already sent. claimsDoc throws ELEEWAYCLAIMS then; decisions stop on it (claimsProblem,
 // in ledgerDistrust), no reservation is written over it, and a spend that happened is still recorded (the file is left).
-function claimsUnreadable(why) { return Object.assign(new Error(`the reservations file (${claimsFile}) cannot be read: ${why}. It may hold a payment that was sent and is not in the ledger yet, so spending stops until the owner checks: compare the reservations in it with the wallet's recent transactions, then move ${claimsFile} out of the folder and spending resumes`), { code: 'ELEEWAYCLAIMS' }); }
+// Reads of the reservations file that failed (not ENOENT), in this process. A writer compares it before and after it read
+// the file: one failed read in between (a moment of EBUSY / EPERM / EMFILE) was taken for "no reservations" by
+// fileClaims, so what it decided or would write next does not see the reservations in flight (a sent one included)
+let claimsReadErrors = 0;
+function claimsUnreadable(why) { claimsReadErrors++; return Object.assign(new Error(`the reservations file (${claimsFile}) cannot be read: ${why}. It may hold a payment that was sent and is not in the ledger yet, so spending stops until the owner checks: compare the reservations in it with the wallet's recent transactions, then move ${claimsFile} out of the folder and spending resumes`), { code: 'ELEEWAYCLAIMS' }); }
 function claimsDoc() {
   let text;
   try { text = fs.readFileSync(claimsFile, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { claims: [], converted: [] }; throw claimsUnreadable(`${e.code ?? e.message}`); }
@@ -3157,8 +3161,10 @@ function writeClaims(claims, converted = claimsDoc().converted) {
 // Only the claims file is read and written here (never the journal: a drain drops one claim per journalled spend)
 function dropClaim(pred) {
   // a reservations file that cannot be read is left as it is for the owner (spending stays stopped): nothing dropped
+  const e0 = claimsReadErrors;
   if (claimsProblem()) return false;
   const kept = fileClaims();
+  if (claimsReadErrors !== e0) return false; // a read failed: [] is not what the file holds
   const i = kept.findIndex(pred);
   if (i >= 0) kept.splice(i, 1);
   if (i >= 0 || fs.existsSync(claimsFile)) writeClaims(kept);
@@ -3241,8 +3247,10 @@ export function claimGrant(id, valueUsd, now = Date.now(), agentId = null) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     if (!(Date.now() < Date.parse(g.expiresAt))) return false; // again once the lock is held: it may have ended meanwhile
+    const e0 = claimsReadErrors;
     if (claimsProblem()) return false; // never reserved over a reservations file that cannot be read
     const claims = readClaims();
+    if (claimsReadErrors !== e0) return false; // a read failed in between: not reserved on what it gave
     const v = grantView(g, sync(), lockedNow(now, entered), claims);
     if (v.status !== 'active' || v.remainingUsd < valueUsd || (v.maxUsdPerTx != null && valueUsd > v.maxUsdPerTx)) return false;
     const claim = { id: 'C' + randomBytes(6).toString('hex'), grant: id, ...(agentId != null && { agent: String(agentId) }), usd: Number(valueUsd), who: g.counterparty, at: Date.now(), pid: process.pid, until: Date.now() + CLAIM_MS };
@@ -3268,6 +3276,7 @@ export function reserveSpend(prior, valueUsd, now = Date.now()) {
 }
 function reserveLocked(prior, valueUsd, now, entered) {
   return withLock(() => {
+    const e0 = claimsReadErrors;
     if (!sync().lines) importLegacy();
     // decided at the time the lock was taken (lockedNow): holds other processes opened while this one waited count
     const t = lockedNow(now, entered);
@@ -3285,6 +3294,8 @@ function reserveLocked(prior, valueUsd, now, entered) {
     const cp = claimsProblem();
     if (cp) return { policy: { ...p, grant: undefined, session: undefined, decision: 'deny', reasons: [cp] } };
     const claims = readClaims();
+    // a read of the reservations file failed while this was decided: the decision or the list below may lack the holds in flight
+    if (claimsReadErrors !== e0) return { policy: { ...p, grant: undefined, session: undefined, decision: 'deny', reasons: [`the reservations file (${claimsFile}) could not be read for a moment: the spend was refused rather than reserved without the reservations in flight; retry`] } };
     const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), ...(p.agent && { agent: p.agent }), usd: Number(valueUsd), who: p.counterparty, ...(p.action && { action: p.action }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), policy: p };
@@ -3976,6 +3987,7 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     if (!sync().lines) importLegacy();
     // decided at the time the lock was taken (lockedNow): holds other processes opened while this one waited count. The
     // hold below keeps the time it was asked with
+    const e0 = claimsReadErrors;
     const asked = now;
     now = lockedNow(asked, entered);
     const c = sync();
@@ -4000,6 +4012,7 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     const cp = claimsProblem();
     if (cp) return { refused: [{ why: cp }], policy: p };
     const claims = readClaims();
+    if (claimsReadErrors !== e0) return { refused: [{ why: `the reservations file (${claimsFile}) could not be read for a moment: not covered rather than reserved without the reservations in flight; retry` }], policy: p };
     // LEEWAY_INTENT_DAILY_CAP_USD: everything spent (or in flight) under any mandate today, this spend included
     const day = dayOf(new Date(now).getTime());
     const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd + allowanceOf(e), 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
