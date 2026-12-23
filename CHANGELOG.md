@@ -167,7 +167,7 @@ Live run and the merchants' rules: [docs/E2E-USDG.md](docs/E2E-USDG.md).
 
 #### The 1.5.4 fixes
 
-1.9.0 includes every fix of 1.5.4. Where they meet what is new in 1.9.0:
+1.9.0 includes every fix of 1.5.4 ([its section](#154--security-patch-the-fixes-from-break-leeway-round-1-2026-12-23), [release notes](docs/releases/v1.5.4.md)). Where they meet what is new in 1.9.0:
 
 - **Sent reservations on the ledger reservations:** an authorized maximum held in the ledger (x402 `upto`, an MPP charge) is marked sent right before its authorization leaves the process. A marked hold keeps counting past its `until`, is never released, and when no outcome is recorded within 10 minutes of the send it is booked as the spend it stood for, like a lapsed Circle Gateway hold; an outcome recorded later is not counted twice. A Circle Gateway payment is still recorded before it is sent.
 - **An approval is used only for the effect it was given for**, also on probation and while spending is stopped: when the value, the simulation verdict or the reasons it was held for got worse, the approval is not used and a new request waits for you (while spending is stopped, no mandate covers that request).
@@ -516,6 +516,73 @@ The P3 items of the hands-on re-review of `next/1.6.0` (R160-1 to R160-3), and a
 - **`LEEWAY_RESERVATION_TTL_SECONDS` is an anchored owner setting.** A lower value lets an unsettled authorized maximum stop counting sooner, so lowering it is a held loosening (`LEEWAY_RESERVATION_TTL_SECONDS 900 -> 60`); raising it applies at once. The default (900) is not written into the owner state, and a state without the field reads as 900, so a state anchored by 1.5.2 is not a change for a 1.6.0 start with the default (a 1.5.x start after the owner raised it: see "1.5.3 merged in"). This was decided on the owner's behalf during the merge and is easy to revert (`test/agent-proof.js` section 16). Not anchored, on purpose: `LEEWAY_MANDATES=preview` (only mandates signed with the anchored owner key count, so the flag alone gives an agent nothing), `upstreams.json` (owner-signed, checked against the anchored key) and the radar thresholds (outside the owner state in 1.5.2 as well).
 - **Checked, no change needed:** the 1.6.0 pending-spend journal drain and the 1.5.2 id markers compose (a line already in the ledger and a line set aside both clear their marker; `test/agent-proof.js` section 7); 1.5.2's `owner_*` ledger entries export as rows of their own kind, with no USD value and never in the totals, next to the 1.6.0 kinds (`test/ledger-export.js`, "B7"); `site/try/transcript.json` still matches a fresh `leeway-mcp try` run. `test/ledger-export.js` now expects the owner-state anchor a 1.5.2 server records at its first start on an existing ledger.
 - **Threat model rows renumbered:** 1.5.2 takes S54 to S58 and 1.5.3 takes S59 and S60, so the 1.6.0 rows are now S61 (MCP spend firewall), S62 (portable mandates), S63 (ledger head anchors), S64 (merchant statements), S65 (reservations) and S66 (the MCP Apps card set). A "ledger head anchor" is the 1.6.0 on-chain one (`leeway-mcp ledger anchor`); the 1.5.2 head copies outside the state folder and the Telegram pinned head are separate checks.
+
+### 1.5.4 · Security patch: the fixes from Break Leeway Round 1 (2026-12-23)
+
+This release fixes the issues reported in [Break Leeway](docs/BREAK_LEEWAY.md) Round 1. Thank you to every hunter who took part. 41 issues are fixed (38 in the product and 3 on the site; 57 reports counting duplicates). Each fix below has a private GitHub security advisory; the details are published there after the release. Same threat model as 1.5.3: defense in depth against an agent on the same machine, not a boundary; only isolation bounds total spend ([docs/AGENT_PROOF.md](docs/AGENT_PROOF.md)). Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependency. Release notes and upgrade notes: [docs/releases/v1.5.4.md](docs/releases/v1.5.4.md). Credits are GitHub handles; "also" names the hunters who reported the same issue.
+
+#### Spend recording
+- Fixed an issue in how x402 payments are recorded (GHSA-j88m-5mmj-mhpg, reported by Radz91).
+- Fixed an issue in how MPP payments are recorded (GHSA-4qmv-96r5-933p, Radz91).
+- Fixed an issue in how `execute_swap` values are checked (GHSA-prpf-x69j-3gf9, Radenlingga).
+- Fixed an issue in how ledger write errors are handled (GHSA-74fc-vff2-3qm3, Radz91).
+- Fixed an issue in how x402 `upto` payment options are handled (GHSA-q4mv-h7jx-q3vm, Radenlingga).
+- Fixed an issue in how the reservations file is stored (GHSA-h924-xh7m-vh25, abangdwie).
+
+#### Policy and approvals
+- Fixed an issue in how owner approvals are matched (GHSA-47wx-3wj5-2h39, Radenlingga; also zackradix1-source).
+- Fixed an issue in how stored grants follow the configured caps (GHSA-fm45-fg4g-gwxr, Radenlingga; also skymiller1509-blip).
+- Fixed an issue in how intent mandates account for allowances (GHSA-46f7-22hj-8vv8, Radenlingga; also Dappzx).
+- Fixed an issue in how grant revocation is recorded (GHSA-99m5-qj2w-jj4r, zagze9).
+- Fixed an issue in the equity guard's position cap (GHSA-8jjr-37g6-pqr6, ceesbinance).
+- Fixed an issue in the equity guard's price check (GHSA-9ccp-2g7f-7v8f, Radz91).
+- Fixed an issue in file locking for intents and team features (GHSA-9cvc-76x2-4h56, Radz91; also Radenlingga).
+- Fixed an issue in team approver key validation (GHSA-jg8j-2pm4-889v, Radenlingga).
+- Fixed an issue in per-counterparty daily budgets (GHSA-h8c4-7g9j-p5f5, zackradix1-source).
+
+#### Firewall, owner state and configuration
+- Fixed an issue in the Firewall's RPC method handling (GHSA-cf7h-j32w-h4ph, zackradix1-source).
+- Fixed an issue in the Firewall's handling of transfer authorizations (GHSA-w5vf-5h4m-48w5, Radenlingga).
+- Fixed an issue in how the Firewall shows long messages (GHSA-2q8m-r2xp-jgvf, Radenlingga).
+- Fixed an issue in how owner-state changes are confirmed (GHSA-c2pq-86qm-j4c6, Radz91).
+- Fixed an issue in email transport settings (GHSA-65gw-v6gf-f4pq, zackradix1-source).
+- Fixed an issue in denylist matching (GHSA-56mc-5ghw-8qx6, abangdwie).
+- Fixed an issue in allowance detection in the shared core (GHSA-7fq2-759v-p346, Dwentzart).
+- Site hardening on the permit page, the quiz and the consent banner (GHSA-gg58-h234-p9gc, GHSA-3mc5-65qq-ggc5, GHSA-3x97-q3j5-37j3, Radz91).
+
+#### Leeway Guard (the browser extension, 0.4.3)
+These ship in Leeway Guard 0.4.3 (see the Guard section below); the shared core changes are in this package too.
+- Fixed an issue in how Guard checks a request (GHSA-4qmr-f2v9-44m3, Dwentzart; also Radz91, Radenlingga, lawswit, ferianto-dropid).
+- Fixed an issue in the channel between the page and the extension (GHSA-9x7p-r4wc-xjx3, Radz91; also abangdwie, okxfi).
+- Fixed an issue in how Guard's card handles the page (GHSA-h7jh-p7h3-hmq6, Dwentzart; also ferianto-dropid).
+- Fixed an issue in Guard's coverage of legacy provider methods (GHSA-prcg-jv4q-c6xg, namilaze-gif).
+- Fixed an issue in Guard's request timeouts (GHSA-wxfw-5277-xrvx, Radz91).
+- Fixed an issue with several cards at once (GHSA-5wpp-q434-4v44, Radz91).
+- Fixed an issue in how Guard reads permits (GHSA-x83v-6q3h-3jqv, Radenlingga).
+- Fixed an issue in Guard's coverage of typed-data methods (GHSA-h8vh-3qmv-rxr5, Radenlingga; also abangdwie).
+- Fixed an issue in how Guard checks call batches (GHSA-fjr5-4pg3-6f8g, Radenlingga).
+- Fixed an issue in how Guard reads Uniswap v4 swaps (GHSA-gggp-wfvm-75cf, Radenlingga; also strnaier-cmyk).
+- Fixed an issue in how Guard checks router calls (GHSA-g62f-hpv9-xh6q, Radenlingga).
+- Fixed an issue in how Guard checks permission requests (GHSA-7grw-pj6q-2xfh, Radz91; also Radenlingga), and the card now shows each permission's limits (GHSA-gvvf-2p5g-83q5, Radz91).
+- Fixed an issue in authority-change detection in the shared core (GHSA-7c9x-rg8g-mw79, zackradix1-source).
+- Fixed an issue in how Guard handles the sender of a request (GHSA-vv2r-7gp2-72wf, abangdwie).
+- Fixed an issue in how Guard checks sign-in messages (GHSA-gv25-c43w-rj28, Radz91).
+- Further hardening of these fixes from our own release review.
+
+#### Still open (next release)
+Nine Round 1 reports, all rated low, are not fixed in 1.5.4: reports 09, 10, 11, 45, 58, 59, 61, 64 and 69. They stay private until the release that fixes them. Their hunters are credited in the Round 1 results all the same.
+
+#### Upgrade notes
+Some requests that went through in 1.5.3 now ask for a human or are refused, always with a reason. The full list is in [docs/releases/v1.5.4.md](docs/releases/v1.5.4.md#before-you-upgrade). In short:
+- **An unreadable `ledger.claims.json` stops spending** until you check it and move it out of the state folder. The reason names the file.
+- **An invalid `LEEWAY_SMTP_SECURITY` stops the server at start-up.** It must be `tls`, `starttls` or `none` (any case).
+- **A payment is not sent when the ledger lock stays busy for more than 15 s** while it is marked as sent. The agent is told to retry.
+- **`execute_swap` checks the rebuilt route again.** An unapproved swap whose fresh route is worth more than the quote it was checked at, and no longer fits the limits or cannot be priced, is blocked.
+- **Firewall: an EIP-3009 transfer authorization valid for more than an hour needs a human.** New setting `LEEWAY_PROXY_AUTH_MAX_SECONDS` (default 3600; a config file can only lower it).
+- **A first allowlist entry, or a budget for a new counterparty, is a held change on an install with an owner key.** The list or budget applies at once; the address counts as known only once you confirm.
+- **Leeway Guard 0.4.3 rejects more requests** (a card left 5 minutes without a decision, a JSON-RPC batch with a signing request, a request whose method is not a string, more than five requests waiting behind an open card).
+
+Tests: new regression suites `server/test/r1-*.js`, `server/test/round1-*.js` and `server/test/rt154-*.js`, and `extension/test/r1-guard-verdict.test.mjs` and `extension/test/rt154-*.test.mjs`, all registered in `scripts/run-tests.mjs` and CI.
 
 ### 1.5.3 · Follow-ups to the 1.5.2 owner-state checks; a second offline flag source; a micro daily cap; a session recap in approval requests (2026-12-21)
 
@@ -1794,6 +1861,13 @@ Also in 0.7.2:
 - MCP server with market, wallet, risk, policy and x402 quote tools
 
 ## Leeway Guard (browser extension)
+
+### 0.4.3 (built; the store uploads follow the 1.5.4 release)
+The Guard fixes of Break Leeway Round 1, released with leeway-mcp 1.5.4 (the advisory ids and credits are in the [1.5.4 section](#154--security-patch-the-fixes-from-break-leeway-round-1-2026-12-23)). No new permission, no new host access, no remote code.
+- **One copy of the request, over a private channel.** Guard checks and forwards a snapshot of each request, not the page's live object, and the channel between the page and the extension is handed over privately, so the page cannot answer for you. A card the page removes or hides fails closed.
+- **One card at a time.** Further requests wait in a queue (up to five; a sixth is rejected with a toast). A card left 5 minutes without a decision is rejected; 0.4.2 let the request continue after 300 s. Continue stays disabled for 0.6 s on a card queued behind another or shown right after one closed.
+- **More of what a page can ask is checked:** the legacy `send()` forms and JSON-RPC batches (a batch with a signing request and the synchronous `send(payload)` form with a signing method are rejected), `eth_signTypedData` and `eth_signTypedData_v1`, every call of a `wallet_sendCalls` batch with a deployment in it, Uniswap v4 multi-hop swaps, every party of a router call (or a refusal with the reason), every ERC-7715 permission with its limits on the card, a SIWE message's URI host and expiration time, and a dApp-supplied sender compared with the connected account. A request whose method is not a plain string is rejected.
+- **Stricter verdicts:** the permit kind is taken from the declared EIP-712 fields; a permit whose spender is not written as a `0x` address is never Looks safe; an exact-in swap step with no readable limit has no minimum output; more than 25 parties, tokens, traced addresses or permissions is Do not sign; `diamondCut` is an authority change; `setAllowance` and the other allowance setters count as grants.
 
 ### 0.4.2 (in the Chrome Web Store and Firefox Add-ons)
 - **Uniswap Universal Router, step by step.** `lib/router.js` reads `execute(bytes commands, bytes[] inputs[, uint256 deadline])` (`0x3593564c`, `0x24856bc3`) command by command, from the official command list and input layouts (`contracts/libraries/Commands.sol` and `contracts/base/Dispatcher.sol` at universal-router `3be05ae`, 2026-11-09; the v1.0 and v1.2 lists from the `deployed-commit` and `deployed-commit-URv1.2` branches; v4 actions from v4-periphery `c6e4754`): V2 and V3 swaps (exact in and out), v4 single-pool swaps and `TAKE` / `TAKE_PORTION` recipients, `PERMIT2_PERMIT`, `PERMIT2_PERMIT_BATCH`, `PERMIT2_TRANSFER_FROM` and `_BATCH`, `SWEEP`, `TRANSFER`, `PAY_PORTION` (and full precision), `WRAP_ETH`, `UNWRAP_WETH`, `BALANCE_CHECK_ERC20`, `EXECUTE_SUB_PLAN`, and the allow-revert flag. The overlay lists each step as a row in words with its own verdict ("Step 1: Swap 1 WETH → USDC via V3, min out 2500 USDC", "Step 2: Permit2: move 25000 USDC from your wallet to 0x2222…2222 (not you)", "Step 3: Send all WETH to 0x9f3a…4e21 (not you)"), and the worst step sets the card. Every recipient or spender that is not you or the router (`MSG_SENDER` = address(1), `ADDRESS_THIS` = address(2)) is named "(not you)" and checked: sanctions list, look-alike addresses (**Do not sign**), a plain wallet as Permit2 spender or as the target of a Permit2 pull (**Do not sign**), an unknown spender, an unlimited allowance to anyone but the router or one longer than 30 days, output sent to someone else, fees that add up to more than 1% per token and recipient, more than one fee step to someone else or a fee recipient another step also pays, an exact-in swap with no minimum output or a minimum more than 5% below the simulated output, an address that ends like one you used (**Review carefully**). Batch pulls (`PERMIT2_TRANSFER_FROM_BATCH`) and Permit2 permit spenders are not mapped by the router, so `0x…01` / `0x…02` there are literal addresses: a batch to them is **Do not sign**. Commands Guard does not decode (v1 NFT commands, position-manager calls, Across) are **Review carefully**. Only the canonical deployments of each supported chain (`deploy-addresses/<chain>.json`: UniversalRouterV1, V1_2, V2, V2_1_1, V2_1_2) are labelled "Universal Router" (popup history: "Universal Router execute · 3 steps"); the same calldata on any other contract reads "execute-shaped call on 0xabcd…1234" and is at least **Review carefully**. Same bounds and failure rule as wrapped calls (`lib/wrappers.js`, whose reader is reused): sub-plans at most 3 levels deep, 25 steps per request; malformed, deeper or longer input is **Review carefully** with "Could not decode all steps · review carefully", never "Looks safe", also when the node refuses the calldata. Router steps never produce revoke rows (the 0.4.1 rule stands: a revoke row only when the simulation confirms it). In a batch or inside a wrapper, the router call's steps follow its row ("Step 2.1: …")
