@@ -123,7 +123,8 @@ import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSe
 import { startTelegramPolling, notifyOwnerChange, notifyKeyConfirm } from './telegram.js';
 // owner trust (1.9.0): confirmed / unconfirmed / self-declared, and probation for an owner key nobody confirmed. Imported
 // here, not lazily: it checks LEEWAY_OWNER when it loads (configErrors)
-import { applyOwnerStateWithTrust, markSeen, ownerTrust, alertDue, noteAlerted, keyTag, probationMayConfirm, probationEffective, trustView, recordLimitsInForce } from './ownertrust.js';
+import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue, noteAlerted, keyTag, probationMayConfirm, probationEffective, trustView, recordLimitsInForce } from './ownertrust.js';
+import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
 import { evaluateOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords } from './ownerstate.js';
@@ -375,6 +376,13 @@ const ownerSigner = async () => (ownerKeyConfigured() ? unlockOwnerKey(await pro
 // Without an owner key (1.3.0) an owner action that widens what the agent may spend is refused before anything is asked
 // or written, with the one-line instruction; with LEEWAY_UNKEYED_OWNER=agent-can-approve it runs and says, every time,
 // that nothing tells it apart from the agent. The server applies the same rule when the record is used (owner.js).
+// What lifts a stop on this install (P3-1, stopadvice.js): from the owner state this command read, and its environment
+const stopAdvice = (until = null) => {
+  const acc = ownerEval?.accepted ?? null;
+  let telegram = Boolean(acc?.telegram);
+  if (!telegram) { try { telegram = Boolean(String(process.env.LEEWAY_TELEGRAM_BOT_TOKEN ?? '').trim() && String(process.env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim()); } catch { /* none */ } }
+  return resumeAdvice({ keyed: ownerKeyConfigured(), probation: onProbation(), optOut: unkeyedOwnerActions(), telegram, anchoredUnkeyed: Boolean(acc) && acc.owner?.mode !== 'key', until });
+};
 const ownerGate = (what) => { requireOwnerKey(what); if (unkeyedOwnerActions()) console.error(`[leeway-mcp] ${unkeyedActionWarning(what)}`); };
 // On probation (1.9.0), a grant or budget session above the per-transaction limit a server applies counts for nothing:
 // refused before any passphrase is asked, as `team sign` is (hands-on review of the release head, P3-2). The limit is the
@@ -781,7 +789,7 @@ switch (cmd) {
     try { r = stopSpending({ by: 'cli', reason, minutes }); } catch (e) { console.error(`the stop could not be written to the ledger: ${e.message}`); process.exit(1); }
     cfgWarn();
     const s = spendStop();
-    console.log(`${show(s)}\nledger entry ${r.seq}. Every Leeway process on this ledger (MCP server, HTTP, Firewall, gateway) refuses every spend from its next decision on; a small revoke (approve(spender, 0) on a token Leeway knows, docs/STOP.md) still passes. Lift it with \`leeway-mcp resume\`${ownerKeyConfigured() ? ' (owner key; the Telegram chat can stop, not resume, while an owner key is set)' : ' or /resume in the Telegram owner chat'}.`);
+    console.log(`${show(s)}\nledger entry ${r.seq}. Every Leeway process on this ledger (MCP server, HTTP, Firewall, gateway) refuses every spend from its next decision on; a small revoke (approve(spender, 0) on a token Leeway knows, docs/STOP.md) still passes. ${stopAdvice(s?.until ?? r.until ?? null).text}`);
     const line = `Spending STOPPED from the CLI${r.until ? ` (lifts itself at ${r.until.slice(0, 16).replace('T', ' ')} UTC)` : ''}. Only the owner can resume it.${r.reason ? ` ${stopReasonLabel({ by: 'cli', reason: r.reason })}` : ''}`;
     // rate-limited (red team R1): a loop of `leeway-mcp stop` must not flood the owner's channels and bury approval prompts.
     // Counted from the ledger, so it holds across processes: at most 3 stop notifications in any 10 minutes
@@ -811,7 +819,13 @@ switch (cmd) {
       if (!ownerKeyConfigured()) ownerGate('resume');
       const signer = await ownerSigner();
       r = resumeSpending({ signer, by: 'cli' });
-    } catch (e) { console.error(`${e.message}${ownerKeyConfigured() ? '' : '\nWithout an owner key: send /resume in the Telegram owner chat, or wait for a stop given with --for.'}`); process.exit(1); }
+    } catch (e) {
+      // unkeyed: what lifts this stop here (P3-1), not `owner-key init` when a key made now starts on probation
+      const adv = ownerKeyConfigured() ? null : stopAdvice(s.until ?? null);
+      const msg = adv?.dead && ownerEval?.accepted && ownerEval.accepted.owner?.mode !== 'key' ? 'resume refused: no owner key.' : e.message;
+      console.error(`${msg}${adv ? `\n${adv.text}` : ''}`);
+      process.exit(1);
+    }
     if (!r.resumed) { console.error(`not resumed: ${r.why ?? 'a stop is still in force'}`); process.exit(1); }
     console.log(`resumed: spending follows the limits and approvals again (ledger entry ${r.seq})`);
     await notifyOwner({ html: '<b>Leeway · resumed</b>\nSpending was resumed by the owner from the CLI.', webhook: { type: 'spend_resume', alerts: ['Spending was resumed by the owner from the CLI.'] } }).catch(() => {});
@@ -1340,6 +1354,9 @@ switch (cmd) {
         console.log(`  public key ${k.publicKey}`);
         console.log(`  fingerprint ${ownerKeyFingerprint(k.publicKey)}`);
         console.log('From the next server start, approvals and grants count only when signed with it (CLI, with your passphrase) or pressed in the Telegram owner chat. Keep the passphrase to yourself: it, not the terminal, is what tells you apart from the agent.');
+        // Leeway already ran on this state folder without an owner key: this key is adopted on probation (P3-1)
+        const acc0 = ownerEval?.accepted ?? null;
+        if (acc0 && acc0.owner?.mode !== 'key' && !selfDeclared()) console.log(`NOTE: probation. Leeway already ran on this state folder without an owner key, so this key starts UNCONFIRMED, on probation, at the next server start: it can approve and tighten, but it cannot loosen limits, chains, large grants or the micro daily cap, and it lifts no stop. ${PROBATION_HOW[0].toUpperCase()}${PROBATION_HOW.slice(1)}. \`leeway-mcp doctor\` shows the owner trust row.`);
         console.log('Pin it in the MCP client config env (not in config.env) so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
         console.log('Team approvals: a team roster set up before this key does not count once the key is in force (it is not signed with it). After the restart, check the approvers (`leeway-mcp team show`, `leeway-mcp doctor`) and sign the roster once: `leeway-mcp team sign` shows every approver with their key fingerprint and any version you did not approve before it asks for the passphrase.');
       } else if (argv[1] === 'confirm') {
