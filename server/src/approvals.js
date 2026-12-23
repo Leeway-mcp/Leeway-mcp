@@ -326,7 +326,13 @@ const BUDGET_REASONS = [
 // 16+ character word of letters and digits, such as an MPP challenge id, which is new on every request) as ~. The
 // approval binds the parameters themselves, so an id never stands for a changed recipient or amount here
 const ONE_TIME_ID = /[A-Za-z0-9_-]{16,}/g;
-const effectKey = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').split(/(0x[0-9a-fA-F]+)/).map((p, i) => (i % 2 ? p.toLowerCase() : p.replace(ONE_TIME_ID, (w) => (/\d/.test(w) && /[A-Za-z]/.test(w) ? '~' : w)).replace(/\d[\d,]*(\.\d+)?/g, '#'))).join('').replace(/\s+/g, ' ').trim().slice(0, 240);
+// the gateway's reason for an `execute` it did not decide names why the call is the owner's (the brake in force, the
+// held action ID and its request's status, "pending" then "approved"): it changes by being decided, and it carries no
+// effect Leeway reads (what an execute signs is unknown to it, and the approval binds the action ID in its parameters).
+// It is compared as one fixed key, so the owner's approval of a held action is used (1.9.0 merge of 1.5.4 with the presets)
+const GATEWAY_EXECUTE_REASON = /^([^\s:]{1,140}): signs an action, and [^]*: what it signs is unknown to Leeway, a human decides\b[^]*$/;
+const stableReason = (s) => String(s ?? '').replace(GATEWAY_EXECUTE_REASON, '$1: signs an action Leeway did not decide');
+const effectKey = (s0) => String(stableReason(s0)).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').split(/(0x[0-9a-fA-F]+)/).map((p, i) => (i % 2 ? p.toLowerCase() : p.replace(ONE_TIME_ID, (w) => (/\d/.test(w) && /[A-Za-z]/.test(w) ? '~' : w)).replace(/\d[\d,]*(\.\d+)?/g, '#'))).join('').replace(/\s+/g, ' ').trim().slice(0, 240);
 const effectKeys = (xs) => [...new Set((Array.isArray(xs) ? xs : []).map(effectKey).filter(Boolean))].slice(0, 24);
 // what a request was parked for (execute.js gate passes the same list it parks with)
 const parkReasons = (reasons) => (Array.isArray(reasons) ? reasons : []).filter((r) => !BUDGET_REASONS.some((re) => re.test(String(r))));
