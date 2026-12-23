@@ -3242,17 +3242,27 @@ function storeGrantRecord(g, t) {
   withLock(() => writeGrants([...readGrants().filter((x) => t - Date.parse(x.expiresAt) < 7 * 24 * HOUR_MS), g]), grantsFile + '.lock');
 }
 
-/** Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. */
+/**
+ * Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. Like a team revocation
+ * (revokeTeamGrantStored), grant_revoked goes to the hash-chained ledger first, then revokedAt to grants.json: removing
+ * revokedAt from the file (or restoring an older copy) does not bring the grant back, with or without an owner key.
+ */
 export function revokeGrant(id, by = 'owner', now = Date.now()) {
   const key = String(id).trim().toUpperCase();
+  const g0 = readGrants().find((x) => x.id === key);
+  if (!g0) throw new Error(`no grant with id ${id}`);
+  if (g0.revokedAt || readLog().grantsRevoked.has(key) || grantsRevokedSeen.has(key)) throw new Error(`grant ${key} is already revoked`);
+  withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
+  });
+  grantsRevokedSeen.add(key);
   return withLock(() => {
     const all = readGrants();
     const g = all.find((x) => x.id === key);
-    if (!g) throw new Error(`no grant with id ${id}`);
-    if (g.revokedAt) throw new Error(`grant ${g.id} is already revoked`);
-    Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) });
-    writeGrants(all);
-    return grantView(g, readLog(), now);
+    if (g && !g.revokedAt) { Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) }); writeGrants(all); }
+    return grantView(g ?? g0, readLog(), now);
   }, grantsFile + '.lock');
 }
 
