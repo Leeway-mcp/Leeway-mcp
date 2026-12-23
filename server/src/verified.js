@@ -214,9 +214,12 @@ export async function buildStatement({ agent, expires = '7d', disclose = [], now
     quorum: quorumRules().map(formatRule), approvers_active: active.length, deny_veto: denyVeto(),
     telegram_votes: telegram && active.some((a) => a.telegram != null), via_key_rules: quorumRules().filter((r) => r.via === 'key').map(formatRule), decision_links: 'deny-only',
   } : null;
+  // a micro-allowance above the per-transaction limit lets nothing above that limit through (policy.js evaluateEnv,
+  // fuzzer F2): the statement then attests the per-transaction limit as the approval threshold, not the looser allowance
+  const microBound = T.requireApproval && T.microAllowanceUsd <= lim.perTxLimitUsd;
   const approval = {
-    mode: T.requireApproval ? 'above-micro-allowance' : 'above-per-tx-limit',
-    required_above_usd: T.requireApproval ? T.microAllowanceUsd : lim.perTxLimitUsd,
+    mode: microBound ? 'above-micro-allowance' : 'above-per-tx-limit',
+    required_above_usd: microBound ? T.microAllowanceUsd : lim.perTxLimitUsd,
     denied_above_usd: lim.hardCapUsd,
     velocity_exceeded: 'needs-approval',
     owner_signature_required: !team,

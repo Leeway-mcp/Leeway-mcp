@@ -230,6 +230,7 @@ Part of the MCP spend firewall preview: nothing changes unless you run `leeway-m
 - Owner state records with a setting Leeway never writes are set aside (the check shared with 1.5.3).
 - Open holds count across 00:00 UTC and in a mandate's period.
 - A positive amount below a micro-dollar counts as one micro-dollar.
+- A micro-payment allowance set above the per-transaction limit no longer lets payments between the two skip that limit; they now need approval. A Leeway Verified statement for that setup attests the per-transaction limit as the approval threshold.
 - A held change confirmed with an older version that cannot show a setting still says so, and a held loosening on probation still names what can confirm it. Probation behaves as before.
 - MCP spend firewall: upstream changes are recorded (`upstream_changed`, `upstreams_adopted`); Gateway holds are booked on the day they were decided (`decidedAt`); payee-less transfers are held; Solana payees are kept as given (`counterpartyExact`); `presets apply --replace` keeps the entry's settings; `upstream report` books lapsed holds, and its disclaimer shows only under a gateway row; an unverified preset mapping that is refused is shown as refused.
 - `scan` never opens a network path.

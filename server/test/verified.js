@@ -81,6 +81,13 @@ check('it carries the default limits, approval rule and the ledger head at issue
   p1.limits.daily_usd === 50 && p1.limits.per_tx_usd === 25 && p1.limits.hard_cap_usd === 500 && p1.limits.velocity.max_tx_per_hour === 20
   && p1.approval.mode === 'above-micro-allowance' && p1.approval.required_above_usd === 1 && p1.ledger.seq === head.entries && p1.ledger.head === head.head && head.entries === 2,
   `${core.summarize(p1)}`);
+{
+  // a micro-allowance above the per-transaction limit: the threshold attested is the per-transaction limit (fuzzer F2)
+  process.env.LEEWAY_MICRO_ALLOWANCE_USD = '30';
+  let b = null;
+  try { b = (await V.buildStatement({})).payload; } finally { delete process.env.LEEWAY_MICRO_ALLOWANCE_USD; }
+  check('F2: micro-allowance $30 above the $25 per-transaction limit: approval is attested above $25 (above-per-tx-limit), not $30', b?.approval.mode === 'above-per-tx-limit' && b.approval.required_above_usd === 25 && b.limits.micro_allowance_usd === 30, JSON.stringify(b?.approval));
+}
 check('issuer is the owner key (base64 SPKI, same fingerprint as owner-key show)', p1.issuer.public_key === publicKey && p1.issuer.fingerprint === FP);
 check('default expiry is 7 days', Date.parse(p1.expires_at) - Date.parse(p1.issued_at) === 7 * 864e5);
 check('policy defaults match the trusted-env reader (no drift between policy.js and verified.js)', (() => { const L = V.limitsFromEnv(process.env); return ['dailyLimitUsd', 'perTxLimitUsd', 'hardCapUsd', 'microAllowanceUsd', 'maxTxPerHour', 'maxMicroPerHour', 'requireApproval', 'grantMaxUsd', 'grantMaxHours', 'sessionDailyCapUsd', 'intentDailyCapUsd'].every((k) => L[k] === policy.policy[k]); })());
