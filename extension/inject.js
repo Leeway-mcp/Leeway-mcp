@@ -24,46 +24,73 @@
   };
 
   /* ---------- channel to the extension ----------
-     Primary: a private MessageChannel whose port is transferred before page scripts run.
-     Fallback (only if no ack within 500 ms, e.g. a browser that can't hand the port to the
-     extension world): window.postMessage tagged with a random per-page token. First ack wins. */
+     The page must not be able to read or answer it (THREAT_MODEL G3). content.js and this file both run at
+     document_start, before any page script, and the hand-over below is synchronous (dispatchEvent calls the
+     listeners at once), so it is over before a page script could listen:
+       content.js listens for 'leeway-guard:main', then dispatches 'leeway-guard:ext' (no detail);
+       inject.js listens for 'leeway-guard:ext', then dispatches 'leeway-guard:main' carrying a MessagePort.
+     Whichever of the two runs second completes it. content.js confirms with detail 'port' once it holds the port,
+     and both sides stop listening, so a later page script cannot take part. If the browser does not hand the port
+     across worlds, content.js confirms with a random name instead and both sides use CustomEvents of that name (a page
+     cannot listen for an event whose name it does not know). The functions that read an answer are captured now,
+     before a page script can replace them. Nothing is ever sent with window.postMessage. */
+  const on = window.addEventListener.bind(window), off = window.removeEventListener.bind(window), fire = window.dispatchEvent.bind(window);
+  const getter = (C, k) => { try { const g = Object.getOwnPropertyDescriptor(C.prototype, k).get; if (typeof g === 'function') return (e) => g.call(e); } catch { /* no such class */ } return (e) => e[k]; };
+  const dataOf = getter(globalThis.MessageEvent, 'data'), detailOf = getter(globalThis.CustomEvent, 'detail');
+  const CEvent = globalThis.CustomEvent, MEvent = globalThis.MessageEvent;
+  const toJSON = JSON.stringify, fromJSON = JSON.parse;
+  const EV_MAIN = 'leeway-guard:main', EV_EXT = 'leeway-guard:ext';
   const channel = new MessageChannel();
-  const port = channel.port1;
-  const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-  let mode = null, seq = 0;
-  const waiting = new Map();
+  const port = channel.port1, portPost = port.postMessage.bind(port);
+  let mode = null, seq = 0, shaken = false, evOut = null;
+  const waiting = Object.create(null); // no prototype: a page that patches Map or Object.prototype never sees a resolver
   const queue = [];
-  const deliver = (m) => { const w = waiting.get(m.id); if (w) { waiting.delete(m.id); w(m); } };
+  const deliver = (m) => {
+    if (!m || typeof m !== 'object') return;
+    const id = m.id, w = typeof id === 'number' ? waiting[id] : undefined;
+    if (w) { delete waiting[id]; w({ decision: m.decision === 'continue' ? 'continue' : 'reject' }); }
+  };
   const ready = (how) => {
     if (mode) return;
     mode = how;
     queue.splice(0).forEach(send);
   };
   const send = (msg) => {
-    if (mode === 'port') port.postMessage(msg);
-    else if (mode === 'post') window.postMessage({ __leewayGuardPage: token, ...msg }, '*');
-    else queue.push(msg);
+    try {
+      if (mode === 'port') portPost(msg);
+      else if (mode === 'event') fire(new CEvent(evOut, { detail: toJSON(msg) }));
+      else queue.push(msg);
+    } catch { deliver({ id: msg.id, decision: 'reject' }); } // a payload the channel cannot carry is never let through
   };
   port.onmessage = (e) => {
-    const m = e.data || {};
+    const m = dataOf(e) || {};
     if (m.type === 'ack') return ready('port');
     if (mode === 'port') deliver(m);
   };
-  window.addEventListener('message', (e) => {
-    if (e.source !== window || e.data?.__leewayGuardExt !== token) return;
-    if (e.data.type === 'ack') return ready('post');
-    if (mode === 'post') deliver(e.data);
-  });
-  window.postMessage({ __leewayGuard: 'hello' }, '*', [channel.port2]);
-  setTimeout(() => { if (!mode) window.postMessage({ __leewayGuard: 'hello-fallback', token }, '*'); }, 500);
+  const offer = () => fire(new MEvent(EV_MAIN, { ports: [channel.port2] }));
+  const onExt = (e) => {
+    if (shaken) return;
+    const d = detailOf(e);
+    if (d == null) return offer(); // content.js started after this file: hand it the port now
+    shaken = true;
+    off(EV_EXT, onExt, true);
+    if (d === 'port') return ready('port');
+    if (typeof d === 'string' && /^[0-9a-f]{32}$/.test(d)) {
+      evOut = `leeway-guard:${d}:main`;
+      on(`leeway-guard:${d}:ext`, (ev) => { const raw = detailOf(ev); if (typeof raw !== 'string') return; let m; try { m = fromJSON(raw); } catch { return; } deliver(m); }, true);
+      ready('event');
+    }
+  };
+  on(EV_EXT, onExt, true);
+  offer();
 
   const ask = (payload) => new Promise((resolve) => {
     const id = ++seq;
-    waiting.set(id, resolve);
+    waiting[id] = resolve;
     send({ type: 'check', id, payload });
     // Connected: the overlay always answers (the user decides), so this is only a last resort.
     // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage.
-    setTimeout(() => { if (waiting.delete(id)) resolve({ decision: 'continue', reason: mode ? 'timeout' : 'guard not connected' }); }, mode ? 300_000 : 2_500);
+    setTimeout(() => { if (waiting[id]) { delete waiting[id]; resolve({ decision: 'continue', reason: mode ? 'timeout' : 'guard not connected' }); } }, mode ? 300_000 : 2_500);
   });
 
   async function guard(provider, original, args) {

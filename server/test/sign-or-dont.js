@@ -78,15 +78,18 @@ async function injectPayload(built) {
   const sandbox = {
     location: { host: built.origin }, crypto: globalThis.crypto ?? webcrypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON, structuredClone,
     setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; }, setInterval: () => 0, clearInterval: () => {},
-    addEventListener: () => {},
-    postMessage(msg, _o, transfer) {
-      if (msg?.__leewayGuard !== 'hello' || !transfer?.[0]) return;
-      const port = transfer[0];
-      port.onmessage = (e) => { if (e.data?.type === 'check') { captured = e.data.payload; port.postMessage({ id: e.data.id, decision: 'reject' }); } };
-      port.postMessage({ type: 'ack' });
-    },
+    CustomEvent, MessageEvent,
   };
+  // window events, dispatched at once as in a browser; the extension side takes the port inject.js hands over
+  const ls = {};
+  Object.assign(sandbox, { addEventListener: (t, fn) => (ls[t] ||= new Set()).add(fn), removeEventListener: (t, fn) => ls[t]?.delete(fn), dispatchEvent: (e) => { for (const fn of [...(ls[e.type] || [])]) fn(e); return true; } });
   sandbox.window = sandbox;
+  sandbox.addEventListener('leeway-guard:main', (ev) => {
+    const port = ev.ports[0];
+    port.onmessage = (e) => { if (e.data?.type === 'check') { captured = e.data.payload; port.postMessage({ id: e.data.id, decision: 'reject' }); } };
+    port.postMessage({ type: 'ack' });
+    sandbox.dispatchEvent(new CustomEvent('leeway-guard:ext', { detail: 'port' }));
+  });
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(extDir, 'inject.js'), 'utf8'), sandbox);
   sandbox.window.ethereum = { async request({ method }) { if (method === 'eth_chainId') return S.CHAIN_ID; if (method === 'eth_accounts') return [S.YOU]; return '0xok'; } };

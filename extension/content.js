@@ -6,30 +6,38 @@
   const api = globalThis.browser ?? globalThis.chrome;
 
   /* ---------------- channel to inject.js ----------------
-     Primary: a MessageChannel port transferred at document_start (private, page can't read it).
-     Fallback: window.postMessage tagged with a per-page token, used only if the port transfer
-     fails (seen in some Firefox builds). First acknowledged channel wins. */
-  let mode = null, port = null, token = null;
-  window.addEventListener('message', (e) => {
-    if (e.source !== window) return;
-    const d = e.data;
-    if (!d || typeof d !== 'object') return;
-    if (!mode && d.__leewayGuard === 'hello' && e.ports?.[0]) {
-      mode = 'port'; port = e.ports[0];
+     Private both ways: the page can neither read it nor answer on it (THREAT_MODEL G3). The hand-over is synchronous
+     and happens at document_start, before any page script exists (see inject.js): this side listens for
+     'leeway-guard:main' (a MessagePort from inject.js), asks for it with 'leeway-guard:ext', confirms once and stops
+     listening. A browser that does not hand the port across worlds gets a private event channel named by a random
+     value instead. Nothing is sent with window.postMessage. */
+  const EV_MAIN = 'leeway-guard:main', EV_EXT = 'leeway-guard:ext';
+  let mode = null, port = null, evOut = null;
+  const onMain = (e) => {
+    if (mode) return;
+    window.removeEventListener(EV_MAIN, onMain, true);
+    const p = e.ports?.[0];
+    if (p) {
+      mode = 'port'; port = p;
       port.onmessage = (m) => { if (m.data?.type === 'check') handle(m.data.id, m.data.payload); };
       port.postMessage({ type: 'ack' });
+      window.dispatchEvent(new CustomEvent(EV_EXT, { detail: 'port' }));
       return;
     }
-    if (!mode && d.__leewayGuard === 'hello-fallback' && typeof d.token === 'string' && d.token.length >= 16) {
-      mode = 'post'; token = d.token;
-      window.postMessage({ __leewayGuardExt: token, type: 'ack' }, '*');
-      return;
-    }
-    if (mode === 'post' && d.__leewayGuardPage === token && d.type === 'check') handle(d.id, d.payload);
-  });
+    const name = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    mode = 'event'; evOut = `leeway-guard:${name}:ext`;
+    window.addEventListener(`leeway-guard:${name}:main`, (ev) => {
+      let m;
+      try { m = JSON.parse(ev.detail); } catch { return; }
+      if (m?.type === 'check') handle(m.id, m.payload);
+    }, true);
+    window.dispatchEvent(new CustomEvent(EV_EXT, { detail: name }));
+  };
+  window.addEventListener(EV_MAIN, onMain, true);
+  window.dispatchEvent(new CustomEvent(EV_EXT)); // inject.js may have run first and be listening: ask it for the port
   const answer = (id, decision) => {
     if (mode === 'port') port?.postMessage({ id, decision });
-    else if (mode === 'post') window.postMessage({ __leewayGuardExt: token, id, decision }, '*');
+    else if (mode === 'event') window.dispatchEvent(new CustomEvent(evOut, { detail: JSON.stringify({ id, decision }) }));
   };
   const timeout = (ms) => new Promise((_, bad) => setTimeout(() => bad(new Error('the check took too long')), ms));
 
