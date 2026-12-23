@@ -3227,6 +3227,28 @@ function reserveLocked(prior, valueUsd, now, entered) {
   });
 }
 
+/**
+ * The same spend at a new value, right before it is sent (a swap whose route was rebuilt after the gate, Round 1 report
+ * 30): its own reservation `claim` is replaced by a new one at `valueUsd`, re-evaluated as reserveSpend does (daily,
+ * per-transaction and counterparty limits, velocity, a covering grant's room) with every other in flight, in one step under
+ * the ledger lock. When it no longer passes, the old reservation is dropped as well and nothing is reserved: the caller
+ * sends nothing. A sent reservation is never replaced.
+ * @returns {{claim?: string, grant?: string, policy: object}} as reserveSpend
+ */
+export function reserveAgain(claim, prior, valueUsd, now = Date.now()) {
+  const entered = Date.now();
+  try {
+    return withLock(() => {
+      if (claim && claimsDoc().claims.some((x) => x.id === claim && x.sent)) return { policy: { ...(prior ?? {}), decision: 'deny', reasons: ['the reservation was already sent'] } };
+      if (claim) dropClaim((x) => x.id === claim);
+      return reserveLocked(prior, valueUsd, now, entered);
+    });
+  } catch (e) {
+    if (e?.code !== 'ELOCKBUSY' && e?.code !== 'ELEEWAYCLAIMS') throw e;
+    return { policy: { ...(prior && typeof prior === 'object' ? prior : {}), grant: undefined, session: undefined, mandate: undefined, decision: 'deny', reasons: [`${e.message}: the spend was refused rather than reserved again without the lock; retry`] } };
+  }
+}
+
 /** Releases the claim of a spend that did not happen (failed payment or swap). True if it was still open. */
 export function releaseClaim(claim) {
   if (!claim) return false;

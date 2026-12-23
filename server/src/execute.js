@@ -14,7 +14,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, markSent, recordEvent, GUARD_CLASSES, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
+import { record, markSent, recordEvent, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
 import { X402_NETWORKS } from './x402-networks.js';
@@ -636,6 +636,34 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const freshIssues = (fresh.checks || []).filter((c) => c.check !== 'policy' && (c.status === 'fail' || (!human && c.status !== 'pass')));
   const tx = fresh.simulation?.status === 'success' && (fresh.simulation.traced || human) && !fresh.simulation.granted_allowances?.length && fresh.verdict !== 'DO_NOT_SWAP' && !freshIssues.length ? fresh.tx : null;
   if (!tx) { releaseClaim(g.claim); return { status: 'blocked', reason: `could not rebuild a route that passes the checks again${freshIssues.length ? `: ${freshIssues.map((c) => `${c.check} ${c.status} (${c.detail})`).join('; ')}` : ''}`, plan: fresh.plan, quote: fresh, ...view }; }
+  // The rebuilt route's own value decides again (THREAT_MODEL L4, Round 1 report 30): the policy line was set aside above
+  // only because this swap's own reservation changes it. A swap no human approved whose fresh value is higher (or no
+  // longer priced) is reserved again at that value in place of its reservation: daily, per-transaction and counterparty
+  // limits, velocity and a covering grant's room, against everything else in flight; a mandate-covered swap must be
+  // covered by a mandate again at that value. The ledger records the value of the route actually sent.
+  const freshUsd = quoteUsd(fresh);
+  if (!human && valueUsd != null && !(freshUsd != null && freshUsd <= valueUsd)) {
+    const was = `$${cents(valueUsd)}`, now = freshUsd == null ? 'unpriced' : `$${cents(freshUsd)}`;
+    const refuse = (why) => ({ status: 'blocked', reason: `the rebuilt route is worth ${now}, more than the ${was} it was checked at, and ${why}. Nothing was sent; call again for a fresh quote and decision`, plan: fresh.plan, quote: fresh, ...view });
+    if (freshUsd == null) { releaseClaim(g.claim); return refuse('a route that cannot be priced needs a human'); }
+    if (g.mandate) {
+      // covered again by a mandate at the fresh value (its room, the intent daily cap), or not sent
+      releaseClaim(g.claim);
+      const m = coverByMandate({ ...swapIntent, valueUsd: freshUsd, agent: ctx.agent?.bindId ?? null }, policy);
+      if (!m.claim) return refuse(`no intent mandate covers it at that value (${(m.refused ?? []).map((x) => x.why).join('; ') || 'none active'})`);
+      g.claim = m.claim;
+      g.mandate = m.mandate;
+      g.approvedBy = `mandate:${m.mandate}`;
+    } else {
+      const r = reserveAgain(g.claim, policy, freshUsd);
+      if (!r.claim) return refuse(`the limits no longer allow it (${(r.policy?.reasons ?? []).join('; ') || r.policy?.decision})`);
+      g.claim = r.claim;
+      g.grant = r.grant;
+      g.approvedBy = r.grant ? `grant:${r.grant}` : undefined;
+      policy = r.policy;
+    }
+  }
+  if (freshUsd != null) valueUsd = freshUsd;
   const calls = [
     ...pull,
     ...(fresh.approve_tx ? [{ to: fresh.approve_tx.to, data: fresh.approve_tx.data, valueWei: 0n }] : []),
