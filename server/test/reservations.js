@@ -141,14 +141,45 @@ const child = (script, args = []) => new Promise((ok, bad) => {
 
 /* ================= two processes race for the last $1 of a cap (counterparty budgets, then the daily limit) ================= */
 {
+  // the barrier is explicit (Linux and Windows full runs under load, f7aab19c): each child evaluates, says READY and
+  // waits; once both are ready the parent releases them together, so both decisions come before either reservation,
+  // however long the imports take. No fixed delay.
   const racer = `
-const [url, startAt, host] = process.argv.slice(1);
+const [url, host] = process.argv.slice(1);
 const p = await import(url);
 const prior = p.evaluate({ valueUsd: 1, merchant: host, x402: true, x402Host: host });
-while (Date.now() < Number(startAt)) { /* barrier */ }
+process.stdout.write('READY\\n');
+await new Promise((go) => process.stdin.once('data', go));
 const r = p.reserveSpend(prior, 1, Date.now(), { reservation: { protocol: 'x402-upto' } });
-console.log(JSON.stringify({ prior: prior.decision, claim: r.claim ?? null, decision: r.policy?.decision }));`;
-  const race = async (host) => { const startAt = Date.now() + 1500; return Promise.all([child(racer, [String(startAt), host]), child(racer, [String(startAt), host])]); };
+console.log(JSON.stringify({ prior: prior.decision, claim: r.claim ?? null, decision: r.policy?.decision }));
+process.exit(0);`;
+  const racerChild = (host) => {
+    const c = spawn(process.execPath, ['--input-type=module', '-e', racer, policyUrl, host], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '', readyOk;
+    const ready = new Promise((ok) => { readyOk = ok; });
+    c.stdout.on('data', (d) => { out += d; if (/READY\n/.test(out)) readyOk(); });
+    c.stderr.on('data', (d) => { err += d; });
+    const done = new Promise((ok, bad) => c.on('close', (code) => { readyOk(); try { ok(JSON.parse(out.trim().split('\n').at(-1))); } catch { bad(new Error(`racer exited ${code}: ${err || out}`)); } }));
+    return { ready, done, go: () => c.stdin.write('go\n') };
+  };
+  const raceOnce = async (host) => {
+    const cs = [racerChild(host), racerChild(host)];
+    await Promise.all(cs.map((c) => c.ready));
+    for (const c of cs) c.go();
+    return Promise.all(cs.map((c) => c.done));
+  };
+  // a round whose precondition (both evaluated "allow" before either reserved) is not met is run again, up to three
+  // times, after undoing its reservation; two reservations fail at once, whatever the precondition
+  const race = async (host) => {
+    let out = [];
+    for (let i = 0; i < 3; i++) {
+      out = await raceOnce(host);
+      const won = out.filter((x) => x.claim);
+      if (won.length > 1 || out.every((x) => x.prior === 'allow')) return out;
+      for (const w of won) releaseClaim(w.claim);
+    }
+    return out;
+  };
   let wins = 0;
   for (const host of ['r1.example', 'r2.example', 'r3.example']) {
     const out = await race(host);
