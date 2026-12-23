@@ -23,7 +23,8 @@ const USAGE = 'usage: leeway-mcp try [--yes | --no] [--json] [--keep]\n'
   + '  --yes    approve the payment that needs the owner (no prompt)\n'
   + '  --no     deny it (no prompt)\n'
   + '  --json   print the transcript as JSON\n'
-  + '  --keep   keep the throwaway state folder (ledger, approvals) and print its path';
+  + '  --keep   keep the throwaway state folder (ledger, approvals) and print its path\n'
+  + 'leeway-mcp try --gateway [--fast] [--json] [--keep]: one budget across two wallets behind the MCP gateway';
 const FLAGS = new Set(['--yes', '-y', '--no', '-n', '--json', '--keep', '--help', '-h']);
 const argv = process.argv.slice(2).filter((a, i) => !(i === 0 && a === 'try'));
 const bad = argv.filter((a) => !FLAGS.has(a));

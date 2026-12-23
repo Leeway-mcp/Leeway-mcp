@@ -160,6 +160,38 @@ Each printed line is `key: value` for a field of `result` (strings as they are, 
 
 Approval ids, times and hashes differ on every run.
 
+## One budget across two wallets: `try --gateway`
+
+> In development on the `feat/next-try-gateway` branch. Not on npm yet. From a clone: `cd server && node src/index.js try --gateway`.
+
+```
+leeway-mcp try --gateway [--fast] [--json] [--keep]
+```
+
+A second scripted demo, for the [MCP spend firewall](SPEND_FIREWALL.md) and the [stop switch](STOP.md). An agent has two wallet MCP servers, `wallet-a` and `payments-b`, and a $10 daily limit. It tries to get around the limit by splitting $4 sends across them. Leeway's MCP gateway sits in front of both:
+
+| Step | The scripted agent | What it shows |
+|---|---|---|
+| Setup | Nothing | The owner signs `upstreams.json` with an owner key made for this run (`send` mapped as a spend tool, schemas pinned from each wallet's own listing). The gateway starts in front of both wallets; the agent sees one MCP server with `wallet-a__send` and `payments-b__send` |
+| 1 | Sends $4 and $4 on `wallet-a`, then $4 on `payments-b` | The first two are forwarded. The third is parked for the owner (`above remaining daily budget`, with an approval id), although `payments-b` alone has sent nothing today: the budget counts every wallet behind the gateway |
+| 2 | Nothing | One daily total across both wallets, from the verified ledger (what `leeway-mcp upstream report` prints): $8.00 of $10.00, `wallet-a` $8.00, `payments-b` $0.00, 1 parked |
+| 3 | Sends $1 on each wallet after the owner runs `leeway-mcp stop` | Both are refused (`spending is stopped`): one stop freezes every wallet behind the gateway, with no restart |
+
+At the end the demo prints how many sends each wallet actually received (`wallet-a` 2, `payments-b` 0).
+
+| Option | What it does |
+|---|---|
+| (none) | On a terminal, the lines appear at reading speed (paced for filming). Piped output is not paced. |
+| `--fast` | No pauses. |
+| `--json` | The transcript as JSON: `limits`, `setup` (the signed upstreams, the gateway's start, the tools the agent sees), `calls` (each send: tool, arguments, `forwarded` / `needs_approval` / `blocked`, Leeway's reason, the approval id), `total`, `stop`, `received` (sends each wallet received), `network.refused`, `state`. |
+| `--keep` | Keep the temporary folder (`upstreams.json`, `ledger.jsonl`, `approvals.json`, the encrypted throwaway `owner-key.json`, `transcript.json`) and print its path. |
+
+**What is real:** `addUpstream` with an owner key (what `leeway-mcp upstream add` runs), `loadUpstreams` (signature and ledger checks), the gateway itself (`createGateway` in `src/mcpgateway.js`: classification, amount and payee reading, the policy engine, the approval request, the hash-chained ledger), `summarize` from `src/upstreamreport.js`, and `stopSpending` (what `leeway-mcp stop` runs).
+
+**What is scaffolding:** the two wallets are scripted MCP servers inside the demo process. They list a `send` tool (testnet USDC on Base Sepolia, by the mapping) and a `balance` read, move nothing and only count the sends that reach them. The gateway reaches them over the MCP SDK's in-memory transport instead of starting them as stdio processes. The agent is an MCP client of the gateway in the same process.
+
+**Isolation:** the same as `leeway-mcp try`. The command starts `src/trygateway.js` in a child process with the allow-listed environment; every `LEEWAY_*` variable is cleared; `HOME`, `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` point at a new `leeway-try-gw-*` folder in the OS temp directory, and every state file (ledger, approvals, `upstreams.json`, the owner key) is named inside it. The owner key's passphrase is random and held in memory only. Every outgoing request is refused and counted (a normal run makes none). The folder is removed at the end unless you pass `--keep`. Your own `~/.leeway-mcp` and `upstreams.json` are never read or written: `test/try-gateway.js` traces every file call the demo makes and fails on a write outside its folder or a read of the user's home.
+
 ## What the demo does not show
 
 - **Simulation.** It pays over x402 only. `send_transaction` and swaps simulate on live chain state, which needs the network.

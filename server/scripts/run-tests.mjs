@@ -214,6 +214,7 @@ export const STEPS = [
   "node test/testnet-canary.js",
   "node test/approval-pattern.js",
   "node test/try.js",
+  "node test/try-gateway.js",
   "node test/new.js",
   "node test/template-x402-agent.js",
   "node test/template-mcp-budget.js",
