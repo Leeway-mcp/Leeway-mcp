@@ -14,7 +14,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, recordEvent, GUARD_CLASSES, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
+import { record, markSent, recordEvent, GUARD_CLASSES, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
 import { X402_NETWORKS } from './x402-networks.js';
@@ -1193,13 +1193,20 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // Once the signed authorization has left this process, the merchant can settle it until it expires, whatever it
   // answers. So the spend is recorded whether or not the response looks paid: a merchant that answers "failed" and
   // settles anyway cannot make payments invisible to the limits. upto: always recorded at the authorised maximum.
+  const spendArgs = (note) => ({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: x402Meta });
+  // The reservation becomes a sent one before the authorization leaves: it no longer lapses, and if this process never
+  // records the outcome the spend reaches the ledger from it (policy.js markSent). When it cannot be written, nothing is sent.
+  try { g.claim = markSent(spendArgs(`authorization sent; its outcome was not recorded by the paying process (valid until ${validUntil})`)); } catch (e) {
+    try { releaseClaim(g.claim); } catch { /* it lapses: nothing was sent */ }
+    return { status: 'failed', reason: `the payment could not be marked as sent in the ledger state (${broadcastReason(e).slice(0, 160)})`, note: `nothing was sent to the merchant${pull ? ' (the pulled USDC stays in the agent wallet; reconciliation shows it)' : ''}; retry${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
+  }
   // Recorded exactly once, whatever happens from here on: a merchant answer that cannot be read (a crafted receipt, a
   // reset body, a thrown error) never skips the record (Round 1, report 13). The finally below is the backstop.
   let recorded = false;
   const spent = (note) => {
     if (recorded) return;
     recorded = true;
-    record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: x402Meta });
+    record(spendArgs(note));
   };
   const common = { protocol: 'x402', scheme: option.scheme, amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
   try {
@@ -1375,13 +1382,19 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
   // the signed authorization leaves this process now: whatever the merchant answers, it can settle it until validUntil
   const realm = /^[A-Za-z0-9.:_-]{1,64}$/.test(f.realm) ? ` realm ${f.realm}` : '';
   let settlement = 'unknown';
+  const spendArgs = (note) => ({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement } });
+  // the reservation becomes a sent one before the credential leaves (policy.js markSent); when it cannot be written, nothing is sent
+  try { g.claim = markSent(spendArgs(`authorization sent; its outcome was not recorded by the paying process (valid until ${validUntil})`)); } catch (e) {
+    try { releaseClaim(g.claim); } catch { /* it lapses: nothing was sent */ }
+    return { status: 'failed', reason: `the payment could not be marked as sent in the ledger state (${broadcastReason(e).slice(0, 160)})`, protocol: 'mpp', note: `nothing was sent to the merchant; retry${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }) };
+  }
   // Recorded exactly once, before anything of the paid response's body is read (Round 1, report 14): a body that resets
   // or stalls after the headers only loses the content, never the spend. The finally below is the backstop.
   let recorded = false;
   const spent = (note) => {
     if (recorded) return;
     recorded = true;
-    record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement } });
+    record(spendArgs(note));
   };
   const common = { protocol: 'mpp', method, intent: 'charge', challenge_id: f.ref, amount_usd: usd, charged_usd: usd, network: chain, pay_to: recipient, valid_until: validUntil, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...(capped && { note: `the challenge expires at ${new Date(f.expiresMs).toISOString()}; the authorization was signed for 300 s only (validBefore ${validUntil}), Leeway never widens its window` }) };
   try {
