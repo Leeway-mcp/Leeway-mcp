@@ -2218,9 +2218,10 @@ switch (cmd) {
   }
   case 'help':
     if (helpFor === 'team' && argv[1] === 'sign') { console.log(TEAM_SIGN_USAGE); break; }
-    if (helpFor === 'session' || helpFor === 'sessions') { console.log(sessionUsage()); console.log('docs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs'); break; }
-    if (helpFor && usageFor(helpFor)) { console.log(usageFor(helpFor)); console.log('docs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs'); break; }
-    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`), 'leeway-mcp <command> --help shows the usage of one command.'].join('\n'));
+    // one command: its usage lines, then what it does, its options, its exit codes and its page (clihelp.js; P4-4)
+    if (helpFor === 'session' || helpFor === 'sessions') { console.log((await import('./clihelp.js')).helpBlock('session', sessionUsage())); break; }
+    if (helpFor && usageFor(helpFor)) { console.log((await import('./clihelp.js')).helpBlock(helpFor, usageFor(helpFor)) ?? `${usageFor(helpFor)}\ndocs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs`); break; }
+    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`), 'leeway-mcp <command> --help shows what one command does, its options and its exit codes.', 'exit codes: 0 done · 1 failed or refused · 2 a usage error · some commands add their own (docs/EXIT_CODES.md)'].join('\n'));
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
     break;
   case 'http':
