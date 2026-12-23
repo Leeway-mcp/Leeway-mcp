@@ -33,6 +33,7 @@ export const STEPS = [
   "node test/r1-denylist-subdomains.js",
   "node test/allowlist-micro.js",
   "node test/round1-party-budget.js",
+  "node test/rt154-mandate-party-budget.js",
   "node test/equities.js",
   "node test/round1-equities.js",
   "node test/execution.js",
