@@ -2634,9 +2634,12 @@ export function record(args) {
     return out;
   } catch (e) {
     // record() runs after the money moved: neither a busy lock (red team AE) nor a ledger that cannot be written now (a
-    // disk error, a full disk, a file another program holds: Round 1, report 37) loses it. The spend goes to the journal,
-    // where it counts until the next lock holder moves it into the ledger. Only when the journal cannot be written
-    // either does record() throw (a sent reservation then keeps counting and becomes the spend later: markSent).
+    // disk error, a full disk, a file another program holds: any system error, one with a code; Round 1, report 37) loses
+    // it. The spend goes to the journal, where it counts until the next lock holder moves it into the ledger. Only when
+    // the journal cannot be written either does record() throw (a sent reservation then keeps counting and becomes the
+    // spend later: markSent). An entry the ledger refuses as it is (no code: one that fits only by cutting a field that
+    // decides what it counts against, pre-release P3-8) is refused here as before, as the journal drain refuses it.
+    if (!e?.code) { if (sentHere.has(claim)) sentHere.set(claim, 'unrecorded'); throw e; }
     try {
       const out = journalSpend(spec);
       sentHere.delete(claim);
