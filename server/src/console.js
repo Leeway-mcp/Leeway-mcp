@@ -634,7 +634,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const envProxy = Object.entries(env).some(([k, v]) => (k.toUpperCase() === 'NODE_USE_ENV_PROXY' && String(v ?? '').trim() && String(v).trim() !== '0') || (k.toUpperCase() === 'NODE_OPTIONS' && /--use-env-proxy\b/.test(String(v ?? ''))));
     const found = Object.entries(env).filter(([k, v]) => netTrustRisk(k, v) && (!/^(HTTPS?|ALL)_PROXY$/i.test(k) || envProxy)).map(([k, v]) => `${k}=${/^(HTTPS?|ALL)_PROXY$/i.test(k) ? showUrl(String(v)) : String(v).slice(0, 80)}`);
     if (envProxy && !found.some((x) => /^NODE_USE_ENV_PROXY=/i.test(x))) found.push('NODE_OPTIONS --use-env-proxy');
-    if (found.length) warn('network trust', `${found.join(' · ')}: another machine can read and answer what Leeway sends to the Telegram owner chat, the RPCs and the merchants`, 'if you did not set these yourself (a proxy or certificate your network requires), something else did (an agent, or a repository you cloned): remove them from the MCP client config env and restart the client; see docs/AGENT_PROOF.md');
+    // TLS checks off is a ✗ (exit 1): every connection can be answered by anyone on the path; the server still starts
+    // (owner decision on red team 1.9.0 pass 2, F1), and setup removes the key by default
+    const tlsOff = Object.entries(env).some(([k, v]) => k.toUpperCase() === 'NODE_TLS_REJECT_UNAUTHORIZED' && String(v ?? '').trim() === '0');
+    if (found.length) (tlsOff ? bad : warn)('network trust', `${found.join(' · ')}: another machine can read and answer what Leeway sends to the Telegram owner chat, the RPCs and the merchants`, 'if you did not set these yourself (a proxy or certificate your network requires), something else did (an agent, or a repository you cloned): remove them from the MCP client config env and restart the client; see docs/AGENT_PROOF.md');
   }
   if (hook) {
     // the sender's own checks (outbound.js): https, a public host, no credentials in the URL

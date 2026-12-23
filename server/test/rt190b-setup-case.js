@@ -82,7 +82,12 @@ check('keptRisk: NODE_TLS_REJECT_UNAUTHORIZED=1 (checks on) is not named', !kept
   const base = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LEEWAY_|NODE_TLS|NODE_EXTRA|NODE_USE_ENV|HTTPS?_PROXY|ALL_PROXY)/i.test(k))), HOME: dh, USERPROFILE: dh, APPDATA: path.join(dh, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(dh, 'AppData', 'Local'), LEEWAY_CONFIG: 'none', LEEWAY_EXECUTION: 'off', LEEWAY_RADAR: 'off' };
   const doc = (extra) => { const r = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...base, ...extra }, encoding: 'utf8', timeout: 120000 }); return r.stdout + r.stderr; };
   const planted2 = doc({ NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:9' });
-  check('doctor: a network trust row names TLS checks off and the proxy', /! network trust .*NODE_TLS_REJECT_UNAUTHORIZED=0/.test(planted2) && /HTTPS_PROXY=http:\/\/127\.0\.0\.1:9/.test(planted2), planted2.split('\n').filter((l) => /network|TLS/i.test(l)).join('\n'));
+  check('doctor: a network trust row names TLS checks off and the proxy', /✗ network trust .*NODE_TLS_REJECT_UNAUTHORIZED=0/.test(planted2) && /HTTPS_PROXY=http:\/\/127\.0\.0\.1:9/.test(planted2), planted2.split('\n').filter((l) => /network|TLS/i.test(l)).join('\n'));
+  // F1 (owner decision): TLS checks off is ✗ and doctor exits 1; an extra certificate authority alone stays a warning
+  const rTls = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...base, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, encoding: 'utf8', timeout: 120000 });
+  check('doctor: NODE_TLS_REJECT_UNAUTHORIZED=0 alone is a ✗ network trust row, exit 1', /✗ network trust .*NODE_TLS_REJECT_UNAUTHORIZED=0/.test(rTls.stdout + rTls.stderr) && rTls.status === 1, `exit ${rTls.status}`);
+  const ca = doc({ NODE_EXTRA_CA_CERTS: path.join(dh, 'ca.pem') });
+  check('doctor: an extra certificate authority alone is a ! network trust row', /! network trust .*NODE_EXTRA_CA_CERTS=/.test(ca) && !/✗ network trust/.test(ca), ca.split('\n').filter((l) => /network/.test(l)).join('\n'));
   const clean = doc({ HTTPS_PROXY: 'http://127.0.0.1:9' });
   check('doctor: no network trust row for a proxy Node\'s fetch does not use (no NODE_USE_ENV_PROXY)', !/network trust/.test(clean), clean.split('\n').filter((l) => /network/.test(l)).join('\n'));
 }
