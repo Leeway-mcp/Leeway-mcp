@@ -315,7 +315,9 @@ const mandateEndedSeen = new Set();
 // count of micro-payments (for the allowance in force); otherwise the window's entries are scanned from the first
 // candidate.
 const ALL_AGENTS = Symbol('all agents');
-const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), mono: true, micro: null, mp: null });
+const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), byParty: new Map(), mono: true, micro: null, mp: null });
+// the parties of a spend other than its counterparty (x402 pay-to, traced recipients, spenders: the action's parties)
+const partiesOf = (e) => (Array.isArray(e?.action?.parties) ? [...new Set(e.action.parties.filter((x) => typeof x === 'string' && x && x !== e.counterparty))] : []);
 const isMicro = (e, micro) => e.valueUsd > 0 && e.valueUsd <= micro;
 // a spend the policy let through on its own: no owner approval, grant, session or intent mandate covered it (what
 // LEEWAY_MICRO_DAILY_USD caps; 1.5.3). Counted whatever the micro-allowance is now: lowering the allowance must not empty
@@ -337,6 +339,7 @@ function addToSlot(s, e) {
   if (s.mp) s.mp.push(s.mp[s.mp.length - 1] + (isMicro(e, s.micro) ? 1 : 0));
   s.sum += e.valueUsd;
   if (e.counterparty) s.byCp.set(e.counterparty, (s.byCp.get(e.counterparty) ?? 0) + e.valueUsd); // raw; stateAt rounds once
+  for (const p of partiesOf(e)) s.byParty.set(p, (s.byParty.get(p) ?? 0) + e.valueUsd); // LEEWAY_COUNTERPARTY_LIMITS on parties
 }
 function addDayAgg(c, e) {
   let d = c.dayAgg.get(e.day);
@@ -2225,6 +2228,11 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   if (s) for (const [k, v] of s.byCp) byCounterparty[k] = v;
   for (const e of pendingToday) if (e.counterparty) byCounterparty[e.counterparty] = (byCounterparty[e.counterparty] ?? 0) + e.valueUsd;
   for (const k of Object.keys(byCounterparty)) byCounterparty[k] = round(byCounterparty[k]); // summed raw, rounded once
+  // what reached an address or host as a party of a spend (not its counterparty) today: LEEWAY_COUNTERPARTY_LIMITS
+  const byParty = {};
+  if (s?.byParty) for (const [k, v] of s.byParty) byParty[k] = v;
+  for (const e of pendingToday) for (const p of partiesOf(e)) byParty[p] = (byParty[p] ?? 0) + e.valueUsd;
+  for (const k of Object.keys(byParty)) byParty[k] = round(byParty[k]);
   // the rolling 60-minute window: entries of this day and the day an hour ago whose time is in (t - 1 h, t]
   const lo = t - HOUR_MS;
   let transactions = 0, microPayments = 0;
@@ -2249,7 +2257,7 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   let microSpent = s ? ownMicroSum(s) : 0;
   for (const e of pendingToday) if (isMicro(e, policy.microAllowanceUsd)) microSpent += e.valueUsd;
   return {
-    day, byCounterparty,
+    day, byCounterparty, byParty,
     spentUsd: round(spent),
     microSpentUsd: round(microSpent),
     lastHour: { transactions, microPayments },
@@ -2480,9 +2488,16 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
     else if (A && micro && valueUsd > 0 && la.lastHour.microPayments >= A.maxMicroPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
     if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`, 'velocity'); }
     else if (A && la.lastHour.transactions >= A.maxTxPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxTxPerHour} transactions in the last hour`, 'velocity'); }
-    const cap = who ? policy.counterpartyLimits[who] : undefined;
-    const spentWho = l.byCounterparty[who] ?? 0;
-    if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`, 'counterparty_budget');
+    // LEEWAY_COUNTERPARTY_LIMITS: a daily budget for an address or host counts what reached it today as the counterparty
+    // or as a party of a spend (an x402 pay-to, a token recipient, a spender), and applies when it is either one now, as the
+    // denylist and the policy file's party rules do (red team round 1, 87)
+    const spentOn = (x) => round((l.byCounterparty[x] ?? 0) + (l.byParty?.[x] ?? 0));
+    for (const x of new Set([who, ...parties.map(normCounterparty)])) {
+      const cap = x ? policy.counterpartyLimits[x] : undefined;
+      if (cap == null) continue;
+      const spentX = spentOn(x);
+      if (spentX + valueUsd > cap) ask(`above daily budget for ${x} ($${spentX.toFixed(2)} of $${cap})`, 'counterparty_budget');
+    }
     if (microOk && decision === 'allow' && !reputationUnavailable) {
       reasons.push(valueUsd === 0 ? `moves no priced value (counts toward the limit of ${policy.maxTxPerHour} transactions per hour)` : `within micro-payment allowance ($${policy.microAllowanceUsd})`);
     } else if (!microOk) {

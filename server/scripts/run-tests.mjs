@@ -26,6 +26,7 @@ export const STEPS = [
   "node test/smoke.js",
   "node test/policy.js",
   "node test/allowlist-micro.js",
+  "node test/round1-party-budget.js",
   "node test/equities.js",
   "node test/round1-equities.js",
   "node test/execution.js",
