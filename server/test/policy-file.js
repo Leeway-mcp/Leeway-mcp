@@ -455,7 +455,7 @@ const cli = (args, env = {}) => spawnSync(process.execPath, ['src/index.js', 'po
     const named = tt.when.asset.filter((a) => a !== 'native');
     check('example team-treasury: the stablecoins-only description names each asset it refuses and says other tokens are not refused', named.every((a) => tt.description.toLowerCase().includes(a)) && /any other token is not/i.test(tt.description) && !/volatile tokens are refused/.test(tt.description), tt.description);
   }
-  for (const ex of ['conservative', 'x402-api-agent', 'trading-agent', 'team-treasury', 'signed-merchants']) {
+  for (const ex of ['conservative', 'x402-api-agent', 'trading-agent', 'team-treasury', 'team-treasury-stablecoins', 'signed-merchants']) {
     const r = cli(['test', path.join(examples, 'tests', ex), '--policy', path.join(examples, `${ex}.json`)]);
     check(`example ${ex}: its fixture cases pass`, r.status === 0, r.stdout.split('\n').filter((l) => l.startsWith('✕')).join(' | ') + r.stderr);
   }

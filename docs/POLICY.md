@@ -529,6 +529,7 @@ repository):
 | [`x402-api-agent.json`](../examples/policies/x402-api-agent.json) | An agent that only pays for APIs: x402 only, USDC on Base, a per-call and daily budget for known APIs, a hard daily ceiling |
 | [`trading-agent.json`](../examples/policies/trading-agent.json) | A trading agent next to Parity Guard: swaps on Base only, slippage capped at 1% (review above 0.5%), per-trade and daily budget, tokenized stocks only during the US session and never at weekends |
 | [`team-treasury.json`](../examples/policies/team-treasury.json) | A treasury paying known vendors in stablecoins: no native coin or the usual volatile tokens (a list by name: other tokens are not refused), no trading, no contract calls, vendor budgets, business hours, a hard ceiling |
+| [`team-treasury-stablecoins.json`](../examples/policies/team-treasury-stablecoins.json) | The same treasury as a version 2 file that moves only the listed USDC and USDT contracts, on Base or Ethereum (`asset` `not_in` by address: any other token, or a token named only by symbol, is refused) |
 
 ```bash
 leeway-mcp policy test examples/policies/tests/trading-agent --policy examples/policies/trading-agent.json

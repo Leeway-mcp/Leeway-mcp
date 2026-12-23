@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "description": "Team treasury, stablecoins only: like team-treasury.json, but a transfer moves only the listed USDC and USDT contracts, on Base or Ethereum. A token named only by symbol is unknown and refused. Review changes to this file like code (put leeway.policy.json under CODEOWNERS).",
+  "rules": [
+    {
+      "name": "stablecoins-only",
+      "description": "A transfer moves USDC or USDT by contract address (Ethereum USDC and USDT, Base USDC); any other asset is refused",
+      "when": { "action": "transfer", "asset": { "not_in": ["0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xdac17f958d2ee523a2206206994597c13d831ec7", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "base-and-ethereum-only",
+      "description": "The addresses above are the Base and Ethereum contracts: a transfer on another chain is refused",
+      "when": { "action": "transfer", "chain": { "not_in": ["base", "ethereum"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "no-trading",
+      "description": "The treasury agent does not trade or pay paywalls",
+      "when": { "action": ["swap", "x402"] },
+      "effect": "deny"
+    },
+    {
+      "name": "vendors",
+      "description": "Known vendor addresses: up to $2,000 a payment and $5,000 a day before a second look",
+      "when": { "action": "transfer", "counterparty": ["0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 2000, "daily_usd": 5000, "over": "needs_approval" }
+    },
+    {
+      "name": "contract-calls",
+      "description": "The treasury does not call contracts (revoking an allowance is still possible)",
+      "when": { "action": "contract_call" },
+      "effect": "deny"
+    },
+    {
+      "name": "treasury-ceiling",
+      "description": "Nothing above $10,000 in one payment, whoever approves",
+      "when": { "usd": { "min": 10000.01 } },
+      "effect": "deny"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports 
 - Fixed an issue in how the approver CLI talks to team servers older than 1.0.2; such a server is now refused with a request to update it (GHSA-cxh3-g943-3443, Radenlingga).
 - Deprecated: team servers still accept version 1 approver request signatures in this release, log a warning for each approver that uses one and show it in `doctor`; from 1.10 they are refused (update leeway-mcp on every approver's machine; GHSA-cxh3-g943-3443, Radenlingga).
 - Added `LEEWAY_TEAM_HOST` (team server environment only): the host approvers use; when set, the server checks approver request signatures against it, and `doctor` warns while it is unset on a listener that is not this machine (GHSA-59vv-2cfp-vv5h, Radenlingga).
+- Added the example policy `examples/policies/team-treasury-stablecoins.json` (version 2): the team treasury that moves only the listed USDC and USDT contracts, on Base or Ethereum (GHSA-jfrx-43hh-pp6x, Radz91).
 
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
