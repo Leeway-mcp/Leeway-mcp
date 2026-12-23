@@ -492,6 +492,9 @@ function appendRecord(r, file = ownerStateFile) {
 // or `upstream add` before the first gateway start put an install with no key under the default limits, and the
 // gateway's own adoption did the same at its first start). With an owner key the narrower 1.8.0 rule below decides.
 const SETUP_KINDS = new Set(['agent_added', 'agent_disabled', 'agent_token_revoked', 'upstream_changed', 'upstreams_adopted']);
+// The stop switch (policy.js stopSpending / resumeSpending) counts like them: anyone may stop, and a stop written before
+// the first start (`leeway-mcp stop`, Telegram /stop) says nothing about a server having started on this ledger
+const STOP_KINDS = new Set(['spend_stop', 'spend_resume']);
 const ledgerHasLines = () => { try { return fs.statSync(ledgerLog).size > 0; } catch { return false; } };
 /** Whether the ledger holds an entry other than the setup records above (an unreadable line counts: fail closed). */
 const ledgerEntries = () => {
@@ -500,7 +503,7 @@ const ledgerEntries = () => {
     return forEachLedgerLine(ledgerLog, '', (l) => {
       if (!l.trim()) return false;
       let k; try { k = JSON.parse(l)?.kind; } catch { return true; }
-      return !SETUP_KINDS.has(k);
+      return !SETUP_KINDS.has(k) && !STOP_KINDS.has(k);
     });
   } catch { return true; }
 };
@@ -998,8 +1001,10 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     // with an owner key, the 1.8.0 first-run exemption (owner-signed upstream records, agent records); without one, the
     // 1.9.0 rule (setup records never make the ledger used)
     const keyed = cur?.owner?.mode === 'key';
-    const exempt = keyed && ledgerHasLines() ? ownerRecordsOnly(cur) : null;
-    const used = keyed ? ledgerHasLines() && !exempt : ledgerEntries();
+    // with a key, a ledger holding only stop switch entries is a new one too (no setup record to exempt: no NOTE)
+    const stopsOnly = keyed && ledgerHasLines() && ((r) => Boolean(r) && !(r.upstream.length + r.agents) && r.stops === r.through)(ledgerOnlySetupRecords());
+    const exempt = keyed && ledgerHasLines() && !stopsOnly ? ownerRecordsOnly(cur) : null;
+    const used = keyed ? ledgerHasLines() && !exempt && !stopsOnly : ledgerEntries();
     const notPre152 = used ? pre152Why(ownerFileMissing) : 'unused';
     const upgraded = used && notPre152 == null;
     anchoredNow = true;

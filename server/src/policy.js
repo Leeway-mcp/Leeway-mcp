@@ -2501,13 +2501,17 @@ export function ledgerUpstreams() {
  * of the last entry (every entry up to it is a setup record). ownerstate.js: a
  * first start after `upstream add` (or `agents add`, 1.9.0) on a fresh install anchors on such a ledger without the "ledger
  * that already has entries" alarm (review 180c, P3-3), when its upstream records are all the owner's signed records.
+ * Stop switch entries (`spend_stop`, `spend_resume`: `stops`, how many) count with them: anyone may stop, and a stop
+ * written before the first start (`leeway-mcp stop`, Telegram /stop) is no sign that a server ever started on this ledger
+ * (integration of the stop switch with 1.9.0: such a stop must not put a new install on probation).
  * sync(), never ledgerRewind(): called from inside the lock (see appendEntry).
  */
 export function ledgerOnlySetupRecords() {
   const c = sync();
-  if (!c.chainOk || !c.lines || c.pend || c.vN !== c.lines || c.upstreamLog.length + c.agentSetup !== c.lines) return null;
+  const stops = c.stops.length + c.resumes.length;
+  if (!c.chainOk || !c.lines || c.pend || c.vN !== c.lines || c.upstreamLog.length + c.agentSetup + stops !== c.lines) return null;
   if (rewindOf(c, readMark()).rewound) return null;
-  return { upstream: c.upstreamLog, agents: c.agentSetup, through: c.lines };
+  return { upstream: c.upstreamLog, agents: c.agentSetup, stops, through: c.lines };
 }
 /**
  * Owner-only (upstreams.js addUpstream, removeUpstream, adoptUpstreams, and the one adoption at the first load after the

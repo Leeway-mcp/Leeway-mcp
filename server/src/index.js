@@ -760,8 +760,9 @@ switch (cmd) {
   }
   case 'watch': {
     // read-only (docs/WATCH.md): never writes, never takes the ledger lock. The limits shown are those a server on this
-    // state folder holds: the owner state is read (never written) and applied in memory, as a server does at start
-    try { applyOwnerState(evaluateOwnerState()); } catch { /* the limits from the environment; doctor reports the owner state */ }
+    // state folder holds: the owner state is read (never written) and applied in memory, as a server does at start, with
+    // its trust (1.9.0): on probation the bound the server enforces, not the limits set in the environment
+    try { applyOwnerStateWithTrust(evaluateOwnerState()); } catch { /* the limits from the environment; doctor reports the owner state */ }
     const { watchMain } = await import('./watch.js');
     process.exitCode = await watchMain(argv.slice(1));
     break;
