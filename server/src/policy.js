@@ -3109,7 +3109,8 @@ function writeGrants(grants) {
 // In-flight spends under a grant: claimed by the executor right before signing, released by record()
 // (or releaseClaim() when the spend fails). Claims live in a file next to the ledger and are only written
 // under the ledger lock, so two processes sharing one ledger (stdio + HTTP) cannot both reserve the last
-// of a grant's room. A claim never released lapses after 10 min.
+// of a grant's room. A claim never released lapses after 10 min, except a sent one (markSent, 1.5.4: its authorization
+// left the process): that one never lapses, and becomes its ledger spend if no record() ends it (convertSent).
 const claimsFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.claims.json');
 const CLAIM_MS = 10 * 60 * 1000;
 // The claims file: the open reservations (`claims`) and the ids of sent reservations already converted into their
