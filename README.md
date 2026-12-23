@@ -25,6 +25,8 @@
 
 <br />
 
+> **New in 1.9.0: the owner goes first.** Run `npx -y leeway-mcp setup` yourself, before the agent has a shell: it creates your owner key and pins it in your MCP client configs. `leeway-mcp stop` freezes every spend at once; `leeway-mcp watch` shows each decision live. Available from 1.9.0: [release notes](docs/releases/v1.9.0.md).
+
 ## Give your agent a wallet with limits in 5 minutes
 
 ```bash
