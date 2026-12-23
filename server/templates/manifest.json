@@ -6,13 +6,13 @@
     "leeway-mcp.d.ts": "be63c00245bccf0fdd718ac00c00b0b575b7a06cc7c268882cf61e5888b9ea9c",
     "leeway-x402.ts": "db116991f4f92a70fd152fe475ffc29a34b8feb29320dcc71f7ef890c2bd2f8d",
     "leeway.config.env": "0a46d615828867a65c14fd6223f1e08e1d8c276ba4359904089eef72da4c6406",
-    "leeway.ts": "61bb9ade3f3a852b87901a10d3cf366cc3ca693c13b1ab4c689e3739422c76d7",
+    "leeway.ts": "4cafe5b31efd1bd8c4b2840e6f6982e938e713d41a710b39afecaf8138e50457",
     "offline.mjs": "23cf3bed16d9c70f351708a56285fcdab39c4671e415f7f363bb400d99f972d5",
     "owner.ts": "36d08ebc4ef1532d0034b6f555d39a9d5ed5de1c771a21761b802bd2aad3e779",
     "package.json": "afb5b97067e16d198facb96d22b8938f818c314a4e87a2472bc6f1f0bbec55ca",
     "paid-server.ts": "23524618749d2a3197b30c468c64002ba2f462a7240d751f1b16a3dd166f0dc5",
     "settings.ts": "709ab5dde2fc24e9ac2b8e942fe5ac4ae1e7ea2025283830f9b9ddd76545478c",
-    "test/run.ts": "e7fa89d802f9f21050af5aedbac3d79e25a2af8443088a58797f22c61790ef25",
+    "test/run.ts": "d5478680d641e6b266c778c29693eef75131803ef1afae751cb91397084af84f",
     "tsconfig.json": "7b75875c32cdd982f1cc620c4ebfa6f0c8bf551a722e8856f6470d5f6700b1b4"
   },
   "mcp-budget": {
@@ -22,7 +22,7 @@
     "_mcp.json": "011d5fc386d0596423f2a21c2aeededa260e27f8893edea1ab2b99413bbd4d68",
     "_vscode/mcp.json": "9269729323cc279b8c7cf2a765b2cbdbeee00778246061bd8fe08601b22323d1",
     "budget.json": "6a96c95d18eaf02ab6fe08ce2ffaf5ef6e671075964009c0f433b125c608c2e1",
-    "check.mjs": "993c12be8e0f68c8935c4ed7fd29bd5b7ba77df8e448b7a28b926c06b678d2b2",
+    "check.mjs": "c88160cf2d319f50e4ff567edbc21985bb9ae101bae1762719bc2b07e9f4e4a1",
     "package.json": "602764c8f7a80493493a121c0c3832898a19459f46f0b0570a52778a2c837b0f"
   },
   "pydantic-ai": {
@@ -30,7 +30,7 @@
     "_gitignore": "aa1e6f6326cdd6fef8eac9c6c577c28dbee74cac191b93dd67ead32184bdbafd",
     "agent.py": "9ba0dc2c5f52085ca70a68747b7ea4f34c0a096ae9c379148facf9d91959ded4",
     "leeway.config.env": "0a46d615828867a65c14fd6223f1e08e1d8c276ba4359904089eef72da4c6406",
-    "leeway_setup.py": "3da38b657cda686b83a6b1fe9663b244100ab3921e1077e5003946b91f338244",
+    "leeway_setup.py": "0436635b45d7492725e85f4e27b9eb103256a094f95c23f162a05f1f95dd39a7",
     "merchant.py": "655f11e57342e262328135a52b691751eb5b100b5e9b69a838b15ebe6eb85e26",
     "offline.mjs": "7ba621a5c4c16d18230fcda661ca7b6ccbc13acacd26b5f42a4bb40a6d138ce8",
     "owner.py": "5ee5282a9d5d019a0eb4353dc804b1a114fe160755e4c5df51c68334787db493",
@@ -46,7 +46,7 @@
     "agent.ts": "ba9d362144186edef288744e10bdf5f233ab8c2ba45952d14fcfa5c1d606c639",
     "leeway-mcp.d.ts": "f7535147255763d7f01012258ef4b60c66bf91a38adbd2504ab8e4f96e39b331",
     "leeway.config.env": "0a46d615828867a65c14fd6223f1e08e1d8c276ba4359904089eef72da4c6406",
-    "leeway.ts": "9b9768acabe3060618cb762434a71fca5cd2371d7ad4e1bce46177826e1985aa",
+    "leeway.ts": "58f618cba61ae656b17f567a90989d74bbb0438e466618e6595d784063e5216a",
     "merchant.ts": "8db89fd2ecde106cba677c4ee8c348ce469776c54c91a7f44478a79a501e753e",
     "offline.mjs": "7ba621a5c4c16d18230fcda661ca7b6ccbc13acacd26b5f42a4bb40a6d138ce8",
     "owner.ts": "36d08ebc4ef1532d0034b6f555d39a9d5ed5de1c771a21761b802bd2aad3e779",

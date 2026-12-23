@@ -25,7 +25,7 @@ Works with any wallet that injects an EIP-1193 provider (MetaMask, Rabby, Coinba
 
 Verdicts: **Looks safe**, **Review carefully**, **Do not sign**, **Will fail** (the node ran the transaction and it reverted), **Could not check** (network error, timeout or RPC rate limit: never reported as *Will fail* or as safe; you decide, and it is kept in the popup history). You always make the final call: *Reject* returns the standard EIP-1193 `4001 User rejected` error to the site; *Continue to wallet* (labelled *Sign anyway* on a red *Do not sign* / *Will fail* card) hands the request to your wallet unchanged.
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Base Sepolia, Sepolia. Requests on other chains go to the wallet unchecked, with a notice, except EIP-7702 delegations, which are checked on any chain.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, HyperEVM, Elysium, Base Sepolia, Sepolia, Elysium testnet. On HyperEVM the public RPC does not support `eth_simulateV1`, so asset changes there are not traced and Guard asks you to review. Requests on other chains go to the wallet unchecked, with a notice, except EIP-7702 delegations, which are checked on any chain.
 
 ## Privacy
 

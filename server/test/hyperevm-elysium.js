@@ -170,7 +170,7 @@ check('HYPE resolves to the native coin on hyperevm', (await resolveToken(ctx, '
   for (const l of wide.filter((x) => x.chains.includes('polygon-amoy'))) check(`${l.f} (${l.rule}) names elysium-testnet next to the other testnets`, l.chains.includes('elysium-testnet'));
   const env = { ...process.env, LEEWAY_CONFIG: 'none' };
   const t = spawnSync(process.execPath, ['src/index.js', 'policy', 'test', path.join(repo, 'examples', 'policies', 'templates', 'testnet-only')], { cwd: root, encoding: 'utf8', env, timeout: 60000 });
-  check('testnet-only template: every case passes (HyperEVM and Elysium refused, Elysium testnet allowed)', t.status === 0 && /11/.test(t.stdout + t.stderr), (t.stdout + t.stderr).trim().split('\n').slice(-2).join(' | '));
+  check('testnet-only template: every case passes (HyperEVM and Elysium refused, Elysium testnet allowed)', t.status === 0 && /all 11 policy cases passed/.test(t.stdout + t.stderr), (t.stdout + t.stderr).trim().split('\n').slice(-2).join(' | '));
 }
 
 /* ---------------- doctor: the HyperEVM simulation gap (offline: the chain stub blocks every real host) ---------------- */
@@ -182,6 +182,7 @@ check('HYPE resolves to the native coin on hyperevm', (await resolveToken(ctx, '
   check('doctor with hyperevm enabled warns that the public RPC does not simulate', /! hyperevm\s+the public RPC does not support eth_simulateV1; contract calls will always need a human/.test(pub) && /LEEWAY_RPC_HYPEREVM can point at a node/.test(pub), pub.split('\n').find((l) => /hyperevm/.test(l) && /simulate/.test(l))?.trim());
   const ovr = doctor({ LEEWAY_RPC_HYPEREVM: 'https://999.fork.test/' });
   check('...and not when LEEWAY_RPC_HYPEREVM points elsewhere (the override is probed: chain id 999)', !/! hyperevm\s+the public RPC/.test(ovr) && /✓ rpc hyperevm\s+chainId 999/.test(ovr), ovr.split('\n').find((l) => /rpc hyperevm/.test(l))?.trim());
+  check('...with an override, a notice that the node must answer eth_simulateV1 for contract calls to be checked', /✓ hyperevm\s+LEEWAY_RPC_HYPEREVM is set: contract calls are checked only if that node answers eth_simulateV1/.test(ovr));
 }
 
 /* ---------------- the Claude plugin skill lists every chain name ---------------- */

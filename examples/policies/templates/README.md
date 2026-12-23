@@ -142,7 +142,7 @@ For several agents sharing one wallet in multi-agent mode (`LEEWAY_AGENTS_FILE`)
 - Who does what (replace the ids with your registry's): only `buyer` pays APIs, only `trader` swaps, `research` never
   spends anything with a USD value. An action whose agent is unknown is refused by these rules (fail closed).
 - Pools: x402 payments $25 a day, swaps $80 a day across all agents, then the owner decides.
-- Base and the testnets only; contract calls and permits ask; signatures refused.
+- Base, Base Sepolia, Sepolia and Polygon Amoy only; contract calls and permits ask; signatures refused.
 - In single-agent mode the acting agent is `_single`, so x402 and swaps are refused there: this template is for
   multi-agent mode. The registry's per-agent limits, tools and allow-lists still apply on top
   ([MULTI_AGENT.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/MULTI_AGENT.md)).
