@@ -238,8 +238,11 @@ check('process B pays $3: its write trips it, counting A\'s spend too ($6.00 in 
 const pC = runP(envK, `out.d = P.evaluate({ valueUsd: 0.2, merchant: 'shop.example' }); out.r = P.resumeSpending({ signer: null, by: 'agent' }); out.s = P.spendStop();`);
 check('process C (the agent\'s): refused, and its unsigned resume is refused (an owner key is configured)', pC.d?.decision === 'deny' && pC.d?.stopped?.by === 'breaker' && pC.r?.resumed === false && pC.s?.by === 'breaker', JSON.stringify(pC).slice(0, 240));
 appendByHand(dirK, { at: new Date().toISOString(), day: new Date().toISOString().slice(0, 10), kind: 'spend_resume', upTo: kStop.seq, upToHash: kStop.hash, by: 'cli' });
-const stillStopped = () => cli(envK, 'stop', '--status').status === 3;
-check('an unsigned resume appended by hand lifts nothing', stillStopped());
+// exit 3: stopped; 4: stopped, and the ledger holds a resume of that stop this process does not accept (the stop switch
+// red team R1 P2-1 / R2-5: the unsigned resume appended below is reported, never obeyed)
+const stopStatus = () => cli(envK, 'stop', '--status').status;
+const stillStopped = () => [3, 4].includes(stopStatus());
+check('an unsigned resume appended by hand lifts nothing (stop --status: exit 4, an unverified resume)', stopStatus() === 4);
 const piped = cli(envK, 'resume');
 check('`leeway-mcp resume` without a terminal is refused', piped.status === 1 && stillStopped(), piped.stderr.trim().split('\n').at(-1));
 const wrong = ttyCli(envK, 'not the passphrase\n', 'resume');
