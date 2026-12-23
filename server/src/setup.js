@@ -70,6 +70,10 @@ const loosenText = (why) => {
  * loosens or redirects what the person sets up, or null. A non-null answer is a WARNING, and setup asks before keeping it.
  */
 export function keptRisk(key, value, want = {}) {
+  // Windows environment variables are case-insensitive: an entry's `leeway_owner` or `userprofile` is LEEWAY_OWNER or
+  // USERPROFILE to the server the client starts (red team 1.9.0 pass 2), so a key is judged by its upper-case name. On
+  // macOS and Linux such a key is inert, and dropping it by default costs nothing
+  key = String(key ?? '').toUpperCase();
   const v = String(value ?? '').trim();
   if (key === 'LEEWAY_OWNER_PUBKEY') return null; // a pin only narrows who signs; another pin than setup's is named (pinReplaced)
   if (key === 'LEEWAY_OWNER') return 'it declares that the agent may be its own owner: the owner key is labelled self-declared and nothing is held for an unconfirmed key (no probation)';
