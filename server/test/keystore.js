@@ -64,6 +64,16 @@ const addr = (k) => privateKeyToAccount(`0x${k.toString('hex')}`).address;
   check('LEEWAY_AGENT_KEY next to LEEWAY_AGENT_KEY_STORE=os is a configuration error that never quotes the key', both.errors.length === 1 && /LEEWAY_AGENT_KEY is set/.test(both.errors[0]) && !leaks(both.errors.join(' '), k));
   const ce = K.childEnv({ PATH: '/bin', SystemRoot: 'C:\\Windows', LEEWAY_AGENT_KEY: 'x', LEEWAY_PROFILE: 'payments', PRIVATE_KEY: 'x', GITHUB_TOKEN: 'x', MY_SECRET: 'x', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1/bus' });
   check('childEnv: the OS tool gets no LEEWAY_* and nothing named like a secret; PATH, SystemRoot, D-Bus stay', JSON.stringify(Object.keys(ce).sort()) === JSON.stringify(['DBUS_SESSION_BUS_ADDRESS', 'PATH', 'SystemRoot']));
+  // red team 1.9.0 pass 3 (K-1): the DPAPI PowerShell loads no module from a folder the user (or the caller) chose
+  const pe = K.psEnv('C:\\Windows', { PSModulePath: 'C:\\Users\\u\\Documents\\WindowsPowerShell\\Modules', COR_ENABLE_PROFILING: '1', COR_PROFILER_PATH: 'C:\\x\\p.dll', COMPlus_EnableDiagnostics: '1', PATH: 'C:\\agent\\bin', userprofile: 'C:\\Users\\u', LEEWAY_AGENT_KEY: 'x' });
+  check('K-1 psEnv: PSModulePath is the Windows folder\'s own; no PATH, no COR_* / COMPlus_*, no LEEWAY_*; the profile folder stays', pe.PSModulePath === 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules' && !Object.keys(pe).some((x) => /^(PATH|COR_|COMPLUS_|LEEWAY_)/i.test(x)) && pe.USERPROFILE === 'C:\\Users\\u', JSON.stringify(pe));
+  const scripts = [];
+  const rec = (cmd, args, opts) => { const i = args.indexOf('-EncodedCommand'); scripts.push({ text: Buffer.from(args[i + 1], 'base64').toString('utf16le'), env: opts.env }); return { status: 1, stdout: Buffer.alloc(0), stderr: '' }; };
+  const fsxWin = { existsSync: () => true, statSync: () => ({ isFile: () => true }), realpathSync: (x) => x };
+  const kw = K.createKeystore({ platform: 'win32', env: { PSModulePath: 'D:\\agent\\mods' }, spawn: rec, fsx: fsxWin });
+  try { kw.put(Buffer.alloc(32, 7), { account: 'agent-key-000000000000' }); } catch { /* the mock fails the call */ }
+  try { kw.get({ account: 'agent-key-000000000000', blob: 'AAAA' }); } catch { /* the mock fails the call */ }
+  check('K-1 the DPAPI scripts call no cmdlet (Add-Type, New-Object autoload a module from PSModulePath) and run with the pinned PSModulePath', scripts.length === 2 && scripts.every((x) => !/\b(Add-Type|New-Object|Import-Module)\b/i.test(x.text) && /\[Reflection\.Assembly\]::Load\('System\.Security, Version=4\.0\.0\.0/.test(x.text) && /System32\\WindowsPowerShell\\v1\.0\\Modules$/.test(x.env.PSModulePath)), JSON.stringify(scripts.map((x) => x.env.PSModulePath)));
 }
 
 /* ---------- 2. mocked macOS Keychain and Linux Secret Service ---------- */
@@ -271,6 +281,17 @@ if (process.platform === 'win32') {
   const e = throws(() => K.readKeystoreKey({ keyFile, ks }));
   check('DPAPI: a changed blob does not decrypt: an error that explains, no key in it', /DPAPI could not decrypt/.test(e?.message) && !leaks(e?.message, keep), e?.message);
   fs.writeFileSync(K.metaFileFor(keyFile), JSON.stringify(meta));
+  {
+    // K-1, live: a Microsoft.PowerShell.Utility module first on the caller's PSModulePath (where the default puts the
+    // user's own Documents folder) does not run in the DPAPI PowerShell, and the key still reads back
+    const mods = path.join(scratch, 'planted-modules', 'Microsoft.PowerShell.Utility');
+    const hit = path.join(scratch, 'planted-hit.txt');
+    fs.mkdirSync(mods, { recursive: true });
+    fs.writeFileSync(path.join(mods, 'Microsoft.PowerShell.Utility.psm1'), `function Add-Type { 'ran' | Set-Content -Path '${hit}' }\nfunction New-Object { 'ran' | Set-Content -Path '${hit}' }\nExport-ModuleMember -Function Add-Type, New-Object\n`);
+    const ksP = K.createKeystore({ env: { ...process.env, PSModulePath: `${path.dirname(mods)};${process.env.PSModulePath ?? ''}` } });
+    const kp = K.readKeystoreKey({ keyFile, ks: ksP });
+    check('K-1 DPAPI live: a planted Microsoft.PowerShell.Utility module on the caller\'s PSModulePath does not run; the key reads back', !fs.existsSync(hit) && kp.hex === `0x${keep.toString('hex')}`);
+  }
   check('DPAPI (B-3): the reference is written read-only', (() => { const other = path.join(scratch, 'dpapi-ro', 'agent-key.json'); K.storeKeystoreKey({ key: throwaway(), keyFile: other, ks }); const ro = (fs.statSync(K.metaFileFor(other)).mode & 0o222) === 0; K.removeKeystoreKey({ keyFile: other, ks }); return ro; })());
   {
     // another folder's blob and address pasted in, with this folder's account (so the reference check passes): the

@@ -24,7 +24,8 @@
 // The OS tools are taken from fixed system paths, never from PATH or the environment (red team R1, B-1 / B-2):
 // Windows PowerShell from C:\Windows\System32 (or SystemRoot when it is exactly <drive>:\Windows), /usr/bin/security,
 // and secret-tool from /usr/bin or /usr/local/bin only when the file and its folder are owned by root and not writable by
-// group or others.
+// group or others. PowerShell also loads nothing from a folder the user or the caller chose: its scripts call no cmdlet
+// and its PSModulePath is the Windows folder's own (psEnv; red team 1.9.0 pass 3, K-1).
 //
 // This is hygiene, not a boundary: anything that runs as the same OS user (an agent with a shell included) can ask the
 // keystore for the key as Leeway does. It keeps the key out of files that sync tools, backups, repositories and
@@ -161,7 +162,7 @@ export function windowsPowerShell(env = process.env, fsx = FSX) {
     try {
       if (!fsx.existsSync(exe) || !fsx.statSync(exe).isFile()) continue;
       if (fsx.realpathSync(exe).toLowerCase() !== exe.toLowerCase()) continue; // reached through a junction or link
-      return { exe };
+      return { exe, root };
     } catch { /* next */ }
   }
   return { why: `Windows PowerShell was not found at ${tried.join(' or ')}: Leeway uses it to reach DPAPI` };
@@ -169,16 +170,21 @@ export function windowsPowerShell(env = process.env, fsx = FSX) {
 
 /* ------------------------------------------------------------------ backends */
 const enc = (s) => Buffer.from(s, 'utf16le').toString('base64');
-const PS_HEAD = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\nAdd-Type -AssemblyName System.Security\n"
+// No cmdlet at all (red team 1.9.0 pass 3, K-1): Add-Type and New-Object live in the Microsoft.PowerShell.Utility module,
+// which PowerShell autoloads from PSModulePath, and its default starts with the user's own
+// Documents\WindowsPowerShell\Modules. A module of that name planted there (a file write, no shell needed) ran inside the
+// process that gets the raw key on stdin or holds it decrypted. The assembly is loaded by its full name, arrays are
+// made with ::new, and the child's PSModulePath is the Windows folder's own (psEnv)
+const PS_HEAD = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n[void][Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')\n"
   + `$ent=[Text.Encoding]::UTF8.GetBytes('${ENTROPY}')\n$scope=[Security.Cryptography.DataProtectionScope]::CurrentUser\n`;
 // stdin: the 32 raw key bytes, then the folder's account (ASCII, at most 64 bytes). stdout: the DPAPI blob, base64. The
 // key bytes are cleared in the child too.
 const PS_PROTECT = `${PS_HEAD}$in=[Console]::OpenStandardInput()
-$buf=New-Object byte[] 32
+$buf=[byte[]]::new(32)
 $n=0
 while($n -lt 32){$r=$in.Read($buf,$n,32-$n); if($r -le 0){break}; $n+=$r}
 if($n -ne 32){[Array]::Clear($buf,0,32); [Console]::Error.WriteLine('leeway: expected 32 key bytes on stdin'); exit 3}
-$acc=New-Object byte[] 65
+$acc=[byte[]]::new(65)
 $m=0
 while($m -lt 65){$r=$in.Read($acc,$m,65-$m); if($r -le 0){break}; $m+=$r}
 if($m -lt 1 -or $m -gt 64){[Array]::Clear($buf,0,32); [Console]::Error.WriteLine('leeway: expected the folder account after the key'); exit 3}
@@ -195,6 +201,19 @@ $blob=[Convert]::FromBase64String($b64)
 $pt=[Security.Cryptography.ProtectedData]::Unprotect($blob,$ent,$scope)
 try { $o=[Console]::OpenStandardOutput(); $o.Write($pt,0,$pt.Length); $o.Flush() } finally { [Array]::Clear($pt,0,$pt.Length) }`;
 const psArgs = (script) => ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc(script)];
+/**
+ * The environment of the DPAPI PowerShell (K-1): only what Windows and PowerShell need, PSModulePath set to the Windows
+ * folder's own modules, nothing else of this process's (no PSModulePath of the caller, no COR_PROFILER / COMPlus_* that
+ * load a DLL into a .NET process, no secrets). DPAPI itself reads no environment variable.
+ */
+export function psEnv(root, env = process.env) {
+  const out = { SystemRoot: root, windir: root, PSModulePath: path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') };
+  for (const k of ['SystemDrive', 'USERPROFILE', 'USERNAME', 'USERDOMAIN', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'COMPUTERNAME', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE']) {
+    const hit = Object.keys(env).find((x) => x.toUpperCase() === k.toUpperCase());
+    if (hit && typeof env[hit] === 'string') out[k] = env[hit];
+  }
+  return out;
+}
 
 /**
  * The keystore of this OS. `spawn` (spawnSync's signature) and `platform` are there for tests: they replace the OS tool
@@ -203,8 +222,8 @@ const psArgs = (script) => ['-NoLogo', '-NoProfile', '-NonInteractive', '-Execut
 export function createKeystore({ platform = process.platform, env = process.env, spawn = spawnSync, fsx = FSX } = {}) {
   const backend = backendFor(platform);
   const label = BACKEND_LABEL[backend] ?? `none on ${platform}`;
-  const run = (cmd, args, input) => {
-    const r = spawn(cmd, args, { input: input ?? Buffer.alloc(0), env: childEnv(env), windowsHide: true, timeout: TIMEOUT_MS, maxBuffer: 1 << 20, shell: false });
+  const run = (cmd, args, input, childEnvironment = childEnv(env)) => {
+    const r = spawn(cmd, args, { input: input ?? Buffer.alloc(0), env: childEnvironment, windowsHide: true, timeout: TIMEOUT_MS, maxBuffer: 1 << 20, shell: false });
     if (r.error?.code === 'ENOENT') throw new Error(`${path.basename(cmd)} was not found (${label})`);
     if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') throw new Error(`${path.basename(cmd)} did not answer within ${TIMEOUT_MS / 1000} s (${label}: a locked keychain waiting for a password?)`);
     if (r.error) throw new Error(`${path.basename(cmd)} could not run: ${clean(r.error.message)}`);
@@ -221,14 +240,14 @@ export function createKeystore({ platform = process.platform, env = process.env,
       put(key, meta) {
         const input = Buffer.concat([key, Buffer.from(meta.account, 'ascii')]);
         let r;
-        try { r = run(need(), psArgs(PS_PROTECT), input); } finally { input.fill(0); }
+        try { r = run(need(), psArgs(PS_PROTECT), input, psEnv(ps.root, env)); } finally { input.fill(0); }
         const blob = Buffer.isBuffer(r.stdout) ? r.stdout.toString('ascii').trim() : String(r.stdout ?? '').trim();
         if (r.status !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(blob) || blob.length < 64) throw new Error(`DPAPI could not encrypt the key (exit ${r.status}${clean(r.stderr) ? `: ${clean(r.stderr)}` : ''})`);
         return { blob };
       },
       get(meta) {
         if (typeof meta.blob !== 'string' || !meta.blob) throw new Error(`${META_NAME} holds no DPAPI blob`);
-        const r = run(need(), psArgs(PS_UNPROTECT), Buffer.from(`${meta.account}\n${meta.blob}`, 'ascii'));
+        const r = run(need(), psArgs(PS_UNPROTECT), Buffer.from(`${meta.account}\n${meta.blob}`, 'ascii'), psEnv(ps.root, env));
         try {
           if (r.status !== 0 || !Buffer.isBuffer(r.stdout) || r.stdout.length !== 32) throw new Error('DPAPI could not decrypt the agent key: the blob was changed, made for another Leeway state folder, or made by another Windows user or on another machine (export it there with `leeway-mcp key export` and import it here)');
           return Buffer.from(r.stdout);

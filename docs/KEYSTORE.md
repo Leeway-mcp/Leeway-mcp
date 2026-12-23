@@ -87,7 +87,11 @@ account; Leeway does not read it without the reference, and `key import` of the 
 - It never goes on a command line, in an environment variable or in a temporary file. It travels only through the
   tool's stdin or stdout pipe: raw bytes to and from PowerShell (DPAPI), hex to `secret-tool store` on stdin, and to
   `security -i` as a command read from stdin (`add-generic-password -w <key>` as an argument would put it in the process
-  list). The tools get this process's environment without `LEEWAY_*` and without anything named like a secret.
+  list). The tools get this process's environment without `LEEWAY_*` and without anything named like a secret. Windows
+  PowerShell gets less: only the Windows and profile folders, the temp folders and `PSModulePath` set to the Windows
+  folder's own modules, and its scripts call no cmdlet. A cmdlet such as `Add-Type` is autoloaded from `PSModulePath`,
+  whose default starts with your own `Documents\WindowsPowerShell\Modules`: a module planted there (one file write, no
+  shell needed) would otherwise run inside the process that holds the key.
 - Leeway zeroes every Buffer that held the key once it is used (PowerShell clears its byte arrays too). JavaScript strings
   cannot be wiped: the signing library takes the key as a hex string, so one copy lives in the server's memory while it
   runs, as it always did with the key file.
