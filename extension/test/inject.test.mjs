@@ -102,6 +102,18 @@ console.log('1. one snapshot: the wallet gets what was checked');
   t.stop();
 }
 
+{
+  // the copy keeps the other keys of the request object, and reads a method that lives on a prototype
+  const t = makeTab();
+  const seenArgs = [];
+  const eth = t.install({ async request(a) { seenArgs.push(a); return a.method === 'eth_chainId' ? '0x1' : '0xhash'; } });
+  class Req { get method() { return 'eth_chainId'; } }
+  await settle(eth.request({ method: 'eth_chainId', extra: 'kept' }));
+  await settle(eth.request(new Req()));
+  check('control: the copy keeps the request\'s other keys, and a method from a prototype getter is still read', seenArgs[0]?.extra === 'kept' && seenArgs[1]?.method === 'eth_chainId', JSON.stringify(seenArgs));
+  t.stop();
+}
+
 console.log('2. the channel: the page cannot read it or answer on it');
 // a page script that knows the protocol: it listens for everything Guard used to send, forges every answer it can
 function hostile(t) {

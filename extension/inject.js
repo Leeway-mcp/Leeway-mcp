@@ -17,10 +17,14 @@
   // make the wallet receive something other than what was checked. Captured now, before page scripts can replace it.
   const clone = typeof structuredClone === 'function' ? structuredClone : (v) => JSON.parse(JSON.stringify(v));
   const UNREADABLE = 'this request is not plain data, so it was not sent';
+  const hasOwn = Object.hasOwn;
   const snapshot = (args) => {
     if (!args || typeof args !== 'object') return args;
-    const method = args.method, params = args.params;
-    return clone(params === undefined ? { method } : { method, params });
+    if (Array.isArray(args)) return clone(args);
+    const copy = { ...args }; // every own key read once; method and params may also come from a prototype
+    if (!hasOwn(copy, 'method')) copy.method = args.method;
+    if (!hasOwn(copy, 'params') && args.params !== undefined) copy.params = args.params;
+    return clone(copy);
   };
 
   /* ---------- channel to the extension ----------
