@@ -332,9 +332,10 @@ c = await call('oak__swap', swap());
 const pauseWorks = c.j?.leeway === 'needs_approval' && /radar pause/.test(reasons(c));
 c = await call('oak__oak_execute', { actionId: idP });
 check('R2-M1 fixed: radar pause: an execute of an ID prepared before the pause is held for the owner, nothing forwarded', Boolean(idP) && pauseWorks && c.j?.leeway === 'needs_approval' && /brakes changed/.test(reasons(c)) && /radar pause/.test(reasons(c)) && execsOf(idP).length === 0, `pause applies to new swap: ${pauseWorks} · ${c.text.slice(0, 300)}`);
+const apP = c.j?.approval_id;
 fs.rmSync(PAUSE);
 c = await call('oak__oak_execute', { actionId: idP });
-check('R2-M1 fixed: … the held call did not use the ID: after the pause ends it is signed once', executed(c) && execsOf(idP).length === 1, c.text.slice(0, 300));
+check('R2-M1 (as changed by R3-M1): after the pause ends the held action waits for the owner\'s decision on the same request, nothing forwarded', Boolean(apP) && c.j?.leeway === 'needs_approval' && c.j?.approval_id === apP && execsOf(idP).length === 0, c.text.slice(0, 300));
 await gw.client.close();
 
 // RESTART: ID decided by the previous process

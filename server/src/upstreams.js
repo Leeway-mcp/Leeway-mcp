@@ -60,7 +60,7 @@ const CHAIN_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const CTRL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 const ENTRY_KEYS = new Set(['name', 'description', 'command', 'args', 'url', 'env_from', 'bearer_env', 'trust_read_only_hint', 'timeout_ms', 'tools', 'schemas', 'require_idempotency_key', 'agents', 'unmapped', 'createdAt', 'updatedAt', 'proof']);
-const SPEC_KEYS = { read: new Set(['class', 'note']), hold: new Set(['class', 'note']), deny: new Set(['class', 'note']), spend: new Set(['class', 'note', 'amount', 'unit', 'decimals', 'asset', 'asset_path', 'asset_out_path', 'asset_out_tokens', 'hold_if_present', 'slippage_path', 'max_slippage_bps', 'payee', 'payee_format', 'chain', 'chain_path', 'action']), execute: new Set(['class', 'note', 'id_path', 'issued_by', 'result_id_path', 'ttl_sec']) };
+const SPEC_KEYS = { read: new Set(['class', 'note']), hold: new Set(['class', 'note']), deny: new Set(['class', 'note']), spend: new Set(['class', 'note', 'amount', 'unit', 'decimals', 'asset', 'asset_path', 'asset_out_path', 'asset_out_tokens', 'hold_if_present', 'unread_ok', 'slippage_path', 'max_slippage_bps', 'payee', 'payee_format', 'chain', 'chain_path', 'action']), execute: new Set(['class', 'note', 'id_path', 'issued_by', 'result_id_path', 'ttl_sec']) };
 /** An action ID an `execute` tool signs (Oak's actionId): what the gateway stores from a prepare answer and compares. */
 export const ACTION_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** How long an action ID from a decided prepare call may be executed by default (`ttl_sec`), and the bounds. */
@@ -191,6 +191,12 @@ function specErrors(spec, where) {
   if (spec.hold_if_present != null) {
     if (!Array.isArray(spec.hold_if_present) || !spec.hold_if_present.length || spec.hold_if_present.length > 16 || spec.hold_if_present.some((p) => pathError(p))) errs.push(`${where}: hold_if_present must be a list of 1 to 16 argument paths`);
     else if (spec.hold_if_present.includes(spec.amount)) errs.push(`${where}: hold_if_present must not name the amount`);
+  }
+  // unread_ok (red team presets R3, L1): input fields the owner vouches cannot change what or how much is bought or paid
+  // (a client reference, the order type): the schema check does not count them as fields the mapping fails to read
+  if (spec.unread_ok != null) {
+    if (!Array.isArray(spec.unread_ok) || spec.unread_ok.length > 64 || spec.unread_ok.some((p) => pathError(p))) errs.push(`${where}: unread_ok must be a list of up to 64 argument paths`);
+    else if (spec.unread_ok.some((p) => [spec.amount, spec.payee, spec.asset_path, spec.chain_path, spec.asset_out_path, spec.slippage_path, ...(spec.hold_if_present ?? [])].includes(p))) errs.push(`${where}: unread_ok must not name a field the mapping reads`);
   }
   // asset_out_tokens (red team presets R1, M2): the token addresses the owner lets a swap buy without asking. With the list
   // set (an empty list too), a token address in asset_out_path that is not on it waits for the owner: an unknown token may
@@ -728,23 +734,52 @@ export function mappedFieldsMissing(spec, inputSchema) {
   const want = spec.class === 'execute' ? [['id_path', spec.id_path]] : [['amount', spec.amount], ['payee', spec.payee], ['asset_path', spec.asset_path], ['chain_path', spec.chain_path], ['asset_out_path', spec.asset_out_path], ['slippage_path', spec.slippage_path], ...(Array.isArray(spec.hold_if_present) ? spec.hold_if_present.map((p) => ['hold_if_present', p]) : [])];
   return want.filter(([, p]) => typeof p === 'string' && p).filter(([, p]) => !schemaDeclares(inputSchema, p.split('.'))).map(([role, path]) => ({ path, role }));
 }
-// a field name that sizes an order in other units than the mapped amount (shares, a fraction of a share, contracts, a
-// notional): a spend tool whose schema declares one the mapping does not read is never pinned (red team presets R2, L2)
-export const SIZE_FIELD_RE = /quantity|qty|shares|fraction|units|size|notional|contracts|lots|volume/i;
+// the words of a field name that size or value an order in other units than the mapped amount: shares, a fraction of a
+// share, contracts, lots, a notional, a count, another amount (red team presets R2, L2; R3, L1: share_count, crypto_amount,
+// lot). A name is split into words (snake_case, camelCase, kebab-case, digits), so `slot` or `pilot` is not `lot`
+const SIZE_WORDS = new Set(['quantity', 'quantities', 'qty', 'qtys', 'share', 'shares', 'fraction', 'fractional', 'fractions', 'unit', 'units', 'size', 'sizes', 'notional', 'contract', 'contracts', 'lot', 'lots', 'volume', 'count', 'counts', 'amount', 'amounts', 'amt', 'nominal']);
+/** The words of a field name, lower case: `fractionalShares` and `fractional_shares` give fractional, shares. */
+export const fieldWords = (name) => String(name).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+|(?<=[a-z])(?=[0-9])|(?<=[0-9])(?=[a-z])/).filter(Boolean);
+/** Whether a field name reads as an order size or a second amount (SIZE_WORDS). */
+export const isSizeField = (name) => fieldWords(name).some((w) => SIZE_WORDS.has(w));
+// kept for callers of 1.9 previews: the same rule as a test on a whole name
+export const SIZE_FIELD_RE = { test: (name) => isSizeField(name) };
 /**
- * The top-level fields a spend tool's input schema declares (any branch of anyOf, oneOf or allOf too) that size the order
- * (SIZE_FIELD_RE) and that the mapping does not read: amount, asset, payee or hold_if_present. The mapping values the
- * amount it names, so a second size field (`fractional_shares` next to the held `quantity`) would be forwarded unread: a
- * $1 order of 1000 shares (red team presets R2, L2). Each as { path, role: 'unread_size' }.
+ * The fields a spend tool's input schema declares, at any depth (properties, array items, any branch of anyOf, oneOf or
+ * allOf), that the mapping does not read (amount, payee, asset, chain, bought asset, slippage, hold_if_present) and the
+ * owner did not list as harmless (`unread_ok`, a path or a parent of it). Each as { path, role }:
+ *   'unread_size': the name reads as an order size or a second amount (isSizeField): a $1 order of 1000 shares would be
+ *     forwarded at $1 (red team presets R2, L2; R3, L1). Looked for under unread objects too;
+ *   'unread': any other unread field of a tool whose mapping has hold_if_present: the mapping knows the order has a size
+ *     the amount does not value, so every field it does not read must be vouched for (R3, L1). An unread object is named
+ *     once, not its fields.
  */
 export function unreadSizeFields(spec, inputSchema) {
   if (spec?.class !== 'spend' || !isObj(inputSchema)) return [];
   const read = mappedPaths(spec);
-  const names = new Set();
-  for (const b of [inputSchema, ...['anyOf', 'oneOf', 'allOf'].flatMap((k) => (Array.isArray(inputSchema[k]) ? inputSchema[k] : []))]) {
-    if (isObj(b) && isObj(b.properties)) for (const k of Object.keys(b.properties)) if (!read.has(k) && SIZE_FIELD_RE.test(k)) names.add(k);
-  }
-  return [...names].slice(0, 16).map((path) => ({ path, role: 'unread_size' }));
+  const ok = Array.isArray(spec.unread_ok) ? spec.unread_ok : [];
+  const vouched = (p) => ok.some((o) => p === o || p.startsWith(`${o}.`));
+  const strict = Array.isArray(spec.hold_if_present) && spec.hold_if_present.length > 0;
+  const out = new Map();
+  const walk = (sc, at, depth, underUnread) => {
+    if (!isObj(sc) || depth > 8 || out.size >= 32) return;
+    for (const b of [sc, ...['anyOf', 'oneOf', 'allOf'].flatMap((k) => (Array.isArray(sc[k]) ? sc[k] : []))]) {
+      if (!isObj(b)) continue;
+      if (b.items) for (const it of Array.isArray(b.items) ? b.items : [b.items]) walk(it, at, depth + 1, underUnread);
+      if (b !== sc && b.items === undefined && !isObj(b.properties)) walk(b, at, depth + 1, underUnread);
+      if (!isObj(b.properties)) continue;
+      for (const [k, sub] of Object.entries(b.properties)) {
+        const p = at ? `${at}.${k}` : k;
+        if (vouched(p) || out.has(p)) continue;
+        if (read.has(p)) { walk(sub, p, depth + 1, false); continue; }
+        if (isSizeField(k)) { out.set(p, 'unread_size'); continue; }
+        if (strict && !underUnread) out.set(p, 'unread');
+        walk(sub, p, depth + 1, true);
+      }
+    }
+  };
+  walk(inputSchema, '', 0, false);
+  return [...out].slice(0, 32).map(([path, role]) => ({ path, role }));
 }
 /**
  * What makes a spend or execute mapping unfit for the tool's listed input schema: the mapped paths the schema does not
@@ -754,10 +789,11 @@ export function unreadSizeFields(spec, inputSchema) {
 export const mappingFieldProblems = (spec, inputSchema) => [...mappedFieldsMissing(spec, inputSchema), ...unreadSizeFields(spec, inputSchema)];
 /** The owner-facing text of mappingFieldProblems (`name`: the field names as shown). */
 export function fieldProblemsText(fields, name = (x) => x) {
-  const miss = fields.filter((f) => f.role !== 'unread_size'), size = fields.filter((f) => f.role === 'unread_size');
+  const miss = fields.filter((f) => f.role !== 'unread_size' && f.role !== 'unread'), size = fields.filter((f) => f.role === 'unread_size'), other = fields.filter((f) => f.role === 'unread');
   return [
     ...(miss.length ? [`the mapping reads ${miss.map((f) => `${name(f.path)} (${f.role})`).join(', ')}, which the input schema does not declare: the mapping was written for another schema, so the field the server really uses there is read by nobody`] : []),
-    ...(size.length ? [`the input schema declares ${size.map((f) => name(f.path)).join(', ')}, which may size the order in other units than the mapped amount and which the mapping does not read (add it to hold_if_present, or map the tool as hold)`] : []),
+    ...(size.length ? [`the input schema declares ${size.map((f) => name(f.path)).join(', ')}, which may size the order or carry another amount and which the mapping does not read (add it to hold_if_present, or map the tool as hold)`] : []),
+    ...(other.length ? [`the input schema declares ${other.map((f) => name(f.path)).join(', ')}, which the mapping does not read: a mapping with hold_if_present must read every field or list it in unread_ok (only fields that cannot change what or how much is bought or paid)`] : []),
   ].join('; ');
 }
 /**

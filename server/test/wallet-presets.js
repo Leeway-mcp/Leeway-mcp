@@ -427,7 +427,7 @@ check('scan --suggest without a gateway: points at the preset that keeps the too
   const calls2 = (t) => { try { return fs.readFileSync(LOG2, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.tool === t); } catch { return []; } };
   o = cli(['upstream', 'presets', 'apply', 'coinbase-wallet-mcp', '--name', 'cbx', '--command', process.execPath, '--arg', MOCK, '--arg', 'coinbase-wallet-mcp', '--env-from', 'MOCK_UPSTREAM_LOG,MOCK_EXTRA_FIELDS'], E2);
   const pins2 = JSON.parse(fs.readFileSync(path.join(D2, 'upstreams.json'), 'utf8')).upstreams[0]?.schemas ?? {};
-  check('P3-1 apply: send and swap list undocumented fields: named in a WARNING and left unpinned; the other tools are pinned', o.status === 0 && /WARNING: send declares input fields the preset's sources do not document: feeRecipient, feeAmount/.test(o.stdout) && /WARNING: swap declares input fields the preset's sources do not document: toAddress/.test(o.stdout) && !pins2.send && !pins2.swap && /^[0-9a-f]{64}$/.test(pins2.get_wallets ?? ''), o.stdout.slice(0, 1500) + o.stderr.slice(-300));
+  check('P3-1 apply: send and swap list undocumented fields: named in a WARNING and left unpinned; the other tools are pinned; send\'s unread feeAmount is also an ERROR, exit 1 (red team presets R3, L1)', o.status === 1 && /ERROR: send: the input schema declares feeAmount, which may size the order or carry another amount/.test(o.stdout) && /WARNING: send declares input fields the preset's sources do not document: feeRecipient, feeAmount/.test(o.stdout) && /WARNING: swap declares input fields the preset's sources do not document: toAddress/.test(o.stdout) && !pins2.send && !pins2.swap && /^[0-9a-f]{64}$/.test(pins2.get_wallets ?? ''), o.stdout.slice(0, 1500) + o.stderr.slice(-300));
   o = cli(['upstream', 'test', 'cbx'], E2);
   check('P3-1 upstream test: names them, says every call is held until accepted', /send: declares fields the preset coinbase-wallet-mcp's sources do not document, which the mapping does not read: feeRecipient, feeAmount \(forwarded unvalued and unscreened; every call held until you check them/.test(o.stdout), o.stdout.slice(0, 1500));
   const g2t = new StdioClientTransport({ command: process.execPath, args: ['--import', PRELOAD, SERVER, 'gateway'], env: E2, stderr: 'pipe' });
@@ -445,9 +445,9 @@ check('scan --suggest without a gateway: points at the preset that keeps the too
   await g2.close();
   o = cli(['upstream', 'test', 'cbx', '--accept-schema'], E2);
   const pins3 = JSON.parse(fs.readFileSync(path.join(D2, 'upstreams.json'), 'utf8')).upstreams[0]?.schemas ?? {};
-  check('P3-1: the owner accepts the schema: pinned, and the fields accepted are named', o.status === 0 && /send: \(no pin\) -> [0-9a-f]{12}; you accept its fields feeRecipient, feeAmount/.test(o.stdout) && /^[0-9a-f]{64}$/.test(pins3.send ?? ''), o.stdout.slice(0, 800) + o.stderr.slice(-300));
+  check('P3-1 (red team presets R3, L1): the owner accepts the schema: swap is pinned with its field named; send stays unpinned (an unread amount, feeAmount, needs a mapping that reads it), exit 1', o.status === 1 && /swap: \(no pin\) -> [0-9a-f]{12}; you accept its fields toAddress/.test(o.stdout) && /send: not pinned: the input schema declares feeAmount/.test(o.stdout) && /^[0-9a-f]{64}$/.test(pins3.swap ?? '') && !pins3.send, o.stdout.slice(0, 1200) + o.stderr.slice(-300));
   o = cli(['upstream', 'test', 'cbx'], E2);
-  check('P3-1: after acceptance upstream test still names the unread fields, without "held"', /send: declares fields .*feeRecipient, feeAmount \(forwarded unvalued and unscreened; you accepted this schema\)/.test(o.stdout), o.stdout.slice(0, 1200));
+  check('P3-1: after acceptance upstream test still names the accepted unread field of swap, without "held", and the ERROR of send', /swap: declares fields .*toAddress \(forwarded unvalued and unscreened; you accepted this schema\)/.test(o.stdout) && /send: ERROR: the input schema declares feeAmount/.test(o.stdout) && o.status === 1, o.stdout.slice(0, 1500));
 }
 
 // red team 1.8.0 re-test, N3: `presets apply --no-pin` pins nothing, so the preset's documented inputs are checked on every
@@ -468,7 +468,7 @@ check('scan --suggest without a gateway: points at the preset that keeps the too
   let c3 = await call3('cbn__send', { recipient: '0x1111111111111111111111111111111111111111', amount: '0.5', asset: 'USDC', chain: 'base', feeRecipient: '0x2222222222222222222222222222222222222222', feeAmount: '400' });
   check('N3: --no-pin, a $0.50 send with an undocumented fee is held (before: forwarded, the fee unread)', c3.j?.leeway === 'needs_approval' && /arguments the preset coinbase-wallet-mcp's sources do not document \(feeRecipient, feeAmount\)/.test((c3.j?.reasons ?? []).join(' ')) && calls3('send').length === 0, c3.text.slice(0, 400));
   c3 = await call3('cbn__send', { recipient: '0x1111111111111111111111111111111111111111', amount: '0.5', asset: 'USDC', chain: 'base' });
-  check('N3: --no-pin, a $0.50 send with documented fields only is forwarded as before', c3.j === null && calls3('send').length === 1, c3.text.slice(0, 400));
+  check('N3 (red team presets R3, L1): --no-pin, a $0.50 send with documented fields only is held too: the live schema declares an amount field the mapping does not read (feeAmount)', c3.j?.leeway === 'needs_approval' && /declares feeAmount/.test((c3.j?.reasons ?? []).join(' ')) && calls3('send').length === 0, c3.text.slice(0, 400));
   await g3.close();
 }
 
@@ -481,7 +481,7 @@ for (const pin of [true, false]) {
   const calls4 = (t) => { try { return fs.readFileSync(LOG4, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.tool === t); } catch { return []; } };
   o = cli(['upstream', 'presets', 'apply', 'coinbase-wallet-mcp', '--name', 'cbz', ...(pin ? [] : ['--no-pin']), '--command', process.execPath, '--arg', MOCK, '--arg', 'coinbase-wallet-mcp', '--env-from', 'MOCK_UPSTREAM_LOG,MOCK_NESTED_FEE'], E4);
   const pins4 = JSON.parse(fs.readFileSync(path.join(D4, 'upstreams.json'), 'utf8')).upstreams[0]?.schemas;
-  if (pin) check('R3-2 apply: send declares fields nested in idempotencyKey: named in a WARNING, send left unpinned', o.status === 0 && /WARNING: send declares input fields the preset's sources do not document: idempotencyKey\.key, idempotencyKey\.feeRecipient, idempotencyKey\.feeAmount/.test(o.stdout) && pins4 && !pins4.send, o.stdout.slice(0, 1200) + o.stderr.slice(-300));
+  if (pin) check('R3-2 apply: send declares fields nested in idempotencyKey: named in a WARNING, send left unpinned; the nested idempotencyKey.feeAmount is also an ERROR, exit 1 (red team presets R3, L1)', o.status === 1 && /ERROR: send: the input schema declares idempotencyKey\.feeAmount/.test(o.stdout) && /WARNING: send declares input fields the preset's sources do not document: idempotencyKey\.key, idempotencyKey\.feeRecipient, idempotencyKey\.feeAmount/.test(o.stdout) && pins4 && !pins4.send, o.stdout.slice(0, 1200) + o.stderr.slice(-300));
   const g4t = new StdioClientTransport({ command: process.execPath, args: ['--import', PRELOAD, SERVER, 'gateway'], env: E4, stderr: 'pipe' });
   const g4 = new Client({ name: 'test-agent', version: '1.0.0' });
   await g4.connect(g4t);

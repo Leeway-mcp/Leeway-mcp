@@ -161,11 +161,12 @@ export class ActionIds {
     this.m.delete(k);
     this.m.set(k, { ...decision, issuedAt: t, expires: t + ttlSec * 1000, used: false });
   }
-  /** Takes action `id` for one execute call: { ok: true, decision } once; else { ok: false, why: unknown|used|expired }. */
+  /** Takes action `id` for one execute call: { ok: true, decision } once; else { ok: false, why: unknown|used|held|expired }. */
   take(upstream, tool, id) {
     const x = this.m.get(ActionIds.key(upstream, tool, id));
     if (!x) return { ok: false, why: 'unknown' };
     if (x.used) return { ok: false, why: 'used', decision: x };
+    if (x.held) return { ok: false, why: 'held', decision: x };
     if (x.expires <= this.now()) { this.m.delete(ActionIds.key(upstream, tool, id)); return { ok: false, why: 'expired', decision: x }; }
     x.used = true;
     return { ok: true, decision: x };
@@ -175,9 +176,22 @@ export class ActionIds {
     const x = this.m.get(ActionIds.key(upstream, tool, id));
     if (!x) return { ok: false, why: 'unknown' };
     if (x.used) return { ok: false, why: 'used', decision: x };
+    if (x.held) return { ok: false, why: 'held', decision: x };
     if (x.expires <= this.now()) return { ok: false, why: 'expired', decision: x };
     return { ok: true, decision: x };
   }
+  /**
+   * Retires the shortcut of action `id`: its execute was held for the owner (red team presets R3, M1). From then on only
+   * the owner's decision on that request signs it; kept a day so a denied request stays denied after the TTL.
+   */
+  hold(upstream, tool, id) {
+    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    if (x) { x.held = true; x.expires = Math.max(x.expires, this.now() + 86_400_000); }
+  }
+  /** The approval request a held execute of action `id` created. */
+  attach(upstream, tool, id, approvalId) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x?.held) x.heldApproval = approvalId; }
+  /** Marks action `id` signed: an execute of it was forwarded (red team presets R3, M1: never a second time). */
+  markUsed(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) x.used = true; }
   /** Gives back an ID whose execute call was never written to the upstream (not connected). */
   restore(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) x.used = false; }
 }
@@ -467,18 +481,39 @@ export async function createGateway({ upstreams, agent = null, env = process.env
 
     // execute (red team presets R1, H1): the action ID of a prepare call this gateway decided, unused and not expired, as
     // the call's only argument: forwarded, once. Anything else is decided below like a hold, the reason named
-    let execWhy = null;
+    let execWhy = null, heldId = null;
     if (k.class === 'execute') {
       const bad = k.drift ? `its input schema ${k.drift.current && !k.drift.pinned ? 'is not pinned' : 'changed since the owner pinned it'}` : executeArgsProblem(k.spec, args) ?? executeSchemaProblem(conn.entry, tool, k.spec, listed);
       const id = bad ? null : args[k.spec.id_path];
       const seen = bad ? null : actionIds.peek(conn.name, tool, id);
       // the owner's brakes as they are now (red team presets R2, M1): a radar pause, an agent disabled, a policy-file rule or
       // a list entry added, a ledger that stops spending, since the prepare was decided. Read before the ID is taken (no
-      // await in between): a call that falls through to the decision below keeps its ID unused
+      // await in between)
       const brakes = seen?.ok ? brakesNow(seen.decision) : null;
       if (bad) execWhy = bad;
-      else if (brakes) execWhy = brakes;
-      else {
+      else if (seen?.why === 'held') {
+        // held for the owner before (red team presets R3, M1): only the owner's decision on that request signs it. A denied
+        // one stays denied, a pending one is the same request, an approved one is used below (approvedFor or the _meta id)
+        const ap = seen.decision.heldApproval ?? null;
+        const rec = ap && typeof A.getApprovalRecord === 'function' ? A.getApprovalRecord(ap) : null;
+        if (rec?.status === 'denied') {
+          actionIds.markUsed(conn.name, tool, id);
+          log(`${tag}: refused (the owner denied signing this action, approval ${ap})`);
+          return failResult({ leeway: 'blocked', reason: `the owner denied signing this action (approval ${ap}) while it was held for them: it is not signed, now or later; nothing was forwarded` });
+        }
+        if (rec?.status === 'pending' && !approvalIdMeta) {
+          log(`${tag}: still waiting for the owner (${ap})`);
+          return failResult({ leeway: 'needs_approval', approval_id: ap, reasons: [`${conn.name}/${tool}: this action was held for the owner, and approval ${ap} is still waiting for their decision; only that decision signs it`], next: howNext(name, ap) });
+        }
+        heldId = id;
+        execWhy = `this action ID was held for the owner${ap ? ` (approval ${ap}${rec ? `, ${rec.status}` : ''})` : ''}: only the owner's decision signs it`;
+      } else if (brakes) {
+        // the shortcut is retired now: the owner sees a request for this signature, and their decision is the only way
+        // left to sign it (a deny is final, a brake that lifts does not re-open the shortcut: red team presets R3, M1)
+        actionIds.hold(conn.name, tool, id);
+        heldId = id;
+        execWhy = brakes;
+      } else {
         const t = actionIds.take(conn.name, tool, id);
         if (t.ok) {
           try {
@@ -514,6 +549,11 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       },
       onError: (message, idem) => ({ jsonrpc: '2.0', result: failResult({ leeway: 'outcome_unknown', reason: `the first call under this idempotency key failed after it may have been forwarded (${String(message).slice(0, 300)}): outcome unknown, nothing was forwarded again`, idempotency: idem }) }),
     }, (idem) => decideAndForward({ name, conn, tool, args, k, tag, digest, params, approvalId, idem, listed, execWhy }));
+    // a held execute: the approval request it created is the one that decides its action (red team presets R3, M1)
+    if (heldId != null) {
+      const j = wrapped?.result?._meta?.[META_DECISION];
+      if (j?.leeway === 'needs_approval' && j.approval_id) actionIds.attach(conn.name, tool, heldId, j.approval_id);
+    }
     return wrapped?.result ?? wrapped;
   }
 
@@ -678,6 +718,12 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     } catch (e) {
       idem?.flag('ledger_write_failed', errLine(e));
       log(`${tag}: FORWARDED BUT NOT RECORDED in the ledger (${errLine(e)}); run leeway-mcp doctor`);
+    }
+    // an execute forwarded here (the owner approved it, or the policy let a call through): its action ID is used, so no
+    // later call signs it again, whatever the upstream does with a second one (red team presets R3, M1)
+    if (k.class === 'execute' && outcome !== 'not_run') {
+      const xid = args?.[k.spec?.id_path];
+      if (typeof xid === 'string') actionIds.markUsed(conn.name, tool, xid);
     }
     // a decided call of a prepare tool (`issued_by` of an execute tool): the action ID its answer names may be signed once,
     // bound to this decision (red team presets R1, H1). Never logged: an ID is part of the answer
