@@ -147,6 +147,7 @@ import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { startResumeNotifier } from './resumenotify.js';
 import { startBreakerAlerts } from './breakeralert.js';
+import { startAllowanceAlerts } from './allowancealerts.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey, passkeyRevocations } from './passkeys.js';
@@ -1180,6 +1181,7 @@ switch (cmd) {
     startTelegramPolling(); startResumeNotifier();
     startRadar();
     startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
+    startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
     await startStdioDecisions();
     glog(`v${VERSION} MCP spend firewall (preview) ready over stdio · ${u.upstreams.length} upstream(s)`);
     for (const l of noOwnerKeyLines()) glog(l);
@@ -2197,6 +2199,7 @@ switch (cmd) {
     startTelegramPolling(); startResumeNotifier();
     startRadar();
     startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
+    startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
     await startStdioDecisions();
     banner('stdio', agent);
     ownerStateStartup(log);
@@ -2371,6 +2374,7 @@ async function serveHttp() {
   startTelegramPolling(); startResumeNotifier();
   startRadar();
   startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
+  startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
   banner(`http://${host}:${port}/mcp`);
   ownerStateStartup(log);
   if (!adminToken) log('admin endpoint and dashboard disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');

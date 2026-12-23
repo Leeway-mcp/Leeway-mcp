@@ -61,6 +61,9 @@ const RANK = { critical: 0, high: 1, medium: 2, low: 3, none: 4 };
 const verdictOf = (sev) => (sev === 'critical' || sev === 'high' ? 'REVOKE' : sev === 'none' ? 'OK' : 'REVIEW');
 const DAY = 86_400;
 const MAX_PAIRS = 300, MAX_META = 40, MAX_CODE = 100, MAX_TOKENS = 100;
+// event pairs on a token Leeway does not know: at most this many per emitting contract in the first round, and at most
+// MAX_LISTED_EVENTS pairs to a listed spender (red team R1 A-1: an Approval flood must not push real pairs out of view)
+const PER_EMITTER = 5, MAX_LISTED_EVENTS = 50;
 // a token's symbol comes from the chain: printable ASCII only, short (it reaches a terminal and a chat)
 const cleanSymbol = (s) => (typeof s === 'string' && s.trim() ? s.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, 16) : null);
 const hex = (n) => `0x${BigInt(n).toString(16)}`;
@@ -137,7 +140,10 @@ export async function scanApprovalLogs({ rpc, chain, owner, latest, fromBlock, t
   return { logs, warnings, requests, mode, oldest: oldest > latest ? null : oldest, complete: !stop && !gaps.length && oldest <= fromBlock };
 }
 
-/** The (kind, token, spender) pairs a list of raw logs nominates, with the newest block each was seen in. */
+/**
+ * The (kind, token, spender) pairs a list of raw logs nominates, with the newest block each was seen in, the contract
+ * that emitted the event and the amount the newest event named (a hint for ranking only: the live read decides).
+ */
 export function pairsFromLogs(logs, owner) {
   const out = new Map();
   const me = lc(owner);
@@ -146,12 +152,13 @@ export function pairsFromLogs(logs, owner) {
     if (!Array.isArray(t) || topicAddr(t[1]) !== me) continue;
     const at = l.address, block = Number(BigInt(l.blockNumber ?? 0));
     let kind, token, spender;
+    const w0 = typeof l.data === 'string' && /^0x[0-9a-f]{64}/i.test(l.data) ? BigInt(`0x${l.data.slice(2, 66)}`) : null;
     if (lc(t[0]) === TOPICS.approval && t.length === 3) { kind = 'erc20'; token = lc(at); spender = topicAddr(t[2]); }
     else if ((lc(t[0]) === TOPICS.p2Approval || lc(t[0]) === TOPICS.p2Permit) && t.length === 4 && lc(at) === PERMIT2) { kind = 'permit2'; token = topicAddr(t[2]); spender = topicAddr(t[3]); }
     else continue; // ERC-721 approvals (4 topics), a Permit2 event from another contract
     if (!ADDR.test(token ?? '') || !ADDR.test(spender ?? '')) continue;
     const k = `${kind}:${token}:${spender}`;
-    if (!out.has(k) || out.get(k).block < block) out.set(k, { kind, token, spender, block });
+    if (!out.has(k) || out.get(k).block < block) out.set(k, { kind, token, spender, block, emitter: lc(at), value: w0 });
   }
   return [...out.values()];
 }
@@ -236,7 +243,7 @@ export function assess({ kind, unlimited, spender, ageDays = null, ageAtLeast = 
  *   pairs:    [{ kind, token, spender, source }]          extra exact pairs (LEEWAY_APPROVE_ALLOW pins)
  *   listed(address) -> { list, kind } | null              screening lists; denylist: addresses
  */
-export async function watchAllowances({ chain, chainId = null, owner, rpc, now = Date.now(), days = 90, staleDays = 60, tokens = [], spenders = [], pairs = [], denylist = [], listed = () => null, agentWallet = true, maxRequests = 200, parallel = 4, chunk = 50_000, minChunk = 500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function watchAllowances({ chain, chainId = null, owner, rpc, now = Date.now(), days = 90, staleDays = 60, tokens = [], spenders = [], pairs = [], denylist = [], listed = () => null, agentWallet = true, maxRequests = 200, parallel = 4, chunk = 50_000, minChunk = 500, rotate = 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   owner = lc(owner);
   if (!ADDR.test(owner)) throw new Error(`not an address: ${owner}`);
   const warnings = [];
@@ -271,16 +278,47 @@ export async function watchAllowances({ chain, chainId = null, owner, rpc, now =
   }
   const fromLogs = pairsFromLogs(scan.logs, owner);
 
-  // 3. candidates: every event pair, then every candidate token against every spender Leeway knows
+  // 3. candidates, in three tiers (red team R1 A-1: anyone can emit Approval(owner = this wallet, ...) from any contract,
+  // so events on unknown tokens must never push a real pair out of view):
+  //   trusted:   event pairs on a candidate token (only that token's contract emits its Approval events, and Permit2's
+  //              events count only from Permit2), the pins, every candidate token against every spender Leeway knows:
+  //              always read
+  //   listed:    event pairs to a denylisted or screening-listed spender on any other token (at most MAX_LISTED_EVENTS)
+  //   untrusted: the other event pairs, unlimited amounts first, then newest, at most PER_EMITTER per emitting contract in
+  //              the first round; what does not fit in MAX_PAIRS: half the room by rank, half from a window that moves
+  //              with `rotate` (the alerts pass it, so every pair is read within a few passes)
   const cand = new Map();
-  const put = (p) => { const k = `${p.kind}:${lc(p.token)}:${lc(p.spender)}`; if (!cand.has(k)) cand.set(k, { ...p, token: lc(p.token), spender: lc(p.spender) }); else if (p.block != null) cand.get(k).block = Math.max(cand.get(k).block ?? 0, p.block); };
-  for (const p of fromLogs.sort((a, b) => b.block - a.block)) put({ ...p, source: 'events' });
-  for (const p of pairs) if (ADDR.test(lc(p.token)) && ADDR.test(lc(p.spender))) put({ kind: p.kind ?? 'erc20', token: p.token, spender: p.spender, source: p.source ?? 'pin' });
-  for (const t of tokenInfo.keys()) for (const s of known.values()) for (const kind of s.kinds ?? ['erc20']) put({ kind, token: t, spender: s.address, source: 'known' });
+  const put = (p, tier) => { const k = `${p.kind}:${lc(p.token)}:${lc(p.spender)}`; if (!cand.has(k)) cand.set(k, { ...p, token: lc(p.token), spender: lc(p.spender), tier }); else if (p.block != null) cand.get(k).block = Math.max(cand.get(k).block ?? 0, p.block); };
+  const keyOf = (p) => `${p.kind}:${lc(p.token)}:${lc(p.spender)}`;
+  const risky = (a) => deny.has(lc(a)) || Boolean(listed(lc(a)));
+  const evs = fromLogs.sort((a, b) => b.block - a.block);
+  const onTrusted = (p) => tokenInfo.has(lc(p.token));
+  for (const p of evs) if (onTrusted(p)) put({ ...p, source: 'events' }, 'trusted');
+  for (const p of pairs) if (ADDR.test(lc(p.token)) && ADDR.test(lc(p.spender))) put({ kind: p.kind ?? 'erc20', token: p.token, spender: p.spender, source: p.source ?? 'pin' }, 'trusted');
+  for (const t of tokenInfo.keys()) for (const s of known.values()) for (const kind of s.kinds ?? ['erc20']) put({ kind, token: t, spender: s.address, source: 'known' }, 'trusted');
+  const listedEv = evs.filter((p) => !onTrusted(p) && risky(p.spender));
+  for (const p of listedEv.slice(0, MAX_LISTED_EVENTS)) put({ ...p, source: 'events' }, 'listed');
   // a Permit2 allowance only moves tokens while the token's ERC-20 allowance to Permit2 is open: read that too
-  for (const p of [...cand.values()]) if (p.kind === 'permit2') put({ kind: 'erc20', token: p.token, spender: PERMIT2, source: 'permit2' });
-  let list = [...cand.values()];
-  if (list.length > MAX_PAIRS) { warnings.push(`${list.length} token/spender pairs found: only the ${MAX_PAIRS} newest were read`); list = list.slice(0, MAX_PAIRS); }
+  for (const p of [...cand.values()]) if (p.kind === 'permit2') put({ kind: 'erc20', token: p.token, spender: PERMIT2, source: 'permit2' }, p.tier);
+  const rest = evs.filter((p) => !cand.has(keyOf(p))).sort((a, b) => (Number(isUnlimited(b.value)) - Number(isUnlimited(a.value))) || b.block - a.block);
+  const perEmitter = new Map(), firstRound = [], overflow = [];
+  for (const p of rest) { const n = perEmitter.get(p.emitter) ?? 0; perEmitter.set(p.emitter, n + 1); (n < PER_EMITTER ? firstRound : overflow).push(p); }
+  const ranked = [...firstRound, ...overflow];
+  const room = Math.max(0, MAX_PAIRS - cand.size);
+  let taken = ranked;
+  if (ranked.length > room) {
+    const head = Math.ceil(room / 2), tail = ranked.slice(head);
+    const off = tail.length ? (((Number(rotate) || 0) % tail.length) + tail.length) % tail.length : 0;
+    taken = [...ranked.slice(0, head), ...[...tail.slice(off), ...tail.slice(0, off)].slice(0, room - head)];
+  }
+  for (const p of taken) {
+    if (cand.size >= MAX_PAIRS) break;
+    put({ ...p, source: 'events' }, 'untrusted');
+    if (p.kind === 'permit2' && cand.size < MAX_PAIRS) put({ kind: 'erc20', token: p.token, spender: PERMIT2, source: 'permit2' }, 'untrusted');
+  }
+  const skipped = ranked.filter((p) => !cand.has(keyOf(p))).length;
+  if (skipped) warnings.push(`${ranked.length} Approval event pair(s) on tokens Leeway does not know: ${skipped} not read this time (at most ${PER_EMITTER} per emitting contract first, ${MAX_PAIRS} pairs in all; allowance alerts rotate through the rest pass by pass). Every pair on a token Leeway knows was included.`);
+  const list = [...cand.values()];
 
   // 4. live reads
   const slow = (c, m, params) => patient(() => rpc(c, m, params), sleep);
@@ -291,7 +329,7 @@ export async function watchAllowances({ chain, chainId = null, owner, rpc, now =
   list.forEach((p, i) => { if (p.kind === 'erc20' && p.spender === PERMIT2) p2Gate.set(p.token, reads[i].error ? null : reads[i].amount); });
   list.forEach((p, i) => {
     const r = reads[i];
-    if (r.error) { if (p.source !== 'known' || !/empty answer|not deployed/.test(r.error)) unreadable.push({ kind: p.kind, token: p.token, spender: p.spender, error: r.error }); return; }
+    if (r.error) { if (p.source !== 'known' || !/empty answer|not deployed/.test(r.error)) unreadable.push({ kind: p.kind, token: p.token, spender: p.spender, error: r.error, tier: p.tier }); return; }
     if (r.amount === 0n) { if (p.source !== 'known' && p.source !== 'permit2') revoked++; return; }
     if (p.kind === 'permit2' && r.expiration < nowS) { expired++; return; } // Permit2 refuses a transfer past its expiration
     active.push({ ...p, amount: r.amount, expiration: r.expiration });
@@ -299,6 +337,9 @@ export async function watchAllowances({ chain, chainId = null, owner, rpc, now =
   if (unreadable.length) warnings.push(`${unreadable.length} allowance(s) could not be read (RPC error, or not a token): see unreadable`);
 
   // 5. facts about each spender and token of the active rows
+  // trusted rows first, so junk rows cannot use up the spender-type and token-metadata reads
+  const TIER = { trusted: 0, listed: 1, untrusted: 2 };
+  active.sort((a, b) => (TIER[a.tier] ?? 2) - (TIER[b.tier] ?? 2));
   const spenderSet = [...new Set(active.map((a) => a.spender))];
   const codes = new Map();
   await pool(spenderSet.slice(0, MAX_CODE), 6, async (s) => {
@@ -329,7 +370,7 @@ export async function watchAllowances({ chain, chainId = null, owner, rpc, now =
     const gate = a.kind === 'permit2' ? p2Gate.get(a.token) : undefined;
     return {
       severity: v.severity, verdict: v.verdict, kind: a.kind,
-      token: { address: t.address, symbol: t.symbol ?? '???', decimals: t.decimals, known: Boolean(t.known) },
+      token: { address: t.address, symbol: t.symbol ?? '???', decimals: t.decimals, known: Boolean(t.known), source: t.source ?? null },
       spender: { address: a.spender, ...(spender.label && { label: spender.label }), type: spender.type, ...(spender.denylisted && { denylisted: true }), ...(spender.listed && { listed: spender.listed }) },
       amount: { raw: a.amount.toString(), unlimited, human: unlimited ? 'unlimited' : t.decimals != null ? formatUnits(a.amount, t.decimals) : `${a.amount} (atomic)` },
       ...(a.kind === 'permit2' && { expiration: new Date(a.expiration * 1000).toISOString(), ...(gate === 0n && { dormant: 'no ERC-20 allowance to Permit2 for this token: it moves nothing until one is granted again' }) }),
@@ -346,14 +387,17 @@ export async function watchAllowances({ chain, chainId = null, owner, rpc, now =
     log_requests: scan.requests, log_filter: scan.mode === 'tokens' ? 'candidate tokens and Permit2 only' : scan.mode === 'open' ? 'every contract' : 'not scanned',
     events: fromLogs.length, pairs_read: list.length,
     // events_complete: the whole window was scanned; reads_complete: every candidate was read live (exit code 2 if not)
-    events_complete: Boolean(scan.complete), reads_complete: latest != null && !unreadable.length && list.length === cand.size,
+    // trusted_complete: every pair on a token Leeway knows, every pin and known spender was read (junk events cannot clear it)
+    events_complete: Boolean(scan.complete), reads_complete: latest != null && !unreadable.length && !skipped,
+    trusted_complete: latest != null && !unreadable.some((u) => u.tier === 'trusted'),
+    ...(skipped && { untrusted_skipped: skipped, rotate_next: (Number(rotate) || 0) + Math.max(1, room - Math.ceil(room / 2)) }),
   };
   scanned.complete = scanned.events_complete && scanned.reads_complete;
   return {
     chain, ...(chainId != null && { chain_id: chainId }), owner, agent_wallet: agentWallet, at: new Date(now).toISOString(),
     summary: { active: rows.length, critical: count('critical'), high: count('high'), medium: count('medium'), low: count('low'), ok: count('none'), revoke: rows.filter((r) => r.verdict === 'REVOKE').length, revoked_seen: revoked, permit2_expired: expired },
     scanned, allowances: rows,
-    ...(unreadable.length && { unreadable }),
+    ...(unreadable.length && { unreadable: unreadable.map(({ tier, ...u }) => u) }),
     warnings,
   };
 }
@@ -364,7 +408,7 @@ export function formatAllowanceReport(r) {
   const L = [];
   const s = r.summary, sc = r.scanned;
   L.push(`allowances of ${r.owner} on ${r.chain}${r.chain_id != null ? ` (chain ${r.chain_id})` : ''}${r.agent_wallet ? ' · the agent wallet' : ''}`);
-  L.push(`  events: ${sc.from_block != null ? `blocks ${sc.from_block}..${sc.to_block}${sc.from_date ? ` (since about ${sc.from_date})` : ''}, ${sc.log_filter}, ${sc.log_requests} request(s), ${sc.events} pair(s) found${sc.events_complete ? '' : ' (window not covered in full)'}` : 'not scanned'}; ${sc.pairs_read} pair(s) read live${sc.reads_complete ? '' : ' · SOME READS FAILED'}`);
+  L.push(`  events: ${sc.from_block != null ? `blocks ${sc.from_block}..${sc.to_block}${sc.from_date ? ` (since about ${sc.from_date})` : ''}, ${sc.log_filter}, ${sc.log_requests} request(s), ${sc.events} pair(s) found${sc.events_complete ? '' : ' (window not covered in full)'}` : 'not scanned'}; ${sc.pairs_read} pair(s) read live${sc.untrusted_skipped ? ` · ${sc.untrusted_skipped} pair(s) on unknown tokens not read this time` : ''}${r.unreadable?.length ? ' · SOME READS FAILED' : ''}`);
   L.push(`  ${s.active} open: ${s.critical} critical, ${s.high} high, ${s.medium} medium, ${s.low} low, ${s.ok} ok${s.revoked_seen ? ` · ${s.revoked_seen} revoked (0) not shown` : ''}${s.permit2_expired ? ` · ${s.permit2_expired} expired Permit2 allowance(s) not shown` : ''}`);
   for (const a of r.allowances) {
     L.push('');

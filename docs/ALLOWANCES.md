@@ -19,7 +19,7 @@ leeway-mcp allowances --token 0xtoken...                # add a token to the can
 ```
 
 Exit code: **3** when a row says REVOKE (critical or high), else **2** when an allowance could not be read live (RPC
-trouble), else **0**. **1** is a usage or configuration error. A scan window that could not be covered in full is a
+trouble) or event pairs on unknown tokens were left unread (see below), else **0**. **1** is a usage or configuration error. A scan window that could not be covered in full is a
 warning (`scanned.events_complete: false` in JSON), not an exit code, because public RPCs rarely allow a full scan.
 
 ## Sample output
@@ -128,7 +128,18 @@ Leeway does not call a reputation service here (the MCP tool `list_allowances` d
 
 Events can be emitted by any contract, so a junk token can nominate itself and answer `allowance()` with anything.
 Rows on tokens Leeway does not know say so (`token.known: false`, "token not known to Leeway"), token symbols read from
-the chain are cut to printable ASCII, and at most 300 pairs are read per chain.
+the chain are cut to printable ASCII (`token.source` says where the token came from: `curated` and `x402` symbols are
+Leeway's own, the others are what the contract says about itself), and at most 300 pairs are read per chain, in this
+order, so a flood of junk Approval events cannot push a real pair out of view:
+
+1. **Always read:** event pairs on a candidate token (only that token's contract can emit its Approval events), the
+   `LEEWAY_APPROVE_ALLOW` pins, and every candidate token against every spender Leeway knows.
+2. Event pairs on other tokens to a denylisted or screening-listed spender (at most 50).
+3. The other event pairs: unlimited amounts first, then the newest, at most 5 per emitting contract in the first round.
+   When they do not all fit, half the room goes by that order and half to a window that moves pass by pass in the
+   allowance alerts, so every pair is read within a few passes. The report says how many were left unread
+   (`scanned.untrusted_skipped`, "N pair(s) on unknown tokens not read this time"); `scanned.trusted_complete` stays
+   true as long as every pair of step 1 was read.
 
 ## Revoking
 
@@ -158,5 +169,133 @@ same call from the wallet that owns the allowance.
 - Allowances granted by a Safe or smart account other than the agent wallet: pass its address with `--address`.
 - An MCP tool for the agent (`allowances_check`): adding one changes the public tool count (36), which the README, the
   site and the tests pin, so it is an owner decision. The existing `list_allowances` tool stays as it is.
-- Alerts: a radar rule that warns in Telegram when a new unlimited allowance appears, with a revoke button, is the next
-  step (roadmap item "Allowance watchdog").
+
+## Alerts (`LEEWAY_ALLOWANCE_ALERTS=on`)
+
+> In development on the `feat/next-allowance-alerts` branch. **Off by default**: turning it on is the owner's decision.
+
+With alerts on, a Leeway server (stdio, HTTP or the MCP gateway) runs the same reads as `leeway-mcp allowances` for the
+agent wallet on every execution chain, and tells you when a **new risky allowance** appears: a card in the Telegram owner
+chat with a **Revoke** button, and the same text on Slack, Discord, email and the approval webhook (without a button).
+
+```text
+Leeway radar · new risky allowance  [high]
+The agent wallet 0x1111…1111 on base-sepolia has a new allowance:
+Token: USDC 0x036cbd53842c5426634e7929541ec2318f3dcf7e
+Spender: 0xaaaa…aaaa · a contract
+Amount: unlimited · approved about 2026-12-22
+• unlimited allowance to a spender Leeway does not know
+
+Revoke sets it to 0 (approve(spender, 0) on the token) through Leeway's policy gate: simulated, checked against your
+policy, and sent to you for approval if the policy asks. It moves no funds (gas only). ...
+[ ⛔ Revoke (set it to 0) ]
+```
+
+### What alerts
+
+A row alerts when it carries one of these flags (table above): `denylisted`, `screening_list` (critical), `spender_eoa`,
+`unlimited_unknown_spender` (high), `unlimited` (medium: unlimited to a spender Leeway knows), `unknown_spender` (low).
+The usual unlimited ERC-20 allowance to Permit2 (`unlimited_permit2`), `stale` and `long_expiry` never alert.
+
+"New" means: a (chain, wallet, kind, token, spender) pair the watchdog has not seen, or one that got riskier since it was
+last read: it became unlimited, a limited amount grew, it gained a flag above, or a newer Approval event re-granted it
+(revoked, then approved again). The same allowance on the next pass sends nothing.
+
+**Baseline.** The first pass that read every pair on a token Leeway knows (`trusted_complete`) only records what is open. If risky allowances were already open, it
+sends one summary line ("N risky allowance(s) were already open ... run `leeway-mcp allowances`") and no cards. Whether
+the first pass should send a card for each of them instead is an open owner decision.
+
+**No false alerts from RPC trouble.** Only an allowance read live from the chain is a row; a read that failed is not one,
+and a row that is missing is never taken as a change. A pass whose chain head or reads failed does not establish the
+baseline, so an RPC outage at start does not turn every open allowance into a "new" one later.
+
+**Tokens Leeway does not know.** Any contract can emit `Approval(owner = the agent wallet, ...)` and answer
+`allowance()` with anything, so a new allowance on a token that is not a candidate (curated, x402, one the agent used)
+gets no card of its own and no button. New ones fold into **one summary per chain** ("N new allowance(s) on tokens
+Leeway does not know"), listing up to 8 as "unknown token `0x…` (calls itself “USDC”)" with the spender, amount and
+flags; a symbol is never shown as if it were verified. It goes out at most once an hour; more of them in the meantime
+join the summary that waits. On such a token only a new pair or a new flag counts as new (its contract can answer a
+bigger amount or emit a newer event at will). Revoking one is deliberate: verify the contract, then use the exact call
+from `leeway-mcp allowances` through the agent (`revoke_allowance`, through the gate).
+
+**Partly blind.** When a pass could not read every candidate (more junk event pairs than one pass reads, or reads that
+failed), the owner gets one notice: "allowance alerts partly blind on <chain>: found N pair(s), read M". Skipped junk
+pairs say so at once; failed reads only when the second pass in a row fails too. At most one notice a day per chain.
+The scan window only moves on a pass that read everything, so pairs a pass skipped stay in the next window.
+
+### When it reads the chain
+
+- Soon after the server starts, then every `LEEWAY_ALLOWANCE_ALERTS_INTERVAL_MIN` minutes (default 15, 5 to 1440).
+- 20 seconds after a ledger entry that may have granted an allowance (an `approve`, `increaseAllowance`, Permit2
+  `approve` or `permit` call, or a swap), whatever the interval.
+- The first pass scans `LEEWAY_ALLOWANCE_ALERTS_DAYS` of Approval events (default 90); later passes scan the time since
+  the last complete pass plus an hour (at least a day). The pairs Leeway knows are read every pass. Each pass uses at most
+  `LEEWAY_ALLOWANCE_ALERTS_MAX_REQUESTS` log requests (default 200); the public RPC limits above apply.
+
+### Delivery, dedup and rate limit
+
+The state is `allowance-alerts.json` next to the ledger (the seen pairs, the cards, the queue), read and written under
+its own file lock. Several Leeway processes on one state folder (two MCP clients, a gateway) share it: a pass is skipped
+while another process checked the chain within the interval, and a card is taken out of the queue under the lock before
+it is sent, so it is sent once.
+
+At most `LEEWAY_ALLOWANCE_ALERTS_MAX_PER_HOUR` cards an hour (default 6, 1 to 60). A critical card (denylisted or listed
+spender) is never held back and does not count. The rest wait in the queue, highest severity first, and follow as the
+limit allows. Cards on tokens Leeway knows go first; the summary of unknown tokens has its own budget (one an hour) and
+is never sent ahead of them. At most 60 cards wait in the queue; more fold into the summary. A card that reached no
+channel is tried again (three attempts). A queued card for a pair is replaced by a newer one for the same pair. A card
+whose send was cut off (the process exited mid-send) goes back to the queue once it has been 'sending' for two minutes
+and is sent by the next process, with the same id (a send still running in a live process is left alone for ten
+minutes).
+
+### The Revoke button
+
+- Only a press from the owner chat counts (any other chat: "Not authorised"; a bot or chat other than the anchored one
+  decides nothing). In team mode only a registered approver may press it. The button carries the card id and a tag
+  bound to the chain, wallet, token and spender it showed: a press only revokes what its message showed.
+- The press runs the MCP tool's own path: `revoke_allowance` (`approve(spender, 0)` on the token) through
+  `execute.js`: simulation, policy, owner approval when the policy asks. **No new signing path**: the alert module never
+  builds or signs a transaction; `revokeAllowance` builds the calldata from the token and spender.
+- Policy allows it (a $0 call usually does): it is signed and sent, and the chat gets the transaction hash.
+- Policy asks for a human (a velocity limit, a team quorum): the normal approval card follows.
+  Approve it there, then press **Send the approved revoke** on the alert: the second press passes the approval id to the
+  same path (the approval is bound to that exact call and is single-use). The agent could use the same approval only for
+  the same revoke.
+- Already 0: "nothing to revoke", nothing signed, and the button reads **✓ Nothing to revoke**. Refused (a deny, unattended mode where it would wait for a human) or
+  failed: the reason, and the button stays for a retry.
+- The revoke is recorded in the ledger like the agent's own `revoke_allowance` (a $0 transaction that counts toward
+  `LEEWAY_MAX_TX_PER_HOUR`). On the `feat/next-stop` branch a revoke on a token Leeway knows passes the stop switch.
+- Execution off (`LEEWAY_EXECUTION=off`) or no agent key: the press answers with the error, nothing is signed.
+
+**Permit2 allowances get no button.** Their revoke is `send_transaction` to Permit2 with `approve(token, spender, 0, 0)`;
+a call to Permit2 is a strict contract call, so the gate always asks for the owner's approval (unless Permit2 is in
+`LEEWAY_CONTRACT_ALLOWLIST`). The card says so and points to `leeway-mcp allowances --chain <chain>` for the exact call.
+
+### Settings
+
+| Setting | Default | Config file |
+|---|---|---|
+| `LEEWAY_ALLOWANCE_ALERTS` | `off` | can only turn it on |
+| `LEEWAY_ALLOWANCE_ALERTS_INTERVAL_MIN` | 15 (5 to 1440) | can only lower it |
+| `LEEWAY_ALLOWANCE_ALERTS_MAX_PER_HOUR` | 6 (1 to 60) | can only raise it |
+| `LEEWAY_ALLOWANCE_ALERTS_DAYS` | 90 (1 to 3650) | can only raise it |
+| `LEEWAY_ALLOWANCE_ALERTS_MAX_REQUESTS` | 200 (1 to 10000) | can only raise it |
+
+An invalid value is a configuration error: the server refuses to start. A Revoke press that reaches a Leeway process
+where alerts are off (another client started with other settings) answers "Allowance alerts are off in this Leeway
+process"; nothing runs.
+
+### Limits
+
+- `allowance-alerts.json` is a plain file in the state folder. An agent that can write the state folder can pre-seed a
+  pair as seen and so silence its alert (the same holds for `radar.json`); a record or a delivery time dated in the
+  future is ignored and dropped, so the pre-seeded record lasts at most until the pair is read again with a higher
+  risk. Deleting the file starts a new baseline (risky allowances then open go into the one summary line, not cards).
+  `leeway-mcp allowances` reads the chain and shows every pair on a token Leeway knows regardless. Isolating Leeway
+  from the agent ([AGENT_PROOF.md](AGENT_PROOF.md)) is the fix.
+- Approvals on a token that is not a candidate, granted while the server was down for longer than the scan window and
+  on an RPC that keeps no older logs, are not seen until a new Approval event names them.
+- RPC cost: one pass is the same reads as one `leeway-mcp allowances` run (fewer after the first, shorter window).
+- Owner decisions: alerts on by default or not; cards for allowances already open at the first pass; whether `unknown_spender`
+  (a limited allowance to a contract Leeway does not know) should alert or stay in the report only.
+

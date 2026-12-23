@@ -10,7 +10,9 @@
 //     radar thresholds tighten the same way (lower fires sooner; window, pause, alert rate and look-back only go up, and
 //     LEEWAY_RADAR_PAUSE_ON / LEEWAY_RADAR_QUIET_HOURS_UTC are a union), LEEWAY_RADAR can only be turned on; the circuit
 //     breaker (breaker.js) likewise: LEEWAY_BREAKER only on, its counts and amounts only lower, its windows only longer,
-//     LEEWAY_BREAKER_SIGNALS only adds to a list the environment set (unset is every signal); REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
+//     LEEWAY_BREAKER_SIGNALS only adds to a list the environment set (unset is every signal); allowance alerts
+//     (LEEWAY_ALLOWANCE_ALERTS) can only be turned on, their interval only lowered, their rate, window and request budget
+//     only raised; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
@@ -180,6 +182,8 @@ const NUM = {
   LEEWAY_RADAR_RESERVED_PCT: 50, LEEWAY_RADAR_RESERVED_COUNT: 5,
   // loss-rate circuit breaker (breaker.js): a lower count or amount trips sooner (no absolute outflow cap: the daily limit)
   LEEWAY_BREAKER_OUTFLOW_PCT: 50, LEEWAY_BREAKER_OUTFLOW_USD: null, LEEWAY_BREAKER_DENIALS: 10, LEEWAY_BREAKER_NEW_PAYEES: 3, LEEWAY_BREAKER_FAILED_PAYMENTS: 3,
+  // allowance alerts (allowancealerts.js): a shorter interval reads the chain more often, so a file may only lower it
+  LEEWAY_ALLOWANCE_ALERTS_INTERVAL_MIN: 15,
   // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them (the daily
   // cap for everything mandates cover follows the effective daily limit, like the session cap)
   LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null, LEEWAY_INTENT_DAILY_CAP_USD: null,
@@ -192,15 +196,18 @@ const NUM = {
 // a longer look-back): an untrusted file may only raise them
 // (an authorized-maximum reservation held longer counts against the limits longer: a file may only lengthen it)
 // (the circuit breaker's windows: a longer one counts more evidence, so it trips sooner)
+// (allowance alerts: more cards an hour, a longer first scan window and a bigger log request budget: a file may only raise them)
 const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24, LEEWAY_RESERVATION_TTL_SECONDS: 900,
-  LEEWAY_BREAKER_OUTFLOW_MIN: 15, LEEWAY_BREAKER_DENIALS_MIN: 10, LEEWAY_BREAKER_NEW_PAYEES_MIN: 60, LEEWAY_BREAKER_FAILED_PAYMENTS_MIN: 30 };
+  LEEWAY_BREAKER_OUTFLOW_MIN: 15, LEEWAY_BREAKER_DENIALS_MIN: 10, LEEWAY_BREAKER_NEW_PAYEES_MIN: 60, LEEWAY_BREAKER_FAILED_PAYMENTS_MIN: 30,
+  LEEWAY_ALLOWANCE_ALERTS_MAX_PER_HOUR: 6, LEEWAY_ALLOWANCE_ALERTS_DAYS: 90, LEEWAY_ALLOWANCE_ALERTS_MAX_REQUESTS: 200 };
 // lists where more entries are stricter: the file's entries are added to the environment's (more rules that pause, more quiet hours)
 const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
 const OFF_WORDS = ['off', 'false', '0', 'no'];
 // LEEWAY_UNATTENDED=deny (execute.js) refuses what would wait for a human: a file may turn it on, never off
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on' };
+// LEEWAY_ALLOWANCE_ALERTS (allowancealerts.js) only adds messages: a file may turn it on, never off
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on', LEEWAY_ALLOWANCE_ALERTS: 'on' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
 // Firewall signature modes, strictest first: an untrusted file may only move toward the front
 // LEEWAY_NEW_RECIPIENT (policy.js): deny is stricter than approve, approve than off
@@ -252,7 +259,8 @@ const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
  */
 export const KNOWN_KEYS = new Set([
   'LEEWAY_ACCOUNT', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_AGENT_KEY',
-  'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_AGENT_KEY_STORE', 'LEEWAY_ALLOWLIST', 'LEEWAY_APPROVALS', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN',
+  'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_AGENT_KEY_STORE', 'LEEWAY_ALLOWANCE_ALERTS', 'LEEWAY_ALLOWANCE_ALERTS_DAYS', 'LEEWAY_ALLOWANCE_ALERTS_INTERVAL_MIN', 'LEEWAY_ALLOWANCE_ALERTS_MAX_PER_HOUR',
+  'LEEWAY_ALLOWANCE_ALERTS_MAX_REQUESTS', 'LEEWAY_ALLOWLIST', 'LEEWAY_APPROVALS', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN',
   'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_BUNDLER_URL', 'LEEWAY_CONFIG', 'LEEWAY_CONTRACT_ALLOWLIST',
   'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_DENYLIST', 'LEEWAY_EQ_FEED_MAX_AGE_S', 'LEEWAY_EQ_MARKET_HOURS_ONLY',
   'LEEWAY_EQ_MAX_POSITION_USD', 'LEEWAY_EQ_MAX_TRADE_USD', 'LEEWAY_EQ_PARITY_BAND_PCT', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS',

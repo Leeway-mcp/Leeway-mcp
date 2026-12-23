@@ -191,6 +191,29 @@ export async function sendOwnerMessage(html) {
 }
 
 /**
+ * A message with buttons to the owner chat (allowance alerts, allowancealerts.js), HTML-escaped by the caller. Sent only to
+ * the anchored owner chat, like approval cards. @returns {Promise<number|null>} the message id, or null when not sent
+ */
+export async function sendOwnerCard(html, keyboard) {
+  if (!telegramEnabled || !telegramTrustedNow()) return null;
+  try {
+    const r = await api('sendMessage', { chat_id: chatId, text: String(html).slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true, ...(keyboard?.length && { reply_markup: { inline_keyboard: keyboard } }) });
+    return r?.ok && Number.isInteger(r.result?.message_id) ? r.result.message_id : null;
+  } catch { return null; }
+}
+/** Replaces the buttons of an owner chat message (an allowance alert after its Revoke press). */
+export async function editOwnerCardButtons(messageId, keyboard) {
+  if (!telegramEnabled || !Number.isInteger(messageId)) return false;
+  try { return Boolean((await api('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: keyboard } }))?.ok); } catch { return false; }
+}
+// The Revoke button of an allowance alert (allowancealerts.js registers the handler while LEEWAY_ALLOWANCE_ALERTS is on in
+// this process). The handler answers at once (the revoke itself runs the signing gate in the background) and never signs
+// anything outside execute.js.
+let revokePress = null;
+/** Registers (fn) or clears (null) the handler of "rv" presses: fn({id, tag, by, messageId}) -> note. */
+export function onRevokePress(fn) { revokePress = typeof fn === 'function' ? fn : null; }
+
+/**
  * A held owner change (ownerstate.js): what changed, what stays in force, and Confirm / Keep buttons bound to it. Sent only
  * to the anchored owner chat (a held Telegram change sends nothing: the anchored bot is not this one).
  */
@@ -267,10 +290,17 @@ export function handleCallback(q) {
   // the key confirmation buttons carry the message's issue time as a fourth part (they expire, and "Not mine" voids the
   // message's Confirm); every other button has three parts
   const keyButton = op === 'kc' || op === 'kn';
-  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id', 'oc', 'ox', 'kc', 'kn'].includes(op) || !id || rest.length > (keyButton ? 1 : 0)) return 'Nothing to do';
+  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id', 'oc', 'ox', 'kc', 'kn', 'rv'].includes(op) || !id || rest.length > (keyButton ? 1 : 0)) return 'Nothing to do';
   // an unconfirmed owner key (1.9.0): Confirm (kc) or Not mine (kn), owner chat only, also in team mode
   if (keyButton) { try { return decideKeyByTelegram(op, id, tag, { issued: rest[0] ?? '', by: `telegram:${q.from?.username || q.from?.id}`, evaluate: () => evaluateOwnerState() }); } catch (e) { return e.message; } }
   if (op === 'oc' || op === 'ox') { try { return handleOwnerChangeCallback(op, id, tag, `telegram:${q.from?.username || q.from?.id}`); } catch (e) { return e.message; } }
+  // Revoke on an allowance alert: approve(spender, 0) through the normal gate (allowancealerts.js). In team mode only a
+  // registered approver may press it (the gate still asks for the quorum when the policy wants a human)
+  if (op === 'rv') {
+    if (teamEnabled() && !approverByTelegram(q.from?.id)) return 'Not authorised: you are not a registered approver';
+    if (!revokePress) return 'Allowance alerts are off in this Leeway process (LEEWAY_ALLOWANCE_ALERTS): run `leeway-mcp allowances` for the exact revoke';
+    try { return revokePress({ id, tag, by: `telegram:${q.from?.username || q.from?.id}`, messageId: q.message?.message_id }); } catch (e) { return e.message; }
+  }
   if (teamEnabled()) return handleTeamCallback(q, op, id, tag);
   const by = `telegram:${q.from?.username || q.from?.id}`;
   if (op === 'ia' || op === 'id') { try { return handleIntentCallback(op, id, tag, by); } catch (e) { return e.message; } }

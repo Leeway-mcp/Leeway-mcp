@@ -181,6 +181,7 @@ export const notifyWebhook = (a) => postWebhook(webhookBody(a));
  * buttons; Slack, Discord and email as escaped text; webhook body `{type: 'radar_alert' | 'radar_digest', ...}` on the
  * approval webhook, signed the same way). `html` is what radar.js built: every field in it is escaped.
  * `telegram` false (1.9.0, the owner security event): every channel but Telegram, which got a message of its own.
+ * `telegram: false` leaves the Telegram chat out (an allowance alert is sent there as a card with a Revoke button).
  * @returns {Promise<string[]>} the channels that accepted it (empty when none is configured or all failed)
  */
 export async function notifyOwner({ html, webhook, telegram = true }) {
