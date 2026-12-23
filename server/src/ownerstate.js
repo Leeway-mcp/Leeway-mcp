@@ -939,6 +939,8 @@ function moveAside(file, aside, lines, drop) {
  * server does not start). Returns {accepted, configured, effective, held: [{change, nonce, items, from, to, state,
  * rejected}], notes, warnings, newlyHeld, anchoredNow, records, corroborated}.
  */
+/** The start of the warning an adoption of the first owner key gives (doctor shows it in the owner trust row instead). */
+export const ADOPTED_WARNING_RE = /^the first owner key \([^)]*\) was accepted without confirmation/;
 export function evaluateOwnerState(opts = {}) {
   return opts.write ? withLock(() => evaluateUnlocked(opts)) : evaluateUnlocked(opts);
 }
@@ -1070,7 +1072,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
       // `probation` (1.9.0, ownertrust.js): adopted by a version that puts an unconfirmed owner key on probation; older
       // versions ignore the field (the record's hash covers it as written, so the chain is the same for every version)
       add({ v: 1, at, kind: 'adopted', from: f.acceptedHash, to: stateHash(s), state: s, knows: KNOWS, probation: true });
-      warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it.${microMoves ? ` With it, the default micro daily cap (LEEWAY_MICRO_DAILY_USD) moves from $${la.microDailyUsd} to $${s.limits.microDailyUsd}.` : ''} If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md. From 1.9.0 the key is on probation: it approves and tightens, but nothing it loosens${microMoves ? ', this move included,' : ''} applies. Nothing that existed before it can confirm it, so it stays on probation until you run \`leeway-mcp setup\` yourself on a fresh state folder, or declare LEEWAY_OWNER=self (ownertrust.js)`);
+      warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it.${microMoves ? ` With it, the default micro daily cap (LEEWAY_MICRO_DAILY_USD) moves from $${la.microDailyUsd} to $${s.limits.microDailyUsd}.` : ''} If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md. From 1.9.0 the key is on probation: it approves and tightens, but nothing it loosens${microMoves ? ', this move included,' : ''} applies. Nothing that existed before it can confirm it, so it stays on probation until you run \`leeway-mcp setup\` yourself on a fresh state folder, or declare LEEWAY_OWNER=self`);
       f = fold(records); acc = f.accepted; items = heldItems(acc, cur);
       if (record) { recordEvent('owner_key_anchored', { reason: `first owner key ${fp(cur.owner.key)} accepted (no owner key or Telegram owner chat to confirm it)` }); recordHead('owner_state_changed', f.head, `adopted the first owner key ${fp(cur.owner.key)}`); }
     }

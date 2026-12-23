@@ -39,7 +39,7 @@ import { ownerChannels, refusedChannels } from './notify.js';
 import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
-import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
+import { ADOPTED_WARNING_RE, evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
@@ -871,8 +871,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       if (Date.now() - Date.parse(ev.anchor.at ?? '') < 30 * 86_400_000) warn('owner state', text, 'nothing to do if you upgraded from 1.5.1 or earlier then; if you did not, something running as your OS user replaced the ledger, its head copies and the owner state together: see docs/AGENT_PROOF.md');
       else ok('owner state', text);
     } else if (!ev.anchoredNow && ev.anchor?.onUsedLedger === true && trustNow?.probation && trustNow.shadow) warn('owner state', `anchored on a ledger that already had entries (an owner reset, a deleted owner state file, or an upgrade Leeway could not recognise): ${USED_LEDGER_BOUND}`, USED_LEDGER_WAYS_OUT);
-    if (ev.history.some((x) => x.how === 'adopted')) warn('owner state', 'the first owner key was accepted without confirmation (this install had no owner key and no Telegram owner chat): if you did not create it, the agent is the owner', 'see docs/AGENT_PROOF.md: create the owner key yourself before the agent has a shell, pin LEEWAY_OWNER_PUBKEY, and isolate the agent');
-    for (const w of ev.warnings) warn('owner state', w, 'if you did not reset or upgrade Leeway, see docs/AGENT_PROOF.md');
+    // on probation the owner trust row below says it all (hands-on review 1.9.0 pre-final, P4-6: three near-identical rows,
+    // two `! owner state` and one `! owner trust`): the adoption row and the adoption warning are left out then
+    const trustRowSays = Boolean(trustNow?.key && trustNow.probation && !trustNow.selfDeclared);
+    if (ev.history.some((x) => x.how === 'adopted') && !trustRowSays) warn('owner state', 'the first owner key was accepted without confirmation (this install had no owner key and no Telegram owner chat): if you did not create it, the agent is the owner', 'see docs/AGENT_PROOF.md: create the owner key yourself before the agent has a shell, pin LEEWAY_OWNER_PUBKEY, and isolate the agent');
+    for (const w of ev.warnings) if (!(trustRowSays && ADOPTED_WARNING_RE.test(w))) warn('owner state', w, 'if you did not reset or upgrade Leeway, see docs/AGENT_PROOF.md');
     // who the owner is, as far as Leeway can tell (1.9.0, ownertrust.js): confirmed, unconfirmed (probation) or self-declared
     { const t = trustNow;
       const oa = otherOwnerStatesBefore(ev, t);
