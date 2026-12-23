@@ -7,7 +7,7 @@ import { isUniversalRouter, when } from './router.js';
 
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const lc = (s) => String(s ?? '').toLowerCase();
-const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '?');
+const short = (a) => { const s = a == null ? '' : String(a); return s ? `${s.slice(0, 6)}…${s.slice(-4)}` : '?'; };
 const big = (v) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 const secs = (v) => { const n = Number(v ?? 0); return Number.isFinite(n) && n > 0 ? n : 0; };
 const DAY = 86_400;
@@ -169,6 +169,9 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     // can only be used by a router call you make yourself, so for it the flag is an information line
     if (flags.length && router && !isEoa) warn('info', `GoPlus flags ${short(g.spender)} (${flags.join(', ')}), but it is the canonical Uniswap Universal Router: it can use this allowance only in a transaction you send`);
     else if (flags.length) warn('high', `spender ${short(g.spender)} is flagged: ${flags.join(', ')}`);
+    // a spender that is not written as a 0x address (no prefix, 0X, spaces, a number) skips every check below, but a
+    // wallet may still sign it as an address (ethers reads bare hex as one): never let that read as Looks safe
+    if (!ADDRESS_RE.test(typeof g.spender === 'string' ? g.spender : '')) warn('medium', `the spender (${String(g.spender ?? 'none').slice(0, 50)}) is not written as a 0x address, so Guard could not check who could use this signature: your wallet may still sign it as an address`);
     if (isEoa) warn('high', `${symbol} ${g.transfer ? 'transfer' : 'allowance'} to a plain wallet ${short(g.spender)}, not a contract: a classic drainer pattern`);
     else if (unlimited && router && !g.transfer && !lasting) warn('info', `unlimited ${symbol} allowance to the Universal Router (${short(g.spender)}), ending ${when(longest, now)}`);
     else if (unlimited) warn('medium', capped ? `unlimited ${symbol} allowance to contract ${short(g.spender)}` : `${symbol} allowance of more than ${beyond === 'supply' ? "the token's total supply" : 'your balance'} to contract ${short(g.spender)}: in effect unlimited`);
