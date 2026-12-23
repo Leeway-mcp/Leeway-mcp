@@ -780,6 +780,11 @@ function optionProblem(o, version) {
   // Leeway signs exact and upto in the "authorization" flow (verified before the resource runs, settled after it) only.
   const flow = o.extra?.paymentFlow;
   if (flow != null && flow !== 'authorization') return `extra.paymentFlow "${merchantText(flow, 32)}" is not supported: Leeway pays "${o.scheme}" in the "authorization" flow only (checked before the resource runs, settled after it); nothing was signed`;
+  // extra.splits (several payees in one payment) on exact and upto alike: a network that does not implement it must refuse
+  // it rather than pay pay_to the whole amount, and the split recipients would never be screened nor shown to the owner
+  // (an empty list is a single-payee payment, as in the spec). upto was missed before (Round 1, report 62)
+  const splits = o.extra?.splits;
+  if (splits != null && !(Array.isArray(splits) && splits.length === 0)) return `"${o.scheme === 'upto' ? 'upto' : 'exact'}" with extra.splits (several payees in one payment) is not supported: Leeway pays one pay_to per payment; nothing was signed`;
   if (o.scheme === 'upto') {
     if (version !== 2) return 'scheme "upto" is defined for x402 v2 only (PAYMENT-REQUIRED header); this 402 is x402 v1';
     // upto EVM: omitted means permit2; "eip3009" (x402UptoERC3009Proxy, receiveWithAuthorization) is not implemented here
@@ -790,9 +795,6 @@ function optionProblem(o, version) {
   } else {
     if (atomic == null) return 'the option names no amount';
     if (atm != null && atm !== 'eip3009') return `"exact" with assetTransferMethod "${merchantText(atm, 32)}" is not supported: USDC is paid with EIP-3009 only`;
-    // exact: a network that does not implement extra.splits must refuse it rather than pay pay_to the whole amount
-    const splits = o.extra?.splits;
-    if (splits != null && !(Array.isArray(splits) && splits.length === 0)) return '"exact" with extra.splits (several payees in one payment) is not supported: Leeway pays one pay_to per payment; nothing was signed';
   }
   // the merchant's view of the EIP-712 domain, when it states one, must be the pinned domain
   if (o.extra?.name != null && String(o.extra.name) !== pin.name) return `EIP-712 domain name "${merchantText(String(o.extra.name), 64)}" does not match the pinned USDC domain name "${pin.name}" on ${x402Chain(o.network)}: refused`;
