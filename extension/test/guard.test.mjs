@@ -313,12 +313,12 @@ const p = await page.evaluate((args) => window.run(args), { method: 'eth_sendTra
 check('paused site: request goes straight to the wallet', p.ok?.startsWith('0x'));
 await context.close();
 
-// Fallback channel: a copy whose content script ignores the transferred port (as if the browser
-// could not hand it to the extension world), so inject.js must switch to the tagged postMessage path.
+// Fallback channel: a copy whose content script ignores the handed-over port (as if the browser
+// could not hand it to the extension world), so both sides must switch to the private event channel.
 const fbDir = testCopy('leeway-guard-fb-');
 const cs = path.join(fbDir, 'content.js');
 const csSrc = fs.readFileSync(cs, 'utf8');
-const patched = csSrc.replace("d.__leewayGuard === 'hello' && e.ports?.[0]", "d.__leewayGuard === 'hello' && false");
+const patched = csSrc.replace("const p = e.ports?.[0];", "const p = null;");
 check('fallback test patched the content script', patched !== csSrc);
 fs.writeFileSync(cs, patched);
 await launch(fbDir);

@@ -11,49 +11,103 @@
   const WATCH = { has: (m) => typeof m === 'string' && (WATCH_LIST.has(m) || AUTH_METHOD.test(m)) };
   const TAG = Symbol.for('leeway.guard.wrapped');
   const ADDR = /^0x[0-9a-fA-F]{40}$/;
-  const rejected = () => Object.assign(new Error('User rejected the request (Leeway Guard)'), { code: 4001 });
+  const rejected = (why) => Object.assign(new Error(why ? `Leeway Guard: ${why}` : 'User rejected the request (Leeway Guard)'), { code: 4001 });
+  // One plain copy of a request, taken before anything reads it: the watch decision, the check and the call the wallet
+  // gets all use this copy, so a page that changes the object (a timer, a getter, a Proxy) while the card is open cannot
+  // make the wallet receive something other than what was checked. Captured now, before page scripts can replace it.
+  const clone = typeof structuredClone === 'function' ? structuredClone : (v) => JSON.parse(JSON.stringify(v));
+  const UNREADABLE = 'this request is not plain data, so it was not sent';
+  const hasOwn = Object.hasOwn;
+  const snapshot = (args) => {
+    if (!args || typeof args !== 'object') return args;
+    if (Array.isArray(args)) return clone(args);
+    const copy = { ...args }; // every own key read once; method and params may also come from a prototype
+    if (!hasOwn(copy, 'method')) copy.method = args.method;
+    if (!hasOwn(copy, 'params') && args.params !== undefined) copy.params = args.params;
+    return clone(copy);
+  };
 
   /* ---------- channel to the extension ----------
-     Primary: a private MessageChannel whose port is transferred before page scripts run.
-     Fallback (only if no ack within 500 ms, e.g. a browser that can't hand the port to the
-     extension world): window.postMessage tagged with a random per-page token. First ack wins. */
+     The page must not be able to read or answer it (THREAT_MODEL G3). content.js and this file both run at
+     document_start, before any page script, and the hand-over below is synchronous (dispatchEvent calls the
+     listeners at once), so it is over before a page script could listen:
+       content.js listens for 'leeway-guard:main', then dispatches 'leeway-guard:ext' (no detail);
+       inject.js listens for 'leeway-guard:ext', then dispatches 'leeway-guard:main' carrying a MessagePort.
+     Whichever of the two runs second completes it. content.js confirms with detail 'port' once it holds the port,
+     and both sides stop listening, so a later page script cannot take part. If the browser does not hand the port
+     across worlds, content.js confirms with a random name instead and both sides use CustomEvents of that name (a page
+     cannot listen for an event whose name it does not know). The functions that read an answer are captured now,
+     before a page script can replace them. Nothing is ever sent with window.postMessage. */
+  const on = window.addEventListener.bind(window), off = window.removeEventListener.bind(window), fire = window.dispatchEvent.bind(window);
+  const getter = (C, k) => { try { const g = Object.getOwnPropertyDescriptor(C.prototype, k).get; if (typeof g === 'function') return (e) => g.call(e); } catch { /* no such class */ } return (e) => e[k]; };
+  const dataOf = getter(globalThis.MessageEvent, 'data'), detailOf = getter(globalThis.CustomEvent, 'detail');
+  const CEvent = globalThis.CustomEvent, MEvent = globalThis.MessageEvent;
+  const toJSON = JSON.stringify, fromJSON = JSON.parse;
+  const EV_MAIN = 'leeway-guard:main', EV_EXT = 'leeway-guard:ext';
   const channel = new MessageChannel();
-  const port = channel.port1;
-  const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-  let mode = null, seq = 0;
-  const waiting = new Map();
+  const port = channel.port1, portPost = port.postMessage.bind(port);
+  let mode = null, seq = 0, shaken = false, evOut = null;
+  const waiting = Object.create(null); // id -> { resolve, timer }; no prototype: a page that patches Map or Object.prototype never sees a resolver
   const queue = [];
-  const deliver = (m) => { const w = waiting.get(m.id); if (w) { waiting.delete(m.id); w(m); } };
+  const later = setTimeout, cancel = typeof clearTimeout === 'function' ? clearTimeout : () => {};
+  const settle = (id, answer) => { const w = waiting[id]; if (!w) return; delete waiting[id]; cancel(w.timer); w.resolve(answer); };
+  const deliver = (m) => {
+    if (!m || typeof m !== 'object' || typeof m.id !== 'number') return;
+    settle(m.id, { decision: m.decision === 'continue' ? 'continue' : 'reject' });
+  };
+  // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage (THREAT_MODEL L9).
+  // Connected: the card answers (the user decides; content.js rejects a card left alone for 5 minutes or taken away
+  // by the page), so this is only a backstop, and it rejects: a timeout never counts as "continue" once connected.
+  // Cards are shown one at a time and up to 6 can be waiting, so the backstop is longer than 6 cards of 5 minutes.
+  // The timer follows the state: a request made before the channel was ready is re-armed when it connects.
+  const arm = (id) => {
+    const w = waiting[id];
+    if (!w) return;
+    cancel(w.timer);
+    w.timer = mode
+      ? later(() => settle(id, { decision: 'reject', reason: 'timeout' }), 2_400_000)
+      : later(() => settle(id, { decision: 'continue', reason: 'guard not connected' }), 2_500);
+  };
   const ready = (how) => {
     if (mode) return;
     mode = how;
+    for (const id in waiting) arm(id);
     queue.splice(0).forEach(send);
   };
   const send = (msg) => {
-    if (mode === 'port') port.postMessage(msg);
-    else if (mode === 'post') window.postMessage({ __leewayGuardPage: token, ...msg }, '*');
-    else queue.push(msg);
+    try {
+      if (mode === 'port') portPost(msg);
+      else if (mode === 'event') fire(new CEvent(evOut, { detail: toJSON(msg) }));
+      else queue.push(msg);
+    } catch { deliver({ id: msg.id, decision: 'reject' }); } // a payload the channel cannot carry is never let through
   };
   port.onmessage = (e) => {
-    const m = e.data || {};
+    const m = dataOf(e) || {};
     if (m.type === 'ack') return ready('port');
     if (mode === 'port') deliver(m);
   };
-  window.addEventListener('message', (e) => {
-    if (e.source !== window || e.data?.__leewayGuardExt !== token) return;
-    if (e.data.type === 'ack') return ready('post');
-    if (mode === 'post') deliver(e.data);
-  });
-  window.postMessage({ __leewayGuard: 'hello' }, '*', [channel.port2]);
-  setTimeout(() => { if (!mode) window.postMessage({ __leewayGuard: 'hello-fallback', token }, '*'); }, 500);
+  const offer = () => fire(new MEvent(EV_MAIN, { ports: [channel.port2] }));
+  const onExt = (e) => {
+    if (shaken) return;
+    const d = detailOf(e);
+    if (d == null) return offer(); // content.js started after this file: hand it the port now
+    shaken = true;
+    off(EV_EXT, onExt, true);
+    if (d === 'port') return ready('port');
+    if (typeof d === 'string' && /^[0-9a-f]{32}$/.test(d)) {
+      evOut = `leeway-guard:${d}:main`;
+      on(`leeway-guard:${d}:ext`, (ev) => { const raw = detailOf(ev); if (typeof raw !== 'string') return; let m; try { m = fromJSON(raw); } catch { return; } deliver(m); }, true);
+      ready('event');
+    }
+  };
+  on(EV_EXT, onExt, true);
+  offer();
 
   const ask = (payload) => new Promise((resolve) => {
     const id = ++seq;
-    waiting.set(id, resolve);
+    waiting[id] = { resolve, timer: null };
+    arm(id);
     send({ type: 'check', id, payload });
-    // Connected: the overlay always answers (the user decides), so this is only a last resort.
-    // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage.
-    setTimeout(() => { if (waiting.delete(id)) resolve({ decision: 'continue', reason: mode ? 'timeout' : 'guard not connected' }); }, mode ? 300_000 : 2_500);
   });
 
   async function guard(provider, original, args) {
@@ -103,20 +157,60 @@
     if (r.decision !== 'continue') throw rejected();
   }
 
+  // While a checked request is handed to the wallet, a wallet whose send() or request() calls its own wrapped methods
+  // for that same request (same method and params, synchronously) is not checked a second time; any other request is
+  let passing = null;
+  const keyOf = (r) => { try { return toJSON([r?.method, r?.params ?? null]); } catch { return undefined; } };
+  const pass = (req, fn, self, ...args) => { const was = passing; passing = keyOf(req); try { return fn.call(self, ...args); } finally { passing = was; } };
+  const nested = (req) => typeof passing === 'string' && keyOf(req) === passing;
+  const BATCHED = 'a signing request inside a JSON-RPC batch cannot be checked, so the batch was not sent; send it on its own';
+  const SYNC = 'a signing request sent with the synchronous send(payload) cannot be checked, so it was not sent; use request()';
+  const watched = (req) => (Array.isArray(req) ? req.some((p) => WATCH.has(p?.method)) : WATCH.has(req?.method) && !nested(req));
+
   function wrap(provider) {
     if (!provider || typeof provider !== 'object' || provider[TAG] || typeof provider.request !== 'function') return provider;
     const original = provider.request;
     const request = async function (args) {
-      if (WATCH.has(args?.method)) await guard(this || provider, original, args);
-      return original.call(this || provider, args);
+      let req;
+      try { req = snapshot(args); } catch { throw rejected(UNREADABLE); }
+      if (!watched(req)) return original.call(this || provider, req);
+      await guard(this || provider, original, req);
+      return pass(req, original, this || provider, req);
+    };
+    // the legacy callback forms, sendAsync(payload, cb) and send(payload, cb): a JSON-RPC payload ({ id, jsonrpc,
+    // method, params }) or a batch of them, copied once; only the copy is decided on, checked and sent
+    const legacy = (fn, self, payload, cb) => {
+      let req;
+      try { req = payload && typeof payload === 'object' ? clone(payload) : payload; } catch { return cb(rejected(UNREADABLE), null); }
+      if (!watched(req)) return fn.call(self, req, cb);
+      if (Array.isArray(req)) return cb(rejected(BATCHED), null);
+      guard(self, original, req).then(() => pass(req, fn, self, req, cb), (err) => cb(err, null));
     };
     try {
       Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true });
       if (typeof provider.sendAsync === 'function') {
         const sendAsync = provider.sendAsync;
-        Object.defineProperty(provider, 'sendAsync', { configurable: true, writable: true, value(payload, cb) {
-          if (!WATCH.has(payload?.method)) return sendAsync.call(this || provider, payload, cb);
-          guard(this || provider, original, payload).then(() => sendAsync.call(this || provider, payload, cb), (err) => cb(err, null));
+        Object.defineProperty(provider, 'sendAsync', { configurable: true, writable: true, value(payload, cb) { return legacy(sendAsync, this || provider, payload, cb); } });
+      }
+      // MetaMask-style send() in all its forms: send(method, params) returns a promise, send(payload, cb) is the callback
+      // form, send(payload) is synchronous (wallets answer only a few reads that way)
+      if (typeof provider.send === 'function') {
+        const send = provider.send;
+        Object.defineProperty(provider, 'send', { configurable: true, writable: true, value(a, b) {
+          const self = this || provider;
+          if (typeof a === 'string') {
+            if (!WATCH.has(a)) return send.call(self, a, b);
+            let params;
+            try { params = b === undefined ? undefined : clone(b); } catch { return Promise.reject(rejected(UNREADABLE)); }
+            const req = { method: a, params };
+            if (nested(req)) return send.call(self, a, params);
+            return guard(self, original, { method: a, params: params ?? [] }).then(() => pass(req, send, self, a, params));
+          }
+          if (typeof b === 'function') return legacy(send, self, a, b);
+          let req;
+          try { req = a && typeof a === 'object' ? clone(a) : a; } catch { throw rejected(UNREADABLE); }
+          if (watched(req)) throw rejected(SYNC);
+          return send.call(self, req, b);
         } });
       }
       Object.defineProperty(provider, TAG, { value: true });
