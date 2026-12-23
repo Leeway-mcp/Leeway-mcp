@@ -24,6 +24,7 @@ export const STEPS = [
   "node ../extension/test/permit2.test.mjs",
   "node test/sign-or-dont.js",
   "node test/r1-permit-page.js",
+  "node test/r1-site-scripts.js",
   "node test/smoke.js",
   "node test/policy.js",
   "node test/r1-denylist-subdomains.js",
