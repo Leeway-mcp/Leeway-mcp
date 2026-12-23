@@ -1,70 +1,143 @@
 # Release checklist: Leeway MCP 1.9.0 (owner steps, in order)
 
-This is the checklist of branch `next/1.9.0-owner-first`, **1.9.0** (the owner is a person: `leeway-mcp setup`, owner trust labels, probation for an unconfirmed owner key), built on 1.8.0 (`feat/wallet-presets-on-170`, merged at `3236587a`, the head of review 180d; since 2026-12-21 the 1.8.0 release branch `release-prep/1.8.0-asia`, last merged at `8fdfb17d`). It also carries x402 in USDG on Robinhood Chain (`feat/x402-usdg-robinhood`, merged at `2b9c9a52`). 1.5.3 is published (npm `latest` **1.5.3**, 2026-12-21); 1.8.0 (with 1.6.0 and 1.7.0) ships next from `release-prep/1.8.0-asia` with the 1.8.0 checklist below. Run the steps 0 to 9 below with `1.9.0` for `1.8.0` and `next/1.9.0-owner-first` for `feat/wallet-presets-on-170`, after merging the released 1.8.0 (`main`) in. The version fields say **1.9.0** (`server/package.json`, `package-lock.json`, `server.json`, `index.js` `VERSION`, `tools.js`, `mcpb/manifest.json`, `Dockerfile`); the published pins (compose, example lockfiles, plugin, scan action) follow the 1.8.0 table below and move in the release commit. The CHANGELOG heading `### 1.9.0 · The owner is a person (2026-12-XX, unreleased)` carries a placeholder date. Release notes drafts: `docs/releases/v1.9.0.md`; `docs/releases/v1.8.0.md` is the 1.8.0 branch's own (the draft written here was replaced by it in the `3236587a` merge). Ship only on the owner's explicit call ("ship 1.9.0"), after a hands-on review of the release head. The 1.9.0 items (step 0 commits, step 1 suites) are in "On this branch: `next/1.9.0-owner-first` (1.9.0)" at the end.
+The release branch is **`release/1.9.0-main`** (worktree `D:\leeway-wt-190-main`, in the repository
+`D:\leeway-release152`). It is built on the rewritten `main` history (`59b2f08d`, the identity scrub of 2026-12-23;
+nothing from the old history is reachable from it) and carries:
 
----
+- the 1.9 chain: the work prepared as 1.6.0, 1.7.0 and 1.8.0 (the MCP spend firewall and its wallet presets, Circle
+  Gateway, portable mandates and anchors, reservations for authorized maximums, merchant statements, the MCP Apps card
+  set) and 1.9.0 itself (`leeway-mcp setup`, owner trust labels, probation for an unconfirmed owner key, x402 in USDG on
+  Robinhood Chain);
+- the features transplanted onto it: the stop switch and `watch`, the allowance watchdog and alerts, the agent key in
+  the OS keystore, `isolate`, agent self-stop (`stop_spending`), the circuit breaker, `try --gateway`, the receipts
+  page. The transplant record is `D:\leeway-review\release-190\REPORT.md` (one commit per component, source branch and
+  hash in each message).
 
-The 1.8.0 checklist, carried:
+**The release plan (owner, 2026-12-23): 1.5.4, then one 1.9.0.** 1.6.0, 1.7.0 and 1.8.0 are never published on their
+own: their features reach npm in 1.9.0, and there is no `v1.6.0`, `v1.7.0` or `v1.8.0` tag or GitHub Release (step 5).
+npm `latest` is **1.5.3** until 1.5.4 ships from `release/1.5.4-r1`. Ship 1.9.0 only on the owner's explicit call
+("ship 1.9.0"), after a hands-on review of the release head.
 
-## Release checklist: Leeway MCP 1.8.0 (owner steps, in order)
+The 1.8.0 checklist this one replaces, with the merge history and suite runs of the 1.6.0 to 1.9.0 branches, is in
+`git show d175974f:docs/releases/RELEASE-CHECKLIST.md`. What worked there (fresh clone, owner publish without pipes,
+`INTEGRITY` before the tag) is kept below.
 
-The release branch is **`release-prep/1.8.0-asia`** (worktree `D:\leeway-wt-prep180-asia`, in the repository `D:\leeway-release152`; notes in `D:\leeway-tmp\PREP180-ASIA.txt`): `feat/wallet-presets-on-170` with the prep commit `04c75a90` (release-commit pins and wording, date not set), the Chinese and Korean homepages (`asia/merge-2026-12-21`), the published `release/1.5.3` (`dff94a06`) and `main` up to `5674e1b1` (merge `2fccbc68`, 2026-12-21). Everything below runs on it, not on `feat/wallet-presets-on-170` or `release-prep/1.8.0`.
+## What is left before 1.9.0 can ship
 
-Prepared on branch `feat/wallet-presets-on-170`: **1.8.0** (wallet presets for the MCP spend firewall), built on 1.7.0 (`next/1.7.0-on-160`: Circle Gateway nanopayments and the circle signer), which is built on 1.6.0 (`next/1.6.0-on-153`: the MCP spend firewall `leeway-mcp gateway`, portable mandates and ledger head anchors, ledger reservations for authorized maximums, merchant statements, the MCP Apps card set), which is built on 1.5.3 (`release/1.5.3` with the final roster fixes `1cb8d64b`) and 1.5.2. npm `latest` is **1.5.3** (published 2026-12-21 from the clone `D:\leeway-release153`, gitHead `dff94a06`; tag `v1.5.3` at `a0e4604c`, the `INTEGRITY['1.5.3']` commit; pins on `main` `5674e1b1`). **1.8.0 is next, directly: 1.6.0 and 1.7.0 are not published on their own.** Their features reach npm inside 1.8.0, and there is no `v1.6.0` or `v1.7.0` tag or GitHub Release (step 5).
-
-The version fields of the package say **1.8.0**, and since `04c75a90` so do the pins the release commit used to move (plugin 1.1.4 with `leeway-mcp@1.8.0`, compose, scan action default, example lockfiles, `MERCHANT_RELEASE`, the site's 1.8.0 badge, JSON-LD, What's new and shipping-log post on the three homepages). The pins that follow the publish (policy check action, `docs/POLICY.md`, `developers.html` label, scan action README example) stay at **1.5.3** until step 6. The release date is **not set**: what the release commit still does is in step 2. Everything below runs on the owner's machine with the owner's accounts. Nothing here has been pushed, tagged, published or deployed. Ship only on the owner's explicit call ("ship 1.8.0"), after a hands-on review of the release head (step 0).
-
-This checklist follows the 1.5.3 one (`release/1.5.3`, `docs/releases/RELEASE-CHECKLIST.md`): what worked in the 1.5.2 run (`D:\leeway-review\review-152\PUBLISH-NOW-1.5.2.md`) is kept. The merge history and the suite runs of the 1.6.0, 1.7.0 and 1.8.0 branches up to review 180b are in the checklist as it stood before this one: `git show cefb0921:docs/releases/RELEASE-CHECKLIST.md`.
-
-## What is left before 1.8.0 can ship (2026-12-21, head `2fccbc68`)
-
-1. **Hands-on review of the release head** (step 0): a reviewer agent that runs the branch after the `main` merge `2fccbc68` and, on release day, the dated release commit. Verdict "ship", or fixes first. Then the **owner's call** ("ship 1.8.0").
-2. **Owner items** of step 0 still open: the `circle` signer and Circle's hosted facilitator live, the open questions in `docs/integrations/CIRCLE.md`, a red-team pass on the upstream records and Circle (or "no dedicated red-team pass" for them in the notes and posts; the gateway and the presets had theirs on 2026-12-21 and 22), and the owner decisions of `STATUS-2026-12-13.md`.
-3. **The release commit** (step 2) is now only the date: `2026-12-XX` in the CHANGELOG heading and `docs/ROADMAP.md` (three places), the shipping-log post dates and `datetime` on the three homepages, plus the **OFAC refresh if release day is after about 2026-12-24** (step 1). If `main` moved, merge it first (no `server/` change).
-4. **Tests on the release commit** (step 1), including `x402` on a machine with more memory or in CI, `older-versions`, `ownerstate-parity`, `roster-chain` and `upstream-records` with the npm 1.5.2 and 1.5.3 packages, `npm pack --dry-run` and `npm publish --dry-run` in the fresh clone.
-5. **Publish** from the fresh clone `D:\leeway-release180` (step 3, the same way as 1.5.3), then `INTEGRITY['1.8.0']`, push `main`, tag `v1.8.0` (steps 4 and 5), the post-publish pins (step 6), `docs/ROADMAP.md` Distribution row (MCP Registry "1.5.2 is the latest there" becomes the version the registry lists), Telegram, site and X (steps 7 to 9).
+1. **1.5.4 published and ported** (step 0): 1.5.4 on npm, then merged into this branch (forecast: conflicts in
+   `policy.js`, `execute.js`, `ownerstate.js`, `run-tests.mjs`, `firewall.js`, `approvals.js`, `configfile.js`,
+   `README.md`, plus the ROADMAP summary, the homepage, the plugin pin and the CHANGELOG head), with the sent
+   reservations shipped whole (step 0).
+2. **Feature freeze** (2026-12-27 in the plan), then the full suite list on the release head (step 1).
+3. **Red team and hands-on review** of the release head, focused on the merge points (step 0).
+4. **The release commit** (step 2): dates, banners, the DRAFT comment, the OFAC refresh if due.
+5. **Publish, `INTEGRITY`, push, tag, pins, announce, deploy** (steps 3 to 9).
 
 ## 0. Before anything else
 
-- [x] **1.5.3 is on npm and on `main`** (2026-12-21): npm `latest` 1.5.3 (gitHead `dff94a06`), and `origin/main` `5674e1b1` has the 1.5.3 release, `INTEGRITY['1.5.3']` in `actions/leeway-scan/src/main.mjs`, the policy check pin at 1.5.3 and the plugin at 1.1.3 with `leeway-mcp@1.5.3`.
-- [x] **The released 1.5.3 is merged in** (2026-12-21): `release/1.5.3` `dff94a06` is an ancestor of `release-prep/1.8.0-asia`; its commits after `1cb8d64b` change no `server/src` file (only site-claims scripts and tests, which are in); `origin/main` `5674e1b1` merged in `2fccbc68` without conflicts and without a `server/` change (burn figures 25 / 80,010,284 / 8.00% on the three homepages, the burn ledger reader fix and its test, the 1.5.3 action pins and `INTEGRITY['1.5.3']`, supply and metrics data). The 1.5.3 CHANGELOG section is byte-identical to `main`'s. Rule for later merges, as before: If `release/1.5.3` got commits after `1cb8d64b` that change `server/`, merge them through `next/1.6.0-on-153` and `next/1.7.0-on-160` into this branch (as `21ec42ee`, `8f117c5f` and `88037b0e` did) and rerun `roster-chain`, `team-approvals`, `older-versions`, `ownerstate-parity` and `upstream-records`. Then merge `origin/main` into `feat/wallet-presets-on-170`:
-  - no `server/` change from `main`;
-  - the 1.8.0, 1.7.0 and 1.6.0 CHANGELOG sections stay above the dated 1.5.3 one;
-  - keep `main`'s `actions/` pins (`INTEGRITY['1.5.3']`) and its site data apart from the 1.8.0 changes.
-- [ ] `git fetch origin`, then `git merge-base --is-ancestor origin/main release-prep/1.8.0-asia && echo ok`. The metrics, supply and burn bots commit to `main` often (data files under `site/`): if `main` has moved, merge it again (no `server/` change) and rerun `check-site-claims` (see "GitHub main" below).
-- [ ] **Hands-on reviews** of the branch by a reviewer agent that runs it, not only one that reads the diff:
-  - Final review of 1.8.0 (2026-12-19, `D:\leeway-review\final-180\REPORT.md`): P2-2 `scan` and network paths (`386b70b`), P3-2 to P3-5 (`7d8f99a`: Solana case, payee-less transfers held, `--replace` keeps settings, `upstream report` books lapsed holds), P3-6 (`ea21a66`, version fields), the Gateway hold booked on its decision day (`962868c`) and the upstream change records from 1.6.0 (`aaa1077`, `cb6815b`).
-  - Review 180b (2026-12-20, `D:\leeway-review\final-180b\REPORT.md`, on `c91682d9`): P2-A hop-by-hop link resolution in `scan` (`196a35ec`, new suite `scan-links`); P3-A to P3-D upstream records format 2 bound to the ledger, signed removals, the unsigned adoption shown as "ADOPTED, NOT CONFIRMED" until `upstream adopt`, `--confirm-unverified` (`823f8680`); P3-E and P3-F quarter-hour `decidedAt`, `counterpartyExact` on holds (`286706ea`, `56734449`, new suite `hold-day-boundary`); docs (`d089039f`); checklist (`86e73640`). Fix run: `D:\leeway-review\fix180b`.
-  - Review 180c (2026-12-20, `D:\leeway-review\final-180c\REPORT.md`, on `cefb0921`): NO-SHIP 7/10, SHIP 8/10 once P3-1 and P3-2 are fixed, with P3-1 (ledger and upstream text printed raw in the 1.8 surfaces), P3-2 (no `v1.8.0.md`; a stale draft and checklist), P3-3 (a false "anchored now, on a ledger that already has entries" alarm on the first gateway start of a new install), P3-4 (the quarter-hour `decidedAt` rule left rolling budgets up to one lock wait short) and P3-5 notes. Fixed on this branch after `cefb0921`: `f640b338` (P3-1: `printable` on every 1.6 to 1.8 CLI and gateway output path that prints ledger, `upstreams.json`, mandate or upstream text, ISO times required for upstream records, adoptions, `createdAt` and `updatedAt`; P3-3: a ledger of owner-signed upstream records only counts as new; P3-4: `decidedAt` whenever the decision is later than the stamp under a rolling budget; P3-5b: `--replace` on an ADOPTED, NOT CONFIRMED entry is treated as unverified; new suite `printable-180`), `dd59d256` (docs: `v1.8.0.md`, this checklist, CHANGELOG, THREAT_MODEL L24 for P3-5a, AGENT_PROOF), the Circle validity fix after the live Arc testnet run (the commit after it, below) and the commit after that (the 1.6.0 and 1.7.0 headings and notes marked as not published on their own). P3-5c is the plugin pin (step 1), P3-5d is in the v1.8.0 Known limits next to R9-1. Fix run and logs: `D:\leeway-tmp\fix180c` (`logs\suites.results`, `logs\suite-*`, the harness logs `logs\before-*` and `logs\after-*`).
-  - [x] The targeted re-check of the 180c fixes that the review asks for, on this branch's head: review 180d (2026-12-20, `D:\leeway-review\final-180d\REPORT.md`, on `2f588654`): SHIP 8.5/10, no P1 or P2. Its P3 items are fixed on this branch after `2f588654`: P3-A (an upstream's tool name with a line break printed on one line, escaped, in `upstream test`, `doctor` and the pin note; `upstreams.json` field names quoted in file errors; `printable-180` C6), P3-B (a one-line NOTE when the first-start exemption applies; AGENT_PROOF and THREAT_MODEL S58 name the cut-back as the documented residual; `printable-180` F), P3-C (run 3 written up, `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG`, the cap refusal in seconds, "fails closed", the per-process rolling-budget limit, the e2e script records the commit and checks the 8-day upper bound).
-  - [ ] A hands-on review of the release head after the step 0 merges and the release commit (step 2). Verdict "ship", or fixes first.
-- [ ] **Owner items, each on its own call.** Each is either done before release day, or stays named as not done in `v1.8.0.md`, `v1.7.0.md` and the CHANGELOG (they say "not done" today):
-  - [x] the live run on Arc testnet (`docs/E2E-CIRCLE.md`), 2026-12-20, evidence in `D:\leeway-review\circle\live-arc-2026-12-20`: run 1 17 of 20 (Gateway refused 4-day authorizations, `authorization_validity_too_short`; it now requires 7 days), run 2 16 of 16 with a scratch fix. The fix on this branch: Gateway authorizations valid at least 7 days or the option's `extra.minValiditySeconds`, at most 8 days (`server/src/circle.js`; suites `circle` 77, `circle-170` 64, `circle-170-review` 26, `circle-e2e-arc` 22, `reservations` 54). [x] Optional: run the script once more on the release head (the committed rule signs the seller's 604,900 s where run 2 signed 605,400 s): run 3, 2026-12-20, on `2f588654`, 16 of 16, each authorization signed for exactly 604,900 s, three Gateway transfers settled (evidence `live-run-3`; written up in `docs/E2E-CIRCLE.md`). The script now records the commit in `evidence.json` and checks the 8-day upper bound too. Not covered by it: the `circle` signer and the hosted facilitator;
-  - the open questions in `docs/integrations/CIRCLE.md`;
-  - [x] a dedicated red-team pass on the gateway and the presets: 2026-12-21, with four re-tests to 2026-12-22 (`D:\leeway-review\redteam-180-1221\`, final `RETEST-R5.md`: SHIP); its fixes are in the 1.8.0 CHANGELOG and what remains is under Known limits in `v1.8.0.md`;
-  - [ ] a dedicated red-team pass on the upstream records and Circle: the owner decides at release, either ship with Circle as a preview and no pass on the upstream records (named "no dedicated red-team pass" for them in the notes and posts, as they say today), or run a pass first;
-  - the owner decisions of `D:\leeway-review\next-160\STATUS-2026-12-13.md` ("Owner decisions"; the defaults are its recommendations): mandates do not cover gateway spends; MPP `session` and x402 `batch-settlement` stay refused; cards stay `preview`; anchors go to the sink `0x…dEaD` by default; merchant statements ship as a preview (`MERCHANT_RELEASE`, step 2).
-- [ ] **Owner's call** to release 1.8.0.
+- [ ] **1.5.4 is on npm and on `main`:** `npm view leeway-mcp version` prints `1.5.4`; `origin/main` has the 1.5.4
+  release, `INTEGRITY['1.5.4']` in `actions/leeway-scan/src/main.mjs` and the 1.5.4 action pins.
+- [ ] **1.5.4 ported into this branch**, by content, never by merging an old-history branch. Every 1.5.4 fix must reach
+  the 1.9.0 code paths too (the gateway, Circle, mandates and the stop switch do not exist in 1.5.4). Rerun the 1.5.4
+  regression suites here.
+- [ ] **Sent reservations ship whole.** 1.5.4 turns a reservation into a sent one right before a signed x402 or MPP
+  authorization leaves the process (`markSent`, `policy.js`; called in `execute.js`), and the next ledger lock holder
+  turns a sent reservation still open 10 minutes after its send into that ledger spend (`convertSent`, run by
+  the ledger lock `withLock` right after `drainJournal`). 1.9.0 must ship **both**, together with 1.5.4's other reservation changes
+  (`releaseClaim` never releases a sent reservation; a sent id is kept 7 days so a late `record()` is not written
+  twice). `markSent` without `convertSent` leaves sent reservations open for ever; `convertSent` without `markSent`
+  never sees one. Check after the port:
+  - `git grep -n "export function markSent\|function convertSent\|convertSent()" -- server/src` finds both, and
+    `withLock` calls `convertSent()`;
+  - the 1.9.0 reservation paths (authorized maximums for x402 `upto` and MPP, Circle Gateway holds, `reserveAgain`)
+    keep working next to sent reservations: `r1-unrecorded-spend` (crash-x402, crash-mpp), `reservations`,
+    `reserve-x402-upto`, `circle`, `circle-170`, `grant-race` and `hold-day-boundary` pass on the merged head.
+- [ ] `git fetch origin`, then `git merge-base --is-ancestor origin/main release/1.9.0-main && echo ok`. The metrics,
+  supply and burn bots commit to `main` often (data files under `site/`): if `main` has moved, merge it (no `server/`
+  change) and rerun `check-site-claims` (see "GitHub main" below).
+- [ ] **Hands-on reviews** by a reviewer agent that runs the branch, not one that only reads the diff:
+  - the transplant merge points (REPORT.md section 3): stop and probation in `consume()`, the breaker's `stopLocked`
+    inside `appendEntry`, the self-stop display in `stopIn`, `key export`/`key remove` and the Telegram Revoke button
+    with an owner key on probation;
+  - the 1.5.4 port and the sent reservations above;
+  - the release head after the release commit (step 2). Verdict "ship", or fixes first.
+- [ ] **Red team** of the merged 1.9.0 head (the stop switch and breaker had theirs on their branches: R1, R2, breaker
+  R1). Open from the integration report: the breaker threshold values are the owner's call (`docs/BREAKER.md`).
+- [ ] **Owner decisions**, each on its own call; the defaults below are what ships:
+  - Q1 `PROBATION_FOR_KEYS_ADOPTED_BEFORE_190 = false` and Q2 `CONFIRMATION_CHANNELS = ['telegram']`
+    (`server/src/ownertrust.js`; `v1.9.0.md` "Owner decisions behind the defaults");
+  - `stop_spending` only with `LEEWAY_AGENT_SELF_STOP=1`; the breaker off unless `LEEWAY_BREAKER=on`; allowance alerts
+    off; `isolate` never by default (`doctor` suggests it); Telegram can stop but not resume on a keyed install;
+  - from the 1.8.0 list: mandates do not cover gateway spends; MPP `session` and x402 `batch-settlement` stay refused;
+    cards stay `preview`; anchors go to `0x…dEaD` by default; merchant statements ship as a preview; Circle ships as a
+    preview, with "no dedicated red-team pass" for Circle and the upstream records unless one runs first.
+- [ ] **Owner's call** to release 1.9.0.
 
 ## 1. Before release day
 
-- [ ] **Tests on the release commit** (rerun after any change). From `server/`, run the suites of `node scripts/run-tests.mjs --list` one at a time, each under the shared lock `D:\leeway-tmp\test.lock`, with HOME, USERPROFILE, TEMP, TMP, APPDATA and LOCALAPPDATA in scratch, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none` and `LEEWAY_UNKEYED_OWNER=agent-can-approve`. `test/x402.js` runs out of memory on this machine: run it (or the full `npm test`) on a machine with more memory, or let CI run it. Also `npm run test:boot`, the extension, community, action and Python tests, `node scripts/container-smoke.mjs` and the `npm pack` smoke. Suites to see pass by name:
-  - 1.8.0: `wallet-presets`, `upstream-records`, `printable-180`, `hold-day-boundary`, `scan`, `scan-repo`, `scan-links`;
-  - 1.7.0: `circle`, `circle-170`, `circle-170-review`, `review-170-prep`, `circle-e2e-arc` (offline), `reservations`, `reserve-x402-upto`, `grant-race`;
-  - 1.6.0: `mcp-spend-firewall`, `mcp-spend-firewall-hardening`, `review-160-gateway`, `review-160-mandates`, `review-160-ownerstate`, `integration-160`, `examples-160`, `mandates`, `mandates-core`, `anchor`, `merchant-statements`, `early-dispatch`, `mcp-apps-cards`, `mcp-apps-ui`, `lab-claims`, `ledger-memory`, `npm-label-claims`;
-  - 1.5.3 and 1.5.2: `roster-chain` (with `LEEWAY_TEST_OLDER_152` naming the npm 1.5.2 package), `team-approvals`, `team-1.0`, `redteam-aq`, `team-grants`, `team-grants-cli`, `team-grants-notify`, `owner-key`, `agent-proof`, `agent-proof-2`, `agent-proof-3`, `owner-state-invalid`, `incremental-ledger`, `policy`, `micro-daily`, `day-boundary`, `allowlist-micro`, `malicious-list`, `session-recap`, `config-hardening`, `console`, `channels`, `firewall`, `ledger-export`, `ledger-export-manifest`, `verified`, `verified-10`, `claude-plugin`, `try-page`;
-  - across versions: `older-versions` (with `LEEWAY_TEST_OLDER_152` and `LEEWAY_TEST_OLDER_153` naming installed npm 1.5.2 and npm 1.5.3, now that 1.5.3 is published) and `ownerstate-parity` (with `LEEWAY_TEST_OLDER_153`; it is skipped without).
-  - Run of 2026-12-21 on `2fccbc68` (after the `main` merge; scratch env and logs in `D:\leeway-tmp\rel180-1221`, runner `run.sh`, older packages from `D:\leeway-tmp\mergefwd\pkgs`): 195 of 196 steps pass, `x402` skipped (memory). Every suite named above passes, `roster-chain`, `older-versions`, `ownerstate-parity` and `upstream-records` with npm 1.5.2 and 1.5.3. The one failure, `decision-pages-browser`, is the environment (branded Chrome does not open a DevTools port; the test has no `TRY_PAGE_CHROME`-style override) and fails the same way on the pre-merge head `0a0ae6f7`. Also green: the scan action test (22 pass, 1 todo: the 1.8.0 integrity), the policy check action tests (35 and 15), `action-engine-lock --check`, community `test:burns-snapshot`, `i18n-claims`, `install-links`, `no-hold-points-claims`, `crew-i18n`, and `check-site-claims --base github/main` (374 ✓, only ✕ "homepage v1.8.0 is published on npm"). Rerun on the dated release commit.
-- [ ] **`npm pack --dry-run`** in `server/` gives `leeway-mcp@1.8.0`.
-  - The run of 2026-12-20 on the review-180c fix head gave **229 files** (an `npm pack` of a clean `git archive`, `src/` identical to the worktree; numbers in `D:\leeway-tmp\fix180c\logs\pack-after.txt`). 1.5.3 had about 202.
-  - The list has `src/upstream-presets/` (six presets) and no `test/`, `bench/`, `site/` or `actions/`.
-  - Its integrity is a cross-check only. The value to pin is the one `npm view` prints after the publish.
-- [ ] `node server/scripts/check-site-claims.mjs --base github/main` fails only "homepage v1.8.0 is published on npm". Rule 11e passes: every section of a site page that names a 1.6.0, 1.7.0 or 1.8.0 feature (`developers.html`, `verify.html`, `x402-index.html` and the homepage's What's new cards) says "available from 1.8.0", since none of them is on npm before 1.8.0.
-- [ ] **OFAC list.** The bundled list is dated **2026-12-10** (127 addresses, `server/src/sanctions.js` `BUNDLED_PIN`). `doctor` warns once it is 30 days old (2027-01-09), so **refresh it in the release commit if release day is after about 2026-12-24**: `cd server && npm run update-sanctions`, review the diff, `node extension/scripts/sync-core.mjs`, `npm run sync-site`, commit `server/src/sanctions-ofac-sdn.json`, `server/src/sanctions.js` and both copies together, and update the CHANGELOG line (the 1.5.1 checklist, step 1, has the details and the offline path). The malicious-address list (703 addresses) is static and has no refresh.
-- [ ] Previews stay previews, off by default: the spend firewall (a command and a signed `upstreams.json`), the presets (`live_tested: false`), `LEEWAY_CIRCLE=preview` and `LEEWAY_SIGNER=circle`, `LEEWAY_MANDATES`, merchant statements (policy facts), `LEEWAY_MCP_APPS=preview` (the card set), and every 1.5.x preview. Nothing that ships sets `LEEWAY_UNKEYED_OWNER` except the testnet templates and demos that keep their own throwaway state: `git grep -n LEEWAY_UNKEYED_OWNER -- . ':!*.md'`.
-- [ ] **Claude Code plugin (review 180c, P3-5c).** On this branch the plugin is **1.1.3** with `claude-plugin/.mcp.json` pinning `leeway-mcp@1.5.3`. **The release commit pins `leeway-mcp@1.8.0`** in `claude-plugin/.mcp.json` (and in `claude-plugin/README.md` and the plugin section of `README.md`) and moves `claude-plugin/.claude-plugin/plugin.json` one patch above `main`'s (1.1.4 once 1.5.3 left `main` at 1.1.3), so that `claude plugin update` picks it up. Without it, a plugin user who also runs the 1.8.0 gateway runs a 1.5.3 server next to it on one ledger, and 1.5.3 does not count open reservations (Gateway holds, x402 `upto` holds). The marketplace reads `main`, so the pin reaches `main` only after the publish (step 4).
+- [ ] **Tests on the release commit** (rerun after any change). From `server/`, the suites of
+  `node scripts/run-tests.mjs --list`, one at a time under the shared lock `D:\leeway-tmp\test.lock`, with HOME,
+  USERPROFILE, TEMP, TMP, TMPDIR, APPDATA and LOCALAPPDATA in scratch, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none` and
+  `LEEWAY_UNKEYED_OWNER=agent-can-approve`. After each run, `~/.leeway-mcp` and `AppData\{Local,Roaming}\leeway-mcp` of
+  the OS user must not exist. `test/x402.js` runs out of memory on this laptop: run it, or the full `npm test`, in CI.
+  Also `npm run test:boot`, the extension, community, action and Python tests, `node scripts/container-smoke.mjs` and the
+  `npm pack` smoke. Suites to see pass by name:
+  - the transplanted features: `spend-stop`, `watch`, `watch-probation`, `stop-fresh-folder`, `redteam-stop-r1`,
+    `redteam-stop-r2`, `agent-self-stop`, `breaker`, `redteam-breaker-r1`, `allowances`, `allowance-alerts`,
+    `keystore`, `isolate`, `redteam-isolate-r1`, `try-gateway`, `console`;
+  - 1.9.0: `setup`, `owner-probation`, `owner-probation-3`, `owner-probation-4`, `owner-notice`, `owner-setup-ack`,
+    `x402-usdg`, `x402-usdg-e2e`, `scripts/e2e-usdg-live.mjs --mock`;
+  - 1.6.0 to 1.8.0: `wallet-presets`, `upstream-records`, `printable-180`, `hold-day-boundary`, `scan`, `scan-repo`,
+    `scan-links`, `circle`, `circle-170`, `circle-170-review`, `circle-e2e-arc`, `reservations`, `reserve-x402-upto`,
+    `grant-race`, `mcp-spend-firewall`, `mcp-spend-firewall-hardening`, `review-160-*`, `integration-160`,
+    `examples-160`, `mandates`, `mandates-core`, `anchor`, `merchant-statements`, `early-dispatch`, `mcp-apps-cards`,
+    `mcp-apps-ui`;
+  - 1.5.4 (after the port): its regression suites, `r1-unrecorded-spend` included;
+  - claims: `check-site-claims`, `lab-claims`, `npm-label-claims`, `i18n-claims`, `image-claims`, `pypi-claims`,
+    `no-hold-points-claims`, `install-links`, `claude-plugin`, `release-workflow`, `crew-claims`, `crew-i18n`;
+  - **upgrade scenarios, with the real older servers:** `older-versions`, `ownerstate-parity` and `roster-chain` with
+    `LEEWAY_TEST_OLDER_152` / `LEEWAY_TEST_OLDER_153` naming installed npm 1.5.2 and 1.5.3 packages (and a 1.5.4
+    package once the tests take one), `upstream-records`, `owner-probation-4` (the 1.5.1-or-earlier path) and
+    `owner-probation` (with `LEEWAY_TEST_OLDER_180` naming a 1.8.0 build).
+- [ ] **`npm pack --dry-run`** in `server/` gives `leeway-mcp@1.9.0`, with `src/upstream-presets/` and no `test/`,
+  `bench/`, `site/` or `actions/`. Its integrity is a cross-check only: the value to pin is the one `npm view` prints
+  after the publish.
+- [ ] `node server/scripts/check-site-claims.mjs --base github/main` fails only "homepage v1.9.0 is published on npm".
+  Rule 11e passes: every section of a site page that names a 1.6.0 to 1.8.0 feature says "available from 1.9.0"
+  (`LAB_VERSION`), and the translated homepages carry "1.9.0 起可用" / "1.9.0부터 사용 가능" as often (i18n-claims).
+- [ ] **OFAC list.** The bundled list is dated **2026-12-10** (`server/src/sanctions.js` `BUNDLED_PIN`); `doctor` warns
+  once it is 30 days old (2027-01-09). **Refresh it in the release commit if release day is after about 2026-12-24**:
+  `cd server && npm run update-sanctions`, review the diff, `node extension/scripts/sync-core.mjs`, `npm run sync-site`,
+  commit `server/src/sanctions-ofac-sdn.json`, `server/src/sanctions.js` and both copies together, and update the
+  CHANGELOG line. The malicious-address list is static.
+- [ ] **New settings default to off** (owner decision): `LEEWAY_AGENT_SELF_STOP` unset (36 tools; 37 only with `=1`),
+  `LEEWAY_BREAKER` off, `LEEWAY_ALLOWANCE_ALERTS` off, `LEEWAY_AGENT_KEY_STORE` empty (the key file), `isolate` never
+  run by Leeway itself. Previews stay previews: the spend firewall, the presets (`live_tested: false`),
+  `LEEWAY_CIRCLE`, `LEEWAY_SIGNER=circle`, `LEEWAY_MANDATES`, merchant statements, `LEEWAY_MCP_APPS=preview`, every
+  1.5.x preview. Nothing that ships sets `LEEWAY_UNKEYED_OWNER` except the testnet templates and demos with throwaway
+  state: `git grep -n LEEWAY_UNKEYED_OWNER -- . ':!*.md'`.
+- [ ] **Mini App game re-check** (`docs/MINIAPP.md` "Version", on `main` once `site/miniapp-ship` is merged; merge
+  `main` in first). Run `LEEWAY_GAME_SERVER_SRC=D:/leeway-wt-190-main/server/src node site/app/core/test/game.test.mjs`
+  and look at `usdShown` (how amounts are printed in the reasons), `fitsBudget` (the per-payment and daily checks still
+  park, not deny, and in which order the reasons are joined) and `consume(…, use)` (1.9.0's `execute.js` calls
+  `consume(approvalId, params, bindId, use)`; the game test's `blocked: approval <id> is pending` check expects three
+  arguments and fails until it is updated). `VERSION` in `site/app/core/game.js` does **not** move yet: step 6.
+- [ ] **Leeway Guard.** 1.9.0 changes the shared cores the extension carries (`extension/lib/verified-core.js`: owner
+  labels and the mandate type; `extension/lib/onchain.js`: the Permit2 revoke), and 1.5.4 changes Guard too (its
+  `rt154-*` fixes). Decide with the owner whether a new Guard version ships with 1.9.0. If it does:
+  - `extension/manifest.json` `version` one patch above the store build (0.4.2 today), `node extension/scripts/sync-core.mjs --check`,
+    the extension tests, then `node extension/scripts/pack.mjs` builds `dist/leeway-guard-<v>-{chrome,edge,firefox}.zip`;
+  - the JSON-LD `softwareVersion` of "Leeway Guard" on the three homepages follows the manifest (check-site-claims
+    compares them), so change the manifest only in the same commit as the homepages;
+  - the owner uploads the zips (`docs/distribution/GUARD-STORES.md`); "live" wording on the site and in
+    `extension/README.md` changes only once a store serves that version.
+- [ ] **Claude Code plugin.** `claude-plugin/.mcp.json` pins `leeway-mcp@1.9.0` and the plugin is 1.1.4. After 1.5.4,
+  `main` has its own plugin version and pin (`release/1.5.4-r1` still pins `leeway-mcp@1.5.3` with plugin 1.1.3 today;
+  its release commit moves them): at the port, keep `leeway-mcp@1.9.0` and move this branch's plugin one patch above
+  `main`'s, so `claude plugin update` picks it up. The marketplace reads `main`, so the pin goes live only
+  after the publish (step 4).
 
-**GitHub main.** A clone's `origin/main` can be stale (a fresh clone of a local checkout sees that checkout's `main`). Every `check-site-claims` run in this checklist uses the real GitHub `main` as its base:
+**GitHub main.** A clone's `origin/main` can be stale. Every `check-site-claims` run here uses the real GitHub `main`:
 
 ```bash
 git fetch https://github.com/Leeway-mcp/Leeway-mcp.git +main:refs/remotes/github/main
@@ -75,208 +148,221 @@ node server/scripts/check-site-claims.mjs --base github/main
 
 | Where | On the branch now | In the release commit |
 |---|---|---|
-| `server/package.json`, `server/package-lock.json` | `1.8.0` | `1.8.0` |
-| `server/server.json` | `version`, `packages[0].version`: `1.8.0` | `1.8.0` |
-| `server/src/index.js` `VERSION` (banner, `--version`, `/health`, the Firewall), `server/src/tools.js` `McpServer({ version })` | `1.8.0` | `1.8.0` |
-| `server/mcpb/manifest.json`, `server/Dockerfile` `ARG VERSION` | `1.8.0` | `1.8.0` |
-| `deploy/docker/docker-compose.yml` (three `LEEWAY_VERSION:-` defaults) | `1.8.0` (since `04c75a90`) | `1.8.0` |
-| `examples/adapters/*/package-lock.json`, `examples/paid-mcp/package-lock.json` (the linked `server` entry) | `1.8.0` (since `04c75a90`) | `1.8.0` |
-| `claude-plugin/.mcp.json`, `claude-plugin/README.md`, `README.md` (plugin section) | `leeway-mcp@1.8.0`, plugin 1.1.4 (since `04c75a90`; `main` has 1.1.3) | `leeway-mcp@1.8.0`, plugin one patch above `main`'s |
-| `actions/leeway-scan/src/main.mjs` `DEFAULT_VERSION`, `actions/leeway-scan/action.yml` `default`, its README's inputs table | `1.8.0` (since `04c75a90`) | `1.8.0` (its `INTEGRITY` entry follows in step 4; until then the action test reports "default leeway-version has a pinned integrity" as a todo) |
-| `server/scripts/merchant-claims.mjs` `MERCHANT_RELEASE` | `'1.8.0'` (since `04c75a90`) | `'1.8.0'`, the first npm version with merchant statements (it is under `server/`, which must not change after the publish) |
-| `CHANGELOG.md` 1.8.0 heading | `(2026-12-XX)` | the release date |
-| `site/index.html` | all of the next column except the post date `[December XX, 2026]` (since `04c75a90`; burn figures and token data from `main`) | badge `v1.8.0`, JSON-LD `softwareVersion` `1.8.0`, "MCP tools in v1.8.0" (36), "What's new · v1.8.0" (each card says "available from 1.8.0" until npm has it: rule 11e), the 1.8.0 shipping-log post |
-| `site/zh/index.html`, `site/ko/index.html` | all of the next column except the post dates `[2026 年 12 月 XX 日]` / `[2026년 12월 XX일]` (since `d625fd20`) | the same, translated: badge `v1.8.0`, JSON-LD `1.8.0`, "v1.8.0 中的 MCP 工具" / "v1.8.0의 MCP 도구" (36), "最新动态 · v1.8.0" / "새 소식 · v1.8.0" with "1.8.0 起可用" / "1.8.0부터 사용 가능" as often as English has "available from 1.8.0" (i18n-claims), the 1.8.0 shipping-log post |
-| **After the publish** (step 6) | | the policy check action pin, `docs/POLICY.md`, `site/developers.html`, the `site/verify.html` and `site/x402-index.html` labels, `site/compare.html`, the scan action README example, `docs/distribution/*`, `docs/REGISTRY.md` |
+| `server/package.json`, `server/package-lock.json`, `server/server.json` (`version`, `packages[0].version`) | `1.9.0` | `1.9.0` |
+| `server/src/index.js` `VERSION`, `server/src/tools.js` `McpServer({ version })`, `server/mcpb/manifest.json`, `server/Dockerfile` `ARG VERSION` | `1.9.0` | `1.9.0` |
+| `deploy/docker/docker-compose.yml` (three `LEEWAY_VERSION:-` defaults) | `1.9.0` | `1.9.0` |
+| `examples/adapters/*/package-lock.json`, `examples/paid-mcp/package-lock.json` (the linked `leeway-mcp` entry) | `1.9.0` (`d175974f`) | `1.9.0` |
+| `claude-plugin/.mcp.json`, `claude-plugin/README.md`, `README.md` (plugin section) | `leeway-mcp@1.9.0`, plugin 1.1.4 (`e331f15a`) | `leeway-mcp@1.9.0`, plugin one patch above `main`'s |
+| `actions/leeway-scan/src/main.mjs` `DEFAULT_VERSION`, `action.yml` `default`, its README inputs table | `1.9.0` (`d175974f`) | `1.9.0` (its `INTEGRITY` entry follows in step 4; until then the action test reports one todo) |
+| `server/scripts/lab-claims.mjs` `LAB_VERSION`, `server/scripts/merchant-claims.mjs` `MERCHANT_RELEASE` | `'1.9.0'` (`e331f15a`) | `'1.9.0'`. Both are under `server/`, which must not change after the publish |
+| `CHANGELOG.md` 1.9.0 heading | `(2026-12-XX, unreleased)` | `(<DATE>)` |
+| `site/index.html`, `site/zh/index.html`, `site/ko/index.html` | badge `v1.9.0`, JSON-LD `1.9.0`, "MCP tools in v1.9.0" (36), "What's new · v1.9.0" with the owner-first, stop switch and allowance cards (`f70b23bf`); post date `[December XX, 2026]` / `[2026 年 12 月 XX 日]` / `[2026년 12월 XX일]` | the same, with the post date and `datetime` set |
+| **After the publish** (step 6) | | the policy check action pin, `docs/POLICY.md`, `site/developers.html` (`[ Developers · v1.5.3 ]` today), the "available from 1.9.0" labels, `site/compare.html`, the scan action README example, `docs/distribution/*`, `docs/REGISTRY.md`, the Mini App `VERSION` |
 
-On the release commit these print nothing (they match version values only; code comments that name older versions and the plugin README's history of past pins are not version fields):
+On the release commit these print nothing:
 
 ```bash
-git grep -n -E -e "\"version\": \"1\.[5-7]\.[0-9]+\"" -e "leeway-mcp@1\.[5-7]\.[0-9]+" -e "LEEWAY_VERSION:-1\.[5-7]\.[0-9]+" -e "VERSION( =|=) ?'?\"?1\.[5-7]\.[0-9]+" -e "version: '1\.[5-7]\.[0-9]+'" -- server/package.json server/server.json server/mcpb/manifest.json server/Dockerfile deploy/docker/docker-compose.yml claude-plugin/.mcp.json server/src/index.js server/src/tools.js actions/leeway-scan/src/main.mjs
-git grep -n -e "npx -y leeway-mcp@1\.[5-7]\.[0-9]" -- README.md claude-plugin/README.md
+git grep -n -E -e "\"version\": \"1\.[5-8]\.[0-9]+\"" -e "leeway-mcp@1\.[5-8]\.[0-9]+" -e "LEEWAY_VERSION:-1\.[5-8]\.[0-9]+" -e "VERSION( =|=) ?'?\"?1\.[5-8]\.[0-9]+" -e "version: '1\.[5-8]\.[0-9]+'" -e "default: \"1\.[5-8]" -- server/package.json server/server.json server/mcpb/manifest.json server/Dockerfile deploy/docker/docker-compose.yml claude-plugin/.mcp.json server/src/index.js server/src/tools.js actions/leeway-scan/src/main.mjs actions/leeway-scan/action.yml
+git grep -n -e "npx -y leeway-mcp@1\.[5-8]\.[0-9]" -- README.md claude-plugin/README.md
 ```
 
-## 2. The release commit (on `release-prep/1.8.0-asia`, after step 0)
+## 2. The release commit (on `release/1.9.0-main`, after step 0)
 
-**Status on `2fccbc68` (2026-12-21):** the prep commit `04c75a90` and the zh/ko translation `d625fd20` already did everything in this list except the dates and the OFAC refresh: version fields and pins, `MERCHANT_RELEASE`, the released wording in the docs, the DRAFT comments, the ROADMAP 1.8.0 section and the three homepages. What the release commit still does: replace `2026-12-XX` in the `CHANGELOG.md` 1.8.0 heading and in `docs/ROADMAP.md` (three places: "Last updated", "Where we are", the 1.8.0 section), the shipping-log post dates and `datetime` on `site/index.html`, `site/zh/index.html` and `site/ko/index.html`; the OFAC refresh if release day is after about 2026-12-24; in `v1.8.0.md`, what an owner item of step 0 found if one ran. Re-check the list below against the diff anyway.
+One commit, "Release 1.9.0". It sets the date and drops the "not on npm yet" wording everywhere except the site's
+"available from 1.9.0" labels (rule 11e keeps those until npm has 1.9.0; step 6 removes them):
 
-One commit, "Release 1.8.0". It sets the date and the version fields above, and drops the "not released" wording everywhere except the site's per-section labels (rule 11e keeps those until npm has 1.8.0):
-
-- `CHANGELOG.md`: `### 1.8.0 · Wallet presets (<DATE>)` instead of `(2026-12-XX, unreleased)`; drop the paragraph "Not on npm; the release date is not set. …" but keep its sentences about the previews and the presets not tried live. The 1.7.0 and 1.6.0 headings keep "(never published separately; included in 1.8.0)", as 1.1.0 to 1.3.0 say "(not published on npm separately; in 1.4.0)".
-- `docs/releases/v1.8.0.md`: drop the DRAFT comment; if an owner item of step 0 ran, say what it found instead of "has not been done". `docs/releases/v1.6.0.md` and `v1.7.0.md`: drop their DRAFT comments; their "not published separately" note stays.
-- `docs/ROADMAP.md`: `Last updated <DATE>`; "Where we are" says 1.8.0 (published `<DATE>`); a `### 1.8.0 · … ✅ (on npm)` section that names the 1.6.0 and 1.7.0 work it carries; the rows of "Being built on their own branches" for the spend firewall, mandates and anchors, reservations, merchant statements, the card set, Circle and the presets move into it.
-- "not released", "unreleased", "`next/1.6.0`" and "not on npm yet" next to 1.6.0, 1.7.0 and 1.8.0 features go from `README.md`, `docs/INTENTS.md`, `docs/LEDGER_EXPORT.md`, `docs/MERCHANT_STATEMENTS.md`, `docs/POLICY.md`, `docs/SPEND_FIREWALL.md`, `docs/WALLET_PRESETS.md`, `docs/integrations/CIRCLE.md`, `docs/THREAT_MODEL.md` ("1.6.0, unreleased preview" becomes "1.6.0, preview; on npm from 1.8.0"), `docs/design/*` and `docs/specs/*`. Check: `git grep -n -i -e unreleased -e "not released" -e "next/1\.[67]\.0" -- README.md server docs ':!docs/releases' ':!docs/twitter' ':!docs/research'` finds only notes about other things.
-- `server/scripts/merchant-claims.mjs`: `MERCHANT_RELEASE = '1.8.0'`.
-- The version fields of step 1 (compose, example lockfiles, plugin pin and version, scan action default, `site/index.html`, `site/zh/index.html`, `site/ko/index.html`), the date of the 1.8.0 shipping-log post on the three homepages (`[December XX, 2026]`, `[2026 年 12 月 XX 日]`, `[2026년 12월 XX일]` and their `datetime`), and the OFAC refresh if release day is after about 2026-12-24.
-- [ ] Commit it. That commit is the release commit, the `gitHead` npm records. Rerun the suites that read these files: `check-site-claims`, `image-claims`, `npm-label-claims`, `pypi-claims`, `check-listings`, `tutorials`, `claude-plugin`, `mcp-apps-cards`, `examples-160`, `lab-claims`, and the scan action test. If the publish slips to another day, change the dates before the fresh clone, commit, and rerun them: that commit is then the release commit.
-- [ ] `git grep -n -e 2026-12-XX -e "December XX" -e "12 月 XX" -e "12월 XX" -e YYYY-MM-DD -e "(unreleased)" -- CHANGELOG.md docs/ROADMAP.md site/index.html site/zh/index.html site/ko/index.html docs/releases/v1.8.0.md` prints nothing.
+- `CHANGELOG.md`: `### 1.9.0 · The owner is a person (<DATE>)` instead of `(2026-12-XX, unreleased)`; replace the
+  paragraph "Not on npm; the release date is not set …" by one sentence on what 1.9.0 carries (1.6.0 to 1.8.0, never
+  published on their own, and the stop switch and new guards). The 1.8.0, 1.7.0 and 1.6.0 headings keep "(never
+  published separately; included in 1.9.0)".
+- `docs/releases/v1.9.0.md`: drop the DRAFT comment (it lists the release conditions: the Q1 and Q2 defaults, a
+  hands-on review, the Limit Bench rerun on the release commit); if an owner item of step 0 ran, say what it found.
+- **The 1.9.0 banners**, "(not on npm yet)" removed, the rest of each banner kept ("New in 1.9.0", its default):
+  `docs/STOP.md`, `docs/WATCH.md`, `docs/AGENT_SELF_STOP.md`, `docs/BREAKER.md`, `docs/ALLOWANCES.md` (two banners,
+  lines 3 and 175), `docs/TRY.md` (the `try --gateway` banner), `docs/KEYSTORE.md`, `docs/ISOLATE.md`; and the status
+  line of `docs/E2E-USDG.md` ("part of 1.9.0 (`next/1.9.0-owner-first`), not on npm yet" becomes "in 1.9.0").
+  Check: `git grep -n -i "not on npm yet" -- docs README.md server/README.md site ':!docs/releases' ':!docs/twitter'`
+  prints nothing.
+- `docs/ROADMAP.md`: the three `2026-12-XX` ("Last updated", the Leeway MCP row of "Where we are", the 1.9.0 section's
+  "Published on npm as `leeway-mcp@1.9.0` on …", whose "(the date is set by the release commit)" goes too). The page is
+  already written as of the publish.
+- The shipping-log post date and `datetime` on the three homepages.
+- The OFAC refresh if release day is after about 2026-12-24 (step 1).
+- [ ] Commit it. That commit is the release commit, the `gitHead` npm records. Rerun the suites that read these files:
+  `check-site-claims`, `image-claims`, `npm-label-claims`, `pypi-claims`, `i18n-claims`, `lab-claims`,
+  `check-listings`, `tutorials`, `claude-plugin`, `mcp-apps-cards`, `examples-160`, `try-gateway`, and the scan action
+  test. If the publish slips to another day, change the dates before the fresh clone, commit, rerun: that commit is
+  then the release commit.
+- [ ] `git grep -n -e 2026-12-XX -e "December XX" -e "12 月 XX" -e "12월 XX" -e YYYY-MM-DD -e "(unreleased)" -e "DRAFT, unreleased" -- CHANGELOG.md docs/ROADMAP.md docs/releases/v1.9.0.md site/index.html site/zh/index.html site/ko/index.html`
+  prints nothing.
 
 ## 3. Publish to npm from a fresh clone (not a worktree)
 
-With npm trusted publishing switched on, steps 3 to 5 are replaced by docs/ops/TRUSTED-PUBLISHING.md section 3 (CI packs, the owner approves the publish in the `npm` environment). The steps below stay the fallback.
+With npm trusted publishing switched on, steps 3 to 5 are replaced by `docs/ops/TRUSTED-PUBLISHING.md` section 3 (CI
+packs, the owner approves the publish in the `npm` environment). The steps below stay the fallback.
 
-npm records `gitHead` only from a regular clone, and the registry job in `release.yml` (`registry-checks`) refuses a version without one, or one whose `server/` folder differs from the tag's. Never publish from `D:\leeway-wt-*` or any other git worktree.
+npm records `gitHead` only from a regular clone, and `release.yml` (`registry-checks`) refuses a version without one,
+or one whose `server/` folder differs from the tag's. Never publish from `D:\leeway-wt-*` or any other git worktree.
 
 **Claude** makes the fresh clone and checks it, with a scratch HOME and TEMP. Nothing is ever pushed from this clone.
 
 ```bash
-git clone --branch release-prep/1.8.0-asia D:/leeway-release152 D:/leeway-release180
-cd D:/leeway-release180
-git status --short                              # must print nothing
-git rev-parse HEAD                              # note it: the release commit ($REL)
-node -p "require('./server/package.json').version"   # 1.8.0
-cd server && npm pack --dry-run                 # leeway-mcp@1.8.0, about 229 files; src/upstream-presets/ included; no test/, bench/, site/, actions/
+git clone --branch release/1.9.0-main D:/leeway-release152 D:/leeway-release190
+cd D:/leeway-release190
+git status --short                                   # must print nothing
+git rev-parse HEAD                                   # note it: the release commit ($REL)
+node -p "require('./server/package.json').version"   # 1.9.0
+cd server && npm pack --dry-run                      # leeway-mcp@1.9.0; no test/, bench/, site/, actions/
 ```
 
-The clone source is the repository `D:\leeway-release152`, which holds `release-prep/1.8.0-asia` as a local branch (the worktree `D:\leeway-wt-prep180-asia` shares it); 1.5.3 was cloned the same way into `D:\leeway-release153`. `D:\leeway-release180` must not exist yet. As for 1.5.3 (`D:\leeway-tmp\rel153\publish-dry.log`), Claude also runs `npm publish --dry-run` in the clone's `server/` with a scratch HOME and npm cache, and checks that it ends with `+ leeway-mcp@1.8.0` and the dry-run integrity.
+`D:\leeway-release190` must not exist yet. Claude also runs `npm publish --dry-run` in the clone's `server/` with a
+scratch HOME and npm cache, and checks that it ends with `+ leeway-mcp@1.9.0`. The publish needs no `npm ci`
+(`prepack` imports only Node built-ins and `src/new.js`; no `prepare` script).
 
-The publish does not need `npm ci`: `prepack` imports only Node built-ins and `src/new.js`, the package bundles no dependencies, and there is no `prepare` script.
-
-**The owner** logs in and publishes, in a normal, interactive Windows PowerShell window with your own profile, not Claude's shell. Record it with `Start-Transcript` and use **no pipe** (in 1.5.2, piping npm through `Tee-Object` made it non-interactive: it could not ask for the 2FA confirmation and failed with `EOTP`).
+**The owner** logs in and publishes, in a normal, interactive Windows PowerShell window with your own profile, not
+Claude's shell. Claude writes `D:\leeway-tmp\publish-190.ps1` as for 1.5.3 (`Set-Location D:\leeway-release190\server`,
+the transcript, `npm login --auth-type=web`, `npm publish --access public`). **No pipe and no redirection** on
+`npm login` or `npm publish` (in 1.5.2 a `Tee-Object` made npm non-interactive and the 2FA step failed with `EOTP`).
 
 ```powershell
-New-Item -ItemType Directory -Force D:\leeway-tmp\publish-180 | Out-Null
-Start-Transcript -Path D:\leeway-tmp\publish-180\publish-transcript.txt
+New-Item -ItemType Directory -Force D:\leeway-tmp\publish-190 | Out-Null
+Start-Transcript -Path D:\leeway-tmp\publish-190\publish-transcript.txt
 npm login --auth-type=web          # opens the browser; confirm with your 2FA
-npm whoami                         # prints your npm user
-cd D:\leeway-release180
+npm whoami
+cd D:\leeway-release190
 git rev-parse HEAD                 # the release commit Claude noted
 git status --short                 # nothing
 cd server
-npm publish --access public        # approve the 2FA prompt in the browser when npm asks
+npm publish --access public        # approve the 2FA prompt in the browser
 Stop-Transcript
 ```
 
-1.5.3 went out on 2026-12-21 this way through a two-step script Claude wrote and the owner started in its own PowerShell window (`D:\leeway-tmp\publish-153.ps1`: `Set-Location D:\leeway-release153\server`, `npm login --auth-type=web`, `npm publish --access public`, no pipes). For 1.8.0 Claude writes `D:\leeway-tmp\publish-180.ps1` the same way, pointing at `D:\leeway-release180\server`, with the transcript lines above.
+An `E404` or `ENEEDAUTH` means the login has expired: log in again. When it is done, tell Claude "published".
 
-Do not add `| Tee-Object`, `| Out-File`, `2>&1 |` or any other pipe or redirection to `npm login` or `npm publish`. An `E404` or `ENEEDAUTH` means the login has expired: run `npm login --auth-type=web` again. When it is done, tell Claude "published".
+**Claude** confirms the publish (the registry is asynchronous; retry for a few minutes):
 
-**Claude** confirms the publish. The registry is asynchronous, so retry for a few minutes.
-
-- [ ] `npm view leeway-mcp@1.8.0 gitHead` prints `$REL` (40 hex characters, not empty).
-- [ ] `npm view leeway-mcp@1.8.0 version` prints `1.8.0`, `npm view leeway-mcp dist-tags.latest` prints `1.8.0`, and `npm view leeway-mcp@1.8.0 mcpName` prints `io.github.Leeway-mcp/leeway-mcp`.
-- [ ] `npm view leeway-mcp@1.8.0 dist.integrity`: note it as `$INT` for steps 4 and 6, and compare it with the dry run.
-- [ ] From a scratch `HOME`:
-  - `npx -y leeway-mcp@1.8.0 --version` prints `1.8.0`;
-  - `npx -y leeway-mcp@1.8.0 upstream presets` lists the six presets with their status (four wallet presets, two examples);
-  - `npx -y leeway-mcp@1.8.0 sanctions status` shows both bundled lists;
-  - `npx -y leeway-mcp@1.8.0 doctor` runs, with the malicious-address list, owner key pin and ledger head copy rows.
-- [ ] `node server/scripts/check-site-claims.mjs --base github/main` passes completely. The check "homepage v1.8.0 is published on npm" can pass only now, and rule 11e now reports "published".
+- [ ] `npm view leeway-mcp@1.9.0 gitHead` prints `$REL`; `npm view leeway-mcp@1.9.0 version` prints `1.9.0`;
+  `npm view leeway-mcp dist-tags.latest` prints `1.9.0`; `npm view leeway-mcp@1.9.0 mcpName` prints
+  `io.github.Leeway-mcp/leeway-mcp`.
+- [ ] `npm view leeway-mcp@1.9.0 dist.integrity`: note it as `$INT` for steps 4 and 6.
+- [ ] From a scratch `HOME`: `npx -y leeway-mcp@1.9.0 --version` prints `1.9.0`; `... stop --status` exits 0 ("not
+  stopped"); `... upstream presets` lists the presets; `... sanctions status` shows both bundled lists; `... doctor`
+  runs, with the owner trust and circuit breaker (`off`, the default) rows and no stop switch row (shown only while
+  spending is stopped).
+- [ ] `node server/scripts/check-site-claims.mjs --base github/main` passes completely. "homepage v1.9.0 is published on
+  npm" can pass only now, and rule 11e reports "published".
 
 ## 4. INTEGRITY, then push `main` (before the tag)
 
-The `v1.8.0` tag must contain `INTEGRITY['1.8.0']`. Without it, `actions/leeway-scan@v1.8.0` refuses its own default version (it fails closed). So the pin is committed before anything is pushed or tagged.
+The `v1.9.0` tag must contain `INTEGRITY['1.9.0']`; without it `actions/leeway-scan@v1.9.0` refuses its own default
+version (it fails closed).
 
-- [ ] On `release-prep/1.8.0-asia`, add the entry after `'1.5.3'` in `INTEGRITY` in `actions/leeway-scan/src/main.mjs`. It is `sha512-` followed by 88 base64 characters:
-
-  ```js
-    '1.8.0': '<$INT, exactly as npm view leeway-mcp@1.8.0 dist.integrity printed it>',
-  ```
-
-  There is no `'1.6.0'` or `'1.7.0'` entry: those versions are not on npm. Then run `node --test actions/leeway-scan/test/action.test.mjs`. The todo "the default leeway-version has a pinned integrity" now passes. Commit: "Leeway scan action: pin the leeway-mcp 1.8.0 tarball integrity".
+- [ ] On `release/1.9.0-main`, add the entry after `'1.5.4'` in `INTEGRITY` in `actions/leeway-scan/src/main.mjs`:
+  `'1.9.0': '<$INT, exactly as npm printed it>',`. There is no `'1.6.0'`, `'1.7.0'` or `'1.8.0'` entry: those versions
+  are not on npm. Run `node --test actions/leeway-scan/test/action.test.mjs`: the todo "the default leeway-version has a
+  pinned integrity" now passes. Commit: "Leeway scan action: pin the leeway-mcp 1.9.0 tarball integrity".
 - [ ] **No `server/` change after the publish:** `git diff --stat $REL HEAD -- server/` prints nothing.
-- [ ] **After the owner's OK:** `git fetch origin`, then `git merge-base --is-ancestor origin/main release-prep/1.8.0-asia`. If `main` has moved, merge `origin/main` in first; that merge must not change `server/`, so `git diff --stat $REL HEAD -- server/` still prints nothing. Rerun `check-site-claims --base github/main`.
-- [ ] Push `main` from the release worktree with a refspec, as a fast-forward: `git push origin release-prep/1.8.0-asia:main`. Never use `--force`. Never push from the desktop checkout, whose `main` is stale, or from the fresh clone.
+- [ ] **After the owner's OK:** `git fetch origin`; `git merge-base --is-ancestor origin/main release/1.9.0-main`. If
+  `main` has moved, merge it first (no `server/` change) and rerun `check-site-claims --base github/main`.
+- [ ] Push `main` as a fast-forward with a refspec: `git push origin release/1.9.0-main:main`. Never `--force`. Never
+  push from the desktop checkout or from the fresh clone.
 
-## 5. Tag `v1.8.0` at the `main` head (and no other tag)
-
-The tag goes on the commit just pushed to `main`, which carries the `INTEGRITY` pin, not on the published `gitHead`. `release.yml` accepts this because `server/` at that commit is identical to the published commit.
+## 5. Tag `v1.9.0` at the `main` head (and no other tag)
 
 ```bash
-git diff --stat $REL release-prep/1.8.0-asia -- server/     # must print nothing
-MAIN=$(git rev-parse release-prep/1.8.0-asia)               # = origin/main after step 4
-git tag -a v1.8.0 -m "Leeway MCP 1.8.0" $MAIN
-git push origin v1.8.0
+git diff --stat $REL release/1.9.0-main -- server/     # must print nothing
+MAIN=$(git rev-parse release/1.9.0-main)               # = origin/main after step 4
+git tag -a v1.9.0 -m "Leeway MCP 1.9.0" $MAIN
+git push origin v1.9.0
 ```
 
-- [ ] **No `v1.6.0` or `v1.7.0` tag**, now or later: `git ls-remote --tags origin 'v1.6.*' 'v1.7.*'` prints nothing. `release.yml` creates a GitHub Release for every `v*` tag it sees, with `docs/releases/<tag>.md` as its notes, and runs the registry and image jobs for it: a `v1.6.0` or `v1.7.0` tag would publish a release that npm never had. Their notes stay in the repository and are linked from `v1.8.0.md`.
-- [ ] **Official MCP Registry over GitHub OIDC:** in Actions → "Release", `registry-checks`, `publish-mcp-registry` and `verify-mcp-registry` pass, and the registry lists `1.8.0`: `curl -s "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp&version=1.8.0"`. If `registry-checks` fails on `gitHead`, the package was published from a worktree: see docs/REGISTRY.md § 1a.
-- [ ] **Claude Desktop bundle:** the `mcpb` job passes. The GitHub Release `v1.8.0` is marked **Latest**, carries `leeway-mcp-1.8.0.mcpb`, `leeway-mcp.mcpb` and `leeway-mcp.mcpb.sha256`, and has `docs/releases/v1.8.0.md` as its notes (check that the DRAFT comment is gone).
-- [ ] **Docker image:** "Publish Docker image" passes on the tag. The docs claim a published image only once `LEEWAY_IMAGE_PUBLISHED` is set, and that happens only after `gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:1.8.0 --owner Leeway-mcp` passes.
-- [ ] **Announce workflow:** `announce.yml` waits for npm `latest` to be `1.8.0`. Unless the owner has added the `TELEGRAM_BOT_TOKEN` secret, the job prints a notice, exits green and posts nothing: read the run log. The Telegram post is then manual (step 7).
+- [ ] **No `v1.6.0`, `v1.7.0` or `v1.8.0` tag**, now or later: `git ls-remote --tags origin 'v1.6.*' 'v1.7.*' 'v1.8.*'`
+  prints nothing. `release.yml` makes a GitHub Release for every `v*` tag with `docs/releases/<tag>.md` as its notes:
+  such a tag would publish a release npm never had.
+- [ ] **Official MCP Registry:** in Actions → "Release", `registry-checks`, `publish-mcp-registry` and
+  `verify-mcp-registry` pass, and the registry lists `1.9.0`:
+  `curl -s "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp&version=1.9.0"`.
+- [ ] **Claude Desktop bundle:** the `mcpb` job passes; the GitHub Release `v1.9.0` is **Latest**, carries
+  `leeway-mcp-1.9.0.mcpb`, `leeway-mcp.mcpb` and `leeway-mcp.mcpb.sha256`, and its notes have no DRAFT comment.
+- [ ] **Docker image:** "Publish Docker image" passes on the tag. The docs claim a published image only once
+  `LEEWAY_IMAGE_PUBLISHED` is set, after `gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:1.9.0 --owner Leeway-mcp`.
+- [ ] **Announce workflow:** `announce.yml` waits for npm `latest` to be `1.9.0`; without the `TELEGRAM_BOT_TOKEN`
+  secret it posts nothing and exits green (read the log). The Telegram post is then manual (step 7).
 - [ ] `node server/scripts/check-listings.mjs` (a read-only report).
 
-## 6. After the publish: the pins commit
+## 6. After the publish: the pins commit and the site checks
 
-Do this only after `npm view leeway-mcp@1.8.0 version` prints `1.8.0` and the tag is pushed, because the engine lock resolves the tarball from npm. Start with `git fetch origin; git merge --ff-only origin/main`.
+Only after `npm view leeway-mcp@1.9.0 version` prints `1.9.0` and the tag is pushed. Start with
+`git fetch origin; git merge --ff-only origin/main`.
 
-- [ ] **Policy check action, from 1.5.3 to 1.8.0:**
-  - `actions/policy-check/src/leeway.mjs`: `DEFAULT_LEEWAY_VERSION = '1.8.0'`;
-  - `actions/policy-check/action.yml`: `default: "1.8.0"`;
-  - `actions/policy-check/README.md`: the usage example (`@v1.8.0`, `# leeway-version: 1.8.0`), the defaults table and the dry-run line;
-  - `docs/POLICY.md`: `@v1.8.0`, `leeway-version: 1.8.0`.
-
-  Regenerate `actions/policy-check/engine/` only with `node scripts/action-engine-lock.mjs --integrity $INT`, never with `npm install` (the script carries the server's npm `overrides` into `engine/package.json`). Confirm with `node scripts/action-engine-lock.mjs --check`. Then run `node --test actions/policy-check/test/diff.test.mjs actions/policy-check/test/diff-soundness.test.mjs actions/policy-check/test/action.test.mjs`, and separately `node --test actions/policy-check/test/export.test.mjs`.
-- [ ] **Leeway scan action README:** move the usage example to `actions/leeway-scan@v1.8.0` with `leeway-version: 1.8.0`.
-- [ ] **Site.** Rule 11e no longer needs the labels, and leaving them would call a release "not released": `site/developers.html` `[ Developers · v1.8.0 ]` after re-checking its facts against the 1.8.0 code, and its "In the lab" section becomes the 1.6.0 to 1.8.0 previews ("available from 1.8.0" and "not released" go; "preview", "facts, not ratings" and "not a certification" stay); `site/verify.html` and `site/x402-index.html` lose "available from 1.8.0" and "not in a published release yet"; the `site/index.html` What's new cards and shipping-log post lose "available from 1.8.0", and `site/zh/index.html` and `site/ko/index.html` lose "1.8.0 起可用" and "1.8.0부터 사용 가능" in the same places, in the same commit (i18n-claims compares the counts); `site/compare.html` keeps "repository at v1.4.0" until its facts are re-read against a newer version. `node server/scripts/check-site-claims.mjs --base github/main` still passes.
-- [ ] `docs/distribution/LISTINGS.md`, `docs/distribution/README.md` and `docs/REGISTRY.md` name `1.8.0` as npm `latest`.
-- [ ] **`leeway-guard` (Python):** `LEEWAY_MCP_VERSION` in `python/leeway-guard/src/leeway_guard/client.py` waits for its own next release.
-- [ ] `curl -sI https://registry.npmjs.org/leeway-mcp/-/leeway-mcp-1.8.0.tgz` answers 200, and `git ls-remote --tags origin v1.8.0` lists the tag.
-- [ ] `git diff --stat v1.8.0 HEAD -- server/` prints nothing. Commit "1.8.0 published: policy check and scan action examples pinned to leeway-mcp 1.8.0" and push `release-prep/1.8.0-asia:main` as a fast-forward. Merge `origin/main` first if it has moved.
-- [ ] **Claude Code plugin:** from a clean Claude Code profile, `/plugin` installs the plugin from `main`, and its server starts `leeway-mcp@1.8.0` read-only.
+- [ ] **Policy check action, from 1.5.4 to 1.9.0:** `actions/policy-check/src/leeway.mjs`
+  `DEFAULT_LEEWAY_VERSION = '1.9.0'`; `action.yml` `default: "1.9.0"`; its README (usage example `@v1.9.0`, defaults
+  table, dry-run line); `docs/POLICY.md`. Regenerate `actions/policy-check/engine/` only with
+  `node scripts/action-engine-lock.mjs --integrity $INT` (never `npm install`), confirm with `--check`, then run the
+  policy check action tests (`diff`, `diff-soundness`, `action`; `export` separately).
+- [ ] **Leeway scan action README:** the usage example becomes `actions/leeway-scan@v1.9.0` with `leeway-version: 1.9.0`.
+- [ ] **Site, the labels go** (rule 11e no longer needs them, and keeping them would call a release unreleased):
+  - "available from 1.9.0" leaves `site/developers.html`, `site/verify.html`, `site/x402-index.html` and the What's new
+    cards and shipping-log post of `site/index.html`; "1.9.0 起可用" and "1.9.0부터 사용 가능" leave `site/zh/index.html`
+    and `site/ko/index.html` in the same places, in the same commit (i18n-claims compares the counts);
+  - `site/developers.html` `[ Developers · v1.9.0 ]` after re-checking its facts against the 1.9.0 code; its "In the
+    lab" section keeps "preview", "facts, not ratings" and "not a certification";
+  - `site/compare.html` keeps "repository at v1.4.0" until its facts are re-read against a newer version;
+  - `node server/scripts/check-site-claims.mjs --base github/main` still passes.
+- [ ] **Mini App:** `export const VERSION = '1.9.0';` in `site/app/core/game.js` once 1.9.0 is on npm and on the
+  homepage, then `node site/app/core/test/game.test.mjs`, `data.test.mjs`, `tg.test.mjs` and
+  `node server/scripts/miniapp-claims.mjs` (it fails if `VERSION` is newer than the homepage's latest release). Record the
+  1.9.0 change table under "Version" in `docs/MINIAPP.md`, as for 1.5.3.
+- [ ] `docs/distribution/LISTINGS.md`, `docs/distribution/README.md` and `docs/REGISTRY.md` name `1.9.0` as npm `latest`.
+- [ ] **`leeway-guard` (Python):** `LEEWAY_MCP_VERSION` in `python/leeway-guard/src/leeway_guard/client.py` waits for its
+  own next release.
+- [ ] `curl -sI https://registry.npmjs.org/leeway-mcp/-/leeway-mcp-1.9.0.tgz` answers 200; `git ls-remote --tags origin v1.9.0` lists the tag.
+- [ ] `git diff --stat v1.9.0 HEAD -- server/` prints nothing. Commit "1.9.0 published: action pins, labels, Mini App
+  version" and push `release/1.9.0-main:main` as a fast-forward (merge `origin/main` first if it moved).
+- [ ] **Claude Code plugin:** from a clean Claude Code profile, `/plugin` installs the plugin from `main` and its server
+  starts `leeway-mcp@1.9.0` read-only.
 
 ## 7. Telegram post and `announced.json`
 
-- [ ] Dry run on `main`: `node community/announce/announce.mjs 1.8.0`. It prints the post it would send, with the v1.8.0 notes link.
-- [ ] If the Announce run posted nothing (step 5), post to `@leewaymcp` by hand through @LeewayProBot, in HTML and the channel's post style, once `npm view leeway-mcp version` says `1.8.0`. Note the message id.
-- [ ] Add the `1.8.0` entry to `community/announce/announced.json` (`at`, `chat`, `message_id`, `manual`), and entries for 1.5.2 or 1.5.3 only if they were posted. Never list a version that was not posted, because a listed version is never posted again. Then run `node community/announce/test/announce.test.mjs`, commit "Announced 1.8.0 on Telegram" and push to `main` as a fast-forward.
+- [ ] Dry run on `main`: `node community/announce/announce.mjs 1.9.0` prints the post with the v1.9.0 notes link.
+- [ ] If the Announce run posted nothing, post to `@leewaymcp` by hand through @LeewayProBot (HTML, the channel's post
+  style) once `npm view leeway-mcp version` says `1.9.0`. Note the message id.
+- [ ] Add the `1.9.0` entry to `community/announce/announced.json` (`at`, `chat`, `message_id`, `manual`), never a
+  version that was not posted. Run `node community/announce/test/announce.test.mjs`, commit "Announced 1.9.0 on
+  Telegram", push to `main` as a fast-forward.
 - [ ] **Final check:** `node server/scripts/check-site-claims.mjs --base github/main` passes completely.
 
 ## 8. Deploy the site
 
-The VPS (`31.222.250.110`, user `leeway`) pulls `main` every 10 minutes and deploys a commit only when its CI has passed. So pushing `main` (steps 4, 6 and 7) deploys the site.
+The VPS (`31.222.250.110`, user `leeway`) pulls `main` every 10 minutes and deploys a commit whose CI passed, so the
+pushes of steps 4, 6 and 7 deploy the site. Post-publish site checks:
 
-- [ ] https://leeway.icu/ shows the badge **v1.8.0**, the hero counter **36** tools, "What's new · v1.8.0" and the 1.8.0 shipping-log post. `curl -s https://leeway.icu/ | grep -o '"softwareVersion":"[^"]*"'` prints `1.8.0`.
-- [ ] https://leeway.icu/developers.html and https://leeway.icu/verify.html show the previews without "not released".
+- [ ] https://leeway.icu/ shows the badge **v1.9.0**, the hero counter **36** tools, "What's new · v1.9.0" with the
+  owner-first, stop switch and allowance cards, no "available from 1.9.0" (after step 6), and the 1.9.0 shipping-log
+  post. `curl -s https://leeway.icu/ | grep -o '"softwareVersion":"[^"]*"'` prints `1.9.0` (and the Guard version).
+- [ ] https://leeway.icu/zh/ and https://leeway.icu/ko/ show the same badge, counts and cards.
+- [ ] https://leeway.icu/developers.html shows `v1.9.0` and the previews without "not released"; https://leeway.icu/verify.html
+  and https://leeway.icu/x402-index.html without "available from".
+- [ ] https://leeway.icu/docs.html lists `LEEWAY_AGENT_SELF_STOP`, `LEEWAY_BREAKER` and `LEEWAY_ALLOWANCE_ALERTS`
+  and still says 36 tools.
+- [ ] https://leeway.icu/receipts.html loads and verifies its receipts from the public RPCs.
+- [ ] The Mini App (`/app/`) names 1.9.0 in its footnote after step 6.
 
 ## 9. Announce on X, then after the release
 
-- [ ] X copy for 1.8.0 (`docs/twitter/copy/`). Post only after `npm view leeway-mcp version` says `1.8.0` and the site is live. The copy must say:
-  - the gateway, the presets and Circle are previews, off by default; the presets were not tried against the live servers; the gateway was not run with a real MCP host and upstream platform, and Circle not live on Arc testnet (unless step 0 did it); "no dedicated red-team pass yet" (unless one ran);
+- [ ] X copy for 1.9.0 (`docs/twitter/copy/`), posted only after npm says `1.9.0` and the site is live. It must say:
+  - Leeway cannot tell a person from an agent with a shell; 1.9.0 makes going first one command and limits a key that
+    appears later (probation), it does not prove who the owner is;
+  - the new guards are off by default or opt-in (self-stop, breaker, alerts, keystore, isolate); the gateway, presets,
+    Circle, mandates and cards are previews, with what was and was not red-teamed or tried live;
   - "upgrade every Leeway process that shares a ledger together";
-  - the same threat model as 1.5.x: defense in depth against an agent on the same machine, not a boundary. Only isolation bounds total spend.
+  - the threat model: defense in depth against an agent on the same machine, not a boundary; only isolation bounds
+    total spend.
 
-  Never "audited", "independent", "safe", "rug-proof", "unhackable", "guaranteed" or "anonymous"; never call the agent-as-owner case fixed; no price talk.
+  Never "audited", "independent", "safe", "rug-proof", "unhackable", "guaranteed" or "anonymous"; no price talk.
 - [ ] Log the posts in `docs/twitter/POST_LOG.md`.
-- [ ] Open `### Unreleased` at the top of `CHANGELOG.md`, and merge `main` into `next/1.9.0-owner-first` (its `v1.8.0.md` draft is replaced by this branch's).
-- [ ] Open items, each on its own call:
-  - the owner items of step 0 that did not run before release day;
-  - a run of the gateway with a real upstream platform and a real MCP host; a recorded run of the card set in Claude or ChatGPT;
-  - review 180c P3-5a: bind upstream records to the state folder too (the owner-state anchor id), so a copied state folder does not accept the other's records;
-  - review 180c P3-5d with 1.5.3 R9-1: record the roster cut-over on a start that is refused before it records the owner state;
-  - the 1.5.3 open items (the micro daily cap in Leeway Verified, a per-address override for the malicious-address list, 1.5.1 P3-A to P3-C, a live run of the approval card, passkey approvals with real authenticators).
-
-## On this branch: `next/1.9.0-owner-first` (1.9.0)
-
-### Step 0 for 1.9.0: the commits
-
-- [x] 1.9.0 work on 1.8.0 (`1de1af5c`, merged at `1d044075`): `218f0e2d` (`leeway-mcp setup`), `0ab2b5ff` (probation, owner labels), `17e027dd` and `3ca95ef0` (owner notice to the channels and the MCP session), `7fe22736` (Limit Bench setups), `d8f1af90` (notes draft, CHANGELOG), `ae215253`, `40c43683`, `f9a0b7cf`, `bc230ad3`, `b736958e` (owner trust, ledger-backed confirmation, regression tests), `9df8b0d1`, `8dba4cc7`, `97704b64` (round 2: ledger-bound approval value, team mode bounded like the key), `97fff16c`, `524c69cf`, `a2ca5650` (tests set up the owner key the product requires), `07590b80`, `a026a531` (round 3 P1-A: a request whose value has no bound is unpriced on probation).
-- [x] **1.8.0 merged in again** (`c91682d9`, the final 1.8.0 review fixes and the 1.5.3 roster fix `ae2886ca`) at `be37780a`. Conflicts resolved by keeping both sides: CHANGELOG (1.9.0 above 1.8.0, 1.8.0's heading), the usage line in `index.js` (`setup` and `team init|sign|join`), the imports of `policy.js`, `team.js`, `upstreams.js`, the ledger cache (`requestedOf`, `ownerTrust` with `teamLog`, `keyRequests`, `upstreamLog`) and `loadUpstreams` (the ledger records are checked first, then an entry bound by probation is made stricter).
-- [x] `95a3fcc6`: on probation a gateway spend call held although it read an amount (no payee in the mapping, a payee that is a name, an unread `decimals`, a changed schema, undeclared arguments) is unpriced (`unbounded`); the key's approval does not count. `test/owner-probation-4.js` (4 checks fail without it).
-- [x] `5b9b7058`: version fields 1.9.0, CHANGELOG `### 1.9.0 · The owner is a person (2026-12-XX, unreleased)`. Site and extension copies of the shared cores in sync (`sync-site --check`, `sync-core --check`, `vendor-base-account --check`).
-- [x] `07884f57`: root cause of `mcp-spend-firewall-hardening` failing on 1.9.0: an owner state anchored on a ledger that already had entries is bounded by Leeway's defaults (require approval) and on probation, and `agents add`, `upstream add`, `presets apply` and the gateway's upstream adoption write ledger entries before the first anchor. Entries that only record agents and upstreams no longer make the ledger used; any other entry still does. The test's line 220 diagnostic is null-safe (the TypeError was `JSON.stringify(undefined).slice`).
-- [x] The commit after it: the 1.9.0 team-mode probation tests updated for the roster fix (an unsigned first roster counts for nothing while an owner key is in force; `team sign` restores it), `ledger-export` allows the 1.9.0 start entries `owner_trust_seen` and `owner_limits_recorded`, the 1.9.0 suites in `run-tests.mjs`, release notes drafts `v1.8.0.md` and `v1.9.0.md`, this checklist.
-- [x] Decision (2026-12-20, release lead): refuse. `06e5b5e7`: `team sign` and `team sign --rebind` are refused while the owner key in force is on probation, before anything is shown or asked (team.js and the CLI), with the probation reason and how to end it; `team veto off` is refused the same way (a loosening) and a deny-veto-off record signed with the key on probation does not apply (`team veto on` still works). Consequence: a team made under the opt-out whose first owner key is on probation stays without counted votes until probation ends (Telegram Confirm in a chat anchored before the key, `setup` on a fresh state folder, or `LEEWAY_OWNER=self`). A key adopted before 1.9.0 (legacy) is not on probation: the 1.5.2 and 1.5.3 upgrade paths keep `team sign --rebind`. Tests: `owner-probation` (106), `owner-probation-3` (44); `roster-chain` runs its 1.5.3 scenarios with `LEEWAY_OWNER=self`. Docs: CHANGELOG, `v1.9.0.md`, `TEAM_APPROVALS.md`.
-- [x] Roster follow-ups merged (`fix/roster-live-on-153` at `1cb8d64`, through 1.6.0 `21ec42e`, 1.7.0 `8f117c5`, 1.8.0 `88037b0`): `feat/wallet-presets-on-170` at `cefb0921` merged in at `9d9f7768` (2026-12-20). Conflicts: `team.js` (imports; `initRoster` checks probation first, then 1.5.3's `--replace` logic), `ownerstate.js` `take` (the `key` field and 1.9.0's `onTake`), `upstreams.js` (180b's record format 2 with 1.9.0's probation copy), `policy.js` (cache fields, `noteOwnerTrust` beside `teamPush`, `counterpartyExact` beside the probation lines), `index.js` (imports, usage with `setup` and `TEAM_SIGN_USAGE`, `configErrors` printed through `printable`, `commitOwnerState`: trust and limits first, then `ensureRosterCutover`), this checklist, CHANGELOG and `v1.9.0.md`. `821d89d2` after it: `upstream adopt` and `--replace` start from the entry as signed, not the probation copy (record hashes matched nothing on probation); the probation tests use the bound roster format after the cut-over and name the chain's entry for `team sign`; `team-grants` records `team veto off` with its owner key; `console` counts the two 1.9.0 start entries.
-- [x] Suites on `9d9f7768` to `06e5b5e7`, one at a time under the shared lock, scratch HOME / USERPROFILE / TEMP / TMP / APPDATA / LOCALAPPDATA under `D:\leeway-tmp\mergefwd153\190*`, `LEEWAY_CONFIG=none`, `LEEWAY_UNKEYED_OWNER=agent-can-approve`, npm 1.5.2 and the final 1.5.3 package for the compatibility suites, `LEEWAY_TEST_OLDER_180` for `owner-probation`, all passing: `roster-chain` (228), `team-approvals` (131), `team-1.0` (96), `redteam-aq` (43), `team-grants` (96), `team-grants-cli` (36), `team-grants-notify` (36), `owner-probation` (106), `owner-probation-3` (44), `owner-probation-4` (16), `owner-notice` (14), `setup` (44), `owner-key` (93), `agent-proof` (89), `agent-proof-2` (42), `agent-proof-3` (31), `owner-state-invalid` (41), `ownerstate-parity` (7026), `older-versions` (55), `incremental-ledger` (90), `policy` (29), `micro-daily` (62), `day-boundary` (15), `config-hardening` (75), `channels` (119), `firewall` (84), `console` (58), `ledger-export` (82), `ledger-export-manifest` (142), `wallet-presets` (130), `scan` (251), `scan-repo` (176), `scan-links` (19), `upstream-records` (60), `hold-day-boundary` (8), `mcp-spend-firewall` (90), `mcp-spend-firewall-hardening` (48), `circle` (71), `circle-170` (62), `circle-170-review` (26), `review-170-prep` (22), `circle-e2e-arc` (22), `reservations` (54), `integration-160` (21), `examples-160` (62), `review-160-gateway` (78), `review-160-ownerstate` (74), `review-160-mandates` (42), `mandates` (61), `mandates-core` (42), `anchor` (41), `merchant-statements` (99), `reserve-x402-upto` (24), `lab-claims` (38), `grant-race` (11), `session-recap` (38), `verified` (89), `verified-10` (101). Upgrade paths per TEAM_APPROVALS.md "Upgrading a 1.5.2 team" (1.5.2 -> 1.5.3 -> this, and 1.5.2 -> this, without `LEEWAY_OWNER=self`): 15/15. Not run: `x402.js`, the full `npm test`.
-- [x] **The final 1.8.0 merged in** (`feat/wallet-presets-on-170` at `3236587a`, review 180d SHIP 8.5/10: Circle Gateway authorizations valid at least 7 days `27ef9911`, release plan notes `2f588654`, the escaping fixes and the first-start exemption with its NOTE `f640b338` / `9403fd6b`, `bfdb6123`, `3236587a`) at `147a6ae1` (2026-12-20). Conflicts: `ownerstate.js` (1.9.0's setup records rule `07884f57` against 1.8.0's narrower first-run exemption: with an owner key the 1.8.0 rule decides, every `upstream_changed` signed by the key being anchored, default ledger path only, one NOTE; records unsigned by design, agent records and the gateway's adoption, count as setup; without a key the 1.9.0 rule decides; `policy.js` `ledgerOnlySetupRecords`), `upstreams.js` `replaceBase` (`signedEntryOf` from `821d89d2` with 180c P3-5b's ADOPTED, NOT CONFIRMED check), `v1.8.0.md` (the 1.8.0 branch's notes replace the draft written here), this checklist (the carried 1.8.0 checklist is the 1.8.0 branch's new one; the old per-branch sections are at `cefb0921`). `44310a0b` after it: the gateway's own adoption counted as foreign with a key (`upstream-records` M5 failed 59/60: probation held `get_balance`).
-- [x] Suites on `44310a0b`, one at a time under the shared lock, scratch HOME / USERPROFILE / TEMP / TMP / TMPDIR / APPDATA / LOCALAPPDATA under `D:\leeway-tmp\t190merge`, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none`, `LEEWAY_UNKEYED_OWNER=agent-can-approve`, npm 1.5.2 and the final 1.5.3 package for the compatibility suites, `LEEWAY_TEST_OLDER_180` = `3236587a` for `owner-probation`, all passing (60; the 19 that the first-start rule touches rerun after `44310a0b`): `printable-180` (52), `owner-probation-4` (17), `mcp-spend-firewall-hardening` (48), `upstream-records` (60), `early-dispatch` (31), `roster-chain` (228), `team-approvals` (131), `team-1.0` (96), `redteam-aq` (43), `team-grants` (96), `team-grants-cli` (36), `team-grants-notify` (36), `owner-probation` (106), `owner-probation-3` (44), `owner-notice` (14), `setup` (44), `owner-key` (93), `agent-proof` (89), `agent-proof-2` (42), `agent-proof-3` (31), `owner-state-invalid` (41), `ownerstate-parity` (7026), `older-versions` (55), `incremental-ledger` (90), `policy` (29), `micro-daily` (62), `day-boundary` (15), `config-hardening` (75), `channels` (119), `firewall` (84), `console` (58), `ledger-export` (82), `ledger-export-manifest` (142), `wallet-presets` (130), `scan` (251), `scan-repo` (176), `scan-links` (19), `hold-day-boundary` (8), `mcp-spend-firewall` (90), `circle` (78), `circle-170` (64), `circle-170-review` (26), `review-170-prep` (22), `circle-e2e-arc` (24), `reservations` (54), `integration-160` (21), `examples-160` (62), `review-160-gateway` (78), `review-160-mandates` (42), `review-160-ownerstate` (74), `mandates` (61), `mandates-core` (42), `anchor` (41), `merchant-statements` (99), `reserve-x402-upto` (24), `lab-claims` (38), `grant-race` (11), `session-recap` (38), `verified` (89), `verified-10` (101). CI's offline checks (syntax, `sync-site`, `sync-core`, `vendor-base-account`, `check-templates`, install links, the claims tests, `boot`, the extension tests, the policy check action, Limit Bench) pass; `check-site-claims` fails only "homepage v1.5.3 is published on npm" (npm latest 1.5.2: the same on `3236587a`, until 1.5.3 ships). Upgrade paths (1.5.2 -> 1.5.3 -> this, 1.5.2 -> this, without `LEEWAY_OWNER=self`): 15/15. `~/.leeway-mcp` of the OS user untouched (absent before and after). Not run: `x402.js`, the full `npm test`.
-- [x] Hands-on review 1.9.0c of `7622de2d` (SHIP 8.5/10, P3 only), fixed: `30a82dcb` the setup-record rule on a custom `LEEWAY_LEDGER` / `LEEWAY_LEDGER_LOG` path with an owner key too (every `upstream_changed` still signed by the anchoring key; before, `owner-key init`, `agents add`, first start put the install on probation for good, while deleting ledger, head and owner state anchored with no alarm), and every exempt anchoring recorded on its `owner_state_anchored` entry (`setupExempt`) with a `! owner state` doctor row and the NOTE in the first start's owner alert; `ac41da4b` doctor shows the upstream mapping in force on probation (all hold) with a `!` row; `39ca542b` the Q1 label claims no legitimacy for a key from before the ledger's first 1.9.0 start; `fa0f1109` release notes, CHANGELOG and AGENT_PROOF (custom path, the trace, on probation the gateway forwards nothing, reads included). The reviewer's drivers (`D:\leeway-tmp\review190c\proj\drv`, copied to `D:\leeway-tmp\polish190\proj\drv` against this tree): s4 c anchors confirmed with the NOTE, s10's forged setup-only ledger now anchors like a full deletion, s3 d leaves the `!` row, doc.mjs on s7-probation shows `0 spend, 0 read, 5 hold, 2 deny (on probation; as signed: 2 spend, 3 read, 2 deny)`.
-- [x] Suites on `39ca542b`, one at a time under the shared lock, scratch HOME / USERPROFILE / TEMP / TMP / TMPDIR / APPDATA / LOCALAPPDATA under `D:\leeway-tmp\polish190`, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none`, `LEEWAY_UNKEYED_OWNER=agent-can-approve`, npm 1.5.2 and the final 1.5.3 package for the compatibility suites, `LEEWAY_TEST_OLDER_180` for `owner-probation`, all passing: `owner-probation-4` (29; 8 of the new checks fail on `7622de2d`), `printable-180` (54), `upstream-records` (60), `owner-probation` (106), `roster-chain` (228), `ownerstate-parity` (7026), `mcp-spend-firewall-hardening` (48), `early-dispatch` (31), `agent-proof` (89), `console` (58), `owner-probation-3` (44), `ledger-export` (82). Syntax, `sync-site --check`, `site-claims-ops`, `site-claims-treasury` pass; `check-site-claims --base origin/main` fails only "homepage v1.5.3 is published on npm" (npm latest 1.5.2, as before). Upgrade paths: 15/15. `~/.leeway-mcp` and `AppData\{Local,Roaming}\leeway-mcp` of the OS user absent before and after. Not run: `x402.js`, the full `npm test`.
-- [x] `owner-state acknowledge-setup` (release lead, after the 1.9.0c review: the `! owner state` row of `30a82dcb` showed on every keyed install that follows the documented order, for good). `157bab01`: the command (terminal only, as `accept-reset`; lists the exempted entries with range, counts and each record; typed `acknowledge setup`, then the owner passphrase) appends `owner_state_setup_acknowledged`, signed with the owner key in force over the anchoring entry's seq and hash and its `setupExempt` counts (`leeway-setup-ack` v1); `doctor` shows `✓ owner state  setup records acknowledged by the owner on <date>` for exactly that anchoring, else the `!` row, whose fix names the command, and which names any acknowledgement that does not count (unsigned, bad signature, another key, another anchoring) or one signed with an earlier owner key (after a rotation: run it again). Refused while the key is on probation (CLI before the passphrase, and `acknowledgeSetupRecords`), and a signed entry counts for nothing then: following probation's "nothing it signs loosens", an unconfirmed key must not turn the trace of a cut-back ledger into a ✓ (accept-reset is allowed on probation, but its doctor row stays `!`). No MCP tool reaches it (only `index.js`, `ownerstate.js`, `policy.js` name it; the tool registry and a stdio `tools/list` have none). The first start's NOTE names the command. `7460c15e` docs (AGENT_PROOF, v1.9.0 notes, CHANGELOG, SPEND_FIREWALL, MULTI_AGENT step 4, server README); `4d108795` printable-180 F1 matches the longer NOTE.
-- [x] Suites on `157bab01` (and `printable-180`, `owner-setup-ack`, `examples-160` again on `4d108795`), one at a time under the shared lock, scratch HOME / USERPROFILE / TEMP / TMP / TMPDIR / APPDATA / LOCALAPPDATA under `D:\leeway-tmp\ack190`, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none`, `LEEWAY_UNKEYED_OWNER=agent-can-approve`, npm 1.5.2 and the final 1.5.3 package for the compatibility suites, `LEEWAY_TEST_OLDER_180` for `owner-probation`, all passing: `owner-setup-ack` (25, new), `owner-probation-4` (29), `owner-probation` (106), `printable-180` (54; 53 on `157bab01`, F1 matched the NOTE to its old end), `upstream-records` (60), `ownerstate-parity` (7026), `mcp-spend-firewall-hardening` (48), `roster-chain` (228), `early-dispatch` (31), `agent-proof` (89), `console` (58), `owner-probation-3` (44), `ledger-export` (82), `examples-160` (62). Syntax, `sync-site --check`, `site-claims-ops`, `site-claims-treasury` pass; `check-site-claims --base origin/main` fails only "homepage v1.5.3 is published on npm" (npm latest 1.5.2, as before). Upgrade paths: 15/15. `~/.leeway-mcp` and `AppData\{Local,Roaming}\leeway-mcp` of the OS user absent before and after. Not run: `x402.js`, the full `npm test`.
-- [x] Hands-on review 1.9.0d of `owner-state acknowledge-setup` at `f7a5f5dd` (SHIP 9/10), fixed: `2f4e759f` P3-2 and nit 2: the acknowledgement is bound to its place (`leeway-setup-ack` v2 signs the ledger tip it follows, `ledgerTip` {seq, hash}, and the entry's `by` and `reason`; written only right after that tip, under the lock; doctor counts it only when its `ledgerTip` is the entry before it and names a moved one; format 1 is not read, 1.9.0 is unreleased); `827cf128` P3-1: with `LEEWAY_OWNER_PUBKEY` set only the pinned key's acknowledgement counts and the command refuses while the pin differs from the key in force; doctor shows `✗ owner key pin` (`!` under --health) whenever they differ, acknowledged or not (on the default path not when a start already holds the pin as an owner change); on a custom ledger path without the pin an acknowledgement is a `!` row ("this does not show that the owner signed it"), never ✓; `bf57d813` nit 1: the prompt prints the anchoring date on its own line ("a ledger cut back and re-anchored would show a recent date here") and marks agent records "unsigned (agent records are never signed)"; `c2097945` AGENT_PROOF, v1.9.0 notes, CHANGELOG. The reviewer's drivers (`D:\leeway-tmp\review190d\proj\drv`, copied to `D:\leeway-tmp\polish190b\proj\drv` against this tree; `drvb` against `f7a5f5dd`): h6 and h6b (pin and no pin, owner state key swapped, forged acknowledgement) now `!` with the `✗ owner key pin` row instead of `✓ ... by the owner`; h6v2 (the same forgery in format 2) `!` with the pin, the qualified `!` row without it; h3 C2 / C2' (entries between anchoring and acknowledgement removed, rechained) `!` "signed to follow entry 8 ... no longer where it was signed" instead of ✓; h2 A9 (`by`/`reason` edited) `!` instead of ✓, and A11 (a harvested acknowledgement replayed after the ledger was restored from a copy) `!` too: it no longer follows the entry it was signed after, so the owner runs the command again (by design, accepted by the release lead); h4's direct `recordSetupAcknowledgement` call (format 1 arguments) is refused; s3, s10, s10d, h5, h7 unchanged but for ids and the new prompt line. On a custom path with a swapped owner state key, doctor shows both the `owner change` HELD row and the `✗ owner key pin` row (kept, accepted by the release lead: the held row's advice to confirm with the anchored key does not fit there). Residuals kept, both failing safe: nit 3, doctor reads only the last 64 acknowledgement entries of an anchoring (`ledgerAnchorExemption`), so junk entries appended to the ledger can push a genuine acknowledgement out of that window and bring the `!` row back (the owner acknowledges again; reasoned from code, not run); nit 4, any appended forged exempt `owner_state_anchored` entry brings back a `!` row naming an entry that is not the owner state's real anchoring (drv/h4: noisy, never a ✓); an acknowledgement binds its own place only, so a ledger cut after it is caught by the head marker and the head copies (S56, S58) as before, and the anchoring date is a cue for the owner, not a check (the hash chain has no secret).
-- [x] Suites on `c2097945`, one at a time under the shared lock, scratch HOME / USERPROFILE / TEMP / TMP / TMPDIR / APPDATA / LOCALAPPDATA under `D:\leeway-tmp\polish190b`, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none`, `LEEWAY_UNKEYED_OWNER=agent-can-approve`, npm 1.5.2 and the final 1.5.3 package for the compatibility suites, `LEEWAY_TEST_OLDER_180` for `owner-probation`, all passing: `owner-setup-ack` (35; 10 new), `owner-probation-4` (29), `owner-probation` (106), `printable-180` (54), `upstream-records` (60), `ownerstate-parity` (7026), `mcp-spend-firewall-hardening` (48), `roster-chain` (228), `early-dispatch` (31), `agent-proof` (89), `console` (58). Syntax, `sync-site --check`, `site-claims-ops`, `site-claims-treasury` pass; `check-site-claims --base origin/main` fails only "homepage v1.5.3 is published on npm" (npm latest 1.5.2, as before). Upgrade paths: 15/15. `~/.leeway-mcp` and `AppData\{Local,Roaming}\leeway-mcp` of the OS user absent before and after. Not run: `x402.js`, the full `npm test`.
-- [x] **The 1.8.0 release branch merged in** (`release-prep/1.8.0-asia` at `8fdfb17d`) at `c58390bb` (2026-12-21): `main` `5674e1b1` with the published 1.5.3 (INTEGRITY['1.5.3'], the 1.5.3 action pins, burn figures 25 / 80,010,284 / 8.00%), the Chinese and Korean homepages, bot and Crew Pass pages, the prep commit `04c75a90` (pins at 1.8.0: compose, example lockfiles, plugin 1.1.4, scan action default, `MERCHANT_RELEASE`, the homepages) with its zh/ko translation, and the review 1.8.0 fixes `98f62f75` (a read-only owner state file is kept on every platform; anchor folder per platform in `agent-proof.js`), `191720d7` (an unverified preset mapping that is refused is shown as refused), `8371d059` (the `upstream report` disclaimer only under a gateway row), `8fdfb17d` (docs). Conflicts: `CHANGELOG.md` (1.9.0 sections above 1.8.0; the 1.8.0 section and everything below it byte-identical to `release-prep/1.8.0-asia` at `8fdfb17d`, checked after both merges) and `server/test/agent-proof.js` (1.8.0's `anchorDirs` with 1.9.0's filter of its `owner_trust_seen` / `owner_limits_recorded` start entries). This checklist, `server/src/ownerstate.js`, `index.js`, `presets.js`, `upstreamreport.js`, `package.json` (`test:i18n-claims`, `test:crew-i18n`) and `run-tests.mjs` merged cleanly; the version fields stay 1.9.0. The carried 1.8.0 checklist above is now the release branch's.
-- [x] **x402 in USDG on Robinhood Chain merged in** (`feat/x402-usdg-robinhood` at `2b9c9a52`, built on `b1da96ea`) at `daa35985`: USDG (`eip155:4663`) paid by `x402_pay` in x402 v2 only, the first payable option on a chain this server signs on, an unreadable pinned domain blocks instead of throwing, `test/x402-usdg.js`, `test/x402-usdg-e2e.js` (offline recording), `scripts/e2e-usdg-live.mjs` (`--mock` in `run-tests.mjs`), `docs/E2E-USDG.md`. No conflicts; its "Unreleased" CHANGELOG section moved under the 1.9.0 heading ("x402 in USDG on Robinhood Chain"). `docs/releases/v1.9.0.md` does not mention it yet.
-- [x] Suites on `daa35985`, one at a time under the shared lock, scratch HOME / USERPROFILE / TEMP / TMP / TMPDIR / APPDATA / LOCALAPPDATA under `D:\leeway-tmp\int190-1221` (runner `tools/suites.sh`, from `D:\leeway-tmp\fix180-1221\run.sh`; logs in `tools/logs/m2`, `m2b`), every `LEEWAY_*` unset, `LEEWAY_CONFIG=none`, `LEEWAY_UNKEYED_OWNER=agent-can-approve`, npm 1.5.2 and 1.5.3 (`D:\leeway-tmp\mergefwd\pkgs`) for the compatibility suites, `LEEWAY_TEST_OLDER_180` = `release-prep/1.8.0-asia` (`8fdfb17d`) for `owner-probation`, a preload that pins `os.userInfo().homedir` to the scratch home and keeps `fetch` on loopback, all passing (47): USDG `x402-usdg` (74), `x402-usdg-e2e` (29, offline), `e2e-usdg-live.mjs --mock` (16), `x402-v2` (59), `x402-v2-integration` (13), `x402-schemes` (209), `robinhood-sim-reads` (16), `intents` (129), `mandates` (61), `mpp` (209); the merges `wallet-presets` (136), `upstream-records` (60), `owner-state-invalid` (41), `agent-proof` (89), `printable-180` (54), `micro-daily` (62), `session-recap` (38), `malicious-list` (40), `roster-chain` (228), `older-versions` (55), `ownerstate-parity` (7026); 1.9.0 `owner-probation` (106), `owner-probation-3` (44), `owner-probation-4` (29), `owner-setup-ack` (35), `owner-notice` (14), `setup` (44), `mcp-spend-firewall-hardening` (48), `early-dispatch` (31), `console` (58), `ledger-export` (82); the files the 1.8.0 prep changed `claude-plugin` (193), `examples-160` (63), `lab-claims` (38), `merchant-statements` (99), `npm-label-claims` (40), `image-claims` (23), `pypi-claims` (25), `no-hold-points-claims` (61), `crew-claims` (64), `release-workflow` (146), `workflow-id-token` (82), `new` (203), `i18n-claims` (78), `crew-i18n` (76), `site-claims-ops` (43), `site-claims-treasury` (12). Syntax (`src`, `test`, `scripts`), `sync-site --check`, `sync-core --check` pass; the scan action test 22 pass, 1 todo (the 1.8.0 integrity, until step 4); `check-site-claims --base origin/main` (`5674e1b1`): 374 ✓, only ✕ "homepage v1.8.0 is published on npm" (npm latest 1.5.3; the same on `release-prep/1.8.0-asia`, until 1.8.0 ships). `~/.leeway-mcp` and `AppData\{Local,Roaming}\leeway-mcp` of the OS user absent before and after. Not run: `x402.js` (memory), the full `npm test`, the upgrade-paths harness.
-- [ ] The hands-on reviewer tries `owner-state acknowledge-setup` on a real new keyed install (default and custom ledger path) and on the drivers' cut-back ledgers (drv/s3 d, s10) before the release call.
-- [ ] A hands-on review of the merges and of `821d89d2` / `06e5b5e7` / `44310a0b` before the release call (the probation refusals, the upstream adopt fix, `roster-chain` under `LEEWAY_OWNER=self`, the merged first-start rule with and without an owner key).
-- [ ] Hands-on review of the 1.9.0 release head, the Limit Bench rerun, the Q1/Q2 defaults (`ownertrust.js`) on the owner's call.
-- [ ] **Merge `release-prep/1.8.0-asia` again:** while this merge ran it moved on to `8e4ed43f` with the red team 1.8.0 fixes (`d0f7ca86` a mapped array with more than one element refused, `25a02633` payee screened before the amount and non-plain amounts refused, `594bca0a` payees with invisible characters refused, `e1e7114d` escaping on every approval channel, `8e4ed43f` Coinbase `update_spend_limit` deny). Rerun the gateway, preset and approval-channel suites with the 1.9.0 probation ones after it.
-- [ ] After 1.8.0 is published: merge `main` (the released 1.8.0, `INTEGRITY['1.8.0']`, its post-publish pins) in again; the 1.8.0 CHANGELOG section stays byte-identical to `main`'s. A hands-on review of the USDG feature on the merged head (the reviewer runs `e2e-usdg-live.mjs --mock` and `--preflight`), and USDG in `docs/releases/v1.9.0.md`.
-
-### Step 1 for 1.9.0: suites
-
-- [x] One at a time under the shared lock `D:\leeway-tmp\test.lock`, HOME / USERPROFILE / TEMP / TMP / APPDATA / LOCALAPPDATA in `D:\leeway-tmp\next190`, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none`, `LEEWAY_UNKEYED_OWNER=agent-can-approve`; `LEEWAY_TEST_OLDER_152` / `_153` (npm 1.5.2, 1.5.3 packed from `release/1.5.3`) for `older-versions`, `ownerstate-parity`, `roster-chain`, `upstream-records`; `LEEWAY_TEST_OLDER_180` (a `git archive` of `c91682d9`) for `owner-probation`. All passing (33): 1.9.0 `owner-probation` (101), `owner-probation-3` (43), `owner-probation-4` (16), `owner-notice` (14), `setup` (44); the 1.8.0 list `wallet-presets` (130), `scan` (251), `mcp-spend-firewall` (90), `mcp-spend-firewall-hardening` (48), `review-160-gateway` (78), `integration-160` (21), `examples-160` (62), `agent-proof` (89), `agent-proof-2` (42), `agent-proof-3` (31), `owner-state-invalid` (41), `ownerstate-parity` (7026), `older-versions` (55), `micro-daily` (62), `circle` (71), `circle-170` (62), `circle-170-review` (26), `review-170-prep` (22), `reservations` (54), `grant-race` (11), `session-recap` (38), `roster-chain` (49), `upstream-records` (35), `ledger-export` (82), `reserve-x402-upto` (24), `verified` (89), `verified-10` (81 check lines). Before the merge 1.9.0 passed 28 of 29 (`mcp-spend-firewall-hardening` crashed at line 220).
-- [ ] The rest of `node server/scripts/run-tests.mjs --list` (now with `owner-probation`, `owner-probation-3`, `owner-probation-4`, `owner-notice`, `setup` after `agent-proof-3`) on a machine with more memory or in CI; never `x402.js` or the full `npm test` on this laptop.
+- [ ] Open `### Unreleased` at the top of `CHANGELOG.md`.
+- [ ] Open items, each on its own call: the release after 1.9.0 (ledger scale, policy templates, fuzzing, the Limit
+  Bench badge); Season 2 of Break Leeway 3 to 5 days after 1.9.0; Freerein; a gateway run with a real upstream and MCP
+  host; a recorded card-set run in Claude or ChatGPT; the 1.8.0 open items (review 180c P3-5a and P3-5d, the 1.5.3 open
+  items).
