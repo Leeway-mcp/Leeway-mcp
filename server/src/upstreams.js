@@ -196,7 +196,16 @@ function specErrors(spec, where) {
   // (a client reference, the order type): the schema check does not count them as fields the mapping fails to read
   if (spec.unread_ok != null) {
     if (!Array.isArray(spec.unread_ok) || spec.unread_ok.length > 64 || spec.unread_ok.some((p) => pathError(p))) errs.push(`${where}: unread_ok must be a list of up to 64 argument paths`);
-    else if (spec.unread_ok.some((p) => [spec.amount, spec.payee, spec.asset_path, spec.chain_path, spec.asset_out_path, spec.slippage_path, ...(spec.hold_if_present ?? [])].includes(p))) errs.push(`${where}: unread_ok must not name a field the mapping reads`);
+    else {
+      // never a field the mapping reads or a parent of one (red team presets R4, L3: `order` over order.dollar_amount hid the
+      // whole order object from the schema check), never a name that reads as an order size or a second amount (isSizeField,
+      // in any segment: `share_count`, `opts.notional`): those belong in hold_if_present
+      const read = mappedPaths(spec);
+      const bare = (p) => String(p).split('.').filter((x) => !/^\d+$/.test(x)).join('.');
+      if (spec.unread_ok.some((p) => read.has(bare(p)))) errs.push(`${where}: unread_ok must not name a field the mapping reads, or a parent of one`);
+      const sized = spec.unread_ok.filter((p) => String(p).split('.').some((x) => isSizeField(x)));
+      if (sized.length) errs.push(`${where}: unread_ok must not name a field that may size the order or carry another amount (${sized.slice(0, 5).join(', ')}): list it in hold_if_present`);
+    }
   }
   // asset_out_tokens (red team presets R1, M2): the token addresses the owner lets a swap buy without asking. With the list
   // set (an empty list too), a token address in asset_out_path that is not on it waits for the owner: an unknown token may
@@ -690,8 +699,11 @@ export function classify(entry, name, tool = null) {
   return { class: 'unmapped', spec: null, via: 'default' };
 }
 
-/** SHA-256 of a tool's canonical input schema as the upstream lists it (null when the tool is not listed). */
-export const schemaDigest = (tool) => (tool ? argsDigest(tool.inputSchema ?? null) : null);
+/**
+ * SHA-256 of a tool's canonical input schema as the upstream lists it (null when the tool is not listed, or its schema is
+ * nested deeper than CANON_DEPTH_MAX: never pinned, and a pinned tool reads as drifted: red team presets R4, I1).
+ */
+export const schemaDigest = (tool) => { if (!tool) return null; try { return argsDigest(tool.inputSchema ?? null); } catch { return null; } };
 /** Whether a mapped tool's schema is pinned and compared: read, spend and execute tools (deny never runs, hold always waits). */
 export const pinnable = (spec) => spec?.class === 'read' || spec?.class === 'spend' || spec?.class === 'execute';
 /**
@@ -706,7 +718,8 @@ export function pinSchemas(entry, tools) {
   for (const [n, spec] of Object.entries(entry?.tools ?? {})) {
     if (!pinnable(spec)) continue;
     const t = tools.find((x) => x?.name === n);
-    if (t && !mappingFieldProblems(spec, t.inputSchema).length) out[n] = schemaDigest(t);
+    const d = t && !mappingFieldProblems(spec, t.inputSchema).length ? schemaDigest(t) : null;
+    if (d) out[n] = d;
   }
   return out;
 }
@@ -734,26 +747,36 @@ export function mappedFieldsMissing(spec, inputSchema) {
   const want = spec.class === 'execute' ? [['id_path', spec.id_path]] : [['amount', spec.amount], ['payee', spec.payee], ['asset_path', spec.asset_path], ['chain_path', spec.chain_path], ['asset_out_path', spec.asset_out_path], ['slippage_path', spec.slippage_path], ...(Array.isArray(spec.hold_if_present) ? spec.hold_if_present.map((p) => ['hold_if_present', p]) : [])];
   return want.filter(([, p]) => typeof p === 'string' && p).filter(([, p]) => !schemaDeclares(inputSchema, p.split('.'))).map(([role, path]) => ({ path, role }));
 }
-// the words of a field name that size or value an order in other units than the mapped amount: shares, a fraction of a
-// share, contracts, lots, a notional, a count, another amount (red team presets R2, L2; R3, L1: share_count, crypto_amount,
-// lot). A name is split into words (snake_case, camelCase, kebab-case, digits), so `slot` or `pilot` is not `lot`
-const SIZE_WORDS = new Set(['quantity', 'quantities', 'qty', 'qtys', 'share', 'shares', 'fraction', 'fractional', 'fractions', 'unit', 'units', 'size', 'sizes', 'notional', 'contract', 'contracts', 'lot', 'lots', 'volume', 'count', 'counts', 'amount', 'amounts', 'amt', 'nominal']);
+// what in a field name sizes or values an order in other units than the mapped amount: shares, a fraction of a share,
+// contracts, lots, a notional, a count, another amount, an amount in a chain's smallest unit, a leverage or a percentage
+// of a balance, or "all of it" (red team presets R2, L2; R3, L1; R4, L4). Three rules, any one is enough:
+//   SIZE_STEMS: a stem found anywhere in the name, also inside a lower-case compound the word split cannot cut
+//     (`orderqty`, `ordersize`, `numshares`, `lotsize`, `positionsize`: the R2 rule, restored in R4);
+//   SIZE_WORDS: a short word that is only matched as a whole word of the name (snake_case, camelCase, kebab-case, digits),
+//     so `slot`, `pilot`, `account`, `community` or `weight` are not `lot`, `count`, `unit` or `wei`;
+//   SIZE_NAMES: a whole name that means the whole balance (`max`, `all`, `useMax`, `sell_all`).
+const SIZE_STEMS = /qty|quantit|share|fraction|size|notional|volume|contracts|nominal|amount|leverage|lamport|satoshi|percent/i;
+const SIZE_WORDS = new Set(['unit', 'units', 'contract', 'lot', 'lots', 'count', 'counts', 'amt', 'amts', 'amnt', 'qtty', 'shrs', 'sz', 'funds', 'value', 'values', 'wei', 'gwei', 'sats', 'pct', 'multiplier', 'notionals']);
+const SIZE_NAMES = new Set(['max', 'all', 'usemax', 'sendmax', 'sellmax', 'ismax', 'sellall', 'sendall', 'spendall', 'useall', 'entirebalance', 'fullbalance', 'wholebalance']);
 /** The words of a field name, lower case: `fractionalShares` and `fractional_shares` give fractional, shares. */
 export const fieldWords = (name) => String(name).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+|(?<=[a-z])(?=[0-9])|(?<=[0-9])(?=[a-z])/).filter(Boolean);
-/** Whether a field name reads as an order size or a second amount (SIZE_WORDS). */
-export const isSizeField = (name) => fieldWords(name).some((w) => SIZE_WORDS.has(w));
+/** Whether a field name reads as an order size or a second amount (SIZE_STEMS, SIZE_WORDS, SIZE_NAMES). */
+export const isSizeField = (name) => SIZE_STEMS.test(String(name)) || fieldWords(name).some((w) => SIZE_WORDS.has(w)) || SIZE_NAMES.has(String(name).toLowerCase().replace(/[^a-z0-9]/g, ''));
 // kept for callers of 1.9 previews: the same rule as a test on a whole name
 export const SIZE_FIELD_RE = { test: (name) => isSizeField(name) };
 /**
  * The fields a spend tool's input schema declares, at any depth (properties, array items, any branch of anyOf, oneOf or
  * allOf), that the mapping does not read (amount, payee, asset, chain, bought asset, slippage, hold_if_present) and the
- * owner did not list as harmless (`unread_ok`, a path or a parent of it). Each as { path, role }:
+ * owner did not list as harmless (`unread_ok`, a path or a parent of it; a size name is never covered by it, also under a
+ * listed parent). Each as { path, role }:
  *   'unread_size': the name reads as an order size or a second amount (isSizeField): a $1 order of 1000 shares would be
  *     forwarded at $1 (red team presets R2, L2; R3, L1). Looked for under unread objects too;
  *   'unread': any other unread field of a tool whose mapping has hold_if_present: the mapping knows the order has a size
  *     the amount does not value, so every field it does not read must be vouched for (R3, L1). An unread object is named
- *     once, not its fields.
+ *     once, not its fields;
+ *   'too_large': path '(input schema)': the schema declares more than SCHEMA_WALK_MAX fields, not checked (R4).
  */
+const SCHEMA_WALK_MAX = 20000;
 export function unreadSizeFields(spec, inputSchema) {
   if (spec?.class !== 'spend' || !isObj(inputSchema)) return [];
   const read = mappedPaths(spec);
@@ -761,18 +784,25 @@ export function unreadSizeFields(spec, inputSchema) {
   const vouched = (p) => ok.some((o) => p === o || p.startsWith(`${o}.`));
   const strict = Array.isArray(spec.hold_if_present) && spec.hold_if_present.length > 0;
   const out = new Map();
+  // a schema with more fields than the walk reads is not checked, and says so (fail closed: never pinned)
+  let budget = SCHEMA_WALK_MAX;
   const walk = (sc, at, depth, underUnread) => {
     if (!isObj(sc) || depth > 8 || out.size >= 32) return;
+    if (--budget < 0) { out.set('(input schema)', 'too_large'); return; }
     for (const b of [sc, ...['anyOf', 'oneOf', 'allOf'].flatMap((k) => (Array.isArray(sc[k]) ? sc[k] : []))]) {
       if (!isObj(b)) continue;
       if (b.items) for (const it of Array.isArray(b.items) ? b.items : [b.items]) walk(it, at, depth + 1, underUnread);
       if (b !== sc && b.items === undefined && !isObj(b.properties)) walk(b, at, depth + 1, underUnread);
       if (!isObj(b.properties)) continue;
       for (const [k, sub] of Object.entries(b.properties)) {
+        if (--budget < 0) { out.set('(input schema)', 'too_large'); return; }
         const p = at ? `${at}.${k}` : k;
-        if (vouched(p) || out.has(p)) continue;
+        if (out.has(p)) continue;
+        // a path the mapping reads is walked, whatever unread_ok says; a size name is flagged before unread_ok is read; a
+        // vouched field is walked for size names under it (red team presets R4, L3: `type` vouched hid type.quantity)
         if (read.has(p)) { walk(sub, p, depth + 1, false); continue; }
         if (isSizeField(k)) { out.set(p, 'unread_size'); continue; }
+        if (vouched(p)) { walk(sub, p, depth + 1, true); continue; }
         if (strict && !underUnread) out.set(p, 'unread');
         walk(sub, p, depth + 1, true);
       }
@@ -789,8 +819,9 @@ export function unreadSizeFields(spec, inputSchema) {
 export const mappingFieldProblems = (spec, inputSchema) => [...mappedFieldsMissing(spec, inputSchema), ...unreadSizeFields(spec, inputSchema)];
 /** The owner-facing text of mappingFieldProblems (`name`: the field names as shown). */
 export function fieldProblemsText(fields, name = (x) => x) {
-  const miss = fields.filter((f) => f.role !== 'unread_size' && f.role !== 'unread'), size = fields.filter((f) => f.role === 'unread_size'), other = fields.filter((f) => f.role === 'unread');
+  const miss = fields.filter((f) => !['unread_size', 'unread', 'too_large'].includes(f.role)), size = fields.filter((f) => f.role === 'unread_size'), other = fields.filter((f) => f.role === 'unread');
   return [
+    ...(fields.some((f) => f.role === 'too_large') ? [`the input schema declares more fields than Leeway checks (${SCHEMA_WALK_MAX}): its order-size fields cannot be read`] : []),
     ...(miss.length ? [`the mapping reads ${miss.map((f) => `${name(f.path)} (${f.role})`).join(', ')}, which the input schema does not declare: the mapping was written for another schema, so the field the server really uses there is read by nobody`] : []),
     ...(size.length ? [`the input schema declares ${size.map((f) => name(f.path)).join(', ')}, which may size the order or carry another amount and which the mapping does not read (add it to hold_if_present, or map the tool as hold)`] : []),
     ...(other.length ? [`the input schema declares ${other.map((f) => name(f.path)).join(', ')}, which the mapping does not read: a mapping with hold_if_present must read every field or list it in unread_ok (only fields that cannot change what or how much is bought or paid)`] : []),
@@ -808,10 +839,16 @@ export function schemaDrift(entry, name, tool) {
   return pinned && pinned === current ? null : { pinned, current };
 }
 
-/** Canonical JSON (keys sorted at every depth) and its SHA-256: what an approval for a call binds to. */
-export function canonicalJson(v) {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
-  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}`;
+/**
+ * Canonical JSON (keys sorted at every depth) and its SHA-256: what an approval for a call binds to. A value nested deeper
+ * than CANON_DEPTH_MAX throws a RangeError (red team presets R4, I1: an upstream schema 2000 levels deep overflowed the
+ * stack and took tools/list down for every upstream); callers fail closed for that value only.
+ */
+export const CANON_DEPTH_MAX = 256;
+export function canonicalJson(v, depth = 0) {
+  if (depth > CANON_DEPTH_MAX) throw new RangeError(`nested deeper than ${CANON_DEPTH_MAX} levels`);
+  if (Array.isArray(v)) return `[${v.map((x) => canonicalJson(x, depth + 1)).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k], depth + 1)}`).join(',')}}`;
   return JSON.stringify(v === undefined ? null : v);
 }
 export const argsDigest = (args) => crypto.createHash('sha256').update(canonicalJson(args ?? {})).digest('hex');

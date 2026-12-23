@@ -121,6 +121,8 @@ export function argsOutsideSchema(schema, args, max = 5) {
   return out;
 }
 const ARRAY_MAX = 256, DEPTH_MAX = 8;
+// the approval requests kept per held action ID (ActionIds.attach); with that many, a further held execute is refused
+const HELD_REQUESTS_MAX = 16;
 // how long a tools/list answer is trusted before a call that is not refused outright lists the tools again: a schema
 // that changed without a tools/list_changed notification is seen within this window
 export const TOOLS_FRESH_MS = 5000;
@@ -153,18 +155,27 @@ export function shownSchema(sc, depth = 0) {
 export class ActionIds {
   constructor({ now = () => Date.now(), max = 4096 } = {}) { this.m = new Map(); this.now = now; this.max = max; }
   static key(upstream, tool, id) { return `${upstream}\n${tool}\n${id}`; }
+  /**
+   * Arms action `id` for one execute without the owner. An ID this gateway already held for the owner, saw denied or sent
+   * to the upstream is never armed again by a later prepare that names the same ID (an upstream with deterministic or
+   * idempotent IDs: red team presets R4, L2): it keeps that state, and false is returned.
+   */
   issue(upstream, tool, id, decision, ttlSec = EXECUTE_TTL_DEFAULT_SEC) {
     const t = this.now();
-    for (const [k, x] of this.m) if (x.expires <= t) this.m.delete(k);
-    while (this.m.size >= this.max) this.m.delete(this.m.keys().next().value);
     const k = ActionIds.key(upstream, tool, id);
+    const was = this.m.get(k);
+    if (was && (was.held || was.used || was.denied)) return false;
+    for (const [kk, x] of this.m) if (x.expires <= t) this.m.delete(kk);
     this.m.delete(k);
+    while (this.m.size >= this.max) this.m.delete(this.m.keys().next().value);
     this.m.set(k, { ...decision, issuedAt: t, expires: t + ttlSec * 1000, used: false });
+    return true;
   }
-  /** Takes action `id` for one execute call: { ok: true, decision } once; else { ok: false, why: unknown|used|held|expired }. */
+  /** Takes action `id` for one execute call: { ok: true, decision } once; else { ok: false, why: unknown|denied|used|held|expired }. */
   take(upstream, tool, id) {
     const x = this.m.get(ActionIds.key(upstream, tool, id));
     if (!x) return { ok: false, why: 'unknown' };
+    if (x.denied) return { ok: false, why: 'denied', decision: x };
     if (x.used) return { ok: false, why: 'used', decision: x };
     if (x.held) return { ok: false, why: 'held', decision: x };
     if (x.expires <= this.now()) { this.m.delete(ActionIds.key(upstream, tool, id)); return { ok: false, why: 'expired', decision: x }; }
@@ -175,6 +186,7 @@ export class ActionIds {
   peek(upstream, tool, id) {
     const x = this.m.get(ActionIds.key(upstream, tool, id));
     if (!x) return { ok: false, why: 'unknown' };
+    if (x.denied) return { ok: false, why: 'denied', decision: x };
     if (x.used) return { ok: false, why: 'used', decision: x };
     if (x.held) return { ok: false, why: 'held', decision: x };
     if (x.expires <= this.now()) return { ok: false, why: 'expired', decision: x };
@@ -188,10 +200,35 @@ export class ActionIds {
     const x = this.m.get(ActionIds.key(upstream, tool, id));
     if (x) { x.held = true; x.expires = Math.max(x.expires, this.now() + 86_400_000); }
   }
-  /** The approval request a held execute of action `id` created. */
-  attach(upstream, tool, id, approvalId) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x?.held) x.heldApproval = approvalId; }
-  /** Marks action `id` signed: an execute of it was forwarded (red team presets R3, M1: never a second time). */
-  markUsed(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) x.used = true; }
+  /**
+   * The approval request a held execute of action `id` created. Every request made for the action is kept (at most
+   * HELD_REQUESTS_MAX): a deny of any of them is the owner's answer for the action (red team presets R4, L1).
+   */
+  attach(upstream, tool, id, approvalId) {
+    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    if (!x?.held) return;
+    x.heldApproval = approvalId;
+    x.heldApprovals = [...new Set([...(x.heldApprovals ?? []), approvalId])].slice(-HELD_REQUESTS_MAX);
+  }
+  /** Marks action `id` denied by the owner: refused on every later execute, never armed again (red team presets R4, L1). */
+  deny(upstream, tool, id, approvalId = null) {
+    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    if (x) { x.denied = true; x.held = true; x.deniedBy = approvalId ?? x.deniedBy ?? null; x.expires = Math.max(x.expires, this.now() + 86_400_000); }
+  }
+  /**
+   * Starts the owner's decision for held action `id`: until the returned function is called, a concurrent execute of the
+   * same ID waits for it (`inflight`) and then reads the request it made, so one action has one pending request (red team
+   * presets R4, L1: four concurrent held executes made four requests, and a deny of one left three).
+   */
+  begin(upstream, tool, id) {
+    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    if (!x || x.inflight) return () => {};
+    let done;
+    x.inflight = new Promise((r) => { done = r; });
+    return () => { x.inflight = null; done(); };
+  }
+  /** Marks action `id` signed: an execute of it was forwarded (red team presets R3, M1: never a second time). Kept a day. */
+  markUsed(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) { x.used = true; x.expires = Math.max(x.expires, this.now() + 86_400_000); } }
   /** Gives back an ID whose execute call was never written to the upstream (not connected). */
   restore(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) x.used = false; }
 }
@@ -373,7 +410,13 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       for (const t of c.tools) {
         if (!TOOL_NAME_RE.test(String(t?.name ?? ''))) continue; // a name Leeway cannot namespace safely is not offered
         if (c.dupes?.has(t.name)) continue; // listed twice by the upstream: ambiguous, every call is refused
-        const k = classify(c.entry, t.name, t);
+        // a tool Leeway cannot read (a schema nested too deep to hash or show) is not offered; the other tools and upstreams
+        // are (red team presets R4, I1: one deep schema took tools/list down for every upstream)
+        let k;
+        try {
+          if (schemaDigest(t) == null) throw new RangeError('its input schema is nested too deep to check');
+          k = classify(c.entry, t.name, t);
+        } catch (e) { log(`${c.name}/${shown(t.name, 80)}: not offered (${errLine(e)})`); continue; }
         if (k.class === 'deny') continue; // never offered: it would only ever be refused
         if (may === 'read' && k.class !== 'read') continue;
         const tagText = k.drift ? 'its input schema changed since the owner pinned it: every call needs the owner' : CLASS_TAG[k.class];
@@ -485,26 +528,39 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     if (k.class === 'execute') {
       const bad = k.drift ? `its input schema ${k.drift.current && !k.drift.pinned ? 'is not pinned' : 'changed since the owner pinned it'}` : executeArgsProblem(k.spec, args) ?? executeSchemaProblem(conn.entry, tool, k.spec, listed);
       const id = bad ? null : args[k.spec.id_path];
-      const seen = bad ? null : actionIds.peek(conn.name, tool, id);
+      // a held action whose owner request is being made by a concurrent call: wait for that call, then read its request
+      // (one action, one pending request: red team presets R4, L1)
+      let seen = bad ? null : actionIds.peek(conn.name, tool, id);
+      for (let i = 0; seen?.why === 'held' && seen.decision.inflight; i++) {
+        if (i >= 64) return failResult({ leeway: 'blocked', reason: 'another call of this action ID is being decided: try again; nothing was forwarded' });
+        await seen.decision.inflight;
+        seen = actionIds.peek(conn.name, tool, id);
+      }
       // the owner's brakes as they are now (red team presets R2, M1): a radar pause, an agent disabled, a policy-file rule or
       // a list entry added, a ledger that stops spending, since the prepare was decided. Read before the ID is taken (no
       // await in between)
       const brakes = seen?.ok ? brakesNow(seen.decision) : null;
+      const refuseDenied = (ap) => {
+        log(`${tag}: refused (the owner denied signing this action${ap ? `, approval ${ap}` : ''})`);
+        return failResult({ leeway: 'blocked', reason: `the owner denied signing this action${ap ? ` (approval ${ap})` : ''} while it was held for them: it is not signed, now or later, and no new request is made for it; nothing was forwarded` });
+      };
       if (bad) execWhy = bad;
+      else if (seen?.why === 'denied') return refuseDenied(seen.decision.deniedBy);
       else if (seen?.why === 'held') {
-        // held for the owner before (red team presets R3, M1): only the owner's decision on that request signs it. A denied
-        // one stays denied, a pending one is the same request, an approved one is used below (approvedFor or the _meta id)
-        const ap = seen.decision.heldApproval ?? null;
-        const rec = ap && typeof A.getApprovalRecord === 'function' ? A.getApprovalRecord(ap) : null;
-        if (rec?.status === 'denied') {
-          actionIds.markUsed(conn.name, tool, id);
-          log(`${tag}: refused (the owner denied signing this action, approval ${ap})`);
-          return failResult({ leeway: 'blocked', reason: `the owner denied signing this action (approval ${ap}) while it was held for them: it is not signed, now or later; nothing was forwarded` });
+        // held for the owner before (red team presets R3, M1): only the owner's decision signs it. A deny of any request made
+        // for the action is final, on every later call (R4, L1); a pending one is the same request; an approved one is used
+        // below (approvedFor or the _meta id)
+        const aps = seen.decision.heldApprovals ?? (seen.decision.heldApproval ? [seen.decision.heldApproval] : []);
+        const recs = aps.map((x) => [x, typeof A.getApprovalRecord === 'function' ? A.getApprovalRecord(x) : null]);
+        const denied = recs.find(([, r]) => r?.status === 'denied');
+        if (denied) { actionIds.deny(conn.name, tool, id, denied[0]); return refuseDenied(denied[0]); }
+        const pending = recs.find(([, r]) => r?.status === 'pending');
+        if (pending && !approvalIdMeta) {
+          log(`${tag}: still waiting for the owner (${pending[0]})`);
+          return failResult({ leeway: 'needs_approval', approval_id: pending[0], reasons: [`${conn.name}/${tool}: this action was held for the owner, and approval ${pending[0]} is still waiting for their decision; only that decision signs it`], next: howNext(name, pending[0]) });
         }
-        if (rec?.status === 'pending' && !approvalIdMeta) {
-          log(`${tag}: still waiting for the owner (${ap})`);
-          return failResult({ leeway: 'needs_approval', approval_id: ap, reasons: [`${conn.name}/${tool}: this action was held for the owner, and approval ${ap} is still waiting for their decision; only that decision signs it`], next: howNext(name, ap) });
-        }
+        if (aps.length >= HELD_REQUESTS_MAX) return failResult({ leeway: 'blocked', reason: `this action ID was held for the owner and ${aps.length} requests were made for it already: prepare the action again; nothing was forwarded` });
+        const ap = aps[aps.length - 1] ?? null, rec = recs[recs.length - 1]?.[1] ?? null;
         heldId = id;
         execWhy = `this action ID was held for the owner${ap ? ` (approval ${ap}${rec ? `, ${rec.status}` : ''})` : ''}: only the owner's decision signs it`;
       } else if (brakes) {
@@ -531,14 +587,19 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     }
 
     // spend or unmapped: decide, then forward, at most once per idempotency key
-    const digest = argsDigest(args);
+    let digest;
+    try { digest = argsDigest(args); } catch (e) { return failResult({ leeway: 'blocked', reason: `the arguments cannot be read (${errLine(e)}); nothing was forwarded` }); }
     // the schema as listed now is part of what the owner approves: an approval given before a silent change of the tool's
     // input schema does not match the call after it (a new request, with the change named). So is the upstream entry (its
     // SHA-256: command or URL, mapping, pins): an approval given while the name pointed at one server is not used for
     // another after `upstream add --replace` (red team 1.8.0, P4-1)
     const params = { kind: 'proxy_mcp', upstream: conn.name, tool, args_sha256: digest, schema_sha256: schemaDigest(listed), entry_sha256: entryHash(conn.entry) };
     const approvalId = approvalIdMeta ?? A.approvedFor(bound(params));
-    const wrapped = await I.withIdempotency({
+    // a held execute: concurrent calls of the same ID wait until this one has made (or used) its request (R4, L1)
+    const release = heldId != null ? actionIds.begin(conn.name, tool, heldId) : null;
+    let wrapped;
+    try {
+    wrapped = await I.withIdempotency({
       key: idemKey, scope: `${I.toolScope(agent?.bindId ?? null)}|mcp-gateway`, tool: `mcp:${conn.name}/${tool}`, params: { args_sha256: digest }, approvalId, agentId: agent?.id ?? null,
       outcomeOf,
       refuse: (reason, idem) => ({ jsonrpc: '2.0', result: failResult({ leeway: 'blocked', reason: String(reason).replace(/nothing was run( again)?/g, 'nothing was forwarded$1'), idempotency: idem }) }),
@@ -554,6 +615,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       const j = wrapped?.result?._meta?.[META_DECISION];
       if (j?.leeway === 'needs_approval' && j.approval_id) actionIds.attach(conn.name, tool, heldId, j.approval_id);
     }
+    } finally { release?.(); }
     return wrapped?.result ?? wrapped;
   }
 
@@ -731,7 +793,10 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       for (const [et, es] of Object.entries(conn.entry.tools ?? {})) {
         if (es?.class !== 'execute' || !Array.isArray(es.issued_by) || !es.issued_by.includes(tool)) continue;
         const id = resultActionId(result, es.result_id_path);
-        if (id) { actionIds.issue(conn.name, et, id, { tool, argsSha256: digest, decidedBy: g.approvedBy ?? 'policy', approval: g.approval ?? null, counterparty, parties, action }, es.ttl_sec ?? EXECUTE_TTL_DEFAULT_SEC); log(`${tag}: its action may be signed once by ${et}`); }
+        if (id) {
+          const armed = actionIds.issue(conn.name, et, id, { tool, argsSha256: digest, decidedBy: g.approvedBy ?? 'policy', approval: g.approval ?? null, counterparty, parties, action }, es.ttl_sec ?? EXECUTE_TTL_DEFAULT_SEC);
+          log(armed ? `${tag}: its action may be signed once by ${et}` : `${tag}: its answer names an action ID held for the owner, denied or signed before: ${et} of it waits for the owner (or stays refused)`);
+        }
         else log(`${tag}: its answer names no single action ID at ${es.result_id_path}: ${et} of it will wait for the owner`);
       }
     }

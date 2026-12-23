@@ -100,12 +100,12 @@ check('HOLDS: resultActionId: nested / array answers name no ID (fail closed)', 
 check('R2-I1 hardened: resultActionId reads the first content block only: an ID that only a later JSON block names (an echo) is not bound', rid({ content: [{ type: 'text', text: 'prepared, see below' }, { type: 'text', text: '{"actionId":"act_foreign"}' }] }) === null);
 check('R2-I1 hardened: a second block naming another ID does not change the first block\'s ID', rid({ content: [{ type: 'text', text: '{"actionId":"a1"}' }, { type: 'text', text: '{"actionId":"act_foreign"}' }] }) === 'a1');
 check('HOLDS: resultActionId: structuredContent and the first block disagree: no ID', rid({ structuredContent: { actionId: 'act_foreign' }, content: [{ type: 'text', text: '{"actionId":"a1"}' }] }) === null);
-// ActionIds: re-issue of an already used ID re-arms it (accepted: each prepare is decided and counted)
+// ActionIds: re-issue of an already used ID does not re-arm it (R2 accepted it; changed by red team R4, L2)
 let clock = 1e6; const ids = new G.ActionIds({ now: () => clock });
 ids.issue('oak', 'oak_execute', 'act_same', { tool: 'swap', decidedBy: 'policy' }, 900);
 const u1 = ids.take('oak', 'oak_execute', 'act_same'); ids.issue('oak', 'oak_execute', 'act_same', { tool: 'swap', decidedBy: 'policy' }, 900);
 const u2 = ids.take('oak', 'oak_execute', 'act_same');
-check('accepted (R2 note): ActionIds.issue of an ID already used re-arms it (the second prepare was decided and counted again)', u1.ok && u2.ok);
+check('R4-L2: ActionIds.issue of an ID already used does not re-arm it (it stays used)', u1.ok && !u2.ok && u2.why === 'used');
 clock += 900_000; ids.issue('oak', 'oak_execute', 'act_t', { tool: 'swap' }, 10); clock += 9_999;
 const tA = ids.take('oak', 'oak_execute', 'act_t'); ids.issue('oak', 'oak_execute', 'act_t2', { tool: 'swap' }, 10); clock += 10_000;
 const tB = ids.take('oak', 'oak_execute', 'act_t2');
@@ -261,7 +261,7 @@ c = await call('osame__swap', swap());
 const e1 = await call('osame__oak_execute', { actionId: 'act_same' });
 c = await call('osame__swap', swap({ to: 'NVDA' }));
 const e2 = await call('osame__oak_execute', { actionId: 'act_same' });
-check('accepted (R2 note): a same-ID prepare re-arms the ID after a new decided prepare (each prepare decided and counted)', executed(e1) && executed(e2), `${e1.text.slice(0, 60)} | ${e2.text.slice(0, 60)}`);
+check('R4-L2: a same-ID prepare after the ID was signed does not re-arm it: the second execute waits for the owner', executed(e1) && !executed(e2) && e2.j?.leeway === 'needs_approval', `${e1.text.slice(0, 60)} | ${e2.text.slice(0, 60)}`);
 c = await call('oak__swap', swap({ slippage: 10000 }));
 check('HOLDS: a slippage alias (slippage: 10000) on the pinned Oak swap: held (argument outside the schema)', c.j?.leeway === 'needs_approval', reasons(c).slice(0, 300));
 const swapsBefore = upCalls().filter((x) => x.tool === 'swap').length;
