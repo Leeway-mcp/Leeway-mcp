@@ -38,7 +38,7 @@
 //      Markdown also on a wrapped list item's indented lines and in a table cell, with its row's version (1.5.1 P3-C).
 //  11e. 1.6.0 to 1.8.0 lab features (the MCP spend firewall and its wallet presets, owner-signed portable mandates and
 //      ledger head anchors, ledger reservations for authorized maximums, the MCP Apps budget card and session offer): the
-//      same with "available from 1.8.0", the first npm release with them, and no page calls them released (lab-claims.mjs).
+//      same with "available from 1.9.0", the first npm release with them, and no page calls them released (lab-claims.mjs).
 //  12. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
 //      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
 //  13. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
@@ -256,7 +256,7 @@ const main = registry['leeway-mcp'];
     if (main?.versions) check(`${f}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.length ? `stale: ${[...new Set(stale)].join(', ')}` : '');
     if (V15.test(html)) check(`${f}: 1.5.0 features (NDJSON, manifest, verify-export, sanctions pin, Trust Index facts) are marked "available from 1.5.0" until it is on npm`, v15Out || unlabelled.length === 0, v15Out ? 'published' : unlabelled.length ? `${unlabelled.length} unlabelled: ${unlabelled.map((u) => u.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50)).join(' | ')}` : 'not on npm yet');
   }
-  // 11e. 1.6.0 to 1.8.0 lab features: labelled per section until a release at or above 1.8.0 is on npm (lab-claims.mjs)
+  // 11e. 1.6.0 to 1.8.0 lab features: labelled per section until a release at or above 1.9.0 is on npm (lab-claims.mjs)
   for (const [name, ok, extra] of checkLabClaims({ pages: readLabPages(root), published: labPublished(main?.versions) })) check(name, ok, ok ? '' : extra);
   // 11d for the READMEs (the repository's front page and the npm package page)
   if (main?.versions) for (const { name, text } of npmLabelFiles(root).filter((x) => !x.html)) {

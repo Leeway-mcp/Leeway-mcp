@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** The first leeway-mcp version on npm with merchant statements; null until the owner releases it. */
-export const MERCHANT_RELEASE = '1.8.0';
+export const MERCHANT_RELEASE = '1.9.0';
 export const PREVIEW_LABEL = 'not in a published release yet';
 const NAMES = /merchant statement|leeway-merchant\.json|leeway-mcp merchant\b/i;
 // endorsement and superlative words a statement must never be described with

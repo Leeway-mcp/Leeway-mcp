@@ -1,15 +1,15 @@
 // Lab claims for check-site-claims.mjs (offline; the caller says whether npm has a release with them).
 // The 1.6.0, 1.7.0 and 1.8.0 work (the MCP spend firewall and its wallet presets, owner-signed portable mandates and ledger
 // head anchors, ledger reservations for authorized maximums, the MCP Apps budget card and session offer) reaches npm in
-// 1.8.0: 1.6.0 and 1.7.0 are never published separately. While no published leeway-mcp version is 1.8.0 or later, every
+// 1.9.0: 1.6.0, 1.7.0 and 1.8.0 are never published separately. While no published leeway-mcp version is 1.9.0 or later, every
 // part of a site page that names one of them (the text between two <section>, <h2> or <h3> openings, as for the 1.5.0
-// rule) says "available from 1.8.0", and no page calls them released.
+// rule) says "available from 1.9.0", and no page calls them released.
 // Merchant statements have their own rule (merchant-claims.mjs, MERCHANT_RELEASE).
 // checkLabClaims() returns [name, ok, extra] rows so it can be tested without touching the real files.
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const LAB_VERSION = '1.8.0';
+export const LAB_VERSION = '1.9.0';
 export const LAB_LABEL = `available from ${LAB_VERSION}`;
 /** Names that only the 1.6.0 to 1.8.0 work uses on a page (commands, settings, ledger kinds, tool and card names). */
 export const LAB_NAMES = /leeway\.mandate\b|LEEWAY_MANDATES\b|\blist_mandates\b|\bledger anchor\b|\bmandate (?:issue|verify|revoke)\b|leeway-mcp gateway\b|\bupstreams\.json\b|LEEWAY_UPSTREAMS_FILE\b|\bupstream (?:add|test|presets)\b|\breservation_(?:opened|released)\b|\breserved_at_risk\b|LEEWAY_RESERVATION_TTL_SECONDS\b|\bbudget card\b|\bsession offer\b|\bMCP spend firewall\b|\bportable mandates?\b|\bledger head anchors?\b/i;

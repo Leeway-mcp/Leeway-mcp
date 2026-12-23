@@ -100,7 +100,7 @@
             <li><a href="#facts">x402 Endpoint Facts</a></li>
             <li><a href="#docker">Docker</a></li>
             <li><a href="#previews">Previews</a></li>
-            <li><a href="#lab">In the lab (available from 1.8.0)</a></li>
+            <li><a href="#lab">In the lab (available from 1.9.0)</a></li>
           </ul>
         </div>
         <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
@@ -319,46 +319,46 @@ docker compose --profile firewall up -d firewall      <span class="c"># optional
       </div>
     </section>
 
-    <!-- ============ IN THE LAB (1.6.0 to 1.8.0 previews, available from 1.8.0) ============ -->
+    <!-- ============ IN THE LAB (1.6.0 to 1.8.0 previews, available from 1.9.0) ============ -->
     <section class="dv-sec" id="lab">
       <div class="container">
         <p class="label">[ 6 · In the lab ]</p>
-        <h2 class="dv-h2">In the lab: previews, available from 1.8.0</h2>
-        <p class="dv-sub">The previews of 1.6.0, 1.7.0 and 1.8.0. 1.6.0 and 1.7.0 were never published separately, so all of it is available from 1.8.0. Previews are off by default. The spend firewall and its presets had a red-team pass with four re-tests (2026-12-21 and 22); Circle and the upstream records have not. None of it has been tried with a real MCP host, upstream platform or merchant, and any of it may change.</p>
+        <h2 class="dv-h2">In the lab: previews, available from 1.9.0</h2>
+        <p class="dv-sub">The previews of 1.6.0, 1.7.0 and 1.8.0. None of them was published separately, so all of it is available from 1.9.0. Previews are off by default. The spend firewall and its presets had a red-team pass with four re-tests (2026-12-21 and 22); Circle and the upstream records have not. None of it has been tried with a real MCP host, upstream platform or merchant, and any of it may change.</p>
         <div class="dv-grid dv-grid--3">
           <article class="dv-card">
-            <div class="dv-card__top"><h3>MCP spend firewall</h3><span class="st st--preview">Preview · from 1.8.0</span></div>
-            <p><code>leeway-mcp gateway</code> sits between your agent and other MCP servers (wallets, trading, payments). You map each upstream tool as read, spend or deny in an owner-signed <code>upstreams.json</code>; a spend call goes through the same limits, policy file, approvals and ledger as Leeway's own tools, and a tool nobody mapped waits for you. Leeway decides on the arguments the agent sends: it cannot check what an upstream actually moves. It is available from 1.8.0.</p>
+            <div class="dv-card__top"><h3>MCP spend firewall</h3><span class="st st--preview">Preview · from 1.9.0</span></div>
+            <p><code>leeway-mcp gateway</code> sits between your agent and other MCP servers (wallets, trading, payments). You map each upstream tool as read, spend or deny in an owner-signed <code>upstreams.json</code>; a spend call goes through the same limits, policy file, approvals and ledger as Leeway's own tools, and a tool nobody mapped waits for you. Leeway decides on the arguments the agent sends: it cannot check what an upstream actually moves. It is available from 1.9.0.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SPEND_FIREWALL.md" target="_blank" rel="noopener">docs/SPEND_FIREWALL.md</a></div>
           </article>
           <article class="dv-card">
-            <div class="dv-card__top"><h3>Portable mandates and ledger head anchors</h3><span class="st st--preview">Preview · from 1.8.0</span></div>
-            <p><code>leeway-mcp mandate issue</code> signs a budget per period, named payees, rails, chains and an expiry with your owner key. A payment that fits it exactly passes without a prompt; anything else waits for you, as before. Anyone can check the document on the <a href="verify.html">verify page</a>. <code>leeway-mcp ledger anchor</code> publishes the ledger head in a transaction (a dry run unless you ask). Behind <code>LEEWAY_MANDATES=preview</code>. It is available from 1.8.0.</p>
+            <div class="dv-card__top"><h3>Portable mandates and ledger head anchors</h3><span class="st st--preview">Preview · from 1.9.0</span></div>
+            <p><code>leeway-mcp mandate issue</code> signs a budget per period, named payees, rails, chains and an expiry with your owner key. A payment that fits it exactly passes without a prompt; anything else waits for you, as before. Anyone can check the document on the <a href="verify.html">verify page</a>. <code>leeway-mcp ledger anchor</code> publishes the ledger head in a transaction (a dry run unless you ask). Behind <code>LEEWAY_MANDATES=preview</code>. It is available from 1.9.0.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/specs/leeway-mandate-v1.md" target="_blank" rel="noopener">spec and test vectors</a></div>
           </article>
           <article class="dv-card">
-            <div class="dv-card__top"><h3>Reservations for authorized maximums</h3><span class="st">from 1.8.0</span></div>
-            <p>An x402 <code>upto</code> payment or an MPP charge holds its authorized maximum in the ledger before anything is signed, and the hold counts against every limit until the payment settles or the hold is released. An <code>upto</code> payment is charged less than its maximum only when the chain proves the settlement. Spend radar warns when holds pile up (<code>reserved_at_risk</code>). It is available from 1.8.0.</p>
+            <div class="dv-card__top"><h3>Reservations for authorized maximums</h3><span class="st">from 1.9.0</span></div>
+            <p>An x402 <code>upto</code> payment or an MPP charge holds its authorized maximum in the ledger before anything is signed, and the hold counts against every limit until the payment settles or the hold is released. An <code>upto</code> payment is charged less than its maximum only when the chain proves the settlement. Spend radar warns when holds pile up (<code>reserved_at_risk</code>). It is available from 1.9.0.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/design/authorized-max-budget.md" target="_blank" rel="noopener">design note</a></div>
           </article>
           <article class="dv-card">
-            <div class="dv-card__top"><h3>Budget card and session offer</h3><span class="st st--preview">Preview · from 1.8.0</span></div>
-            <p>With <code>LEEWAY_MCP_APPS=preview</code>, MCP Apps hosts show a read-only budget card next to <code>my_budget</code> and <code>list_sessions</code>, a session offer on pending x402 approvals, and where each approval stands (requested, owner decides, approved, used). Approving still needs your owner key or owner channel. Tested in a simulated host, not yet in Claude or ChatGPT. It is available from 1.8.0.</p>
+            <div class="dv-card__top"><h3>Budget card and session offer</h3><span class="st st--preview">Preview · from 1.9.0</span></div>
+            <p>With <code>LEEWAY_MCP_APPS=preview</code>, MCP Apps hosts show a read-only budget card next to <code>my_budget</code> and <code>list_sessions</code>, a session offer on pending x402 approvals, and where each approval stands (requested, owner decides, approved, used). Approving still needs your owner key or owner channel. Tested in a simulated host, not yet in Claude or ChatGPT. It is available from 1.9.0.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/design/mcp-apps-cards.md" target="_blank" rel="noopener">design note</a></div>
           </article>
           <article class="dv-card">
-            <div class="dv-card__top"><h3>Merchant statements</h3><span class="st st--preview">Preview · from 1.8.0</span></div>
-            <p>Sellers sign their pay-to addresses and maximum prices per endpoint and serve the document at <code>/.well-known/leeway-merchant.json</code>; the x402 index compares live payment requests with it, and a policy file can hold what does not match. A merchant statement shows what the seller signed: facts, not ratings, and not a certification. It is available from 1.8.0.</p>
+            <div class="dv-card__top"><h3>Merchant statements</h3><span class="st st--preview">Preview · from 1.9.0</span></div>
+            <p>Sellers sign their pay-to addresses and maximum prices per endpoint and serve the document at <code>/.well-known/leeway-merchant.json</code>; the x402 index compares live payment requests with it, and a policy file can hold what does not match. A merchant statement shows what the seller signed: facts, not ratings, and not a certification. It is available from 1.9.0.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/MERCHANT_STATEMENTS.md" target="_blank" rel="noopener">docs/MERCHANT_STATEMENTS.md</a></div>
           </article>
           <article class="dv-card">
-            <div class="dv-card__top"><h3>Circle Gateway nanopayments on Arc</h3><span class="st st--preview">Preview · from 1.8.0</span></div>
-            <p>With <code>LEEWAY_CIRCLE=preview</code>, <code>x402_pay</code> pays Circle Gateway batched x402 options (sub-cent prices) from the agent's Gateway balance, on Arc and the other Gateway chains, under the same limits, approvals and ledger holds as any x402 payment, counted to the micro-dollar. A Circle developer-controlled wallet can sign after Leeway decides (<code>LEEWAY_SIGNER=circle</code>). Built from Circle's documentation and tested offline; Gateway nanopayments ran live on Arc testnet on 2026-12-20 (an owner run), the circle signer not yet. It is available from 1.8.0.</p>
+            <div class="dv-card__top"><h3>Circle Gateway nanopayments on Arc</h3><span class="st st--preview">Preview · from 1.9.0</span></div>
+            <p>With <code>LEEWAY_CIRCLE=preview</code>, <code>x402_pay</code> pays Circle Gateway batched x402 options (sub-cent prices) from the agent's Gateway balance, on Arc and the other Gateway chains, under the same limits, approvals and ledger holds as any x402 payment, counted to the micro-dollar. A Circle developer-controlled wallet can sign after Leeway decides (<code>LEEWAY_SIGNER=circle</code>). Built from Circle's documentation and tested offline; Gateway nanopayments ran live on Arc testnet on 2026-12-20 (an owner run), the circle signer not yet. It is available from 1.9.0.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/integrations/CIRCLE.md" target="_blank" rel="noopener">docs/integrations/CIRCLE.md</a></div>
           </article>
           <article class="dv-card">
-            <div class="dv-card__top"><h3>Wallet presets for the spend firewall</h3><span class="st st--preview">Preview · from 1.8.0</span></div>
-            <p><code>leeway-mcp upstream presets</code> lists four gateway presets for wallet and payment MCP servers (Coinbase Wallet MCP, a community Circle Agent Stack MCP package, PayPal and Stripe), each with its sources and the date they were checked; <code>presets apply</code> adds one, signed with your owner key. Signatures and arbitrary contract calls are refused, a payee that is a name waits for you, and a <code>hold</code> tool waits for you on every call. <code>upstream report</code> sums the spend per day across every upstream. None of the presets has been tried against the live server it is written for. It is available from 1.8.0.</p>
+            <div class="dv-card__top"><h3>Wallet presets for the spend firewall</h3><span class="st st--preview">Preview · from 1.9.0</span></div>
+            <p><code>leeway-mcp upstream presets</code> lists four gateway presets for wallet and payment MCP servers (Coinbase Wallet MCP, a community Circle Agent Stack MCP package, PayPal and Stripe), each with its sources and the date they were checked; <code>presets apply</code> adds one, signed with your owner key. Signatures and arbitrary contract calls are refused, a payee that is a name waits for you, and a <code>hold</code> tool waits for you on every call. <code>upstream report</code> sums the spend per day across every upstream. None of the presets has been tried against the live server it is written for. It is available from 1.9.0.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/WALLET_PRESETS.md" target="_blank" rel="noopener">docs/WALLET_PRESETS.md</a></div>
           </article>
         </div>

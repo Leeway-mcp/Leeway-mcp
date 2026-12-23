@@ -1,6 +1,6 @@
 // Lab claims (server/scripts/lab-claims.mjs): offline, no files touched. Every part of a site page that names a 1.6.0 to
-// 1.8.0 lab feature says "available from 1.8.0" (the first npm release with them: 1.6.0 and 1.7.0 are never published
-// separately) until a release at or above it is on npm, and none is called released.
+// 1.8.0 lab feature says "available from 1.9.0" (the first npm release with them: 1.6.0, 1.7.0 and 1.8.0 are never
+// published separately) until a release at or above it is on npm, and none is called released.
 // Also runs the check on the real site pages, as check-site-claims.mjs does before npm is asked.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'}
 const ok = (rows) => rows.every(([, k]) => k);
 const why = (rows) => rows.filter(([, k]) => !k).map(([n, , e]) => `${n}: ${e}`).join(' / ');
 
-check('the label is "available from 1.8.0"', LAB_LABEL === 'available from 1.8.0');
+check('the label is "available from 1.9.0"', LAB_LABEL === 'available from 1.9.0');
 for (const n of ['leeway.mandate', 'LEEWAY_MANDATES', 'list_mandates', 'ledger anchor', 'mandate issue', 'mandate verify', 'leeway-mcp gateway', 'upstreams.json', 'LEEWAY_UPSTREAMS_FILE', 'upstream add', 'reservation_opened', 'reserved_at_risk', 'LEEWAY_RESERVATION_TTL_SECONDS', 'budget card', 'session offer', 'MCP spend firewall', 'portable mandate', 'ledger head anchors']) check(`"${n}" is a lab name`, LAB_NAMES.test(n));
 for (const n of ['intent mandate', 'propose_intent', 'proxy --upstream https://rpc', 'budget session', 'ledger export', 'verify_ledger']) check(`"${n}" is not a lab name (released features)`, !LAB_NAMES.test(n));
 
@@ -31,11 +31,11 @@ check('"now live" next to a lab feature fails even with the label', !ok(checkLab
 check('once published, nothing is checked', ok(checkLabClaims({ pages: one, published: true })));
 
 check('labPublished: nothing published', !labPublished({}) && !labPublished(undefined));
-check('labPublished: 1.4.0, 1.5.3, 1.6.0 and 1.7.0 are not enough', !labPublished({ '1.4.0': {}, '1.5.3': {}, '1.6.0': {}, '1.7.0': {} }));
-check('labPublished: a 1.8.0 prerelease is not a release', !labPublished({ '1.8.0-rc.1': {} }));
-check('labPublished: 1.8.0, 1.9.2 or 2.0.0 is', labPublished({ '1.8.0': {} }) && labPublished({ '1.9.2': {} }) && labPublished({ '2.0.0': {} }));
+check('labPublished: 1.4.0, 1.5.3, 1.5.4, 1.6.0, 1.7.0 and 1.8.0 are not enough', !labPublished({ '1.4.0': {}, '1.5.3': {}, '1.5.4': {}, '1.6.0': {}, '1.7.0': {}, '1.8.0': {} }));
+check('labPublished: a 1.9.0 prerelease is not a release', !labPublished({ '1.9.0-rc.1': {} }));
+check('labPublished: 1.9.0, 1.9.2, 1.10.0 or 2.0.0 is', labPublished({ '1.9.0': {} }) && labPublished({ '1.9.2': {} }) && labPublished({ '1.10.0': {} }) && labPublished({ '2.0.0': {} }));
 
-// the real pages, unpublished (the state before the 1.8.0 publish)
+// the real pages, unpublished (the state before the 1.9.0 publish)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const real = checkLabClaims({ pages: readLabPages(root), published: false });
 check('site/*.html: every lab part is labelled and none is called released', ok(real), why(real));
