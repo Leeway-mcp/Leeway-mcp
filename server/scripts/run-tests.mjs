@@ -140,6 +140,7 @@ export const STEPS = [
   "node test/redteam-stop-r1.js",
   "node test/redteam-stop-r2.js",
   "node test/stop-fresh-folder.js",
+  "node test/redteam-190-merge.js",
   "node test/watch.js",
   "node test/watch-probation.js",
   "node test/breaker.js",
