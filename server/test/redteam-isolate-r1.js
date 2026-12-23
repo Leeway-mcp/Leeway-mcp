@@ -59,9 +59,9 @@ const isoDir = (home) => path.join(home, '.leeway-mcp', 'isolate');
   check('C-1: a Leeway entry whose name holds a newline or ESC is refused (exit 1), nothing written, no command run', code === 1 && /not a name isolate uses/.test(t.text()) && !fs.existsSync(isoDir(home)) && t.runs.length === 0 && fs.readFileSync(f, 'utf8') === before);
   check('C-1: the refusal prints the name escaped: no raw ESC and no injected line in the output', !t.text().includes(ESC) && t.text().includes('\\u001b[8m\\nLEEWAY_UNKEYED_OWNER') && !t.out.some((l) => l.split('\n').some((x) => /^LEEWAY_ADMIN_TOKEN=/.test(x))));
   const t2 = ioFor(home);
-  check('C-1: --name with a newline is refused by the argument parser', (await I.isolateMain(['--client', 'cursor', '--dry-run', `--name=leeway\nLEEWAY_X=1`], t2.io)) === 1 && /control character or a newline/.test(t2.text()));
+  check('C-1: --name with a newline is refused by the argument parser', (await I.isolateMain(['--client', 'cursor', '--dry-run', `--name=leeway\nLEEWAY_X=1`], t2.io)) === 2 && /control character or a newline/.test(t2.text()));
   const t3 = ioFor(home);
-  check('C-1: --name outside [A-Za-z0-9._-]{1,64} is refused', (await I.isolateMain(['--client', 'cursor', '--dry-run', '--name', 'lee way'], t3.io)) === 1 && /not an entry name isolate uses/.test(t3.text()));
+  check('C-1: --name outside [A-Za-z0-9._-]{1,64} is refused', (await I.isolateMain(['--client', 'cursor', '--dry-run', '--name', 'lee way'], t3.io)) === 2 && /not an entry name isolate uses/.test(t3.text()));
   // ANSI and bidi characters in the command, args and values: escaped in the plan
   const home2 = scratch();
   cursor(home2, { leeway: { command: 'npx', args: ['-y', `leeway-mcp${ESC}[8m`, 'x\u202ey'], env: { LEEWAY_NOTE: `a${ESC}[2Kb` } } });
