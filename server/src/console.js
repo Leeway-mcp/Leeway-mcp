@@ -695,10 +695,19 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // a line that cannot be read stops spending until the owner checks it
   const js = typeof ledger.journalStatus === 'function' ? ledger.journalStatus() : null;
   if (js?.problem) bad('spend journal', js.problem.replace(/^the pending-spend journal \([^)]*\) /, `${js.file} `).replace(/: compare the line\(s\) with .*$/, ''), `compare the line(s) with the wallet's recent transactions (a spend the ledger lacks is not counted in today's limits); the next ledger write moves readable spends into the ledger and unreadable lines into ${js.setAsideFile}. Once checked, move that file out of the folder and spending resumes`);
+  // the reservations file (policy.js claimsStatus): one that cannot be read stops spending and approvals; a payment
+  // authorization that left the process (markSent) with no recorded outcome counts against the limits until it is a spend
+  const cs = typeof ledger.claimsStatus === 'function' ? ledger.claimsStatus() : null;
+  if (cs?.problem) bad('reservations file', `${cs.problem.replace(/\. It may hold a payment that was sent.*$/s, '')}: spending and approvals stop meanwhile`, `compare the reservations in it with the wallet's recent transactions (a payment sent and not in the ledger counts nowhere else), then move ${cs.file} out of the folder and spending resumes`);
+  if (cs?.sent.length) {
+    const total = cs.sent.reduce((s, p) => s + p.usd, 0);
+    warn('sent payments', `${cs.sent.length} payment authorization(s), ${usd(total)}, sent with no recorded outcome (oldest ${cs.sent.map((p) => p.sentAt).sort()[0].slice(0, 16).replace('T', ' ')} UTC), held in ${cs.file}: they count against the limits now and become ledger spends at the first ledger write 10 minutes after their send`, 'nothing to do: the next server or CLI write records them; to see what the merchant settled, check the wallet\'s recent transactions');
+  }
+  const inLedger = !cs?.problem && !cs?.sent.length;
   if (js?.pending.length) {
     const total = js.pending.reduce((s, p) => s + (Number(p.usd) || 0), 0);
     warn('pending spends', `${js.pending.length} spend(s), ${usd(total)}, made while the ledger was locked wait in ${js.file} (oldest ${js.pending.map((p) => p.at).sort()[0].slice(0, 16).replace('T', ' ')} UTC): they count against the limits now and move into the ledger with the next write`, 'nothing to do if this clears on its own; if it stays, check which process holds ledger.jsonl.lock');
-  } else if (js) ok('pending spends', 'none (every spend is in the ledger)');
+  } else if (js) ok('pending spends', inLedger ? 'none (every spend is in the ledger)' : 'none in the journal (see the reservations rows)');
   // the look-alike check knows an x402 / MPP pay-to from its spend entries, which record it since 1.1.0: entries written
   // before carry the merchant host only (release review P2-1)
   if (v.ok && typeof ledger.ledgerSnapshot === 'function') {

@@ -3967,6 +3967,17 @@ function claimsDoc() {
 function claimsProblem() {
   try { claimsDoc(); return null; } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return e.message; throw e; }
 }
+/**
+ * Doctor: the reservations file. `problem`: why it stops spending (claimsProblem), or null; `sent`: the payment
+ * authorizations that left the process (markSent) and are not in the ledger yet (each counts against the limits until
+ * record() or convertSent ends it); `file`: its path.
+ */
+export function claimsStatus(now = Date.now()) {
+  try {
+    const sent = claimsDoc().claims.filter((x) => x.sent && x.until > now).map((x) => ({ id: String(x.id), usd: Number(x.usd) || 0, counterparty: String(x.who ?? ''), sentAt: new Date(Number(x.sent?.sentAt) || Number(x.at) || now).toISOString() }));
+    return { problem: null, sent, file: claimsFile };
+  } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return { problem: e.message, sent: [], file: claimsFile }; throw e; }
+}
 // Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
 // A reservations file that cannot be read gives none here: every decision is stopped by claimsProblem meanwhile.
 function fileClaims(live = Date.now()) {
