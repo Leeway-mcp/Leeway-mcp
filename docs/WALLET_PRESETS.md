@@ -57,7 +57,7 @@ The presets follow these rules:
 
 **A payee that is a name waits for you.** On every `spend` tool of every upstream, not only in the presets: when the payee is not an EVM address (`0x` and 40 hex digits, in any case) or a Solana address (base58, 32 bytes), the call waits for you with the reason "the payee is a name; Leeway cannot screen it". The denylist, the sanctions list and the malicious-address list check addresses: an ENS name, a basename or a cb.id name can resolve to a listed address, and Leeway does not resolve names. Grants and the micro-allowance do not cover such a call. An EVM address is compared in lower case, so a listed address written in another case is still refused. A mapping can narrow the accepted form with `payee_format` (`address`, the default, `evm` or `solana`). A `decimals` argument next to a decimal amount also waits for you: the upstream may scale the amount by it, and the mapping does not.
 
-`apply` pins the input schema of every `read` and `spend` tool as the server lists it at that moment, inside the entry your owner key signs. If the server later changes one of those schemas, every call of that tool waits for you until you re-pin (`leeway-mcp upstream test <name> --accept-schema`). `hold` and `deny` tools need no pin. After `apply`, run `leeway-mcp upstream test <name>`: it lists the tools the server offers that the preset does not name (they wait for you) and the mapped tools it no longer offers.
+`apply` pins the input schema of every `read`, `spend` and `execute` tool as the server lists it at that moment, inside the entry your owner key signs. If the server later changes one of those schemas, every call of that tool waits for you until you re-pin (`leeway-mcp upstream test <name> --accept-schema`). `hold` and `deny` tools need no pin. After `apply`, run `leeway-mcp upstream test <name>`: it lists the tools the server offers that the preset does not name (they wait for you) and the mapped tools it no longer offers.
 
 ## The presets
 
@@ -68,8 +68,10 @@ The presets follow these rules:
 | `paypal-mcp` | PayPal MCP server (`@paypal/mcp`, PayPal agent toolkit) | commerce | read from published source | 2026-12-15 | 1 | 17 | 29 | 0 |
 | `stripe-mcp` | Stripe MCP server (remote, `mcp.stripe.com`) | payments | from the vendor's tool reference | 2026-12-15 | 0 | 8 | 8 | 0 |
 | `robinhood-trading-mcp` | Robinhood Trading MCP (remote, OAuth; brokerage agentic account) | brokerage | from the vendor's tool reference (names only) | 2026-12-22 | 0 | 66 | 33 | 4 |
-| `oak-agent-kit-mcp` | Oak Agent Kit (`@oakagentkit/addon` 0.6.2; local wallet on Robinhood Chain) | self-custody wallet and DeFi | from the vendor's tool reference | 2026-12-22 | 1 | 12 | 12 | 7 |
+| `oak-agent-kit-mcp` | Oak Agent Kit (`@oakagentkit/addon` 0.6.2; local wallet on Robinhood Chain) | self-custody wallet and DeFi | from the vendor's tool reference | 2026-12-22 | 1 | 11 | 12 | 7 |
 | `example-wallet-mcp`, `example-trading-mcp` | generic examples (1.6.0) | | example to adapt | | | | | |
+
+`oak-agent-kit-mcp` also maps one tool as `execute`: `oak_execute` (below).
 
 "Read from published source" means the tool names and their input fields were read from the server's code at the version named; "from the vendor's tool reference" means from the vendor's public documentation. Neither has been tried against the live server: that is an owner step (see "Open questions" at the end).
 
@@ -160,6 +162,8 @@ Mapping:
 
 **Letting small orders through.** With the preset every order waits for you. To have dollar-based orders decided against your limits instead (under the per-trade limit: forwarded; over it, or over the daily limit: waits for you), use [examples/spend-firewall/robinhood-assumed-mapping.json](../examples/spend-firewall/robinhood-assumed-mapping.json). **It is written against an ASSUMED schema**: `dollar_amount` (USD) for a dollar-based order and `quantity` for a share or coin order. Read the live schema first (`leeway-mcp upstream test robinhood --json`) and rename the fields to match. An order that carries `quantity` waits for you (`hold_if_present`), with or without a dollar amount; sells are counted like buys.
 
+If the live schema does not declare a field the mapping reads (say Robinhood's share field is `shares`, not `quantity`), `upstream add` prints an `ERROR` naming the field and the fields the schema does declare, exits with status 1, and does not pin that tool: every order waits for you until you rename the field in the mapping and add it again with `--replace`. The gateway checks the same on every call, also for an entry added with `--no-pin`. The note about unread fields also names quantity-type fields (`shares`, `qty`, `notional`, `contracts`, `units`, `size`). The assumed schema also has an `account_number`, which the mapping does not read: if Robinhood lets an order name another of your accounts than the agentic one, an agent could trade there (still within Leeway's limits).
+
 Connection: OAuth only, so the preset starts `npx -y mcp-remote https://agent.robinhood.com/mcp/trading` (the same caveat as Coinbase: the token cache is under the user's home folder; run the gateway as another OS user). Robinhood's own trade approvals and kill switch still apply on their side; Leeway's limits come first.
 
 ### `oak-agent-kit-mcp`: Oak Agent Kit (prototype, branch `feat/gateway-presets-rh-oak`)
@@ -173,21 +177,42 @@ Sources, checked 2026-12-22:
 Oak's own guards are a summary and a "yes" in the chat before `oak_execute`, and an optional daily limit that is off unless set. The "yes" is asked for by the agent itself, so a client that always allows `oak_execute` or `run_tool` leaves the daily limit as the only guard.
 
 Mapping:
-- **spend:** `swap`, valued at the amount sold: `amountIn` in 6-decimal base units of `from` (`asset_path`), the bought asset in `to` (`asset_out_path`), chain `robinhood`. USDG and USDC are valued 1:1 (USDG is new in the USD stablecoin list, also by its Robinhood Chain address `0x5fc5…d168`). A swap from any other asset (ETH, a stock token, an 18-decimal stablecoin) is not read as 6-decimal units: it waits for you with its value unknown. A swap with a `quoteId` waits for you (`hold_if_present`): the saved quote may name another amount. `amountIn: "all"` is refused.
-- **read:** `balances`, `price`, `quote`, `positions`, `history`, `account`, `find_token`, `find_tool`, `oak_receipts`, `oak_playbook`, `earn_options`; and `oak_execute`, an unverified mapping: it signs an action that was prepared **through the gateway** and decided there (below).
+- **spend:** `swap`, valued at the amount sold: `amountIn` in 6-decimal base units of `from` (`asset_path`), the bought asset in `to` (`asset_out_path`), chain `robinhood`. USDG and USDC are valued 1:1 (USDG is new in the USD stablecoin list, also by its Robinhood Chain address `0x5fc5…d168`). A swap from any other asset (ETH, a stock token, an 18-decimal stablecoin) is not read as 6-decimal units: it waits for you with its value unknown. A swap with a `quoteId` (`null` included) waits for you (`hold_if_present`): the saved quote may name another amount. `amountIn: "all"` is refused. Two strict defaults (below): a swap into a token **by address** waits for you, and so does a `slippageBps` above 100 (1%).
+- **read:** `balances`, `price`, `quote`, `positions`, `history`, `account`, `find_token`, `find_tool`, `oak_receipts`, `oak_playbook`, `earn_options`.
+- **execute:** `oak_execute`, an unverified mapping: it signs only an action whose prepare call the gateway decided (below).
 - **hold:** `send`, `bridge`, `pay_many` (recipient and item fields not documented), `lend`, `withdraw`, `borrow`, `repay`, `park_cash`, `collect_earnings`, `move_pool`, `oak_cleanup_allowances`, and `run_read_tool` (it runs any of hundreds of reads by name; Oak documents that it refuses actions; map it `read` yourself if you accept that).
 - **deny:** `run_tool` and `oak_prepare` (the action is a name inside the arguments), `oak_plan_run` and `oak_dry_run` (several actions under one yes), `oak_auto_run` (prepares and executes with no `oak_execute` step), `oak_auto_mode` and `oak_spending_limit` (owner settings).
 - **any other tool: refused** (`"unmapped": "deny"`).
 
-**Why `oak_execute` is forwarded.** The decision happens where the amount is: at the prepare step. Every tool that can produce an action ID is either decided (`swap`), held for you (`send`, `bridge`, ...), or refused (`run_tool`, `oak_prepare`, the plan and auto runs, any tool the preset does not name), so the action IDs the agent can execute are the ones the gateway let through. A prepared action is counted once, when it is prepared (one that is never executed is still counted). **What this does not cover:** an action ID made outside the gateway (your own Oak app or CLI, another MCP client on the same wallet) can be executed by an agent that learns it. Keep Oak reachable only through the gateway, and Oak's own daily limit on as a second line.
+**How `oak_execute` is decided.** The decision happens where the amount is: at the prepare step. Every tool that can produce an action ID is either decided (`swap`), held for you (`send`, `bridge`, ...), or refused (`run_tool`, `oak_prepare`, the plan and auto runs, any tool the preset does not name). The gateway does not take that on trust: when it forwards a prepare call it decided (under your limits, or after your approval), it reads the action ID from the answer (`actionId`) and keeps it, bound to that decision. `oak_execute` is forwarded on its own only when:
+- its one argument is `actionId` (any other argument: it waits for you);
+- the ID is one the gateway kept, for this upstream and this agent;
+- it has not been signed through the gateway yet (each ID once);
+- it was prepared less than 15 minutes ago (`ttl_sec: 900`).
+
+Any other `oak_execute` waits for you with the reason, with its value unknown: an action prepared outside the gateway (your own Oak app or CLI, another MCP client on the same wallet, an ID the agent read in `history`), one already signed, an expired one, or one prepared before the gateway restarted (the IDs are kept in the gateway's memory, never in a file the agent could write). Read the action in Oak before you approve. A prepared action is counted once, when it is prepared (one that is never executed is still counted). `oak_execute` is never offered to the agent's client as read-only, so a client that auto-approves read-only tools still asks, and an agent with a read-only tool profile is neither offered it nor allowed to call it.
+
+**ASSUMED:** that Oak's prepare answers name the action ID in a field `actionId` (Oak documents `oak_execute`'s argument, not the answer format). If the live answer names it elsewhere, no ID is kept and every `oak_execute` waits for you: change `result_id_path` in a mapping file. Keep Oak reachable only through the gateway, and Oak's own daily limit on as a second line.
+
+**Strict swap defaults, and how to relax them.** The preset's `swap` holds two kinds of swap that could pay a third party under your limits:
+- a swap into a token **by address** (`to: "0x…"`) waits for you unless the address is on your list (`asset_out_tokens`, empty in the preset): a token nobody vetted may be one whose only pool its deployer holds. A token by symbol (`TSLA`, `ETH`) is resolved by Oak's own token list and passes; a name-service name (`attacker.eth`) waits for you.
+- a swap with `slippageBps` above 100 (1%) waits for you (`max_slippage_bps: 100`; Oak's default is 50 when the call leaves it out): whoever trades around the swap can take up to the tolerance.
+
+To relax them, write the preset's tools into a mapping file (`leeway-mcp upstream presets show oak-agent-kit-mcp --json`), add token addresses to `asset_out_tokens` or remove it, raise `max_slippage_bps`, and add it with `leeway-mcp upstream add oak --mapping <file> ... --replace`.
 
 Connection: `npx -y @oakagentkit/addon@0.6.2 mcp`, with `OAK_RPC_URL` passed from Leeway's environment. The wallet key is in `~/.oak/wallet.enc` and the OS keychain: an agent that runs as the same OS user and can run commands can use it without the gateway (Oak's docs say the same of its own daily limit). Run the gateway and Oak as another OS user ([ISOLATION.md](ISOLATION.md)).
 
 ### Mapping fields added on `feat/gateway-presets-rh-oak`
 
 - `"unmapped": "deny"` on an entry, a preset or a mapping file (`upstream add --deny-unmapped`): a tool the mapping does not name is refused and not offered, instead of held for you on every call. The default stays `hold`. It is part of the signed entry; a Leeway version without this field refuses the whole entry (an unknown field), so it fails closed.
-- `asset_out_path` (a `swap` with no payee): where the swap names the asset it buys. The destination check of a swap skips that one field (Oak's `to` would otherwise read as a destination); every other field is still checked.
-- `hold_if_present` (a `spend` tool): argument paths whose presence means the mapped amount is not the whole order (a share `quantity` next to a dollar amount, a saved `quoteId`): such a call waits for you.
+- `asset_out_path` (a `swap` with no payee): where the swap names the asset it buys. The destination check of a swap skips that one field (Oak's `to` would otherwise read as a destination); every other field is still checked. The value must be a ticker or one token address: a name-service name (`*.eth`, `*.cb.id`, `*.sol`, ...) waits for you.
+- `asset_out_tokens` (with `asset_out_path`): the token addresses a swap may buy without you. With the list set, a token address not on it waits for you.
+- `slippage_path` and `max_slippage_bps` (a `swap`, together): a slippage tolerance in basis points above the cap, or not a whole number, waits for you.
+- `hold_if_present` (a `spend` tool): argument paths whose presence (a `null` included) means the mapped amount is not the whole order (a share `quantity` next to a dollar amount, a saved `quoteId`): such a call waits for you.
+- `asset_out_path`, `slippage_path` and `hold_if_present` follow the array and object rules of `amount`: an array of more than one element, an object where an array element is read, or a plain string where the path goes on, refuses the call.
+- class `execute` (`id_path`, `result_id_path`, `issued_by`, `ttl_sec`): a tool that signs an action prepared by one of the `issued_by` tools (each must be mapped `spend` or `hold`). Forwarded on its own only with its one `id_path` argument set to an action ID the gateway read at `result_id_path` in the answer of a prepare call it decided, once, within `ttl_sec` (default 900); any other call waits for you.
+- A `spend` or `execute` tool whose mapping reads a path its live input schema does not declare is never pinned (`ERROR` at `upstream add`, `presets apply` and `upstream test`), and every call of it waits for you.
+- With `trust_read_only_hint`, `"unmapped": "deny"` still refuses an unnamed tool the upstream marks read-only.
 - With `unit: "atomic"` and an `asset_path`, an asset whose decimals Leeway does not know to equal the mapping's `decimals` is not valued: the call waits for you with its value unknown instead of showing an amount off by a power of ten.
 
 ## Direct access: the gateway's blind spot

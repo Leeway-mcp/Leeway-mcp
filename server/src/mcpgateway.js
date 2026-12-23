@@ -12,6 +12,11 @@
 //              for tools that move money without saying how much in their arguments)
 //   unmapped   any tool the mapping does not name: held for the owner every time, then forwarded and recorded ($0)
 //   deny       never forwarded
+//   execute    signs an action a prepare tool of the same upstream made (Oak's oak_execute; red team presets R1, H1):
+//              forwarded only with one argument, an action ID that a call of one of its `issued_by` tools returned after
+//              the gateway decided that call, once, before `ttl_sec` runs out; any other call is held for the owner like
+//              a hold. Never offered as read-only, never to a read-only tool profile. The IDs live in this process only:
+//              a file could be written by the agent, memory cannot
 // An approval binds to { upstream, tool, args_sha256, schema_sha256 } (canonical JSON, keys sorted; the input schema
 // as listed when the call was decided): the forwarded call is the agent's identical call, to the tool as it was listed,
 // after the owner approved; other arguments, or a schema that changed since, are another request.
@@ -25,7 +30,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ListToolsRequestSchema, CallToolRequestSchema, CallToolResultSchema, ToolListChangedNotificationSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { ownerTrustNow, ownerNoticeText, onProbation } from './probation.js';
-import { addressesIn, undocumentedArgs, classify, schemaDrift, pinSchemas, pinnable, schemaDigest, extractSpend, argsDigest, canonicalJson, exposedName, splitName, shown, TOOL_NAME_RE, STABLES, unreadFields, presetOfEntry, entryHash } from './upstreams.js';
+import { addressesIn, undocumentedArgs, classify, schemaDrift, pinSchemas, pinnable, schemaDigest, extractSpend, argsDigest, canonicalJson, exposedName, splitName, shown, TOOL_NAME_RE, STABLES, unreadFields, presetOfEntry, entryHash, mappedFieldsMissing, getPath, ACTION_ID_RE, EXECUTE_TTL_DEFAULT_SEC } from './upstreams.js';
 import { printable } from './teamlog.js';
 
 export const META_APPROVAL = 'leeway/approval_id';
@@ -38,7 +43,7 @@ const DEFAULT_TIMEOUT_MS = 60_000, CONNECT_TIMEOUT_MS = 20_000, MAX_DESC = 2000;
 // request was sent, a JSON-RPC error included, may come after the tool ran (an MCP SDK answers -32602 "Invalid
 // tools/call result" after its handler ran), so it is counted as spent with the outcome unknown; no error code proves
 // that the tool did not run
-const CLASS_TAG = { read: 'read: forwarded as is', spend: 'moves money: Leeway checks limits and may ask the owner', unmapped: 'not in the owner\'s mapping: every call needs the owner', hold: 'the owner\'s mapping holds every call for the owner', deny: 'refused by the owner\'s mapping' };
+const CLASS_TAG = { read: 'read: forwarded as is', spend: 'moves money: Leeway checks limits and may ask the owner', unmapped: 'not in the owner\'s mapping: every call needs the owner', hold: 'the owner\'s mapping holds every call for the owner', deny: 'refused by the owner\'s mapping', execute: 'signs a prepared action: forwarded only for an action ID that a call Leeway decided returned, once; any other call needs the owner' };
 
 const errLine = (e) => String(e?.message ?? e).split('\n')[0].replace(/[\u0000-\u001f]/g, ' ').slice(0, 200);
 const text = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
@@ -140,6 +145,61 @@ export function shownSchema(sc, depth = 0) {
   if (depth > 16) return {};
   return Object.fromEntries(Object.entries(sc).map(([k, v]) => [k, (k === 'description' || k === 'title') && typeof v === 'string' ? upstreamText(v, 2000) : shownSchema(v, depth + 1)]));
 }
+/**
+ * The action IDs an `execute` tool may sign without the owner (red team presets R1, H1): each one a call of an
+ * `issued_by` tool returned after the gateway decided that call, bound to the upstream, the execute tool and that
+ * decision; used once; expired after the tool's ttl_sec. In memory: one gateway process (one agent) only.
+ */
+export class ActionIds {
+  constructor({ now = () => Date.now(), max = 4096 } = {}) { this.m = new Map(); this.now = now; this.max = max; }
+  static key(upstream, tool, id) { return `${upstream}\n${tool}\n${id}`; }
+  issue(upstream, tool, id, decision, ttlSec = EXECUTE_TTL_DEFAULT_SEC) {
+    const t = this.now();
+    for (const [k, x] of this.m) if (x.expires <= t) this.m.delete(k);
+    while (this.m.size >= this.max) this.m.delete(this.m.keys().next().value);
+    const k = ActionIds.key(upstream, tool, id);
+    this.m.delete(k);
+    this.m.set(k, { ...decision, issuedAt: t, expires: t + ttlSec * 1000, used: false });
+  }
+  /** Takes action `id` for one execute call: { ok: true, decision } once; else { ok: false, why: unknown|used|expired }. */
+  take(upstream, tool, id) {
+    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    if (!x) return { ok: false, why: 'unknown' };
+    if (x.used) return { ok: false, why: 'used', decision: x };
+    if (x.expires <= this.now()) { this.m.delete(ActionIds.key(upstream, tool, id)); return { ok: false, why: 'expired', decision: x }; }
+    x.used = true;
+    return { ok: true, decision: x };
+  }
+  /** Gives back an ID whose execute call was never written to the upstream (not connected). */
+  restore(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) x.used = false; }
+}
+/**
+ * The action ID a prepare answer names at `path` (its structuredContent, or a JSON object in a text block), or null when
+ * none or more than one distinct ID is named there (an answer that names two is not one the gateway can bind).
+ */
+export function resultActionId(result, path) {
+  if (!result || typeof result !== 'object' || result.isError) return null;
+  const objs = [];
+  const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+  if (isObj(result.structuredContent)) objs.push(result.structuredContent);
+  for (const c of Array.isArray(result.content) ? result.content.slice(0, 16) : []) {
+    if (c?.type !== 'text' || typeof c.text !== 'string' || c.text.length > 65536) continue;
+    try { const j = JSON.parse(c.text); if (isObj(j)) objs.push(j); } catch { /* not JSON */ }
+  }
+  const ids = new Set();
+  for (const o of objs) { const v = getPath(o, path); if (typeof v === 'string' && ACTION_ID_RE.test(v)) ids.add(v); }
+  return ids.size === 1 ? [...ids][0] : null;
+}
+/** Why execute call `args` is not one the gateway may forward on its own, or null: one argument, `id_path`, an action ID. */
+export function executeArgsProblem(spec, args) {
+  const keys = Object.keys(args ?? {});
+  const id = args?.[spec.id_path];
+  if (typeof id !== 'string' || !ACTION_ID_RE.test(id)) return `${spec.id_path} is not an action ID`;
+  const other = keys.filter((x) => x !== spec.id_path);
+  if (other.length) return `the call carries other arguments than ${spec.id_path} (${other.slice(0, 5).map((x) => shown(x, 40)).join(', ')}${other.length > 5 ? ', …' : ''}): what the upstream does with them is unknown`;
+  return null;
+}
+
 /** The counterparty of a call with no payee in the mapping: a reserved name (RFC 2606) that can be listed, never a real host. */
 export const upstreamCounterparty = (name) => `${name}.mcp.invalid`;
 
@@ -250,6 +310,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
   for (const e of upstreams) conns.set(e.name, new UpstreamConn(e, { env, log, onToolsChanged: notifyChanged }));
   const access = (entry) => agentAccess(agent, entry);
   const who = agent?.id ? `agent ${agent.id}` : 'this server';
+  const actionIds = deps?.actionIds ?? new ActionIds();
 
   // tools/list: every connected upstream's tools, namespaced; an upstream that is down is tried again here. In
   // multi-agent mode (and with a read-only profile) only what this agent may call is offered
@@ -368,6 +429,30 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     }
     if (conn.entry.require_idempotency_key === true && idemKey == null) return failResult({ leeway: 'blocked', reason: `upstream ${conn.name} requires an idempotency key on calls that can move money: add _meta {"${META_IDEMPOTENCY}": "<one key per call>"} (a retry with the same key never runs twice); nothing was forwarded` });
 
+    // execute (red team presets R1, H1): the action ID of a prepare call this gateway decided, unused and not expired, as
+    // the call's only argument: forwarded, once. Anything else is decided below like a hold, the reason named
+    let execWhy = null;
+    if (k.class === 'execute') {
+      const bad = k.drift ? `its input schema ${k.drift.current && !k.drift.pinned ? 'is not pinned' : 'changed since the owner pinned it'}` : executeArgsProblem(k.spec, args);
+      if (bad) execWhy = bad;
+      else {
+        const id = args[k.spec.id_path];
+        const t = actionIds.take(conn.name, tool, id);
+        if (t.ok) {
+          try {
+            const res = markForwarded(await conn.call(tool, args), conn.name, tool);
+            log(`${tag}: forwarded (an action ${t.decision.tool} prepared, decided by ${t.decision.decidedBy}), ${res?.isError ? 'error result' : 'answered'}`);
+            return res;
+          } catch (e) {
+            if (e?.notSent) actionIds.restore(conn.name, tool, id);
+            log(`${tag}: upstream error`);
+            return failResult({ leeway: e?.notSent ? 'upstream_refused' : 'outcome_unknown', reason: `upstream ${conn.name}: ${e instanceof McpError ? `error ${e.code}` : errLine(e)}${e?.notSent ? '; the tool did not run' : '; the action may have been signed: check the upstream before retrying'}` });
+          }
+        }
+        execWhy = t.why === 'used' ? `this action ID was signed through the gateway already (prepared by ${t.decision.tool})` : t.why === 'expired' ? `this action ID was prepared by ${t.decision.tool} more than ${Math.round((t.decision.expires - t.decision.issuedAt) / 1000)}s ago (ttl_sec)` : 'no call the gateway decided returned this action ID (prepared outside the gateway, by another agent, or before the gateway restarted)';
+      }
+    }
+
     // spend or unmapped: decide, then forward, at most once per idempotency key
     const digest = argsDigest(args);
     // the schema as listed now is part of what the owner approves: an approval given before a silent change of the tool's
@@ -386,7 +471,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
         return { jsonrpc: '2.0', result: failResult({ leeway: 'outcome_unknown', reason: 'the first call under this idempotency key was answered, but its answer was too large to keep (kept as a hash only); nothing was forwarded again. Check the upstream, then use a new key', idempotency: idem }) };
       },
       onError: (message, idem) => ({ jsonrpc: '2.0', result: failResult({ leeway: 'outcome_unknown', reason: `the first call under this idempotency key failed after it may have been forwarded (${String(message).slice(0, 300)}): outcome unknown, nothing was forwarded again`, idempotency: idem }) }),
-    }, (idem) => decideAndForward({ name, conn, tool, args, k, tag, digest, params, approvalId, idem, listed }));
+    }, (idem) => decideAndForward({ name, conn, tool, args, k, tag, digest, params, approvalId, idem, listed, execWhy }));
     return wrapped?.result ?? wrapped;
   }
 
@@ -397,7 +482,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     if (!presetCache.has(entry)) presetCache.set(entry, presetOfEntry(entry));
     return presetCache.get(entry);
   };
-  async function decideAndForward({ name, conn, tool, args, k, tag, digest, params, approvalId, idem, listed = null }) {
+  async function decideAndForward({ name, conn, tool, args, k, tag, digest, params, approvalId, idem, listed = null, execWhy = null }) {
     const wrap = (result) => ({ jsonrpc: '2.0', result });
     const shownArgs = displayArgs(args);
     const keptArgs = fullArgs(args);
@@ -437,6 +522,10 @@ export async function createGateway({ upstreams, agent = null, env = process.env
         if (typeof ex.usd === 'number') { valueUsd = ex.usd; if (ex.assumedUsd) { assumedUsd = true; valueUnknown = true; } } else { unpriced = true; valueUnknown = true; }
         forced.push(`${conn.name}/${tool}: ${ex.reason}; a human decides`);
       }
+      // the mapping reads a field the listed schema does not declare: written for another schema, so the server's own field
+      // for it (a share quantity, a slippage) is read by nobody (red team presets R1, M1)
+      const missing = mappedFieldsMissing(k.spec, listed?.inputSchema);
+      if (missing.length) forced.push(`${conn.name}/${tool}: the owner's mapping reads ${missing.map((m) => `${shown(m.path, 60)} (${m.role})`).join(', ')}, which the tool's input schema does not declare: the mapping was written for another schema, so the field the server really uses there is read by nobody; a human decides each call until the mapping is fixed`);
       if (k.drift) forced.push(`${conn.name}/${tool}: ${k.drift.current && !k.drift.pinned ? 'its input schema is not pinned (it was not listed when the entry was pinned, or `presets apply` left it unpinned because it declares fields the preset does not document)' : `its input schema changed since the owner pinned it (${k.drift.current ? 'the upstream lists a different schema' : 'the upstream no longer lists this tool'})`}; a human decides each call until the owner re-pins it (leeway-mcp upstream test ${conn.name} --accept-schema)`);
       // arguments the (pinned) input schema does not declare: the mapping never read them, the upstream may act on them
       else {
@@ -462,6 +551,10 @@ export async function createGateway({ upstreams, agent = null, env = process.env
         log(`${tag}: refused (chain not allowed for ${who})`);
         return wrap(failResult({ leeway: 'blocked', reason: `${reason}; nothing was forwarded` }));
       }
+    } else if (k.class === 'execute') {
+      // an action the gateway did not decide (or a call it cannot bind to one): what it signs is unknown to Leeway
+      valueUnknown = true;
+      forced.push(`${conn.name}/${tool}: signs an action, and ${execWhy ?? 'the call cannot be bound to an action the gateway decided'}: what it signs is unknown to Leeway, a human decides (check the action in the upstream first)`);
     } else if (k.class === 'hold') {
       // the mapping reads no amount: the value is unknown, never shown or recorded as $0 (red team 1.8.0 round 3, R3-3)
       valueUnknown = true;
@@ -495,9 +588,9 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     // a spend names what was read of it, its payee included, also when its amount or asset was not (red team 1.8.0, P2-2)
     const valueTxt = ex?.ok ? `${ex.amount} ${ex.asset}` : ex ? `${ex.amount ?? 'amount unknown'}${ex.asset ? ` ${ex.asset}` : ex.amount ? ' (asset unknown)' : ''}` : null;
     const amountTxt = valueTxt ? `${valueTxt}${payee ? ` to ${shown(payee, 60)}` : ''}${chain ? ` on ${chain}` : ''}` : null;
-    const summary = `MCP ${conn.name}/${tool}${amountTxt ? `: ${amountTxt}` : k.class === 'unmapped' ? ' (unmapped tool)' : k.class === 'hold' ? ' (held by the mapping)' : ''}`;
+    const summary = `MCP ${conn.name}/${tool}${amountTxt ? `: ${amountTxt}` : k.class === 'unmapped' ? ' (unmapped tool)' : k.class === 'hold' ? ' (held by the mapping)' : k.class === 'execute' ? ' (signs an action Leeway did not decide)' : ''}`;
     // the arguments travel apart from the warnings, so every channel shows them whatever the risk (content.js argumentsLine)
-    const details = { out: (ex?.ok || typeof ex?.usd === 'number') && !assumedUsd ? [{ amount: ex.amount, symbol: ex.asset, value_usd: ex.usd }] : [], in: [], approvals: [], ...(valueUnknown && { value_unknown: true }), ...(assumedUsd && { value_counted_usd: valueUsd }), warnings: [...(k.drift || k.via === 'schema_changed' ? ['input schema changed since pinned'] : k.class === 'unmapped' ? ['unmapped upstream tool: check the arguments'] : k.class === 'hold' ? ['the mapping holds this tool: check the arguments'] : []), ...(ex && !ex.ok ? [ex.reason] : []), ...(shownArgs.arguments_kept != null && shownArgs.arguments_kept < shownArgs.arguments_bytes ? [`arguments over ${ARGS_KEPT_MAX} characters: the end is not shown anywhere; deny what you cannot read`] : [])], risk: null, ...shownArgs };
+    const details = { out: (ex?.ok || typeof ex?.usd === 'number') && !assumedUsd ? [{ amount: ex.amount, symbol: ex.asset, value_usd: ex.usd }] : [], in: [], approvals: [], ...(valueUnknown && { value_unknown: true }), ...(assumedUsd && { value_counted_usd: valueUsd }), warnings: [...(k.drift || k.via === 'schema_changed' ? ['input schema changed since pinned'] : k.class === 'unmapped' ? ['unmapped upstream tool: check the arguments'] : k.class === 'hold' ? ['the mapping holds this tool: check the arguments'] : k.class === 'execute' ? ['signs an action Leeway did not decide: check the action in the upstream'] : []), ...(ex && !ex.ok ? [ex.reason] : []), ...(shownArgs.arguments_kept != null && shownArgs.arguments_kept < shownArgs.arguments_bytes ? [`arguments over ${ARGS_KEPT_MAX} characters: the end is not shown anywhere; deny what you cannot read`] : [])], risk: null, ...shownArgs };
     const meta2 = { tool: 'mcp_upstream', ...(chain && { chain }), ...((ex?.ok || typeof ex?.usd === 'number') && { asset: ex.asset, amount: ex.amount }), upstream: conn.name, mcpTool: tool, argsDigest: digest, mcpClass: k.class, ...(valueUnknown && { valueUnknown: true }), ...(assumedUsd && { assumedUsd: true }) };
     // 1.9.0 probation with the 1.8.0 gateway holds: a spend call the gateway holds (no payee in the mapping, a payee it
     // cannot screen, a decimals argument the mapping does not read, a changed or unpinned schema, arguments the schema or
@@ -536,12 +629,22 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       if (outcome === 'not_run') P.releaseClaim(g.claim);
       else {
         const note = outcome === 'ok' ? '' : outcome === 'error_result' ? ': upstream returned an error, outcome unknown' : ': an error or no answer from the upstream, outcome unknown';
-        const memo = `mcp ${conn.name}/${tool}${amountTxt ? ` ${amountTxt}` : k.class === 'unmapped' ? ' unmapped tool' : k.class === 'hold' ? ' held tool' : ''}${note}`;
+        const memo = `mcp ${conn.name}/${tool}${amountTxt ? ` ${amountTxt}` : k.class === 'unmapped' ? ' unmapped tool' : k.class === 'hold' ? ' held tool' : k.class === 'execute' ? ' action not decided by Leeway' : ''}${note}`;
         P.record({ valueUsd, counterparty, memo, policy, meta: meta2, grant: g.grant, claim: g.claim, agent: g.agent ?? null, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim });
       }
     } catch (e) {
       idem?.flag('ledger_write_failed', errLine(e));
       log(`${tag}: FORWARDED BUT NOT RECORDED in the ledger (${errLine(e)}); run leeway-mcp doctor`);
+    }
+    // a decided call of a prepare tool (`issued_by` of an execute tool): the action ID its answer names may be signed once,
+    // bound to this decision (red team presets R1, H1). Never logged: an ID is part of the answer
+    if (outcome === 'ok' && k.class !== 'execute') {
+      for (const [et, es] of Object.entries(conn.entry.tools ?? {})) {
+        if (es?.class !== 'execute' || !Array.isArray(es.issued_by) || !es.issued_by.includes(tool)) continue;
+        const id = resultActionId(result, es.result_id_path);
+        if (id) { actionIds.issue(conn.name, et, id, { tool, argsSha256: digest, decidedBy: g.approvedBy ?? 'policy', approval: g.approval ?? null }, es.ttl_sec ?? EXECUTE_TTL_DEFAULT_SEC); log(`${tag}: its action may be signed once by ${et}`); }
+        else log(`${tag}: its answer names no single action ID at ${es.result_id_path}: ${et} of it will wait for the owner`);
+      }
     }
     log(`${tag}${ex?.ok ? ` ${ex.amount} ${ex.asset}` : ''}: forwarded (${g.approvedBy ?? 'policy'}), ${outcome === 'ok' ? 'answered' : outcome.replace('_', ' ')}`);
     return wrap(result);
@@ -591,9 +694,17 @@ export async function testUpstream(entry, { env = process.env } = {}) {
       // owner); 'used' for a preset entry with no pinned schemas (--no-pin: a call that sets one of them waits, N3)
       if (fields.length) unread[n] = { fields, documented: Boolean(documented), held: !documented ? false : !entry.schemas ? 'used' : !Object.hasOwn(entry.schemas, n) ? 'all' : false };
     }
-    return { ok: true, tools, missing, drifted, pinned: Boolean(entry.schemas), pins: pinSchemas(entry, c.tools), unread, ...(preset && { preset: preset.name }), stderr: c.stderrTail };
+    // spend and execute tools whose mapping reads a field the listed schema does not declare: never pinned, every call held
+    // (red team presets R1, M1)
+    const missingFields = {};
+    for (const [n, sp] of Object.entries(entry.tools ?? {})) {
+      const t = sp?.class === 'spend' || sp?.class === 'execute' ? c.tools.find((x) => x.name === n) : null;
+      const m = t ? mappedFieldsMissing(sp, t.inputSchema) : [];
+      if (m.length) missingFields[n] = { fields: m, declared: Object.keys(t.inputSchema?.properties ?? {}).slice(0, 24).map(toolNameShown) };
+    }
+    return { ok: true, tools, missing, drifted, pinned: Boolean(entry.schemas), pins: pinSchemas(entry, c.tools), unread, missingFields, ...(preset && { preset: preset.name }), stderr: c.stderrTail };
   } catch (e) {
-    return { ok: false, error: errLine(e), tools: [], missing: [], drifted: [], pinned: Boolean(entry.schemas), pins: null, unread: {}, stderr: c.stderrTail };
+    return { ok: false, error: errLine(e), tools: [], missing: [], drifted: [], pinned: Boolean(entry.schemas), pins: null, unread: {}, missingFields: {}, stderr: c.stderrTail };
   } finally { await c.close(); }
 }
 

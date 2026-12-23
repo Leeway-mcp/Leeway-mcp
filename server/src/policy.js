@@ -1626,7 +1626,7 @@ function cleanMeta(m) {
     if (typeof m.upstream === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(m.upstream)) out.upstream = m.upstream;
     if (typeof m.mcpTool === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(m.mcpTool)) out.mcpTool = m.mcpTool;
     if (typeof m.argsDigest === 'string' && /^[0-9a-f]{64}$/.test(m.argsDigest)) out.argsDigest = m.argsDigest;
-    if (['spend', 'hold', 'unmapped', 'deny'].includes(m.mcpClass)) out.mcpClass = m.mcpClass;
+    if (['spend', 'hold', 'unmapped', 'deny', 'execute'].includes(m.mcpClass)) out.mcpClass = m.mcpClass;
     // a spend whose USD value the gateway could not read or price: recorded at $0 against the limits, and marked so the
     // report never counts it as a $0 call (red team 1.8.0, P2-2)
     if (m.valueUnknown === true) out.valueUnknown = true;

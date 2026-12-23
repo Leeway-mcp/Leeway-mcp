@@ -886,7 +886,7 @@ switch (cmd) {
         for (const e of u.upstreams) {
           const by = (c) => Object.entries(e.tools ?? {}).filter(([, x]) => x.class === c).map(([t]) => t);
           printOut(`${e.name}  ${e.url ? `url ${e.url.replace(/[?#].*$/, '')}` : `stdio ${e.command}${(e.args ?? []).length ? ` (${e.args.length} args)` : ''}`}${e.proof ? '  signed' : '  unsigned'}${u.unconfirmed.some((x) => x.name === e.name) ? `${e.updatedAt ? `  updated ${U.timeText(e.updatedAt)}` : ''}  ADOPTED, NOT CONFIRMED by the owner key` : ''}`);
-          printOut(`  spend: ${by('spend').join(', ') || '-'}\n  read:  ${by('read').join(', ') || '-'}\n  hold:  ${by('hold').join(', ') || '-'} (every call waits for the owner)\n  deny:  ${by('deny').join(', ') || '-'}\n  any other tool: ${e.unmapped === 'deny' ? 'refused (unmapped: deny)' : 'held for the owner'}${e.trust_read_only_hint ? ' (unless the upstream marks it readOnlyHint)' : ''}`);
+          printOut(`  spend: ${by('spend').join(', ') || '-'}\n  read:  ${by('read').join(', ') || '-'}\n  hold:  ${by('hold').join(', ') || '-'} (every call waits for the owner)\n  deny:  ${by('deny').join(', ') || '-'}${by('execute').length ? `\n  execute: ${by('execute').join(', ')} (signs only an action a call Leeway decided prepared, once; any other waits for the owner)` : ''}\n  any other tool: ${e.unmapped === 'deny' ? 'refused (unmapped: deny)' : 'held for the owner'}${e.trust_read_only_hint && e.unmapped !== 'deny' ? ' (unless the upstream marks it readOnlyHint)' : ''}`);
         }
         for (const r of u.refused) printOut(`${r.name}  REFUSED: ${r.why}`);
         if (u.pending) printOut('note: these entries are not recorded in the ledger yet; the next `leeway-mcp gateway` start records them as they are now (once). From then on an older copy of an entry you replace or remove is refused. Check each first (an older signed copy put back now would be recorded too), then record them yourself, signed: `leeway-mcp upstream adopt`.');
@@ -924,8 +924,14 @@ switch (cmd) {
           const extra = Object.entries(t.unread ?? {});
           for (const [n, x] of extra) if (x.documented) delete t.pins[n];
           entry.schemas = t.pins;
-          const unlisted = Object.entries(entry.tools ?? {}).filter(([n, x]) => U.pinnable(x) && !Object.hasOwn(t.pins, n) && !t.unread?.[n]?.documented).map(([n]) => n);
+          const unlisted = Object.entries(entry.tools ?? {}).filter(([n, x]) => U.pinnable(x) && !Object.hasOwn(t.pins, n) && !t.unread?.[n]?.documented && !t.missingFields?.[n]).map(([n]) => n);
           pinNote = `input schemas pinned for ${Object.keys(t.pins).length} mapped tool(s)${unlisted.length ? `; not listed by the upstream, so held until re-pinned: ${unlisted.join(', ')}` : ''}`;
+          // a spend or execute tool whose mapping reads a field its live schema does not declare is never pinned (pinSchemas):
+          // the mapping was written for another schema, so the server's real field is read by nobody (red team presets R1, M1)
+          for (const [n, x] of Object.entries(t.missingFields ?? {})) {
+            extraNotes.push(`ERROR: ${n}: the mapping reads ${x.fields.map((f) => `${f.path} (${f.role})`).join(', ')}, which its live input schema does not declare (it declares: ${x.declared.join(', ') || 'no fields'}). The mapping was written for another schema: the field the server really uses there would be read by nobody (a share quantity next to a dollar amount, a slippage). ${n} is NOT pinned, so every call of it waits for you. Rename the field in the mapping to the one the server uses, then add it again with --replace`);
+            process.exitCode = 1;
+          }
           for (const [n, x] of extra) extraNotes.push(x.documented
             ? `WARNING: ${n} declares input fields the preset's sources do not document: ${x.fields.join(', ')}. Leeway does not read them, so a fee, a second payee or amount, or a destination there would go through unvalued and unscreened. Its schema is NOT pinned: every call of ${n} waits for you until you have checked those fields and run \`leeway-mcp upstream test ${entry.name} --accept-schema\``
             : `note: ${n} declares input fields that look like an amount or a payee the mapping does not read: ${x.fields.join(', ')}. The gateway forwards them as the agent wrote them, unvalued and unscreened: map them, or map the tool as hold`);
@@ -962,7 +968,7 @@ switch (cmd) {
           for (const x of all) {
             printOut(`${x.name}  ${x.product ? `${x.product} · ${x.category}` : x.label.split(':')[0]}`);
             printOut(`  ${PR.statusText(x)}`);
-            printOut(`  ${x.classes.spend.length} spend · ${x.classes.read.length} read · ${x.classes.hold.length} hold · ${x.classes.deny.length} deny · any other tool: ${x.unmapped === 'deny' ? 'refused' : 'held for you'}`);
+            printOut(`  ${x.classes.spend.length} spend · ${x.classes.read.length} read · ${x.classes.hold.length} hold · ${x.classes.deny.length} deny${x.classes.execute?.length ? ` · ${x.classes.execute.length} execute` : ''} · any other tool: ${x.unmapped === 'deny' ? 'refused' : 'held for you'}`);
           }
           printOut('Show one: leeway-mcp upstream presets show <name>. Put one in front of your agent: leeway-mcp upstream presets apply <name>');
           break;
@@ -980,13 +986,13 @@ switch (cmd) {
           if (x.connect?.stdio) printOut(`connect (stdio): ${[x.connect.stdio.command, ...(x.connect.stdio.args ?? [])].join(' ')}${x.connect.stdio.env_from?.length ? `  · passes ${x.connect.stdio.env_from.join(', ')} from Leeway's environment` : ''}`);
           if (x.connect?.http) printOut(`connect (http): ${x.connect.http.url}${x.connect.http.bearer_env ? `  · bearer token from ${x.connect.http.bearer_env}` : ''}`);
           const t = p.tools;
-          for (const c of ['spend', 'read', 'hold', 'deny']) {
+          for (const c of ['spend', 'read', 'hold', 'deny', 'execute']) {
             const names = Object.keys(t).filter((n) => t[n].class === c);
             if (!names.length) continue;
-            printOut(`${c} (${c === 'spend' ? 'checked against your limits, then forwarded and recorded' : c === 'read' ? 'forwarded as is' : c === 'hold' ? 'every call waits for you' : 'never forwarded'}):`);
+            printOut(`${c} (${c === 'spend' ? 'checked against your limits, then forwarded and recorded' : c === 'read' ? 'forwarded as is' : c === 'hold' ? 'every call waits for you' : c === 'execute' ? 'signs only an action ID a call Leeway decided returned, once; any other call waits for you' : 'never forwarded'}):`);
             for (const n of names) {
               const s = t[n];
-              const where = c === 'spend' ? ` amount ${s.amount} (${s.unit ?? 'decimal'}${s.unit === 'atomic' ? `, ${s.decimals} decimals` : ''}), asset ${s.asset ?? `from ${s.asset_path}`}${s.payee ? `, payee ${s.payee}` : ''}${s.chain_path ? `, chain ${s.chain_path}` : s.chain ? `, chain ${s.chain}` : ''}${s.action === 'swap' ? `, a swap${s.asset_out_path ? ` (buys ${s.asset_out_path})` : ''}` : ''}${s.hold_if_present ? `; waits for you when it sets ${s.hold_if_present.join(', ')}` : ''}` : '';
+              const where = c === 'spend' ? ` amount ${s.amount} (${s.unit ?? 'decimal'}${s.unit === 'atomic' ? `, ${s.decimals} decimals` : ''}), asset ${s.asset ?? `from ${s.asset_path}`}${s.payee ? `, payee ${s.payee}` : ''}${s.chain_path ? `, chain ${s.chain_path}` : s.chain ? `, chain ${s.chain}` : ''}${s.action === 'swap' ? `, a swap${s.asset_out_path ? ` (buys ${s.asset_out_path})` : ''}` : ''}${s.hold_if_present ? `; waits for you when it sets ${s.hold_if_present.join(', ')}` : ''}${s.max_slippage_bps != null ? `; waits for you when ${s.slippage_path} is above ${s.max_slippage_bps} bps` : ''}${Array.isArray(s.asset_out_tokens) ? `; a token address bought waits for you unless it is one of your ${s.asset_out_tokens.length} listed token(s)` : ''}` : c === 'execute' ? ` action ID ${s.id_path} from ${s.issued_by.join(', ')} (answer field ${s.result_id_path}, valid ${s.ttl_sec ?? 900}s)` : '';
               printOut(`  ${n}${where}${x.unverified.includes(n) ? '  [unverified mapping]' : ''}${s.note ? `  · ${s.note}` : ''}`);
             }
           }
@@ -1025,6 +1031,7 @@ switch (cmd) {
         if (uv.held.length) printOut(`  unverified mapping, every call waits for you: ${uv.held.join(', ')}`);
         if (uv.denied.length) printOut(`  unverified mapping, refused (never forwarded): ${uv.denied.join(', ')}`);
         if (uv.read.length) printOut(`  unverified mapping, read by its description (forwarded, schema pinned): ${uv.read.join(', ')}`);
+        if (uv.execute?.length) printOut(`  unverified mapping, signs only an action a call Leeway decided prepared (any other waits for you): ${uv.execute.join(', ')}`);
         if (entry.command === 'npx' && !(entry.args ?? []).some((a) => /^(@[^/]+\/)?[^@/-][^@]*@\d/.test(a))) printOut('  the package version is not pinned: an update can change what the server does (the schema pins catch a changed tool listing, not changed behaviour). Pin one with --command npx --arg -y --arg <package>@<version> ...');
         await install(entry, { presetNote: `${x.name}: the agent must reach this server only through \`leeway-mcp gateway\`; remove any direct entry for it from your MCP client, then run \`leeway-mcp scan --suggest\` to check` });
         break;
@@ -1089,7 +1096,7 @@ switch (cmd) {
         printOut(`To confirm with the owner key, as they are in ${plan.file} now (an older copy restored by something else would look the same: check the date and the mapping):`);
         for (const { entry: e, state } of plan.take) {
           const by = (c) => Object.entries(e.tools ?? {}).filter(([, x]) => x.class === c).map(([t]) => t);
-          printOut(`  ${e.name}  ${state} · updated ${e.updatedAt ? U.timeText(e.updatedAt) : '(no date)'} · ${e.url ? `url ${e.url.replace(/[?#].*$/, '')}` : `stdio ${e.command}`} · spend: ${by('spend').join(', ') || '-'} · read: ${by('read').join(', ') || '-'} · hold: ${by('hold').join(', ') || '-'} · deny: ${by('deny').join(', ') || '-'}${e.agents ? ` · agents ${[].concat(e.agents).join(', ')}` : ''}${e.require_idempotency_key === true ? ' · idempotency key required' : ''}`);
+          printOut(`  ${e.name}  ${state} · updated ${e.updatedAt ? U.timeText(e.updatedAt) : '(no date)'} · ${e.url ? `url ${e.url.replace(/[?#].*$/, '')}` : `stdio ${e.command}`} · spend: ${by('spend').join(', ') || '-'} · read: ${by('read').join(', ') || '-'} · hold: ${by('hold').join(', ') || '-'} · deny: ${by('deny').join(', ') || '-'}${by('execute').length ? ` · execute: ${by('execute').join(', ')}` : ''}${e.agents ? ` · agents ${[].concat(e.agents).join(', ')}` : ''}${e.require_idempotency_key === true ? ' · idempotency key required' : ''}`);
         }
         const signer = await ownerSigner();
         const r = U.adoptUpstreams(plan.take.map((x) => x.entry.name), { signer });
@@ -1112,8 +1119,14 @@ switch (cmd) {
           if (!t.ok) throw new Error(`upstream ${name} is not reachable (${t.error}): nothing was re-pinned`);
           const before = e.schemas ?? {};
           const changed = [...new Set([...Object.keys(before), ...Object.keys(t.pins)])].filter((n) => before[n] !== t.pins[n]);
+          // a tool whose mapping reads fields its schema lacks is never pinned, whatever the owner accepts (red team presets R1, M1)
+          for (const [n, x] of Object.entries(t.missingFields ?? {})) {
+            if (changed.includes(n)) continue;
+            printOut(`  ${n}: not pinned: the mapping reads ${x.fields.map((f) => `${f.path} (${f.role})`).join(', ')}, which its input schema does not declare (it declares: ${x.declared.join(', ') || 'no fields'}); every call waits for you until the mapping names the server's field (upstream add ${name} ... --replace)`);
+            process.exitCode = 1;
+          }
           if (e.schemas && !changed.length) { printOut(`upstream ${name}: every pinned schema matches, nothing to re-pin`); break; }
-          for (const n of changed) printOut(`  ${n}: ${before[n] ? before[n].slice(0, 12) : '(no pin)'} -> ${t.pins[n] ? t.pins[n].slice(0, 12) : '(not listed: no pin, calls held)'}${t.unread?.[n] ? `; you accept its fields ${t.unread[n].fields.join(', ')}, which the mapping does not read (forwarded unvalued and unscreened)` : ''}`);
+          for (const n of changed) printOut(`  ${n}: ${before[n] ? before[n].slice(0, 12) : '(no pin)'} -> ${t.pins[n] ? t.pins[n].slice(0, 12) : t.missingFields?.[n] ? `(not pinned: the mapping reads ${t.missingFields[n].fields.map((f) => f.path).join(', ')}, which its schema does not declare; fix the mapping. Calls held)` : '(not listed: no pin, calls held)'}${t.unread?.[n] ? `; you accept its fields ${t.unread[n].fields.join(', ')}, which the mapping does not read (forwarded unvalued and unscreened)` : ''}`);
           ownerGate('upstream test --accept-schema');
           const signer = await ownerSigner();
           const { proof, createdAt, updatedAt, ...rest } = e;
@@ -1129,13 +1142,14 @@ switch (cmd) {
             for (const t of r.tools) printOut(`  ${t.class.padEnd(9)} ${printable(t.name)}${t.schema_changed || t.via === 'schema_changed' ? '  (input schema changed since pinned: every call held for the owner)' : t.via === 'annotation' ? '  (upstream readOnlyHint, trusted for this upstream)' : t.class === 'unmapped' ? `  (held for the owner${t.readOnlyHint ? '; the upstream marks it readOnlyHint' : ''})` : t.class === 'deny' && t.via === 'default' ? '  (not in the mapping: refused, unmapped: deny)' : ''}`);
             if (r.missing.length) printOut(`  mapped but not listed by the upstream: ${r.missing.join(', ')}`);
             // spend tools with fields the mapping does not read (red team 1.8.0, P3-1)
+            for (const [n, x] of Object.entries(r.missingFields ?? {})) printOut(`  ${n}: ERROR: the mapping reads ${x.fields.map((f) => `${f.path} (${f.role})`).join(', ')}, which its input schema does not declare (it declares: ${x.declared.join(', ') || 'no fields'}): never pinned, every call waits for you; rename the field in the mapping to the one the server uses`);
             for (const [n, x] of Object.entries(r.unread ?? {})) printOut(`  ${n}: declares ${x.documented ? `fields the preset ${r.preset}'s sources do not document` : 'fields that look like an amount or a payee'}, which the mapping does not read: ${x.fields.join(', ')} (${x.held === 'used' ? `input schemas are not pinned (--no-pin): a call that sets one of them waits for you` : `forwarded unvalued and unscreened${x.held === 'all' ? `; every call held until you check them and accept the schema: leeway-mcp upstream test ${r.name} --accept-schema` : x.documented ? '; you accepted this schema' : ''}`})`);
             if (r.ok) printOut(r.pinned ? (r.drifted.length ? `  schemas: CHANGED since pinned for ${r.drifted.join(', ')}; check the upstream, then: leeway-mcp upstream test ${r.name} --accept-schema` : '  schemas: pinned, unchanged') : `  schemas: not pinned (pin them: leeway-mcp upstream test ${r.name} --accept-schema)`);
             if (argv.includes('--stderr') && r.stderr) printOut(`  upstream stderr (last lines):\n${r.stderr.split(/\r?\n/).slice(-10).map((l) => `    ${l}`).join('\n')}`);
           }
           for (const r of refused) printOut(`${r.name}: REFUSED: ${r.why}`);
         }
-        if (out.some((r) => !r.ok || r.drifted.length) || refused.length) process.exitCode = 1;
+        if (out.some((r) => !r.ok || r.drifted.length || Object.keys(r.missingFields ?? {}).length) || refused.length) process.exitCode = 1;
         break;
       }
       throw new Error('usage: leeway-mcp upstream list [--json] | add <name> ... | remove <name> | adopt [<name>...] | test [<name>] [--json] [--stderr] | presets [list|show <name>|apply <name> ...] | report [--days N] [--json]');

@@ -953,8 +953,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
         const mapped = Object.values(e.tools ?? {});
         const count = (c) => mapped.filter((x) => x.class === c).length;
         const signed = Object.values(signedEntryOf(e).tools ?? {}), was = (c) => signed.filter((x) => x.class === c).length;
-        const onProb = e.probation ? ` (on probation; as signed: ${was('spend')} spend, ${was('read')} read, ${was('hold') ? `${was('hold')} hold, ` : ''}${was('deny')} deny)` : '';
-        const head = `upstream ${e.name} (${where}) · mapping: ${count('spend')} spend, ${count('read')} read, ${count('hold') ? `${count('hold')} hold, ` : ''}${count('deny')} deny${e.trust_read_only_hint ? ' · trusts readOnlyHint for unmapped tools' : ''}${e.unmapped === 'deny' ? ' · refuses tools it does not name' : ''}${onProb}`;
+        const onProb = e.probation ? ` (on probation; as signed: ${was('spend')} spend, ${was('read')} read, ${was('hold') ? `${was('hold')} hold, ` : ''}${was('deny')} deny${was('execute') ? `, ${was('execute')} execute` : ''})` : '';
+        const head = `upstream ${e.name} (${where}) · mapping: ${count('spend')} spend, ${count('read')} read, ${count('hold') ? `${count('hold')} hold, ` : ''}${count('deny')} deny${count('execute') ? `, ${count('execute')} execute` : ''}${e.trust_read_only_hint && e.unmapped !== 'deny' ? ' · trusts readOnlyHint for unmapped tools' : ''}${e.unmapped === 'deny' ? ' · refuses tools it does not name' : ''}${onProb}`;
         if (e.probation) warn('mcp spend firewall', `upstream ${e.name}: the owner key that signed this mapping is on probation, so the gateway forwards no call of it: every read and spend tool is held, and an approval with that key does not count for a held call (its value is unpriced), reads included. Only a Telegram owner chat anchored before the key appeared decides them`, 'end the probation (see the owner trust row); the mapping then applies as signed, with nothing to re-sign');
         if (health) { ok('mcp spend firewall', head); continue; }
         const t = await testUpstream(e, { env });

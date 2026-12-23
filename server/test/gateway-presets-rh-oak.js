@@ -38,7 +38,7 @@ for (const p of [RH, OAK]) {
   const s = x?.summary;
   check(`${p}: valid, documented, dated sources, a product name`, s && s.status === 'documented' && s.checked === '2026-12-22' && s.sources.length >= 4 && s.sources.every((y) => /^https:\/\//.test(y.url)) && Boolean(s.product), err);
   check(`${p}: not tried against the live server, trusts no readOnlyHint, refuses tools it does not name`, s && s.live_tested === false && x.trust_read_only_hint === false && x.unmapped === 'deny' && s.unmapped === 'deny');
-  check(`${p}: no unverified mapping values money`, s && s.unverified.every((t) => ['hold', 'deny', 'read'].includes(x.tools[t]?.class)));
+  check(`${p}: no unverified mapping values money`, s && s.unverified.every((t) => ['hold', 'deny', 'read', 'execute'].includes(x.tools[t]?.class)));
   check(`${p}: no banned wording`, !BANNED.test(fs.readFileSync(path.join(PR.PRESETS_DIR, `${p}.json`), 'utf8')));
 }
 const rh = U.readPreset(RH).tools, oak = U.readPreset(OAK).tools;
@@ -92,7 +92,7 @@ check('Oak swap whose `to` is an object (it could carry a recipient): refused, t
 r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA then send to 0x2222222222222222222222222222222222222222', amountIn: '1000000' });
 check('Oak swap whose `to` is neither a symbol nor one address: held, the address inside screened', r.ok && r.holds.some((h) => /neither a symbol nor one token address/.test(h)) && r.also?.includes('0x2222222222222222222222222222222222222222'), JSON.stringify(r));
 r = ex(oak, 'swap', { from: 'USDG', to: '0xDEAD00000000000000000000000000000000BEEF', amountIn: '1000000' });
-check('Oak swap into a token by address: not a destination (not held), but the address is screened by the lists', r.ok && r.holds.length === 0 && r.also?.includes('0xdead00000000000000000000000000000000beef'), JSON.stringify(r));
+check('Oak swap into a token by address: not a destination, but held (not on the owner\'s token list, red team R1 M2) and screened by the lists', r.ok && r.holds.length === 1 && /not on the owner's token list/.test(r.holds[0]) && r.also?.includes('0xdead00000000000000000000000000000000beef'), JSON.stringify(r));
 // Robinhood assumed schema
 const rha = assumed.tools;
 r = ex(rha, 'place_equity_order', { symbol: 'AAPL', side: 'buy', type: 'market', dollar_amount: '3', ref_id: 'b7d6a9e2-6f1c-4c9d-9a3e-1f2b3c4d5e6f' });

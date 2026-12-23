@@ -9,14 +9,15 @@
 //                           status: example (a generic illustration), source (tool names and inputs read from the
 //                           server's published source), documented (from the vendor's public tool reference)
 //   unverified            tools whose mapping could not be checked against a published input schema: each must be
-//                           hold or deny, or read for a tool that only fetches by its description (never spend)
+//                           hold or deny, read for a tool that only fetches by its description, or execute for a tool
+//                           that signs an action a decided prepare call made (never spend)
 //   connect               { stdio: { command, args, env_from } } and/or { http: { url, bearer_env } }: how the
 //                           vendor documents starting or reaching the server; secrets stay in named variables
 //   match                 { packages: [...], hosts: [...] }: how scan recognises the server in an MCP client config
 //   trust_read_only_hint  false in every shipped preset
 //   unmapped              optional: "deny" refuses (and does not offer) every tool the preset does not name, for a
 //                           server with many tools or one that adds tools often; default "hold" (every call waits)
-//   tools                 tool name -> { class: read|spend|hold|deny, ... } (upstreams.js specErrors)
+//   tools                 tool name -> { class: read|spend|hold|deny|execute, ... } (upstreams.js specErrors)
 //   inputs                spend tool name -> the input fields its sources document (a nested one as parent.child, parent.* for any key under parent): required
 //                           for every spend tool of a product preset. `apply` does not pin a spend tool whose live
 //                           schema declares any other field (a fee, a second payee or amount, a destination the mapping
@@ -72,8 +73,9 @@ export function presetMetaErrors(doc, name = 'preset') {
     else for (const t of doc.unverified) {
       const c = isObj(doc.tools) && Object.hasOwn(doc.tools, t) ? doc.tools[t]?.class : null;
       // an unverified mapping never values money: a money tool waits (hold) or is refused (deny); a tool that only
-      // fetches, by its description, may be read (its input schema is pinned when the preset is applied)
-      if (c !== 'hold' && c !== 'deny' && c !== 'read') errs.push(`${at}: unverified tool "${String(t).slice(0, 64)}" must be mapped hold or deny (or read, for a tool that only fetches)`);
+      // fetches, by its description, may be read (its input schema is pinned when the preset is applied); a tool that
+      // signs a prepared action is execute (it signs only an action ID a call the gateway decided returned)
+      if (c !== 'hold' && c !== 'deny' && c !== 'read' && c !== 'execute') errs.push(`${at}: unverified tool "${String(t).slice(0, 64)}" must be mapped hold or deny (or read, for a tool that only fetches, or execute, for a tool that signs a prepared action)`);
     }
   }
   if (isObj(doc.tools)) for (const [t, s] of Object.entries(doc.tools)) if (/unverified mapping/.test(String(s?.note ?? '')) && !(doc.unverified ?? []).includes(t)) errs.push(`${at}: tool "${t}" is noted as an unverified mapping but is not in "unverified"`);
@@ -119,7 +121,7 @@ export function presetSummary(name, doc = loadPresetDoc(name)) {
     inputs: isObj(doc.inputs) ? doc.inputs : {},
     connect: doc.connect ?? null,
     unmapped: doc.unmapped === 'deny' ? 'deny' : 'hold',
-    classes: { spend: by('spend'), read: by('read'), hold: by('hold'), deny: by('deny') },
+    classes: { spend: by('spend'), read: by('read'), hold: by('hold'), deny: by('deny'), execute: by('execute') },
   };
 }
 
@@ -130,10 +132,12 @@ export function presetSummary(name, doc = loadPresetDoc(name)) {
 export function unverifiedSplit(s) {
   const reads = new Set(s.classes?.read ?? []);
   const denied = new Set(s.classes?.deny ?? []);
+  const executes = new Set(s.classes?.execute ?? []);
   return {
-    held: s.unverified.filter((t) => !reads.has(t) && !denied.has(t)),
+    held: s.unverified.filter((t) => !reads.has(t) && !denied.has(t) && !executes.has(t)),
     read: s.unverified.filter((t) => reads.has(t)),
     denied: s.unverified.filter((t) => denied.has(t)),
+    execute: s.unverified.filter((t) => executes.has(t)),
   };
 }
 
@@ -142,7 +146,7 @@ export function statusText(s) {
   if (s.status === 'example') return 'example to adapt, not a product mapping';
   const how = s.status === 'source' ? 'read from published source' : 'from the vendor\'s tool reference';
   const u = unverifiedSplit(s);
-  return `${how}, checked ${s.checked}${s.live_tested ? '' : ', not tried against the live server'}${u.held.length ? `, ${u.held.length} unverified (held)` : ''}${u.denied.length ? `, ${u.denied.length} unverified (refused)` : ''}${u.read.length ? `, ${u.read.length} unverified read${u.read.length > 1 ? 's' : ''} (forwarded)` : ''}`;
+  return `${how}, checked ${s.checked}${s.live_tested ? '' : ', not tried against the live server'}${u.held.length ? `, ${u.held.length} unverified (held)` : ''}${u.denied.length ? `, ${u.denied.length} unverified (refused)` : ''}${u.read.length ? `, ${u.read.length} unverified read${u.read.length > 1 ? 's' : ''} (forwarded)` : ''}${u.execute?.length ? `, ${u.execute.length} unverified execute (signs only actions the gateway decided)` : ''}`;
 }
 
 const bare = (t) => String(t).replace(/^((?:@[^/]+\/)?[^@]+)@.*$/, '$1').toLowerCase();

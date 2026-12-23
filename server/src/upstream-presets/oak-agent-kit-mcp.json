@@ -34,8 +34,9 @@
       }
     ],
     "notes": [
-      "Oak action tools prepare an action and return an action ID; oak_execute signs it on this computer. The gateway decides at the prepare step: swap is valued against your limits and the other action tools wait for you. oak_execute is forwarded, because every action it can sign was prepared through the gateway: run_tool, oak_prepare, oak_plan_run, oak_dry_run and oak_auto_run are refused and so is any tool this preset does not name.",
-      "An action ID made outside the gateway (your own Oak app or CLI, another MCP client on the same wallet) can still be executed by an agent that learns it. Keep Oak reachable only through the gateway.",
+      "Oak action tools prepare an action and return an action ID; oak_execute signs it on this computer. The gateway decides at the prepare step: swap is valued against your limits and the other action tools wait for you. oak_execute (class execute) is forwarded only with one argument, actionId, naming an action that a prepare call the gateway decided returned in its answer (field actionId), once, within 15 minutes.",
+      "Any other oak_execute waits for you: an action ID made outside the gateway (your own Oak app or CLI, another MCP client, a history entry), one already signed, an expired one, or one from before the gateway restarted. oak_execute is never offered as read-only, nor to a read-only agent. ASSUMED: that a prepare answer names its ID in actionId; if Oak names it elsewhere, every oak_execute waits for you.",
+      "Strict defaults you can relax in a mapping file: a swap with slippageBps above 100 (1%) waits for you (max_slippage_bps), and a swap into a token by address waits for you unless the address is on your list (asset_out_tokens, empty here); a token by symbol is resolved by Oak's own token list.",
       "Amounts are decimal base-unit strings. swap reads amountIn with 6 decimals (USDG, USDC). A swap from ETH or a stock token is unpriced and waits for you; an 18-decimal stablecoin would be counted far above its value and refused by the hard cap.",
       "A swap that carries quoteId waits for you: the quote may name another amount than amountIn. amountIn \"all\" is refused (not a plain number).",
       "Oak accepts previous field names: if the live swap schema declares fields this preset does not list, apply does not pin swap and every call waits until you accept the schema.",
@@ -123,16 +124,36 @@
       "decimals": 6,
       "asset_path": "from",
       "asset_out_path": "to",
+      "asset_out_tokens": [],
       "chain": "robinhood",
       "action": "swap",
       "hold_if_present": [
         "quoteId"
       ],
-      "note": "valued at the amount sold: USDG or USDC in 6-decimal base units; any other asset waits for you"
+      "slippage_path": "slippageBps",
+      "max_slippage_bps": 100,
+      "note": "valued at the amount sold (USDG or USDC, 6-decimal base units); a token address bought or slippage over 1% waits for you"
     },
     "oak_execute": {
-      "class": "read",
-      "note": "unverified mapping: signs an action prepared through the gateway, decided and counted there; see docs"
+      "class": "execute",
+      "id_path": "actionId",
+      "result_id_path": "actionId",
+      "issued_by": [
+        "swap",
+        "send",
+        "bridge",
+        "lend",
+        "withdraw",
+        "borrow",
+        "repay",
+        "park_cash",
+        "collect_earnings",
+        "move_pool",
+        "pay_many",
+        "oak_cleanup_allowances"
+      ],
+      "ttl_sec": 900,
+      "note": "unverified mapping: signs only an action ID a prepare call the gateway decided returned, once; any other waits"
     },
     "send": {
       "class": "hold",
