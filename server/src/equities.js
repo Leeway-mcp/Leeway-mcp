@@ -433,7 +433,7 @@ export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, 
 
   add('trade_cap', valueUsd > maxTrade ? 'warn' : 'pass', `$${valueUsd} ${valueUsd > maxTrade ? '>' : '≤'} per-trade cap $${maxTrade}${valueUsd > maxTrade ? ' → needs a human' : ''}`);
 
-  let held = 0, holdings = null;
+  let held = 0, holdings = null, heldUnknown = null;
   if (owner && chain && entry.chains[chain] && rpc) {
     try {
       const pad = owner.toLowerCase().replace('0x', '').padStart(64, '0');
@@ -443,14 +443,22 @@ export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, 
       ]);
       const units = Number(BigInt(bal)) / 10 ** Number(BigInt(dec));
       // price is per token (for Robinhood: the feed, which already includes uiMultiplier)
+      if (!Number.isFinite(units) || units < 0) throw new Error('unreadable balance');
       held = price ? units * price : 0;
-      holdings = { chain, token: entry.token, balance: units, ...(mult && { shares_equivalent: Math.round(units * mult * 1e6) / 1e6, ui_multiplier: mult }), value_usd: Math.round(held * 100) / 100 };
-    } catch { /* no holdings data: the trade cap still applies */ }
+      // tokens held but no price for them: their value is unknown, never $0 (red team round 1, 22)
+      if (units > 0 && !(price > 0)) heldUnknown = `${units} ${entry.token} held, but there is no price to value them`;
+      holdings = { chain, token: entry.token, balance: units, ...(mult && { shares_equivalent: Math.round(units * mult * 1e6) / 1e6, ui_multiplier: mult }), value_usd: heldUnknown ? null : Math.round(held * 100) / 100 };
+    } catch (e) {
+      // the holdings could not be read: the position cap cannot be checked, so a human decides (fail closed; red team round 1, 22)
+      heldUnknown = `the ${entry.token} balance of ${owner} could not be read on ${chain} (${String(e?.message ?? e).slice(0, 120)})`;
+    }
   }
   const after = Math.round((held + valueUsd) * 100) / 100;
   const unread = chain && !entry.chains[chain] ? `; holdings not read: ${entry.token} has no verified contract on ${chain}` : '';
   // the unrounded total decides; `after` (cents) is for display
-  add('position_cap', held + valueUsd > maxPosition ? 'fail' : 'pass', `${t} position after trade $${after} (held $${Math.round(held * 100) / 100}) vs cap $${maxPosition}${unread}`);
+  if (held + valueUsd > maxPosition) add('position_cap', 'fail', `${t} position after trade $${after} (held $${Math.round(held * 100) / 100}) vs cap $${maxPosition}${unread}`);
+  else if (heldUnknown) add('position_cap', 'warn', `${t} position cap $${maxPosition} could not be checked: ${heldUnknown} → needs a human`);
+  else add('position_cap', 'pass', `${t} position after trade $${after} (held $${Math.round(held * 100) / 100}) vs cap $${maxPosition}${unread}`);
   add('leverage', 'pass', rh ? `${entry.token} is an unleveraged tokenized share (Robinhood; ${mult ? `one token = uiMultiplier ${mult} shares` : 'uiMultiplier not read: no usable feed'}); leveraged products are not on the registry` : `${entry.token} is a 1:1 tokenized share (${entry.issuer}); leveraged products are not on the registry`);
 
   const decision = checks.some((c) => c.status === 'fail') ? 'deny' : checks.some((c) => c.status === 'warn') ? 'needs_approval' : 'allow';
