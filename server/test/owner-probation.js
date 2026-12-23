@@ -156,6 +156,15 @@ let pub = null;
   const bigLine = gl.stdout.split('\n').find((l) => l.includes('4'.repeat(40))) ?? '';
   check('release P3-2: `grants` lists it as "signed, not counted (probation)", not unsigned', /signed, not counted \(probation\)/.test(bigLine) && !/unsigned/.test(bigLine) && /above the per-transaction limit \(\$5\)/.test(gl.stdout), gl.stdout.slice(0, 600));
   // `grant` and `session start` above what the key can authorize are refused before the passphrase (as `team sign`)
+  // RT1-4 (red team 1.9.0 pass 1): `key export` / `key remove` (the agent key in the OS keystore) are owner actions: the
+  // passphrase of a key on probation does not unlock them, refused before anything is asked or read
+  const kxFile = path.join(H.h, 'agent-key-export.json');
+  const kx = cli({ ...H.pin, LEEWAY_AGENT_KEY_STORE: 'os' }, 'key', 'export', '--to-file', kxFile);
+  check('RT1-4: `key export` with the owner key on probation is refused before the passphrase (exit 1, nothing written)', kx.status === 1 && /^key export refused: the owner key is unconfirmed \(1\.9\.0 probation/.test(kx.stderr) && !/passphrase \(/i.test(kx.stderr) && !fs.existsSync(kxFile), kx.stderr.slice(0, 300));
+  const kr = cli({ ...H.pin, LEEWAY_AGENT_KEY_STORE: 'os' }, 'key', 'remove');
+  check('RT1-4: ... and `key remove` too', kr.status === 1 && /^key remove refused: the owner key is unconfirmed/.test(kr.stderr), kr.stderr.slice(0, 300));
+  const ks = cli({ ...H.pin, LEEWAY_AGENT_KEY_STORE: 'os' }, 'key', 'status');
+  check('RT1-4: ... `key status` still runs (reads only)', !/refused: the owner key is unconfirmed/.test(ks.stderr), ks.stderr.slice(0, 300));
   const g15 = cli(H.pin, 'grant', 'api.example2.com', '15', '1');
   check('release P3-2: `grant` of $15 on probation is refused before the passphrase (exit 1, nothing recorded)', g15.status === 1 && /^grant refused: a grant of \$15 is above the per-transaction limit in force \(\$5\), and the owner key is unconfirmed \(1\.9\.0 probation/.test(g15.stderr) && !/passphrase/i.test(g15.stderr.split('refused')[0]) && !cli(H.pin, 'grants').stdout.includes('api.example2.com'), g15.stderr.slice(0, 300));
   const s15 = cli(H.pin, 'session', 'start', '--budget', '15', '--per-payment', '5', '--merchant', 'api.example2.com', '--hours', '1');

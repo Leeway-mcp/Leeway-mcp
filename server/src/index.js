@@ -531,6 +531,13 @@ switch (cmd) {
   }
   case 'key': {
     // the agent key in the OS keystore (keycli.js): export and remove are owner actions, asked in a terminal
+    // an owner key on probation does not unlock them: Leeway cannot tell whether a person or the agent created that key, and
+    // its passphrase would hand the agent key out in plain text (red team 1.9.0 pass 1, RT1-4); refused before anything is asked
+    if (['export', 'remove'].includes(argv[1]) && ownerKeyConfigured() && onProbation()) {
+      console.error(`key ${argv[1]} refused: ${PROBATION_WHY}. Exporting or removing the agent key is an owner action, and the passphrase of a key on probation does not show that the owner asks for it; nothing was changed. ${PROBATION_HOW}`);
+      process.exitCode = 1;
+      break;
+    }
     const confirm = async (what, word) => {
       if (ownerKeyConfigured()) { unlockOwnerKey(await promptPassphrase(`Owner passphrase (${what}): `)); return; }
       ownerGate(what);

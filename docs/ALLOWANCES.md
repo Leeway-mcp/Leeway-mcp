@@ -283,7 +283,9 @@ a call to Permit2 is a strict contract call, so the gate always asks for the own
 
 An invalid value is a configuration error: the server refuses to start. A Revoke press that reaches a Leeway process
 where alerts are off (another client started with other settings) answers "Allowance alerts are off in this Leeway
-process"; nothing runs.
+process"; nothing runs. The spend firewall process (`leeway-mcp firewall`) never starts allowance alerts: when it
+polls the same Telegram bot as a server with alerts on and receives a Revoke press, it gives that answer too, and
+nothing is revoked. Run `leeway-mcp allowances` and revoke with the call its row names ([Revoking](#revoking)).
 
 ### Limits
 
