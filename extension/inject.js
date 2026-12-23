@@ -43,16 +43,30 @@
   const channel = new MessageChannel();
   const port = channel.port1, portPost = port.postMessage.bind(port);
   let mode = null, seq = 0, shaken = false, evOut = null;
-  const waiting = Object.create(null); // no prototype: a page that patches Map or Object.prototype never sees a resolver
+  const waiting = Object.create(null); // id -> { resolve, timer }; no prototype: a page that patches Map or Object.prototype never sees a resolver
   const queue = [];
+  const later = setTimeout, cancel = typeof clearTimeout === 'function' ? clearTimeout : () => {};
+  const settle = (id, answer) => { const w = waiting[id]; if (!w) return; delete waiting[id]; cancel(w.timer); w.resolve(answer); };
   const deliver = (m) => {
-    if (!m || typeof m !== 'object') return;
-    const id = m.id, w = typeof id === 'number' ? waiting[id] : undefined;
-    if (w) { delete waiting[id]; w({ decision: m.decision === 'continue' ? 'continue' : 'reject' }); }
+    if (!m || typeof m !== 'object' || typeof m.id !== 'number') return;
+    settle(m.id, { decision: m.decision === 'continue' ? 'continue' : 'reject' });
+  };
+  // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage (THREAT_MODEL L9).
+  // Connected: the card answers (the user decides; content.js rejects a card left alone for 5 minutes or taken away
+  // by the page), so this is only a backstop, and it rejects: a timeout never counts as "continue" once connected.
+  // The timer follows the state: a request made before the channel was ready is re-armed when it connects.
+  const arm = (id) => {
+    const w = waiting[id];
+    if (!w) return;
+    cancel(w.timer);
+    w.timer = mode
+      ? later(() => settle(id, { decision: 'reject', reason: 'timeout' }), 330_000)
+      : later(() => settle(id, { decision: 'continue', reason: 'guard not connected' }), 2_500);
   };
   const ready = (how) => {
     if (mode) return;
     mode = how;
+    for (const id in waiting) arm(id);
     queue.splice(0).forEach(send);
   };
   const send = (msg) => {
@@ -86,12 +100,9 @@
 
   const ask = (payload) => new Promise((resolve) => {
     const id = ++seq;
-    waiting[id] = resolve;
+    waiting[id] = { resolve, timer: null };
+    arm(id);
     send({ type: 'check', id, payload });
-    // Connected: the card answers (the user decides; content.js rejects a card left alone for 5 minutes or taken away
-    // by the page), so this is only a backstop, and it rejects: a timeout never counts as "continue" once connected.
-    // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage (THREAT_MODEL L9).
-    setTimeout(() => { if (waiting[id]) { delete waiting[id]; resolve({ decision: mode ? 'reject' : 'continue', reason: mode ? 'timeout' : 'guard not connected' }); } }, mode ? 330_000 : 2_500);
   });
 
   async function guard(provider, original, args) {

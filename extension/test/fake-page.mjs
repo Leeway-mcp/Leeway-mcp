@@ -70,12 +70,13 @@ class MutationObserver {
 const contains = (a, b) => { for (let n = b; n; n = n.parentNode) if (n === a) return true; return false; };
 
 /* ---------------- the tab ---------------- */
-// order: 'content-first' (manifest order) | 'inject-first' | 'no-content' (the extension side never runs)
+// order: 'content-first' (manifest order) | 'inject-first' | 'late' (the extension side starts lateMs later)
+//        | 'no-content' (the extension side never runs)
 // ports: false = a browser that does not hand a MessagePort from the page world to the extension world
 // verdict(payload) -> the background's answer to { type: 'analyze' } (default: Looks safe; may return a promise);
 // state: { enabled, paused } or a function returning it (a promise that never settles: the background never answers)
 // timerScale(ms) -> ms: speeds up long timers (both worlds)
-export function makeTab({ order = 'content-first', ports = true, verdict, state = { enabled: true }, timerScale = (ms) => ms } = {}) {
+export function makeTab({ order = 'content-first', lateMs = 150, ports = true, verdict, state = { enabled: true }, timerScale = (ms) => ms } = {}) {
   observers = [];
   const document = makeDocument();
   const bus = {};
@@ -124,6 +125,7 @@ export function makeTab({ order = 'content-first', ports = true, verdict, state 
   if (order === 'content-first') runContent();
   vm.runInContext(INJECT, main);
   if (order === 'inject-first') runContent();
+  if (order === 'late') { const t = setTimeout(runContent, lateMs); t.unref?.(); }
 
   // a fake wallet: records what it is asked to sign
   const wallet = [];

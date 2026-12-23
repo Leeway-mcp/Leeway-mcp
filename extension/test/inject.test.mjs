@@ -5,6 +5,7 @@
 //      sendAsync, a request that is not plain data)
 //   2. the channel: the page never gets the port or a token and cannot answer for the user (port and event modes,
 //      both load orders, replaced built-in getters)
+//   3. timeouts: a request made before Guard connected gets the connected rules once it connects
 // Usage: node test/inject.test.mjs
 import { makeTab, sleep, until, settle } from './fake-page.mjs';
 
@@ -17,6 +18,7 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? 'ok  ' : 'FAIL
 const sentTx = (t) => t.wallet.find((w) => w.method === 'eth_sendTransaction')?.params?.[0];
 const cardUp = (t, d = 'continue') => until(() => t.buttons(d).length > 0);
 const send = (eth, tx) => settle(eth.request({ method: 'eth_sendTransaction', params: [tx] }));
+const drain = (eth) => send(eth, { from: FROM, to: ATTACKER, value: ONE_ETH });
 
 console.log('1. one snapshot: the wallet gets what was checked');
 {
@@ -164,6 +166,32 @@ for (const [order, ports] of [['content-first', true], ['inject-first', true], [
     check(`${ports ? 'port' : 'event channel'}: a page that replaces MessageEvent.data / CustomEvent.detail later cannot turn the user's Reject into Continue`, r.code === 4001 && !t.wallet.length, JSON.stringify(r));
     t.stop();
   }
+}
+
+console.log('3. timeouts follow the connection');
+{
+  // report 17: the request is made before the channel is ready; it used to keep the 2.5 s "not connected" pass-through
+  const t = makeTab({ order: 'late', lateMs: 150 });
+  const eth = t.install();
+  const t0 = Date.now();
+  const out = drain(eth);
+  await until(() => t.buttons('reject').length);
+  const r = await Promise.race([out, sleep(3200 - (Date.now() - t0)).then(() => 'held')]);
+  const held = r === 'held' && !t.wallet.length;
+  t.click('reject');
+  const r2 = await Promise.race([out, sleep(1000).then(() => 'held')]);
+  check('a request made before Guard connected is still held at 3.2 s once Guard connects (the card decides: Reject, 4001)', held && r2.code === 4001 && !t.wallet.length, JSON.stringify({ r, r2 }));
+  t.stop();
+}
+{
+  // control (THREAT_MODEL L9): with no extension side at all the request goes to the wallet after 2.5 s
+  const t = makeTab({ order: 'no-content' });
+  const eth = t.install();
+  const t0 = Date.now();
+  const r = await Promise.race([drain(eth), sleep(4000).then(() => 'held')]);
+  const dt = Date.now() - t0;
+  check('control: Guard never connected, the request goes to the wallet unchanged after about 2.5 s (the wallet still asks)', r.ok === '0xhash' && dt >= 2400 && dt < 3500, `${dt} ms`);
+  t.stop();
 }
 
 console.log(failed ? `\n${failed} inject check(s) failed` : '\nall inject checks passed');
