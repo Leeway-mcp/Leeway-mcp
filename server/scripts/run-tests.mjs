@@ -99,6 +99,7 @@ export const STEPS = [
   "node test/multi-agent.js",
   "node test/multi-agent-09.js",
   "node test/firewall.js",
+  "node test/r1-firewall-reads.js",
   "node test/eip7702-5792.js",
   "node test/hex-bounds.js",
   "node test/x402-v2.js",

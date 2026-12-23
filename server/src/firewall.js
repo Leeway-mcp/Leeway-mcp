@@ -228,6 +228,22 @@ export function classifyTypedData(typed, chainId) {
 
 /* ---------------- method routing ---------------- */
 const WALLET_READS = new Set(['wallet_getCallsStatus', 'wallet_getCapabilities', 'wallet_showCallsStatus', 'wallet_getPermissions']);
+// The eth_* / net_* / web3_* methods passed through: an explicit list of reads (the Ethereum execution JSON-RPC API's
+// read methods, filters and subscriptions, and the common node extensions for proofs, receipts and simulation). Anything
+// else under those prefixes is refused, never forwarded: a prefix pattern let eth_decrypt, eth_getEncryptionPublicKey
+// (they use the node's key), eth_cancelPrivateTransaction (private-transaction methods) and eth_submitWork through
+export const READ_METHODS = new Set([
+  'eth_accounts', 'eth_blobBaseFee', 'eth_blockNumber', 'eth_call', 'eth_callMany', 'eth_chainId', 'eth_coinbase', 'eth_createAccessList',
+  'eth_estimateGas', 'eth_feeHistory', 'eth_gasPrice', 'eth_getAccount', 'eth_getBalance', 'eth_getBlockByHash', 'eth_getBlockByNumber',
+  'eth_getBlockReceipts', 'eth_getBlockTransactionCountByHash', 'eth_getBlockTransactionCountByNumber', 'eth_getCode',
+  'eth_getFilterChanges', 'eth_getFilterLogs', 'eth_getHeaderByHash', 'eth_getHeaderByNumber', 'eth_getLogs', 'eth_getProof',
+  'eth_getRawTransactionByHash', 'eth_getStorageAt', 'eth_getTransactionByBlockHashAndIndex', 'eth_getTransactionByBlockNumberAndIndex',
+  'eth_getTransactionByHash', 'eth_getTransactionBySenderAndNonce', 'eth_getTransactionCount', 'eth_getTransactionReceipt',
+  'eth_getUncleByBlockHashAndIndex', 'eth_getUncleByBlockNumberAndIndex', 'eth_getUncleCountByBlockHash', 'eth_getUncleCountByBlockNumber',
+  'eth_hashrate', 'eth_maxPriorityFeePerGas', 'eth_mining', 'eth_newBlockFilter', 'eth_newFilter', 'eth_newPendingTransactionFilter',
+  'eth_protocolVersion', 'eth_requestAccounts', 'eth_simulateV1', 'eth_subscribe', 'eth_syncing', 'eth_uninstallFilter', 'eth_unsubscribe',
+  'net_listening', 'net_peerCount', 'net_version', 'web3_clientVersion', 'web3_sha3',
+]);
 /** Whether a method not intercepted by the firewall is passed through (reads), or why it is refused. */
 export function passThrough(method) {
   // signing an EIP-7702 authorization (non-standard eth_signAuthorization / wallet_signAuthorization and similar names)
@@ -236,11 +252,12 @@ export function passThrough(method) {
   if (/^wallet_(grantPermissions|requestExecutionPermissions)$/.test(method)) return { ok: false, why: 'it grants another key a standing permission over the account (ERC-7715 / wallet permissions), which the firewall cannot bound per request' };
   if (/^eth_(send|sign)/i.test(method)) return { ok: false, why: 'it sends or signs, and the firewall cannot evaluate it' };
   if (method === 'eth_sendUserOperation') return { ok: false, why: 'user operations are not evaluated by the firewall' };
-  if (/^(eth|net|web3)_[A-Za-z0-9]+$/.test(method) || /^(debug_trace|trace_|txpool_|ots_|erigon_)[A-Za-z0-9_]*$/.test(method) || WALLET_READS.has(method)) return { ok: true };
+  if (READ_METHODS.has(method) || /^(debug_trace|trace_|txpool_|ots_|erigon_)[A-Za-z0-9_]*$/.test(method) || WALLET_READS.has(method)) return { ok: true };
+  if (/^(eth|net|web3)_/.test(method)) return { ok: false, why: 'it is not on the firewall\'s list of read methods (eth_decrypt and eth_getEncryptionPublicKey use the node\'s key; private-transaction, mining and other methods that are not reads are refused)' };
   if (/^personal_/.test(method)) return { ok: false, why: 'personal_* methods unlock, import or use node-held keys' };
   if (/^(anvil|hardhat|evm|ganache|tenderly)_/.test(method)) return { ok: false, why: 'development-node methods can impersonate accounts or rewrite state' };
   if (/^wallet_/.test(method)) return { ok: false, why: 'wallet methods that change chains, permissions or accounts are not passed through' };
-  return { ok: false, why: 'it is not on the pass-through list (reads: eth_*, net_*, web3_*, debug_trace*, trace_*, txpool_*)' };
+  return { ok: false, why: 'it is not on the pass-through list (the eth_*, net_* and web3_* read methods, debug_trace*, trace_*, txpool_*)' };
 }
 
 const rpcErr = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data !== undefined && { data }) } });
