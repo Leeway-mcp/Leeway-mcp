@@ -71,6 +71,7 @@
     "test:console": "node test/console.js",
     "test:security": "node test/security.js",
     "test:owner-key": "node test/owner-key.js",
+    "test:keystore": "node test/keystore.js",
     "test:profiles": "node test/profiles.js",
     "test:config-hardening": "node test/config-hardening.js",
     "test:simulation-errors": "node test/simulation-errors.js",

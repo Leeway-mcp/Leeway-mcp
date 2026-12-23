@@ -14,7 +14,8 @@ import { listApprovals, approvalsFile } from './approvals.js';
 import { lockHolder } from './lockfile.js';
 const LOCK_ROW_MS = 10_000; // doctor shows a lock held by another live process for longer than this
 import { idempotencyHealth, idempotencyDir } from './idempotency.js';
-import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
+import { loadAccount, agentAddress, accountMode, execution, keyFile, keyStore, keystoreMetaFile } from './wallet.js';
+import { createKeystore, KEYSTORE_ENV, KEYSTORE_DOCS } from './keystore.js';
 import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls, X402_USDC, pinSymbol } from './data.js';
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
@@ -573,17 +574,27 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
   // wallet: address and where the key comes from, never the key
   let account = null;
-  try { account = loadAccount(); } catch (e) { bad('wallet', e.message, 'fix LEEWAY_AGENT_KEY or the key file, or move the file away and run `leeway-mcp init-wallet`'); }
+  try { account = loadAccount(); } catch (e) { bad('wallet', e.message, keyStore.mode === 'os' ? `run \`leeway-mcp key status\`: with ${KEYSTORE_ENV}=os nothing signs until the OS keystore answers (no fallback to a plain file; ${KEYSTORE_DOCS})` : 'fix LEEWAY_AGENT_KEY or the key file, or move the file away and run `leeway-mcp init-wallet`'); }
   if (account) {
-    const from = account.keySource === 'env' ? 'LEEWAY_AGENT_KEY' : keyFile;
+    const from = account.keySource === 'env' ? 'LEEWAY_AGENT_KEY' : account.keySource === 'os' ? `the OS keystore (${account.keyStore})` : keyFile;
     if (accountMode === 'smart' && health) ok('wallet', `smart · owner ${account.address} · key from ${from} (address not resolved: --health)`);
     else if (accountMode === 'smart') {
       try { ok('wallet', `smart ${await within(agentAddress(execution.chains[0] || 'base-sepolia'), 8000)} · owner ${account.address} · key from ${from}`); }
       catch (e) { warn('wallet', `smart · owner ${account.address} · smart account address unresolved (${e.message})`, 'check RPC reachability for the first execution chain'); }
     } else ok('wallet', `eoa ${account.address} · key from ${from}`);
   } else if (!rows.some((r) => r[1] === 'wallet') && !rows.some((r) => r[1] === 'signer' && r[0] === '✓')) {
-    if (execution.enabled) warn('wallet', 'none: read-only mode', 'run `leeway-mcp init-wallet`, then fund the address with a small amount');
+    if (execution.enabled) warn('wallet', 'none: read-only mode', keyStore.mode === 'os' ? `no key in the OS keystore yet (${KEYSTORE_ENV}=os): run \`leeway-mcp key import --from-file <key file>\` or \`leeway-mcp init-wallet\`, then fund the address with a small amount` : 'run `leeway-mcp init-wallet`, then fund the address with a small amount');
     else ok('wallet', 'none: read-only mode');
+  }
+  // where the agent key rests (keystore.js, docs/KEYSTORE.md): the OS keystore keeps it out of files that backups, sync
+  // tools and scanners read. Hygiene, not a boundary: in a container or as its own OS user, isolation is what counts
+  if (keyStore.mode === 'os') {
+    if (fs.existsSync(keyFile)) warn('agent key', `read from the OS keystore, but a plain key file is still on disk: ${keyFile}`, `delete it once \`leeway-mcp key status\` checks out (or import it again with --delete-source)`);
+    else if (account?.keySource === 'os') ok('agent key', `in the OS keystore (${account.keyStore}), reference ${keystoreMetaFile}${process.platform === 'win32' ? ' (it holds the key encrypted for this Windows user: deleting it deletes the key)' : ''}: hygiene, not a boundary (anything running as this OS user can ask the keystore too)`);
+  } else if (account && (account.keySource === 'file' || account.keySource === 'env')) {
+    const iso0 = isolationSignals({ env });
+    const avail = createKeystore({ env }).available();
+    if (!iso0.container && !iso0.separateUser && avail.ok) warn('agent key', `plain text in ${account.keySource === 'env' ? 'LEEWAY_AGENT_KEY (the client config)' : keyFile}`, `move it into the OS keystore: \`leeway-mcp key import --from-file <key file> --delete-source\`, then set ${KEYSTORE_ENV}=os in the client config env (${KEYSTORE_DOCS})`);
   }
 
   // per-chain RPC overrides (LEEWAY_RPC_<CHAIN>): which chains read and send elsewhere, host and port only
@@ -853,7 +864,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   } else {
     warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user; ${guide}`);
   }
-  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, ledger.stateFiles.pendingJournal, idempotencyDir, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
+  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, ledger.stateFiles.pendingJournal, idempotencyDir, env.LEEWAY_AGENT_KEY ? null : keyStore.mode === 'os' ? keystoreMetaFile : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
   if (writable.length && (iso.container || iso.separateUser)) ok('state files', `writable by the server's own user${iso.uid != null ? ` (uid ${iso.uid})` : ''}: ${writable.join(', ')}`);

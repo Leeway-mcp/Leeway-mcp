@@ -10,6 +10,9 @@ import {
 } from './scan-core.js';
 
 export const DOCS = 'https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCAN.md';
+const KEYSTORE_DOCS = 'https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/KEYSTORE.md';
+// Leeway's own agent key in its server entry: it can live in the OS keystore instead (docs/KEYSTORE.md)
+const AGENT_KEY_FIX = `Delete it from this file and treat it as leaked: move the funds to a new wallet. Keep Leeway's agent key in the OS keystore instead (Windows DPAPI, macOS Keychain, Linux Secret Service): set LEEWAY_AGENT_KEY_STORE=os in this entry and run \`leeway-mcp init-wallet\` (a new key, straight into the keystore) or \`leeway-mcp key import --from-file <file> --delete-source\` (${KEYSTORE_DOCS}).`;
 export const FRONT_FIX = 'put Leeway in front (see the end of the report)';
 export const FRONT_TEXT = `Put Leeway in front: give the agent Leeway (npx -y leeway-mcp with LEEWAY_PROFILE=payments) instead of a raw key or a payment server. The agent asks Leeway to pay and never handles the key; Leeway puts per-transaction and daily limits, allow-lists and owner approval in front of every spend, and records each one in a hash-chained ledger (run it where the agent's OS user cannot read its files: docs/ISOLATION.md). Then remove the keys from the files above, and the servers the agent should not call directly. How: ${DOCS}#put-leeway-in-front`;
 
@@ -95,7 +98,7 @@ export function analyzeConfig(c, text, ctx) {
         severity: x.hit.severity, kind: 'plaintext-secret', secretKind: x.hit.kind, client: c.client, file: c.path, line: x.line, server: s.name, fingerprint: x.hit.fingerprint,
         title: secretTitle(x.hit),
         what: `${x.hit.label} in ${x.field === 'args' ? 'the command line' : x.field}${x.field === 'args' ? ` (${x.name})` : ` ${x.name}`} of server "${s.name}" in ${where} (fingerprint ${x.hit.fingerprint}). Any program, sync tool or backup that can read this file has it${x.hit.severity === 'critical' ? ', and with it the wallet' : ''}.`,
-        fix: leakedFix(x.hit, `Delete it from this file and treat it as leaked: ${x.hit.severity === 'critical' ? 'move the funds to a new wallet' : 'rotate it'}. If a server must hold a secret, load it from the OS keychain or an environment reference, not from this file; for a key that pays, ${FRONT_FIX}.`),
+        fix: leakedFix(x.hit, isLeeway && x.field === 'env' && x.name === 'LEEWAY_AGENT_KEY' ? AGENT_KEY_FIX : `Delete it from this file and treat it as leaked: ${x.hit.severity === 'critical' ? 'move the funds to a new wallet' : 'rotate it'}. If a server must hold a secret, load it from the OS keychain or an environment reference, not from this file; for a key that pays, ${FRONT_FIX}.`),
       });
     }
     if (a.money && !s.disabled) {
@@ -131,7 +134,7 @@ export function analyzeConfig(c, text, ctx) {
       add({
         severity: 'info', kind: 'leeway', client: c.client, file: c.path, line: s.line, server: s.name, leeway: a.leeway,
         title: 'Leeway is configured',
-        what: `Server "${s.name}" in ${where} is Leeway${a.leeway.match === 'name' ? ' (a remote server named leeway: the scan cannot confirm what runs behind it)' : ''}: profile ${a.leeway.profile}, signing ${a.leeway.execution}${a.leeway.limits.length ? `, ${a.leeway.limits.join(', ')}` : ', limits from Leeway\'s defaults or ~/.leeway-mcp/config.env'}${a.leeway.remote ? ', remote' : ''}.`,
+        what: `Server "${s.name}" in ${where} is Leeway${a.leeway.match === 'name' ? ' (a remote server named leeway: the scan cannot confirm what runs behind it)' : ''}: profile ${a.leeway.profile}, signing ${a.leeway.execution}${a.leeway.limits.length ? `, ${a.leeway.limits.join(', ')}` : ', limits from Leeway\'s defaults or ~/.leeway-mcp/config.env'}${a.leeway.remote ? ', remote' : ''}${!a.leeway.remote && String(s.env?.LEEWAY_AGENT_KEY_STORE ?? '').trim().toLowerCase() === 'os' ? ', agent key from the OS keystore (LEEWAY_AGENT_KEY_STORE=os)' : ''}.`,
         fix: a.leeway.profile.startsWith('full') && !a.leeway.execution.startsWith('off') ? 'The full profile shows the agent every signing tool: choose LEEWAY_PROFILE=payments or readonly unless it must swap or send. Run `leeway-mcp doctor` to check the setup.' : 'Run `leeway-mcp doctor` to check the setup.',
       });
       // the owner-key opt-out is checked in both modes (LW404); the other Leeway checks with --repo only
@@ -240,13 +243,14 @@ export const RULES = [
   { id: 'LW403', name: 'LeewayFullProfile', title: 'Leeway runs the full profile with signing on', sev: 'low', score: '2.5', precision: 'high', text: 'A Leeway config in the repository uses the full tool profile with signing on: the agent sees every signing tool.' },
   { id: 'LW404', name: 'LeewayAgentCanApprove', title: 'Leeway lets the agent approve its own spends', sev: 'high', score: '8.5', precision: 'high', text: 'A Leeway config sets LEEWAY_UNKEYED_OWNER=agent-can-approve without an owner key pinned by LEEWAY_OWNER_PUBKEY (a named LEEWAY_OWNER_KEY_FILE does not count): anything running as Leeway\'s OS user, the agent included, can approve and grant. Critical when signing is on and LEEWAY_EXECUTION_CHAINS names a chain that is not a testnet.' },
   { id: 'LW405', name: 'LeewayOptOutInSource', title: 'Source sets Leeway\'s owner-key opt-out', sev: 'low', score: '2.5', precision: 'low', text: 'A source file contains agent-can-approve, the value of the owner-key opt-out LEEWAY_UNKEYED_OWNER: fine in a throwaway testnet demo, never with a mainnet or for real use.' },
+  { id: 'LW406', name: 'LeewayAgentKeyPlainFile', title: 'Leeway agent key in a plain file', sev: 'low', score: '3.0', precision: 'high', text: 'Machine scan only: Leeway\'s agent wallet key is in its default plain file, ~/.leeway-mcp/agent-key.json (seen, never opened), with or without an OS keystore import next to it. Anything that reads the owner\'s files can copy the key. Move it into the OS keystore (leeway-mcp key import, LEEWAY_AGENT_KEY_STORE=os).' },
   { id: 'LW900', name: 'Note', title: 'Note', sev: 'info', score: '0.0', precision: 'high', text: 'Informational: Leeway is configured, a Leeway limit is set elsewhere, a file did not parse or was not read, an env file named by a config was not opened, a symlink, a hard-linked file or a folder of installed code was skipped, or the scan stopped at a limit.' },
 ];
 export const RULE_BY_ID = new Map(RULES.map((r) => [r.id, r]));
 const RULE_OF_KIND = {
   'no-spending-limit': 'LW103', 'auto-approved-payment': 'LW104', 'leeway-name-only': 'LW105', 'skill-keys-and-network': 'LW201',
   'skill-references-keys': 'LW202', 'code-pays-without-limit': 'LW301', 'leeway-high-limits': 'LW401', 'leeway-no-owner-key': 'LW402', 'leeway-full-profile': 'LW403',
-  'leeway-unkeyed-owner': 'LW404', 'leeway-unkeyed-owner-source': 'LW405',
+  'leeway-unkeyed-owner': 'LW404', 'leeway-unkeyed-owner-source': 'LW405', 'leeway-agent-key-file': 'LW406',
 };
 /** The rule id of a finding. */
 export function ruleIdFor(f) {

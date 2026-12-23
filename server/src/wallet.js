@@ -21,10 +21,23 @@ import { signerConfig, usesLocalKey } from './signers/config.js';
 // stopguard.js (and through it policy.js) is loaded on first send, not on import: wallet.js is imported by tools and tests
 // that set the state folder (LEEWAY_LEDGER and the like) after their static imports
 const stopguard = () => import('./stopguard.js');
+import { registerSecret } from './signers/common.js';
+import { keystoreSetting, readKeystoreKey, storeKeystoreKey, createKeystore, metaFileFor, newKeyBytes } from './keystore.js';
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 export const keyFile = env.LEEWAY_AGENT_KEY_FILE || path.join(os.homedir(), '.leeway-mcp', 'agent-key.json');
+// LEEWAY_AGENT_KEY_STORE=os (keystore.js, docs/KEYSTORE.md): the key comes from the OS keystore (Windows DPAPI, macOS
+// Keychain, Linux Secret Service) and never from the key file or LEEWAY_AGENT_KEY; when the keystore cannot be reached
+// nothing signs (no fallback to a plain file). An invalid value, or LEEWAY_AGENT_KEY next to it, is a configuration error.
+export const keyStore = keystoreSetting(env);
+configErrors.push(...keyStore.errors);
+/** The reference file that says where the keystore holds the key (no secret in it). */
+export const keystoreMetaFile = metaFileFor(keyFile);
+/** The "no wallet" message, for the key source in use. */
+export const NO_WALLET = keyStore.mode === 'os'
+  ? 'no agent key in the OS keystore (LEEWAY_AGENT_KEY_STORE=os). Run `npx leeway-mcp key import --from-file <key file>` for a key you have, or `npx leeway-mcp init-wallet` for a new one, then fund the address with a small amount'
+  : 'no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount';
 // Pluggable signers (signers/): LEEWAY_SIGNER picks who signs after Leeway's checks. local and smart are this module's
 // two account modes; privy, turnkey, safe-allowance, safe-propose and safe-roles live in signers/. A signer setting that is not valid
 // is a configuration error (the server refuses to start).
@@ -64,8 +77,20 @@ export const executionOffText = () => (execution.offBy ? `execution is off: ${ex
 }
 
 let cached;
+// a keystore that failed is asked again after a while, not on every call (each ask starts a process)
+let failed = null;
 export function loadAccount() {
   if (cached !== undefined) return cached;
+  if (keyStore.mode === 'os') {
+    if (failed && Date.now() - failed.at < 30_000) throw failed.error;
+    let r;
+    try { r = readKeystoreKey({ keyFile }); } catch (e) { failed = { at: Date.now(), error: e }; throw e; }
+    failed = null;
+    if (!r) return (cached = null);
+    registerSecret(r.hex); // never in an error or a signer result
+    cached = Object.assign(privateKeyToAccount(r.hex), { keySource: 'os', keyStore: r.label });
+    return cached;
+  }
   let pk = env.LEEWAY_AGENT_KEY, source = 'env';
   if (!pk && fs.existsSync(keyFile)) {
     try { pk = JSON.parse(fs.readFileSync(keyFile, 'utf8')).privateKey; source = 'file'; } catch { pk = null; }
@@ -76,6 +101,17 @@ export function loadAccount() {
 }
 
 export function initWallet() {
+  if (keyStore.mode === 'os') {
+    // a new key goes straight into the keystore: no plain file is written
+    const have = loadAccount();
+    if (have) return { created: false, address: have.address, keyFile: null, keyStore: have.keyStore };
+    if (fs.existsSync(keyFile)) throw new Error(`a plain key file is at ${keyFile}: move that key into the OS keystore with \`leeway-mcp key import --from-file ${keyFile} --delete-source\` instead of creating a new wallet (it may hold funds)`);
+    const key = newKeyBytes();
+    let r;
+    try { r = storeKeystoreKey({ key, keyFile, ks: createKeystore() }); } finally { key.fill(0); }
+    cached = undefined;
+    return { created: true, address: r.address, keyFile: null, keyStore: r.label };
+  }
   if (fs.existsSync(keyFile)) return { created: false, address: loadAccount()?.address, keyFile };
   const pk = generatePrivateKey();
   fs.mkdirSync(path.dirname(keyFile), { recursive: true });
@@ -87,7 +123,7 @@ export function initWallet() {
 export function assertCanExecute(chain) {
   const account = loadAccount();
   // a remote signer (privy, turnkey, a Safe with such a key) needs no key on this machine: signers/index.js checks it
-  if (!account && usesLocalKey(signerSettings)) throw new Error('no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount');
+  if (!account && usesLocalKey(signerSettings)) throw new Error(NO_WALLET);
   if (!execution.enabled) throw new Error(executionOffText());
   if (!execution.chains.includes(chain)) throw new Error(`execution on ${chain} is not enabled. Enabled: ${execution.chains.join(', ') || 'none'}. Set LEEWAY_EXECUTION_CHAINS to opt in`);
   return account;

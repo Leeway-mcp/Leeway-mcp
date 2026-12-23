@@ -78,6 +78,7 @@ export const STEPS = [
   "node test/rpc-override.js",
   "node test/unattended.js",
   "node test/bench-key.js",
+  "node test/keystore.js",
   "node test/recipient-guards.js",
   "node test/security-074.js",
   "node test/security-074-ext.js",

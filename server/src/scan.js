@@ -2,7 +2,8 @@
 //
 // It reads only the config files and skill folders listed in scan-core.js clientLocations (no disk crawl), plus the
 // package.json of a node script that may be a Leeway source checkout (scan-core.js leewayCheckout) and, with --suggest,
-// the gateway's upstreams.json files (gatewayUpstreams); it never opens a network connection, never writes a file, and never prints a secret: a key or seed phrase is shown as its
+// the gateway's upstreams.json files (gatewayUpstreams), and whether Leeway's own agent key file is there (leewayKeyFile:
+// an lstat, never opened); it never opens a network connection, never writes a file, and never prints a secret: a key or seed phrase is shown as its
 // kind, file, line and a fingerprint (4 + 4 hex characters of its SHA-256).
 //
 //   leeway-mcp scan [--json] [--project <dir> | --no-project] [--home <dir> --platform win32|darwin|linux]
@@ -125,6 +126,34 @@ function listSkillFiles(root, budget, base = null, network = []) {
   return files;
 }
 
+/**
+ * LW406: Leeway's own agent key in its default plain file, <home>/.leeway-mcp/agent-key.json. Only whether it is there:
+ * each part of the path is lstat-ed (resolveLocal: a link to a network path is not followed); the file is never opened.
+ * agent-key.keystore.json next to it means the key was put in the OS keystore and the plain file stayed behind.
+ */
+function leewayKeyFile(home) {
+  const dir = path.join(home, '.leeway-mcp');
+  const isFile = (p) => {
+    const r = resolveLocal(p, { base: home, trusted: true });
+    if (r.status !== 'ok') return false;
+    try { return fs.lstatSync(r.real).isFile(); } catch { return false; }
+  };
+  const file = path.join(dir, 'agent-key.json');
+  if (!isFile(file)) return [];
+  const imported = isFile(path.join(dir, 'agent-key.keystore.json'));
+  const keystoreDocs = DOCS.replace(/SCAN\.md$/, 'KEYSTORE.md');
+  return [{
+    severity: 'low', kind: 'leeway-agent-key-file', client: 'leeway', file, line: null,
+    title: imported ? 'Leeway agent key left in a plain file after the keystore import' : 'Leeway agent key in a plain file',
+    what: imported
+      ? "Leeway's agent key was put in the OS keystore (agent-key.keystore.json is next to it), but the plain key file is still there: anything that reads your files (backups, sync tools, an agent with file access) can copy the key. The file was not opened."
+      : "Leeway's agent wallet key is in a plain JSON file (made by `leeway-mcp init-wallet`): anything that reads your files (backups, sync tools, an agent with file access) can copy it and sign without Leeway. The file was not opened.",
+    fix: imported
+      ? 'Check the keystore entry with `leeway-mcp key status`, then delete the file (or run `leeway-mcp key import --from-file <it> --delete-source`).'
+      : `Move it into the OS keystore (Windows DPAPI, macOS Keychain, Linux Secret Service): \`leeway-mcp key import --from-file <it> --delete-source\`, then set LEEWAY_AGENT_KEY_STORE=os in Leeway's client config env (${keystoreDocs}). Hygiene, not a boundary: run Leeway as its own OS user or in a container to keep the key from an agent running as you.`,
+  }];
+}
+
 /* ------------------------------------------------------------------ the scan */
 /**
  * @param {{home?: string, platform?: string, project?: string|null, systemRoot?: string|null, env?: object, fixture?: boolean, now?: Date, keepText?: boolean}} o
@@ -163,6 +192,8 @@ export function runScan(o = {}) {
     analyzeConfig(c, r.text, { secrets, seen, add, servers, file });
     if (o.keepText && DIFF_KINDS.has(c.kind)) texts.set(c.path, r.text);
   }
+
+  for (const f of leewayKeyFile(home)) add(f);
 
   const budget = { left: MAX_SKILL_FILES, truncated: false };
   for (const s of loc.skills) {

@@ -9,7 +9,9 @@
 //                                    servers in upstreams.json; money-moving tool calls go through the policy first
 //   leeway-mcp upstream list | add <name> ... | remove <name> | adopt [<name>] | test [<name>] | presets [list|show|apply] | report   its upstreams and tool
 //                                    mappings (docs/design/mcp-spend-firewall.md)
-//   leeway-mcp init-wallet           create the agent hot wallet
+//   leeway-mcp init-wallet           create the agent hot wallet (in the OS keystore with LEEWAY_AGENT_KEY_STORE=os)
+//   leeway-mcp key status | import --from-file <path> [--delete-source] | export --to-file <path> | remove
+//                                    the agent key in the OS keystore: DPAPI, Keychain, Secret Service (docs/KEYSTORE.md)
 //   leeway-mcp approvals [<id>]      list approval requests (<id>: one request, an MCP call's arguments in full)
 //   leeway-mcp approve <id> | deny <id>
 //   leeway-mcp grants                list spend grants
@@ -111,7 +113,7 @@ import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './tools.js';
-import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
+import { initWallet, loadAccount, execution, keyFile, keyStore, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval, approvalArguments } from './approvals.js';
 import { screeningOffWarning } from './sanctions.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff, bookLapsedReservations } from './policy.js';
@@ -154,7 +156,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | setup [--project <dir>] | init | init-wallet | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | setup [--project <dir>] | init | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
 const TEAM_SIGN_USAGE = [
   'usage: leeway-mcp team sign [--entry <ledger entry>]',
   '  owner only, in your own terminal: when the team roster chain does not verify (`leeway-mcp team log`, `doctor`), records',
@@ -194,7 +196,7 @@ const sessionUsage = () => [
   ...(teamGrantsEnabled() ? TEAM_GRANT_USAGE.session.split(' | ').map((a) => `       leeway-mcp ${a}`) : []),
   `merchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`,
 ].join('\n');
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -226,7 +228,8 @@ if (configErrors.length && !verifyOnly && !['doctor', 'setup', 'init', 'help', '
 const SERVER_CMDS = ['stdio', 'http', 'proxy', 'firewall', 'gateway'];
 // `mandate` (issue signs, revoke takes authority away; `mandate verify` stays verifyOnly) and `upstream` (add and remove sign
 // upstreams.json) sign with the owner key: the anchored one, like the other owner commands
-const OWNER_STATE_CLI = ['approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
+// `key` (export and remove ask the owner: the anchored owner key)
+const OWNER_STATE_CLI = ['key', 'approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
 let ownerEval = null;
 if (SERVER_CMDS.includes(cmd)) {
   // read only here: a server that then refuses to start on its own settings writes nothing (hands-on re-review P3-3);
@@ -511,12 +514,24 @@ async function teamGrantCli(subject, sub, server) {
 
 switch (cmd) {
   case 'init-wallet': {
-    const w = initWallet();
+    let w;
+    try { w = initWallet(); } catch (e) { console.error(`init-wallet: ${e.message}`); process.exitCode = 1; break; }
     console.log(w.created ? 'Created a new agent wallet.' : 'An agent wallet already exists.');
     console.log(`  address   ${w.address}`);
-    console.log(`  key file  ${w.keyFile}  (keep it private; it never leaves this machine)`);
+    if (w.keyStore) console.log(`  key       in the OS keystore: ${w.keyStore} (no plain key file; \`leeway-mcp key status\`)`);
+    else console.log(`  key file  ${w.keyFile}  (keep it private; it never leaves this machine)`);
     console.log(`  executes  ${execution.chains.join(', ') || 'nowhere'}  (LEEWAY_EXECUTION_CHAINS)`);
     console.log('\nFund it with a small amount only. For testing use Base Sepolia ETH and USDC from a faucet.');
+    break;
+  }
+  case 'key': {
+    // the agent key in the OS keystore (keycli.js): export and remove are owner actions, asked in a terminal
+    const confirm = async (what, word) => {
+      if (ownerKeyConfigured()) { unlockOwnerKey(await promptPassphrase(`Owner passphrase (${what}): `)); return; }
+      ownerGate(what);
+      if ((await promptPassphrase(`Type ${word} to ${what}: `)).trim() !== word) throw new Error('not confirmed: nothing was changed');
+    };
+    process.exitCode = await (await import('./keycli.js')).runKeyCli(argv.slice(1), { keyFile, keyStore, confirm });
     break;
   }
   case 'approvals': {

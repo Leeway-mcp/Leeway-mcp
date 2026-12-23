@@ -4,7 +4,7 @@
 // It is therefore UNTRUSTED by default and can only make Leeway stricter:
 //   - trust anchors never come from it: LEEWAY_OWNER_PUBKEY / LEEWAY_OWNER_KEY_FILE there stop the server
 //   - related keys follow the environment as a group: if the environment sets any key of a group
-//     (profile / tool list, ledger and state paths, agent key, Telegram), the file's keys of that group
+//     (profile / tool list, ledger and state paths, agent key and its store, Telegram), the file's keys of that group
 //     are ignored, so the file cannot add LEEWAY_TOOLS next to an env LEEWAY_PROFILE, for example
 //   - numeric limits (session duration, daily session cap and intent mandate caps included) become min(environment or default, file); spend
 //     radar thresholds tighten the same way (lower fires sooner; window, pause, alert rate and look-back only go up, and
@@ -147,7 +147,7 @@ export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
   ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE'],
   ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS', 'LEEWAY_INTENTS', 'LEEWAY_IDEMPOTENCY', 'LEEWAY_PAID_MCP_PINS'],
-  ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE'],
+  ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_AGENT_KEY_STORE'],
   ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'],
   // 0.8 on-chain limits: whose wallet funds the agent, on which chain, through which RPC and signing page
   ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_CHAIN', 'LEEWAY_SP_TOKEN', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_FILE', 'LEEWAY_SP_RPC', 'LEEWAY_SP_PERMIT_URL', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_ALLOW_EOA'],
@@ -243,7 +243,7 @@ const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
  */
 export const KNOWN_KEYS = new Set([
   'LEEWAY_ACCOUNT', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_AGENT_KEY',
-  'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_ALLOWLIST', 'LEEWAY_APPROVALS', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN',
+  'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_AGENT_KEY_STORE', 'LEEWAY_ALLOWLIST', 'LEEWAY_APPROVALS', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN',
   'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_BUNDLER_URL', 'LEEWAY_CONFIG', 'LEEWAY_CONTRACT_ALLOWLIST',
   'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_DENYLIST', 'LEEWAY_EQ_FEED_MAX_AGE_S', 'LEEWAY_EQ_MARKET_HOURS_ONLY',
   'LEEWAY_EQ_MAX_POSITION_USD', 'LEEWAY_EQ_MAX_TRADE_USD', 'LEEWAY_EQ_PARITY_BAND_PCT', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS',

@@ -1,24 +1,26 @@
-// The key on this machine (LEEWAY_AGENT_KEY or the key file), as a signer.
+// The key on this machine (LEEWAY_AGENT_KEY, the key file, or the OS keystore with LEEWAY_AGENT_KEY_STORE=os), as a signer.
 //   localSigner  LEEWAY_SIGNER=local: wallet.js signs and broadcasts plain transactions (the 0.7 path, unchanged)
 //   smartSigner  LEEWAY_SIGNER=smart (or LEEWAY_ACCOUNT=smart): wallet.js sends ERC-4337 user operations (atomic batches)
 //   localKeySigner  the same key as the Safe delegate or proposer (LEEWAY_SAFE_KEY_SIGNER=local)
-import { loadAccount, sendTransaction as walletSendTransaction, sendCalls as walletSendCalls, smartAccount } from '../wallet.js';
+import { loadAccount, sendTransaction as walletSendTransaction, sendCalls as walletSendCalls, smartAccount, NO_WALLET } from '../wallet.js';
 import { signerError, prepareTransaction, broadcast, receiptOf, sendSequentially } from './common.js';
 
-const NO_KEY = 'no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount';
+const NO_KEY = NO_WALLET;
 function key() {
-  const a = loadAccount();
+  // LEEWAY_AGENT_KEY_STORE=os: a keystore that cannot be reached means nothing was signed or sent
+  let a;
+  try { a = loadAccount(); } catch (e) { throw signerError(`the agent key cannot be loaded: ${e.message}`, 'not_sent'); }
   if (!a) throw signerError(NO_KEY, 'not_sent');
   return a;
 }
-const keyInfo = () => { const a = loadAccount(); return a ? { address: a.address, key_source: a.keySource } : { address: null }; };
+const keyInfo = () => { let a = null; try { a = loadAccount(); } catch { /* shown as no address */ } return a ? { address: a.address, key_source: a.keySource } : { address: null }; };
 
 export function localSigner(d) {
   const s = {
     name: 'local',
     capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential', swaps: true, x402: true, mpp: true, transfersOnly: false, proposes: false },
     describe: () => ({ signer: 'local', ...keyInfo() }),
-    configured: () => Boolean(loadAccount()),
+    configured: () => { try { return Boolean(loadAccount()); } catch { return false; } },
     getAddress: async () => key().address,
     async signTransaction(chain, call) { const a = key(); return a.signTransaction(await prepareTransaction(d.rpc, chain, { from: a.address, ...call })); },
     sendTransaction: (chain, call) => walletSendTransaction(chain, call),
@@ -35,7 +37,7 @@ export function smartSigner() {
     name: 'smart',
     capabilities: { sendTransaction: true, signTransaction: false, signTypedData: true, batch: 'atomic', swaps: true, x402: true, mpp: true, transfersOnly: false, proposes: false },
     describe: () => ({ signer: 'smart', owner: keyInfo().address, key_source: keyInfo().key_source, smart_account: 'Coinbase Smart Wallet (ERC-4337)' }),
-    configured: () => Boolean(loadAccount()),
+    configured: () => { try { return Boolean(loadAccount()); } catch { return false; } },
     getAddress: async (chain) => (await smartAccount(chain)).address,
     async sendTransaction(chain, call) { return (await walletSendCalls(chain, [call]))[0]; },
     sendCalls: walletSendCalls,
@@ -52,7 +54,7 @@ export function localKeySigner(d) {
     name: 'local',
     capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential' },
     describe: () => ({ signer: 'local', ...keyInfo() }),
-    configured: () => Boolean(loadAccount()),
+    configured: () => { try { return Boolean(loadAccount()); } catch { return false; } },
     getAddress: async () => key().address,
     async signTransaction(chain, call) { const a = key(); return a.signTransaction(await prepareTransaction(d.rpc, chain, { from: a.address, ...call })); },
     async sendTransaction(chain, call) {

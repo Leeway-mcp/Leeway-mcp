@@ -15,7 +15,7 @@
 // Errors carry `broadcast` ('not_sent' | 'maybe') so the executor releases a reservation only when nothing can have
 // reached the network.
 import * as data from '../data.js';
-import { execution, executionOffText, loadAccount } from '../wallet.js';
+import { execution, executionOffText, loadAccount, NO_WALLET } from '../wallet.js';
 import { signerConfig, usesLocalKey } from './config.js';
 import { localSigner, smartSigner, localKeySigner } from './local.js';
 import { privySigner } from './privy.js';
@@ -118,7 +118,12 @@ export const signerFor = (ctx) => {
 export function signerProblem(signer) {
   const cfg = signer.cfg ?? { errors: [] };
   if (cfg.errors?.length) return `the signer configuration is invalid: ${cfg.errors[0]}`;
-  if (usesLocalKey(cfg) && !loadAccount()) return 'no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount';
+  if (usesLocalKey(cfg)) {
+    // LEEWAY_AGENT_KEY_STORE=os: a keystore that cannot be reached is the problem (nothing falls back to a plain file)
+    let a;
+    try { a = loadAccount(); } catch (e) { return `the agent key cannot be loaded: ${e.message}`; }
+    if (!a) return NO_WALLET;
+  }
   return null;
 }
 /** True when a signer is configured (read-only mode otherwise). */

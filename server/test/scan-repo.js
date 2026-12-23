@@ -161,7 +161,7 @@ check('parseEnvFile: export, quotes, trailing comment', (() => { const e = core.
 check('redact: also the JSON-escaped form of a secret with a quote and a backslash', !core.redact(JSON.stringify({ v: S.quoted }), [S.quoted]).includes(S.quoted.slice(3, 15)));
 check('sarifText: no line break, no unescaped [..](..), no < >, no bidi', (() => { const t = sarifText(evilName); return !/[\n\r‮]/.test(t) && !/(?<!\\)\[[^\]]*(?<!\\)\]\(/.test(t) && !/[<>]/.test(t) && t.includes('\\[click\\]'); })());
 check('sarifUri: forward slashes, each segment percent-encoded', sarifUri('a b/[id]/x#y%.ts') === 'a%20b/%5Bid%5D/x%23y%25.ts');
-const RULE_IDS = ['LW001', 'LW002', 'LW003', 'LW004', 'LW101', 'LW102', 'LW103', 'LW104', 'LW105', 'LW201', 'LW202', 'LW301', 'LW401', 'LW402', 'LW403', 'LW404', 'LW405', 'LW900'];
+const RULE_IDS = ['LW001', 'LW002', 'LW003', 'LW004', 'LW101', 'LW102', 'LW103', 'LW104', 'LW105', 'LW201', 'LW202', 'LW301', 'LW401', 'LW402', 'LW403', 'LW404', 'LW405', 'LW406', 'LW900'];
 check('rule ids are the documented, stable list (an id is never renamed or reused)', JSON.stringify(RULES.map((r) => r.id)) === JSON.stringify(RULE_IDS));
 const scanMd = fs.readFileSync(path.join(here, '..', '..', 'docs', 'SCAN.md'), 'utf8');
 check('every SARIF rule has its own heading in docs/SCAN.md, exactly "### LWnnn" (GitHub anchor #lwnnn, the help link target)', SARIF_RULES.every((r) => new RegExp(`^### ${r.id}$`, 'm').test(scanMd)), SARIF_RULES.filter((r) => !new RegExp(`^### ${r.id}$`, 'm').test(scanMd)).map((r) => r.id).join(','));
