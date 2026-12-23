@@ -2627,11 +2627,18 @@ export function record(args) {
     sentHere.delete(claim);
     return out;
   } catch (e) {
-    if (e?.code !== 'ELOCKBUSY') { if (sentHere.has(claim)) sentHere.set(claim, 'unrecorded'); throw e; }
-    // record() runs after the money moved: a busy lock never loses it (red team AE). The spend goes to the journal
-    const out = journalSpend(spec);
-    sentHere.delete(claim);
-    return out;
+    // record() runs after the money moved: neither a busy lock (red team AE) nor a ledger that cannot be written now (a
+    // disk error, a full disk, a file another program holds: Round 1, report 37) loses it. The spend goes to the journal,
+    // where it counts until the next lock holder moves it into the ledger. Only when the journal cannot be written
+    // either does record() throw (a sent reservation then keeps counting and becomes the spend later: markSent).
+    try {
+      const out = journalSpend(spec);
+      sentHere.delete(claim);
+      return out;
+    } catch {
+      if (sentHere.has(claim)) sentHere.set(claim, 'unrecorded');
+      throw e;
+    }
   }
 }
 // Appends a spend (record's fields, prepared) and drops its reservation. Callers hold the ledger lock.
