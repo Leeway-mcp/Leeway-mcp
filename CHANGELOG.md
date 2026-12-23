@@ -10,6 +10,9 @@
 - **`setup` exits 1 when it is not done:** when its closing `doctor` finds a problem (✗), the owner key is not pinned in any client config, or no owner key is pinned at all. It says why on its last line. Before, it exited 0 in every case.
 - **`resume` with an owner key on probation refuses before it asks for the passphrase**, as `key export` and `key remove` do. It exits 1 with the probation reason, also without a terminal.
 
+**Fixed**
+- **Windows: `key export --to-file` gives the plain key file an owner-only ACL** (inheritance removed, full control for your Windows user only, set with the Windows folder's `icacls`) before the key is written into it. Before, the file inherited its folder's ACL, which on a second drive let Authenticated Users modify it. When the ACL cannot be set, nothing is written and the empty file is removed.
+
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
 Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). 1.9.0 is the first npm release after 1.5.x: it carries the work prepared as 1.6.0, 1.7.0 and 1.8.0 (never published on their own) and adds the owner-first setup, the stop switch, watch, agent self-stop, the circuit breaker, the allowance watchdog and alerts, the OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.

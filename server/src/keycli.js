@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   createKeystore, keystoreStatus, storeKeystoreKey, readKeystoreKey, removeKeystoreKey, keyFromFileBytes, wipeFile,
-  readMeta, metaFileFor, KEYSTORE_ENV, KEYSTORE_DOCS,
+  readMeta, metaFileFor, KEYSTORE_ENV, KEYSTORE_DOCS, ownerOnlyAcl,
 } from './keystore.js';
 
 export const KEY_USAGE = 'key status [--json] | key import --from-file <path> [--delete-source] | key export --to-file <path> | key remove';
@@ -41,7 +41,7 @@ export async function runKeyCli(args, o) {
   try {
     if (sub === 'status') return status({ keyFile, keyStore, env, ks, json: flag('json'), out });
     if (sub === 'import') return importKey({ keyFile, keyStore, ks, from: opt('from-file'), del: flag('delete-source'), out, err });
-    if (sub === 'export') return await exportKey({ keyFile, ks, to: opt('to-file'), confirm, out, err });
+    if (sub === 'export') return await exportKey({ keyFile, ks, to: opt('to-file'), confirm, out, err, platform: o.platform ?? process.platform, acl: o.acl ?? ownerOnlyAcl });
     if (sub === 'remove') return await removeKey({ keyFile, ks, confirm, out, err });
     err(`unknown key command "${String(sub).replace(/[^\x20-\x7e]/g, '?').slice(0, 40)}"\n${keyUsage()}`);
     return 2;
@@ -105,8 +105,8 @@ function importKey({ keyFile, keyStore, ks, from, del, out, err }) {
   return 0;
 }
 
-async function exportKey({ keyFile, ks, to, confirm, out, err }) {
-  if (!to) throw new Error('--to-file <path> is required (a new file: an existing one is never overwritten)');
+async function exportKey({ keyFile, ks, to, confirm, out, err, platform, acl }) {
+  if (!to) throw usageError('--to-file <path> is required (a new file: an existing one is never overwritten)');
   const dst = path.resolve(to);
   if (fs.existsSync(dst)) throw new Error(`${dst} exists: name a new file`);
   const meta = readMeta(metaFileFor(keyFile));
@@ -116,8 +116,23 @@ async function exportKey({ keyFile, ks, to, confirm, out, err }) {
   const r = readKeystoreKey({ keyFile, ks });
   if (!r) throw new Error('no agent key in the OS keystore for this folder');
   const doc = Buffer.from(`${JSON.stringify({ privateKey: r.hex, address: r.address, exportedAt: new Date().toISOString(), note: 'Leeway agent key exported from the OS keystore: plain text. Import it with `leeway-mcp key import --from-file <this file> --delete-source`, then delete this file.' }, null, 2)}\n`);
-  try { fs.writeFileSync(dst, doc, { mode: 0o600, flag: 'wx' }); } finally { doc.fill(0); }
-  out(`Wrote the agent key of ${r.address} to ${dst} (plain text, readable by your OS user only where the OS honours file modes).`);
+  // the file is created empty (wx: never over an existing one), made readable by this user only, and only then gets the key.
+  // On Windows the mode is ignored and the file would inherit the folder's ACL: an owner-only ACL first (F, hands-on review
+  // 1.9.0); when that cannot be set the empty file is removed and nothing is written
+  let fd;
+  try {
+    fd = fs.openSync(dst, 'wx', 0o600);
+    if (platform === 'win32') {
+      const a = acl(dst);
+      if (!a.ok) throw new Error(`${dst} could not be made readable by your Windows user only (${a.why}): the key was not written, and the empty file is removed`);
+    }
+    fs.writeSync(fd, doc);
+    fs.fsyncSync(fd);
+  } catch (e) {
+    if (fd != null) { try { fs.closeSync(fd); } catch { /* closed */ } fd = null; try { fs.rmSync(dst, { force: true }); } catch { /* gone */ } }
+    throw e;
+  } finally { if (fd != null) fs.closeSync(fd); doc.fill(0); }
+  out(`Wrote the agent key of ${r.address} to ${dst} (plain text, readable by your OS user only: ${platform === 'win32' ? 'an owner-only ACL' : 'mode 0600'}).`);
   out('Move it where you need it, import it there, and delete this file.');
   return 0;
 }
