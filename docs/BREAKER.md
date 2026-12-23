@@ -1,0 +1,157 @@
+# Circuit breaker: Leeway pulls the stop switch by itself
+
+> In development on the `feat/next-breaker` branch (built on the stop switch, [STOP.md](STOP.md)). Not on npm yet.
+> Off by default: whether it should be on by default, and at which thresholds, is an owner decision (below).
+
+If money leaves faster than you expect, or the agent keeps failing or being refused, Leeway stops every spend on its
+own, the same way `leeway-mcp stop` does, and tells you. Nothing resumes by itself: only you lift it.
+
+```bash
+LEEWAY_BREAKER=on        # in the MCP client config env (or leeway.env / config.env: a config file can only turn it on)
+leeway-mcp doctor        # "circuit breaker  on: stops spending at >50% of the daily limit in 15 min · ..."
+leeway-mcp stop --status # after a trip: STOPPED ... by breaker (circuit breaker: $5.50 paid in 15 min, above $5.00 ...)
+leeway-mcp resume        # owner only, as for every stop
+```
+
+## What trips it
+
+Four signals, each read from the hash-chained ledger. The first one over its threshold trips the breaker.
+
+| Signal | Trips when | Recommended | Why this signal |
+|---|---|---|---|
+| `outflow` | more than `LEEWAY_BREAKER_OUTFLOW_PCT` % of the daily limit (or `LEEWAY_BREAKER_OUTFLOW_USD`, whichever is lower) is paid within `LEEWAY_BREAKER_OUTFLOW_MIN` minutes | 50 % in 15 min | The loss rate itself. The daily limit is what you allow in a whole day; half of it in a quarter hour is a burn about 48 times faster than an even day, which is what a looping or hijacked agent looks like. Counts what the agent spent without your one-by-one approval: on its own (micro-allowance) and under a grant, session or mandate. A spend you approved yourself is not counted: you saw it. |
+| `failed_payments` | `LEEWAY_BREAKER_FAILED_PAYMENTS` paid requests (x402 or MPP) to one merchant whose authorization was sent but the merchant failed (HTTP error, redirect, no answer), within `LEEWAY_BREAKER_FAILED_PAYMENTS_MIN` minutes | 3 in 30 min | A merchant that takes signed authorizations and returns errors can still settle each one: money out, nothing delivered. One failure is an outage; three at one merchant is a broken or hostile merchant. Counted inside the window: successful payments in between do not reset the count. Failures at different merchants are counted apart. |
+| `new_payees` | `LEEWAY_BREAKER_NEW_PAYEES` paid spends to counterparties never paid before in this ledger, that the agent chose on its own, within `LEEWAY_BREAKER_NEW_PAYEES_MIN` minutes | 3 in 60 min | The drain pattern: an injected instruction sends small amounts, each under every limit, to fresh addresses or merchants. Not counted: a counterparty an owner approval, a grant, a session or a mandate named, or one in your allowlist or counterparty budgets. Only a paid (above $0) or owner-covered spend makes a counterparty "paid before": a $0 entry never does, so the agent cannot seed fresh addresses first. |
+| `denials` | `LEEWAY_BREAKER_DENIALS` refused attempts within `LEEWAY_BREAKER_DENIALS_MIN` minutes | 15 in 10 min | An agent hammering the limits (looping, or probing them after a prompt injection). Spend radar's `denial_burst` alerts at 5 in 10 minutes; the breaker blocks, so it waits for three times the evidence. Counted inside the window: paid spends in between do not reset the count. Refusals caused by a stop are not counted. |
+
+`LEEWAY_BREAKER_SIGNALS` narrows which signals may trip it (default: all four), for example
+`LEEWAY_BREAKER_SIGNALS=outflow,failed_payments` for an agent whose job is paying many new x402 endpoints.
+
+Not chosen, and why:
+
+- **A streak of reverted on-chain transactions.** The ledger does not record a reverted transaction as a spend (the
+  claim is released: nothing moved), so there is nothing to count without adding a new entry to the signing path, and
+  a revert costs gas, not the amount. The paid-but-failed payment above is the failure that loses money.
+- **Approval requests in a row.** Each one already reaches you, and nothing is spent until you approve.
+- **Spend radar rules** (`spend_spike` compares a day with the 7-day median; the others are one-off notices). Radar
+  reports; the breaker needs signals that are both fast and rare in normal work.
+
+## What happens when it trips
+
+1. Right after the spend or refusal that crossed the threshold, in the same ledger lock, Leeway writes a `spend_stop`
+   entry `by: "breaker"` with the reason (`circuit breaker: <what crossed which threshold>`) and
+   `breaker: { signal, evidence }` (the ledger seq numbers that counted, up to ten). It is the stop switch's own entry:
+   no new mechanism, nothing new to trust, and it is copied outside the state folder like any stop.
+2. Every Leeway process on that ledger refuses every spend at its next decision (MCP server, HTTP, Firewall, MCP
+   gateway), exactly as after `leeway-mcp stop` (revokes still pass). The spend that crossed the threshold went
+   through: the breaker reacts to the rate, the limits still cap each spend.
+3. The process that wrote the stop sends one message to every owner channel (the Telegram owner chat, Slack, Discord,
+   email, the approval webhook with `type: "spend_stop"`, `by: "breaker"`): the reason, the signal, the evidence
+   seqs and how to resume.
+4. `leeway-mcp stop --status`, `doctor` (the ✗ stop switch row), Telegram `/status` and `my_budget.stopped` show it
+   as a stop by `breaker`. A restart changes nothing: the stop is in the ledger.
+
+## Resuming
+
+Only the owner resumes, exactly as for any stop: `leeway-mcp resume` signed with the owner key, or `/resume` in the
+Telegram owner chat (see [STOP.md](STOP.md#who-can-resume)). The agent cannot: an unsigned or forged resume counts for
+nothing, and also does not reset the breaker. After your resume of a breaker stop, only what happens after it counts:
+the evidence you already saw in its message does not trip it again, new evidence does. A resume of another stop (one
+you or the agent pulled with `leeway-mcp stop` or `spend_stop`) forgets nothing: the breaker's message never showed you
+that evidence, so it still counts (an agent cannot stop itself and ask you to resume to wipe its own record).
+
+## How it works (and what it costs)
+
+- The ledger cache in `policy.js` reads every entry once, as it is appended by this or another process. With the
+  breaker on, each spend and refusal is also folded into per-minute buckets (`src/breaker.js`): an amount or a count and
+  a few evidence seqs per minute, plus a list of first-time payees. Every process sees the same window, including the
+  other processes' entries. Nothing is kept while it is off.
+- Buckets only age out (after 25 hours); nothing is pushed out by count, so a flood of dust spends cannot evict the
+  evidence of a large one. Windows are counted in whole minutes and rounded up: a minute that overlaps the window counts,
+  so a window is never shorter than its setting.
+- The check runs only after this process writes a spend or a refusal, under the ledger lock it already holds, and reads
+  only the buckets inside the windows. No ledger scan, no extra file read, no network call, no signing path: the only
+  thing the breaker can do is write a stop.
+- A spend written late (a hold that lapsed and is booked as spent afterwards, or a spend journalled while the lock was
+  busy) keeps its own time and gets `bookedAt`, the time it was written. The breaker counts it at the later of the two,
+  so a late booking cannot fall outside the window it belongs to.
+- A failed payment is read from the entry's `outcome: "failed"`, which `execute.js` sets from the protocol result (HTTP
+  status, redirect, no answer). It is never read from text: a merchant that answers 200 and puts "unconfirmed" in its
+  receipt is a successful payment, not a failure.
+- Nothing is written while a stop is in force, so refusals during a stop never stack up stops.
+
+## Settings
+
+| Setting | Default | Range | In an untrusted config file |
+|---|---|---|---|
+| `LEEWAY_BREAKER` | `off` | `on`, `off` | can only turn it on |
+| `LEEWAY_BREAKER_SIGNALS` | all four | `outflow`, `failed_payments`, `new_payees`, `denials`, `all` | can only add signals to a list the environment set |
+| `LEEWAY_BREAKER_OUTFLOW_PCT` | `50` | 1 to 100 | only lower |
+| `LEEWAY_BREAKER_OUTFLOW_USD` | none | above 0 | only lower (below the daily limit) |
+| `LEEWAY_BREAKER_OUTFLOW_MIN` | `15` | 1 to 1440 | only longer |
+| `LEEWAY_BREAKER_FAILED_PAYMENTS` | `3` | 1 to 2000 | only lower |
+| `LEEWAY_BREAKER_FAILED_PAYMENTS_MIN` | `30` | 1 to 1440 | only longer |
+| `LEEWAY_BREAKER_NEW_PAYEES` | `3` | 1 to 2000 | only lower |
+| `LEEWAY_BREAKER_NEW_PAYEES_MIN` | `60` | 1 to 1440 | only longer |
+| `LEEWAY_BREAKER_DENIALS` | `15` | 2 to 2000 | only lower |
+| `LEEWAY_BREAKER_DENIALS_MIN` | `10` | 1 to 1440 | only longer |
+
+An invalid value stops the server from starting (`doctor` names it), including a count above 2,000: a threshold the
+breaker could never reach would leave it silently off. The outflow share is of the global daily limit
+(`LEEWAY_DAILY_LIMIT_USD`).
+
+### Multi-agent mode
+
+With several agents on one Leeway (multi-agent mode), refusals and failed payments are counted per agent: one agent's 15
+refusals trip it, 8 refusals each by two agents do not. Otherwise one agent (or one prompt-injected tool) being refused
+on purpose could stop every other agent's spending. Outflow and first-time payees stay global: money that leaves is the
+owner's whatever agent spent it. A trip still stops all spending, for every agent (the stop switch has no per-agent
+stop), and the reason names the agent (`... by agent intern`). In single-agent mode an agent label on an entry changes
+nothing: everything is counted together. This is the default; whether to change it is an owner decision (below).
+
+## Limits
+
+- **It is a setting in the agent's reach.** An agent with a shell that can edit the MCP client config can set
+  `LEEWAY_BREAKER=off` for the next start, as it can change any environment limit; a config file it writes can only turn
+  the breaker on or tighten it. A stop the breaker already wrote stays until the owner resumes, whatever the settings
+  say later. Isolation ([ISOLATION.md](ISOLATION.md)) is what puts the settings out of its reach.
+- **The process that trips it sends the message.** A server process (stdio, HTTP, Firewall, gateway) does. If a CLI
+  command wrote the spend or refusal that tripped it, the stop holds but no message is sent; `doctor` and
+  `stop --status` show it.
+- **It reacts to what already happened.** The spend that crossed the threshold is paid; what was signed before the stop
+  is not called back ([STOP.md](STOP.md#limits)). The per-transaction, daily and counterparty limits still bound each
+  spend; the breaker bounds how fast the rest can go.
+- **`failed_payments` only sees merchants that admit failure.** A merchant that answers 200 with junk is a successful
+  payment to Leeway; `outflow` and the limits still bound what it can take.
+- **Concurrent payments.** Payments decided at the same moment are all decided before any is recorded, so a burst of N
+  parallel payments trips it after all N are signed. The daily limit (which counts open holds) still bounds the burst.
+- **Windows use the server clock.** Leeway versions without the breaker ignore it, and versions without the stop switch
+  ignore the stop it writes ([STOP.md](STOP.md#limits)).
+
+## Owner decisions
+
+1. On by default, or opt-in (today: off, `LEEWAY_BREAKER=off`).
+2. The default thresholds (today the recommended ones above: 50 % of the daily limit in 15 min, 3 failed paid requests
+   to one merchant in 30 min, 3 first-time payees in 60 min, 15 refusals in 10 min).
+3. Multi-agent counting (today: refusals and failed payments per agent, outflow and first-time payees global, a trip
+   stops everyone). The alternatives: everything global (one agent can freeze the rest by being refused), or a
+   per-agent stop (needs a per-agent stop switch, not built).
+4. Whether a spend radar rule may also pull the stop (the roadmap sketch's `LEEWAY_RADAR_STOP_ON`). Not built: radar
+   runs after the write, in server processes with radar on, while the breaker runs in the writing process under the
+   ledger lock, so the very next decision anywhere is refused.
+
+## Tests
+
+`server/test/breaker.js` (offline, every state path, HOME and the OS state folders in a scratch folder; Telegram is a
+mock): each signal trips it (outflow through `record`, failed payments through real x402 payments to a local merchant
+that answers 500, first-time payees, refusals), just below each threshold does not (and a paid spend in between does
+not reset a count), the next payment is blocked, a fresh process and a process with the breaker off both see the stop, the evidence
+from before a resume does not trip it again, off never trips, a narrowed signal list is honoured, two processes add up
+to one trip, an owner key makes the agent's and a hand-written resume count for nothing while the signed one lifts it,
+the owner gets exactly one Telegram message, the settings and the config-file rules.
+
+`server/test/redteam-breaker-r1.js` replays the red team R1 bypasses, each in a fresh process on its own scratch state:
+$0 entries seeding payees, small successes between refusals and between failed payments, 2,000 dust spends between two
+large ones, thresholds above 2,000, per-agent counting in multi-agent mode, "unconfirmed" in a merchant's 200 receipt
+(through real x402 payments to a local merchant), a lapsed hold booked 20 minutes late, and a resume of a non-breaker
+stop that must not forget the outflow before it.

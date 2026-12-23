@@ -26,6 +26,7 @@ import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
 import { readAnchors, writeHwm, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
 import { forEachLedgerLine } from './ledgerscan.js';
 import { onProbation, probationBinds, probationTeamProblem } from './probation.js';
+import { breakerConfig, newBreakerState, breakerFold, breakerTrip } from './breaker.js';
 import { isSolanaAddress } from './hosts-core.js';
 
 const env = process.env;
@@ -354,7 +355,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -696,6 +697,9 @@ function ingest(c, line, off = 0, end = 0) {
       // owner trust facts (1.9.0, ownertrust.js): read from verified lines only, so a line appended by hand without a
       // valid chain hash never counts
       else if (OWNER_TRUST_KINDS.has(e.kind)) noteOwnerTrust(c, e);
+      // the loss-rate circuit breaker's rolling windows (breaker.js): spends and refusals of the verified chain, every
+      // process's, each folded once here; nothing is kept while the breaker is off
+      if (breakerConfig.enabled) breakerFold(c.brk, e);
     }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -1118,6 +1122,7 @@ function appendEntry(body) {
   if (typeof entry.valueUsd === 'number' && !badAmount(entry)) { const t = Date.parse(entry.at); if (Number.isFinite(t)) for (const a of new Set([undefined, entry.agentId ?? null])) stateSeen(after, t, [], a); }
   for (const fn of appendListeners) { try { fn(entry); } catch { /* a listener never breaks a write */ } }
   otelNoteLedger(entry); // OpenTelemetry (otel.js, opt-in): returns at once when the export is off, never throws
+  breakerAfter(after, entry);
   return entry;
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
@@ -1487,8 +1492,8 @@ const cpExact = (v, counterparty = v) => { const s = typeof v === 'string' ? v.t
 const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX * 2 ? s.slice(0, MEMO_MAX * 2) : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MEMO_MAX); };
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, counterpartyExact, memo, grant, session, mandate, mandateDigest, rail, payee, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, reservation, reservationFinal }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), ...(mandate && typeof mandateDigest === 'string' && /^[0-9a-f]{64}$/.test(mandateDigest) && { mandateDigest }), ...(mandate && typeof rail === 'string' && rail && { rail: rail.slice(0, 16) }), ...(mandate && typeof payee === 'string' && payee && { payee: payee.slice(0, 260) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), ...((v) => v && { counterpartyExact: v })(cpExact(counterpartyExact, counterparty) ?? cpExact(counterparty)), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(RESERVATION_RE.test(String(reservation ?? '')) && { reservation: String(reservation), reservationFinal: reservationFinal !== false }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
+function append({ at, valueUsd, counterparty, counterpartyExact, memo, grant, session, mandate, mandateDigest, rail, payee, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, reservation, reservationFinal, bookedAt }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), ...(mandate && typeof mandateDigest === 'string' && /^[0-9a-f]{64}$/.test(mandateDigest) && { mandateDigest }), ...(mandate && typeof rail === 'string' && rail && { rail: rail.slice(0, 16) }), ...(mandate && typeof payee === 'string' && payee && { payee: payee.slice(0, 260) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), ...((v) => v && { counterpartyExact: v })(cpExact(counterpartyExact, counterparty) ?? cpExact(counterparty)), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(RESERVATION_RE.test(String(reservation ?? '')) && { reservation: String(reservation), reservationFinal: reservationFinal !== false }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }), ...(typeof bookedAt === 'string' && Number.isFinite(Date.parse(bookedAt)) && { bookedAt }) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -1593,6 +1598,9 @@ function cleanMeta(m) {
   if (out.tool === 'mpp' && typeof m.nonce === 'string' && /^0x[0-9a-f]{64}$/.test(m.nonce)) out.nonce = m.nonce;
   if (out.tool === 'mpp' && Number.isSafeInteger(m.validUntil) && m.validUntil > 0) out.validUntil = m.validUntil;
   if (out.tool === 'mpp' && ['confirmed_onchain', 'unconfirmed', 'unknown'].includes(m.settlement)) out.settlement = m.settlement;
+  // x402 / MPP: the authorization was sent and the merchant failed (HTTP error, redirect, no answer), from the protocol
+  // result in execute.js, never from merchant text: the circuit breaker's failed_payments signal reads it
+  if ((out.tool === 'x402' || out.tool === 'mpp') && m.outcome === 'failed') out.outcome = 'failed';
   if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
   // x402 / MPP: the address the merchant named to receive the payment. The look-alike check knows it like a counterparty:
   // when an owner approval covered the spend, or once it is paid at least $0.01 on two different UTC days (rememberCounterparty)
@@ -2066,28 +2074,63 @@ export const stopReason = (s) => `spending is stopped (${s.by} at ${String(s.sin
  */
 export const stopExempt = (action) => { const a = normAction(action && typeof action === 'object' ? action : {}); return a.type === 'revoke' && !(a.approvals > 0); };
 /** Records a stop (anyone may: it only tightens). `minutes` > 0 makes it lift itself. Returns the entry's seq, hash and times. */
-export function stopSpending({ by = 'cli', reason = '', minutes = null, tg = null } = {}, now = Date.now()) {
+export function stopSpending(opts = {}, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    return stopLocked(opts, now);
+  });
+}
+// stopSpending under the ledger lock (the circuit breaker writes its stop from appendEntry, where the lock is held).
+// `breaker`: the signal that tripped and its evidence (ledger seqs), kept in the entry
+function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, breaker = null } = {}, now = Date.now()) {
   const who = STOP_BY_RE.test(String(by)) ? String(by) : 'unknown';
   const why = stopText(reason, STOP_REASON_MAX);
   // never in the future (red team R2 I-3: a stop dated a year ahead made every /resume "sent before the stop")
   const t = Math.min(new Date(now).getTime(), Date.now());
   const at = new Date(t).toISOString();
   const until = Number(minutes) > 0 ? new Date(t + Math.min(Number(minutes), 366 * 24 * 60) * 60_000).toISOString() : null;
-  return withLock(() => {
-    if (!sync().lines) importLegacy();
-    const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, 'stop') });
-    // the stop in force, outside the state folder too (a verified resume clears it). A later stop replaces it unless it
-    // ends sooner: a stop already over, or a timed one while the copy holds one in force that lasts as long or longer, never
-    // replaces it (red team R2-8)
-    if (HWM_ON) {
-      const clock = Date.now();
-      const cur = stopCopies().filter((x) => !(x.until && clock >= Date.parse(x.until)));
-      const over = until && clock >= Date.parse(until);
-      const outlasted = until && cur.some((x) => !x.until || Date.parse(x.until) >= Date.parse(until));
-      if (!over && !outlasted) writeStopCopies(logFile, { seq: e.seq, hash: e.hash, at, by: who, reason: why, until });
-    }
-    return { seq: e.seq, hash: e.hash, at, until, by: who, reason: why };
-  });
+  const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, 'stop'), ...(breaker && { breaker }) });
+  // the stop in force, outside the state folder too (a verified resume clears it). A later stop replaces it unless it
+  // ends sooner: a stop already over, or a timed one while the copy holds one in force that lasts as long or longer, never
+  // replaces it (red team R2-8)
+  if (HWM_ON) {
+    const clock = Date.now();
+    const cur = stopCopies().filter((x) => !(x.until && clock >= Date.parse(x.until)));
+    const over = until && clock >= Date.parse(until);
+    const outlasted = until && cur.some((x) => !x.until || Date.parse(x.until) >= Date.parse(until));
+    if (!over && !outlasted) writeStopCopies(logFile, { seq: e.seq, hash: e.hash, at, by: who, reason: why, until });
+  }
+  return { seq: e.seq, hash: e.hash, at, until, by: who, reason: why };
+}
+/*
+ * The loss-rate circuit breaker (breaker.js, docs/BREAKER.md, LEEWAY_BREAKER=on): after a spend or a refusal this process
+ * wrote, under the ledger lock with the cache just synced (so every process's entries are in the windows), a signal over
+ * its threshold writes a stop by `breaker`. Only evidence written after the owner's last resume counts, so a resume is
+ * not undone by the evidence the owner already saw; a resume nobody could prove (resumeValid) does not reset it. Nothing
+ * is written while a stop is in force. The owner is told by the append listener (breakeralert.js) of the process that tripped.
+ */
+function breakerAfter(c, entry) {
+  if (!breakerConfig.enabled || !c?.chainOk) return;
+  const spend = typeof entry.valueUsd === 'number' && (!entry.kind || entry.kind === 'mandate_used');
+  if (!spend && entry.kind !== 'policy_denied') return;
+  try {
+    const now = Date.now();
+    const trip = breakerTrip(c.brk, { now, cutoff: resumeCutoff(c), dailyLimitUsd: policy.dailyLimitUsd, known: (cp) => configCpSet().has(normCounterparty(cp)), perAgent: policyMultiAgent() });
+    if (!trip || stopIn(c, now)) return;
+    stopLocked({ by: 'breaker', reason: `circuit breaker: ${trip.text}`, breaker: { signal: trip.signal, evidence: trip.seqs, ...(trip.agent && { agent: trip.agent }) } }, now);
+  } catch { /* never breaks the write that triggered it: the next spend or refusal checks again */ }
+}
+// The breaker's evidence cutoff: the seq of the latest resume that verifies and lifted a breaker stop (0: none). A resume
+// of another stop (the CLI's, Telegram's, the agent's own) leaves it where it was: the evidence the owner saw when lifting
+// it was not the breaker's (red team R1 A-8). A resume lifts every stop up to the one it names (stopIn).
+function resumeCutoff(c) {
+  let k = 0, lifted = -1;
+  for (const r of [...c.resumes].sort((a, b) => a.seq - b.seq)) {
+    if (!(r.upTo > lifted) || !resumeValid(c, r)) continue;
+    if (c.stops.some((s) => s.by === 'breaker' && s.seq > lifted && s.seq <= r.upTo)) k = r.seq;
+    lifted = r.upTo;
+  }
+  return k;
 }
 /**
  * Lifts the stop in force (and every stop before it) with a proof from `signer`: an owner private key (the CLI after the
@@ -3246,15 +3289,19 @@ function spendSpec({ valueUsd, counterparty = '', memo, grant, session, mandate,
   const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
   return { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, ...(isReservationId(claim) && { reservationFinal: reservationFinal !== false }), pid: process.pid };
 }
-// Appends a spend (record's fields, prepared) and drops its reservation. Callers hold the ledger lock.
-function recordLocked(spec, journaled = null) {
+// Appends a spend (record's fields, prepared) and drops its reservation. Callers hold the ledger lock. A spend written
+// late (`journaled`, or `late`: a lapsed hold booked afterwards) keeps its own time and also carries `bookedAt`, when it
+// was written: the circuit breaker counts it then (breaker.js, red team R1 A-7)
+function recordLocked(spec, journaled = null, late = false) {
   const { claim, pid, ...fields } = spec;
   if (typeof fields.mandate === 'string' && PORTABLE_MANDATE_RE.test(fields.mandate)) {
     const reg = sync().mandateCreated.get(fields.mandate);
     const tag = !claim ? null : isReservationId(claim) ? reservationTags.get(claim) ?? null : readClaims().find((x) => x.id === claim)?.tag;
     Object.assign(fields, { mandateDigest: reg?.portable ? reg.digest : null, ...(tag?.rail && { rail: tag.rail }), ...(tag?.payee && { payee: tag.payee }) });
   }
-  const entry = append({ ...fields, ...(journaled && { journaled }), ...(isReservationId(claim) && { reservation: claim }) });
+  const nowIso = new Date().toISOString();
+  const bookedAt = (journaled || late) && Date.parse(nowIso) - Date.parse(fields.at) > 1000 ? nowIso : null;
+  const entry = append({ ...fields, ...(journaled && { journaled }), ...(isReservationId(claim) && { reservation: claim }), ...(bookedAt && { bookedAt }) });
   if (isReservationId(claim)) { if (fields.reservationFinal !== false) reservationTags.delete(claim); /* the entry itself settles the reservation (ingest) */ }
   else if (claim) dropClaim((x) => x.id === claim);
   else if (spec.grant) dropClaim((x) => x.grant === spec.grant && x.pid === pid);
@@ -4018,7 +4065,7 @@ function bookLapsedReservation(r) {
   const appr = holdApproval(r, left);
   const spec = spendSpec({ valueUsd: left, counterparty: r.counterparty, memo: `${r.protocol} reservation ${r.id} lapsed with no recorded outcome: recorded as spent (an authorization signed under it may still be settled)`, grant: r.grant, session: r.session, mandate: r.mandate, claim: r.id, agent: r.agentId ?? null, policy: r.action ? { action: r.action } : null, ...(appr && { approval: appr, approvedBy: `approval:${appr}` }), now: Math.max(r.at, r.decidedAt ?? r.at) });
   if (r.counterpartyExact) spec.counterpartyExact = r.counterpartyExact; // checked again against the counterparty (append)
-  return recordLocked(spec);
+  return recordLocked(spec, null, true);
 }
 // The owner approval a lapsed hold was opened under, when the ledger proves it (hands-on re-review 1.7.0, R170-3): the
 // hold's reservation_opened entry names it, the approval's approval_used entry is in the ledger at most

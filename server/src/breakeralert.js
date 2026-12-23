@@ -1,0 +1,41 @@
+// The owner message when the loss-rate circuit breaker (breaker.js, docs/BREAKER.md) stops spending: sent by the server
+// process whose spend or refusal tripped it (the append listener sees only this process's own entries, so one message per
+// trip), to every owner channel notify.js has (Telegram owner chat, Slack, Discord, email, the approval webhook).
+// Only checked ledger fields reach it: the stop's reason (built by breaker.js from amounts, counts and minutes), the
+// signal name and the evidence seq numbers; never a URL, a memo, a key or a token.
+import { onLedgerAppend } from './policy.js';
+import { breakerConfig } from './breaker.js';
+import { notifyOwner } from './notify.js';
+
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+/** The owner message for a breaker stop entry: { html, webhook }. */
+export function breakerMessage(e) {
+  const reason = String(e.reason ?? '').replace(/^circuit breaker: /, '');
+  const signal = typeof e.breaker?.signal === 'string' ? e.breaker.signal : 'unknown';
+  const seqs = Array.isArray(e.breaker?.evidence) ? e.breaker.evidence.filter(Number.isInteger).slice(-10) : [];
+  const lines = [
+    '<b>Leeway · circuit breaker: spending STOPPED</b>',
+    esc(reason),
+    `Signal: ${esc(signal)}${seqs.length ? ` · evidence: ledger seq ${esc(seqs.join(', '))}` : ''} · stop entry ${esc(e.seq)}`,
+    'Every Leeway process on this ledger now refuses every spend (revokes still pass). Nothing resumes on its own.',
+    'When it is safe: `leeway-mcp resume` in your own terminal (owner key), or /resume here. Check first with `leeway-mcp radar` or `leeway-mcp doctor`.',
+  ];
+  return { html: lines.join('\n'), webhook: { type: 'spend_stop', by: 'breaker', signal, seq: e.seq, evidence: seqs, alerts: [`Spending STOPPED by the circuit breaker: ${reason}`] } };
+}
+
+let started = false;
+/**
+ * Starts the owner message in a server process (stdio, HTTP, Firewall, gateway). Returns false when the breaker is off.
+ * `send` is injectable for tests.
+ */
+export function startBreakerAlerts({ cfg = breakerConfig, send = notifyOwner } = {}) {
+  if (started || !cfg.enabled) return false;
+  started = true;
+  onLedgerAppend((e) => {
+    if (e?.kind !== 'spend_stop' || e.by !== 'breaker') return;
+    const m = breakerMessage(e);
+    setImmediate(() => { Promise.resolve().then(() => send(m)).catch(() => {}); });
+  });
+  return true;
+}

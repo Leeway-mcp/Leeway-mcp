@@ -8,7 +8,9 @@
 //     are ignored, so the file cannot add LEEWAY_TOOLS next to an env LEEWAY_PROFILE, for example
 //   - numeric limits (session duration, daily session cap and intent mandate caps included) become min(environment or default, file); spend
 //     radar thresholds tighten the same way (lower fires sooner; window, pause, alert rate and look-back only go up, and
-//     LEEWAY_RADAR_PAUSE_ON / LEEWAY_RADAR_QUIET_HOURS_UTC are a union), LEEWAY_RADAR can only be turned on; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
+//     LEEWAY_RADAR_PAUSE_ON / LEEWAY_RADAR_QUIET_HOURS_UTC are a union), LEEWAY_RADAR can only be turned on; the circuit
+//     breaker (breaker.js) likewise: LEEWAY_BREAKER only on, its counts and amounts only lower, its windows only longer,
+//     LEEWAY_BREAKER_SIGNALS only adds to a list the environment set (unset is every signal); REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
@@ -176,6 +178,8 @@ const NUM = {
   LEEWAY_RADAR_NEAR_LIMIT_PCT: 90, LEEWAY_RADAR_NEAR_LIMIT_COUNT: 3, LEEWAY_RADAR_NEW_METHOD_MIN_USD: 0, LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY: 20,
   LEEWAY_RADAR_PRICE_CHANGE_PCT: 10, LEEWAY_RADAR_EXPIRED_APPROVALS: 3, LEEWAY_RADAR_DEDUP_MIN: 60,
   LEEWAY_RADAR_RESERVED_PCT: 50, LEEWAY_RADAR_RESERVED_COUNT: 5,
+  // loss-rate circuit breaker (breaker.js): a lower count or amount trips sooner (no absolute outflow cap: the daily limit)
+  LEEWAY_BREAKER_OUTFLOW_PCT: 50, LEEWAY_BREAKER_OUTFLOW_USD: null, LEEWAY_BREAKER_DENIALS: 10, LEEWAY_BREAKER_NEW_PAYEES: 3, LEEWAY_BREAKER_FAILED_PAYMENTS: 3,
   // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them (the daily
   // cap for everything mandates cover follows the effective daily limit, like the session cap)
   LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null, LEEWAY_INTENT_DAILY_CAP_USD: null,
@@ -187,14 +191,16 @@ const NUM = {
 // spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
 // a longer look-back): an untrusted file may only raise them
 // (an authorized-maximum reservation held longer counts against the limits longer: a file may only lengthen it)
-const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24, LEEWAY_RESERVATION_TTL_SECONDS: 900 };
+// (the circuit breaker's windows: a longer one counts more evidence, so it trips sooner)
+const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24, LEEWAY_RESERVATION_TTL_SECONDS: 900,
+  LEEWAY_BREAKER_OUTFLOW_MIN: 15, LEEWAY_BREAKER_DENIALS_MIN: 10, LEEWAY_BREAKER_NEW_PAYEES_MIN: 60, LEEWAY_BREAKER_FAILED_PAYMENTS_MIN: 30 };
 // lists where more entries are stricter: the file's entries are added to the environment's (more rules that pause, more quiet hours)
 const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
 const OFF_WORDS = ['off', 'false', '0', 'no'];
 // LEEWAY_UNATTENDED=deny (execute.js) refuses what would wait for a human: a file may turn it on, never off
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny' };
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
 // Firewall signature modes, strictest first: an untrusted file may only move toward the front
 // LEEWAY_NEW_RECIPIENT (policy.js): deny is stricter than approve, approve than off
@@ -275,6 +281,10 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_UNKEYED_OWNER',
   // the owner's declaration that the agent may be its own owner (ownertrust.js, 1.9.0): env-only (ENV_ONLY)
   'LEEWAY_OWNER',
+  // the loss-rate circuit breaker (breaker.js, docs/BREAKER.md): tighten-only in an untrusted file
+  'LEEWAY_BREAKER', 'LEEWAY_BREAKER_SIGNALS', 'LEEWAY_BREAKER_OUTFLOW_PCT', 'LEEWAY_BREAKER_OUTFLOW_USD', 'LEEWAY_BREAKER_OUTFLOW_MIN',
+  'LEEWAY_BREAKER_DENIALS', 'LEEWAY_BREAKER_DENIALS_MIN', 'LEEWAY_BREAKER_NEW_PAYEES', 'LEEWAY_BREAKER_NEW_PAYEES_MIN',
+  'LEEWAY_BREAKER_FAILED_PAYMENTS', 'LEEWAY_BREAKER_FAILED_PAYMENTS_MIN',
   // MCP spend firewall (upstreams.js, preview): env-only (ENV_ONLY)
   'LEEWAY_UPSTREAMS_FILE',
   // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
@@ -434,6 +444,12 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       continue;
     }
     if (trusted) { if (isSet(env, k)) st.overridden.push(k); else set(k, fv); continue; }
+    if (k === 'LEEWAY_BREAKER_SIGNALS') {
+      // unset is every signal: a file list would narrow it. Only signals added to a list the environment set count
+      if (!isSet(env, k)) ignore(k, 'every circuit breaker signal is already on (the default): an untrusted config file can only add signals to a list set in the environment');
+      else set(k, [...new Set([...items(env[k]), ...items(fv)])].join(','), how);
+      continue;
+    }
     if (k in NUM) {
       if (!NUM_RE.test(fv)) { st.errors.push(`${k}="${values[k]}" in the config file is not a valid number`); continue; }
       const daily = String(env.LEEWAY_DAILY_LIMIT_USD ?? '').trim();

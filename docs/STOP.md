@@ -17,6 +17,9 @@ leeway-mcp resume                                    # owner only: asks for the 
 `stop` and `stop --status` work even when `config.env` is invalid (they warn about the file); every other command,
 `resume` included, still refuses to run until the configuration is fixed.
 
+The circuit breaker ([BREAKER.md](BREAKER.md), `LEEWAY_BREAKER=on`) pulls the same switch by itself when money leaves
+too fast or the agent keeps failing or being refused: its stop is `by: breaker`, and only you lift it, like any other.
+
 In the Telegram owner chat: `/stop <reason>`, `/status`, `/resume` (`/resume` only on an install without an owner key,
 see [Who can resume](#who-can-resume)). Commands from any other chat are ignored. Telegram keeps messages sent while no
 Leeway process was reading the chat and may deliver an update twice, so:

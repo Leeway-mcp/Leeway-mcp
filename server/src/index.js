@@ -143,6 +143,7 @@ import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { startResumeNotifier } from './resumenotify.js';
+import { startBreakerAlerts } from './breakeralert.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey, passkeyRevocations } from './passkeys.js';
@@ -1175,6 +1176,7 @@ switch (cmd) {
     bookLapsedReservations();
     startTelegramPolling(); startResumeNotifier();
     startRadar();
+    startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     await startStdioDecisions();
     glog(`v${VERSION} MCP spend firewall (preview) ready over stdio · ${u.upstreams.length} upstream(s)`);
     for (const l of noOwnerKeyLines()) glog(l);
@@ -2172,6 +2174,7 @@ switch (cmd) {
     await startAnchor({ log: (l) => console.error(`[leeway-firewall] ${l}`) }); // tganchor.js, before the first request
     try { await startProxy(s, { version: VERSION }); } catch (e) { console.error(`[leeway-firewall] refusing to start: ${e.message}`); process.exit(1); }
     startTelegramPolling(); startResumeNotifier();
+    startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     for (const l of noOwnerKeyLines()) console.error(`[leeway-firewall] ${l}`);
     ownerStateStartup((l) => console.error(`[leeway-firewall] ${l}`));
     break;
@@ -2190,6 +2193,7 @@ switch (cmd) {
     bookLapsedReservations();
     startTelegramPolling(); startResumeNotifier();
     startRadar();
+    startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     await startStdioDecisions();
     banner('stdio', agent);
     ownerStateStartup(log);
@@ -2363,6 +2367,7 @@ async function serveHttp() {
   bookLapsedReservations(); // as in stdio mode
   startTelegramPolling(); startResumeNotifier();
   startRadar();
+  startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
   banner(`http://${host}:${port}/mcp`);
   ownerStateStartup(log);
   if (!adminToken) log('admin endpoint and dashboard disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');

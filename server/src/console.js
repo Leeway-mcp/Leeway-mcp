@@ -28,6 +28,7 @@ import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
+import { breakerConfig, breakerSummary } from './breaker.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
 import { printable } from './teamlog.js';
@@ -727,6 +728,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // the orchestrator restart it in a loop
   if (sp?.unverifiedResume) (health ? warn : bad)('stop switch', `UNVERIFIED RESUME (${sp.unverifiedResume.via === 'telegram' ? 'Telegram' : sp.unverifiedResume.via}, ledger entry ${sp.unverifiedResume.seq} at ${String(sp.unverifiedResume.at).slice(0, 16).replace('T', ' ')} UTC): not accepted here (${sp.unverifiedResume.why ?? 'its proof does not count here'}); other Leeway processes may treat spending as RESUMED. Here the stop since ${sp.since.slice(0, 16).replace('T', ' ')} UTC still holds${spWhy}`, 'if you did not resume: run `leeway-mcp stop` again now; restart the servers so they load the owner key in force');
   else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: every spend is refused${spWhy}`, `when it is safe: \`leeway-mcp resume\` in your own terminal (owner key)${ownerKeyConfigured() ? '' : ', or /resume in the Telegram owner chat'}`);
+  // the loss-rate circuit breaker (breaker.js, docs/BREAKER.md): pulls the stop switch by itself; off by default
+  const bc = breakerConfig;
+  if (!bc.enabled) ok('circuit breaker', 'off (LEEWAY_BREAKER=off, the default): spending stops only when you stop it');
+  else if (!rch.length) warn('circuit breaker', `on: stops spending at ${breakerSummary(bc)}; no channel, so a trip is only seen here and in \`leeway-mcp stop --status\``, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or Slack, Discord, email, an https LEEWAY_APPROVAL_WEBHOOK) to be told when it trips');
+  else ok('circuit breaker', `on: stops spending at ${breakerSummary(bc)} · tells ${rch.join(' + ')}`);
   const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
   if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');
   const r = report();

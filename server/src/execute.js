@@ -1556,10 +1556,12 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // settles anyway cannot make payments invisible to the limits. upto: always recorded at the authorised maximum.
   // One spend per payment: whichever call comes first records it, a later one does nothing.
   let recorded = false;
-  const spent = (note, valueUsd = usd) => {
+  // `failed`: the authorization was sent and the merchant failed (an HTTP error, a redirect, no answer), from this code's own
+  // reading of the result: the entry's `outcome: "failed"` (the circuit breaker's failed_payments signal; never merchant text)
+  const spent = (note, valueUsd = usd, failed = false) => {
     if (recorded) return null;
     recorded = true;
-    return record({ valueUsd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : gw ? 'gateway ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: x402Meta });
+    return record({ valueUsd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : gw ? 'gateway ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: failed ? { ...x402Meta, outcome: 'failed' } : x402Meta });
   };
   // Circle Gateway: write-ahead. The authorization is for exactly the price and stays valid for days, longer than any
   // reservation lives, so the spend is recorded (it settles the reservation) BEFORE the paid request goes out: if this
@@ -1578,7 +1580,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   let paid;
   // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
   const redirectedPaid = (why) => {
-    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`);
+    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, usd, true);
     return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
   };
   try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
@@ -1586,7 +1588,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
     // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal
     if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'x402', url, guardOf(e));
-    spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
+    spent(`authorization sent, no response (valid until ${validUntil})`, usd, true); throw e;
   }
   const movedPaid = redirectProblem(url, paid);
   if (movedPaid) { guardRefused(ctx, 'x402', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
@@ -1614,7 +1616,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     };
   }
   const info = reported?.settled_reported_usd != null ? ` merchant reports $${reported.settled_reported_usd} settled (information only, charged at the $${usd} maximum)` : '';
-  spent(ok ? `${upto ? `max $${usd}` : ''}${info} ${receipt?.transaction || ''}`.trim() : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`);
+  spent(ok ? `${upto ? `max $${usd}` : ''}${info} ${receipt?.transaction || ''}`.trim() : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`, usd, !ok);
   return {
     status: ok ? 'paid' : 'payment_failed', http_status: paid.status, ...common, ...(reported ?? {}), ...(proven?.why && { settlement: 'unproven', settlement_note: `${proven.why}: charged at the $${usd} maximum` }), ...(g.reservation && { reservation: g.claim }),
     receipt, content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
@@ -1742,17 +1744,18 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
   // the signed authorization leaves this process now: whatever the merchant answers, it can settle it until validUntil
   const realm = /^[A-Za-z0-9.:_-]{1,64}$/.test(f.realm) ? ` realm ${f.realm}` : '';
   let settlement = 'unknown';
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement } });
+  // `failed`: as in payX402 (the entry's `outcome: "failed"`, read by the circuit breaker)
+  const spent = (note, failed = false) => record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement, ...(failed && { outcome: 'failed' }) } });
   const common = { protocol: 'mpp', method, intent: 'charge', challenge_id: f.ref, amount_usd: usd, charged_usd: usd, network: chain, pay_to: recipient, valid_until: validUntil, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...(capped && { note: `the challenge expires at ${new Date(f.expiresMs).toISOString()}; the authorization was signed for 300 s only (validBefore ${validUntil}), Leeway never widens its window` }) };
   const redirectedPaid = (why) => {
-    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`);
+    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, true);
     return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
   };
   let paid;
   try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
     if (isRedirectError(e)) { guardRefused(ctx, 'mpp', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
     if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'mpp', url, guardOf(e));
-    spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
+    spent(`authorization sent, no response (valid until ${validUntil})`, true); throw e;
   }
   const movedPaid = redirectProblem(url, paid);
   if (movedPaid) { guardRefused(ctx, 'mpp', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
@@ -1766,7 +1769,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
   }
   // a new 402 (fresh challenge, RFC 9457 problem) or any other error after payment: recorded, never retried here
   const problem = problemTypeOf(body);
-  spent(`unconfirmed: HTTP ${paid.status}${problem ? ` ${safeText(problem, 80)}` : ''}, authorization valid until ${validUntil}`);
+  spent(`unconfirmed: HTTP ${paid.status}${problem ? ` ${safeText(problem, 80)}` : ''}, authorization valid until ${validUntil}`, true);
   return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body };
 }
 /**
