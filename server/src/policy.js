@@ -3250,7 +3250,9 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
     // compared like the budgets (fitsBudget, 1.7.0), so nanopayments that fill the cap exactly still fit
     const microCap = microDailyCapUsd();
     const microCapHit = micro && valueUsd > 0 && !fitsBudget(l.microSpentUsd ?? 0, valueUsd, microCap);
-    const microOk = micro && !microCapHit && fitsBudget(l.spentUsd, valueUsd, policy.dailyLimitUsd) && (!A || fitsBudget(la.spentUsd, valueUsd, A.dailyLimitUsd));
+    // a micro-allowance set above the per-transaction limit (or the agent's) never lets a payment above that limit through
+    // without a human: the per-transaction limit is checked below (fuzzer F2)
+    const microOk = micro && !microCapHit && valueUsd <= policy.perTxLimitUsd && (!A || valueUsd <= A.perTxLimitUsd) && fitsBudget(l.spentUsd, valueUsd, policy.dailyLimitUsd) && (!A || fitsBudget(la.spentUsd, valueUsd, A.dailyLimitUsd));
     // velocity: a loop of small spends surfaces to a human instead of quietly draining the budget
     // $0 actions count toward the transaction limit only (they are recorded too, see execute.js gate)
     if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) { velocity = true; ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
