@@ -1363,6 +1363,28 @@ export function undocumentedArgs(spec, args, documented) {
   if (seen > ADDR_SCAN_MAX && !out.length) out.push('(arguments too large to check)');
   return out;
 }
+/**
+ * The arguments of a spend call (at any depth, array elements under their parent) whose name looks like an amount, a size
+ * or a payee (moneyFieldName) and that the mapping does not read: a second size field (`quantity` beside `notional_usd`)
+ * or a fee moves another amount than the one valued (red team 1.9.0 pass 2, S-1). At most `max` paths.
+ */
+export function unreadMoneyArgs(spec, args, max = 5) {
+  const read = mappedPaths(spec);
+  const out = [];
+  let seen = 0;
+  const walk = (v, at, depth) => {
+    if (out.length >= max || ++seen > ADDR_SCAN_MAX || depth > 8) return;
+    if (Array.isArray(v)) { for (const x of v) walk(x, at, depth + 1); return; }
+    if (!isObj(v)) return;
+    for (const k of Object.keys(v)) {
+      const p = at ? `${at}.${k}` : k;
+      if (!read.has(p) && moneyFieldName(k) && !out.includes(p)) out.push(p);
+      walk(v[k], p, depth + 1);
+    }
+  };
+  walk(isObj(args) ? args : {}, '', 0);
+  return out;
+}
 // a field that names where a swap delivers (`toAddress`, `recipient`, `destination`): a swap mapping reads no payee
 const DEST_FIELD_RE = /recipient|receiver|beneficiary|payee|destination|address|^to$|^to_?(wallet|account|addr)$|^dest$|^dst$|pay_?to|send_?to|^target$/i;
 // fields that name an asset (a token by contract address), not where a swap delivers

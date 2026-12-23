@@ -79,6 +79,13 @@ check('S-1: quantity null waits too (an upstream may read null as "all")', !nul.
 const plain = await call({ symbol: 'TSLA', side: 'buy', notional_usd: '0.5' });
 check('control: the same order without quantity is forwarded as before', plain.forwarded, JSON.stringify(plain));
 
+/* ---------- nested: the walker reads every depth, past any number of other fields ---------- */
+const nestedSpec = { class: 'spend', amount: 'order.notional_usd', unit: 'decimal', asset: 'USD', action: 'swap' };
+check('S-1 nested: order.quantity beside a mapped order.notional_usd is named', U.unreadMoneyArgs(nestedSpec, { order: { notional_usd: '0.5', quantity: '1000' } }).join() === 'order.quantity');
+const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`tag${i}`, 'x']));
+check('S-1: twenty unrelated fields before it do not hide a size field', U.unreadMoneyArgs(spec, { ...many, symbol: 'TSLA', notional_usd: '0.5', legs: [{ side: 'buy' }, { qty: '9' }] }).join() === 'legs.qty');
+check('control: the mapped amount and plain fields are not named', U.unreadMoneyArgs(spec, { symbol: 'TSLA', side: 'buy', notional_usd: '0.5' }).length === 0);
+
 /* ---------- an entry whose preset documents the tool's inputs is decided as before ---------- */
 const doc = U.unreadFields({ class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'recipient', chain_path: 'chain' }, props(['recipient', 'amount', 'asset', 'chain', 'decimals', 'idempotencyKey']), ['recipient', 'amount', 'asset', 'chain', 'decimals', 'idempotencyKey']);
 check('control: documented inputs (coinbase send) name no field', doc.length === 0, JSON.stringify(doc));
