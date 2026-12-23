@@ -20,11 +20,12 @@ Object.assign(process.env, {
   LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: '', LEEWAY_NEW_RECIPIENT: 'off',
 });
 const P = await import('../src/policy.js');
-const { record, evaluate, report, pendingSpends } = P;
+const { record, evaluate, reserveSpend, releaseClaim, report, pendingSpends } = P;
 
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${ok ? '' : ` (${detail})`}`); if (!ok) failed++; };
 const log = path.join(dir, 'ledger.jsonl');
+const claimsFile = path.join(dir, 'ledger.claims.json');
 const spends = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => typeof e.valueUsd === 'number' && e.valueUsd > 0) : []);
 
 // ---------- 37: a ledger that cannot be written ----------
@@ -40,7 +41,26 @@ fs.chmodSync(log, 0o644);
 record({ valueUsd: 0.5, counterparty: 'shop.example', memo: 'after' }); // the next lock holder drains the journal first
 check('37: once writable, the journalled spend is in the ledger, in order, once', spends().map((e) => e.valueUsd).join(',') === '1,2,0.5' && pendingSpends().length === 0, spends().map((e) => e.valueUsd).join(','));
 
-check('report still adds up', report({}).spentUsd === 3.5, String(report({}).spentUsd));
+// ---------- 76: the reservations file ----------
+const r = reserveSpend(evaluate({ valueUsd: 1, merchant: 'shop.example' }), 1);
+check('76: a reservation is written', typeof r.claim === 'string', JSON.stringify(r.policy?.reasons));
+const leftovers = fs.readdirSync(dir).filter((n) => n.startsWith('ledger.claims.json') && n !== 'ledger.claims.json');
+check('76: the reservations file is replaced in one step (no temp file left)', leftovers.length === 0, leftovers.join(','));
+fs.writeFileSync(claimsFile, '{"claims":[{"id":"C0123456789ab","usd":3,"who":"shop.example","at":1'); // a torn write
+const torn = evaluate({ valueUsd: 1, merchant: 'shop.example' });
+check('76: a torn reservations file stops spending (it may hold a payment in flight)', torn.decision === 'deny' && torn.reasons.some((x) => /reservations file .*cannot be read/.test(x)), JSON.stringify(torn.reasons));
+const again = reserveSpend(evaluate({ valueUsd: 0, merchant: 'shop.example' }), 0);
+check('76: no reservation is made on top of it, a $0 one included', !again.claim && again.policy?.decision === 'deny', JSON.stringify(again));
+check('76: releasing a reservation never rewrites the file that cannot be read', releaseClaim(r.claim) === false && fs.readFileSync(claimsFile, 'utf8').endsWith('"at":1'));
+let rec = null, recErr = null;
+try { rec = record({ valueUsd: 1, counterparty: 'shop.example', memo: 'spent while the file is torn', claim: r.claim }); } catch (e) { recErr = e; }
+check('76: a spend that happened is still recorded, and the file is left for the owner', !recErr && rec?.seq > 0 && fs.readFileSync(claimsFile, 'utf8').endsWith('"at":1'), recErr?.message);
+fs.writeFileSync(claimsFile, '[]'); // valid JSON, not a reservations file
+check('76: a file that is not a reservations list stops spending too', evaluate({ valueUsd: 1, merchant: 'shop.example' }).decision === 'deny');
+fs.rmSync(claimsFile);
+const back = evaluate({ valueUsd: 1, merchant: 'shop.example' });
+check('76: once the owner moves the file away, spending resumes', back.decision === 'allow', JSON.stringify(back.reasons));
+check('report still adds up', report({}).spentUsd === 4.5, String(report({}).spentUsd));
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall ledger fault checks passed');
