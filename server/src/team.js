@@ -73,12 +73,16 @@ export const MAX_QUORUM = 20;
 /** SHA-256 hex of the canonical JSON of `v`: what a grant / session vote is bound to. */
 export const payloadHash = (v) => crypto.createHash('sha256').update(canonical(v)).digest('hex');
 
+// An approver key must be the canonical SPKI DER of an Ed25519 key, byte for byte: the duplicate-key check and the
+// fingerprint work on the stored text, so one key in two encodings (a BER long-form length, for example) would count as two
+// approvers with two fingerprints (red team round 1, 39). A key that does not re-export to the same bytes is refused.
 function parsePublic(b64) {
   const s = String(b64 ?? '').trim();
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || Buffer.from(s, 'base64').toString('base64') !== s) return null;
   try {
-    const k = crypto.createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' });
-    return k.asymmetricKeyType === 'ed25519' ? k : null;
+    const der = Buffer.from(s, 'base64');
+    const k = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+    return k.asymmetricKeyType === 'ed25519' && k.export({ format: 'der', type: 'spki' }).equals(der) ? k : null;
   } catch { return null; }
 }
 
@@ -170,7 +174,7 @@ export function parseRegistry(text, where = 'LEEWAY_APPROVERS') {
     if (typeof a.id !== 'string' || !APPROVER_ID_RE.test(a.id)) bad('id must be 1-32 characters: a-z, 0-9, "-" or "_", starting with a letter or digit');
     else if (ids.has(a.id)) bad('duplicate id'); else ids.add(a.id);
     if (a.name != null && (typeof a.name !== 'string' || !a.name.trim() || a.name.length > 64 || CTRL.test(a.name))) bad('name must be 1-64 printable characters');
-    if (!parsePublic(a.publicKey)) bad('publicKey must be an Ed25519 public key (base64 SPKI, as `leeway-mcp approver-key init` prints it)');
+    if (!parsePublic(a.publicKey)) bad('publicKey must be an Ed25519 public key in canonical form (base64 SPKI DER, as `leeway-mcp approver-key init` prints it)');
     else if (keys.has(a.publicKey)) bad('two approvers share one public key'); else keys.add(a.publicKey);
     if (a.telegram != null) {
       const t = String(a.telegram);
