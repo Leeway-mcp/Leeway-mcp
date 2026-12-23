@@ -43,15 +43,19 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 **Profiles.** `LEEWAY_PROFILE=readonly` (26 read-only tools, nothing can sign: start here), `payments` (32: adds `x402_pay`, `wallet_info`, approval / grant status and `propose_intent`) or `full` (all 36, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
 
 ```bash
+npx leeway-mcp setup           # FIRST, yourself, before the agent has a shell (1.9.0): the wizard, the owner key, its pin written into your MCP client configs, doctor
 npx leeway-mcp try             # 1.2.0: 60-second offline demo, a scripted agent against the real policy engine (docs/TRY.md)
-npx leeway-mcp init            # setup wizard: tighten-only ~/.leeway-mcp/config.env + client config snippets
-npx leeway-mcp owner-key init  # FIRST, yourself, before the agent has a shell: without an owner key, approve/grant/session start are refused (1.3.0)
+npx leeway-mcp init            # setup wizard only: tighten-only ~/.leeway-mcp/config.env + client config snippets
+npx leeway-mcp owner-key init  # the owner key on its own (before 1.9.0: run it first, then pin LEEWAY_OWNER_PUBKEY by hand); without one, approve/grant/session start are refused (1.3.0)
 npx leeway-mcp init-wallet     # agent hot wallet
 npx leeway-mcp approve <id>    # approve a parked spend (owner passphrase)
 npx leeway-mcp radar --days 7  # spend radar: analytics and anomaly alerts from the verified ledger
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
 npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
 npx leeway-mcp doctor         # check the setup, one fix per problem
+npx leeway-mcp stop            # 1.9.0: every spend refused at once, in every Leeway process on the ledger (anyone may stop)
+npx leeway-mcp resume          # owner only: lifts the stop (owner passphrase)
+npx leeway-mcp watch           # 1.9.0: every decision live in your terminal, read-only
 npx leeway-mcp owner-state acknowledge-setup   # 1.9.0, last step of a new keyed install: after `upstream add` / `agents add` and the first start, sign that those setup records are yours
 npx leeway-mcp ledger acknowledge-rewind   # owner, in a terminal: accept a ledger that went backwards (see the main README)
 npx leeway-mcp http            # remote agents over Streamable HTTP
