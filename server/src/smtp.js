@@ -8,6 +8,20 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 
 const ADDR = /^[^\s<>@,;"\\]+@[^\s<>@,;"\\]+$/;
+export const SMTP_SECURITY = ['tls', 'starttls', 'none'];
+/**
+ * LEEWAY_SMTP_SECURITY and the port, as sendMail takes them: { security, port, error }. Case and surrounding spaces are
+ * ignored ("TLS", "starttls "); any other value (ssl, ssl/tls, on, ...) is an error, never a plain connection: before
+ * 1.5.4 a value that was not exactly "tls" or "starttls" opened a plain socket and sent the login in clear (round 1,
+ * report 86). Unset: STARTTLS on 587, implicit TLS when the port is 465.
+ */
+export function smtpSecurity(env = process.env) {
+  const raw = env.LEEWAY_SMTP_SECURITY;
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v && !SMTP_SECURITY.includes(v)) return { security: null, port: null, error: `LEEWAY_SMTP_SECURITY="${raw}" is invalid: expected tls (implicit TLS, port 465), starttls (port 587) or none (a relay on this machine)` };
+  const port = Number(String(env.LEEWAY_SMTP_PORT ?? '').trim() || (v === 'tls' ? 465 : v === 'none' ? 25 : 587));
+  return { security: v || (port === 465 ? 'tls' : 'starttls'), port, error: null };
+}
 const isLoopback = (h) => ['localhost', '127.0.0.1', '::1', '[::1]'].includes(String(h).toLowerCase());
 const noCrlf = (s) => String(s).replace(/[\r\n]+/g, ' ');
 const encWord = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=`);
@@ -30,6 +44,8 @@ export async function sendMail({ host, port, security = 'starttls', user, pass, 
   if (!ADDR.test(from)) throw new Error('invalid sender address');
   const rcpts = (Array.isArray(to) ? to : String(to).split(',')).map((s) => s.trim()).filter(Boolean);
   if (!rcpts.length || !rcpts.every((r) => ADDR.test(r))) throw new Error('invalid recipient address');
+  // only the three canonical values: anything else would fall through to a plain connection (fail closed)
+  if (!SMTP_SECURITY.includes(security)) throw new Error(`invalid SMTP security "${String(security).slice(0, 32)}": expected tls, starttls or none`);
   if (user && security === 'none' && !isLoopback(host)) throw new Error('refusing to send SMTP credentials without TLS to a remote host');
 
   let sock = security === 'tls'

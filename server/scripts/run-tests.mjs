@@ -47,6 +47,7 @@ export const STEPS = [
   "node test/replay.js",
   "node test/console.js",
   "node test/channels.js",
+  "node test/r1-smtp-security.js",
   "node test/passkeys.js",
   "node test/decision-pages-browser.js",
   "node test/security.js",

@@ -32,6 +32,7 @@ import { printable } from './teamlog.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
+import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
 import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger } from './ownerstate.js';
@@ -124,10 +125,10 @@ function channelChecks(env, { ok, warn, bad }, { cardPage = null } = {}) {
   if (smtp || from || to) {
     if (!(smtp && from && to)) bad('email', 'needs LEEWAY_SMTP_HOST, LEEWAY_EMAIL_FROM and LEEWAY_EMAIL_TO', 'set all three (and LEEWAY_SMTP_USER / LEEWAY_SMTP_PASS if your server needs a login)');
     else {
-      const port = Number(env.LEEWAY_SMTP_PORT || (env.LEEWAY_SMTP_SECURITY === 'tls' ? 465 : env.LEEWAY_SMTP_SECURITY === 'none' ? 25 : 587));
-      const sec = env.LEEWAY_SMTP_SECURITY || (port === 465 ? 'tls' : 'starttls');
+      // the reading sendMail uses (smtp.js smtpSecurity): case and spaces ignored, anything else refused
+      const { security: sec, port, error: secError } = smtpSecurity(env);
       const local = LOOPBACK.includes(smtp.toLowerCase());
-      if (!['tls', 'starttls', 'none'].includes(sec)) bad('email', `LEEWAY_SMTP_SECURITY=${sec} is not tls, starttls or none`, 'use tls (port 465) or starttls (port 587)');
+      if (secError) bad('email', `LEEWAY_SMTP_SECURITY="${env.LEEWAY_SMTP_SECURITY}" is not tls, starttls or none: Leeway refuses to start and sends no email`, 'use tls (port 465) or starttls (port 587)');
       else if (sec === 'none' && env.LEEWAY_SMTP_USER && !local) bad('email', `${smtp}:${port} without TLS but with a login: the password would travel in clear`, 'use LEEWAY_SMTP_SECURITY=tls or starttls (Leeway refuses to send the login)');
       else if (sec === 'none' && !local) warn('email', `${smtp}:${port} without TLS: approval links travel in clear`, 'use LEEWAY_SMTP_SECURITY=tls or starttls');
       else { ok('email', `${smtp}:${port} (${sec}) → ${to.split(',').length} recipient(s)`); on.push('email'); }
