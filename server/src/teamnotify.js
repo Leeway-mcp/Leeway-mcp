@@ -29,13 +29,13 @@ import { notifyOwner, enabledChannels } from './notify.js';
 import { fromHtml, formats } from './content.js';
 import { sanitizeRequestText } from './telegram.js';
 import { teamGrantProposalsFile } from './policy.js';
+import { withFileLock } from './lockfile.js';
 
 export const TEAM_NOTICE_EVENTS = ['proposed', 'approved', 'withdrawn', 'denied', 'revoked'];
 const CLASS = { proposed: 'proposal', withdrawn: 'proposal', denied: 'proposal', approved: 'decision', revoked: 'decision' };
 export const NOTICE_LIMITS = { perActorHour: 3, proposalHour: 10, decisionHour: 30 };
 export const DISCORD_BUDGET = 1990; // Discord refuses more than 2000 characters; counted after its escaping
 const HOUR_MS = 3600_000, KEEP_KEYS_MS = 8 * 24 * HOUR_MS;
-const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 /** Where the rate-limit and once-only state lives: next to the proposals file. */
 export const teamNoticeStateFile = () => path.join(path.dirname(teamGrantProposalsFile), 'team-grant-notices.json');
@@ -136,19 +136,9 @@ function webhookOf(n, suppressed, html) {
 }
 
 /* ---------------- once per event, rate limits ---------------- */
-function withLock(file, fn) {
-  const lock = file + '.lock';
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  for (let i = 0; ; i++) {
-    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
-      if (!LOCK_BUSY.has(e.code)) throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
-      if (i > 500) throw new Error(`team grant notices are locked: ${lock}`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
-}
+// the shared heartbeat lock of lockfile.js (owner, token, heartbeat; never broken while its holder is alive and fresh,
+// removed only by its holder): red team round 1, 19
+const withLock = (file, fn) => withFileLock(fn, file + '.lock');
 /**
  * Whether this event may be sent now: {send: true, suppressed} (the count of notices dropped since the last one sent,
  * reset here), or {send: false, why: 'duplicate' | 'rate limit' | 'not announced'}. `actor`: the proposer, for a

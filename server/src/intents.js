@@ -41,8 +41,8 @@ import { CHAINS, X402_USDC as X402_PINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { ACCOUNT_CALL } from './contracts.js';
 import { screenPayload } from './sanctions.js';
+import { withFileLock } from './lockfile.js';
 
-const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 const HOUR_MS = 3600_000;
 const lc = (s) => String(s ?? '').toLowerCase();
 const round = (n) => Number(Number(n).toFixed(6));
@@ -68,18 +68,12 @@ function write(intents) {
   fs.writeFileSync(tmp, JSON.stringify({ intents }, null, 2));
   fs.renameSync(tmp, intentsFile);
 }
-function locked(fn, lock = intentsFile + '.lock') {
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  for (let i = 0; ; i++) {
-    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
-      if (!LOCK_BUSY.has(e.code)) throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
-      if (i > 500) throw new Error(`intents store is locked: ${lock}`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
-}
+// Cross-process lock around every read-modify-write of intents.json: the shared lock file of lockfile.js (owner, token and
+// heartbeat), as approvals.js uses since 1.5.1. A waiter breaks it only when its holder is gone or its heartbeat is older
+// than LOCK.staleMs, never because it is held long (a holder waiting for the ledger lock inside it keeps its heartbeat
+// fresh), and a holder removes it only while it still holds its own token (red team round 1, 19). Lock order: the intents
+// lock first, then the ledger lock inside it.
+const locked = (fn) => withFileLock(fn, intentsFile + '.lock');
 // the one stored request with this id; two sharing an id (a hand-edited file) are never acted on
 function only(items, id) {
   const key = String(id ?? '').trim().toUpperCase();

@@ -29,9 +29,9 @@ import { configErrors, normCounterparty } from './config.js';
 import { normSessionMerchant, newTeamGrantRecord, teamGrantRef, teamGrantCtx, recordTeamGrantProposal, ledgerTeamGrantProposal, storeTeamGrant, teamGrantStored, teamGrantView, revokeTeamGrantStored, teamGrantProposalsFile, recordVote, ledgerVotes, recordEvent, onLedgerAppend, ledgerSnapshot } from './policy.js';
 import { teamEnabled, getApprover, requirementFor, mergeNeeds, tally, castVote, verifyVote, progressText, needCount, rosterState, payloadHash, signVote, sigHash as sigHashOf, notApproverMessage, teamNeedsOwnerKey } from './team.js';
 import { teamGrantPayload } from './grantpayload.js';
+import { withFileLock } from './lockfile.js';
 
 const env = process.env;
-const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 const HOUR_MS = 3600_000;
 export const TEAM_GRANT_ID_RE = /^[GS][0-9A-F]{16}$/;
 export const REVOKE_SKEW_MS = 2 * 60_000;
@@ -78,19 +78,9 @@ function write(all) {
   fs.writeFileSync(tmp, JSON.stringify({ proposals: all }, null, 2));
   fs.renameSync(tmp, file);
 }
-function locked(fn) {
-  const lock = file + '.lock';
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  for (let i = 0; ; i++) {
-    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
-      if (!LOCK_BUSY.has(e.code)) throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
-      if (i > 500) throw new Error(`team grant proposals are locked: ${lock}`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
-}
+// the shared heartbeat lock of lockfile.js (owner, token, heartbeat; never broken while its holder is alive and fresh,
+// removed only by its holder): red team round 1, 19. Lock order: the proposals lock first, then the ledger lock inside it
+const locked = (fn) => withFileLock(fn, file + '.lock');
 // the one stored proposal with this id; two sharing an id (a hand-edited file) are never acted on
 function only(all, id) {
   const key = String(id ?? '').trim().toUpperCase();
