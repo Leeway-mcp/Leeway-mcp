@@ -153,6 +153,7 @@ for (const [order, ports] of [['content-first', true], ['inject-first', true], [
   check(`${label}: the page saw nothing (no port, no token, no event); its forged answers were ignored; the user's Reject is the answer (4001)`, held && r.code === 4001 && !t.wallet.length && page.got.length === 0, JSON.stringify({ held, r, got: page.got.slice(0, 4) }));
   const out2 = send(eth, { from: FROM, to: BENIGN, value: '0x1' });
   await cardUp(t);
+  await sleep(650); // a card shown right after another keeps Continue disabled for 0.6 s
   t.click('continue');
   check(`${label}: Continue still reaches the wallet, and the page still saw nothing`, (await out2).ok === '0xhash' && sentTx(t)?.to === BENIGN && page.got.length === 0);
   if (!ports) {
@@ -232,6 +233,7 @@ const metamaskLike = (t, extra = {}) => t.install({
   const b = settle(eth.send('eth_sendTransaction', params));
   await cardUp(t);
   params[0].to = ATTACKER; params[0].value = ONE_ETH;
+  await sleep(650); // a card shown right after another keeps Continue disabled for 0.6 s
   t.click('continue');
   const rb = await Promise.race([b, sleep(1500).then(() => 'held')]);
   check('send(method, params) after Continue: the wallet gets the checked copy, not the params the page changed', rb.ok === '0xhash' && t.wallet[0]?.params?.[0]?.to === BENIGN && t.wallet[0]?.params?.[0]?.value === '0x0', JSON.stringify(t.wallet));

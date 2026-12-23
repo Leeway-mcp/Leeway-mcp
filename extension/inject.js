@@ -19,13 +19,16 @@
   const clone = typeof structuredClone === 'function' ? structuredClone : (v) => JSON.parse(JSON.stringify(v));
   const UNREADABLE = 'this request is not plain data, so it was not sent';
   const hasOwn = Object.hasOwn;
+  // a method that is not a plain string (a String object, an array, a number) is never a name Guard can watch, but a
+  // wallet that coerces it would still run it: such a request is refused like any other that is not plain data
+  const named = (r) => { for (const p of Array.isArray(r) ? r : [r]) if (p && typeof p === 'object' && p.method != null && typeof p.method !== 'string') throw new TypeError('method'); return r; };
   const snapshot = (args) => {
     if (!args || typeof args !== 'object') return args;
-    if (Array.isArray(args)) return clone(args);
+    if (Array.isArray(args)) return named(clone(args));
     const copy = { ...args }; // every own key read once; method and params may also come from a prototype
     if (!hasOwn(copy, 'method')) copy.method = args.method;
     if (!hasOwn(copy, 'params') && args.params !== undefined) copy.params = args.params;
-    return clone(copy);
+    return named(clone(copy));
   };
 
   /* ---------- channel to the extension ----------
@@ -189,7 +192,7 @@
     // method, params }) or a batch of them, copied once; only the copy is decided on, checked and sent
     const legacy = (fn, self, payload, cb) => {
       let req;
-      try { req = payload && typeof payload === 'object' ? clone(payload) : payload; } catch { return cb(rejected(UNREADABLE), null); }
+      try { req = payload && typeof payload === 'object' ? named(clone(payload)) : payload; } catch { return cb(rejected(UNREADABLE), null); }
       if (!watched(req)) return fn.call(self, req, cb);
       if (Array.isArray(req)) return cb(rejected(BATCHED), null);
       guard(self, original, req).then(() => pass(req, fn, self, req, cb), (err) => cb(err, null));
@@ -216,7 +219,7 @@
           }
           if (typeof b === 'function') return legacy(send, self, a, b);
           let req;
-          try { req = a && typeof a === 'object' ? clone(a) : a; } catch { throw rejected(UNREADABLE); }
+          try { req = a && typeof a === 'object' ? named(clone(a)) : a; } catch { throw rejected(UNREADABLE); }
           if (watched(req)) throw rejected(SYNC);
           return send.call(self, req, b);
         } });
