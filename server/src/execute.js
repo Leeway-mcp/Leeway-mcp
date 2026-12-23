@@ -1193,38 +1193,67 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // Once the signed authorization has left this process, the merchant can settle it until it expires, whatever it
   // answers. So the spend is recorded whether or not the response looks paid: a merchant that answers "failed" and
   // settles anyway cannot make payments invisible to the limits. upto: always recorded at the authorised maximum.
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: x402Meta });
+  // Recorded exactly once, whatever happens from here on: a merchant answer that cannot be read (a crafted receipt, a
+  // reset body, a thrown error) never skips the record (Round 1, report 13). The finally below is the backstop.
+  let recorded = false;
+  const spent = (note) => {
+    if (recorded) return;
+    recorded = true;
+    record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: x402Meta });
+  };
   const common = { protocol: 'x402', scheme: option.scheme, amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
-  let paid;
-  // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
-  const redirectedPaid = (why) => {
-    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`);
-    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
-  };
-  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
-    // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
-    if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
-    // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal
-    if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'x402', url, guardOf(e));
-    spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
+  try {
+    let paid;
+    // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
+    const redirectedPaid = (why) => {
+      spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`);
+      return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
+    };
+    try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+      // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
+      if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
+      // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal
+      if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'x402', url, guardOf(e));
+      spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
+    }
+    const movedPaid = redirectProblem(url, paid);
+    if (movedPaid) { guardRefused(ctx, 'x402', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
+    // the receipt is merchant-written: only its known fields, of the expected types, bounded (x402Receipt)
+    const receipt = x402Receipt(unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || ''));
+    const ok = paid.ok && (receipt ? receipt.success !== false : true);
+    // upto: the settled amount the merchant reports is information only. It is not provable from here, so the ledger
+    // entry, the session, the grant, the mandate and the daily budget stay charged at the maximum (no reconciliation entry).
+    let reported = null;
+    if (upto && receipt && /^\d{1,78}$/.test(receipt.amount ?? '')) {
+      const s = BigInt(receipt.amount);
+      reported = s <= atomic ? { settled_reported_usd: Number(s) / 10 ** pin.decimals } : { settled_reported_note: `merchant reported ${receipt.amount} atomic units, above the authorised maximum ${atomic}: ignored` };
+    }
+    const info = reported?.settled_reported_usd != null ? ` merchant reports $${reported.settled_reported_usd} settled (information only, charged at the $${usd} maximum)` : '';
+    spent(ok ? `${upto ? `max $${usd}` : ''}${info} ${receipt?.transaction ?? ''}`.trim() : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`);
+    // the body after the record: a reset or stalled body only loses the content, never the spend
+    let body = '', bodyError = null;
+    try { body = (await paid.text()).slice(0, 4000); } catch (e) { bodyError = `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits`; }
+    return {
+      status: ok ? 'paid' : 'payment_failed', http_status: paid.status, ...common, ...(reported ?? {}),
+      receipt, content_type: paid.headers.get('content-type'), body, ...(bodyError && { body_error: bodyError }),
+    };
+  } finally {
+    if (!recorded) spent(`authorization sent, the merchant answer could not be read (valid until ${validUntil})`);
   }
-  const movedPaid = redirectProblem(url, paid);
-  if (movedPaid) { guardRefused(ctx, 'x402', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
-  const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
-  const ok = paid.ok && (receipt ? receipt.success !== false : true);
-  // upto: the settled amount the merchant reports is information only. It is not provable from here, so the ledger
-  // entry, the session, the grant, the mandate and the daily budget stay charged at the maximum (no reconciliation entry).
-  let reported = null;
-  if (upto && receipt && /^\d+$/.test(String(receipt.amount ?? ''))) {
-    const s = BigInt(receipt.amount);
-    reported = s <= atomic ? { settled_reported_usd: Number(s) / 10 ** pin.decimals } : { settled_reported_note: `merchant reported ${receipt.amount} atomic units, above the authorised maximum ${atomic}: ignored` };
-  }
-  const info = reported?.settled_reported_usd != null ? ` merchant reports $${reported.settled_reported_usd} settled (information only, charged at the $${usd} maximum)` : '';
-  spent(ok ? `${upto ? `max $${usd}` : ''}${info} ${receipt?.transaction || ''}`.trim() : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`);
-  return {
-    status: ok ? 'paid' : 'payment_failed', http_status: paid.status, ...common, ...(reported ?? {}),
-    receipt, content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
-  };
+}
+// An x402 settlement receipt (PAYMENT-RESPONSE / X-PAYMENT-RESPONSE) is written by the merchant: only its known fields,
+// each of the type the spec gives it, are kept, merchant text cleaned and bounded. A field of another type (an object
+// whose toString throws, a number where text is expected) is dropped, never coerced. Null when it is not an object.
+const RECEIPT_TEXT = { transaction: 100, network: 64, payer: 64, errorReason: 200 };
+function x402Receipt(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const out = {};
+  if (typeof r.success === 'boolean') out.success = r.success;
+  for (const [k, n] of Object.entries(RECEIPT_TEXT)) if (typeof r[k] === 'string') out[k] = cleanText(r[k], n);
+  // upto: the settled amount in atomic units (a decimal string; a safe integer is accepted as one)
+  if (typeof r.amount === 'string') out.amount = cleanText(r.amount, 80);
+  else if (Number.isSafeInteger(r.amount) && r.amount >= 0) out.amount = String(r.amount);
+  return out;
 }
 // EIP-3009 reads for the MPP pre-check and the settlement proof: authorizationState(authorizer, nonce) is true once the
 // authorization was executed (or cancelled), transferWithAuthorization(v, r, s) is what the merchant will submit
