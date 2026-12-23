@@ -259,7 +259,7 @@ const stopShown = (s) => (s.by === AGENT_STOP_BY ? { by: s.by, reason: agentReas
 /** The `by` of a stop the circuit breaker wrote. */
 export const BREAKER_STOP_BY = 'breaker';
 /** The label of a reason Leeway wrote itself (the circuit breaker's). */
-export const FROM_LEEWAY_LABEL = 'reason (from Leeway)';
+export const OWN_REASON_LABEL = 'reason (from Leeway)';
 /**
  * The label a stop's reason is shown with, for a ledger entry or a stop in force ({by, reason, breaker?, agentWritten?,
  * leewayWritten?}): Leeway's own words for the breaker, the agent-written label for the agent, "their words" otherwise.
@@ -2126,7 +2126,7 @@ export const stopReasonLabel = (s) => {
   if (!s?.reason) return '';
   const kind = stopReasonKind(s);
   if (kind === 'agent') return `reason: ${s.agentWritten ? s.reason : agentReasonShown(s.reason)}`;
-  if (kind === 'leeway') return `${FROM_LEEWAY_LABEL}: ${s.reason}`;
+  if (kind === 'leeway') return `${OWN_REASON_LABEL}: ${s.reason}`;
   return `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"`;
 };
 /** The one-line reason a stopped spend carries. */
