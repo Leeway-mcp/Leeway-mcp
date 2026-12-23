@@ -155,7 +155,7 @@ normally a warning. With an isolate record it checks instead:
 - the client entry isolate wrote still points at that URL (not back on stdio).
 
 All of them: a green row, for example
-`✓ isolation  leeway-mcp isolate: Docker container running, Leeway 1.8.0 answers at http://127.0.0.1:3333/mcp and checks the agent token · Cursor connects over HTTP · isolated only if the agent cannot use Docker (signals, not proof)`.
+`✓ isolation  leeway-mcp isolate: Docker container running, Leeway 1.9.0 answers at http://127.0.0.1:3333/mcp and checks the agent token · Cursor connects over HTTP · isolated only if the agent cannot use Docker (signals, not proof)`.
 Any one missing: a warning that says which and how to fix it. Without `docker` on the PATH doctor cannot see the
 container, so the row stays a warning. Without a record the row is what it always was.
 

@@ -33,9 +33,10 @@ agent that spending is stopped, whether you were notified, and that only you can
 
 ## It can only tighten
 
-- **No resume tool.** You lift the stop with `leeway-mcp resume` in your own terminal (owner key) or `/resume` in the
-  Telegram owner chat, exactly as for any stop ([STOP.md](STOP.md#who-can-resume)). An owner key on probation (1.9.0)
-  lifts no stop until it is confirmed, so an agent that created the owner key cannot lift its own stop with it.
+- **No resume tool.** You lift the stop with `leeway-mcp resume` in your own terminal (signed with the owner key) or,
+  only on an install without an owner key, `/resume` in the Telegram owner chat, exactly as for any stop ([STOP.md](STOP.md#who-can-resume)).
+  An owner key on probation (1.9.0) lifts no stop until it is confirmed, so an agent that created the owner key cannot
+  lift its own stop with it.
 - **Idempotent.** If the stop in force already covers the request, nothing is written and you are not notified again.
   A stop covers a request when it has no end time, or when it lifts itself no earlier than the requested stop would.
 - **Never shorter.** A later, shorter stop does not shorten an earlier one: every stop in force counts, the latest end
