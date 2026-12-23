@@ -230,12 +230,24 @@ export function analyzeMessage({ method, message, from, origin }) {
   const siwe = parseSiwe(text);
   if (siwe) {
     const site = String(origin || '').toLowerCase();
-    const details = [`domain: ${siwe.domain}`, `account: ${short(siwe.address)}`, siwe.chainId ? `chain id: ${siwe.chainId}` : null, siwe.expiresAt ? `expires: ${siwe.expiresAt}` : null].filter(Boolean);
+    const details = [`domain: ${siwe.domain}`, `account: ${short(siwe.address)}`, siwe.uri ? `uri: ${siwe.uri.slice(0, 120)}` : null, siwe.chainId ? `chain id: ${siwe.chainId}` : null, siwe.expiresAt ? `expires: ${siwe.expiresAt}` : null].filter(Boolean);
     if (lc(siwe.domain) !== site) {
       warn('high', `this sign-in is for ${siwe.domain}, but you are on ${origin}: a phishing site may be trying to log in to ${siwe.domain} as you`);
       return { verdict: 'DO_NOT_SIGN', kind: 'message', method: 'Sign-In with Ethereum', message: shown, details, warnings, siwe };
     }
     if (from && lc(siwe.address) !== lc(from)) warn('medium', `the sign-in names ${short(siwe.address)}, not the connected account`);
+    // EIP-4361: the URI is the resource the sign-in is for, under the same authority as the domain
+    if (siwe.uri) {
+      let host = null;
+      try { host = new URL(siwe.uri).host.toLowerCase(); } catch { /* not a URL */ }
+      if (host == null) warn('medium', `the sign-in's URI (${siwe.uri.slice(0, 80)}) cannot be read`);
+      else if (host && host !== lc(siwe.domain)) warn('medium', `the sign-in is for ${siwe.domain}, but its URI points to ${host}: a site may be collecting a sign-in for somewhere else`);
+    }
+    if (siwe.expiresAt) {
+      const t = Date.parse(siwe.expiresAt);
+      if (!Number.isFinite(t)) warn('medium', `the sign-in's expiration time (${siwe.expiresAt.slice(0, 40)}) cannot be read`);
+      else if (t <= Date.now()) warn('medium', `the sign-in expired at ${new Date(t).toISOString().replace('.000', '')}: no site needs an expired sign-in signed`);
+    }
     return { verdict: warnings.length ? 'REVIEW' : 'SAFE_TO_SIGN', kind: 'message', method: 'Sign-In with Ethereum', message: shown, details, warnings, siwe, summary: 'A sign-in request for this site. No funds move.' };
   }
   return { verdict: 'SAFE_TO_SIGN', kind: 'message', method: 'personal_sign · text', message: shown, warnings, summary: 'A plain text message. Signing it cannot move funds by itself; make sure you agree with what it says.' };

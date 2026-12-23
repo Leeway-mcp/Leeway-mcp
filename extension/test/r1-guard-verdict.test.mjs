@@ -289,5 +289,26 @@ console.log('\n8. the sender');
   check('content.js shows the sender in the card\'s meta line ("as 0x…")', /r\.sender \? `as \$\{short\(r\.sender\)\}`/.test(content));
 }
 
+/* ---------- 9. SIWE: the URI host and the expiration time are checked (report 43) ---------- */
+console.log('\n9. Sign-In with Ethereum');
+{
+  const { analyzeMessage } = await import('../lib/analyze.js');
+  const iso = (t) => new Date(t * 1000).toISOString().replace('.000', '');
+  const siwe = ({ uri = 'https://app.example/login', exp = null } = {}) => `app.example wants you to sign in with your Ethereum account:\n${OWNER}\n\nSign in\n\nURI: ${uri}\nVersion: 1\nChain ID: 1\nNonce: abcdefgh\nIssued At: ${iso(now - 60)}${exp ? `\nExpiration Time: ${exp}` : ''}`;
+  const run = (o) => analyzeMessage({ method: 'personal_sign', message: siwe(o), from: OWNER, origin: 'app.example' });
+  let r = run();
+  check('SIWE for this site, its URI on the same host, no expiry → Looks safe (unchanged), the URI listed', r.verdict === 'SAFE_TO_SIGN' && r.details.includes('uri: https://app.example/login'), brief(r));
+  r = run({ exp: iso(now + 3600) });
+  check('… with an expiry in the future → Looks safe', r.verdict === 'SAFE_TO_SIGN', brief(r));
+  r = run({ uri: 'https://evil.example/login' });
+  check('a URI on another host → Review carefully, "its URI points to evil.example"', r.verdict === 'REVIEW' && r.warnings.some((w) => /URI points to evil\.example/.test(w.message)), brief(r));
+  r = run({ exp: '2020-01-02T00:00:00Z' });
+  check('an expired sign-in → Review carefully, "expired at 2020-01-02T00:00:00Z"', r.verdict === 'REVIEW' && r.warnings.some((w) => /expired at 2020-01-02T00:00:00Z/.test(w.message)), brief(r));
+  r = run({ exp: 'tomorrow' });
+  check('an unreadable expiration time → Review carefully', r.verdict === 'REVIEW' && r.warnings.some((w) => /expiration time .* cannot be read/.test(w.message)), brief(r));
+  r = analyzeMessage({ method: 'personal_sign', message: siwe({ uri: 'https://evil.example/login', exp: '2020-01-02T00:00:00Z' }).replace(/^app\.example/, 'other.example'), from: OWNER, origin: 'app.example' });
+  check('a sign-in for another domain stays Do not sign (unchanged)', r.verdict === 'DO_NOT_SIGN', brief(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
