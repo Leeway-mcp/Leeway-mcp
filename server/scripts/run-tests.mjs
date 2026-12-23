@@ -99,6 +99,7 @@ export const STEPS = [
   "node test/incremental-ledger.js",
   "node test/ledger-memory.js",
   "node test/intents.js",
+  "node test/round1-mandate-pins.js",
   "node test/intents-layers.js",
   "node test/round1-intents-lock.js",
   "node test/multi-agent.js",

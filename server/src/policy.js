@@ -705,7 +705,7 @@ function ingest(c, line, off = 0, end = 0) {
   // raw running sums, rounded where they are read: rounding at each step would drop amounts below the rounding unit
   if (e.grant) c.byGrant.set(e.grant, (c.byGrant.get(e.grant) ?? 0) + e.valueUsd);
   if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: u.usd + e.valueUsd, n: u.n + 1 }); }
-  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: u.usd + e.valueUsd, n: u.n + 1 }); }
+  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: u.usd + e.valueUsd + allowanceOf(e), n: u.n + 1 }); }
   if (c.chainOk) rememberCounterparty(c, e);
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, pos)); }
@@ -875,7 +875,7 @@ export function reverifyLedger() {
 // mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
 // entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
 // backstop.
-const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId']);
+const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
@@ -1293,8 +1293,11 @@ const cpText = (v) => { const s = normCounterparty(v) || ''; return s.length > C
 const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX * 2 ? s.slice(0, MEMO_MAX * 2) : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MEMO_MAX); };
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
+// a mandate_used entry's `allowanceUsd` (1.5.4): the USD of the pinned allowances the spend granted, charged to the mandate
+// (its budget and LEEWAY_INTENT_DAILY_CAP_USD) on top of valueUsd, never to the daily spend; older entries have none
+function allowanceOf(e) { return e?.kind === 'mandate_used' && Number.isFinite(e.allowanceUsd) && e.allowanceUsd > 0 ? e.allowanceUsd : 0; }
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, allowanceUsd }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate), ...(Number(allowanceUsd) > 0 && { allowanceUsd: Number(allowanceUsd) }) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -2614,8 +2617,11 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
   // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
   if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
   // the agent that spent: given by the executor, or the one its reservation (claim) was made for
-  const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-  const spec = { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, pid: process.pid };
+  const held = claim ? readClaims().find((x) => x.id === claim) : null;
+  const agentId = agent ?? held?.agent ?? null;
+  // a mandate claim that covered pinned allowances: their USD goes to the entry (allowanceOf), so the mandate stays charged
+  const allowanceUsd = mandate && held?.mandate === String(mandate) && Number(held.allowanceUsd) > 0 ? round(Number(held.allowanceUsd)) : 0;
+  const spec = { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, ...(allowanceUsd > 0 && { allowanceUsd }), funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, pid: process.pid };
   try {
     return withLock(() => { if (!sync().lines) importLegacy(); return recordLocked(spec); });
   } catch (e) {
@@ -2670,7 +2676,7 @@ const JOURNAL_SET_ASIDE_MAX = 64 * 1024; // characters of an unreadable line kep
 const bigintSafe = (k, v) => (typeof v === 'bigint' ? v.toString() : v);
 let journalTimer = null, draining = false;
 // What decides what a journalled spend counts against and who it was for: never cut (as ENTRY_KEEP for ledger entries)
-const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid']);
+const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'grant', 'session', 'mandate', 'allowanceUsd', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid']);
 function boundJournalSpec(spec) {
   const s = { ...spec, counterparty: cpText(spec.counterparty), memo: memoText(spec.memo), ...(spec.meta && { meta: cleanMeta(spec.meta) }) };
   const size = (v) => Buffer.byteLength(JSON.stringify(v, bigintSafe) ?? '');
@@ -3760,7 +3766,7 @@ export const mandateLedgerOk = () => sessionLedgerOk(readLog());
  * coverage (the normal approval flow runs). Each spend is charged to exactly one permission.
  * @returns {{claim?: string, mandate?: string, policy?: object, refused?: {mandate?: string, why: string}[]}}
  */
-export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
+export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Date.now() }) {
   const entered = Date.now();
   return withLock(() => {
     if (!sync().lines) importLegacy();
@@ -3789,7 +3795,7 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     const claims = readClaims();
     // LEEWAY_INTENT_DAILY_CAP_USD: everything spent (or in flight) under any mandate today, this spend included
     const day = dayOf(new Date(now).getTime());
-    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
+    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd + allowanceOf(e), 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
     if (round(today + (Number(valueUsd) || 0)) > policy.intentDailyCapUsd) return { refused: [{ why: `$${Number(valueUsd) || 0} is above what is left today of the daily cap for mandate-covered spending ($${today.toFixed(2)} of $${policy.intentDailyCapUsd}, LEEWAY_INTENT_DAILY_CAP_USD)` }], policy: p };
     const r = pick((id) => mandateUsageIn(c, claims, String(id)), now);
     if (!r?.mandate) return { refused: r?.refused?.length ? r.refused : [{ why: 'no active mandate covers this' }], policy: p };
@@ -3797,7 +3803,8 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     // layers 2 and 3 (tighten only): the policy file and the radar pause apply to the mandate's decision as well
     const layered = radarLayer(policyLayer(covered, args), args);
     if (layered.decision !== 'allow') return { refused: [{ mandate: r.mandate, why: `the mandate covers it, but ${layered.radarPause ? 'the spend radar pause' : 'the policy file'} tightens the decision: ${layered.reasons.filter((x) => !p.reasons.includes(x)).join('; ') || layered.reasons.join('; ')}` }], policy: layered };
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    // `allowanceUsd`: the part of `usd` that is pinned allowances (intents.js pinValue), written to the mandate_used entry
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, ...(Number(allowanceUsd) > 0 && { allowanceUsd: round(Number(allowanceUsd)) }), who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, mandate: r.mandate, policy: layered };
   });
