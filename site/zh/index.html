@@ -40,7 +40,7 @@
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
   <meta name="twitter:image:alt" content="Leeway：给 AI 智能体留有余地，而不是私钥。MCP 服务器、Leeway Guard，开源。" />
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebPage","@id":"https://leeway.icu/zh/#webpage","name":"Leeway MCP | 给 AI 智能体留有余地，而不是私钥","url":"https://leeway.icu/zh/","inLanguage":"zh-CN","isPartOf":{"@id":"https://leeway.icu/#website"},"about":{"@id":"https://leeway.icu/#mcp"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"开源的 Model Context Protocol 服务器，为 AI 智能体提供受策略约束的钱包：风险扫描、受保护的兑换、签名前模拟、x402 支付，以及通过 Telegram 的人工审批。","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.5.3","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"在钱包弹出之前模拟交易、解码 permit 签名的浏览器扩展。本地运行，开源，无需账号。","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.4.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/zh/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
+  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebPage","@id":"https://leeway.icu/zh/#webpage","name":"Leeway MCP | 给 AI 智能体留有余地，而不是私钥","url":"https://leeway.icu/zh/","inLanguage":"zh-CN","isPartOf":{"@id":"https://leeway.icu/#website"},"about":{"@id":"https://leeway.icu/#mcp"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"开源的 Model Context Protocol 服务器，为 AI 智能体提供受策略约束的钱包：风险扫描、受保护的兑换、签名前模拟、x402 支付，以及通过 Telegram 的人工审批。","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.5.4","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"在钱包弹出之前模拟交易、解码 permit 签名的浏览器扩展。本地运行，开源，无需账号。","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.4.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/zh/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
   </script>
 </head>
 <body>
@@ -387,13 +387,13 @@
       </div>
     </section>
 
-    <!-- ============ WHAT'S NEW (1.5.3) ============ -->
+    <!-- ============ WHAT'S NEW (1.5.4) ============ -->
     <section class="section section--wn" id="whats-new" aria-labelledby="wn-title">
       <div class="container">
         <header class="sec-head reveal">
-          <p class="label">[ 最新动态 · v1.5.3 ]</p>
+          <p class="label">[ 最新动态 · v1.5.4 ]</p>
           <h2 class="title" id="wn-title">可交付、可核验的<span class="fade">账本导出</span></h2>
-          <p class="sec-sub">Leeway 1.5.3：预算会话之后的审批请求会显示该会话已经买了什么；内置的恶意地址名单可在离线状态下标记已知的盗窃地址；策略无需人工即可放行的金额有了每日上限（<code>LEEWAY_MICRO_DAILY_USD</code>，在没有所有者密钥的安装上默认每天 5 美元）。从 1.5.2 起：所有者设置（所有者密钥、Telegram 所有者会话、限额、名单）在首次启动时被锚定；任何放宽的设置都会被暂扣，直到你的所有者密钥或 Telegram 所有者会话确认。这是针对同一台机器上的智能体的纵深防御，而不是一道边界：只有隔离才能限制总支出。从 1.5.1 起（第一个包含 1.5.0 工作的 npm 版本；1.5.0 起可用；1.5.0 本身没有发布到 npm）：<code>leeway-mcp ledger export</code> 输出 NDJSON、四个新列，以及一份可用所有者密钥签名的清单（manifest）；<code>leeway-mcp ledger verify-export</code> 依据清单和你的账本副本校验该文件。可以按哈希固定你自己的制裁名单。预览：基于探测随时间观测到的情况编写 x402 策略规则。从 1.4.0 升级？请把共享同一账本的所有 Leeway 进程一起升级。已发布的功能标为已发布；预览功能默认关闭，并会注明。</p>
+          <p class="sec-sub">Leeway 1.5.4 是一个安全补丁：包含 Break Leeway 第 1 轮报告的修复，每项修复都有一份 GitHub 安全公告。从 1.5.3 起：预算会话之后的审批请求会显示该会话已经买了什么；内置的恶意地址名单可在离线状态下标记已知的盗窃地址；策略无需人工即可放行的金额有了每日上限（<code>LEEWAY_MICRO_DAILY_USD</code>，在没有所有者密钥的安装上默认每天 5 美元）。从 1.5.2 起：所有者设置（所有者密钥、Telegram 所有者会话、限额、名单）在首次启动时被锚定；任何放宽的设置都会被暂扣，直到你的所有者密钥或 Telegram 所有者会话确认。这是针对同一台机器上的智能体的纵深防御，而不是一道边界：只有隔离才能限制总支出。从 1.5.1 起（第一个包含 1.5.0 工作的 npm 版本；1.5.0 起可用；1.5.0 本身没有发布到 npm）：<code>leeway-mcp ledger export</code> 输出 NDJSON、四个新列，以及一份可用所有者密钥签名的清单（manifest）；<code>leeway-mcp ledger verify-export</code> 依据清单和你的账本副本校验该文件。可以按哈希固定你自己的制裁名单。预览：基于探测随时间观测到的情况编写 x402 策略规则。从 1.4.0 升级？请把共享同一账本的所有 Leeway 进程一起升级。已发布的功能标为已发布；预览功能默认关闭，并会注明。</p>
         </header>
         <div class="wn">
           <a class="wn__card wn__card--hero corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/LEDGER_EXPORT.md" target="_blank" rel="noopener">
@@ -403,10 +403,10 @@
             <p><code>leeway-mcp ledger export --format ndjson --out november.ndjson</code>（1.5.0 起可用）会在每一行加入决定、审批方式、筛查检查了什么以及链上状态，并给出精确合计；同时在文件旁写入一份清单，用你的所有者密钥（在终端中输入）或 Leeway Verified 签发者密钥签名；两者都没有时，清单以未签名形式写出并明确注明。<code>leeway-mcp ledger verify-export</code> 会校验文件、签名以及签名者是谁；如果有你的账本副本，它会重建导出结果，文件必须逐字节一致。</p>
             <span class="wn__btn">了解导出原理 →</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.3.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">版本发布</span><em class="st st--done">v1.5.3</em></span>
-            <b class="wn__title">1.5.3：发布说明</b>
-            <p>仍是 36 个工具。没有新增依赖。<b>升级：</b>在没有所有者密钥的安装上，每天超过 5 美元的小额支付现在需要审批：如需保留更高额度，请在首次启动 1.5.3 之前设置 <code>LEEWAY_MICRO_DAILY_USD</code>，并把共享同一状态目录的所有进程一起升级。<b>从 1.5.2 起：</b>先用你打算保留的设置启动，并给每个 MCP 客户端和防火墙配置相同的 <code>LEEWAY_OWNER_PUBKEY</code> 和 Telegram 机器人。<b>从 1.4.0 升级：</b>把共享同一账本的所有 Leeway 进程一起升级；CSV 导出在原有 14 列之后新增了四列，<code>--out</code> 的摘要行也有变化。账本、策略文件和配置都无需改动。</p>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.4.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">版本发布</span><em class="st st--done">v1.5.4</em></span>
+            <b class="wn__title">1.5.4：发布说明</b>
+            <p>安全补丁：包含 Break Leeway 第 1 轮报告的修复。仍是 36 个工具。没有新增依赖。<b>升级：</b>一些在 1.5.3 中可以通过的请求，现在需要人工决定或会被拒绝，并附上原因；发布说明列出了这些情况。<b>从 1.5.3 起：</b>在没有所有者密钥的安装上，每天超过 5 美元的小额支付现在需要审批：如需保留更高额度，请在首次启动 1.5.3 之前设置 <code>LEEWAY_MICRO_DAILY_USD</code>，并把共享同一状态目录的所有进程一起升级。<b>从 1.5.2 起：</b>先用你打算保留的设置启动，并给每个 MCP 客户端和防火墙配置相同的 <code>LEEWAY_OWNER_PUBKEY</code> 和 Telegram 机器人。<b>从 1.4.0 升级：</b>把共享同一账本的所有 Leeway 进程一起升级；CSV 导出在原有 14 列之后新增了四列，<code>--out</code> 的摘要行也有变化。账本、策略文件和配置都无需改动。</p>
             <span class="wn__go">发布说明 ↗</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCREENING.md" target="_blank" rel="noopener">
@@ -884,7 +884,7 @@
           </div>
           <div class="glass glass--c" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" fill="currentColor"/></svg>
-            <b>36</b><span>v1.5.3 中的 MCP 工具</span>
+            <b>36</b><span>v1.5.4 中的 MCP 工具</span>
           </div>
           <div class="glass glass--r" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z" fill="currentColor"/></svg>
@@ -993,7 +993,7 @@
         <div class="ascent-stats reveal">
           <div><b>第 3、4、6 阶段</b><span>进行中</span></div>
           <div><b id="msDone">0</b><span>个里程碑已完成，共 <span id="msTotal">0</span> 个</span></div>
-          <div><b>v1.5.3</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">最新版本 · 更新日志 ↗</a></span></div>
+          <div><b>v1.5.4</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">最新版本 · 更新日志 ↗</a></span></div>
           <div class="ascent-stats__bar"><span>下方已勾选的里程碑</span><i><em id="msBar" style="--p:0%"></em></i><small id="msPct">0%</small></div>
         </div>
 
@@ -1159,9 +1159,15 @@
           <p class="sec-sub">真正发布了的内容，按时间倒序排列。每一条都链接到原始来源（英文）。</p>
         </header>
         <div class="news news--log corners-outer reveal">
-          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.3.md" target="_blank" rel="noopener">
+          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.4.md" target="_blank" rel="noopener">
             <span class="chip">版本发布</span>
             <div class="post__img" aria-hidden="true"><canvas class="post-art" data-art="net"></canvas></div>
+            <h3>Leeway 1.5.4：安全补丁，包含 Break Leeway 第 1 轮报告的修复</h3>
+            <p class="post__text">修复了 Break Leeway 第 1 轮报告的问题，涉及支出记录、策略与审批、防火墙、所有者状态以及 Leeway Guard 的共享核心。每个已修复的报告都有一份 GitHub 安全公告，在版本发布后公开，并注明报告者。一些在 1.5.3 中可以通过的请求，现在需要人工决定或会被拒绝，并附上原因：升级前请阅读发布说明。九个低危报告计划在下一个版本中修复。仍是 36 个工具。</p>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway 团队</b><small>发布说明 ↗</small></div></div><time datetime="2026-12-23">[2026 年 12 月 23 日]</time></div>
+          </a>
+          <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.5.3.md" target="_blank" rel="noopener">
+            <span class="chip">版本发布</span>
             <h3>Leeway 1.5.3：审批请求附带会话回顾、恶意地址名单、无人工放行的每日上限</h3>
             <p class="post__text">当预算会话之后的一笔付款需要你处理时，请求会显示该会话已经买了什么：笔数、合计和最近几项。内置的恶意地址名单（FBI IC3 和 MyEtherWallet darklist）与 OFAC 名单并列，可在离线状态下拒绝被标记的收款方。<code>LEEWAY_MICRO_DAILY_USD</code> 限制策略每个 UTC 日无需人工即可放行的金额：在没有所有者密钥的安装上默认 5 美元，并与所有者设置一起锚定。1.5.2 的后续修复：已移除的所有者密钥无法再从 Telegram 确认；同一项被暂扣的相同变更每天只发一次所有者提醒；自定义账本路径会在每次启动时提示回滚保护已关闭。仍是 36 个工具。</p>
             <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway 团队</b><small>发布说明 ↗</small></div></div><time datetime="2026-12-21">[2026 年 12 月 21 日]</time></div>
