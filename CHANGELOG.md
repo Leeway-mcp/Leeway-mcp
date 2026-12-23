@@ -62,7 +62,7 @@ Not on npm; the release date is not set (2026-12-XX above is a placeholder for t
 
 #### Stop switch and live watch
 
-From `feat/next-stop` (`dafeb953`, after red team rounds R1 and R2), brought into 1.9.0 on `release/1.9.0-main`. Docs: [docs/STOP.md](docs/STOP.md), [docs/WATCH.md](docs/WATCH.md).
+Docs: [docs/STOP.md](docs/STOP.md), [docs/WATCH.md](docs/WATCH.md).
 
 **Added**
 - **`leeway-mcp stop [--reason <text>] [--for 30m|2h|1d]`**: one command refuses every payment and transaction the agent can make through Leeway, in every Leeway process on the ledger (the agent wallet tools, x402 and MPP, Leeway Firewall, the MCP spend firewall) at its next decision, with no restart. Anyone may stop; no passphrase. `--for` makes the stop lift itself. `stop` and `stop --status` run even when `config.env` is invalid.
@@ -79,7 +79,7 @@ From `feat/next-stop` (`dafeb953`, after red team rounds R1 and R2), brought int
 
 #### Agent self-stop: `stop_spending` (off by default)
 
-From `feat/next-selfstop` (`67ba7b67`, red team R1). Docs: [docs/AGENT_SELF_STOP.md](docs/AGENT_SELF_STOP.md).
+Docs: [docs/AGENT_SELF_STOP.md](docs/AGENT_SELF_STOP.md).
 
 **Added**
 - **The MCP tool `stop_spending`, only with `LEEWAY_AGENT_SELF_STOP=1`** in the MCP client config env (env only: a `config.env` file can neither turn it on nor off). An agent that suspects a prompt injection freezes spending itself; it writes the same stop as `leeway-mcp stop`, and only you resume it. No tool resumes, shortens or lifts a stop.
@@ -89,7 +89,7 @@ From `feat/next-selfstop` (`67ba7b67`, red team R1). Docs: [docs/AGENT_SELF_STOP
 
 #### Circuit breaker (off by default)
 
-From `feat/next-breaker` (`c57fd74c`, red team R1). Docs: [docs/BREAKER.md](docs/BREAKER.md).
+Docs: [docs/BREAKER.md](docs/BREAKER.md).
 
 **Added**
 - **`LEEWAY_BREAKER=on`**: Leeway pulls the stop switch by itself (the stop is `by: breaker`) and tells you when one of four signals, read from the hash-chained ledger, crosses its threshold: `outflow` (more than 50% of the daily limit paid in 15 minutes), `failed_payments` (3 paid x402 or MPP requests to one merchant whose authorization was sent but the merchant failed, in 30 minutes), `new_payees` (3 payments in 60 minutes to counterparties never paid before that the agent chose on its own), `denials` (15 refused attempts in 10 minutes). Each threshold and window is a setting (`LEEWAY_BREAKER_*`), and `LEEWAY_BREAKER_SIGNALS` narrows which signals may trip it.
@@ -99,7 +99,7 @@ From `feat/next-breaker` (`c57fd74c`, red team R1). Docs: [docs/BREAKER.md](docs
 
 #### Allowance watchdog and allowance alerts (alerts off by default)
 
-From `feat/next-allowances` (`92fada1c`) and `feat/next-allowance-alerts` (`b02fc237`, red team R1). Docs: [docs/ALLOWANCES.md](docs/ALLOWANCES.md).
+Docs: [docs/ALLOWANCES.md](docs/ALLOWANCES.md).
 
 **Added**
 - **`leeway-mcp allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json]`**: every ERC-20 and Permit2 allowance the agent wallet (or any address) still has open, read from the chain, each rated (critical, high, medium, low) with the exact revoke to run through Leeway's gate. Read-only: it signs nothing and writes nothing. Exit 3 when a row says REVOKE, 2 when something could not be read, 0 otherwise, 1 for a usage or configuration error.
@@ -107,7 +107,7 @@ From `feat/next-allowances` (`92fada1c`) and `feat/next-allowance-alerts` (`b02f
 
 #### Agent key in the OS keystore
 
-From `feat/next-keystore` (`f1f34440`, red team R1). Docs: [docs/KEYSTORE.md](docs/KEYSTORE.md).
+Docs: [docs/KEYSTORE.md](docs/KEYSTORE.md).
 
 **Added**
 - **`LEEWAY_AGENT_KEY_STORE=os`** keeps the agent key in the operating system's keystore instead of the plain `agent-key.json`: Windows DPAPI (current user), the macOS login Keychain, the Linux Secret Service. Leeway runs the OS's own tool without a shell; no new package. `init-wallet` creates the key straight in the keystore.
@@ -116,7 +116,7 @@ From `feat/next-keystore` (`f1f34440`, red team R1). Docs: [docs/KEYSTORE.md](do
 
 #### `leeway-mcp isolate` (opt-in)
 
-From `feat/next-isolate` (`9027a9fc`, red team R1). Docs: [docs/ISOLATE.md](docs/ISOLATE.md).
+Docs: [docs/ISOLATE.md](docs/ISOLATE.md).
 
 **Added**
 - **`leeway-mcp isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--dry-run] ...`** runs the Leeway server in a hardened Docker container or as its own OS user, in HTTP mode with a generated agent token, and points your MCP client at it. It prints every file it will write, every command it will run and the client entry it will change, then asks; `--dry-run` stops after the plan, and without a terminal it does nothing unless `--yes` is given. `isolate --undo` goes back to stdio.
@@ -124,21 +124,19 @@ From `feat/next-isolate` (`9027a9fc`, red team R1). Docs: [docs/ISOLATE.md](docs
 
 #### `leeway-mcp try --gateway`
 
-From `feat/next-try-gateway` (`6b8cfa0b`). Docs: [docs/TRY.md](docs/TRY.md#one-budget-across-two-wallets-try---gateway).
+Docs: [docs/TRY.md](docs/TRY.md#one-budget-across-two-wallets-try---gateway).
 
 **Added**
 - **`leeway-mcp try --gateway [--fast] [--json] [--keep]`**: an offline scripted demo of the MCP spend firewall and the stop switch. An agent with a $10 daily limit splits $4 sends across two wallet MCP servers; the third send is parked because the budget counts every wallet behind the gateway, and one `leeway-mcp stop` freezes both.
 
 #### On-chain receipts page (site)
 
-From `feat/proof-onchain` (`87d5613b`).
-
 **Added**
 - `site/receipts.html`: real x402 payments an agent made through Leeway on Base and Robinhood Chain mainnet. The browser reads every receipt from a public RPC and decodes the token transfer itself (sender, recipient, amount, block). It loads only the site's own scripts. Linked from every page's footer and listed in the sitemap.
 
 #### x402 in USDG on Robinhood Chain
 
-From `feat/x402-usdg-robinhood` (`2b9c9a52`, built on this branch at `b1da96ea`), merged into 1.9.0. Live run and the merchants' rules: [docs/E2E-USDG.md](docs/E2E-USDG.md).
+Live run and the merchants' rules: [docs/E2E-USDG.md](docs/E2E-USDG.md).
 
 **Added**
 - **USDG (Global Dollar) on Robinhood Chain** (`eip155:4663`): `x402_pay` pays `exact` in USDG at its pinned address `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` (EIP-712 domain `Global Dollar` / `1`, 6 decimals), what x402 merchants on Robinhood Chain ask for. Read on chain before pinning (name, symbol, decimals, `DOMAIN_SEPARATOR`, the EIP-3009 typehash, `transferWithAuthorization`). The contract has no `version()`, so before every signature Leeway compares its `DOMAIN_SEPARATOR()` with the pinned domain (plus `name()` and `decimals()`) instead. One USDG counts as $1, like one USDC: limits, the micro-allowance, budget sessions, grants, approvals, intent mandates and the ledger work as for USDC, and payments show and record `USDG` (approval card, `asset` in the ledger, `usdg` for policy-file `asset` rules). `upto` in USDG is refused (Permit2 and the EIP-2612 permit were not checked for it); MPP does not pay on Robinhood Chain; a portable mandate with a `USDC` budget does not cover a USDG payment. Robinhood Chain is a mainnet: nothing is signed there without `robinhood` in `LEEWAY_EXECUTION_CHAINS`.
@@ -161,21 +159,20 @@ From `feat/x402-usdg-robinhood` (`2b9c9a52`, built on this branch at `b1da96ea`)
 - **USDG is known to `x402_pay` only.** A plain USDG `transfer` or `approve` through `send_transaction` or the JSON-RPC proxy is a contract call on a token Leeway does not price: it needs a human whatever its USD value, as before USDG was pinned (`approve(x, 0)` is a revoke only when the chain proves a live allowance, as on any contract). Simulations do not read USDG balances.
 - **The firewall does not price USDG.** An EIP-3009 authorization in USDG signed through the JSON-RPC proxy (not through `x402_pay`) is unpriced, so it always goes to a human; the firewall's $1 stablecoin list is unchanged.
 
-#### The 1.5.4 fixes, ported (`release/1.5.4-r1` at `1000acbe`)
+#### The 1.5.4 fixes
 
-Every fix of 1.5.4 (red team round 1 and the rt154 pass), ported by content, not merged. What 1.5.4 changes for an install on 1.5.3 is in its own release notes; the parts that meet 1.9.0 code:
+1.9.0 includes every fix of 1.5.4. Where they meet what is new in 1.9.0:
 
-**Changed**
-- **Sent reservations on 1.9.0's ledger reservations:** an authorized maximum held in the ledger (x402 `upto`, an MPP charge) is marked sent right before its authorization leaves the process (`sentReservations` in the claims file). A marked reservation keeps counting past its `until`, is never released, and when no outcome is recorded within 10 minutes of the send it is booked as the spend it stood for, like a lapsed x402-gateway hold; a late `record()` of it is not written twice. A Gateway payment is still recorded before it is sent and is not marked. `test/r1-unrecorded-spend.js` (crash-mpp) covers it.
-- **Approvals bind the evaluated effect** (`approvalDrift`) together with 1.9.0's probation use and stop exemption: drift is checked first; an approval that drifted is not used and a new request is parked (while spending is stopped, no mandate covers that request).
-- **x402 and MPP record before reading the body**, with the circuit breaker's `outcome: "failed"` kept on the failed paths (redirect, no answer, HTTP error); an answer that could not be read is recorded without it. A spend converted from a sent reservation carries `bookedAt`, as other late spends.
-- **Owner state:** additions that would make an address known (a new counterparty budget, an allowlist set) are held, and a key on probation cannot confirm them.
-- **Denylist subdomains** apply to the MCP spend firewall's extra screened addresses too; a reason names a Solana address in its own case.
+- **Sent reservations on the ledger reservations:** an authorized maximum held in the ledger (x402 `upto`, an MPP charge) is marked sent right before its authorization leaves the process. A marked hold keeps counting past its `until`, is never released, and when no outcome is recorded within 10 minutes of the send it is booked as the spend it stood for, like a lapsed Circle Gateway hold; an outcome recorded later is not counted twice. A Circle Gateway payment is still recorded before it is sent.
+- **An approval is used only for the effect it was given for**, also on probation and while spending is stopped: when the value, the simulation verdict or the reasons it was held for got worse, the approval is not used and a new request waits for you (while spending is stopped, no mandate covers that request).
+- **x402 and MPP payments are recorded before the answer's body is read.** A failed payment (a redirect, no answer, an HTTP error) is still recorded as failed for the circuit breaker; an answer that could not be read is recorded as a spend.
+- **Owner state:** an addition that would make an address known (a new counterparty budget, an allowlist set) is held for you, and an owner key on probation cannot confirm it.
+- **Denylist subdomains** apply to the MCP spend firewall's extra screened addresses too; a refusal names a Solana address in its own case.
 - **`LEEWAY_PROXY_AUTH_MAX_SECONDS`** (Firewall, default 3600) is a new setting; a config file can only lower it.
 
 #### Wallet presets: Robinhood Trading MCP and Oak Agent Kit (prototypes), the `execute` class
 
-From `feat/gateway-presets-rh-oak` (`bded9b05`, after seven red-team rounds, R1 to R7, offline against mock servers; the R7 verdict was ship with notes, and its four Low findings are fixed), brought into 1.9.0 on `release/1.9.0-main`. Part of the MCP spend firewall preview: nothing changes unless you run `leeway-mcp gateway`. Docs: [docs/WALLET_PRESETS.md](docs/WALLET_PRESETS.md#robinhood-trading-mcp-robinhood-trading-mcp-prototype-new-in-190), [docs/SPEND_FIREWALL.md](docs/SPEND_FIREWALL.md).
+Part of the MCP spend firewall preview: nothing changes unless you run `leeway-mcp gateway`. Tested offline against mock servers, through seven red-team rounds. Docs: [docs/WALLET_PRESETS.md](docs/WALLET_PRESETS.md#robinhood-trading-mcp-robinhood-trading-mcp-prototype-new-in-190), [docs/SPEND_FIREWALL.md](docs/SPEND_FIREWALL.md).
 
 **Added**
 - **`robinhood-trading-mcp`** (prototype): Robinhood publishes tool names and descriptions only, so every tool is an unverified mapping. Account, market data and order previews are read; every order, cancel and write is held for you; the bank and credit card reads are denied; any tool the preset does not name is refused (`"unmapped": "deny"`). `examples/spend-firewall/robinhood-assumed-mapping.json` lets dollar-based orders be decided against your limits instead, written against an **assumed** schema (`dollar_amount`, `quantity`): read the live schema first.
@@ -197,7 +194,7 @@ From `feat/gateway-presets-rh-oak` (`bded9b05`, after seven red-team rounds, R1 
 - A `spend` or `execute` tool whose mapping reads a path its live input schema does not declare is never pinned (`ERROR` at `upstream add`, `presets apply` and `upstream test`), and every call of it waits for you.
 
 **With the 1.9.0 features**
-- **The stop switch is one of the brakes an `execute` reads** (found merging the presets into 1.9.0; the presets were written before the stop switch). Before, the recheck of a decided action (`recheckDecided`) read the radar pause, the agent registry, the lists, the policy file and the ledger, not the stop: an `oak_execute` of a swap prepared before `leeway-mcp stop` (or Telegram `/stop`, the circuit breaker, the agent's self-stop) was signed while spending was stopped. Now it is refused with the stop named, nothing is forwarded and no request is made; after the resume the action waits for you instead of being signed on its own. A revoke has no exemption here: Leeway does not read what the upstream signs (`test/gateway-presets-stop.js`).
+- **The stop switch is one of the brakes an `execute` reads.** An `oak_execute` of a swap prepared before `leeway-mcp stop` (or Telegram `/stop`, the circuit breaker, the agent's self-stop) is refused with the stop named; nothing is forwarded and no request is made, and after the resume the action waits for you instead of being signed on its own. A revoke has no exemption here: Leeway does not read what the upstream signs (`test/gateway-presets-stop.js`).
 - On probation (1.9.0 owner trust), a probation-signed entry's `execute` tools are held like its read and spend tools, so no action ID is armed; an `execute` call is unpriced like a held one.
 
 **Limits**
@@ -207,19 +204,22 @@ From `feat/gateway-presets-rh-oak` (`bded9b05`, after seven red-team rounds, R1 
 
 **Tests:** `test/gateway-presets-rh-oak.js`, `test/redteam-presets-r1.js` to `test/redteam-presets-r7.js`, `test/gateway-presets-stop.js`; `wallet-presets`, `mcp-spend-firewall`, `mcp-spend-firewall-hardening`, `review-160-gateway` and `integration-160` follow the new rules.
 
-#### 1.8.0 merged in again (`1de1af5c`)
+#### Also in 1.9.0: the 1.8.0 work and 1.5.3 fixes
 
-This branch now includes 1.8.0 with its later 1.5.3, 1.6.0 and 1.7.0 merges: the owner state checks shared with 1.5.3 (records with a setting Leeway never writes are set aside), open holds counted across 00:00 UTC and in the mandate period, and the dust fix (a positive amount below a micro-dollar counts as one). A held change confirmed with an older version that cannot show a setting still says so, and a held loosening on probation still names what can confirm it. No probation behaviour changed in the merge.
+1.9.0 includes 1.8.0 (notes below) and the fixes of the published 1.5.3:
 
-#### 1.8.0 merged in again (`c91682d9`, the final 1.8.0 review fixes)
+- Owner state records with a setting Leeway never writes are set aside (the check shared with 1.5.3).
+- Open holds count across 00:00 UTC and in a mandate's period.
+- A positive amount below a micro-dollar counts as one micro-dollar.
+- A held change confirmed with an older version that cannot show a setting still says so, and a held loosening on probation still names what can confirm it. Probation behaves as before.
+- MCP spend firewall: upstream changes are recorded (`upstream_changed`, `upstreams_adopted`); Gateway holds are booked on the day they were decided (`decidedAt`); payee-less transfers are held; Solana payees are kept as given (`counterpartyExact`); `presets apply --replace` keeps the entry's settings; `upstream report` books lapsed holds, and its disclaimer shows only under a gateway row; an unverified preset mapping that is refused is shown as refused.
+- `scan` never opens a network path.
+- A read-only owner state file is kept on every platform.
+- Team roster: roster links are bound to the ledger, with the roster cut-over and `team sign --rebind`, `team veto on|off` and `team init --replace`. On a ledger that has no cut-over, 1.9.0 records it the same way, and its `owner_*` entries carry it like any other first write.
+- The gateway and probation: the gateway checks an entry against the ledger records first and then makes it stricter when its signature is bound by probation (an entry applied on probation is recorded like any other). A spend call the gateway holds although it read an amount (no payee in the mapping, a payee that is a name, an unread decimals argument, a changed schema, undeclared arguments) is unpriced on probation, so the key's approval does not count for it (`test/owner-probation-4.js`).
+- The Chinese and Korean homepages.
 
-The upstream change records (`upstream_changed`, `upstreams_adopted`), Gateway holds booked on their decision day (`decidedAt`), `scan` never opening a network path, Solana payees kept as given (`counterpartyExact`), payee-less transfers held, `presets apply --replace` keeping the entry's settings, `upstream report` booking lapsed holds, and the 1.5.3 roster fix (`ae2886ca`, then the final 1.5.3 roster fixes up to `1cb8d64b` through 1.6.0, 1.7.0 and 1.8.0: roster links bound to the ledger, the roster cut-over and `team sign --rebind`, `team veto on|off`, `team init --replace`; 1.9.0 records the cut-over the same way on a ledger that has none, and its `owner_*` entries carry it like any other first write). Where the two meet: the gateway checks an entry against the ledger records first and then makes it stricter when its signature is bound by probation (an entry applied on probation is recorded like any other); and a spend call the gateway holds although it read an amount (no payee in the mapping, a payee that is a name, an unread decimals argument, a changed schema, undeclared arguments) is unpriced on probation, so the key's approval does not count for it (`test/owner-probation-4.js`).
-
-#### 1.8.0 merged in again (`8fdfb17d`, `release-prep/1.8.0-asia`)
-
-This branch now includes the 1.8.0 release prep: `main` with the published 1.5.3 (`5674e1b1`), the Chinese and Korean homepages, the prep commit `04c75a90` (pins at 1.8.0, release wording) and the review 1.8.0 fixes (a read-only owner state file is kept on every platform; an unverified preset mapping that is refused is shown as refused; the `upstream report` disclaimer only under a gateway row). The 1.8.0 section below is the release branch's. No probation behaviour changed in the merge.
-
-#### Fixed from the review of 1.8.0 (`fix/review-p4-190`)
+#### Fixed from the review of 1.8.0
 
 - When a payment needs approval, the reason no longer names a session that ended or expired by the host it was for. A session for `127.0.0.1`, ended, next to an active one for `127.0.0.1:47402` was given as "names 127.0.0.1, not 127.0.0.1:47402 (host and port must match exactly)"; it is now given as "is ended" (or "is expired"). The status is checked before the host. The same text is in 1.5.3 (review of 1.8.0, P4-2). Test `test/sessions.js`.
 - The same for grants: a revoked or expired grant is given as "is revoked" or "is expired" in the reason an x402 payment needs approval, not as "is for <host>; an x402 payment matches a grant only for the exact https host, without another port". An active grant for another host or port is still given that way (review of 1.8.0, found with P4-2). Test `test/grants.js`.
