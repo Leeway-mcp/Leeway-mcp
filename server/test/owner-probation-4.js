@@ -77,9 +77,11 @@ const APPLY = `
 `;
 // one gateway call held, approved with the owner key, then retried with the approval: what the gateway answered each time.
 // The entry is given to the gateway as the preset maps it (not made stricter), so the gateway's own hold is what is tested.
+// Its description names the preset, as `presets apply` writes it, so the preset's documented inputs count (1.9.0: every
+// field of a spend tool is read or vouched for, gateway presets R5/R6).
 const HELD = (preset, tool, args) => `${APPLY}
   const G = await import('SRC/mcpgateway.js'); const U = await import('SRC/upstreams.js'); const A = await import('SRC/approvals.js');
-  const entry = { name: 'w', command: process.execPath, args: [${JSON.stringify(MOCKUP)}, ${JSON.stringify(preset)}], env_from: ['MOCK_UPSTREAM_LOG'], tools: U.readPreset(${JSON.stringify(preset)}).tools };
+  const entry = { name: 'w', description: ${JSON.stringify(`preset ${preset}`)}, command: process.execPath, args: [${JSON.stringify(MOCKUP)}, ${JSON.stringify(preset)}], env_from: ['MOCK_UPSTREAM_LOG'], tools: U.readPreset(${JSON.stringify(preset)}).tools };
   const gw = await G.createGateway({ upstreams: [entry] });
   const dec = (x) => x?._meta?.[G.META_DECISION] ?? null;
   const txt = (x) => String(x?.content?.[0]?.text ?? '');
@@ -140,7 +142,7 @@ for (const [tag, what, args, re, usd] of [
   const H = await probationHome('p-control');
   const r = script(H.pin, `${APPLY}
     const G = await import('SRC/mcpgateway.js'); const U = await import('SRC/upstreams.js');
-    const entry = { name: 'w', command: process.execPath, args: [${JSON.stringify(MOCKUP)}, 'coinbase-wallet-mcp'], env_from: ['MOCK_UPSTREAM_LOG'], tools: U.readPreset('coinbase-wallet-mcp').tools };
+    const entry = { name: 'w', description: 'preset coinbase-wallet-mcp', command: process.execPath, args: [${JSON.stringify(MOCKUP)}, 'coinbase-wallet-mcp'], env_from: ['MOCK_UPSTREAM_LOG'], tools: U.readPreset('coinbase-wallet-mcp').tools };
     const gw = await G.createGateway({ upstreams: [entry] });
     const res = await gw.handleCall('w__send', { recipient: '0x1111111111111111111111111111111111111111', amount: '3', asset: 'USDC', chain: 'base' });
     out.forwarded = Boolean(res?._meta?.[G.META_FORWARDED]); out.text = String(res?.content?.[0]?.text ?? '').slice(0, 200);
