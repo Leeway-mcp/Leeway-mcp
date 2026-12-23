@@ -109,6 +109,14 @@ const APPROVAL_CALLS = {
   '0xc14c11bf': ['setOperator(bytes19,address,uint256) · EVC', 3, [1], (w) => nonZero(w[2])],
   '0x367605ca': ['setApprovalForAll(address,address,bool)', 3, [0, 1], (w) => nonZero(w[2])],
   '0xc0a47c93': ['setMasterContractApproval(...) · BentoBox', 6, [0, 1], (w) => nonZero(w[2])],
+  // other allowance setters with the approve(spender, amount) shape: a token that names it differently grants the same
+  // right, and on an allowlisted contract that emits no Approval event only this table sees it (round 1, report 03)
+  '0x310ec4a7': ['setAllowance(address,uint256)', 2, [0], (w) => nonZero(w[1])],
+  '0xfbc6d1cb': ['safeApprove(address,uint256)', 2, [0], (w) => nonZero(w[1])],
+  '0x1417cef8': ['setApproval(address,uint256)', 2, [0], (w) => nonZero(w[1])],
+  '0xdb9b7170': ['setApproval(address,bool)', 2, [0], (w) => nonZero(w[1])],
+  '0x3177029f': ['approveAndCall(address,uint256) · ERC-1363', 2, [0], (w) => nonZero(w[1])],
+  '0xda46098c': ['setAllowance(address,address,uint256)', 3, [0, 1], (w) => nonZero(w[2])],
 };
 // Calls that change who controls a contract or account: ownership, admin, roles, guardians, code. On any
 // target they move $0, yet they can hand a contract (or a smart account / Safe the agent controls) to

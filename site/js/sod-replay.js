@@ -84,6 +84,17 @@ export function chromeStub(store) {
  * returns: { payload, tape, recipients }. `load` imports the module (the site copy by default; the drift test also
  * passes the extension's own file). Requests are analysed one at a time, so each sees its own tape and memory.
  */
+// The replay stands in for fetch only while background.js loads and while one analysis runs, then the page's own fetch
+// is put back: before 1.5.4 it stayed replaced, so after the first quiz answer the feedback form's tickets and the opt-in
+// pageview went to the tape and were lost (round 1, report 56). Nested runs (two booted copies) share one swap.
+let swaps = 0, pageFetch;
+async function withReplay(getTape, fn) {
+  if (swaps++ === 0) pageFetch = globalThis.fetch;
+  globalThis.fetch = replayFetch(getTape);
+  try { return await fn(); } finally {
+    if (--swaps === 0) { globalThis.fetch = pageFetch; pageFetch = undefined; }
+  }
+}
 export async function bootGuard(load = () => import('./guard/background.js')) {
   const store = {};
   let tape = null;
@@ -92,8 +103,7 @@ export async function bootGuard(load = () => import('./guard/background.js')) {
   const prev = { browser: globalThis.browser, chrome: globalThis.chrome };
   globalThis.browser = stub.api;
   globalThis.chrome = stub.api;
-  globalThis.fetch = replayFetch(() => tape);
-  try { await load(); } finally {
+  try { await withReplay(() => tape, load); } finally {
     for (const k of ['browser', 'chrome']) { if (prev[k] === undefined) delete globalThis[k]; else globalThis[k] = prev[k]; }
   }
   if (typeof stub.onMessage !== 'function') throw new Error('background.js did not register its message listener');
@@ -102,8 +112,8 @@ export async function bootGuard(load = () => import('./guard/background.js')) {
     for (const k of Object.keys(store)) delete store[k];
     if (recipients.length) store.recipients = recipients.map((address, i) => ({ address: lc(address), lastUsed: Date.now() - (i + 1) * 86_400_000, count: 3 }));
     tape = t || {};
-    globalThis.fetch = replayFetch(() => tape); // another copy of background.js may have been booted since
-    return new Promise((res) => stub.onMessage({ type: 'analyze', payload }, {}, res));
+    // globalThis.fetch = replayFetch(...) for this analysis only (another copy of background.js may have been booted since)
+    return withReplay(() => tape, () => new Promise((res) => stub.onMessage({ type: 'analyze', payload }, {}, res)));
   };
   return { analyze: (built) => (queue = queue.then(() => run(built), () => run(built))) };
 }

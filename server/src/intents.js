@@ -33,7 +33,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent, setMandateNamesResolver, normCounterparty } from './policy.js';
+import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent, setMandateNamesResolver, normCounterparty, deniedBy } from './policy.js';
 import { teamEnabled, requirementFor, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, notApproverMessage } from './team.js';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
 import { readNumEnv, unattendedSetting, UNATTENDED_REASON } from './config.js';
@@ -148,7 +148,7 @@ export function canonScope(input = {}) {
   if (!(Number.isInteger(maxTx) && maxTx >= 1 && maxTx <= MAX_TX)) throw new Error(`max_transactions must be a whole number from 1 to ${MAX_TX}`);
   const purpose = String(input.purpose ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').trim();
   if (!purpose || purpose.length > 280) throw new Error('purpose must be 1 to 280 characters');
-  const deny = (x) => { if (policy.denylist.includes(x)) throw new Error(`${x} is on the denylist`); };
+  const deny = (x) => { const e = deniedBy(x); if (e) throw new Error(e === x ? `${x} is on the denylist` : `${x} is on the denylist (a subdomain of ${e})`); };
   // multi-agent mode: a mandate is bound to the one agent that proposed it (part of the scope and its hash, so the owner
   // approves and signs it); single-agent mode: no agent, and the scope is as before
   const agent = checkGrantAgent(input.agent ?? null);
