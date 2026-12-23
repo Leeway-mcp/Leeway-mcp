@@ -109,6 +109,14 @@ const APPROVAL_CALLS = {
   '0xc14c11bf': ['setOperator(bytes19,address,uint256) · EVC', 3, [1], (w) => nonZero(w[2])],
   '0x367605ca': ['setApprovalForAll(address,address,bool)', 3, [0, 1], (w) => nonZero(w[2])],
   '0xc0a47c93': ['setMasterContractApproval(...) · BentoBox', 6, [0, 1], (w) => nonZero(w[2])],
+  // other allowance setters with the approve(spender, amount) shape: a token that names it differently grants the same
+  // right, and on an allowlisted contract that emits no Approval event only this table sees it (round 1, report 03)
+  '0x310ec4a7': ['setAllowance(address,uint256)', 2, [0], (w) => nonZero(w[1])],
+  '0xfbc6d1cb': ['safeApprove(address,uint256)', 2, [0], (w) => nonZero(w[1])],
+  '0x1417cef8': ['setApproval(address,uint256)', 2, [0], (w) => nonZero(w[1])],
+  '0xdb9b7170': ['setApproval(address,bool)', 2, [0], (w) => nonZero(w[1])],
+  '0x3177029f': ['approveAndCall(address,uint256) · ERC-1363', 2, [0], (w) => nonZero(w[1])],
+  '0xda46098c': ['setAllowance(address,address,uint256)', 3, [0, 1], (w) => nonZero(w[2])],
 };
 // Calls that change who controls a contract or account: ownership, admin, roles, guardians, code. On any
 // target they move $0, yet they can hand a contract (or a smart account / Safe the agent controls) to
@@ -171,6 +179,9 @@ const AUTHORITY_CALLS = {
   '0x0e55e58c': ['setScoped(address,bool) · Zodiac Scope Guard', 2], '0x343f1612': ['setFallbackAllowedOnTarget(address,bool) · Zodiac Scope Guard', 2], '0xb832aec5': ['setValueAllowedOnTarget(address,bool) · Zodiac Scope Guard', 2],
   '0x58f1e7bb': ['setDelegateCallAllowedOnTarget(address,bool) · Zodiac Scope Guard', 2], '0x4a4c70fd': ['setAllowedFunction(address,bytes4,bool) · Zodiac Scope Guard', 3], '0x086cfca8': ['setAvatar(address) · Zodiac module', 1],
   '0x776d1a01': ['setTarget(address) · Zodiac module', 1], '0xa4f9edbf': ['setUp(bytes) · Zodiac module initializer', 1],
+  // EIP-2535 diamonds: diamondCut adds, replaces or removes facets (the diamond's code) and may delegatecall an init
+  // contract with the diamond's storage (1.5.4; keccak-256 selector of diamondCut((address,uint8,bytes4[])[],address,bytes))
+  '0x1f931c1c': ['diamondCut(FacetCut[],address,bytes) · EIP-2535 diamond', 3],
 };
 // Revokes outside the table above (they never grant): ERC-777 revokeOperator, DAI-style nope, decreaseAllowance.
 const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
@@ -942,6 +953,8 @@ const T_AUTHORITY_EVENTS = {
   '0xb7d049327659ac88e5dc97d11f318e5ed039ff505825266ba4e7dc685cecfe63': 'ScopeGuardSetup(address,address) · Zodiac Scope Guard',
   '0x52ae88b092de36f87fb43fe794eb1381023b9c1bce563a871154022c63dce342': 'AvatarSet(address,address) · Zodiac module',
   '0x90cc2f570a6eb594b1580ea3e41247d2d73a55281889e86bd4ec2fc29c7e62d6': 'TargetSet(address,address) · Zodiac module',
+  // EIP-2535 diamonds: DiamondCut((address,uint8,bytes4[])[],address,bytes), the facets changed (1.5.4; keccak-256 topic)
+  '0x8faa70878671ccd212d20771b795c50af8fd3ff6cf27f4bde57e5d4de0aeb673': 'DiamondCut(FacetCut[],address,bytes) · EIP-2535 diamond',
 };
 /** The label of an authority event topic (T_AUTHORITY_EVENTS), or null. */
 export const authorityEventLabel = (topic) => T_AUTHORITY_EVENTS[lc(topic)] ?? null;

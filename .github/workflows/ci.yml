@@ -68,8 +68,14 @@ jobs:
           node extension/test/badge.test.mjs
           node extension/test/wrapped.test.mjs
           node extension/test/eip7702.test.mjs
+          node extension/test/inject.test.mjs
+          node extension/test/overlay.test.mjs
           node extension/test/router.test.mjs
           node extension/test/permit2.test.mjs
+          node extension/test/r1-guard-verdict.test.mjs
+          node extension/test/rt154-permit-spender.test.mjs
+          node extension/test/rt154-method-wrapper.test.mjs
+          node extension/test/rt154-arm-after-close.test.mjs
       - name: "Sign or Don't? quiz shows Guard's own verdicts (offline)"
         run: node server/test/sign-or-dont.js
       - name: Site stats summary test (offline)

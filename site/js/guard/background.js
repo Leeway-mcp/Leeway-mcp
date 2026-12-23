@@ -41,6 +41,11 @@ const INCOMPLETE = 'Could not decode all inner calls · review carefully';
 const UNCONFIRMED = 'could not confirm your allowance changes';
 const INCOMPLETE_STEPS = 'Could not decode all steps · review carefully';
 const ZERO_ADDR = '0x' + '0'.repeat(40);
+// Addresses and tokens a router call may name that Guard reads one by one (code, symbol and decimals): one per step of
+// the plan bound. More than that is never a swap a site builds for you, and nothing is skipped quietly: the call is
+// "Do not sign" with the reason (TOO_MANY), and the code of every party up to the bound is still read.
+const MAX_ROUTER_PARTIES = MAX_STEPS;
+const TOO_MANY = (n, what) => `names ${n} ${what}, more than Guard checks (${MAX_ROUTER_PARTIES}): a real swap names a few`;
 /** "Universal Router execute · 4 steps", or "execute-shaped call on 0xabcd…1234 · 4 steps" */
 const routerLabel = (rs, n) => `${rs.canonical ? 'Universal Router execute' : rs.name} · ${plural(n, 'step')}`;
 
@@ -53,9 +58,11 @@ async function routerCheck(rs, tx, chain, you, mem) {
   let value = 0n;
   try { value = BigInt(tx.value || 0); } catch { /* not a number: nothing counted as sent */ }
   const env = { you, router: lc(tx.to), canonical: rs.canonical, native: ctx.CHAINS[chain]?.symbol, now: Math.floor(Date.now() / 1000), value };
-  const tokens = [...new Set(rs.steps.flatMap(stepTokens).map(lc).filter((t) => t !== ZERO_ADDR))].slice(0, 12);
+  const allTokens = [...new Set(rs.steps.flatMap(stepTokens).map(lc).filter((t) => t !== ZERO_ADDR))];
+  const tokens = allTokens.slice(0, MAX_ROUTER_PARTIES);
   const others = [...new Set(rs.steps.flatMap((s) => stepParties(s).map((p) => resolve(p.address, env))).filter((w) => w.who === 'other').map((w) => w.address))];
-  const probed = others.slice(0, 12);
+  const probed = others.slice(0, MAX_ROUTER_PARTIES);
+  const tooMany = [others.length > MAX_ROUTER_PARTIES ? TOO_MANY(others.length, 'addresses that are not you or the router') : null, allTokens.length > MAX_ROUTER_PARTIES ? TOO_MANY(allTokens.length, 'tokens') : null].filter(Boolean);
   const [metas, codes] = await Promise.all([
     Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => null))),
     Promise.all(probed.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).then((c) => (c == null ? null : c !== '0x')).catch(() => null))),
@@ -69,7 +76,8 @@ async function routerCheck(rs, tx, chain, you, mem) {
   // a line in the card for every step that is not "Looks safe" (look-alike and sanctions lines come from their own checks)
   const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned)/.test(s.note || ''))
     .map((s) => ({ severity: s.verdict === 'DO_NOT_SIGN' ? 'high' : 'medium', message: `Step ${s.ref} (${s.label}): ${s.note}` }));
-  return { steps, checks: [...checks.values()].filter(Boolean), warnings, env, meta };
+  for (const t of tooMany) warnings.unshift({ severity: 'high', message: `This router call ${t}` });
+  return { steps, checks: [...checks.values()].filter(Boolean), warnings, env, meta, tooMany };
 }
 const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
 
@@ -113,11 +121,12 @@ async function analyzeCalls(p, chain, list, batch) {
     if (!e.inner && from && d.to === from && lc(e.tx.data || e.tx.input || '0x') !== '0x') { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'calls your own account: runs its delegated or smart-account code, which can change the account itself'; }
     if (rs) {
       // a Universal Router call: every step in words, the worst step (or anything not decoded) drives this call
-      const { steps, checks, warnings, env, meta } = await routerCheck(rs, e.tx, chain, e.inner ? e.inner.runsAs ?? null : from, mem);
+      const { steps, checks, warnings, env, meta, tooMany } = await routerCheck(rs, e.tx, chain, e.inner ? e.inner.runsAs ?? null : from, mem);
       Object.assign(c, { router: rs, steps, stepChecks: checks, routerEnv: env, routerMeta: meta, label: routerLabel(rs, steps.length), warnings: [...c.warnings, ...warnings] });
       c.verdict = worst(c.verdict, steps.map((s) => s.verdict), rs.problems.length || !rs.canonical ? 'REVIEW' : null);
       if (!rs.canonical) c.note = 'not a canonical Universal Router deployment';
       else if (rs.problems.length) c.note = INCOMPLETE_STEPS;
+      if (tooMany.length) { c.verdict = 'DO_NOT_SIGN'; c.note = tooMany[0]; }
     }
     return c;
   }));
@@ -205,9 +214,16 @@ async function analyzeCalls(p, chain, list, batch) {
     const ins = (r.asset_changes || []).filter((x) => x.direction === 'in' && mine(x));
     if (outs.length && !ins.length) {
       const skip = new Set([from, ZERO_ADDR, ...routedTop.map((c) => c.d.to)]);
-      const cands = [...traced].filter((a) => /^0x[0-9a-f]{40}$/.test(a) && !skip.has(a) && !/^0x0{36}/.test(a)).slice(0, 12);
+      const all = [...traced].filter((a) => /^0x[0-9a-f]{40}$/.test(a) && !skip.has(a) && !/^0x0{36}/.test(a));
+      const cands = all.slice(0, MAX_ROUTER_PARTIES);
       const codes = await Promise.all(cands.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).then((c) => (c == null ? null : c !== '0x')).catch(() => null)));
       const plainWallet = cands.find((a, i) => codes[i] === false);
+      if (!plainWallet && all.length > MAX_ROUTER_PARTIES) { // too many parties to read them all: never a quiet "no plain wallet"
+        const c = routedTop[0];
+        c.verdict = 'DO_NOT_SIGN';
+        c.note = `your assets leave, nothing comes back, and the transfers involve ${all.length} addresses, more than Guard checks (${MAX_ROUTER_PARTIES})`;
+        r.warnings.unshift({ severity: 'high', message: `${c.label}: the simulation shows your assets leaving and nothing coming back, through ${all.length} addresses, more than Guard checks (${MAX_ROUTER_PARTIES})` });
+      }
       if (plainWallet) {
         const c = routedTop[0];
         c.verdict = 'DO_NOT_SIGN';
@@ -367,7 +383,79 @@ async function delegationResult(chain, args) {
   return withScreening(r, screenAddresses(delegates));
 }
 
+/**
+ * Legacy typed data (eth_signTypedData_v1, and the unversioned eth_signTypedData of wallets that map it to v1): a list
+ * of { type, name, value } with no domain, so no contract or chain it is bound to. Never "Looks safe": every field is
+ * listed, the payload is screened, and address fields get the look-alike check.
+ */
+async function legacyTypedData(p, list, chain) {
+  const fields = list.filter((f) => f && typeof f === 'object');
+  const text = (v) => (typeof v === 'object' ? JSON.stringify(v) ?? '' : String(v)).slice(0, 80);
+  const details = fields.slice(0, 12).map((f) => `${String(f.name ?? '?').slice(0, 40)} (${String(f.type ?? '?').slice(0, 20)}): ${text(f.value)}`);
+  if (fields.length > 12) details.push(`${fields.length - 12} more field(s) not listed`);
+  const warnings = [{ severity: 'medium', message: 'legacy typed data (v1): it names no contract and no chain, so Guard cannot tell what a contract would do with this signature. Sign it only for a site you trust' }];
+  if (fields.length !== list.length || !fields.length) warnings.push({ severity: 'medium', message: 'some of the typed data could not be read' });
+  let r = { verdict: 'REVIEW', kind: 'signature', chain, method: `${String(p.method || 'eth_signTypedData').slice(0, 40)} · legacy typed data (v1)`, details, grants: [], warnings };
+  const addrs = [...new Set(fields.map((f) => lc(f.value)).filter((a) => /^0x[0-9a-f]{40}$/.test(a) && a !== lc(p.from) && a !== ZERO_ADDR))];
+  const mem = await recipients();
+  r = withRecipientCheck(r, worstCheck(addrs.map((a) => checkRecipient(mem, a))));
+  return withScreening(r, screenPayload(list)?.sanctioned ?? []);
+}
+
+/**
+ * A wallet_sendCalls batch in which some calls deploy a contract (no `to`): the other calls are analysed as a batch of
+ * their own (decoding, screening, look-alike, simulation in order), the rows are numbered as in the request, each
+ * deployment gets its own "Review carefully" row, and the card is at least "Review carefully".
+ */
+async function batchWithDeployments(p, chain, list, deploys) {
+  const keep = list.map((_, i) => i).filter((i) => !deploys.includes(i));
+  const rest = keep.map((i) => list[i]);
+  let r;
+  try { r = await analyzeCalls(p, chain, rest, true); } catch (e) {
+    // analyzeCalls throws only when the simulation failed and no local check found anything: say so, stay at Review
+    r = { verdict: 'REVIEW', kind: 'tx', chain, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e?.message || e}` }], calls: rest.map((_, i) => ({ index: i + 1, ref: String(i + 1), label: 'call', verdict: 'REVIEW' })) };
+  }
+  const at = (n) => String(keep[Number(n) - 1] + 1);
+  const rows = (r.calls || []).map((c) => ({ ...c, index: Number(at(c.index)), ref: String(c.ref).replace(/^\d+/, at) }));
+  for (const i of deploys) rows.push({ index: i + 1, ref: String(i + 1), label: 'contract deployment', verdict: 'REVIEW', note: 'deploys a new contract: Guard does not read its code' });
+  rows.sort((a, b) => a.index - b.index); // stable: a call's own rows stay in order
+  const n = deploys.length;
+  return {
+    ...r, verdict: worst(r.verdict, 'REVIEW'), calls: rows,
+    method: `wallet_sendCalls · ${plural(list.length, 'call')}${p.atomic === true ? ' · atomic' : ''}`,
+    warnings: [{ severity: 'medium', message: `${n === 1 ? `call ${deploys[0] + 1} deploys` : `calls ${deploys.map((i) => i + 1).join(', ')} deploy`} a new contract: Guard does not read its code, and the other calls were simulated without it` }, ...(r.warnings || [])],
+    summary: !r.summary || /^A batch of /.test(r.summary) ? `A batch of ${plural(list.length, 'call')} with ${plural(n, 'contract deployment')}. The other calls are checked one by one; the verdict is the worst of them, at least Review carefully.` : r.summary,
+  };
+}
+
+/**
+ * The account a transaction or batch is checked as. inject.js sends `account` (the first connected account) only when
+ * the sender the dApp named is not one of the accounts connected to the site: then the request is checked as the
+ * connected account (a wallet would refuse that sender or replace it with yours), and the card says so.
+ */
+function senderOf(p) {
+  const claimed = lc(p.kind === 'tx' ? p.tx?.from || p.from : p.from);
+  const account = lc(p.account);
+  const addr = (a) => /^0x[0-9a-f]{40}$/.test(a);
+  if (addr(account) && claimed && claimed !== account) return { from: account, claimed, mismatch: true };
+  return { from: addr(claimed) ? claimed : null };
+}
+/** The sender on the result (the overlay shows it), and the mismatch as a warning that keeps the card at Review. */
+function withSender(r, s) {
+  if (!r || r.verdict === 'UNSUPPORTED' || !s.from) return r;
+  if (!s.mismatch) return { ...r, sender: s.from };
+  return { ...r, sender: s.from, verdict: worst(r.verdict, 'REVIEW'),
+    warnings: [{ severity: 'medium', message: `the site set the sender to ${short(s.claimed)}, which is not an account connected to this site: Guard checked it as your connected account ${short(s.from)}. Your wallet should refuse the other sender` }, ...(r.warnings || [])] };
+}
+
 async function analyze(p) {
+  if (p?.kind !== 'tx' && p?.kind !== 'batch') return analyzeRequest(p);
+  const s = senderOf(p);
+  const q = s.mismatch ? { ...p, from: s.from, ...(p.tx && { tx: { ...p.tx, from: s.from } }) } : p;
+  return withSender(await analyzeRequest(q), s);
+}
+
+async function analyzeRequest(p) {
   const chain = chainName(p.chainId);
   // EIP-7702: a transaction with an authorizationList or type 0x4 hands the account to the delegate. Checked on every
   // chain (never "not supported"); the call it also carries is analysed when it can be, and the worst verdict wins
@@ -394,12 +482,18 @@ async function analyze(p) {
     const list = p.kind === 'tx' ? [{ ...(p.tx || {}), from: p.tx?.from || p.from }] : (Array.isArray(p.calls) ? p.calls.map((c) => ({ ...c, from: p.from })) : []);
     if (!list.length) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'wallet_sendCalls · empty batch', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'the batch contains no calls' }] };
     if (list.length > 25) return { verdict: 'REVIEW', kind: 'tx', chain, method: `wallet_sendCalls · ${list.length} calls`, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `the batch has ${list.length} calls, too many to check one by one: read each call in your wallet` }] };
-    if (list.some((tx) => !tx?.to)) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'contract deployment', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'this transaction deploys a new contract' }] };
+    const deploys = list.map((tx, i) => (tx?.to ? -1 : i)).filter((i) => i >= 0);
+    // a contract deployment (no `to`): its code is not read, but its init code is screened. Inside a batch every other
+    // call is still checked on its own (a deployment never hides them)
+    const initHits = deploys.flatMap((i) => screenPayload(String(list[i]?.data || list[i]?.input || ''))?.sanctioned ?? []);
+    if (deploys.length === list.length) return withScreening({ verdict: 'REVIEW', kind: 'tx', chain, method: list.length > 1 ? `wallet_sendCalls · ${plural(list.length, 'contract deployment')}` : 'contract deployment', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: list.length > 1 ? 'every call in this batch deploys a new contract' : 'this transaction deploys a new contract' }] }, initHits);
+    if (deploys.length) return withScreening(await batchWithDeployments(p, chain, list, deploys), initHits);
     return analyzeCalls(p, chain, list, p.kind === 'batch');
   }
   if (p.kind === 'typed') {
     let typed = p.typed;
     if (typeof typed === 'string') typed = JSON.parse(typed);
+    if (Array.isArray(typed)) return legacyTypedData(p, typed, chain);
     let r = await analyzeTypedData(ctx, { chainId: p.chainId, from: p.from, typed });
     if (!r.chain && !r.grants.length) r = { ...r, verdict: 'REVIEW' };
     // an ERC-7710 delegation, or typed data shaped like an EIP-7702 authorization: named, at least Review carefully

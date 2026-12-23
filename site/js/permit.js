@@ -78,7 +78,11 @@
   }
 
   /* ---------------- the permission from the fragment ---------------- */
-  var ADDR = /^0x[0-9a-fA-F]{40}$/, UINT = /^\d{1,78}$/;
+  var ADDR = /^0x[0-9a-fA-F]{40}$/, UINT = /^\d{1,78}$/, HASH = /^0x[0-9a-f]{64}$/;
+  // the widths of the SpendPermission fields (uint160 allowance, uint48 period / start / end, uint256 salt): a value
+  // outside them would be hashed and shown as one number and signed (or refused by the wallet) as another
+  var MAX = { allowance: (1n << 160n) - 1n, period: (1n << 48n) - 1n, start: (1n << 48n) - 1n, end: (1n << 48n) - 1n, salt: (1n << 256n) - 1n };
+  var USDC_DECIMALS = 6;
   function parse() {
     var q = new URLSearchParams(location.hash.replace(/^#/, ''));
     if (!q.get('account')) return { empty: true };
@@ -90,13 +94,23 @@
     if (!CHAINS[chainId]) errs.push('chainId');
     if (errs.length) return { error: 'The link is damaged or incomplete (' + errs.join(', ') + '). Copy it again from the terminal.' };
     p.allowance = BigInt(p.allowance); p.period = BigInt(p.period); p.start = BigInt(p.start); p.end = BigInt(p.end); p.salt = BigInt(p.salt);
+    Object.keys(MAX).forEach(function (key) { if (p[key] > MAX[key]) errs.push(key + ' (out of range)'); });
+    if (errs.length) return { error: 'The link is damaged or incomplete (' + errs.join(', ') + '). Copy it again from the terminal.' };
     var problems = [];
     if (p.allowance === 0n || p.period === 0n || p.start >= p.end) problems.push('the permission is not valid (zero allowance or period, or it ends before it starts)');
     if (p.account.toLowerCase() === p.spender.toLowerCase()) problems.push('the agent and your wallet are the same address');
     var known = CHAINS[chainId].usdc.toLowerCase() === p.token.toLowerCase();
     if (!known) problems.push('the token is not USDC on ' + CHAINS[chainId].short + ': Leeway only asks for USDC');
     if (p.extraData !== '0x') problems.push('extraData is not empty');
-    return { p: p, chainId: chainId, action: q.get('action') === 'revoke' ? 'revoke' : 'sign', linkHash: (q.get('hash') || '').toLowerCase(), decimals: Number(q.get('decimals') || 6), problems: problems };
+    // the amounts are shown in USDC's own 6 decimals, never in a number the link carries: "decimals" is not part of the
+    // signed permission or its hash, so a changed link could show 100,000 USDC a day as 0.0000001 (round 1, report 18)
+    var dec = q.get('decimals');
+    if (dec != null && dec.trim() !== String(USDC_DECIMALS)) problems.push('the link says the token has ' + dec.trim().slice(0, 12) + ' decimals, but USDC has ' + USDC_DECIMALS + ': the link was changed');
+    // the hash is required: leeway-mcp always puts it in the link, so a link without one was cut or changed
+    var linkHash = (q.get('hash') || '').trim().toLowerCase();
+    if (!linkHash) problems.push('the link has no hash: leeway-mcp always adds one, so the link was cut or changed. Copy it again from the terminal');
+    else if (!HASH.test(linkHash)) problems.push('the hash in the link is not a 32-byte hash: the link was changed');
+    return { p: p, chainId: chainId, action: q.get('action') === 'revoke' ? 'revoke' : 'sign', linkHash: linkHash, decimals: USDC_DECIMALS, problems: problems };
   }
 
   /* ---------------- formatting ---------------- */
@@ -204,9 +218,9 @@
     var amount = fmtUnits(p.allowance, d) + ' USDC';
     var periods = (p.end - p.start + p.period - 1n) / p.period;
     var local = digest(p, state.chainId);
-    var hashOk = !state.linkHash || state.linkHash === local;
+    var hashOk = state.linkHash === local;
     var revoking = state.action === 'revoke';
-    var bad = state.problems.concat(hashOk ? [] : ['the hash in the link does not match the permission: the link was changed']);
+    var bad = state.problems.concat(hashOk || !HASH.test(state.linkHash) ? [] : ['the hash in the link does not match the permission: the link was changed']);
     document.title = (revoking ? 'Revoke' : 'Sign') + ' agent spend limit | Leeway';
     $('h1').textContent = revoking ? 'Revoke your agent’s spend permission' : 'Sign your agent’s spend limit';
     app.innerHTML =

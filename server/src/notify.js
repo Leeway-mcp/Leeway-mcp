@@ -31,7 +31,8 @@ import { notifyApproval as notifyTelegram, telegramEnabled, sendOwnerMessage } f
 import { approvalLines, formats, fromHtml, valueText, shownText } from './content.js';
 import { decisionLinks } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { sendMail } from './smtp.js';
+import { sendMail, smtpSecurity } from './smtp.js';
+import { configErrors } from './config.js';
 import { transport, urlError, loopbackAllowed } from './outbound.js';
 
 const env = process.env;
@@ -47,6 +48,8 @@ export const discordEnabled = () => urlOk(env.LEEWAY_DISCORD_WEBHOOK_URL);
 export const refusedChannels = () => [['webhook', env.LEEWAY_APPROVAL_WEBHOOK], ['slack', env.LEEWAY_SLACK_WEBHOOK_URL], ['discord', env.LEEWAY_DISCORD_WEBHOOK_URL]]
   .filter(([, u]) => u && !urlOk(u)).map(([name, u]) => `${name}: ${urlError(u, { allowLoopback: loopbackAllowed(env) })}`);
 export const emailEnabled = () => Boolean(env.LEEWAY_SMTP_HOST && env.LEEWAY_EMAIL_FROM && env.LEEWAY_EMAIL_TO);
+// an invalid LEEWAY_SMTP_SECURITY stops the server at start like every other invalid setting (and no email is sent)
+{ const e = smtpSecurity(env).error; if (e) configErrors.push(e); }
 /** Names of the channels configured in this process. */
 export const enabledChannels = () => [telegramEnabled && 'telegram', slackEnabled() && 'slack', discordEnabled() && 'discord', emailEnabled() && 'email', webhookEnabled() && 'webhook'].filter(Boolean);
 
@@ -94,8 +97,8 @@ export const emailSubject = (a) => `Leeway approval needed: ${a.id} · ${valueTe
 async function mail(subject, text) {
   if (!emailEnabled()) return false;
   try {
-    const port = Number(env.LEEWAY_SMTP_PORT || (env.LEEWAY_SMTP_SECURITY === 'tls' ? 465 : env.LEEWAY_SMTP_SECURITY === 'none' ? 25 : 587));
-    const security = env.LEEWAY_SMTP_SECURITY || (port === 465 ? 'tls' : 'starttls');
+    const { security, port, error } = smtpSecurity(env);
+    if (error) return false; // never a plain connection for a value that is not tls, starttls or none
     await sendMail({ host: env.LEEWAY_SMTP_HOST, port, security, user: env.LEEWAY_SMTP_USER, pass: env.LEEWAY_SMTP_PASS, from: env.LEEWAY_EMAIL_FROM, to: env.LEEWAY_EMAIL_TO, subject, text });
     return true;
   } catch { return false; }

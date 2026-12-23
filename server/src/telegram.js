@@ -388,7 +388,8 @@ export function intentText(i) {
     s.protocols ? `Protocols: ${s.protocols.map((x) => `<code>${esc(x)}</code>`).join(', ')}` : s.action === 'x402' ? 'Protocols: x402 and MPP charges to these merchants' : null,
     s.counterparties ? `${s.action === 'x402' ? 'Merchants' : 'Recipients'}: ${s.counterparties.map((c) => `<code>${short(c)}</code>`).join(', ')}` : null,
     s.contract ? `Contract: <code>${esc(s.contract)}</code> · methods ${s.methods.map((m) => `<code>${esc(m)}</code>`).join(', ')}` : null,
-    s.allowances ? `Allowances it may grant (exact): ${s.allowances.map((x) => `<code>${esc(x.amount_atomic)}</code> of <code>${esc(x.token)}</code> to <code>${esc(x.spender)}</code>`).join('; ')}` : (s.action === 'contract-call' ? 'Allowances it may grant: none' : null),
+    // a pin in tokens with decimals and its USD (charged to the budget), then the smallest-unit amount the scope hash binds
+    s.allowances ? `Allowances it may grant (exact, charged to the budget): ${s.allowances.map((x) => `${x.amount != null ? `<b>${esc(x.amount)} ${esc(x.symbol ?? '')}</b> (${usd(x.value_usd)}, <code>${esc(x.amount_atomic)}</code> smallest units)` : `<code>${esc(x.amount_atomic)}</code> smallest units (no price: not coverable)`} of <code>${esc(x.token)}</code> to <code>${esc(x.spender)}</code>`).join('; ')}` : (s.action === 'contract-call' ? 'Allowances it may grant: none' : null),
     `Budget: <b>${usd(s.max_total_usd)}</b> in total · at most ${usd(s.max_per_tx_usd)} per transaction · at most ${esc(s.max_transactions)} transactions`,
     `Valid: ${esc(s.hours)}h from approval`,
     `Never waived: deny lists, hard cap ${usd(policy.hardCapUsd)}, velocity limits, counterparty budgets, unknown reputation, simulation warnings, authority changes`,

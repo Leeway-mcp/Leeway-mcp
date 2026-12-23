@@ -6,38 +6,74 @@
   const api = globalThis.browser ?? globalThis.chrome;
 
   /* ---------------- channel to inject.js ----------------
-     Primary: a MessageChannel port transferred at document_start (private, page can't read it).
-     Fallback: window.postMessage tagged with a per-page token, used only if the port transfer
-     fails (seen in some Firefox builds). First acknowledged channel wins. */
-  let mode = null, port = null, token = null;
-  window.addEventListener('message', (e) => {
-    if (e.source !== window) return;
-    const d = e.data;
-    if (!d || typeof d !== 'object') return;
-    if (!mode && d.__leewayGuard === 'hello' && e.ports?.[0]) {
-      mode = 'port'; port = e.ports[0];
+     Private both ways: the page can neither read it nor answer on it (THREAT_MODEL G3). The hand-over is synchronous
+     and happens at document_start, before any page script exists (see inject.js): this side listens for
+     'leeway-guard:main' (a MessagePort from inject.js), asks for it with 'leeway-guard:ext', confirms once and stops
+     listening. A browser that does not hand the port across worlds gets a private event channel named by a random
+     value instead. Nothing is sent with window.postMessage. */
+  const EV_MAIN = 'leeway-guard:main', EV_EXT = 'leeway-guard:ext';
+  let mode = null, port = null, evOut = null;
+  const onMain = (e) => {
+    if (mode) return;
+    window.removeEventListener(EV_MAIN, onMain, true);
+    const p = e.ports?.[0];
+    if (p) {
+      mode = 'port'; port = p;
       port.onmessage = (m) => { if (m.data?.type === 'check') handle(m.data.id, m.data.payload); };
       port.postMessage({ type: 'ack' });
+      window.dispatchEvent(new CustomEvent(EV_EXT, { detail: 'port' }));
       return;
     }
-    if (!mode && d.__leewayGuard === 'hello-fallback' && typeof d.token === 'string' && d.token.length >= 16) {
-      mode = 'post'; token = d.token;
-      window.postMessage({ __leewayGuardExt: token, type: 'ack' }, '*');
-      return;
-    }
-    if (mode === 'post' && d.__leewayGuardPage === token && d.type === 'check') handle(d.id, d.payload);
-  });
+    const name = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    mode = 'event'; evOut = `leeway-guard:${name}:ext`;
+    window.addEventListener(`leeway-guard:${name}:main`, (ev) => {
+      let m;
+      try { m = JSON.parse(ev.detail); } catch { return; }
+      if (m?.type === 'check') handle(m.id, m.payload);
+    }, true);
+    window.dispatchEvent(new CustomEvent(EV_EXT, { detail: name }));
+  };
+  window.addEventListener(EV_MAIN, onMain, true);
+  window.dispatchEvent(new CustomEvent(EV_EXT)); // inject.js may have run first and be listening: ask it for the port
   const answer = (id, decision) => {
     if (mode === 'port') port?.postMessage({ id, decision });
-    else if (mode === 'post') window.postMessage({ __leewayGuardExt: token, id, decision }, '*');
+    else if (mode === 'event') window.dispatchEvent(new CustomEvent(evOut, { detail: JSON.stringify({ id, decision }) }));
   };
   const timeout = (ms) => new Promise((_, bad) => setTimeout(() => bad(new Error('the check took too long')), ms));
 
+  /* One card at a time: requests that arrive while a card is open wait in order, and the open card says how many are
+     waiting, so the user approves the request they read (up to 1.5.3 every request got its own full-screen card on top
+     of the others, and Enter went to the newest). A card that follows another accepts no click or Enter for ARM_MS, so
+     a double click meant for the first card cannot land on the next. More than MAX_WAITING waiting requests are
+     rejected at once. */
+  const MAX_WAITING = 5, ARM_MS = 600;
+  const pending = [];
+  let current = null; // the open card's ui
+  // when the last card closed: a page sees the click that closed it (it bubbles out to the host) and can send the next
+  // request at once, so a card shown within ARM_MS of the last one keeps Continue disabled for ARM_MS too
+  let lastClosed = 0;
+  const waitingChanged = () => current?.waiting(pending.length);
   async function handle(id, payload) {
     let st = {};
     try { st = await api.runtime.sendMessage({ type: 'state' }); } catch { /* extension reloaded: still protect */ }
     if (st.enabled === false || (st.paused || []).includes(location.host)) return answer(id, 'continue');
-    const ui = overlay(payload);
+    if (pending.length >= MAX_WAITING) {
+      toast({ tone: 'bad', title: 'Request rejected', body: [h('p', null, `This page sent more than ${MAX_WAITING} requests at once. Leeway Guard rejected the extra one; ask the site again if you meant it.`)] });
+      return answer(id, 'reject');
+    }
+    pending.push({ id, payload, behind: !!current });
+    waitingChanged();
+    if (!current) next();
+  }
+  async function next() {
+    const job = pending.shift();
+    if (!job) return;
+    try { await review(job); } finally { current = null; next(); }
+  }
+  async function review({ id, payload, behind }) {
+    const ui = overlay(payload, { arm: behind ? ARM_MS : 0 });
+    current = ui;
+    waitingChanged();
     let result;
     try {
       result = await Promise.race([api.runtime.sendMessage({ type: 'analyze', payload }), timeout(12_000)]);
@@ -45,7 +81,7 @@
     } catch (err) {
       result = { verdict: 'ERROR', error: err.message };
     }
-    if (result.verdict === 'UNSUPPORTED') {
+    if (result.verdict === 'UNSUPPORTED' && !ui.finished) {
       ui.close();
       toast({ tone: 'warn', title: 'Not checked', body: [h('p', null, `Chain ${parseInt(result.chainId, 16) || result.chainId || '?'} is not supported yet. The request went to your wallet unchecked.`)] });
       return answer(id, 'continue');
@@ -104,30 +140,74 @@
   }
   const header = (origin) => h('header', null, mark(), h('b', null, 'Leeway Guard'), h('span', { class: 'site' }, origin));
 
-  function overlay(payload) {
+  // The page cannot reach into the closed shadow root, but it can remove, move or restyle the host element. The card's
+  // host is a child of <html> whose inline style (all:initial !important) beats any page stylesheet; while the card is
+  // open, a host that is removed, moved under another element, restyled or given an attribute that hides it is put
+  // back each time, and after MAX_TAMPER times the request is rejected, so a page that takes the card away never gets
+  // the request through (up to 1.5.3 it waited for inject.js's 300 s timeout, which continued). A card with no
+  // decision after DECIDE_MS is rejected too: no timeout ever counts as "continue".
+  const HOST_CSS = 'all:initial !important;position:fixed !important;inset:0 !important;z-index:2147483647 !important;';
+  const HIDING = ['hidden', 'inert', 'popover'];
+  const MAX_TAMPER = 3, DECIDE_MS = 300_000;
+  function protect(el, giveUp) {
+    const want = el.getAttribute('style');
+    let n = 0;
+    const mo = new MutationObserver(() => {
+      const moved = el.parentNode !== document.documentElement;
+      const restyled = el.getAttribute('style') !== want || HIDING.some((a) => el.hasAttribute(a));
+      if (!moved && !restyled) return;
+      if (++n > MAX_TAMPER) { mo.disconnect(); el.remove(); giveUp(); return; }
+      for (const a of HIDING) el.removeAttribute(a);
+      if (restyled) el.style.cssText = HOST_CSS;
+      if (moved) document.documentElement.appendChild(el);
+      mo.takeRecords(); // our own repairs are not tampering
+    });
+    mo.observe(document, { childList: true, subtree: true });
+    mo.observe(el, { attributes: true });
+    return mo;
+  }
+
+  function overlay(payload, { arm = 0 } = {}) {
     const { el, root } = host();
+    el.style.cssText = HOST_CSS;
+    document.documentElement.appendChild(el); // not under <body>, which a page may hide or replace
+    const queueLine = h('p', { class: 'queue', 'aria-live': 'polite' });
     const card = h('div', { class: 'card is-loading', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leeway Guard' },
-      header(payload.origin),
+      header(payload.origin), queueLine,
       h('div', { class: 'verdict' }, h('i', { class: 'dot' }), h('div', null, h('b', null, 'Checking…'), h('span', null, LOADING[payload.kind] || LOADING.typed))),
       h('div', { class: 'shimmer' }, h('i'), h('i'), h('i')));
     root.append(h('div', { class: 'bd' }, card));
-    let done;
+    let done, finished = false, onKey = null;
     const picked = new Promise((r) => { done = r; });
-    const close = () => el.remove();
+    let mo = null, timer = null;
+    const close = () => { mo?.disconnect(); clearTimeout(timer); el.remove(); };
+    const finish = (d) => {
+      if (finished) return;
+      finished = true;
+      lastClosed = Date.now();
+      if (onKey) document.removeEventListener('keydown', onKey, true);
+      close();
+      done(d);
+    };
+    const giveUp = (why) => { finish('reject'); toast({ tone: 'bad', title: 'Request rejected', body: [h('p', null, why)] }); };
+    mo = protect(el, () => giveUp('This page kept removing or hiding Leeway Guard\'s card, so the request was rejected before it reached your wallet.'));
+    timer = setTimeout(() => giveUp('No decision in 5 minutes, so the request was rejected. Ask the site again when you are ready.'), DECIDE_MS);
     return {
       close,
+      get finished() { return finished; }, // rejected already (the page took the card away)
+      waiting(n) { if (n) queueLine.replaceChildren(`${n} more request${n === 1 ? '' : 's'} from this site waiting after this one`); else queueLine.replaceChildren(); },
       show(r) {
+        if (finished) return picked;
         const [tone, title, sub] = VERDICT[r.verdict] || VERDICT.REVIEW;
         const bad = tone === 'bad';
-        const meta = [r.method, r.chain, r.gas?.cost_usd != null ? `gas ${money(r.gas.cost_usd)}` : ''].filter(Boolean).join(' · ');
+        const meta = [r.method, r.chain, r.sender ? `as ${short(r.sender)}` : '', r.gas?.cost_usd != null ? `gas ${money(r.gas.cost_usd)}` : ''].filter(Boolean).join(' · ');
         const warns = r.warnings || [];
-        const finish = (d) => { document.removeEventListener('keydown', onKey, true); close(); done(d); };
-        const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish('reject'); } };
+        onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish('reject'); } };
         const reject = h('button', { class: `b ${bad ? 'b-primary' : 'b-ghost'}`, 'data-d': 'reject', onclick: () => finish('reject') }, 'Reject');
         const go = h('button', { class: `b ${bad ? 'b-ghost b-small' : 'b-primary'}`, 'data-d': 'continue', onclick: () => finish('continue') }, bad ? 'Sign anyway' : 'Continue to wallet');
         card.className = `card t-${tone}`;
         card.replaceChildren(...[
-          header(payload.origin),
+          header(payload.origin), queueLine,
           h('div', { class: 'verdict' }, h('i', { class: 'dot' }), h('div', null, h('b', null, title), h('span', null, r.error || r.summary || sub))),
           meta ? h('p', { class: 'meta' }, meta) : null,
           r.revert_reason ? h('p', { class: 'revert' }, `↯ ${r.revert_reason}`) : null,
@@ -137,7 +217,13 @@
           h('small', { class: 'foot' }, 'Checked locally · nothing was signed · ', h('span', null, 'See what you sign.')),
         ].filter(Boolean));
         document.addEventListener('keydown', onKey, true);
-        (bad ? reject : go).focus();
+        const soon = !arm && Date.now() - lastClosed < ARM_MS;
+        if (soon) { go.disabled = true; setTimeout(() => { if (!finished) go.disabled = false; }, ARM_MS); }
+        if (!arm) (bad || soon ? reject : go).focus();
+        else {
+          reject.disabled = go.disabled = true; // Escape still rejects
+          setTimeout(() => { if (finished) return; reject.disabled = go.disabled = false; (bad ? reject : go).focus(); }, arm);
+        }
         return picked;
       },
     };
@@ -279,6 +365,8 @@
     .t-warn .verdict { border-color: rgba(255, 176, 32, .4); background: rgba(255, 176, 32, .06); } .t-warn .dot { background: #ffb020; box-shadow: 0 0 0 4px rgba(255, 176, 32, .18), 0 0 14px #ffb020; } .t-warn .verdict b { color: #ffc04d; }
     .t-bad { border-color: rgba(255, 70, 70, .45); box-shadow: 0 40px 100px -30px rgba(0, 0, 0, .9), 0 0 70px -25px rgba(255, 59, 59, .55); }
     .t-bad .verdict { border-color: rgba(255, 70, 70, .45); background: rgba(255, 59, 59, .08); } .t-bad .dot { background: #ff4545; box-shadow: 0 0 0 4px rgba(255, 69, 69, .2), 0 0 16px #ff4545; } .t-bad .verdict b { color: #ff6b6b; }
+    .queue { margin: -4px 2px 10px; font: 600 11.5px/1.4 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #e7b94f; } .queue:empty { display: none; }
+    .b:disabled { opacity: .55; cursor: default; }
     .meta { margin: 10px 2px 0; font: 11.5px/1.5 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #8a8a99; overflow-wrap: anywhere; }
     .revert { margin: 10px 0 0; padding: 9px 11px; border-radius: 9px; font: 12px/1.4 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #ffd0d0; background: rgba(255, 59, 59, .07); border: 1px dashed rgba(255, 59, 59, .4); }
     .rows { display: grid; gap: 6px; margin-top: 12px; }

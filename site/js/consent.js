@@ -26,7 +26,10 @@ export function privacySignal() {
 function readCookie() {
   const m = document.cookie.match(/(?:^|;\s*)leeway_consent=([^;]*)/);
   if (!m) return null;
-  const [v, choice] = decodeURIComponent(m[1]).split(':');
+  // a malformed cookie (a lone "%") must not stop the banner and the analytics choice from loading: read as no choice
+  let raw;
+  try { raw = decodeURIComponent(m[1]); } catch { return null; }
+  const [v, choice] = raw.split(':');
   if (v !== `v${VERSION}` || !/^(analytics|necessary)$/.test(choice)) return null;
   return { analytics: choice === 'analytics' };
 }

@@ -7,7 +7,7 @@ import { isUniversalRouter, when } from './router.js';
 
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const lc = (s) => String(s ?? '').toLowerCase();
-const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '?');
+const short = (a) => { const s = a == null ? '' : String(a); return s ? `${s.slice(0, 6)}…${s.slice(-4)}` : '?'; };
 const big = (v) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 const secs = (v) => { const n = Number(v ?? 0); return Number.isFinite(n) && n > 0 ? n : 0; };
 const DAY = 86_400;
@@ -46,13 +46,40 @@ function grants(typed) {
     }
     return out;
   }
-  if (pt === 'Permit' && m.spender && m.value !== undefined) {
-    return [{ standard: 'EIP-2612 Permit', token: domain.verifyingContract, amount: big(m.value), max: 2n ** 255n, spender: m.spender, deadline: Number(m.deadline ?? 0) }];
-  }
-  if (pt === 'Permit' && m.spender && m.allowed !== undefined) { // DAI-style: allowed = unlimited
-    return [{ standard: 'DAI Permit', token: domain.verifyingContract, amount: m.allowed === true || m.allowed === 'true' ? 2n ** 256n - 1n : 0n, max: 1n, spender: m.spender, deadline: Number(m.expiry ?? 0) }];
-  }
-  return [];
+  if (pt !== 'Permit') return [];
+  // The kind of permit comes from the fields the typed data DECLARES (types.Permit), never from the keys of the message:
+  // the wallet hashes only declared fields, so an undeclared `value: "0"` next to a DAI `allowed: true` is not signed,
+  // and must not make an unlimited DAI permit read as "0 DAI". A Permit that declares both shapes is read both ways (the
+  // worst counts, see permitShape); one that declares neither, or no spender, is not a permit Guard knows.
+  const shape = permitShape(typed);
+  if (!shape.spender || !m.spender) return [];
+  const out = [];
+  if (shape.eip2612) out.push({ standard: 'EIP-2612 Permit', token: domain.verifyingContract, amount: permitAmount(m.value), max: 2n ** 255n, spender: m.spender, deadline: Number(m.deadline ?? 0) });
+  // DAI-style: allowed = unlimited. Only a real `false` (or 0) is a revoke: wallets encode an EIP-712 bool as "truthy",
+  // so the string "false" or "0" is signed as true
+  if (shape.dai) out.push({ standard: 'DAI Permit', token: domain.verifyingContract, amount: m.allowed === false || m.allowed === 0 ? 0n : 2n ** 256n - 1n, max: 1n, spender: m.spender, deadline: Number(m.expiry ?? 0) });
+  return out;
+}
+
+/**
+ * Which permit a primaryType "Permit" is, from its declared fields: { eip2612 (declares value), dai (declares allowed),
+ * spender (declares spender), ambiguous (both or neither), declared (types.Permit was given) }. Without a types.Permit
+ * list (no wallet signs that) the message keys are the only clue.
+ */
+export function permitShape(typed) {
+  const list = Array.isArray(typed?.types?.Permit) ? typed.types.Permit : null;
+  const m = typed?.message && typeof typed.message === 'object' ? typed.message : {};
+  const has = list ? (k) => list.some((f) => f && f.name === k) : (k) => m[k] !== undefined;
+  const eip2612 = has('value'), dai = has('allowed');
+  return { eip2612, dai, spender: has('spender'), ambiguous: eip2612 === dai, declared: Boolean(list) };
+}
+
+/** An EIP-2612 permit amount: a value Guard cannot read as a whole number of at least 0 counts as unlimited. */
+function permitAmount(v) {
+  try {
+    const n = typeof v === 'bigint' ? v : BigInt(typeof v === 'number' && !Number.isSafeInteger(v) ? NaN : v ?? NaN);
+    return n < 0n ? 2n ** 256n - 1n : n;
+  } catch { return 2n ** 256n - 1n; }
 }
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
@@ -96,6 +123,14 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     ? `verifying contract ${p2.verifyingContract ?? '(none)'} is not the canonical Permit2 (${PERMIT2})`
     : null;
   if (shaped) warn('medium', `This signature claims to be for Permit2, but its ${shaped}: what it authorises depends on that contract`);
+  if (!p2 && typed?.primaryType === 'Permit') {
+    const shape = permitShape(typed);
+    if (shape.eip2612 && shape.dai) warn('medium', 'this Permit declares both an amount (value) and an on/off allowance (allowed): Guard shows it both ways, the worst one counts');
+    // fields in the message that types.Permit does not declare are not signed: a site can use them to mislead a reader
+    const declared = shape.declared ? new Set(typed.types.Permit.map((f) => f?.name)) : null;
+    const extra = declared ? Object.keys(typed.message || {}).filter((k) => !declared.has(k)) : [];
+    if (extra.length) warn('medium', `the message carries fields the signature does not include (${extra.slice(0, 4).map((k) => String(k).slice(0, 30)).join(', ')}${extra.length > 4 ? ', …' : ''}): read what your wallet shows, not the site`);
+  }
 
   if (!list.length) {
     const d = typed?.domain || {};
@@ -134,6 +169,9 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     // can only be used by a router call you make yourself, so for it the flag is an information line
     if (flags.length && router && !isEoa) warn('info', `GoPlus flags ${short(g.spender)} (${flags.join(', ')}), but it is the canonical Uniswap Universal Router: it can use this allowance only in a transaction you send`);
     else if (flags.length) warn('high', `spender ${short(g.spender)} is flagged: ${flags.join(', ')}`);
+    // a spender that is not written as a 0x address (no prefix, 0X, spaces, a number) skips every check below, but a
+    // wallet may still sign it as an address (ethers reads bare hex as one): never let that read as Looks safe
+    if (!ADDRESS_RE.test(typeof g.spender === 'string' ? g.spender : '')) warn('medium', `the spender (${String(g.spender ?? 'none').slice(0, 50)}) is not written as a 0x address, so Guard could not check who could use this signature: your wallet may still sign it as an address`);
     if (isEoa) warn('high', `${symbol} ${g.transfer ? 'transfer' : 'allowance'} to a plain wallet ${short(g.spender)}, not a contract: a classic drainer pattern`);
     else if (unlimited && router && !g.transfer && !lasting) warn('info', `unlimited ${symbol} allowance to the Universal Router (${short(g.spender)}), ending ${when(longest, now)}`);
     else if (unlimited) warn('medium', capped ? `unlimited ${symbol} allowance to contract ${short(g.spender)}` : `${symbol} allowance of more than ${beyond === 'supply' ? "the token's total supply" : 'your balance'} to contract ${short(g.spender)}: in effect unlimited`);
@@ -195,12 +233,24 @@ export function analyzeMessage({ method, message, from, origin }) {
   const siwe = parseSiwe(text);
   if (siwe) {
     const site = String(origin || '').toLowerCase();
-    const details = [`domain: ${siwe.domain}`, `account: ${short(siwe.address)}`, siwe.chainId ? `chain id: ${siwe.chainId}` : null, siwe.expiresAt ? `expires: ${siwe.expiresAt}` : null].filter(Boolean);
+    const details = [`domain: ${siwe.domain}`, `account: ${short(siwe.address)}`, siwe.uri ? `uri: ${siwe.uri.slice(0, 120)}` : null, siwe.chainId ? `chain id: ${siwe.chainId}` : null, siwe.expiresAt ? `expires: ${siwe.expiresAt}` : null].filter(Boolean);
     if (lc(siwe.domain) !== site) {
       warn('high', `this sign-in is for ${siwe.domain}, but you are on ${origin}: a phishing site may be trying to log in to ${siwe.domain} as you`);
       return { verdict: 'DO_NOT_SIGN', kind: 'message', method: 'Sign-In with Ethereum', message: shown, details, warnings, siwe };
     }
     if (from && lc(siwe.address) !== lc(from)) warn('medium', `the sign-in names ${short(siwe.address)}, not the connected account`);
+    // EIP-4361: the URI is the resource the sign-in is for, under the same authority as the domain
+    if (siwe.uri) {
+      let host = null;
+      try { host = new URL(siwe.uri).host.toLowerCase(); } catch { /* not a URL */ }
+      if (host == null) warn('medium', `the sign-in's URI (${siwe.uri.slice(0, 80)}) cannot be read`);
+      else if (host && host !== lc(siwe.domain)) warn('medium', `the sign-in is for ${siwe.domain}, but its URI points to ${host}: a site may be collecting a sign-in for somewhere else`);
+    }
+    if (siwe.expiresAt) {
+      const t = Date.parse(siwe.expiresAt);
+      if (!Number.isFinite(t)) warn('medium', `the sign-in's expiration time (${siwe.expiresAt.slice(0, 40)}) cannot be read`);
+      else if (t <= Date.now()) warn('medium', `the sign-in expired at ${new Date(t).toISOString().replace('.000', '')}: no site needs an expired sign-in signed`);
+    }
     return { verdict: warnings.length ? 'REVIEW' : 'SAFE_TO_SIGN', kind: 'message', method: 'Sign-In with Ethereum', message: shown, details, warnings, siwe, summary: 'A sign-in request for this site. No funds move.' };
   }
   return { verdict: 'SAFE_TO_SIGN', kind: 'message', method: 'personal_sign · text', message: shown, warnings, summary: 'A plain text message. Signing it cannot move funds by itself; make sure you agree with what it says.' };

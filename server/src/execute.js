@@ -10,13 +10,13 @@ import { signerFor, assertSignerReady, payerFor } from './signers/index.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
 import { onProbation } from './probation.js';
-import { createApproval, consume, checkApproval } from './approvals.js';
+import { createApproval, consume, checkApproval, approvalDrift } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { passRevokeOnce } from './stopguard.js';
-import { record, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
+import { record, markSent, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
@@ -404,6 +404,10 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const unpriced = probationUnbounded || valueUsd == null || !Number.isFinite(Number(valueUsd)) || (Array.isArray(policy.simulationHolds) && policy.simulationHolds.includes('unpriced')) || (Array.isArray(policy.reasons) && policy.reasons.includes(UNPRICED_REASON));
   // a deny (denylist, flagged counterparty, hard cap, allowlist) holds even with an owner approval
   if (policy.decision === 'deny') { denied(policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', ...deniedOut(policy), policy } }; }
+  let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
+  // what the evaluation now parks the action for (the same list a new request below records)
+  const parkWhy = () => [...(policy.decision === 'needs_approval' ? policy.reasons : []), ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])]
+    .filter((r) => !/^within micro-payment allowance|^moves no priced value/.test(r));
   // an authorized maximum is held in the ledger before anything is signed. Fail closed: no reservation, no signature
   const hold = (g) => {
     if (!reserve || !g.ok) return g;
@@ -417,24 +421,32 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   };
   if (approvalId) {
     // the owner approved this exact action once: it may exceed the daily budget that one time (single use
-    // is recorded in the ledger), and the spend is recorded like any other
-    // on probation (1.9.0) the use reserves its value against the daily limits in force (`use.claim`, settled by record())
-    // `usd: null`: unpriced (probation refuses it; the value approvals.json stores is never read for that)
-    // the stop is checked again under the ledger lock where the approval is used (a stop written after the check above)
-    // an owner-approved allowance-to-zero of any kind passes the stop (the owner decided); nothing else does
-    const ownerRevoke = Boolean(revokeKind(params));
-    const use = { usd: unpriced ? null : Number(valueUsd) || 0, stopExempt: ownerRevoke };
-    const why = consume(approvalId, params, bindId, use);
-    if (why) {
-      const late = /^spending is stopped/.test(why) ? spendStop() : null;
-      if (late) denied({ ...policy, decision: 'deny', reasons: [why] }, meta, valueUsd);
-      return { ok: false, out: { status: 'blocked', reason: why, ...(late && { stopped: { since: late.since, by: late.by, ...(late.reason && { reason: late.reason }), until: late.until } }) } };
+    // is recorded in the ledger), and the spend is recorded like any other. The approval also binds the effect it was
+    // shown with (approvals.js approvalDrift, red team round 1, 38/85): when the action still needs a human and is now
+    // worth more, or the simulation or the policy raises something new, it is not used and a new request is parked
+    const unusable = checkApproval(approvalId, params, bindId);
+    const drift = unusable || !needsHuman ? [] : approvalDrift(approvalId, { valueUsd, verdict, reasons: parkWhy(), warnings: details.warnings });
+    if (!drift.length) {
+      // on probation (1.9.0) the use reserves its value against the daily limits in force (`use.claim`, settled by record())
+      // `usd: null`: unpriced (probation refuses it; the value approvals.json stores is never read for that)
+      // the stop is checked again under the ledger lock where the approval is used (a stop written after the check above)
+      // an owner-approved allowance-to-zero of any kind passes the stop (the owner decided); nothing else does
+      const ownerRevoke = Boolean(revokeKind(params));
+      const use = { usd: unpriced ? null : Number(valueUsd) || 0, stopExempt: ownerRevoke };
+      const why = consume(approvalId, params, bindId, use);
+      if (why) {
+        const late = /^spending is stopped/.test(why) ? spendStop() : null;
+        if (late) denied({ ...policy, decision: 'deny', reasons: [why] }, meta, valueUsd);
+        return { ok: false, out: { status: 'blocked', reason: why, ...(late && { stopped: { since: late.since, by: late.by, ...(late.reason && { reason: late.reason }), until: late.until } }) } };
+      }
+      // the signer's own stop check (stopguard.js) lets this one owner-approved revoke through, once
+      if (ownerRevoke && revokeKind(params) === 'unknown' && params.kind === 'tx') passRevokeOnce(params.chain, params.to, params.data);
+      return hold({ ok: true, approvedBy: approvalId, approval: approvalId, agent: label, sim, ...(use.claim && { claim: use.claim }) });
     }
-    // the signer's own stop check (stopguard.js) lets this one owner-approved revoke through, once
-    if (ownerRevoke && revokeKind(params) === 'unknown' && params.kind === 'tx') passRevokeOnce(params.chain, params.to, params.data);
-    return hold({ ok: true, approvedBy: approvalId, approval: approvalId, agent: label, sim, ...(use.claim && { claim: use.claim }) });
+    policy = { ...policy, decision: 'needs_approval', reasons: [...(policy.decision === 'needs_approval' ? policy.reasons : []), ...drift] };
+    // while spending is stopped, no mandate stands in for the owner on the request parked again (as for a revoke above)
+    if (stop) intent = null;
   }
-  let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
   if (!needsHuman) {
     // Allowed at evaluation time: re-check against the ledger plus every in-flight spend (this and other
     // processes) and reserve it, atomically, right before signing. Parallel requests that each fit the
@@ -478,7 +490,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // records the address as confirmed, so a later spend to it is no longer a look-alike). The owner's channels get both
   // full addresses and the source; the agent's answer below keeps the shortened reasons
   const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
-  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
+  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
   // why it was parked (the first three reasons, as policy_denied records them): the export's policy_rules column and
   // radar read it from the ledger; a new optional field, so older verifiers and exports read the entry as before
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, ...(unpriced && { unpriced: true }), counterparty: policy.counterparty || '', expiresAt: a.expires_at, reasons, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }) });
@@ -774,6 +786,34 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const freshIssues = (fresh.checks || []).filter((c) => c.check !== 'policy' && (c.status === 'fail' || (!human && c.status !== 'pass')));
   const tx = fresh.simulation?.status === 'success' && (fresh.simulation.traced || human) && !fresh.simulation.granted_allowances?.length && fresh.verdict !== 'DO_NOT_SWAP' && !freshIssues.length ? fresh.tx : null;
   if (!tx) { releaseClaim(g.claim); return { status: 'blocked', reason: `could not rebuild a route that passes the checks again${freshIssues.length ? `: ${freshIssues.map((c) => `${c.check} ${c.status} (${c.detail})`).join('; ')}` : ''}`, plan: fresh.plan, quote: fresh, ...view }; }
+  // The rebuilt route's own value decides again (THREAT_MODEL L4, Round 1 report 30): the policy line was set aside above
+  // only because this swap's own reservation changes it. A swap no human approved whose fresh value is higher (or no
+  // longer priced) is reserved again at that value in place of its reservation: daily, per-transaction and counterparty
+  // limits, velocity and a covering grant's room, against everything else in flight; a mandate-covered swap must be
+  // covered by a mandate again at that value. The ledger records the value of the route actually sent.
+  const freshUsd = quoteUsd(fresh);
+  if (!human && valueUsd != null && !(freshUsd != null && freshUsd <= valueUsd)) {
+    const was = `$${cents(valueUsd)}`, now = freshUsd == null ? 'unpriced' : `$${cents(freshUsd)}`;
+    const refuse = (why) => ({ status: 'blocked', reason: `the rebuilt route is worth ${now}, more than the ${was} it was checked at, and ${why}. Nothing was sent; call again for a fresh quote and decision`, plan: fresh.plan, quote: fresh, ...view });
+    if (freshUsd == null) { releaseClaim(g.claim); return refuse('a route that cannot be priced needs a human'); }
+    if (g.mandate) {
+      // covered again by a mandate at the fresh value (its room, the intent daily cap), or not sent
+      releaseClaim(g.claim);
+      const m = coverByMandate({ ...swapIntent, valueUsd: freshUsd, agent: ctx.agent?.bindId ?? null }, policy);
+      if (!m.claim) return refuse(`no intent mandate covers it at that value (${(m.refused ?? []).map((x) => x.why).join('; ') || 'none active'})`);
+      g.claim = m.claim;
+      g.mandate = m.mandate;
+      g.approvedBy = `mandate:${m.mandate}`;
+    } else {
+      const r = reserveAgain(g.claim, policy, freshUsd);
+      if (!r.claim) return refuse(`the limits no longer allow it (${(r.policy?.reasons ?? []).join('; ') || r.policy?.decision})`);
+      g.claim = r.claim;
+      g.grant = r.grant;
+      g.approvedBy = r.grant ? `grant:${r.grant}` : undefined;
+      policy = r.policy;
+    }
+  }
+  if (freshUsd != null) valueUsd = freshUsd;
   const calls = [
     ...pull,
     ...(fresh.approve_tx ? [{ to: fresh.approve_tx.to, data: fresh.approve_tx.data, valueWei: 0n }] : []),
@@ -1001,6 +1041,11 @@ function optionProblem(o, version) {
   // Leeway signs exact and upto in the "authorization" flow (verified before the resource runs, settled after it) only.
   const flow = o.extra?.paymentFlow;
   if (flow != null && flow !== 'authorization') return `extra.paymentFlow "${merchantText(flow, 32)}" is not supported: Leeway pays "${o.scheme}" in the "authorization" flow only (checked before the resource runs, settled after it); nothing was signed`;
+  // extra.splits (several payees in one payment) on exact and upto alike: a network that does not implement it must refuse
+  // it rather than pay pay_to the whole amount, and the split recipients would never be screened nor shown to the owner
+  // (an empty list is a single-payee payment, as in the spec). upto was missed before (Round 1, report 62)
+  const splits = o.extra?.splits;
+  if (splits != null && !(Array.isArray(splits) && splits.length === 0)) return `"${o.scheme === 'upto' ? 'upto' : 'exact'}" with extra.splits (several payees in one payment) is not supported: Leeway pays one pay_to per payment; nothing was signed`;
   if (o.scheme === 'upto') {
     if (version !== 2) return 'scheme "upto" is defined for x402 v2 only (PAYMENT-REQUIRED header); this 402 is x402 v1';
     // upto EVM: omitted means permit2; "eip3009" (x402UptoERC3009Proxy, receiveWithAuthorization) is not implemented here
@@ -1013,9 +1058,6 @@ function optionProblem(o, version) {
     // a zero-value authorization pays nothing and reports `paid` at $0 (review P4-2): refused like Gateway and upto
     if (atomic === 0n) return 'the option asks for an amount of 0: a zero-value authorization is never signed; refused, nothing was signed';
     if (atm != null && atm !== 'eip3009') return `"exact" with assetTransferMethod "${merchantText(atm, 32)}" is not supported: ${sym} is paid with EIP-3009 only`;
-    // exact: a network that does not implement extra.splits must refuse it rather than pay pay_to the whole amount
-    const splits = o.extra?.splits;
-    if (splits != null && !(Array.isArray(splits) && splits.length === 0)) return '"exact" with extra.splits (several payees in one payment) is not supported: Leeway pays one pay_to per payment; nothing was signed';
   }
   // the merchant's view of the EIP-712 domain, when it states one, must be the pinned domain
   if (o.extra?.name != null && String(o.extra.name) !== pin.name) return `EIP-712 domain name "${merchantText(String(o.extra.name), 64)}" does not match the pinned ${sym} domain name "${pin.name}" on ${x402Chain(o.network)}: refused`;
@@ -1554,14 +1596,17 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // Once the signed authorization has left this process, the merchant can settle it until it expires, whatever it
   // answers. So the spend is recorded whether or not the response looks paid: a merchant that answers "failed" and
   // settles anyway cannot make payments invisible to the limits. upto: always recorded at the authorised maximum.
-  // One spend per payment: whichever call comes first records it, a later one does nothing.
-  let recorded = false;
   // `failed`: the authorization was sent and the merchant failed (an HTTP error, a redirect, no answer), from this code's own
   // reading of the result: the entry's `outcome: "failed"` (the circuit breaker's failed_payments signal; never merchant text)
+  const spendArgs = (note, valueUsd = usd, failed = false) => ({ valueUsd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : gw ? 'gateway ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: failed ? { ...x402Meta, outcome: 'failed' } : x402Meta });
+  // One spend per payment, recorded exactly once whatever happens from here on: whichever call comes first records it, a
+  // later one does nothing, and a merchant answer that cannot be read (a crafted receipt, a reset body, a thrown error)
+  // never skips the record (1.5.4, Round 1, report 13). The finally below is the backstop.
+  let recorded = false;
   const spent = (note, valueUsd = usd, failed = false) => {
     if (recorded) return null;
     recorded = true;
-    return record({ valueUsd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : gw ? 'gateway ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: failed ? { ...x402Meta, outcome: 'failed' } : x402Meta });
+    return record(spendArgs(note, valueUsd, failed));
   };
   // Circle Gateway: write-ahead. The authorization is for exactly the price and stays valid for days, longer than any
   // reservation lives, so the spend is recorded (it settles the reservation) BEFORE the paid request goes out: if this
@@ -1575,52 +1620,86 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
       try { releaseClaim(g.claim); } catch { /* retried by the next ledger write (policy.js releaseReservation) */ }
       return { status: 'failed', reason: `the payment could not be recorded in the ledger before sending (${String(e?.message ?? e).split('\n')[0].slice(0, 160)}): the signed authorization was not sent to the merchant`, rail: 'circle-gateway', ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
     }
+  } else {
+    // Every other rail: the reservation becomes a sent one before the authorization leaves (1.5.4, policy.js markSent): it
+    // no longer lapses, and if this process never records the outcome the spend reaches the ledger from it (a reservation
+    // in the claims file: convertSent; an authorized maximum held in the ledger, upto: booked as spent when it lapses,
+    // bookLapsedHolds). When it cannot be written, nothing is sent.
+    try { g.claim = markSent(spendArgs(`authorization sent; its outcome was not recorded by the paying process (valid until ${validUntil})`)); } catch (e) {
+      try { releaseClaim(g.claim); } catch { /* it lapses: nothing was sent */ }
+      return { status: 'failed', reason: `the payment could not be marked as sent in the ledger state (${broadcastReason(e).slice(0, 160)})`, note: `nothing was sent to the merchant${pull ? ` (the pulled ${sym} stays in the agent wallet; reconciliation shows it)` : ''}; retry${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
+    }
   }
   const common = { protocol: 'x402', scheme: option.scheme, ...(gw && { rail: 'circle-gateway', authorization_valid_until: new Date(Number(validUntil) * 1000).toISOString(), recorded: 'before_sending' }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }), amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
-  let paid;
-  // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
-  const redirectedPaid = (why) => {
-    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, usd, true);
-    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
+  // the body only after the record: a reset or stalled body loses the content, never the spend (1.5.4)
+  const readBody = async (paid) => {
+    try { return { body: (await paid.text()).slice(0, 4000) }; } catch (e) { return { body: '', body_error: `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits` }; }
   };
-  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
-    // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
-    if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
-    // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal
-    if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'x402', url, guardOf(e));
-    spent(`authorization sent, no response (valid until ${validUntil})`, usd, true); throw e;
-  }
-  const movedPaid = redirectProblem(url, paid);
-  if (movedPaid) { guardRefused(ctx, 'x402', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
-  const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
-  const ok = paid.ok && (receipt ? receipt.success !== false : true);
-  // upto: the reservation holds the authorized maximum until here. The settled amount the merchant reports is charged only
-  // when the chain proves it (provenUptoSettlement): the entry then settles the reservation at that amount and the rest of
-  // the maximum is released to the daily budget, the session, the grant or the mandate. Otherwise the merchant's figure is
-  // information only and the maximum stays charged.
-  let reported = null, proven = null;
-  if (upto && receipt && /^\d+$/.test(String(receipt.amount ?? ''))) {
-    const s = BigInt(receipt.amount);
-    reported = s <= atomic ? { settled_reported_usd: Number(s) / 10 ** pin.decimals } : { settled_reported_note: `merchant reported ${receipt.amount} atomic units, above the authorised maximum ${atomic}: ignored` };
-  }
-  if (upto && ok && reported?.settled_reported_usd != null && uptoAuth) {
-    const pr = await provenUptoSettlement(client, { receipt, max: atomic, payer: account.address, payTo: option.payTo, asset, facilitator: uptoAuth.facilitator, nonce: uptoAuth.nonce, signature: uptoAuth.signature });
-    proven = pr.atomic != null ? { usd: Number(pr.atomic) / 10 ** pin.decimals, tx: pr.tx } : { why: pr.unproven };
-  }
-  if (proven?.usd != null) {
-    const released = Math.round((usd - proven.usd) * 1e6) / 1e6;
-    spent(`max $${usd} settled $${proven.usd} (proven on chain) ${proven.tx}`, proven.usd);
-    return {
-      status: 'paid', http_status: paid.status, ...common, charged_usd: proven.usd, settled_usd: proven.usd, reserved_usd: usd, released_usd: released, settlement: 'proven_onchain', ...(g.reservation && { reservation: g.claim }),
-      receipt, content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
+  try {
+    let paid;
+    // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
+    const redirectedPaid = (why) => {
+      spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, usd, true);
+      return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
     };
+    try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+      // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
+      if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
+      // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal
+      if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'x402', url, guardOf(e));
+      spent(`authorization sent, no response (valid until ${validUntil})`, usd, true); throw e;
+    }
+    const movedPaid = redirectProblem(url, paid);
+    if (movedPaid) { guardRefused(ctx, 'x402', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
+    // the receipt is merchant-written: only its known fields, of the expected types, bounded (x402Receipt, 1.5.4)
+    const receipt = x402Receipt(unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || ''));
+    const ok = paid.ok && (receipt ? receipt.success !== false : true);
+    // upto: the reservation holds the authorized maximum until here. The settled amount the merchant reports is charged only
+    // when the chain proves it (provenUptoSettlement): the entry then settles the reservation at that amount and the rest of
+    // the maximum is released to the daily budget, the session, the grant or the mandate. Otherwise the merchant's figure is
+    // information only and the maximum stays charged.
+    let reported = null, proven = null;
+    if (upto && receipt && /^\d{1,78}$/.test(receipt.amount ?? '')) {
+      const s = BigInt(receipt.amount);
+      reported = s <= atomic ? { settled_reported_usd: Number(s) / 10 ** pin.decimals } : { settled_reported_note: `merchant reported ${receipt.amount} atomic units, above the authorised maximum ${atomic}: ignored` };
+    }
+    if (upto && ok && reported?.settled_reported_usd != null && uptoAuth) {
+      const pr = await provenUptoSettlement(client, { receipt, max: atomic, payer: account.address, payTo: option.payTo, asset, facilitator: uptoAuth.facilitator, nonce: uptoAuth.nonce, signature: uptoAuth.signature });
+      proven = pr.atomic != null ? { usd: Number(pr.atomic) / 10 ** pin.decimals, tx: pr.tx } : { why: pr.unproven };
+    }
+    if (proven?.usd != null) {
+      const released = Math.round((usd - proven.usd) * 1e6) / 1e6;
+      spent(`max $${usd} settled $${proven.usd} (proven on chain) ${proven.tx}`, proven.usd);
+      return {
+        status: 'paid', http_status: paid.status, ...common, charged_usd: proven.usd, settled_usd: proven.usd, reserved_usd: usd, released_usd: released, settlement: 'proven_onchain', ...(g.reservation && { reservation: g.claim }),
+        receipt, content_type: paid.headers.get('content-type'), ...(await readBody(paid)),
+      };
+    }
+    const info = reported?.settled_reported_usd != null ? ` merchant reports $${reported.settled_reported_usd} settled (information only, charged at the $${usd} maximum)` : '';
+    spent(ok ? `${upto ? `max $${usd}` : ''}${info} ${receipt?.transaction ?? ''}`.trim() : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`, usd, !ok);
+    return {
+      status: ok ? 'paid' : 'payment_failed', http_status: paid.status, ...common, ...(reported ?? {}), ...(proven?.why && { settlement: 'unproven', settlement_note: `${proven.why}: charged at the $${usd} maximum` }), ...(g.reservation && { reservation: g.claim }),
+      receipt, content_type: paid.headers.get('content-type'), ...(await readBody(paid)),
+    };
+  } finally {
+    // an answer this code could not finish reading (a thrown error after the headers): recorded at the amount authorized,
+    // without `outcome: "failed"` (nothing here says the merchant failed)
+    if (!recorded) spent(`authorization sent, the merchant answer could not be read (valid until ${validUntil})`);
   }
-  const info = reported?.settled_reported_usd != null ? ` merchant reports $${reported.settled_reported_usd} settled (information only, charged at the $${usd} maximum)` : '';
-  spent(ok ? `${upto ? `max $${usd}` : ''}${info} ${receipt?.transaction || ''}`.trim() : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`, usd, !ok);
-  return {
-    status: ok ? 'paid' : 'payment_failed', http_status: paid.status, ...common, ...(reported ?? {}), ...(proven?.why && { settlement: 'unproven', settlement_note: `${proven.why}: charged at the $${usd} maximum` }), ...(g.reservation && { reservation: g.claim }),
-    receipt, content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
-  };
+}
+// An x402 settlement receipt (PAYMENT-RESPONSE / X-PAYMENT-RESPONSE) is written by the merchant: only its known fields,
+// each of the type the spec gives it, are kept, merchant text cleaned and bounded. A field of another type (an object
+// whose toString throws, a number where text is expected) is dropped, never coerced. Null when it is not an object.
+const RECEIPT_TEXT = { transaction: 100, network: 64, payer: 64, errorReason: 200 };
+function x402Receipt(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const out = {};
+  if (typeof r.success === 'boolean') out.success = r.success;
+  for (const [k, n] of Object.entries(RECEIPT_TEXT)) if (typeof r[k] === 'string') out[k] = cleanText(r[k], n);
+  // upto: the settled amount in atomic units (a decimal string; a safe integer is accepted as one)
+  if (typeof r.amount === 'string') out.amount = cleanText(r.amount, 80);
+  else if (Number.isSafeInteger(r.amount) && r.amount >= 0) out.amount = String(r.amount);
+  return out;
 }
 // EIP-3009 reads for the MPP pre-check and the settlement proof: authorizationState(authorizer, nonce) is true once the
 // authorization was executed (or cancelled), transferWithAuthorization(v, r, s) is what the merchant will submit
@@ -1745,32 +1824,51 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
   const realm = /^[A-Za-z0-9.:_-]{1,64}$/.test(f.realm) ? ` realm ${f.realm}` : '';
   let settlement = 'unknown';
   // `failed`: as in payX402 (the entry's `outcome: "failed"`, read by the circuit breaker)
-  const spent = (note, failed = false) => record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement, ...(failed && { outcome: 'failed' }) } });
-  const common = { protocol: 'mpp', method, intent: 'charge', challenge_id: f.ref, amount_usd: usd, charged_usd: usd, network: chain, pay_to: recipient, valid_until: validUntil, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...(capped && { note: `the challenge expires at ${new Date(f.expiresMs).toISOString()}; the authorization was signed for 300 s only (validBefore ${validUntil}), Leeway never widens its window` }) };
-  const redirectedPaid = (why) => {
-    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, true);
-    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
+  const spendArgs = (note, failed = false) => ({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement, ...(failed && { outcome: 'failed' }) } });
+  // the reservation becomes a sent one before the credential leaves (1.5.4, policy.js markSent: the authorized maximum held
+  // in the ledger is then booked as spent when it lapses unrecorded); when it cannot be written, nothing is sent
+  try { g.claim = markSent(spendArgs(`authorization sent; its outcome was not recorded by the paying process (valid until ${validUntil})`)); } catch (e) {
+    try { releaseClaim(g.claim); } catch { /* it lapses: nothing was sent */ }
+    return { status: 'failed', reason: `the payment could not be marked as sent in the ledger state (${broadcastReason(e).slice(0, 160)})`, protocol: 'mpp', note: `nothing was sent to the merchant; retry${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }) };
+  }
+  // Recorded exactly once, before anything of the paid response's body is read (1.5.4, Round 1, report 14): a body that
+  // resets or stalls after the headers only loses the content, never the spend. The finally below is the backstop.
+  let recorded = false;
+  const spent = (note, failed = false) => {
+    if (recorded) return;
+    recorded = true;
+    record(spendArgs(note, failed));
   };
-  let paid;
-  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
-    if (isRedirectError(e)) { guardRefused(ctx, 'mpp', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
-    if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'mpp', url, guardOf(e));
-    spent(`authorization sent, no response (valid until ${validUntil})`, true); throw e;
+  const common = { protocol: 'mpp', method, intent: 'charge', challenge_id: f.ref, amount_usd: usd, charged_usd: usd, network: chain, pay_to: recipient, valid_until: validUntil, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...(capped && { note: `the challenge expires at ${new Date(f.expiresMs).toISOString()}; the authorization was signed for 300 s only (validBefore ${validUntil}), Leeway never widens its window` }) };
+  try {
+    const redirectedPaid = (why) => {
+      spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, true);
+      return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
+    };
+    let paid;
+    try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+      if (isRedirectError(e)) { guardRefused(ctx, 'mpp', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
+      if (e?.code === 'ELEEWAYSSRF') guardRefused(ctx, 'mpp', url, guardOf(e));
+      spent(`authorization sent, no response (valid until ${validUntil})`, true); throw e;
+    }
+    const movedPaid = redirectProblem(url, paid);
+    if (movedPaid) { guardRefused(ctx, 'mpp', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
+    const receipt = paid.ok ? readReceipt(paid) : null;
+    // settlement is proven by Leeway's own chain read, never by the receipt (unsigned, optional, no amount in the core)
+    try { settlement = (await client.readContract({ address: asset, abi: EIP3009_ABI, functionName: 'authorizationState', args: [account.address, nonce] })) ? 'confirmed_onchain' : 'unconfirmed'; } catch { settlement = 'unknown'; }
+    spent(paid.ok ? `${receipt?.reference ? `ref ${safeText(receipt.reference, 80)}` : 'no receipt'} settlement ${settlement}` : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`, !paid.ok);
+    // the body only after the record
+    let body = '', bodyError = null;
+    try { body = (await paid.text()).slice(0, 4000); } catch (e) { bodyError = `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits`; }
+    if (paid.ok) {
+      return { status: 'paid', http_status: paid.status, ...common, settlement, ...(settlement !== 'confirmed_onchain' && { settlement_note: 'the merchant delivered the content; the authorization was not yet seen as executed on chain (the merchant submits it; it may land later). The spend is recorded either way' }), receipt, content_type: paid.headers.get('content-type'), body, ...(bodyError && { body_error: bodyError }) };
+    }
+    // a new 402 (fresh challenge, RFC 9457 problem) or any other error after payment: recorded, never retried here
+    const problem = problemTypeOf(body);
+    return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body, ...(bodyError && { body_error: bodyError }) };
+  } finally {
+    if (!recorded) spent(`authorization sent, the merchant answer could not be read (valid until ${validUntil})`);
   }
-  const movedPaid = redirectProblem(url, paid);
-  if (movedPaid) { guardRefused(ctx, 'mpp', url, redirectGuard(url, paid)); return redirectedPaid(movedPaid); }
-  const receipt = paid.ok ? readReceipt(paid) : null;
-  const body = (await paid.text()).slice(0, 4000);
-  // settlement is proven by Leeway's own chain read, never by the receipt (unsigned, optional, no amount in the core)
-  try { settlement = (await client.readContract({ address: asset, abi: EIP3009_ABI, functionName: 'authorizationState', args: [account.address, nonce] })) ? 'confirmed_onchain' : 'unconfirmed'; } catch { settlement = 'unknown'; }
-  if (paid.ok) {
-    spent(`${receipt?.reference ? `ref ${safeText(receipt.reference, 80)}` : 'no receipt'} settlement ${settlement}`);
-    return { status: 'paid', http_status: paid.status, ...common, settlement, ...(settlement !== 'confirmed_onchain' && { settlement_note: 'the merchant delivered the content; the authorization was not yet seen as executed on chain (the merchant submits it; it may land later). The spend is recorded either way' }), receipt, content_type: paid.headers.get('content-type'), body };
-  }
-  // a new 402 (fresh challenge, RFC 9457 problem) or any other error after payment: recorded, never retried here
-  const problem = problemTypeOf(body);
-  spent(`unconfirmed: HTTP ${paid.status}${problem ? ` ${safeText(problem, 80)}` : ''}, authorization valid until ${validUntil}`, true);
-  return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body };
 }
 /**
  * revoke_onchain_permission: the agent's kill switch, SpendPermissionManager.revokeAsSpender on the stored

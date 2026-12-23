@@ -247,6 +247,9 @@ Held changes include:
 - a new, swapped or deleted owner key file, or a changed `LEEWAY_OWNER_PUBKEY` pin;
 - another Telegram bot or chat;
 - an address taken off the denylist;
+- an address added to the allowlist (also when the anchored allowlist was empty) or given a new counterparty budget
+  (1.5.4): the allowlist or budget itself applies at once, since it only restricts spending, but the address counts as
+  known to the owner (no `LEEWAY_NEW_RECIPIENT` or look-alike check for it) only once the change is confirmed;
 - execution turned on, or a new chain.
 
 In a process whose own settings name another owner key than the anchored one (a swapped key file, another pin, no key,

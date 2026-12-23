@@ -161,6 +161,18 @@ From `feat/x402-usdg-robinhood` (`2b9c9a52`, built on this branch at `b1da96ea`)
 - **USDG is known to `x402_pay` only.** A plain USDG `transfer` or `approve` through `send_transaction` or the JSON-RPC proxy is a contract call on a token Leeway does not price: it needs a human whatever its USD value, as before USDG was pinned (`approve(x, 0)` is a revoke only when the chain proves a live allowance, as on any contract). Simulations do not read USDG balances.
 - **The firewall does not price USDG.** An EIP-3009 authorization in USDG signed through the JSON-RPC proxy (not through `x402_pay`) is unpriced, so it always goes to a human; the firewall's $1 stablecoin list is unchanged.
 
+#### The 1.5.4 fixes, ported (`release/1.5.4-r1` at `1000acbe`)
+
+Every fix of 1.5.4 (red team round 1 and the rt154 pass), ported by content, not merged. What 1.5.4 changes for an install on 1.5.3 is in its own release notes; the parts that meet 1.9.0 code:
+
+**Changed**
+- **Sent reservations on 1.9.0's ledger reservations:** an authorized maximum held in the ledger (x402 `upto`, an MPP charge) is marked sent right before its authorization leaves the process (`sentReservations` in the claims file). A marked reservation keeps counting past its `until`, is never released, and when no outcome is recorded within 10 minutes of the send it is booked as the spend it stood for, like a lapsed x402-gateway hold; a late `record()` of it is not written twice. A Gateway payment is still recorded before it is sent and is not marked. `test/r1-unrecorded-spend.js` (crash-mpp) covers it.
+- **Approvals bind the evaluated effect** (`approvalDrift`) together with 1.9.0's probation use and stop exemption: drift is checked first; an approval that drifted is not used and a new request is parked (while spending is stopped, no mandate covers that request).
+- **x402 and MPP record before reading the body**, with the circuit breaker's `outcome: "failed"` kept on the failed paths (redirect, no answer, HTTP error); an answer that could not be read is recorded without it. A spend converted from a sent reservation carries `bookedAt`, as other late spends.
+- **Owner state:** additions that would make an address known (a new counterparty budget, an allowlist set) are held, and a key on probation cannot confirm them.
+- **Denylist subdomains** apply to the MCP spend firewall's extra screened addresses too; a reason names a Solana address in its own case.
+- **`LEEWAY_PROXY_AUTH_MAX_SECONDS`** (Firewall, default 3600) is a new setting; a config file can only lower it.
+
 #### 1.8.0 merged in again (`1de1af5c`)
 
 This branch now includes 1.8.0 with its later 1.5.3, 1.6.0 and 1.7.0 merges: the owner state checks shared with 1.5.3 (records with a setting Leeway never writes are set aside), open holds counted across 00:00 UTC and in the mandate period, and the dust fix (a positive amount below a micro-dollar counts as one). A held change confirmed with an older version that cannot show a setting still says so, and a held loosening on probation still names what can confirm it. No probation behaviour changed in the merge.

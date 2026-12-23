@@ -30,7 +30,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { forEachLedgerLine } from './ledgerscan.js';
-import { policy, recordEvent, stateFiles, HWM_ON, withLock, recordOwnerReset, microDailyDefault, reservationTtlMs, setReservationTtlSeconds, RESERVATION_TTL_DEFAULT_SECONDS, ANCHORED_RANGES, inAnchoredRange, ledgerOnlySetupRecords, recordSetupAcknowledgement, ledgerTipNow, ledgerRewind } from './policy.js';
+import { policy, recordEvent, stateFiles, HWM_ON, withLock, recordOwnerReset, microDailyDefault, reservationTtlMs, setReservationTtlSeconds, RESERVATION_TTL_DEFAULT_SECONDS, ANCHORED_RANGES, inAnchoredRange, setOwnerKnownFilter, ledgerOnlySetupRecords, recordSetupAcknowledgement, ledgerTipNow, ledgerRewind } from './policy.js';
 import { execution } from './wallet.js';
 import { CHAINS } from './data.js';
 import { readAnchors, writeOwnerCopy, anchorFiles, anchorDirs, resetAnchorCopies, acceptResetCopies } from './anchorstore.js';
@@ -193,6 +193,27 @@ export function looser(a, b) {
   if (eb.enabled && addc.length) out.push(`LEEWAY_EXECUTION_CHAINS gained ${addc.map((c) => `${c}${CHAINS[c]?.testnet ? '' : ' (not a testnet)'}`).join(', ')}`);
   return out;
 }
+
+/**
+ * What a change from `a` (anchored) to `b` makes known to the owner beyond what `a` does: a budget for a counterparty `a`
+ * has none for, or an allowlist where `a` has none. Both only restrict spending (stricterOf applies them at once), but a
+ * budgeted or allowlisted address counts as known to the owner (policy.js configKnownAddresses: exempt from
+ * LEEWAY_NEW_RECIPIENT and never a look-alike), so a change that adds one is held until the owner confirms it (round 1,
+ * 72). Not part of looser(): the fold still takes a "tightened" record that has one (as older versions wrote them), so
+ * every version reads the same records; this version holds such a change (evaluateOwnerState) instead of recording it.
+ */
+export function knownGained(a, b) {
+  const la = a?.limits ?? {}, lb = b?.limits ?? {}, out = [];
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const newBudgets = Object.keys(obj(lb.counterpartyLimits)).filter((n) => !Object.hasOwn(obj(la.counterpartyLimits), n));
+  if (newBudgets.length) out.push(`LEEWAY_COUNTERPARTY_LIMITS gained ${newBudgets.slice(0, 3).join(', ')}${newBudgets.length > 3 ? ` (+${newBudgets.length - 3})` : ''} (a budgeted counterparty counts as known to the owner: no new-recipient or look-alike check for it)`);
+  const al = list(la.allowlist), bl = list(lb.allowlist);
+  if (!al.length && bl.length) out.push(`LEEWAY_ALLOWLIST set (it was empty) to ${bl.slice(0, 3).join(', ')}${bl.length > 3 ? ` (+${bl.length - 3})` : ''} (the allowlist applies now; its entries count as known to the owner, with no new-recipient or look-alike check, only once confirmed)`);
+  return out;
+}
+/** What a change from `a` to `b` needs the owner for: looser() and knownGained(). */
+const heldItems = (a, b) => [...looser(a, b), ...knownGained(a, b)];
 
 /** The state in force while `b` (configured) waits for confirmation against `a` (anchored): the stricter of each part. */
 export function stricterOf(a, b) {
@@ -1035,9 +1056,9 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // state inherited from before an older version's record (inheritMissing) that this process has looser, e.g. a 1.5.3
   // record of the default settings after the owner raised the reservation TTL: its hash is the one a 1.6.0 start with the
   // default TTL computes, and going back to the default is still a held loosening
-  const differs = () => f.acceptedHash !== curHash || looser(f.accepted, cur).length > 0;
+  const differs = () => f.acceptedHash !== curHash || heldItems(f.accepted, cur).length > 0;
   if (differs()) {
-    let items = looser(acc, cur);
+    let items = heldItems(acc, cur);
     if (items.length && adoptable(acc, cur)) {
       const s = { ...acc, owner: cur.owner };
       // the micro daily cap at its default follows the owner key (1.5.3): recorded in the adoption itself, not as a
@@ -1050,7 +1071,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
       // versions ignore the field (the record's hash covers it as written, so the chain is the same for every version)
       add({ v: 1, at, kind: 'adopted', from: f.acceptedHash, to: stateHash(s), state: s, knows: KNOWS, probation: true });
       warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it.${microMoves ? ` With it, the default micro daily cap (LEEWAY_MICRO_DAILY_USD) moves from $${la.microDailyUsd} to $${s.limits.microDailyUsd}.` : ''} If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md. From 1.9.0 the key is on probation: it approves and tightens, but nothing it loosens${microMoves ? ', this move included,' : ''} applies. Nothing that existed before it can confirm it, so it stays on probation until you run \`leeway-mcp setup\` yourself on a fresh state folder, or declare LEEWAY_OWNER=self (ownertrust.js)`);
-      f = fold(records); acc = f.accepted; items = looser(acc, cur);
+      f = fold(records); acc = f.accepted; items = heldItems(acc, cur);
       if (record) { recordEvent('owner_key_anchored', { reason: `first owner key ${fp(cur.owner.key)} accepted (no owner key or Telegram owner chat to confirm it)` }); recordHead('owner_state_changed', f.head, `adopted the first owner key ${fp(cur.owner.key)}`); }
     }
     if (!items.length) {
@@ -1100,8 +1121,8 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   try { trustNow = ownerTrust({ records }); } catch { trustNow = null; }
   const probationOf = (items) => (trustNow?.probation && !probationMayConfirm({ items }) ? (trustNow.telegramCounts && trustNow.telegramAnchored ? 'telegram' : 'bound') : null);
   // the loosening items of a held record, read as its version reads it (readState, 1.5.3 parity)
-  const heldItems = (ff, r) => looser(ff.accepted, readState(ff.accepted, r.state, r).state);
-  const view = (ff) => (r) => { const items = heldItems(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
+  const heldOf = (ff, r) => heldItems(ff.accepted, readState(ff.accepted, r.state, r).state);
+  const view = (ff) => (r) => { const items = heldOf(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
   const effective = held.length ? stricterOf(f.accepted, cur) : cur;
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
@@ -1239,6 +1260,15 @@ export function applyOwnerState(ev, { limits = true } = {}) {
   policy.newRecipient = NEW_RECIPIENT_ORDER.includes(eff.limits.newRecipient) ? eff.limits.newRecipient : 'deny';
   const ttl = eff.limits.reservationTtlSeconds;
   setReservationTtlSeconds(ttl === undefined ? HIGHER.reservationTtlSeconds.def : ttl);
+  // the addresses the owner configured count as known (no new-recipient or look-alike check) only as far as the anchored
+  // state has them: while a change is held, an allowlist entry or budget it adds is in force but not known (round 1, 72)
+  // (the lists in force, as set above; an anchored list of another type makes nothing known)
+  const acc = ev.accepted?.limits ?? {};
+  const accBudgets = acc.counterpartyLimits && typeof acc.counterpartyLimits === 'object' ? acc.counterpartyLimits : {};
+  setOwnerKnownFilter(eff === ev.configured ? null : {
+    allowlist: policy.allowlist.filter((x) => strings(acc.allowlist) && acc.allowlist.includes(x)),
+    budgets: Object.keys(policy.counterpartyLimits).filter((n) => Object.hasOwn(accBudgets, n)),
+  });
   execution.enabled = eff.execution.enabled === true;
   execution.offBy = execution.configured && !execution.enabled ? 'LEEWAY_EXECUTION is on here, but the owner state in force keeps execution off (`leeway-mcp doctor` says why)' : null;
   execution.chains.splice(0, execution.chains.length, ...execution.chains.filter((c) => strings(eff.execution.chains) && eff.execution.chains.includes(c)));

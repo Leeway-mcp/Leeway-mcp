@@ -105,7 +105,9 @@ const errOf = (r) => (r && !Array.isArray(r) && r.error ? r.error : null);
 const short = (r) => JSON.stringify(errOf(r) ?? r?.result ?? r).slice(0, 160);
 
 const EIP712 = (fields) => fields.map((name) => ({ name, type: { name: 'string', version: 'string', chainId: 'uint256', verifyingContract: 'address', salt: 'bytes32' }[name] }));
-const t3009 = (to, nonce, { chainId = 84532, token = USDC_BS, value = '500000', validBefore = '9999999999' } = {}) => ({
+// valid for 30 minutes: an authorization valid for longer needs a human (LEEWAY_PROXY_AUTH_MAX_SECONDS, round 1 report 40)
+const SOON = String(Math.floor(Date.now() / 1000) + 1800);
+const t3009 = (to, nonce, { chainId = 84532, token = USDC_BS, value = '500000', validBefore = SOON } = {}) => ({
   types: { EIP712Domain: EIP712(['name', 'version', 'chainId', 'verifyingContract']), TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] },
   primaryType: 'TransferWithAuthorization', domain: { name: 'USDC', version: '2', chainId, verifyingContract: token },
   message: { from: SENDER, to, value, validAfter: '0', validBefore, nonce: '0x' + nonce.repeat(32) },
@@ -229,10 +231,10 @@ for (const [label, v] of [['"1e3"', '1e3'], ['"0123"', '0123'], ['"-1"', '-1'], 
   check(`G-3: a uint256 given as ${label} is refused`, !reached(n, 'eth_signTypedData_v4') && errOf(r) != null && errOf(r).code !== -32040, short(r));
 }
 n = seen.length;
-r = await post(PA, `{"jsonrpc":"2.0","id":9,"method":"eth_signTypedData_v4","params":["${SENDER}",${JSON.stringify(JSON.stringify(t3009(ALLOWED, '0d'))).replace('\\"validBefore\\":\\"9999999999\\"', '\\"validBefore\\":9007199254740993')}]}`);
+r = await post(PA, `{"jsonrpc":"2.0","id":9,"method":"eth_signTypedData_v4","params":["${SENDER}",${JSON.stringify(JSON.stringify(t3009(ALLOWED, '0d'))).replace(`\\"validBefore\\":\\"${SOON}\\"`, '\\"validBefore\\":9007199254740993')}]}`);
 check('G-3: an integer beyond 2^53 as a JSON number is refused (ambiguous)', !reached(n, 'eth_signTypedData_v4') && errOf(r) != null && errOf(r).code !== -32040, short(r));
 n = seen.length;
-r = await post(PA, `{"jsonrpc":"2.0","id":10,"method":"eth_signTypedData_v4","params":["${SENDER}",${JSON.stringify(JSON.stringify(t3009(ALLOWED, '0e'))).replace('\\"validBefore\\":\\"9999999999\\"', '\\"validBefore\\":1.5e9')}]}`);
+r = await post(PA, `{"jsonrpc":"2.0","id":10,"method":"eth_signTypedData_v4","params":["${SENDER}",${JSON.stringify(JSON.stringify(t3009(ALLOWED, '0e'))).replace(`\\"validBefore\\":\\"${SOON}\\"`, '\\"validBefore\\":1.5e9')}]}`);
 check('G-3: a number with a fraction or exponent is refused', !reached(n, 'eth_signTypedData_v4') && errOf(r) != null && errOf(r).code !== -32040, short(r));
 n = seen.length;
 r = await rpc(PA, 'eth_signTypedData_v4', [SENDER, JSON.stringify(t3009(ALLOWED, '0f', { value: '2' + '0'.repeat(80) }))]);
@@ -268,7 +270,7 @@ n = seen.length;
 r = await rpc(PA, 'eth_signTypedData_v4', [SENDER, JSON.stringify(good)]);
 const fwdTyped = since(n).find((x) => x.method === 'eth_signTypedData_v4');
 let canon = null; try { canon = JSON.parse(fwdTyped?.params?.[1]); } catch { /* not forwarded */ }
-const expectHash = hashTypedData({ domain: good.domain, types: { TransferWithAuthorization: good.types.TransferWithAuthorization }, primaryType: good.primaryType, message: { ...good.message, value: 500000n, validAfter: 0n, validBefore: 9999999999n } });
+const expectHash = hashTypedData({ domain: good.domain, types: { TransferWithAuthorization: good.types.TransferWithAuthorization }, primaryType: good.primaryType, message: { ...good.message, value: 500000n, validAfter: 0n, validBefore: BigInt(SOON) } });
 let gotHash = null; try { const { EIP712Domain, ...ty } = canon.types; gotHash = hashTypedData({ domain: canon.domain, types: ty, primaryType: canon.primaryType, message: canon.message }); } catch { /* malformed */ }
 check('G-5: a clean $0.50 EIP-3009 authorization is forwarded as canonical JSON that hashes like the original', r.result && canon && Object.keys(canon).sort().join() === 'domain,message,primaryType,types' && Array.isArray(canon.types.EIP712Domain) && gotHash === expectHash, short(r));
 check('G-5: the forwarded typed data is re-serialised (not the client string)', fwdTyped && fwdTyped.params[1] !== JSON.stringify(good) && fwdTyped.params[0].toLowerCase() === SENDER.toLowerCase());

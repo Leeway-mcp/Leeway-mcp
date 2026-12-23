@@ -299,7 +299,76 @@ export const agentApprovalView = (a) => {
 const chainLabel = (c) => (typeof c === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c) ? c : null);
 const chainOf = (p) => chainLabel(p && typeof p === 'object' ? (p.chain ?? p.network) : null);
 
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null, chain: shownChain = undefined, fullArguments = null }) {
+/*
+ * An approval binds the exact parameters (paramsHash) and, since 1.5.4, the evaluated effect the owner was shown (red team
+ * round 1, 38/85): the USD value, the simulation verdict, the reasons it was parked for and the simulation warnings. When
+ * the same parameters are used later, they are evaluated again (execute.js gate); if the effect got worse, the approval
+ * is not used and a new request is parked with what changed (approvalDrift). Worse means:
+ *   - the value is higher than the approved value by more than APPROVAL_VALUE_TOLERANCE: 5% of it, at least $1 (a price
+ *     that moves a little between the approval and its use, inside the use window, does not ask again);
+ *   - the simulation now asks for review and did not then, or it raises a warning it did not raise then;
+ *   - a reason to ask a human that was not there then (a look-alike, a new recipient, unpriced value, unknown
+ *     reputation, a policy-file rule, ...). Budget reasons are left out: an approval is for one action and may exceed
+ *     the per-transaction limit, the daily budget, a counterparty budget or the hourly rate that one time, as before.
+ * Numbers in reasons and warnings are compared as placeholders (a budget left that changed is the same reason); 0x
+ * addresses are compared exactly. A deny still blocks whatever the approval says.
+ */
+export const APPROVAL_VALUE_TOLERANCE = Object.freeze({ pct: 5, minUsd: 1 });
+// budget and rate reasons an approval may exceed (policy.js evaluateEnv), and allow / coverage texts: never "new"
+const BUDGET_REASONS = [
+  /^above (the )?per-transaction limit/i, /^above (the )?remaining daily budget/i, /^above daily budget for /i,
+  /^owner requires approval for non-micro spends/i, /^micro-payments today:/i,
+  /^(agent \S+: )?more than \d+ (micro-payments|transactions) in the last hour$/i,
+  /\bdoe?s? not cover this payment:/i, /^spend radar pause:/i, /^(session|grant) \S+ no longer covers/i, /^other spends in flight changed the decision$/i,
+  /^within micro-payment allowance|^moves no priced value|^within all limits|^covered by /i,
+];
+// the comparable form of a reason or warning: one line, numbers as #, 0x words kept exactly, and per-request ids (a
+// 16+ character word of letters and digits, such as an MPP challenge id, which is new on every request) as ~. The
+// approval binds the parameters themselves, so an id never stands for a changed recipient or amount here
+const ONE_TIME_ID = /[A-Za-z0-9_-]{16,}/g;
+const effectKey = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').split(/(0x[0-9a-fA-F]+)/).map((p, i) => (i % 2 ? p.toLowerCase() : p.replace(ONE_TIME_ID, (w) => (/\d/.test(w) && /[A-Za-z]/.test(w) ? '~' : w)).replace(/\d[\d,]*(\.\d+)?/g, '#'))).join('').replace(/\s+/g, ' ').trim().slice(0, 240);
+const effectKeys = (xs) => [...new Set((Array.isArray(xs) ? xs : []).map(effectKey).filter(Boolean))].slice(0, 24);
+// what a request was parked for (execute.js gate passes the same list it parks with)
+const parkReasons = (reasons) => (Array.isArray(reasons) ? reasons : []).filter((r) => !BUDGET_REASONS.some((re) => re.test(String(r))));
+const evaluatedOf = ({ verdict, reasons, warnings }) => ({ verdict: String(verdict ?? 'OK'), reasons: effectKeys(parkReasons(reasons)), warnings: effectKeys(warnings) });
+const usdText = (v) => `$${(Number(v) || 0).toFixed(2)}`;
+// only REVIEW is a finding of the simulation (warnings); NEEDS_APPROVAL (simulateTx, swapQuote) repeats the policy decision,
+// whose reasons are compared on their own
+const VERDICT_RANK = { REVIEW: 1 };
+
+/**
+ * Whether the effect of using approval `id` now is worse than what it was approved with (see above). `valueUsd`, `verdict`,
+ * `reasons` (the reasons the fresh evaluation would park the action for) and `warnings` (the simulation warnings, as in
+ * details.warnings) describe the action as evaluated now. Returns what changed (empty when nothing did, or when there is no
+ * such approval: consume() reports that). Reads only; never uses the approval.
+ */
+export function approvalDrift(id, { valueUsd, verdict, reasons = [], warnings = [] } = {}) {
+  let a = null;
+  try { a = only(read().items, id).a; } catch { return []; }
+  if (!a || a.kind === 'roster') return [];
+  const drift = [];
+  const fresh = Number(valueUsd), approved = Number(a.valueUsd);
+  const base = Number.isFinite(approved) && approved > 0 ? approved : 0;
+  const slack = Math.max(APPROVAL_VALUE_TOLERANCE.minUsd, (base * APPROVAL_VALUE_TOLERANCE.pct) / 100);
+  if (Number.isFinite(fresh) && fresh > base + slack) drift.push(`approval ${a.id} was given for ${a.valueUsd == null ? 'an unpriced action' : usdText(a.valueUsd)}; the same action is now valued at ${usdText(fresh)} (more than ${APPROVAL_VALUE_TOLERANCE.pct}% or $${APPROVAL_VALUE_TOLERANCE.minUsd} above): it was not used, the owner decides again`);
+  // approvals made before 1.5.4 carry no evaluated effect: the value is compared, and the verdict as their reasons show it
+  // (their stored reasons and warnings are display text, cut and rewritten for the owner: not compared, so a request made
+  // just before an upgrade is not asked again for nothing)
+  const legacy = !(a.evaluated && typeof a.evaluated === 'object');
+  const then = legacy ? { verdict: (a.reasons || []).includes('simulation raised warnings') ? 'REVIEW' : 'OK', reasons: [], warnings: [] } : a.evaluated;
+  const now = evaluatedOf({ verdict, reasons, warnings });
+  const had = (xs, k) => Array.isArray(xs) && xs.includes(k);
+  if ((VERDICT_RANK[now.verdict] ?? 0) > (VERDICT_RANK[then.verdict] ?? 0)) drift.push(`approval ${a.id} was given when the simulation verdict was ${then.verdict}; it is now ${now.verdict}: it was not used, the owner decides again`);
+  const newReasons = legacy ? [] : now.reasons.filter((k) => !had(then.reasons, k) && k !== effectKey('simulation raised warnings'));
+  const newWarnings = legacy ? [] : now.warnings.filter((k) => !had(then.warnings, k));
+  // shown as the fresh text (one line, cut), not the comparable form
+  const raw = new Map([...parkReasons(reasons), ...(Array.isArray(warnings) ? warnings : [])].map((x) => [effectKey(x), cutText(x, 160)]));
+  const added = [...newReasons, ...newWarnings].map((k) => raw.get(k) ?? k);
+  if (added.length) drift.push(`approval ${a.id} was not used: new since it was approved: ${added.slice(0, 4).join('; ')}${added.length > 4 ? `; and ${added.length - 4} more` : ''}`);
+  return drift;
+}
+
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null, chain: shownChain = undefined, fullArguments = null, evaluated = null }) {
   const now = Date.now();
   const chain = shownChain !== undefined ? chainLabel(shownChain) : kind === 'proxy_sign' ? null : chainOf(params);
   // roster changes (team.js proposeRosterChange): a team request of kind `roster` that needs every rule in force, by key;
@@ -310,7 +379,7 @@ export function createApproval({ kind, params, summary, valueUsd, reasons, count
   const need = teamEnabled() ? (roster ? mergeNeeds(rosterRequirement(), requirementFor({ kind, valueUsd: null, agentId: null, authority: true }).map((r) => ({ ...r, via: 'key' }))) : requirementFor({ kind, valueUsd, agentId: agentId || null, authority })) : null;
   const team = teamEnabled() ? { team: true, need, authority: Boolean(authority || roster), votes: [], useBy: new Date(now + (ttl + USE_MIN) * 60_000).toISOString() } : null;
   if (roster && !team) throw new Error('a roster change needs team approvals (a registry)');
-  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...(chain && { chain }), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }), ...(kind === 'proxy_mcp' && typeof fullArguments === 'string' && fullArguments !== '' && { argumentsFull: fullArguments.slice(0, ARGS_KEPT_MAX) }) };
+  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...(chain && { chain }), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }), ...(kind === 'proxy_mcp' && typeof fullArguments === 'string' && fullArguments !== '' && { argumentsFull: fullArguments.slice(0, ARGS_KEPT_MAX) }), ...(evaluated && typeof evaluated === 'object' && { evaluated: evaluatedOf(evaluated) }) };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));

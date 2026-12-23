@@ -48,7 +48,7 @@ export LEEWAY_SMTP_USER=leeway@example.com LEEWAY_SMTP_PASS=…        # if your
 export LEEWAY_EMAIL_FROM=leeway@example.com LEEWAY_EMAIL_TO=you@example.com
 ```
 
-Built in, no dependency. `tls` (port 465), `starttls` (enforced: a server that does not offer it is refused, so a downgrade cannot strip TLS) or `none` (a relay on this machine only; a login is never sent without TLS to a remote host). The subject carries no request text, and CR/LF cannot add headers.
+Built in, no dependency. `tls` (port 465), `starttls` (enforced: a server that does not offer it is refused, so a downgrade cannot strip TLS) or `none` (a relay on this machine only; a login is never sent without TLS to a remote host). Case and surrounding spaces are ignored; any other value (`ssl`, `on`, ...) stops Leeway at start and no email is sent, never a plain connection. The subject carries no request text, and CR/LF cannot add headers.
 
 ### 5. Webhook (custom integrations)
 

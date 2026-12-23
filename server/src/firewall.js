@@ -35,7 +35,7 @@ import crypto from 'node:crypto';
 import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getAddress } from 'viem';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
-import { configErrors } from './config.js';
+import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { isHexBytes } from './hex.js';
 import { recoverAuthorizationAddress } from 'viem/utils';
@@ -46,6 +46,14 @@ const lc = (s) => String(s ?? '').toLowerCase();
 export const PROXY_CODES = { NEEDS_APPROVAL: -32040, BLOCKED: -32041, METHOD_REFUSED: -32042, UPSTREAM: -32050, UNAUTHORIZED: -32001 };
 const MODES = ['refuse', 'approve']; // strictest first
 const MAX_BODY = 1024 * 1024, MAX_BATCH = 100, MAX_CALLS = 32;
+
+// EIP-3009 transfer authorizations (TransferWithAuthorization / ReceiveWithAuthorization): how long one may stay valid
+// (validBefore, from now) and still be signed without a human. A signed authorization is a bearer instrument: it is
+// counted against today's limits when it is signed, but whoever holds it can submit it until validBefore, after a later
+// tightening or a stop. Longer windows, a validAfter in the future and an unreadable validBefore need a human. Invalid:
+// a configuration error (the proxy refuses to start), read as 0 (every authorization needs a human)
+export const AUTH_MAX_SECONDS = numEnv('LEEWAY_PROXY_AUTH_MAX_SECONDS', 3600, { min: 1, max: 30 * 86400, failClosed: 0 });
+const AUTH_CLOCK_SKEW_S = 300n; // a validAfter up to this far ahead of our clock is the client's clock, not a post-dated authorization
 
 // signature modes: an invalid value stops the server like every other setting (fail closed)
 for (const k of ['LEEWAY_PROXY_PERSONAL_SIGN', 'LEEWAY_PROXY_TYPED_DATA']) {
@@ -160,11 +168,29 @@ const SYMBOLS = (() => {
 })();
 const big = (v) => { try { return v == null || v === '' ? null : BigInt(typeof v === 'number' ? Math.trunc(v) : v); } catch { return null; } };
 const addrOf = (v) => (typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) ? lc(v) : null);
+const utcOf = (t) => new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+const spanOf = (s) => { const n = Number(s); return n >= 86400 * 2 ? `${Math.floor(n / 86400)} days` : n >= 7200 ? `${Math.floor(n / 3600)} hours` : n >= 120 ? `${Math.floor(n / 60)} min` : `${n} s`; };
+/**
+ * An EIP-3009 authorization's validity window against `now` (unix seconds, bigint): `forced` reasons (a human decides)
+ * when it lasts longer than AUTH_MAX_SECONDS from now, when validBefore cannot be read, or when validAfter lies in the
+ * future (a post-dated authorization is spent on a day its limits never saw); `text` and `short` say the window.
+ */
+export function authWindow({ validAfter: va, validBefore: vb }, now, maxSeconds = AUTH_MAX_SECONDS) {
+  const forced = [];
+  const far = (t) => t >= 10n ** 11n; // after the year 5138: no expiry in practice
+  const until = vb == null ? 'no readable expiry (validBefore)' : far(vb) ? `no expiry in practice (validBefore ${String(vb).slice(0, 24)}${String(vb).length > 24 ? '…' : ''})` : `valid until ${utcOf(vb)}${vb > now ? ` (${spanOf(vb - now)} from now)` : ' (already expired)'}`;
+  const from = va != null && va > now ? (far(va) ? `from validAfter ${String(va).slice(0, 24)}${String(va).length > 24 ? '…' : ''}` : `from ${utcOf(va)}`) : null;
+  if (va != null && va > now + AUTH_CLOCK_SKEW_S) forced.push(`the transfer authorization only becomes valid ${from} (validAfter in the future): it would be spent on a later day than the limits it is counted against today; a human decides`);
+  if (vb == null) forced.push('the transfer authorization has no readable expiry (validBefore): whoever holds it could use it at any time; a human decides');
+  else if (vb > now && vb - now > BigInt(Math.max(0, Math.floor(maxSeconds)))) forced.push(`the transfer authorization stays valid ${far(vb) ? 'with no expiry in practice' : `until ${utcOf(vb)}, ${spanOf(vb - now)} from now`}, longer than LEEWAY_PROXY_AUTH_MAX_SECONDS (${maxSeconds} s): whoever holds it can use it until then, even after the limits are lowered or the agent is stopped; a human decides`);
+  return { forced, text: `${from ? `${from}, ` : ''}${until}`, short: `${from ? `${from}, ` : ''}${vb == null ? 'no readable expiry' : far(vb) ? 'no expiry' : `valid until ${utcOf(vb)}`}` };
+}
 
 /**
  * What a typed-data signature would authorise. `kind`: permit2 | permit | order | transfer | other.
  * grants: [{ standard, token, spender, amount (bigint|null), transfer? }] (an amount that cannot be read is null: a grant).
- * transfer: EIP-3009 { token, to, value } (atomic units). chainMismatch: the domain names another chain.
+ * transfer: EIP-3009 { token, to, from, value (atomic units), validAfter, validBefore (unix seconds) }. chainMismatch: the domain
+ * names another chain.
  */
 export function classifyTypedData(typed, chainId) {
   const t = typed && typeof typed === 'object' && !Array.isArray(typed) ? typed : {};
@@ -220,7 +246,8 @@ export function classifyTypedData(typed, chainId) {
   }
   if (/^(Transfer|Receive)WithAuthorization$/.test(pt)) {
     out.kind = 'transfer';
-    out.transfer = { token: vc, to: addrOf(m.to), from: addrOf(m.from), value: big(m.value) };
+    // validAfter / validBefore: the window in which the authorization can be submitted (null when missing or unreadable)
+    out.transfer = { token: vc, to: addrOf(m.to), from: addrOf(m.from), value: big(m.value), validAfter: big(m.validAfter), validBefore: big(m.validBefore) };
     return out;
   }
   return out;
@@ -228,6 +255,22 @@ export function classifyTypedData(typed, chainId) {
 
 /* ---------------- method routing ---------------- */
 const WALLET_READS = new Set(['wallet_getCallsStatus', 'wallet_getCapabilities', 'wallet_showCallsStatus', 'wallet_getPermissions']);
+// The eth_* / net_* / web3_* methods passed through: an explicit list of reads (the Ethereum execution JSON-RPC API's
+// read methods, filters and subscriptions, and the common node extensions for proofs, receipts and simulation). Anything
+// else under those prefixes is refused, never forwarded: a prefix pattern let eth_decrypt, eth_getEncryptionPublicKey
+// (they use the node's key), eth_cancelPrivateTransaction (private-transaction methods) and eth_submitWork through
+export const READ_METHODS = new Set([
+  'eth_accounts', 'eth_blobBaseFee', 'eth_blockNumber', 'eth_call', 'eth_callMany', 'eth_chainId', 'eth_coinbase', 'eth_createAccessList',
+  'eth_estimateGas', 'eth_feeHistory', 'eth_gasPrice', 'eth_getAccount', 'eth_getBalance', 'eth_getBlockByHash', 'eth_getBlockByNumber',
+  'eth_getBlockReceipts', 'eth_getBlockTransactionCountByHash', 'eth_getBlockTransactionCountByNumber', 'eth_getCode',
+  'eth_getFilterChanges', 'eth_getFilterLogs', 'eth_getHeaderByHash', 'eth_getHeaderByNumber', 'eth_getLogs', 'eth_getProof',
+  'eth_getRawTransactionByHash', 'eth_getStorageAt', 'eth_getTransactionByBlockHashAndIndex', 'eth_getTransactionByBlockNumberAndIndex',
+  'eth_getTransactionByHash', 'eth_getTransactionBySenderAndNonce', 'eth_getTransactionCount', 'eth_getTransactionReceipt',
+  'eth_getUncleByBlockHashAndIndex', 'eth_getUncleByBlockNumberAndIndex', 'eth_getUncleCountByBlockHash', 'eth_getUncleCountByBlockNumber',
+  'eth_hashrate', 'eth_maxPriorityFeePerGas', 'eth_mining', 'eth_newBlockFilter', 'eth_newFilter', 'eth_newPendingTransactionFilter',
+  'eth_protocolVersion', 'eth_requestAccounts', 'eth_simulateV1', 'eth_subscribe', 'eth_syncing', 'eth_uninstallFilter', 'eth_unsubscribe',
+  'net_listening', 'net_peerCount', 'net_version', 'web3_clientVersion', 'web3_sha3',
+]);
 /** Whether a method not intercepted by the firewall is passed through (reads), or why it is refused. */
 export function passThrough(method) {
   // signing an EIP-7702 authorization (non-standard eth_signAuthorization / wallet_signAuthorization and similar names)
@@ -236,11 +279,12 @@ export function passThrough(method) {
   if (/^wallet_(grantPermissions|requestExecutionPermissions)$/.test(method)) return { ok: false, why: 'it grants another key a standing permission over the account (ERC-7715 / wallet permissions), which the firewall cannot bound per request' };
   if (/^eth_(send|sign)/i.test(method)) return { ok: false, why: 'it sends or signs, and the firewall cannot evaluate it' };
   if (method === 'eth_sendUserOperation') return { ok: false, why: 'user operations are not evaluated by the firewall' };
-  if (/^(eth|net|web3)_[A-Za-z0-9]+$/.test(method) || /^(debug_trace|trace_|txpool_|ots_|erigon_)[A-Za-z0-9_]*$/.test(method) || WALLET_READS.has(method)) return { ok: true };
+  if (READ_METHODS.has(method) || /^(debug_trace|trace_|txpool_|ots_|erigon_)[A-Za-z0-9_]*$/.test(method) || WALLET_READS.has(method)) return { ok: true };
+  if (/^(eth|net|web3)_/.test(method)) return { ok: false, why: 'it is not on the firewall\'s list of read methods (eth_decrypt and eth_getEncryptionPublicKey use the node\'s key; private-transaction, mining and other methods that are not reads are refused)' };
   if (/^personal_/.test(method)) return { ok: false, why: 'personal_* methods unlock, import or use node-held keys' };
   if (/^(anvil|hardhat|evm|ganache|tenderly)_/.test(method)) return { ok: false, why: 'development-node methods can impersonate accounts or rewrite state' };
   if (/^wallet_/.test(method)) return { ok: false, why: 'wallet methods that change chains, permissions or accounts are not passed through' };
-  return { ok: false, why: 'it is not on the pass-through list (reads: eth_*, net_*, web3_*, debug_trace*, trace_*, txpool_*)' };
+  return { ok: false, why: 'it is not on the pass-through list (the eth_*, net_* and web3_* read methods, debug_trace*, trace_*, txpool_*)' };
 }
 
 const rpcErr = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data !== undefined && { data }) } });
@@ -404,7 +448,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   // `pricedTransfer`: an EIP-3009 transfer authorization of a priced stablecoin, the one signature whose value is what it
   // moves. Every other signature (a permit, an order, a delegation, typed data that cannot be decoded, personal_sign) hands
   // over what its $0 does not bound: unpriced while approvals are bounded by probation (execute.js gate, `unbounded`)
-  async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, unpriced = false, pricedTransfer = false, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null, signChain = null }) {
+  async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, unpriced = false, pricedTransfer = false, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null, signChain = null, memoNote = '' }) {
     const cx = ctxFor(agent);
     // `unpriced`: a transfer authorization of a token without a price moves value all the same (allowlist: refused, not parked)
     let policy = cx.evaluate({ valueUsd, ...(unpriced && { unpriced: true }), recipient: counterparty, parties, grants: !forced.length, action, recipients: [] });
@@ -416,7 +460,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     const g = await X.gate({ kind: 'proxy_sign', params, summary: `Firewall${who(client)}: ${summary} from ${from} on ${chain}`, valueUsd, policy, verdict: 'OK', approvalId: approvalId ?? A.approvedFor(bound(params, agent)), details: { out: [], in: [], approvals: [], warnings: [], risk: null, ...details }, grantable: false, next, agent, meta: { chain }, displayChain: signChain, unbounded: pricedTransfer ? null : [String(decoded).split(':')[0] || 'signature'] });
     if (!g.ok) { log(`${client ?? 'local'} ${method} ${from} (${decoded}): ${g.out.status === 'pending_approval' ? `parked ${g.out.approval_id}` : 'refused'}`); return toError(req.id, g.out); }
     const f = await forward(fwd);
-    settle(f, g, { valueUsd, counterparty: counterparty || decoded, memo: `firewall ${method} ${decoded} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: false });
+    settle(f, g, { valueUsd, counterparty: counterparty || decoded, memo: `firewall ${method} ${decoded} on ${chain} from ${lc(from)}${who(client)}${memoNote ? ` · ${memoNote}` : ''}`, policy }, { sends: false });
     log(`${client ?? 'local'} ${method} ${from} (${decoded}): ${f.ok ? `forwarded (${g.approvedBy ?? 'policy'})` : 'forwarded, the upstream refused it or did not answer'}`);
     return f.resp;
   }
@@ -535,7 +579,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const listed = screenPayloadDetail(canonTyped);
       if (listed) throw refuseListed(listed);
       const forced = [], parties = [];
-      let valueUsd = 0, unpriced = false, pricedTransfer = false, counterparty = '', details = {}, summary, action;
+      let valueUsd = 0, unpriced = false, pricedTransfer = false, counterparty = '', details = {}, summary, action, memoNote = '';
       const label = `${c.primaryType ?? 'typed data'}${c.app ? ` · ${c.app}` : ''}`;
       const actChain = chainById(c.chainId); // the chain the signature names (the proxied one when the domain names none)
       // what the approval shows as the chain: only what the domain names (never the proxied chain in its place)
@@ -565,8 +609,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         if (t.from && t.from !== lc(from)) forced.push('the authorization moves funds of another account than the signer');
         if (dec != null && t.value != null) { valueUsd = Number(t.value) / 10 ** dec; pricedTransfer = true; }
         else { unpriced = t.value == null || t.value !== 0n; forced.push('outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)'); }
-        details = { out: [{ amount: t.value != null && dec != null ? String(valueUsd) : String(t.value ?? '?'), symbol: dec != null ? 'USD stablecoin' : t.token ?? '?', value_usd: dec != null ? valueUsd : null }] };
-        summary = `sign ${label}: transfer authorization to ${t.to ? short(t.to) : '?'}${dec != null ? ` for $${valueUsd}` : ''}`;
+        // the validity window: read, capped (LEEWAY_PROXY_AUTH_MAX_SECONDS) and shown in the summary, the details and the memo
+        const w = authWindow(t, BigInt(Math.floor(Date.now() / 1000)));
+        forced.push(...w.forced);
+        details = { out: [{ amount: t.value != null && dec != null ? String(valueUsd) : String(t.value ?? '?'), symbol: dec != null ? 'USD stablecoin' : t.token ?? '?', value_usd: dec != null ? valueUsd : null }], risk: `EIP-3009 transfer authorization: ${w.text}` };
+        summary = `sign ${label}: transfer authorization to ${t.to ? short(t.to) : '?'}${dec != null ? ` for $${valueUsd}` : ''}, ${w.short}`;
+        memoNote = w.short;
         // EIP-3009 moves the token like a transfer: rules on transfers, the chain and the asset apply
         action = { type: 'transfer', chain: actChain, assets: t.token ? [t.token, SYMBOLS.get(`${actChain}:${t.token}`)].filter(Boolean) : [] };
       } else if (c.kind === 'delegation' || c.kind === 'authorization') {
@@ -587,7 +635,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         action = { type: 'signature', chain: actChain };
       }
       const out = asText ? JSON.stringify(canonTyped) : canonTyped;
-      return guardSignature({ req, fwd: req.build(at === 0 ? [from, out] : [out, from]), method: req.method, from: getAddress(from), payload: sha(canon(canonTyped)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, unpriced, pricedTransfer, counterparty, parties, forced, action, summary, details, signChain, ...x });
+      return guardSignature({ req, fwd: req.build(at === 0 ? [from, out] : [out, from]), method: req.method, from: getAddress(from), payload: sha(canon(canonTyped)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, unpriced, pricedTransfer, counterparty, parties, forced, action, summary, details, signChain, memoNote, ...x });
     },
     async personal_sign(req, x) {
       const ps = Array.isArray(req.params) && req.params.length === 2 ? req.params : [];
@@ -604,9 +652,15 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // recipient screening: the message as text and, for a hex message, its raw bytes (a binary or ABI-encoded message)
       const listed = screenPayloadDetail(text) ?? (isHexBytes(msg) ? screenPayloadDetail(msg) : null);
       if (listed) throw refuseListed(listed);
-      const shown = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
+      // what the owner sees: the whole message when it fits, else its start and its end (two messages that share a long
+      // prefix read differently), with its length and sha256 in the details, and the end of a long one there too
+      const flat = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+      const long = flat.length > 160;
+      const shown = long ? `${flat.slice(0, 100)}…${flat.slice(-50)}` : flat;
+      const digest = sha(text);
+      const details = { risk: `personal_sign message: ${text.length} characters, sha256 ${digest}`, ...(long && { warnings: [`the summary shows the first 100 and the last 50 of ${flat.length} characters (${flat.length - 150} hidden in between); compare the sha256 with the message the app shows, or deny`, `the message ends: …${flat.slice(-130)}`] }) };
       const siwe = /wants you to sign in with your Ethereum account/.test(text);
-      return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}${text.length > 160 ? '…' : ''}"`, ...x });
+      return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}"${long ? ` (${flat.length} characters)` : ''}`, details, ...x });
     },
     async eth_sign() { throw refuse('eth_sign signs a raw 32-byte hash, which can be a transaction, a permit or an EIP-7702 delegation (the authorization digest keccak256(0x05 || rlp([chainId, address, nonce])) is such a hash, and a signed one lets the delegate run code as the account): never forwarded'); },
   };

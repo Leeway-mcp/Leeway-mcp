@@ -174,7 +174,23 @@ function decodeV4Action(action, params) {
       const exact = action === 0x06 ? 'in' : 'out';
       return { kind: 'swap', pool: 'V4', exact, tokenIn: zeroForOne ? c0 : c1, tokenOut: zeroForOne ? c1 : c0, amount: r.uint(s + 192), limit: r.uint(s + 224), recipient: MSG_SENDER, v4: true };
     }
-    case 0x07: case 0x09: r.small(0); return { kind: 'swap', pool: 'V4', multihop: true, exact: action === 0x07 ? 'in' : 'out', recipient: MSG_SENDER, v4: true };
+    case 0x07: case 0x09: { // Exact{Input,Output}Params: (Currency currencyIn | currencyOut, PathKey[] path, uint128 amount, uint128 limit)
+      const s = r.small(0);
+      const edge = r.addr(s);
+      const at = s + r.small(s + 32);
+      const n = r.small(at);
+      if (n === 0) bad('a v4 multi-hop swap with an empty path');
+      if (at + 32 + n * 32 > r.size) bad('a v4 path longer than the calldata');
+      // PathKey(intermediateCurrency, fee, tickSpacing, hooks, hookData): each head is at its offset from the array's data
+      const path = Array.from({ length: n }, (_, i) => r.addr(at + 32 + r.small(at + 32 + i * 32)));
+      const amount = r.uint(s + 64), limit = r.uint(s + 96);
+      if (amount >= 1n << 128n || limit >= 1n << 128n) bad('a v4 swap amount above uint128');
+      const exact = action === 0x07 ? 'in' : 'out';
+      // exact in: currencyIn, then each hop's currency in order, the last is the output (V4Router._swapExactInput);
+      // exact out: currencyOut, the path is walked from its end, so path[0] is the input (V4Router._swapExactOutput)
+      const [tokenIn, tokenOut] = exact === 'in' ? [edge, path[n - 1]] : [path[0], edge];
+      return { kind: 'swap', pool: 'V4', multihop: true, hops: n, exact, tokenIn, tokenOut, amount, limit, recipient: MSG_SENDER, v4: true };
+    }
     case 0x0b: return { kind: 'settle', token: r.addr(0), amount: r.uint(32), payerIsUser: r.bool(64) };
     case 0x0c: case 0x0f: r.addr(0); r.uint(32); return null;
     case 0x0e: return { kind: 'take', token: r.addr(0), recipient: r.addr(32), amount: r.uint(64) };
@@ -332,11 +348,10 @@ export function describeStep(s, meta = () => null, env = {}) {
   };
   const who = (a, raw = false) => resolve(a, env, raw);
   const to = (a, raw = false) => { const w = who(a, raw); return w.who === 'other' ? `${w.text} (not you)` : w.text; };
-  const via = s.pool ? ` via ${s.pool}` : '';
+  const via = s.pool ? ` via ${s.pool}${s.hops ? ` (${s.hops} pools)` : ''}` : '';
   let text;
   switch (s.kind) {
     case 'swap': {
-      if (s.multihop) { text = `Swap via V4 (multi-hop route, exact ${s.exact})`; break; }
       text = s.exact === 'in'
         ? `Swap ${s.amount === 0n && s.v4 ? `the router's ${sym(s.tokenIn)}` : qty(s.tokenIn, s.amount)} → ${sym(s.tokenOut)}${via}, min out ${qty(s.tokenOut, s.limit)}`
         : `Swap at most ${qty(s.tokenIn, s.limit)} → exactly ${qty(s.tokenOut, s.amount)}${via}`;
@@ -423,7 +438,8 @@ export function judgeStep(s, facts = {}, env = {}) {
   }
   if (s.kind === 'pull' && env.you && s.transfers.some((t) => t.from && lc(t.from) !== lc(env.you))) raise('REVIEW', 'pulls from an account that is not you: the router refuses this and the transaction would fail');
   // no minimum output: the swap accepts any price, so a sandwich or a bad pool can take almost all of it
-  if (s.kind === 'swap' && s.exact === 'in' && !s.multihop && s.limit <= 1n) raise('REVIEW', 'no minimum output: the swap accepts any price');
+  // (a swap step without a readable limit counts as one with none)
+  if (s.kind === 'swap' && s.exact === 'in' && !(typeof s.limit === 'bigint' && s.limit > 1n)) raise('REVIEW', 'no minimum output: the swap accepts any price');
   if (s.kind === 'permit') {
     const sp = resolve(s.spender, env, s.raw);
     const exp = s.details.reduce((m, d) => (d.expiration > m ? d.expiration : m), 0n);
@@ -477,7 +493,6 @@ export function routerHeldDrains(steps, facts = {}, env = {}) {
     held.set(k, h);
   };
   if (typeof env.value === 'bigint' && env.value > 0n) hold(ZERO, env.value);
-  let v4Unknown = false; // a v4 multi-hop swap: its output token is not decoded
   const shares = new Map(); // `${token}:${recipient}` -> share of the router's balance paid so far (fees compound)
   const plain = (a) => { const w = resolve(a, env); return w.who === 'other' && facts.isContract?.(w.address) === false ? w : null; };
   const small = (amount, h) => typeof amount === 'bigint' && amount > 0n && amount < CONTRACT_BALANCE && h.amount > 0n && amount * 100n <= h.amount;
@@ -485,9 +500,9 @@ export function routerHeldDrains(steps, facts = {}, env = {}) {
   steps.forEach((s, i) => {
     const w = ['sweep', 'transfer', 'portion', 'unwrap', 'take'].includes(s.kind) ? plain(s.recipient) : null;
     if (w) {
-      const h = s.kind === 'unwrap' ? null : held.get(lc(s.token)) ?? (s.kind === 'take' && v4Unknown ? { amount: 0n, unknown: true } : null);
+      const h = s.kind === 'unwrap' ? null : held.get(lc(s.token)) ?? null;
       let drain = false;
-      if (s.kind === 'unwrap') drain = held.size > 0 || v4Unknown; // unwraps the router's wrapped coin, from whichever source
+      if (s.kind === 'unwrap') drain = held.size > 0; // unwraps the router's wrapped coin, from whichever source
       else if (h && s.kind === 'sweep') drain = true;
       else if (h && s.percent != null) {
         const k = `${lc(s.token)}:${w.address}`;
@@ -499,7 +514,6 @@ export function routerHeldDrains(steps, facts = {}, env = {}) {
     }
     // what this step leaves with the router
     if (s.kind === 'pull') { for (const t of s.transfers) if (resolve(t.recipient, env, s.raw).who === 'router' && (!t.from || !env.you || lc(t.from) === lc(env.you))) hold(t.token, t.amount); }
-    else if (s.kind === 'swap' && s.multihop) v4Unknown = true;
     else if (s.kind === 'swap' && (s.v4 || resolve(s.recipient, env).who === 'router')) hold(s.tokenOut, s.exact === 'in' ? s.limit : s.amount);
     else if (s.kind === 'wrap' && resolve(s.recipient, env).who === 'router') hold('wrapped-native', s.amount);
     else if (s.kind === 'v4') for (const x of s.settles ?? []) hold(x.token, x.amount);
@@ -515,7 +529,7 @@ export function routerHeldDrains(steps, facts = {}, env = {}) {
 export function slippageFindings(steps, inflow, env = {}) {
   const groups = new Map();
   steps.forEach((s, i) => {
-    if (s.kind !== 'swap' || s.exact !== 'in' || s.multihop || !s.tokenOut || s.limit <= 1n) return;
+    if (s.kind !== 'swap' || s.exact !== 'in' || !s.tokenOut || s.limit <= 1n) return;
     const w = s.v4 ? { who: 'you' } : resolve(s.recipient, env);
     if (w.who === 'other') return; // the output does not come to you: nothing to compare with
     const k = lc(s.tokenOut);

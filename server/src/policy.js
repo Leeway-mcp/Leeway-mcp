@@ -42,6 +42,21 @@ const list = (name) => {
   }
   return out;
 };
+/**
+ * The LEEWAY_DENYLIST entry that denies counterparty `who` (canonical), or null. A host entry denies the host and every
+ * subdomain of it, on a label boundary: "evil.example" denies "pay.evil.example" but not "notevil.example" (before
+ * 1.5.4 only the exact host was denied, so a subdomain of a denied merchant was paid: round 1, report 74). 0x addresses,
+ * IP addresses and grant scopes match exactly. Over-denying is the safe side, so there is no public-suffix guard.
+ */
+export function deniedBy(who, list = policy.denylist) {
+  const w = String(who ?? '');
+  if (!w) return null;
+  if (list.includes(w)) return w;
+  if (/^0x/.test(w) || w.startsWith('[') || w.includes(':') || /^\d{1,3}(\.\d{1,3}){3}$/.test(w)) return null;
+  return list.find((e) => e && !/^0x/.test(e) && !e.startsWith('[') && !e.includes(':') && w.endsWith(`.${e}`)) ?? null;
+}
+// `shown`: the name as the reason shows it (a Solana address in its own case, policy.js evaluate shownParty)
+const deniedWhy = (who, e, shown = who) => (e === who ? `${shown} is on the denylist` : `${shown} is on the denylist (a subdomain of ${e})`);
 // "api.example.com=5,0xabc...=20" -> { 'api.example.com': 5, '0xabc...': 20 }. Names are normalised, and a name
 // given twice (or in two spellings: case, trailing dot, port) keeps the LOWEST budget. A malformed entry is a
 // configuration error (the server refuses to start), never silently dropped.
@@ -332,9 +347,10 @@ const unreadable = (e) => ({ ok: false, entries: 0, firstBadSeq: 1, error: `the 
 // owner is alive with a fresh heartbeat is never broken; LockBusyError when it cannot be taken).
 export function withLock(fn, lock = logFile + '.lock') {
   // the ledger lock: journalled spends (record after a busy lock) reach the ledger first, before anything else is written,
-  // then the lapsed holds whose lapse is a spend (bookLapsedHoldsQuiet), so no write leaves a spend out of the ledger
-  // that the limits already count (hands-on re-review 1.7.0, R170-1)
-  return withFileLock(lock === logFile + '.lock' ? () => { drainJournal(); bookLapsedHoldsQuiet(); return fn(); } : fn, lock);
+  // then sent reservations whose spend was never recorded become that spend (convertSent, 1.5.4), then the lapsed holds
+  // whose lapse is a spend (bookLapsedHoldsQuiet), so no write leaves a spend out of the ledger that the limits already
+  // count (hands-on re-review 1.7.0, R170-1)
+  return withFileLock(lock === logFile + '.lock' ? () => { drainJournal(); convertSent(); bookLapsedHoldsQuiet(); return fn(); } : fn, lock);
 }
 
 // Ledger cache: every line is parsed and chain-checked once, when it is ingested. Later calls read only the bytes
@@ -376,7 +392,9 @@ const mandateEndedSeen = new Set();
 // count of micro-payments (for the allowance in force); otherwise the window's entries are scanned from the first
 // candidate.
 const ALL_AGENTS = Symbol('all agents');
-const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), mono: true, micro: null, mp: null });
+const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), byParty: new Map(), mono: true, micro: null, mp: null });
+// the parties of a spend other than its counterparty (x402 pay-to, traced recipients, spenders: the action's parties)
+const partiesOf = (e) => (Array.isArray(e?.action?.parties) ? [...new Set(e.action.parties.filter((x) => typeof x === 'string' && x && x !== e.counterparty))] : []);
 const isMicro = (e, micro) => e.valueUsd > 0 && e.valueUsd <= micro;
 // a spend the policy let through on its own: no owner approval, grant, session or intent mandate covered it (what
 // LEEWAY_MICRO_DAILY_USD caps; 1.5.3). Counted whatever the micro-allowance is now: lowering the allowance must not empty
@@ -398,6 +416,7 @@ function addToSlot(s, e) {
   if (s.mp) s.mp.push(s.mp[s.mp.length - 1] + (isMicro(e, s.micro) ? 1 : 0));
   s.sum += e.valueUsd;
   if (e.counterparty) s.byCp.set(e.counterparty, (s.byCp.get(e.counterparty) ?? 0) + e.valueUsd); // raw; stateAt rounds once
+  for (const p of partiesOf(e)) s.byParty.set(p, (s.byParty.get(p) ?? 0) + e.valueUsd); // LEEWAY_COUNTERPARTY_LIMITS on parties
 }
 function addDayAgg(c, e) {
   let d = c.dayAgg.get(e.day);
@@ -478,13 +497,31 @@ function rememberOwnerSeen(c, e, approved) {
 // Leeway Verified uses it), or a trusted file. An untrusted file (writable by the agent's OS user, and every file on
 // Windows) may add an allowlist or a counterparty budget, which only tightens spending, but it never makes an address
 // known: a look-alike it names stays a look-alike.
+// While an owner change is held (ownerstate.js applyOwnerState), only the entries the anchored owner state has count:
+// an allowlist entry or a counterparty budget the held change adds is in force (it only tightens spending) but makes
+// nothing known until the owner confirms it (round 1, report 72). null: nothing held, every configured entry counts.
+let ownerKnown = null;
+/** Called by applyOwnerState: { allowlist, budgets } (canonical names) the anchored owner state has, or null. */
+export function setOwnerKnownFilter(f) {
+  ownerKnown = f ? { allow: new Set(f.allowlist ?? []), budgets: new Set(f.budgets ?? []) } : null;
+  configKnown = null; configCps = null;
+}
+// The owner's allowlist and budget names as configured (see above), filtered by the anchored owner state while a change is held
+function configKnownNames(st, before) {
+  let allow, budgets;
+  if (st?.exists && !st.trusted && before) {
+    allow = String(before.LEEWAY_ALLOWLIST ?? '').split(',');
+    budgets = String(before.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; });
+  } else { allow = [...policy.allowlist]; budgets = Object.keys(policy.counterpartyLimits); }
+  if (ownerKnown) {
+    const keep = (set) => (x) => { const s = String(x).trim(); return Boolean(s) && !counterpartyEntryError(s) && set.has(normCounterparty(s)); };
+    allow = allow.filter(keep(ownerKnown.allow)); budgets = budgets.filter(keep(ownerKnown.budgets));
+  }
+  return [...allow, ...budgets];
+}
 let configKnown = null;
 export function configKnownAddresses(st = configLoaded.status, before = configLoaded.envBefore) {
-  if (st?.exists && !st.trusted && before) {
-    const budgets = String(before.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; });
-    return [...String(before.LEEWAY_ALLOWLIST ?? '').split(','), ...budgets].map(normAddress).filter(Boolean);
-  }
-  return [...policy.allowlist, ...Object.keys(policy.counterpartyLimits)].map(normAddress).filter(Boolean);
+  return configKnownNames(st, before).map(normAddress).filter(Boolean);
 }
 function configKnownIndex() {
   if (configKnown) return configKnown;
@@ -556,9 +593,7 @@ export function setMandateNamesResolver(fn, key = 'intents') { if (typeof fn ===
 let configCps = null;
 /** The counterparties (addresses and hosts) of the owner's own allowlist and counterparty budgets (see configKnownAddresses). */
 export function configKnownCounterparties(st = configLoaded.status, before = configLoaded.envBefore) {
-  const names = st?.exists && !st.trusted && before
-    ? [...String(before.LEEWAY_ALLOWLIST ?? '').split(','), ...String(before.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; })]
-    : [...policy.allowlist, ...Object.keys(policy.counterpartyLimits)];
+  const names = configKnownNames(st, before);
   return [...new Set(names.map((x) => String(x).trim()).filter((x) => x && !counterpartyEntryError(x)).map(normCounterparty))];
 }
 const configCpSet = () => (configCps ??= new Set(configKnownCounterparties()));
@@ -576,7 +611,7 @@ function knownContracts(chain) {
 // a grant the owner revoked, or a session the owner ended, no longer makes its counterparty known (the owner may have
 // stopped it because the payee went bad), like a revoked mandate or an ended intent; expiry or a used-up budget ends the
 // authority, not the owner's knowledge of the payee, so those still count
-const OWNER_GRANT_STATUSES = new Set(['active', 'used_up', 'expired']); // not: revoked, unsigned, unscoped
+const OWNER_GRANT_STATUSES = new Set(['active', 'used_up', 'expired', 'over_limit']); // not: revoked, unsigned, unscoped
 const OWNER_SESSION_STATUSES = new Set(['active', 'used_up', 'expired']); // not: ended, invalid, unsigned
 export const RECIPIENTS_MAX = 4096;
 /**
@@ -867,7 +902,7 @@ function ingest(c, line, off = 0, end = 0) {
   // raw running sums, rounded where they are read: rounding at each step would drop amounts below the rounding unit
   if (e.grant) c.byGrant.set(e.grant, (c.byGrant.get(e.grant) ?? 0) + e.valueUsd);
   if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: u.usd + e.valueUsd, n: u.n + 1 }); }
-  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0, uses: [] }; u.uses.push([Date.parse(e.at), e.valueUsd]); c.byMandate.set(e.mandate, { usd: u.usd + e.valueUsd, n: u.n + 1, uses: u.uses }); }
+  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0, uses: [] }; u.uses.push([Date.parse(e.at), e.valueUsd + allowanceOf(e)]); c.byMandate.set(e.mandate, { usd: u.usd + e.valueUsd + allowanceOf(e), n: u.n + 1, uses: u.uses }); }
   // a settlement of an authorized-maximum reservation: counted above like any spend, and taken off what the reservation
   // still holds; a final one closes it (the rest of the maximum is released)
   if (typeof e.reservation === 'string') {
@@ -1043,7 +1078,7 @@ export function reverifyLedger() {
 // mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
 // entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
 // backstop.
-const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until']);
+const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
@@ -1134,9 +1169,13 @@ const MARK_RETRY = new Set(['EPERM', 'EBUSY', 'EACCES']);
 function writeMark(m) {
   const tmp = `${headFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(m));
+  try { renameRetry(tmp, headFile); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
+}
+// renameSync, retried while Windows refuses it for a moment (MARK_RETRY: a reader holding the target open)
+function renameRetry(from, to) {
   for (let i = 0; ; i++) {
-    try { fs.renameSync(tmp, headFile); return; } catch (e) {
-      if (!MARK_RETRY.has(e.code) || i >= 50) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
+    try { fs.renameSync(from, to); return; } catch (e) {
+      if (!MARK_RETRY.has(e.code) || i >= 50) throw e;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // Windows: a reader holding it a moment
     }
   }
@@ -1492,8 +1531,11 @@ const cpExact = (v, counterparty = v) => { const s = typeof v === 'string' ? v.t
 const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX * 2 ? s.slice(0, MEMO_MAX * 2) : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MEMO_MAX); };
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, counterpartyExact, memo, grant, session, mandate, mandateDigest, rail, payee, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, reservation, reservationFinal, bookedAt }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), ...(mandate && typeof mandateDigest === 'string' && /^[0-9a-f]{64}$/.test(mandateDigest) && { mandateDigest }), ...(mandate && typeof rail === 'string' && rail && { rail: rail.slice(0, 16) }), ...(mandate && typeof payee === 'string' && payee && { payee: payee.slice(0, 260) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), ...((v) => v && { counterpartyExact: v })(cpExact(counterpartyExact, counterparty) ?? cpExact(counterparty)), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(RESERVATION_RE.test(String(reservation ?? '')) && { reservation: String(reservation), reservationFinal: reservationFinal !== false }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }), ...(typeof bookedAt === 'string' && Number.isFinite(Date.parse(bookedAt)) && { bookedAt }) });
+// a mandate_used entry's `allowanceUsd` (1.5.4): the USD of the pinned allowances the spend granted, charged to the mandate
+// (its budget and LEEWAY_INTENT_DAILY_CAP_USD) on top of valueUsd, never to the daily spend; older entries have none
+function allowanceOf(e) { return e?.kind === 'mandate_used' && Number.isFinite(e.allowanceUsd) && e.allowanceUsd > 0 ? e.allowanceUsd : 0; }
+function append({ at, valueUsd, counterparty, counterpartyExact, memo, grant, session, mandate, mandateDigest, rail, payee, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, reservation, reservationFinal, bookedAt, allowanceUsd }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate), ...(Number(allowanceUsd) > 0 && { allowanceUsd: Number(allowanceUsd) }) }), ...(mandate && typeof mandateDigest === 'string' && /^[0-9a-f]{64}$/.test(mandateDigest) && { mandateDigest }), ...(mandate && typeof rail === 'string' && rail && { rail: rail.slice(0, 16) }), ...(mandate && typeof payee === 'string' && payee && { payee: payee.slice(0, 260) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), ...((v) => v && { counterpartyExact: v })(cpExact(counterpartyExact, counterparty) ?? cpExact(counterparty)), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(RESERVATION_RE.test(String(reservation ?? '')) && { reservation: String(reservation), reservationFinal: reservationFinal !== false }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }), ...(typeof bookedAt === 'string' && Number.isFinite(Date.parse(bookedAt)) && { bookedAt }) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -2308,7 +2350,7 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
     const rw = ledgerRewind();
     if (rw.rewound) return rewindRefusal(rw);
     // a pending-spend journal line that cannot be read: spending stops (ledgerDistrust), so no approval is used either
-    const jp = journalProblem();
+    const jp = journalProblem() ?? claimsProblem();
     if (jp) return `${jp.replace(/^the /, 'approvals are refused: the ')}`;
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
     if (!stopExempt) { const s = stopIn(sync(), now); if (s) return `${stopReason(s)}. Approval ${id} was not used: it still holds after the resume, until its use-by time`; }
@@ -2848,6 +2890,11 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   if (s) for (const [k, v] of s.byCp) byCounterparty[k] = v;
   for (const e of pendingToday) if (e.counterparty) byCounterparty[e.counterparty] = (byCounterparty[e.counterparty] ?? 0) + e.valueUsd;
   for (const k of Object.keys(byCounterparty)) byCounterparty[k] = round(byCounterparty[k]); // summed raw, rounded once
+  // what reached an address or host as a party of a spend (not its counterparty) today: LEEWAY_COUNTERPARTY_LIMITS
+  const byParty = {};
+  if (s?.byParty) for (const [k, v] of s.byParty) byParty[k] = v;
+  for (const e of pendingToday) for (const p of partiesOf(e)) byParty[p] = (byParty[p] ?? 0) + e.valueUsd;
+  for (const k of Object.keys(byParty)) byParty[k] = round(byParty[k]);
   // the rolling 60-minute window: entries of this day and the day an hour ago whose time is in (t - 1 h, t]
   const lo = t - HOUR_MS;
   let transactions = 0, microPayments = 0;
@@ -2872,7 +2919,7 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
   let microSpent = s ? ownMicroSum(s) : 0;
   for (const e of pendingToday) if (isMicro(e, policy.microAllowanceUsd)) microSpent += e.valueUsd;
   return {
-    day, byCounterparty,
+    day, byCounterparty, byParty,
     spentUsd: round(spent),
     microSpentUsd: round(microSpent),
     lastHour: { transactions, microPayments },
@@ -2983,6 +3030,8 @@ const REWIND_STOP = 'spending stops until the owner checks the ledger: restore t
 function ledgerDistrust(c, locked = false) {
   const jp = journalProblem();
   if (jp) return jp;
+  const cp = claimsProblem();
+  if (cp) return cp;
   if (!c.chainOk) {
     const at = c.bad ? `at entry ${c.bad.seq} (${c.bad.error})` : '(an entry was edited, removed, reordered or inserted)';
     return `the spend ledger fails verification ${at}: spending stops until the owner checks the ledger. Run verify_ledger (\`leeway-mcp ledger verify\`) to see the entry; restore ledger.jsonl from a backup, or cut it back to the entries before that one, run \`leeway-mcp ledger acknowledge-rewind\` in a terminal and restart the server`;
@@ -3047,12 +3096,13 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // a Solana address is named in a reason as it was given, not in the lower case every list compares (red team 1.8.0
   // round 5, R5-3); anything else as compared
   const shownParty = (n) => [merchant, recipient, ...parties, ...(Array.isArray(alsoScreen) ? alsoScreen : [])].map((x) => cpExact(x, n)).find(Boolean) ?? n;
-  if (who && policy.denylist.includes(who)) deny(`${shownParty(who)} is on the denylist`);
+  // a host entry also denies its subdomains (deniedBy, 1.5.4)
+  { const e = who && deniedBy(who); if (e) deny(deniedWhy(who, e, shownParty(who))); }
   // whoever really receives the value (x402 pay-to, token transfer recipients, allowance spenders)
   // `alsoScreen`: other addresses the call carries (the MCP gateway: every address in a held call's arguments): only the
   // denylist and the lists below see them, so a listed one is refused by name (red team 1.8.0 round 3, R3-3)
   const extraScreen = Array.isArray(alsoScreen) ? alsoScreen : [];
-  for (const p of new Set([...parties, ...extraScreen].map(normCounterparty))) if (p && p !== who && policy.denylist.includes(p)) deny(`${shownParty(p)} is on the denylist`);
+  for (const p of new Set([...parties, ...extraScreen].map(normCounterparty))) { const e = p && p !== who && deniedBy(p); if (e) deny(deniedWhy(p, e, shownParty(p))); }
   // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
   // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
   // every from and to of every traced transfer and the spenders that receive rights (a plain revoke's spender is left
@@ -3132,9 +3182,16 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
     else if (A && micro && valueUsd > 0 && la.lastHour.microPayments >= A.maxMicroPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
     if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`, 'velocity'); }
     else if (A && la.lastHour.transactions >= A.maxTxPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxTxPerHour} transactions in the last hour`, 'velocity'); }
-    const cap = who ? policy.counterpartyLimits[who] : undefined;
-    const spentWho = l.byCounterparty[who] ?? 0;
-    if (cap != null && !fitsBudget(spentWho, valueUsd, cap)) ask(`above daily budget for ${who} ($${usdShown(spentWho)} of $${cap})`, 'counterparty_budget');
+    // LEEWAY_COUNTERPARTY_LIMITS: a daily budget for an address or host counts what reached it today as the counterparty
+    // or as a party of a spend (an x402 pay-to, a token recipient, a spender), and applies when it is either one now, as the
+    // denylist and the policy file's party rules do (red team round 1, 87)
+    const spentOn = (x) => round((l.byCounterparty[x] ?? 0) + (l.byParty?.[x] ?? 0));
+    for (const x of new Set([who, ...parties.map(normCounterparty)])) {
+      const cap = x ? policy.counterpartyLimits[x] : undefined;
+      if (cap == null) continue;
+      const spentX = spentOn(x);
+      if (!fitsBudget(spentX, valueUsd, cap)) ask(`above daily budget for ${x} ($${usdShown(spentX)} of $${cap})`, 'counterparty_budget');
+    }
     if (microOk && decision === 'allow' && !reputationUnavailable) {
       reasons.push(valueUsd === 0 ? `moves no priced value (counts toward the limit of ${policy.maxTxPerHour} transactions per hour)` : `within micro-payment allowance ($${policy.microAllowanceUsd})`);
     } else if (!microOk) {
@@ -3250,18 +3307,9 @@ export function approvedByTag({ approvedBy, grant, session, mandate }) {
   if (m && approvedBy !== 'policy') return m[1] ? `${m[1]}:${m[2]}` : `approval:${m[2]}`;
   return grant ? `grant:${grant}` : session ? `session:${session}` : mandate ? `mandate:${mandate}` : 'policy';
 }
-export function record(args) {
-  const spec = spendSpec(args);
-  try {
-    return withLock(() => { if (!sync().lines) importLegacy(); return recordLocked(spec); });
-  } catch (e) {
-    if (e?.code !== 'ELOCKBUSY') throw e;
-    // record() runs after the money moved: a busy lock never loses it (red team AE). The spend goes to the journal
-    return journalSpend(spec);
-  }
-}
-// The spend entry record() writes, prepared outside the lock. `claim` may be an authorized-maximum reservation (R…): the
-// entry then settles it, finally (the rest of the maximum is released) unless `reservationFinal` is false.
+// The spend entry record() writes, prepared outside the lock (markSent keeps the same with a sent reservation). `claim`
+// may be an authorized-maximum reservation (R…): the entry then settles it, finally (the rest of the maximum is released)
+// unless `reservationFinal` is false.
 function spendSpec({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, approval = null, sim = null, agent = null, approvedBy = null, reservationFinal = true, now = Date.now() }) {
   // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
   // daily budgets read them back. Since 1.0 the full file hash is written (older entries hold its first 16 hex).
@@ -3289,14 +3337,44 @@ function spendSpec({ valueUsd, counterparty = '', memo, grant, session, mandate,
   // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
   if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
   // the agent that spent: given by the executor, or the one its reservation (claim) was made for
-  const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-  return { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, ...(isReservationId(claim) && { reservationFinal: reservationFinal !== false }), pid: process.pid };
+  const held = claim ? readClaims().find((x) => x.id === claim) : null;
+  const agentId = agent ?? held?.agent ?? null;
+  // a mandate claim that covered pinned allowances: their USD goes to the entry (allowanceOf), so the mandate stays charged
+  const allowanceUsd = mandate && held?.mandate === String(mandate) && Number(held.allowanceUsd) > 0 ? round(Number(held.allowanceUsd)) : 0;
+  return { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, ...(allowanceUsd > 0 && { allowanceUsd }), funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, ...(isReservationId(claim) && { reservationFinal: reservationFinal !== false }), pid: process.pid };
+}
+export function record(args) {
+  const spec = spendSpec(args);
+  const claim = spec.claim;
+  try {
+    const out = withLock(() => { if (!sync().lines) importLegacy(); return recordLocked(spec); });
+    sentHere.delete(claim);
+    return out;
+  } catch (e) {
+    // record() runs after the money moved: neither a busy lock (red team AE) nor a ledger that cannot be written now (a
+    // disk error, a full disk, a file another program holds: any system error, one with a code; Round 1, report 37) loses
+    // it. The spend goes to the journal, where it counts until the next lock holder moves it into the ledger. Only when
+    // the journal cannot be written either does record() throw (a sent reservation then keeps counting and becomes the
+    // spend later: markSent). An entry the ledger refuses as it is (no code: one that fits only by cutting a field that
+    // decides what it counts against, pre-release P3-8) is refused here as before, as the journal drain refuses it.
+    if (!e?.code) { if (sentHere.has(claim)) sentHere.set(claim, 'unrecorded'); throw e; }
+    try {
+      const out = journalSpend(spec);
+      sentHere.delete(claim);
+      return out;
+    } catch {
+      if (sentHere.has(claim)) sentHere.set(claim, 'unrecorded');
+      throw e;
+    }
+  }
 }
 // Appends a spend (record's fields, prepared) and drops its reservation. Callers hold the ledger lock. A spend written
 // late (`journaled`, or `late`: a lapsed hold booked afterwards) keeps its own time and also carries `bookedAt`, when it
-// was written: the circuit breaker counts it then (breaker.js, red team R1 A-7)
+// was written: the circuit breaker counts it then (breaker.js, red team R1 A-7). A reservation already converted into its
+// spend (a sent one in the claims file, see markSent) is not written twice.
 function recordLocked(spec, journaled = null, late = false) {
   const { claim, pid, ...fields } = spec;
+  if (claim) { const done = convertedClaim(claim); if (done) return done; }
   if (typeof fields.mandate === 'string' && PORTABLE_MANDATE_RE.test(fields.mandate)) {
     const reg = sync().mandateCreated.get(fields.mandate);
     const tag = !claim ? null : isReservationId(claim) ? reservationTags.get(claim) ?? null : readClaims().find((x) => x.id === claim)?.tag;
@@ -3305,11 +3383,16 @@ function recordLocked(spec, journaled = null, late = false) {
   const nowIso = new Date().toISOString();
   const bookedAt = (journaled || late) && Date.parse(nowIso) - Date.parse(fields.at) > 1000 ? nowIso : null;
   const entry = append({ ...fields, ...(journaled && { journaled }), ...(isReservationId(claim) && { reservation: claim }), ...(bookedAt && { bookedAt }) });
-  if (isReservationId(claim)) { if (fields.reservationFinal !== false) reservationTags.delete(claim); /* the entry itself settles the reservation (ingest) */ }
-  else if (claim) dropClaim((x) => x.id === claim);
-  else if (spec.grant) dropClaim((x) => x.grant === spec.grant && x.pid === pid);
-  else if (spec.session) dropClaim((x) => x.session === spec.session && x.pid === pid);
-  else if (spec.mandate) dropClaim((x) => x.mandate === spec.mandate && x.pid === pid);
+  // the spend is in the ledger now: a reservation that cannot be dropped this time is kept from being converted
+  // into a second copy of it (see convertSent) and dropped by a later write
+  try {
+    // a ledger reservation: the entry itself settles it (ingest); a final one also ends its sent mark (markSent)
+    if (isReservationId(claim)) { if (fields.reservationFinal !== false) { reservationTags.delete(claim); dropSentReservation(claim); } }
+    else if (claim) dropClaim((x) => x.id === claim);
+    else if (spec.grant) dropClaim((x) => x.grant === spec.grant && x.pid === pid);
+    else if (spec.session) dropClaim((x) => x.session === spec.session && x.pid === pid);
+    else if (spec.mandate) dropClaim((x) => x.mandate === spec.mandate && x.pid === pid);
+  } catch { if (claim && !isReservationId(claim)) undropped.add(claim); }
   return entry;
 }
 
@@ -3349,7 +3432,7 @@ const JOURNAL_SET_ASIDE_MAX = 64 * 1024; // characters of an unreadable line kep
 const bigintSafe = (k, v) => (typeof v === 'bigint' ? v.toString() : v);
 let journalTimer = null, draining = false;
 // What decides what a journalled spend counts against and who it was for: never cut (as ENTRY_KEEP for ledger entries)
-const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'counterpartyExact', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid', 'reservationFinal']);
+const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'counterpartyExact', 'grant', 'session', 'mandate', 'allowanceUsd', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid', 'reservationFinal']);
 function boundJournalSpec(spec) {
   const exact = cpExact(spec.counterpartyExact, spec.counterparty) ?? cpExact(spec.counterparty);
   const s = { ...spec, counterparty: cpText(spec.counterparty), ...(exact && { counterpartyExact: exact }), memo: memoText(spec.memo), ...(spec.meta && { meta: cleanMeta(spec.meta) }) };
@@ -3807,17 +3890,47 @@ function writeGrants(grants) {
 // In-flight spends under a grant: claimed by the executor right before signing, released by record()
 // (or releaseClaim() when the spend fails). Claims live in a file next to the ledger and are only written
 // under the ledger lock, so two processes sharing one ledger (stdio + HTTP) cannot both reserve the last
-// of a grant's room. A claim never released lapses after 10 min.
+// of a grant's room. A claim never released lapses after 10 min, except a sent one (markSent, 1.5.4: its authorization
+// left the process): that one never lapses, and becomes its ledger spend if no record() ends it (convertSent).
 const claimsFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.claims.json');
 const CLAIM_MS = 10 * 60 * 1000;
+// The claims file: the open reservations (`claims`) and the ids of sent reservations already converted into their
+// ledger spend (`converted`, see markSent; kept CONVERTED_KEEP_MS, written only while there are some).
+// It is replaced in one step (writeClaims: a temp file renamed over it), and a file that is there but cannot be read
+// (a torn write from before 1.5.4, a disk error, an edit) is never taken for "no reservations" (Round 1, report 76): it
+// may hold a payment authorization already sent. claimsDoc throws ELEEWAYCLAIMS then; decisions stop on it (claimsProblem,
+// in ledgerDistrust), no reservation is written over it, and a spend that happened is still recorded (the file is left).
+// Reads of the reservations file that failed (not ENOENT), in this process. A writer compares it before and after it read
+// the file: one failed read in between (a moment of EBUSY / EPERM / EMFILE) was taken for "no reservations" by
+// fileClaims, so what it decided or would write next does not see the reservations in flight (a sent one included)
+let claimsReadErrors = 0;
+function claimsUnreadable(why) { claimsReadErrors++; return Object.assign(new Error(`the reservations file (${claimsFile}) cannot be read: ${why}. It may hold a payment that was sent and is not in the ledger yet, so spending stops until the owner checks: compare the reservations in it with the wallet's recent transactions, then move ${claimsFile} out of the folder and spending resumes`), { code: 'ELEEWAYCLAIMS' }); }
+function claimsDoc() {
+  let text;
+  try { text = fs.readFileSync(claimsFile, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { claims: [], converted: [], sentReservations: [] }; throw claimsUnreadable(`${e.code ?? e.message}`); }
+  let d;
+  try { d = JSON.parse(text); } catch { throw claimsUnreadable('it is not valid JSON (a write that stopped in the middle, or an edit)'); }
+  if (!d || typeof d !== 'object' || !Array.isArray(d.claims) || (d.converted != null && !Array.isArray(d.converted)) || (d.sentReservations != null && !Array.isArray(d.sentReservations))) throw claimsUnreadable('it does not hold a list of reservations');
+  return { claims: d.claims.filter((x) => x && typeof x === 'object'), converted: (d.converted ?? []).filter((x) => x && typeof x.id === 'string'), sentReservations: (d.sentReservations ?? []).filter((x) => x && isReservationId(x.id) && Number.isFinite(x.sentAt)) };
+}
+/** Why the reservations file stops spending (it is there but cannot be read), or null. */
+function claimsProblem() {
+  try { claimsDoc(); return null; } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return e.message; throw e; }
+}
 // Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
+// A reservations file that cannot be read gives none here: every decision is stopped by claimsProblem meanwhile.
 function fileClaims(live = Date.now()) {
-  try { const d = JSON.parse(fs.readFileSync(claimsFile, 'utf8')); return Array.isArray(d.claims) ? d.claims.filter((x) => x && x.until > live) : []; } catch { return []; }
+  try { return claimsDoc().claims.filter((x) => x.until > live); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return []; throw e; }
 }
 function readClaims(live = Date.now()) {
   // the cache as the caller just synced it (every caller reads the ledger first; under the lock, sync() ran): a second
   // sync() here would compare the file's tail again on every call while the file is unsettled
-  const claims = [...fileClaims(live), ...reservationClaims(cache ?? sync(), live)];
+  // one read of the reservations file: its open reservations, and the ledger reservations marked sent (null when it cannot
+  // be read: every decision stops on it meanwhile, claimsProblem, and every held maximum keeps counting)
+  let doc = null;
+  try { doc = claimsDoc(); } catch (e) { if (e?.code !== 'ELEEWAYCLAIMS') throw e; }
+  const file = doc ? doc.claims.filter((x) => x.until > live) : [];
+  const claims = [...file, ...reservationClaims(cache ?? sync(), live, doc ? new Map(doc.sentReservations.map((x) => [x.id, x])) : null)];
   const j = journalClaims();
   if (!j.length) return claims;
   // a journalled settlement stands in for its reservation only when it was the final one (a partial one leaves the rest held)
@@ -3828,11 +3941,12 @@ function readClaims(live = Date.now()) {
 // maximum minus what settled under it) counts against the daily budget, counterparty budgets, velocity, and the grant,
 // session or mandate it was made under, until a final settlement, a release, or its `until`. A protocol whose lapse is a
 // spend (BOOKED_ON_LAPSE) keeps counting past its `until` until that spend is recorded.
-function reservationClaims(c, live = Date.now()) {
+// A reservation marked sent (markSent, `sent`: their ids, or null when unknown: all count) counts past its `until` too.
+function reservationClaims(c, live = Date.now(), sent = sentReservationIds()) {
   const out = [];
   for (const id of c.openRes) {
     const r = c.reservations.get(id);
-    if (!r || r.closed || (!(r.until > live) && !BOOKED_ON_LAPSE.has(r.protocol))) continue;
+    if (!r || r.closed || (!(r.until > live) && !lapseIsSpend(r, sent, true))) continue;
     const left = round(Math.max(0, r.usd - r.settledUsd));
     if (!(left > 0)) continue;
     out.push({ id, reservation: true, protocol: r.protocol, ...(r.grant && { grant: r.grant }), ...(r.session && { session: r.session }), ...(r.mandate && { mandate: r.mandate }), ...(r.agentId != null && { agent: String(r.agentId) }), usd: left, maxUsd: r.usd, settledUsd: round(r.settledUsd), who: r.counterparty, ...(r.action && { action: r.action }), at: r.at, pid: null, until: r.until, seq: r.seq });
@@ -3840,22 +3954,28 @@ function reservationClaims(c, live = Date.now()) {
   return out;
 }
 // Callers hold the ledger lock. Expired claims are pruned on every write.
-// Replaced in one step (a temp file renamed over it), as ledger.head.json: record() and evaluate() read it without the
-// ledger lock, and a rewrite in place showed them an empty file for a moment, so a spend made in parallel by another
-// process was recorded without its agent id (and did not count against that agent's own limits)
-function writeClaims(claims) {
+// claimsDoc() throws (ELEEWAYCLAIMS) when the file there cannot be read: it is never written over (see above)
+// `sentReservations` (1.9.0): the ledger reservations marked sent (markSent), kept as they are unless given; a mark older
+// than SENT_MARK_KEEP_MS is dropped (a reservation lives a day at most)
+const SENT_MARK_KEEP_MS = 2 * 86_400_000;
+function writeClaims(claims, converted, sentReservations) {
+  if (converted === undefined || sentReservations === undefined) { const d = claimsDoc(); converted ??= d.converted; sentReservations ??= d.sentReservations; }
+  const t = Date.now();
+  const kept = converted.filter((x) => x.until > t);
+  const marks = sentReservations.filter((x) => t - x.sentAt < SENT_MARK_KEEP_MS);
   const tmp = `${claimsFile}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ claims: claims.filter((x) => !x.journal) })); // journalled spends live in their own file
-  for (let i = 0; ; i++) {
-    try { fs.renameSync(tmp, claimsFile); return; } catch (e) {
-      if (!MARK_RETRY.has(e.code) || i >= 50) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // Windows: a reader holding it a moment
-    }
-  }
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ claims: claims.filter((x) => !x.journal), ...(kept.length && { converted: kept }), ...(marks.length && { sentReservations: marks }) })); // journalled spends live in their own file
+    renameRetry(tmp, claimsFile);
+  } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
 }
 // Only the claims file is read and written here (never the journal: a drain drops one claim per journalled spend)
 function dropClaim(pred) {
+  // a reservations file that cannot be read is left as it is for the owner (spending stays stopped): nothing dropped
+  const e0 = claimsReadErrors;
+  if (claimsProblem()) return false;
   const kept = fileClaims();
+  if (claimsReadErrors !== e0) return false; // a read failed: [] is not what the file holds
   const i = kept.findIndex(pred);
   if (i >= 0) kept.splice(i, 1);
   if (i >= 0 || fs.existsSync(claimsFile)) writeClaims(kept);
@@ -3877,6 +3997,18 @@ const grantCtx = (g) => ({ kind: 'grant', valueUsd: g.maxUsdTotal, agentId: g.ag
 const probationWhy = (payload, proof, quorumMet) => (teamEnabled() ? (probationTeamProblem(payload) && quorumMet() ? probationTeamProblem(payload) : null) : probationNotCounted(payload, proof));
 const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met || Boolean(probationTeamProblem(grantPayload(g))) : ownerProofRequired() && !verifyProof(grantPayload(g), g.proof));
 
+// A stored grant above today's limits covers nothing (red team round 1, 52): its total above LEEWAY_GRANT_MAX_USD or the
+// hard cap, its per-transaction cap above the hard cap, or its window longer than LEEWAY_GRANT_MAX_HOURS (the owner
+// tightened them after the grant was made). Mirrors the session check (wellFormed). Why, or null when it fits.
+function grantOverLimit(g) {
+  const cap = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
+  const total = Number(g.maxUsdTotal), perTx = g.maxUsdPerTx == null ? null : Number(g.maxUsdPerTx);
+  if (!(total <= cap + 1e-9)) return `its $${g.maxUsdTotal} total is above today's grant cap of $${cap} (LEEWAY_GRANT_MAX_USD, hard cap)`;
+  if (perTx != null && !(perTx <= policy.hardCapUsd + 1e-9)) return `its $${g.maxUsdPerTx} per-transaction cap is above today's hard cap of $${policy.hardCapUsd}`;
+  const span = Date.parse(g.expiresAt) - Date.parse(g.createdAt);
+  if (!(span <= policy.grantMaxHours * HOUR_MS + 1000)) return `its window is longer than today's LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`;
+  return null;
+}
 function grantView(g, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
   const spentUsd = round(c.byGrant.get(g.id) ?? 0);
@@ -3884,12 +4016,13 @@ function grantView(g, c, now, claims = readClaims()) {
   const scope = scopeOf(g.counterparty);
   // !(t < expiry): an unparseable or missing expiry counts as expired, never as forever
   if (c.grantsRevoked.has(g.id)) grantsRevokedSeen.add(g.id);
-  const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
+  const over = grantOverLimit(g);
+  const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : over ? 'over_limit' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = g;
   // signed, but above what a key on probation can authorize: said so, not "unsigned" (hands-on review of the release head, P3-2)
   const notCounted = status === 'unsigned' ? probationWhy(grantPayload(g), proof, () => teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met) : null;
   // unsigned with no owner key loaded: say why it counts for nothing and what to do (an upgrade from 1.0.x, a key made later)
-  const why = notCounted ?? (status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null);
+  const why = notCounted ?? (status === 'over_limit' ? over : status === 'unsigned' && !teamEnabled() ? unsignedNoKeyWhy(proof) : null);
   return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(why && { why }), ...(notCounted && { notCounted: 'probation' }), ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
 }
 function matchGrant(c, key, valueUsd, now, agentId = null, also = null) {
@@ -3932,7 +4065,10 @@ export function claimGrant(id, valueUsd, now = Date.now(), agentId = null) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     if (!(Date.now() < Date.parse(g.expiresAt))) return false; // again once the lock is held: it may have ended meanwhile
+    const e0 = claimsReadErrors;
+    if (claimsProblem()) return false; // never reserved over a reservations file that cannot be read
     const claims = readClaims();
+    if (claimsReadErrors !== e0) return false; // a read failed in between: not reserved on what it gave
     const v = grantView(g, sync(), lockedNow(now, entered), claims);
     if (v.status !== 'active' || v.remainingUsd < valueUsd || (v.maxUsdPerTx != null && valueUsd > v.maxUsdPerTx)) return false;
     const claim = { id: 'C' + randomBytes(6).toString('hex'), grant: id, ...(agentId != null && { agent: String(agentId) }), usd: Number(valueUsd), who: g.counterparty, at: Date.now(), pid: process.pid, until: Date.now() + CLAIM_MS };
@@ -3958,6 +4094,7 @@ export function reserveSpend(prior, valueUsd, now = Date.now(), opts = {}) {
 }
 function reserveLocked(prior, valueUsd, now, { reservation = null } = {}, entered = Date.now()) {
   return withLock(() => {
+    const e0 = claimsReadErrors;
     if (!sync().lines) importLegacy();
     if (reservation) sweepExpiredReservations();
     // decided at the time the lock was taken (lockedNow): holds other processes opened while this one waited count; what
@@ -3976,6 +4113,9 @@ function reserveLocked(prior, valueUsd, now, { reservation = null } = {}, entere
     // an x402 spend is re-evaluated as one (its canonical host decides whether a grant may cover it)
     const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session), action: prior?.action, ledgerLocked: true });
     if (p.decision !== 'allow') return { policy: p };
+    // a reservations file that cannot be read: never reserved over it, a $0 action included (claimsProblem)
+    const cp = claimsProblem();
+    if (cp) return { policy: { ...p, grant: undefined, session: undefined, decision: 'deny', reasons: [cp] } };
     // an authorized maximum (x402 upto, an MPP charge): reserved in the ledger itself, in this same lock
     if (reservation) {
       // a Solana counterparty keeps its case (the decision compares the lower-case form; review 180b, P3-F)
@@ -3983,17 +4123,140 @@ function reserveLocked(prior, valueUsd, now, { reservation = null } = {}, entere
       return { claim: r.reservation, reservation: r, ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), policy: p };
     }
     const claims = readClaims();
+    // a read of the reservations file failed while this was decided: the decision or the list below may lack the holds in flight
+    if (claimsReadErrors !== e0) return { policy: { ...p, grant: undefined, session: undefined, decision: 'deny', reasons: [`the reservations file (${claimsFile}) could not be read for a moment: the spend was refused rather than reserved without the reservations in flight; retry`] } };
     const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), ...(p.agent && { agent: p.agent }), usd: Number(valueUsd), who: p.counterparty, ...(p.action && { action: p.action }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), policy: p };
   });
 }
 
+/**
+ * The same spend at a new value, right before it is sent (a swap whose route was rebuilt after the gate, Round 1 report
+ * 30): its own reservation `claim` is replaced by a new one at `valueUsd`, re-evaluated as reserveSpend does (daily,
+ * per-transaction and counterparty limits, velocity, a covering grant's room) with every other in flight, in one step under
+ * the ledger lock. When it no longer passes, the old reservation is dropped as well and nothing is reserved: the caller
+ * sends nothing. A sent reservation is never replaced.
+ * @returns {{claim?: string, grant?: string, policy: object}} as reserveSpend
+ */
+export function reserveAgain(claim, prior, valueUsd, now = Date.now()) {
+  const entered = Date.now();
+  try {
+    return withLock(() => {
+      if (claim && claimsDoc().claims.some((x) => x.id === claim && x.sent)) return { policy: { ...(prior ?? {}), decision: 'deny', reasons: ['the reservation was already sent'] } };
+      if (claim) dropClaim((x) => x.id === claim);
+      return reserveLocked(prior, valueUsd, now, {}, entered);
+    });
+  } catch (e) {
+    if (e?.code !== 'ELOCKBUSY' && e?.code !== 'ELEEWAYCLAIMS') throw e;
+    return { policy: { ...(prior && typeof prior === 'object' ? prior : {}), grant: undefined, session: undefined, mandate: undefined, decision: 'deny', reasons: [`${e.message}: the spend was refused rather than reserved again without the lock; retry`] } };
+  }
+}
+
 /** Releases the claim of a spend that did not happen (failed payment or swap). True if it was still open. */
 export function releaseClaim(claim) {
   if (!claim) return false;
+  // a sent reservation is never released: its authorization left the process (markSent); record() or convertSent ends it
+  // (a ledger reservation marked sent: releaseReservation refuses it)
   if (isReservationId(claim)) return releaseReservation(claim, 'failed');
-  return withLock(() => dropClaim((x) => x.id === claim));
+  return withLock(() => dropClaim((x) => x.id === claim && !x.sent));
+}
+
+/*
+ * Sent reservations (Round 1, reports 13, 14, 37). Once a signed payment authorization has left the process (x402, MPP),
+ * the merchant can settle it until it expires, whatever it answers, so its reservation must not lapse before the spend
+ * is in the ledger. markSent() is called right before the send, under the ledger lock: the reservation (or a new one,
+ * for a spend an owner approval covers) becomes a sent one that never lapses, carrying the spend as record() would
+ * write it, with a memo saying the paying process did not record the outcome. It counts like any open reservation
+ * (daily total, velocity, counterparty budgets, grant, session and mandate room). record() drops it as it drops any
+ * reservation. When it cannot be written, nothing is sent (the caller fails closed).
+ * A sent reservation still open SENT_RECORD_MS after its send (the paying process died, hung or its record() failed:
+ * at once when this process saw record() fail) is converted into that ledger spend by the next holder of the ledger
+ * lock (convertSent, at its send time, with the journal's trust rules: an owner approval it names counts only when the
+ * ledger shows it used, journalTrusted). Its id is then kept in the claims file for CONVERTED_KEEP_MS, so a late
+ * record() of the same spend (a machine that slept through the request) is not written a second time.
+ * The claims file is not hashed (as the journal, docs/THREAT_MODEL.md L3): a sent reservation written into it can only
+ * add a spend, never an owner approval.
+ * 1.9.0: an authorized maximum held in the ledger itself (x402 upto, an MPP charge: a reservation R…) is not moved into the
+ * claims file. markSent() marks it sent instead (`sentReservations` in the claims file: its id and send time). A marked
+ * reservation keeps counting past its `until` and, like an x402-gateway hold (BOOKED_ON_LAPSE), is recorded as the spend
+ * it stood for once it lapses with no recorded outcome (bookLapsedHolds), never released; record() settles it as before
+ * and ends the mark. A mark only ever adds a spend (what the reservation_opened entry already holds), never an approval.
+ */
+const SENT_RECORD_MS = CLAIM_MS;
+const SENT_FIELDS = new Set(['at', 'valueUsd', 'counterparty', 'counterpartyExact', 'memo', 'grant', 'session', 'mandate', 'allowanceUsd', 'funding', 'action', 'rules', 'meta', 'agentId', 'approvedBy', 'approval', 'sim', 'envDigest', 'screened', 'confirmed']);
+const CONVERTED_KEEP_MS = 7 * 24 * HOUR_MS;
+const sentHere = new Map(); // claim id -> 'inflight' (markSent) | 'unrecorded' (its record() failed), this process
+const undropped = new Set(); // sent reservations whose spend this process recorded but could not drop
+let converting = false;
+/**
+ * The executor, right before a signed payment authorization leaves the process: `args` as for record() (with the
+ * reservation in `claim`, or none), `memo` the one the ledger keeps if the outcome is never recorded.
+ * @returns {string} the sent reservation's id, to pass to record() as `claim`. Throws when it cannot be written: then
+ *   nothing may be sent.
+ */
+export function markSent(args) {
+  const spec = spendSpec(args);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const now = Date.now();
+    const doc = claimsDoc(); // throws on a file that cannot be read: nothing is sent
+    if (isReservationId(spec.claim)) {
+      // an authorized maximum held in the ledger: marked sent (see above); a reservation that is no longer open (settled,
+      // released, or past its `until`, when it could be released as expired) is never sent under
+      const r = sync().reservations.get(spec.claim);
+      if (!r || r.closed || !(r.until > now)) throw new Error(`reservation ${spec.claim} is no longer open (it lapsed or was closed before the payment left): nothing was sent`);
+      writeClaims(doc.claims, doc.converted, [...doc.sentReservations.filter((x) => x.id !== spec.claim), { id: spec.claim, sentAt: now, memo: memoText(spec.memo) }]);
+      return spec.claim;
+    }
+    const claims = doc.claims.filter((x) => x.until > now);
+    const i = spec.claim ? claims.findIndex((x) => x.id === spec.claim) : -1;
+    const id = i >= 0 ? claims[i].id : 'C' + randomBytes(6).toString('hex');
+    const base = i >= 0 ? claims[i] : { id, ...(spec.grant && { grant: String(spec.grant) }), ...(spec.session && { session: String(spec.session) }), ...(spec.mandate && { mandate: String(spec.mandate) }), ...(spec.agentId != null && { agent: String(spec.agentId) }), usd: spec.valueUsd, who: cpText(spec.counterparty), ...(spec.action && { action: spec.action }), at: now, pid: process.pid };
+    const sent = { ...boundJournalSpec({ ...spec, claim: id }), sentAt: now };
+    writeClaims([...claims.filter((_, j) => j !== i), { ...base, sent, until: Number.MAX_SAFE_INTEGER }]);
+    sentHere.set(id, 'inflight');
+    return id;
+  });
+}
+// The ledger answer for a reservation already converted into its spend, or null
+function convertedClaim(id) {
+  let c;
+  try { c = claimsDoc().converted.find((x) => x.id === id); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return null; throw e; } // the spend is written; the file is the owner's to check
+  return c ? { converted: true, claim: id, ...(Number.isSafeInteger(c.seq) && { seq: c.seq }) } : null;
+}
+// Under the ledger lock (withLock): sent reservations due (see above) into the ledger. Never throws: what cannot be
+// converted now stays a sent reservation (it keeps counting) for the next lock holder.
+function convertSent() {
+  if (converting || !fs.existsSync(claimsFile)) return;
+  converting = true;
+  try {
+    const now = Date.now();
+    const due = (claims) => claims.filter((x) => x.sent && typeof x.sent === 'object' && x.until > now && (sentHere.get(x.id) === 'unrecorded' || undropped.has(x.id) || !(now - Number(x.sent.sentAt) < SENT_RECORD_MS)));
+    if (!due(claimsDoc().claims).length) return;
+    if (!sync().lines) importLegacy();
+    const covered = new Set(journalClaims().map((j) => j.covers).filter(Boolean)); // its spend is in the journal: the drain lands it
+    for (const x of due(claimsDoc().claims)) {
+      if (covered.has(x.id)) continue;
+      lockHeartbeat();
+      let entry = null;
+      if (!undropped.has(x.id)) {
+        // only the fields record() writes for a spend (spendSpec): nothing else in the file (a `journaled` id, a Safe
+        // settlement) reaches the ledger through a sent reservation
+        const s = Object.fromEntries(Object.entries(x.sent).filter(([k]) => SENT_FIELDS.has(k)));
+        // a sent spec that cannot be read is still a spend: the reservation's own amount, time and counterparty
+        const valid = Number.isFinite(s.valueUsd) && s.valueUsd >= 0 && Number.isFinite(Date.parse(s.at));
+        const fields = valid ? s : { at: new Date(Number.isFinite(x.at) ? x.at : now).toISOString(), valueUsd: Number(x.usd) || 0, counterparty: x.who || '', memo: 'payment authorization sent; its outcome was not recorded (recorded from its reservation)', ...(x.grant && { grant: x.grant }), ...(x.session && { session: x.session }), ...(x.mandate && { mandate: x.mandate }), ...(x.mandate && Number(x.allowanceUsd) > 0 && { allowanceUsd: Number(x.allowanceUsd) }), ...(x.agent != null && { agentId: x.agent }) };
+        // written late: `bookedAt` (when it was written) next to its own time, as recordLocked does (breaker.js, R1 A-7)
+        const bookedAt = now - Date.parse(fields.at) > 1000 ? new Date(now).toISOString() : null;
+        entry = append({ ...journalTrusted(fields), memo: memoText(`${fields.memo ?? ''} [recorded from its reservation ${x.id}]`), ...(bookedAt && { bookedAt }) });
+      }
+      undropped.delete(x.id);
+      sentHere.delete(x.id);
+      const d = claimsDoc();
+      try { writeClaims(d.claims.filter((y) => y.id !== x.id), [...d.converted, { id: x.id, ...(entry?.seq != null && { seq: entry.seq }), until: now + CONVERTED_KEEP_MS }]); } catch { undropped.add(x.id); }
+    }
+  } catch { /* the next lock holder tries again */ } finally { converting = false; }
 }
 
 /* ---------------- authorized-maximum reservations (docs/design/authorized-max-budget.md) ---------------- */
@@ -4056,6 +4319,25 @@ function appendReservation({ usd, counterparty = '', counterpartyExact = null, g
 // counted too: the ledger cannot tell. So is a hold whose release could not be written (the ledger could not be
 // written when the payment was refused, and this process stopped before a later write could release it: R170-2).
 const BOOKED_ON_LAPSE = new Set(['x402-gateway']);
+// The ledger reservations marked sent (markSent, 1.9.0): a Map of id -> mark ({id, sentAt, memo}), or null when the
+// reservations file cannot be read.
+function sentReservationIds() {
+  try { return new Map(claimsDoc().sentReservations.map((x) => [x.id, x])); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return null; throw e; }
+}
+// Whether open reservation `r` is due to be booked as spent now: past its `until` with a lapse that is a spend, or marked
+// sent SENT_RECORD_MS ago with no recorded outcome (the paying process died, hung or could not record it), as a sent
+// reservation in the claims file is (convertSent). A late record() of it is then not written a second time (converted).
+const lapsedSpendDue = (r, sent, now) => (!(r.until > now) && lapseIsSpend(r, sent)) || (sent?.has(r.id) === true && !(now - Number(sent.get(r.id).sentAt) < SENT_RECORD_MS));
+// Whether lapsed reservation `r` is a spend (booked) rather than a release: its protocol (BOOKED_ON_LAPSE), or a mark that
+// its authorization was sent. `sent` null (marks unknown): `unknownIs` decides (true where it only keeps it counting)
+const lapseIsSpend = (r, sent, unknownIs = false) => BOOKED_ON_LAPSE.has(r.protocol) || (sent === null ? unknownIs : sent.has(r.id));
+// Ends the sent mark of reservation `id` (its spend is in the ledger). Callers hold the ledger lock; never over a
+// reservations file that cannot be read (a mark left behind only matters while its reservation is open)
+function dropSentReservation(id) {
+  let d;
+  try { d = claimsDoc(); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return; throw e; }
+  if (d.sentReservations.some((x) => x.id === id)) writeClaims(d.claims, d.converted, d.sentReservations.filter((x) => x.id !== id));
+}
 // Under the ledger lock: the spend that settles lapsed reservation `r`, at the time it was decided (the day and the budgets
 // it was held against: the time it was opened, or `decidedAt` when the decision came after a lock wait that crossed a quarter
 // hour, or with a rolling budget in force (appendReservation); hands-on
@@ -4063,10 +4345,12 @@ const BOOKED_ON_LAPSE = new Set(['x402-gateway']);
 // stood for.
 // An owner-approved hold keeps its approval (`approval`, `approvedBy: approval:<id>`) when the ledger proves it
 // (holdApproval); otherwise the spend is charged as the hold was (its grant, session or mandate, or `policy`).
-function bookLapsedReservation(r) {
+// `mark`: the reservation was marked sent (markSent): its memo is the one the paying process gave for an unrecorded outcome
+function bookLapsedReservation(r, mark = null) {
   const left = round(Math.max(0, r.usd - r.settledUsd));
   const appr = holdApproval(r, left);
-  const spec = spendSpec({ valueUsd: left, counterparty: r.counterparty, memo: `${r.protocol} reservation ${r.id} lapsed with no recorded outcome: recorded as spent (an authorization signed under it may still be settled)`, grant: r.grant, session: r.session, mandate: r.mandate, claim: r.id, agent: r.agentId ?? null, policy: r.action ? { action: r.action } : null, ...(appr && { approval: appr, approvedBy: `approval:${appr}` }), now: Math.max(r.at, r.decidedAt ?? r.at) });
+  const memo = mark ? `${typeof mark.memo === 'string' && mark.memo ? mark.memo : 'payment authorization sent; its outcome was not recorded'} [recorded from its reservation ${r.id}]` : `${r.protocol} reservation ${r.id} lapsed with no recorded outcome: recorded as spent (an authorization signed under it may still be settled)`;
+  const spec = spendSpec({ valueUsd: left, counterparty: r.counterparty, memo, grant: r.grant, session: r.session, mandate: r.mandate, claim: r.id, agent: r.agentId ?? null, policy: r.action ? { action: r.action } : null, ...(appr && { approval: appr, approvedBy: `approval:${appr}` }), now: Math.max(r.at, r.decidedAt ?? r.at) });
   if (r.counterpartyExact) spec.counterpartyExact = r.counterpartyExact; // checked again against the counterparty (append)
   return recordLocked(spec, null, true);
 }
@@ -4097,12 +4381,19 @@ function holdApproval(r, usd) {
 function bookLapsedHolds(now = Date.now()) {
   const c = sync();
   if (!c.openRes.size) return 0;
-  let journalled = null, n = 0;
+  let journalled = null, n = 0, sent;
   for (const id of [...c.openRes]) {
     const r = c.reservations.get(id);
-    if (!r || r.closed || r.until > now || !BOOKED_ON_LAPSE.has(r.protocol)) continue;
+    if (!r || r.closed) continue;
+    sent ??= sentReservationIds();
+    if (!lapsedSpendDue(r, sent, now)) continue;
     journalled ??= new Set(journalClaims().filter((x) => x.covers && x.final).map((x) => x.covers));
-    if (!journalled.has(id)) { bookLapsedReservation(r); n++; }
+    if (journalled.has(id)) continue;
+    const mark = sent?.get(id) ?? null;
+    const entry = bookLapsedReservation(r, mark);
+    n++;
+    // a marked one is kept as converted for CONVERTED_KEEP_MS, so a late record() of it is not written a second time
+    if (mark) { try { const d = claimsDoc(); writeClaims(d.claims, [...d.converted.filter((x) => x.id !== id), { id, ...(entry?.seq != null && { seq: entry.seq }), until: Date.now() + CONVERTED_KEEP_MS }], d.sentReservations.filter((x) => x.id !== id)); } catch { /* the mark ended with the spend (recordLocked) */ } }
   }
   return n;
 }
@@ -4120,10 +4411,10 @@ function bookLapsedHoldsQuiet() {
 const pendingReleases = new Map(); // reservation id -> reason
 function applyPendingReleases() {
   if (!pendingReleases.size) return;
-  const c = sync();
+  const c = sync(), sent = sentReservationIds();
   for (const [id, why] of [...pendingReleases]) {
     const r = c.reservations.get(id);
-    if (r && !r.closed) appendEntry({ kind: 'reservation_released', at: new Date().toISOString(), reservation: id, usd: round(Math.max(0, r.usd - r.settledUsd)), reason: why, counterparty: r.counterparty, ...agentTag(r.agentId) });
+    if (r && !r.closed && !sent?.has(id)) appendEntry({ kind: 'reservation_released', at: new Date().toISOString(), reservation: id, usd: round(Math.max(0, r.usd - r.settledUsd)), reason: why, counterparty: r.counterparty, ...agentTag(r.agentId) });
     pendingReleases.delete(id);
   }
 }
@@ -4135,7 +4426,7 @@ function applyPendingReleases() {
  */
 export function bookLapsedReservations(now = Date.now()) {
   try {
-    const lapsed = () => { const c = sync(); return [...c.openRes].filter((id) => { const r = c.reservations.get(id); return r && !r.closed && !(r.until > now) && BOOKED_ON_LAPSE.has(r.protocol); }).length; };
+    const lapsed = () => { const c = sync(), sent = sentReservationIds(); return [...c.openRes].filter((id) => { const r = c.reservations.get(id); return r && !r.closed && lapsedSpendDue(r, sent, now); }).length; };
     const before = lapsed();
     if (!before && !pendingReleases.size) return 0;
     withLock(() => {});
@@ -4151,9 +4442,12 @@ export function bookLapsedReservations(now = Date.now()) {
 function sweepExpiredReservations(now = Date.now()) {
   bookLapsedHolds(now);
   const c = sync();
+  let sent;
   for (const id of [...c.openRes]) {
     const r = c.reservations.get(id);
-    if (!r || r.closed || r.until > now || BOOKED_ON_LAPSE.has(r.protocol)) continue;
+    if (!r || r.closed || r.until > now) continue;
+    sent ??= sentReservationIds();
+    if (lapseIsSpend(r, sent, true)) continue; // booked (bookLapsedHolds) or, marks unknown, kept until they can be read
     appendEntry({ kind: 'reservation_released', at: new Date(now).toISOString(), reservation: id, usd: round(Math.max(0, r.usd - r.settledUsd)), reason: 'expired', counterparty: r.counterparty, ...agentTag(r.agentId) });
   }
 }
@@ -4194,6 +4488,8 @@ export function releaseReservation(id, reason = 'released', now = Date.now()) {
       pendingReleases.delete(id);
       const r = sync().reservations.get(id);
       if (!r || r.closed) return false;
+      // marked sent (markSent): its authorization left the process, so it is never released; record() or a lapse ends it
+      if (sentReservationIds()?.has(id)) return false;
       appendEntry({ kind: 'reservation_released', at: new Date(now).toISOString(), reservation: id, usd: round(Math.max(0, r.usd - r.settledUsd)), reason: why, counterparty: r.counterparty, ...agentTag(r.agentId) });
       return true;
     });
@@ -4281,7 +4577,7 @@ function newGrantRecord({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent =
   const swap = SWAP_SCOPE_RE.exec(who);
   if (swap && !CHAINS[swap[1]]) throw new Error(`unknown chain "${swap[1]}" in swap grant scope`);
   if (!swap && !COUNTERPARTY_RE.test(who)) throw new Error(`counterparty must be a merchant host, a 0x address or kyberswap:<chain>:<sellTokenAddress>, got "${counterparty}"`);
-  if (policy.denylist.includes(who) || (swap && policy.denylist.includes('kyberswap'))) throw new Error(`${swap ? 'kyberswap' : who} is on the denylist`);
+  if (deniedBy(who) || (swap && policy.denylist.includes('kyberswap'))) throw new Error(swap ? 'kyberswap is on the denylist' : deniedWhy(who, deniedBy(who)));
   // recipient screening: a grant for a listed address could never cover anything (the policy denies it): refused here
   const listed = screenReasons([who]);
   if (listed.length) throw new Error(`no grant: ${listed[0]}`);
@@ -4304,18 +4600,37 @@ function storeGrantRecord(g, t) {
   withLock(() => writeGrants([...readGrants().filter((x) => t - Date.parse(x.expiresAt) < 7 * 24 * HOUR_MS), g]), grantsFile + '.lock');
 }
 
-/** Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. */
+/**
+ * Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. Like a team revocation
+ * (revokeTeamGrantStored), grant_revoked goes to the hash-chained ledger first, then revokedAt to grants.json: removing
+ * revokedAt from the file (or restoring an older copy) does not bring the grant back, with or without an owner key.
+ */
 export function revokeGrant(id, by = 'owner', now = Date.now()) {
   const key = String(id).trim().toUpperCase();
-  return withLock(() => {
+  const g0 = readGrants().find((x) => x.id === key);
+  if (!g0) throw new Error(`no grant with id ${id}`);
+  // already revoked: in the ledger. A grant revoked only in grants.json (by 1.5.3, or while the ledger could not be
+  // written) gets its ledger entry now
+  if (readLog().grantsRevoked.has(key)) throw new Error(`grant ${key} is already revoked`);
+  // A ledger that cannot be written now (a system error such as EPERM / ENOSPC, or a busy lock) never keeps the grant
+  // alive: spends still reach the pending-spend journal then (round 1, 37), so revokedAt is written to grants.json all the
+  // same, and the answer says the ledger entry is missing (revoke again once the ledger can be written)
+  let ledgerError = null;
+  try {
+    withLock(() => {
+      if (!sync().lines) importLegacy();
+      const at = new Date(now).toISOString();
+      appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
+    });
+  } catch (e) { if (!e?.code) throw e; ledgerError = e; }
+  grantsRevokedSeen.add(key);
+  const v = withLock(() => {
     const all = readGrants();
     const g = all.find((x) => x.id === key);
-    if (!g) throw new Error(`no grant with id ${id}`);
-    if (g.revokedAt) throw new Error(`grant ${g.id} is already revoked`);
-    Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) });
-    writeGrants(all);
-    return grantView(g, readLog(), now);
+    if (g && !g.revokedAt) { Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) }); writeGrants(all); }
+    return grantView(g ?? g0, readLog(), now);
   }, grantsFile + '.lock');
+  return ledgerError ? { ...v, ledger_warning: `grant_revoked could not be written to the ledger (${ledgerError.code}): the grant is revoked in grants.json and stops covering spends now; run the revoke again once the ledger can be written, so that an older copy of grants.json cannot bring it back` } : v;
 }
 
 /**
@@ -4489,7 +4804,7 @@ function newSessionRecord({ merchants, budgetUsd, perPaymentUsd, hours, maxPayme
   const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
   if (!pats.length) throw new Error('a session needs at least one merchant host (--merchant api.example.com, a comma list, or *.api.example.com)');
   if (pats.length > SESSION_MAX_MERCHANTS) throw new Error(`a session covers at most ${SESSION_MAX_MERCHANTS} merchants`);
-  for (const p of pats) if (!p.startsWith('*.') && policy.denylist.includes(normCounterparty(p))) throw new Error(`${normCounterparty(p)} is on the denylist`);
+  for (const p of pats) { const h = normCounterparty(p.startsWith('*.') ? p.slice(2) : p), e = deniedBy(h); if (e) throw new Error(deniedWhy(h, e)); }
   if (!(total > 0)) throw new Error('session budget must be a positive USD value');
   if (total > maxUsd) throw new Error(`session budget $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
   if (!(per > 0 && per <= total)) throw new Error('per-payment cap must be positive and at most the session budget');
@@ -4880,17 +5195,19 @@ export const mandateLedgerOk = () => sessionLedgerOk(readLog());
  * coverage (the normal approval flow runs). Each spend is charged to exactly one permission.
  * @returns {{claim?: string, mandate?: string, policy?: object, refused?: {mandate?: string, why: string}[]}}
  */
-export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
+export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Date.now() }) {
   const entered = Date.now();
   return withLock(() => {
     if (!sync().lines) importLegacy();
     // decided at the time the lock was taken (lockedNow): holds other processes opened while this one waited count. The
     // hold below keeps the time it was asked with
+    const e0 = claimsReadErrors;
     const asked = now;
     now = lockedNow(asked, entered);
     const c = sync();
     if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
-    // the re-evaluation below sees only the counterparty: a look-alike the first evaluation found among the parties
+    // the re-evaluation below sees the counterparty and the parties of the first decision (prior.action.parties, as
+    // reserveSpend reads them: LEEWAY_COUNTERPARTY_LIMITS binds a party too, round 1 87); a look-alike the first evaluation found among the parties
     // (a pay-to, a token recipient, a spender) still refuses the mandate
     // a hold only the simulation can know (onchain.js simulationHolds: an address argument with non-zero upper bytes, an
     // unattributed balance drop, an untraced smart-account call, ...): the re-evaluation below cannot see it, so no
@@ -4901,15 +5218,18 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     // a recipient no mandate names (LEEWAY_NEW_RECIPIENT; a counterparty an approved mandate names is known already)
     if (policy.newRecipient !== 'off' && Array.isArray(prior?.newRecipients) && prior.newRecipients.length) return { refused: [{ why: `a mandate never covers a first payment to a recipient the owner does not know (${prior.newRecipients.join(', ')})` }], policy: prior };
     const kinds = [];
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
     const p = evaluateEnv({ ...args, kindsOut: kinds, ledgerLocked: true });
     if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
     const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));
     if (hard.length) return { refused: [{ why: `a mandate never waives: ${hard.map((k) => k.reason).join('; ')}` }], policy: p };
+    const cp = claimsProblem();
+    if (cp) return { refused: [{ why: cp }], policy: p };
     const claims = readClaims();
+    if (claimsReadErrors !== e0) return { refused: [{ why: `the reservations file (${claimsFile}) could not be read for a moment: not covered rather than reserved without the reservations in flight; retry` }], policy: p };
     // LEEWAY_INTENT_DAILY_CAP_USD: everything spent (or in flight) under any mandate today, this spend included
     const day = dayOf(new Date(now).getTime());
-    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
+    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd + allowanceOf(e), 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
     if (round(today + (Number(valueUsd) || 0)) > policy.intentDailyCapUsd) return { refused: [{ why: `$${Number(valueUsd) || 0} is above what is left today of the daily cap for mandate-covered spending ($${today.toFixed(2)} of $${policy.intentDailyCapUsd}, LEEWAY_INTENT_DAILY_CAP_USD)` }], policy: p };
     const r = pick((id) => mandateUsageIn(c, claims, String(id)), now);
     if (!r?.mandate) return { refused: r?.refused?.length ? r.refused : [{ why: 'no active mandate covers this' }], policy: p };
@@ -4917,7 +5237,8 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     // layers 2 and 3 (tighten only): the policy file and the radar pause apply to the mandate's decision as well
     const layered = radarLayer(policyLayer(covered, args), args);
     if (layered.decision !== 'allow') return { refused: [{ mandate: r.mandate, why: `the mandate covers it, but ${layered.radarPause ? 'the spend radar pause' : 'the policy file'} tightens the decision: ${layered.reasons.filter((x) => !p.reasons.includes(x)).join('; ') || layered.reasons.join('; ')}` }], policy: layered };
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), ...(r.tag && typeof r.tag === 'object' && { tag: { rail: String(r.tag.rail ?? ''), payee: String(r.tag.payee ?? '') } }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    // `allowanceUsd`: the part of `usd` that is pinned allowances (intents.js pinValue), written to the mandate_used entry
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, ...(Number(allowanceUsd) > 0 && { allowanceUsd: round(Number(allowanceUsd)) }), who: p.counterparty, ...(p.agent && { agent: p.agent }), ...(r.tag && typeof r.tag === 'object' && { tag: { rail: String(r.tag.rail ?? ''), payee: String(r.tag.payee ?? '') } }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, mandate: r.mandate, policy: layered };
   });

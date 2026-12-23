@@ -40,21 +40,24 @@ check('fixture: the pre-image helper matches the core decoder (chain 8453, MetaM
 check('the known delegate list names its source and date', Object.values(KNOWN_DELEGATES).length >= 1 && Object.values(KNOWN_DELEGATES).every((k) => k.source.startsWith('https://') && /^\d{4}-\d{2}-\d{2}$/.test(k.checked)));
 
 /* ---------- 1. inject.js in a VM ---------- */
+// window events of a fake page: dispatchEvent calls the listeners at once, as in a browser
+const events = () => { const l = {}; return { addEventListener: (t, fn) => (l[t] ||= new Set()).add(fn), removeEventListener: (t, fn) => l[t]?.delete(fn), dispatchEvent: (e) => { for (const fn of [...(l[e.type] || [])]) fn(e); return true; } }; };
 {
   const checks = [];
   let decision = 'reject';
   const sandbox = {
-    location: { host: 'dapp.example' }, crypto: globalThis.crypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON,
+    location: { host: 'dapp.example' }, crypto: globalThis.crypto, MessageChannel, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON, structuredClone,
     setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; }, setInterval: () => 0, clearInterval: () => {},
-    addEventListener: () => {},
-    postMessage(msg, _o, transfer) {
-      if (msg?.__leewayGuard !== 'hello' || !transfer?.[0]) return;
-      const port = transfer[0];
-      port.onmessage = (e) => { if (e.data?.type === 'check') { checks.push(e.data.payload); port.postMessage({ id: e.data.id, decision }); } };
-      port.postMessage({ type: 'ack' });
-    },
+    CustomEvent, MessageEvent, ...events(),
   };
   sandbox.window = sandbox;
+  // the extension side (content.js runs first): take the port inject.js hands over at document_start, confirm it
+  sandbox.addEventListener('leeway-guard:main', (ev) => {
+    const port = ev.ports[0];
+    port.onmessage = (e) => { if (e.data?.type === 'check') { checks.push(e.data.payload); port.postMessage({ id: e.data.id, decision }); } };
+    port.postMessage({ type: 'ack' });
+    sandbox.dispatchEvent(new CustomEvent('leeway-guard:ext', { detail: 'port' }));
+  });
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(new URL('../inject.js', import.meta.url), 'utf8'), sandbox);
   const walletSaw = [];

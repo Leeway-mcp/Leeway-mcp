@@ -398,7 +398,7 @@ const toolResult = (result) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool
   const { proposeIntent } = await import('../src/intents.js');
   const TOKEN = '0x036CbD53842c5426634e7929541eC2318f3dCF7e', SPENDER = '0x000000000000000000000000000000000000dEaD', CONTRACT = '0x4444444444444444444444444444444444444444';
   const intents = [
-    proposeIntent({ action: 'contract-call', chain: 'base-sepolia', contract: CONTRACT, methods: ['0x095ea7b3'], assets: [], allowances: [{ token: TOKEN, spender: SPENDER, amount_atomic: '28948022309329048855892746252171976963317496166410141009864396001978282409984' }], max_total_usd: 5, max_per_tx_usd: 5, valid_hours: 1, max_transactions: 1, purpose: 'pin test' }),
+    proposeIntent({ action: 'contract-call', chain: 'base-sepolia', contract: CONTRACT, methods: ['0x095ea7b3'], assets: [], allowances: [{ token: TOKEN, spender: SPENDER, amount_atomic: '4000000' }], max_total_usd: 5, max_per_tx_usd: 5, valid_hours: 1, max_transactions: 1, purpose: 'pin test' }),
     proposeIntent({ action: 'x402', chain: 'base-sepolia', schemes: ['exact', 'upto'], counterparties: ['api.weather.example'], max_total_usd: 3, max_per_tx_usd: 1, valid_hours: 2, max_transactions: 5, purpose: 'schemes test' }),
     proposeIntent({ action: 'swap', chain: 'base-sepolia', assets: ['native'], buy_assets: ['USDC'], max_slippage_bps: 75, max_total_usd: 4, max_per_tx_usd: 2, valid_hours: 3, max_transactions: 2, purpose: 'swap test' }),
     proposeIntent({ action: 'contract-call', chain: 'base-sepolia', contract: CONTRACT, methods: ['0xa9059cbb'], assets: [], max_total_usd: 2, max_per_tx_usd: 2, valid_hours: 1, max_transactions: 1, purpose: 'no pins' }),

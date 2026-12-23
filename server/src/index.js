@@ -825,7 +825,7 @@ switch (cmd) {
       if (s.protocols) console.log(`  protocols:  ${s.protocols.join(', ')}`);
       if (s.counterparties) console.log(`  ${s.action === 'x402' ? 'merchants: ' : 'recipients:'} ${s.counterparties.join(', ')}`);
       if (s.contract) console.log(`  contract:   ${s.contract}  methods ${s.methods.join(', ')}`);
-      if (s.action === 'contract-call') console.log(`  allowances: ${s.allowances ? s.allowances.map((x) => `${x.amount_atomic} of ${x.token} to ${x.spender}`).join('; ') : 'none'}`);
+      if (s.action === 'contract-call') console.log(`  allowances (charged to the budget): ${s.allowances ? s.allowances.map((x) => `${x.amount != null ? `${x.amount} ${x.symbol} (about $${x.value_usd}, ${x.amount_atomic} smallest units)` : `${x.amount_atomic} smallest units (no price: not coverable)`} of ${x.token} to ${x.spender}`).join('; ') : 'none'}`);
       console.log(`  budget:     $${s.max_total_usd} in total, at most $${s.max_per_tx_usd} per transaction, at most ${s.max_transactions} transactions`);
       console.log(`  validity:   ${s.hours}h from approval${i.valid_until ? ` (${when(i.valid_from)} to ${when(i.valid_until)})` : ''}`);
       if (i.spent_usd != null) console.log(`  used:       $${i.spent_usd} in ${i.transactions} transaction(s), $${i.remaining_usd} and ${i.transactions_left} transaction(s) left`);
