@@ -70,6 +70,13 @@ const conv = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').find((l)
 check('a planted sent reservation becomes a spend, without the fields record() never writes', conv && conv.valueUsd === 0.25 && !('journaled' in conv) && !('safeTx' in conv), JSON.stringify(conv));
 check('... and without an owner approval the ledger never saw used', conv && !conv.approval && conv.approvedBy === 'policy' && !conv.confirmed, JSON.stringify(conv));
 check('report still adds up', report({}).spentUsd === 4.75, String(report({}).spentUsd));
+// a mandate spend that granted pinned allowances (round 1, report 32): the converted spend keeps its allowanceUsd, so
+// the mandate stays charged for them when the paying process never recorded the outcome (both fixes together, 1.5.4)
+const plantedM = { ...planted, mandate: 'I0000000000aa', allowanceUsd: 4, approval: undefined, approvedBy: 'mandate:I0000000000aa', confirmed: undefined, claim: 'C00000000cafe' };
+fs.writeFileSync(claimsFile, JSON.stringify({ claims: [{ id: 'C00000000cafe', mandate: 'I0000000000aa', usd: 0.25, allowanceUsd: 4, who: 'shop.example', at: longAgo, pid: 1, until: Number.MAX_SAFE_INTEGER, sent: plantedM }] }));
+record({ valueUsd: 0, counterparty: 'shop.example', memo: 'any write converts it' });
+const convM = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').find((l) => l.includes('recorded from its reservation C00000000cafe')) ?? 'null');
+check('a converted mandate spend keeps the USD of its pinned allowances (mandate_used, allowanceUsd 4)', convM?.kind === 'mandate_used' && convM.mandate === 'I0000000000aa' && convM.allowanceUsd === 4, JSON.stringify(convM));
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall ledger fault checks passed');
