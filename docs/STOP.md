@@ -107,9 +107,10 @@ with a proof:
 | Install | What resumes |
 |---|---|
 | Owner key | `leeway-mcp resume` in your own terminal, signed with the owner key in force. The Telegram owner chat can stop, not resume |
+| Owner key on probation (1.9.0: unconfirmed, [AGENT_PROOF.md](AGENT_PROOF.md#who-goes-first)) | Nothing until the key is confirmed: lifting a stop is a loosening, and Leeway cannot tell whether you or the agent created the key, so a resume signed with it is refused (and one already in the ledger is reported as unverified). A stop given with `--for` still lifts itself. Confirm the key (Confirm in a Telegram owner chat anchored before it, or `setup` on a fresh state folder: the stop copies outside the state folder keep the stop), then `leeway-mcp resume` |
 | No owner key, Telegram owner chat | `/resume` in the Telegram owner chat |
 | No owner key, `LEEWAY_UNKEYED_OWNER=agent-can-approve` | `leeway-mcp resume` without a signature. Nothing tells it apart from the agent, as for every owner action without a key |
-| No owner key, no opt-out, no Telegram | Nothing but time: use `--for`, or create an owner key (`leeway-mcp owner-key init`) and resume with it |
+| No owner key, no opt-out, no Telegram | Nothing but time: use `--for`. An owner key created now is on probation (it appears after Leeway's first start with nothing to confirm it) and lifts no stop; `setup` on a fresh state folder gives a confirmed key, and the stop copies outside the state folder keep the stop until that key resumes it |
 
 A resume with a signature that does not verify, a resume signed by another key, an unsigned resume where a proof is
 needed, or a valid resume copied from another ledger counts for nothing. A stop written after a resume needs a resume of

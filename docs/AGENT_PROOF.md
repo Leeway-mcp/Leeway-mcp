@@ -88,6 +88,8 @@ which `verify-export` reports) and the Verified statement (`approval.owner`).
   owner key, `LEEWAY_OWNER=self` and the `LEEWAY_UNKEYED_OWNER` opt-out approve them as before;
 - a grant or budget session it signs counts only up to the per-transaction limit, and covers a spend only within what
   is left of the daily limit; an intent mandate or a portable mandate it signs counts for nothing;
+- a resume it signs lifts no stop ([STOP.md](STOP.md#who-can-resume)): lifting a stop is a loosening. A stop given
+  with `--for` still lifts itself;
 - an upstream tool mapping it signs can only hold or deny a tool: a read or spend mapping is held, and the read-only
   hint does not count. A held call is unpriced, so an approval with the key does not count for it either: the MCP
   spend firewall forwards nothing from that upstream, reads included (even an approved `get_balance` stays blocked).

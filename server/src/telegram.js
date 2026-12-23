@@ -22,6 +22,7 @@ import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow, ownerKeyConfigured, ownerKeyFileWaiting } from './owner.js';
 import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
 import { applyOwnerStateWithTrust, decideKeyByTelegram, keyConfirmMessage } from './ownertrust.js';
+import { onProbation } from './probation.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID?.trim(); // trimmed like the anchored identity (ownerstate.js telegramIdentity)
@@ -442,6 +443,8 @@ const when = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
 // it already starts with its agent-written label (policy.js stopShown), so it is not labelled a second time
 // an owner key (loaded, or a key file created after this process started): Telegram is stop-only (owner decision 8)
 const keyed = () => ownerKeyConfigured() || ownerKeyFileWaiting();
+// how a stop is lifted with an owner key: on probation (1.9.0) the key lifts no stop until it is confirmed (red team 1.9.0 pass 1, RT1-1)
+const keyLift = () => (onProbation() ? 'The owner key is on probation, so it lifts no stop until it is confirmed (Confirm on Leeway\'s key message in a Telegram owner chat anchored before the key); a stop given with --for lifts itself. Then run <code>leeway-mcp resume</code> in your own terminal.' : 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key).');
 const stopLine = (s) => `since ${when(s.since)} by ${esc(s.by)}${s.until ? `; lifts itself at ${when(s.until)}` : '; until the owner resumes'}${!s.reason ? '' : s.agentWritten ? `\nReason: <code>${esc(printableText(s.reason))}</code>` : `\nReason given by ${esc(s.by)} (their words, not Leeway's): <i>${esc(printableText(s.reason))}</i>`}`;
 export function handleStopCommand(message, { now = Date.now() } = {}) {
   if (!message || String(message.chat?.id) !== String(chatId)) return null;
@@ -459,7 +462,7 @@ export function handleStopCommand(message, { now = Date.now() } = {}) {
   if (tNow - sent > STOP_CMD_MAX_AGE_MS) return `Ignored /${cmd}: it was sent ${Math.round((tNow - sent) / 60_000)} min ago, while Leeway was not reading this chat. Send it again if you still mean it.`;
   const tg = Number.isSafeInteger(Number(message.message_id)) && Number(message.message_id) > 0 ? { chat: String(message.chat.id), msg: Number(message.message_id) } : null;
   try {
-    if (cmd === 'status') { const s = spendStop(now); return s ? `⛔ <b>Spending is STOPPED</b> ${stopLine(s)}.\n${keyed() ? 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key).' : 'Send /resume to lift it.'}` : '✅ Spending is not stopped. Send /stop to stop every spend at once.'; }
+    if (cmd === 'status') { const s = spendStop(now); return s ? `⛔ <b>Spending is STOPPED</b> ${stopLine(s)}.\n${keyed() ? keyLift() : 'Send /resume to lift it.'}` : '✅ Spending is not stopped. Send /stop to stop every spend at once.'; }
     // one message acts once, in every process and after any restart (Telegram re-delivers an update until a later poll
     // confirms it): its id is in the ledger entry it made, attested under the bot token, matched exactly (red team R1 P2-2,
     // R2-2). Never silent: the owner is told it was already done
@@ -468,7 +471,7 @@ export function handleStopCommand(message, { now = Date.now() } = {}) {
     if (cmd === 'stop') {
       stopSpending({ by: 'telegram', reason: rest, tg }, now);
       const s = spendStop(now);
-      return `⛔ <b>Spending STOPPED</b> ${s ? stopLine(s) : ''}.\nEvery Leeway process on this ledger refuses every spend from its next decision on (revokes still pass). ${keyed() ? 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key): this chat can stop, not resume.' : 'Send /resume to lift it.'}`;
+      return `⛔ <b>Spending STOPPED</b> ${s ? stopLine(s) : ''}.\nEvery Leeway process on this ledger refuses every spend from its next decision on (revokes still pass). ${keyed() ? (onProbation() ? `${keyLift()} This chat can stop, not resume.` : 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key): this chat can stop, not resume.') : 'Send /resume to lift it.'}`;
     }
     if (teamEnabled()) return 'In team mode a stop is lifted from the CLI with the owner key (<code>leeway-mcp resume</code>): a member of the group chat is not the owner.';
     // with an owner key Telegram is stop-only (owner decision 8, red team R1 P2-1)

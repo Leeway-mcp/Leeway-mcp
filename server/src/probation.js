@@ -50,6 +50,11 @@ export const probationBinds = (proof) => Boolean(probation) && !(proof?.via === 
 
 /** How an owner gets off probation, for every refusal: only what nothing local can produce. */
 export const PROBATION_HOW = 'nothing this key signs, and no command run on this state folder, lifts probation: only a Confirm press in a Telegram owner chat that was anchored before this key appeared (when there is one), or running `leeway-mcp setup` yourself on a fresh state folder, or declaring LEEWAY_OWNER=self in the MCP client config env if the agent may be its own owner (docs/AGENT_PROOF.md)';
+/**
+ * Why a key on probation lifts no stop (red team 1.9.0 pass 1, RT1-1), and what still does: a stop given with --for lifts
+ * itself; once the key is confirmed, `leeway-mcp resume` with it.
+ */
+export const PROBATION_RESUME = 'the owner key in force is on probation, and lifting a stop is a loosening: a resume signed with it lifts no stop (Leeway cannot tell whether a person or the agent created the key). A stop given with --for still lifts itself; once the key is confirmed, `leeway-mcp resume` lifts the stop';
 /** The sentence every probation refusal starts with. */
 export const PROBATION_WHY = 'the owner key is unconfirmed (1.9.0 probation: nothing that existed before it appeared can confirm it, so Leeway cannot tell whether a person or the agent created it)';
 
@@ -79,6 +84,9 @@ export function probationSignatureProblem(payload, proof = { via: 'owner' }) {
     if (!(Number.isFinite(max) && max <= cap)) return `${t === 'leeway-grant' ? 'a grant' : 'a budget session'} of $${payload.maxUsdTotal} is above the per-transaction limit ($${cap}): ${PROBATION_WHY}. ${PROBATION_HOW}`;
   }
   if (t === 'leeway-intent') return `an intent mandate signed with this key counts for nothing: ${PROBATION_WHY}. ${PROBATION_HOW}`;
+  // lifting a stop is a loosening (red team 1.9.0 pass 1, RT1-1): a resume signed with this key lifts no stop, whoever
+  // wrote it (the owner's CLI or Telegram /stop, the circuit breaker, the agent's own stop_spending)
+  if (payload.v === 'leeway-spend-resume-1') return `${PROBATION_RESUME}. ${PROBATION_HOW}`;
   // a new approver is a new approval authority: one signed with this key counts for nothing (team.js signedOk)
   if (t === 'leeway-approver') return `an approver signed with this key counts for nothing: ${PROBATION_WHY}. ${PROBATION_HOW}`;
   // the deny veto turned off is a loosening: a setting signed with this key does not apply (team.js ownerVetoSetting)

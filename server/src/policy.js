@@ -25,7 +25,7 @@ import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
 import { readAnchors, writeHwm, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
 import { forEachLedgerLine } from './ledgerscan.js';
-import { onProbation, probationBinds, probationTeamProblem } from './probation.js';
+import { onProbation, probationBinds, probationTeamProblem, PROBATION_RESUME, PROBATION_HOW } from './probation.js';
 import { breakerConfig, newBreakerState, breakerFold, breakerTrip } from './breaker.js';
 import { isSolanaAddress } from './hosts-core.js';
 
@@ -2047,7 +2047,8 @@ function resumeValid(c, r) {
   // with an owner key, only the owner key lifts a stop: a Telegram attestation (the bot token, which an agent that reads the
   // MCP client config has) counts for nothing there
   if (r.proof.via === 'telegram' && telegramResumeBarred()) return false;
-  const k = `${r.seq}:${r.hash}:${ownerTrustTag()}`;
+  // probation in the key: a resume refused while the key was on probation counts once it is confirmed (RT1-1)
+  const k = `${r.seq}:${r.hash}:${ownerTrustTag()}:${probationBinds(r.proof) ? 'p' : ''}`;
   if (!resumeChecked.has(k)) { if (resumeChecked.size > 256) resumeChecked.clear(); resumeChecked.set(k, verifyProof(resumePayload({ upTo: r.upTo, upToHash: r.upToHash, at: r.at }), r.proof)); }
   return resumeChecked.get(k);
 }
@@ -2104,6 +2105,7 @@ function rejectedWhy(r) {
     return 'its Telegram attestation does not verify under the bot token here';
   }
   if (r.proof == null) return 'it is unsigned; a process run with the unkeyed opt-out (LEEWAY_UNKEYED_OWNER) would accept it';
+  if (r.proof?.via === 'owner' && probationBinds(r.proof)) return 'it is signed with the owner key in force, which is on probation here: a key on probation lifts no stop until it is confirmed';
   return 'its owner signature does not verify under the owner key here; a process with another owner key may accept it';
 }
 /** The stop's reason as the owner's tools show it: text whoever stopped wrote, labelled as such (not from Leeway). */
@@ -2191,6 +2193,8 @@ export function resumeSpending({ signer = null, by = 'cli', notBefore = null, tg
     // `notBefore`: when the resume was asked for (a Telegram message's date). One asked for before the latest stop in force
     // was written does not lift it (a queued or re-delivered /resume; red team R1 P2-2). Same second counts as before
     if (notBefore != null && !(Number(notBefore) > Date.parse(s.lastAt ?? s.since))) return { resumed: false, why: `the /resume was sent before the stop it would lift (stop ${s.seq} at ${String(s.lastAt ?? s.since).slice(0, 19).replace('T', ' ')} UTC): send /resume again if you mean it` };
+    // a key on probation lifts no stop (red team 1.9.0 pass 1, RT1-1): refused before anything is signed or written
+    if (signer && typeof signer === 'object' && probationBinds({ via: 'owner' })) return { resumed: false, why: `${PROBATION_RESUME}. ${PROBATION_HOW}` };
     const tgT = tgTag(tg).tg ?? null;
     const seen = tgT ? telegramCommandSeen(tgT.chat, tgT.msg, 'resume') : 0;
     if (seen) return { resumed: false, why: `Telegram message ${tgT.msg} was already acted on (resume at ledger entry ${seen})` };
