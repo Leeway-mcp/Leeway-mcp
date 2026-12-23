@@ -88,9 +88,10 @@
     const id = ++seq;
     waiting[id] = resolve;
     send({ type: 'check', id, payload });
-    // Connected: the overlay always answers (the user decides), so this is only a last resort.
-    // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage.
-    setTimeout(() => { if (waiting[id]) { delete waiting[id]; resolve({ decision: 'continue', reason: mode ? 'timeout' : 'guard not connected' }); } }, mode ? 300_000 : 2_500);
+    // Connected: the card answers (the user decides; content.js rejects a card left alone for 5 minutes or taken away
+    // by the page), so this is only a backstop, and it rejects: a timeout never counts as "continue" once connected.
+    // Not connected (e.g. a sandboxed frame without the extension): don't hold the dApp hostage (THREAT_MODEL L9).
+    setTimeout(() => { if (waiting[id]) { delete waiting[id]; resolve({ decision: mode ? 'reject' : 'continue', reason: mode ? 'timeout' : 'guard not connected' }); } }, mode ? 330_000 : 2_500);
   });
 
   async function guard(provider, original, args) {

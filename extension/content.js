@@ -53,7 +53,7 @@
     } catch (err) {
       result = { verdict: 'ERROR', error: err.message };
     }
-    if (result.verdict === 'UNSUPPORTED') {
+    if (result.verdict === 'UNSUPPORTED' && !ui.finished) {
       ui.close();
       toast({ tone: 'warn', title: 'Not checked', body: [h('p', null, `Chain ${parseInt(result.chainId, 16) || result.chainId || '?'} is not supported yet. The request went to your wallet unchecked.`)] });
       return answer(id, 'continue');
@@ -112,25 +112,62 @@
   }
   const header = (origin) => h('header', null, mark(), h('b', null, 'Leeway Guard'), h('span', { class: 'site' }, origin));
 
+  // The page cannot reach into the closed shadow root, but it can remove or restyle the host element. While a card is
+  // open its host is put back (and its style restored) each time; after MAX_TAMPER times the request is rejected, so a
+  // page that takes the card away never gets the request through (up to 1.5.3 it waited for inject.js's 300 s timeout,
+  // which continued). A card with no decision after DECIDE_MS is rejected too: no timeout ever counts as "continue".
+  const HOST_CSS = 'all:initial !important;position:fixed !important;inset:0 !important;z-index:2147483647 !important;';
+  const MAX_TAMPER = 3, DECIDE_MS = 300_000;
+  function protect(el, giveUp) {
+    const want = el.getAttribute('style');
+    let n = 0;
+    const mo = new MutationObserver(() => {
+      const gone = !el.isConnected;
+      const restyled = el.getAttribute('style') !== want || el.getAttributeNames().some((a) => a !== 'style');
+      if (!gone && !restyled) return;
+      if (++n > MAX_TAMPER) { mo.disconnect(); el.remove(); giveUp(); return; }
+      for (const a of el.getAttributeNames()) if (a !== 'style') el.removeAttribute(a);
+      if (restyled) el.style.cssText = HOST_CSS;
+      if (gone) document.documentElement.appendChild(el);
+      mo.takeRecords(); // our own repairs are not tampering
+    });
+    mo.observe(document, { childList: true, subtree: true });
+    mo.observe(el, { attributes: true });
+    return mo;
+  }
+
   function overlay(payload) {
     const { el, root } = host();
+    el.style.cssText = HOST_CSS;
     const card = h('div', { class: 'card is-loading', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leeway Guard' },
       header(payload.origin),
       h('div', { class: 'verdict' }, h('i', { class: 'dot' }), h('div', null, h('b', null, 'Checking…'), h('span', null, LOADING[payload.kind] || LOADING.typed))),
       h('div', { class: 'shimmer' }, h('i'), h('i'), h('i')));
     root.append(h('div', { class: 'bd' }, card));
-    let done;
+    let done, finished = false, onKey = null;
     const picked = new Promise((r) => { done = r; });
-    const close = () => el.remove();
+    let mo = null, timer = null;
+    const close = () => { mo?.disconnect(); clearTimeout(timer); el.remove(); };
+    const finish = (d) => {
+      if (finished) return;
+      finished = true;
+      if (onKey) document.removeEventListener('keydown', onKey, true);
+      close();
+      done(d);
+    };
+    const giveUp = (why) => { finish('reject'); toast({ tone: 'bad', title: 'Request rejected', body: [h('p', null, why)] }); };
+    mo = protect(el, () => giveUp('This page kept removing or hiding Leeway Guard\'s card, so the request was rejected before it reached your wallet.'));
+    timer = setTimeout(() => giveUp('No decision in 5 minutes, so the request was rejected. Ask the site again when you are ready.'), DECIDE_MS);
     return {
       close,
+      get finished() { return finished; }, // rejected already (the page took the card away)
       show(r) {
+        if (finished) return picked;
         const [tone, title, sub] = VERDICT[r.verdict] || VERDICT.REVIEW;
         const bad = tone === 'bad';
         const meta = [r.method, r.chain, r.gas?.cost_usd != null ? `gas ${money(r.gas.cost_usd)}` : ''].filter(Boolean).join(' · ');
         const warns = r.warnings || [];
-        const finish = (d) => { document.removeEventListener('keydown', onKey, true); close(); done(d); };
-        const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish('reject'); } };
+        onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish('reject'); } };
         const reject = h('button', { class: `b ${bad ? 'b-primary' : 'b-ghost'}`, 'data-d': 'reject', onclick: () => finish('reject') }, 'Reject');
         const go = h('button', { class: `b ${bad ? 'b-ghost b-small' : 'b-primary'}`, 'data-d': 'continue', onclick: () => finish('continue') }, bad ? 'Sign anyway' : 'Continue to wallet');
         card.className = `card t-${tone}`;

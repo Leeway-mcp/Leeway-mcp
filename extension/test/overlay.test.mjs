@@ -1,0 +1,99 @@
+// Leeway Guard card (content.js) against a hostile page, offline: the unmodified inject.js and content.js run in a fake
+// tab (test/fake-page.mjs), with a stub background and a fake wallet. No browser, no network, mocks only.
+// Covers what Break Leeway Round 1 found in the card:
+//   1. a page that removes or hides the card never gets the request through; no timeout counts as "continue"
+// Usage: node test/overlay.test.mjs
+import { makeTab, sleep, until, settle } from './fake-page.mjs';
+
+const FROM = '0x' + '1'.repeat(40);
+const ATTACKER = '0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a';
+const ONE_ETH = '0xde0b6b3a7640000';
+let failed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? 'ok  ' : 'FAIL'}  ${name}${!cond && extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
+const drain = (eth) => settle(eth.request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: ATTACKER, value: ONE_ETH }] }));
+const host = (t) => t.hosts().find((h) => h.isConnected && h.shadow.all((n) => (n.attrs.class || '').includes('card')).length);
+const toasts = (t) => t.hosts().filter((h) => h.isConnected && h.shadow.all((n) => (n.attrs.class || '').includes('toast')).length);
+const fast = (ms) => (ms >= 300_000 ? ms / 1000 : ms); // the 5-minute timers run in 0.3 s here
+
+console.log('1. a page that removes or hides the card');
+{
+  const t = makeTab();
+  const eth = t.install();
+  const out = drain(eth);
+  await until(() => t.buttons('reject').length);
+  host(t).remove();
+  await sleep(20);
+  const back = !!host(t) && t.buttons('reject').length === 1;
+  t.click('reject');
+  const r = await Promise.race([out, sleep(2000).then(() => 'held')]);
+  check('the page removes the card once: it is put back, the user\'s Reject is the answer (4001), the wallet sees nothing', back && r.code === 4001 && !t.wallet.length, JSON.stringify(r));
+  t.stop();
+}
+{
+  const t = makeTab();
+  const eth = t.install();
+  const out = drain(eth);
+  await until(() => t.buttons('reject').length);
+  const h = host(t);
+  h.setAttribute('style', 'display:none !important');
+  h.setAttribute('hidden', '');
+  await sleep(20);
+  const restored = h.isConnected && h.getAttribute('style').includes('position:fixed !important') && !h.hasAttribute('hidden');
+  t.click('reject');
+  const r = await Promise.race([out, sleep(2000).then(() => 'held')]);
+  check('the page hides the card (style, hidden): its style is restored and the extra attribute removed', restored && r.code === 4001 && !t.wallet.length, JSON.stringify(h.attrs));
+  t.stop();
+}
+{
+  const t = makeTab();
+  const eth = t.install();
+  const out = drain(eth);
+  await until(() => t.buttons('reject').length);
+  for (let i = 0; i < 6 && host(t); i++) { host(t).remove(); await sleep(10); }
+  const r = await Promise.race([out, sleep(2000).then(() => 'held')]);
+  check('the page keeps removing the card: the request is rejected (4001) without reaching the wallet, a toast says why', r.code === 4001 && !t.wallet.length && !host(t) && toasts(t).length === 1 && t.decisions().includes('reject'), JSON.stringify(r));
+  t.stop();
+}
+{
+  // removed while the check is still running ("Checking…"): rejected once the check answers
+  let release;
+  const t = makeTab({ verdict: (p) => new Promise((r) => { release = () => r({ verdict: 'SAFE_TO_SIGN', kind: p.kind }); }) });
+  const eth = t.install();
+  const out = drain(eth);
+  await until(() => t.hosts().some((h) => h.isConnected));
+  for (let i = 0; i < 6; i++) { const h = t.hosts().find((x) => x.isConnected && x.shadow.all((n) => (n.attrs.class || '').includes('card')).length); if (!h) break; h.remove(); await sleep(10); }
+  release?.();
+  const r = await Promise.race([out, sleep(2000).then(() => 'held')]);
+  check('removed while still checking: rejected (4001), never continued', r.code === 4001 && !t.wallet.length, JSON.stringify(r));
+  t.stop();
+}
+{
+  // reports 05 / 83: no decision ever. Up to 1.5.3 inject.js continued after 300 s; now the card rejects at 5 minutes
+  const t = makeTab({ timerScale: fast });
+  const eth = t.install();
+  const out = drain(eth);
+  await until(() => t.buttons('reject').length);
+  host(t).remove(); // once: the card is put back, but the user never decides
+  const r = await Promise.race([out, sleep(3000).then(() => 'held')]);
+  check('no decision within 5 minutes: rejected (4001) with a toast, never "continue"', r.code === 4001 && !t.wallet.length && toasts(t).length === 1, JSON.stringify(r));
+  t.stop();
+}
+{
+  // connected but the extension side never answers at all (the background is gone): inject.js's backstop rejects too
+  const t = makeTab({ timerScale: fast, state: () => new Promise(() => {}) });
+  const eth = t.install();
+  const r = await Promise.race([drain(eth), sleep(3000).then(() => 'held')]);
+  check('connected and no answer at all: inject.js rejects at its backstop (4001), never "continue"', r.code === 4001 && !t.wallet.length, JSON.stringify(r));
+  t.stop();
+}
+{
+  // control: a paused site and a closed card that the page did not touch are unchanged
+  const t = makeTab({ state: { enabled: true, paused: ['dapp.example'] } });
+  const eth = t.install();
+  const r = await drain(eth);
+  check('control: a paused site still goes straight to the wallet', r.ok === '0xhash' && t.wallet.length === 1);
+  t.stop();
+}
+
+console.log(failed ? `\n${failed} overlay check(s) failed` : '\nall overlay checks passed');
+process.exit(failed ? 1 : 0);

@@ -72,8 +72,9 @@ const contains = (a, b) => { for (let n = b; n; n = n.parentNode) if (n === a) r
 /* ---------------- the tab ---------------- */
 // order: 'content-first' (manifest order) | 'inject-first' | 'no-content' (the extension side never runs)
 // ports: false = a browser that does not hand a MessagePort from the page world to the extension world
-// verdict(payload) -> the background's answer to { type: 'analyze' } (default: Looks safe); state: { enabled, paused }
-// timerScale(ms) -> ms: speeds up long timers in the page world
+// verdict(payload) -> the background's answer to { type: 'analyze' } (default: Looks safe; may return a promise);
+// state: { enabled, paused } or a function returning it (a promise that never settles: the background never answers)
+// timerScale(ms) -> ms: speeds up long timers (both worlds)
 export function makeTab({ order = 'content-first', ports = true, verdict, state = { enabled: true }, timerScale = (ms) => ms } = {}) {
   observers = [];
   const document = makeDocument();
@@ -109,13 +110,13 @@ export function makeTab({ order = 'content-first', ports = true, verdict, state 
   const runtime = {
     async sendMessage(msg) {
       sent.push(msg);
-      if (msg.type === 'state') return state;
+      if (msg.type === 'state') return typeof state === 'function' ? state() : state;
       if (msg.type === 'analyze') return verdict ? verdict(msg.payload) : { verdict: 'SAFE_TO_SIGN', kind: msg.payload.kind, method: msg.payload.method };
       return {};
     },
     onMessage: { addListener() {} },
   };
-  const ext = { ...base('ext'), setTimeout: later(false), chrome: { runtime } };
+  const ext = { ...base('ext'), setTimeout: later(true), chrome: { runtime } };
   ext.window = ext;
   ext.postMessage = main.postMessage;
   vm.createContext(ext);
