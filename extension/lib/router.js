@@ -437,7 +437,8 @@ export function judgeStep(s, facts = {}, env = {}) {
   }
   if (s.kind === 'pull' && env.you && s.transfers.some((t) => t.from && lc(t.from) !== lc(env.you))) raise('REVIEW', 'pulls from an account that is not you: the router refuses this and the transaction would fail');
   // no minimum output: the swap accepts any price, so a sandwich or a bad pool can take almost all of it
-  if (s.kind === 'swap' && s.exact === 'in' && s.limit <= 1n) raise('REVIEW', 'no minimum output: the swap accepts any price');
+  // (a swap step without a readable limit counts as one with none)
+  if (s.kind === 'swap' && s.exact === 'in' && !(typeof s.limit === 'bigint' && s.limit > 1n)) raise('REVIEW', 'no minimum output: the swap accepts any price');
   if (s.kind === 'permit') {
     const sp = resolve(s.spender, env, s.raw);
     const exp = s.details.reduce((m, d) => (d.expiration > m ? d.expiration : m), 0n);

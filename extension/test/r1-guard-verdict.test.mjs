@@ -180,6 +180,8 @@ console.log('\n4. Uniswap v4 multi-hop swaps');
   check('an empty v4 path → a problem (Review carefully), not a swap', u.problems.some((x) => /empty path/.test(x)), JSON.stringify(u.problems));
   u = routerSteps({ to: ROUTER, data: plan(0x07, v4multi(USDC, [WETH], 1n << 128n, 1n)) }, { chain: 'base' });
   check('an amount above uint128 → a problem', u.problems.some((x) => /above uint128/.test(x)), JSON.stringify(u.problems));
+  const bare = judgeStep({ kind: 'swap', pool: 'V4', multihop: true, exact: 'in', recipient: '0x0000000000000000000000000000000000000001', v4: true }, {}, ENV);
+  check('a swap step with no readable limit at all → Review carefully ("no minimum output")', bare.verdict === 'REVIEW', JSON.stringify(bare));
   // the router-held rule (red team AE) now knows the multi-hop output: a take of all owed cbBTC to a plain wallet
   r = await tx(exec([[V4, subPlan([[0x07, v4multi(USDC, [WETH, CBBTC], 1000n * E6, 1_000_000n)], [0x0c, two(USDC, 1000n * E6)], [0x0e, three(CBBTC, ATTACKER, 0)]])]]));
   check('a multi-hop output taken to a plain wallet → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
