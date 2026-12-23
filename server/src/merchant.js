@@ -201,7 +201,7 @@ const USAGE = `usage: leeway-mcp merchant init --key <file> [--domain <host>] [-
        leeway-mcp merchant verify <file | https URL> [--domain <host>] [--json]
 ${NOTE}`;
 
-/** Runs `leeway-mcp merchant <argv>`. @returns {Promise<number>} exit code (0 ok, 1 failed or invalid, 2 usage) */
+/** Runs `leeway-mcp merchant <argv>`. @returns {Promise<number>} exit code (0 ok or --help, 1 failed or invalid, 2 usage) */
 export async function merchantMain(argv, { out = (s) => console.log(printableLines(s)), err = (s) => console.error(printableLines(s)), env = process.env, now = Date.now(), fetchImpl } = {}) {
   const sub = argv[0];
   const valued = ['--key', '--domain', '--draft', '--passphrase-env', '--keys', '--expires', '--out', '--from', '--add-issuer', '--rotate-out', '--revoke', '--reason', '--now'];
@@ -210,6 +210,9 @@ export async function merchantMain(argv, { out = (s) => console.log(printableLin
   const pos = argv.slice(1).filter((a, i, xs) => !a.startsWith('--') && !valued.includes(xs[i - 1]));
   const passphrase = () => { const v = opt('passphrase-env'); if (!v) return null; const p = env[v]; if (!p) throw new Error(`--passphrase-env ${v}: that environment variable is not set`); return p; };
   const at = opt('now') ? Date.parse(opt('now')) : now;
+  // --help / -h / help: the usage on stdout and exit 0, like every other `leeway-mcp <command> --help` (index.js); only
+  // a malformed command is a usage error (exit 2)
+  if (sub === 'help' || argv.includes('--help') || argv.includes('-h')) { out(USAGE); return 0; }
   try {
     if (sub === 'init') {
       const file = opt('key');

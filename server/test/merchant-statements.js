@@ -186,6 +186,10 @@ section('leeway-mcp merchant (the seller CLI)');
       && (await run(['sign', d, '--key', ik, '--keys', kd, '--out', o2])) === 0 && (await run(['verify', o2, '--domain', 'shop.example'])) === 0 && JSON.parse(fs.readFileSync(o2, 'utf8')).keys;
   })());
   check('no subcommand, or sign without --key: usage (exit 2)', (await run([])) === 2 && (await run(['sign', d])) === 2);
+  lines.length = 0;
+  check('--help, -h, help and sign --help: the usage, exit 0, nothing written', (await run(['--help'])) === 0 && (await run(['-h'])) === 0 && (await run(['help'])) === 0 && (await run(['sign', '--help'])) === 0 && lines.length === 4 && lines.every((l) => /^usage: leeway-mcp merchant init /.test(l)) && !fs.existsSync('leeway-merchant.json'), lines.join(' | '));
+  const cli = spawnSync(process.execPath, [path.join(ROOT, 'server', 'src', 'index.js'), 'merchant', '--help'], { encoding: 'utf8', timeout: 60_000, env: process.env });
+  check('`leeway-mcp merchant --help` from the CLI: exit 0, the usage on stdout', cli.status === 0 && /^usage: leeway-mcp merchant init /.test(cli.stdout) && cli.stderr === '', `${cli.status} ${cli.stderr.slice(0, 200)}`);
 }
 
 /* ================= the facts the server derives from the index ================= */
