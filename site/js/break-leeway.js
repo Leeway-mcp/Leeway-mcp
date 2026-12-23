@@ -118,12 +118,17 @@ function badgeFor(status, p) {
   if (status === 'Winners') return 'Round 1 is over: final standings and the signed top 3 below.';
   return null;
 }
+/** Shows the verified round; returns the verified parts (for the reports list) or null. */
 async function renderRound(raw) {
-  if (!raw || typeof raw !== 'object' || !raw.program) return;
+  if (!raw || typeof raw !== 'object' || !raw.program) return null;
   let r = null;
   try { r = await verifyRound(raw); } catch { r = null; }
-  if (r === 'stale') { set('[data-round-status]', STALE); return; }
-  if (!r) { set('[data-round-status]', UNVERIFIED); return; }
+  if (r === 'stale') { set('[data-round-status]', STALE); return null; }
+  if (!r) { set('[data-round-status]', UNVERIFIED); return null; }
+  showRound(r);
+  return r;
+}
+function showRound(r) {
   const p = r.program;
   const status = roundStatus({ program: p, winners: r.winners, scoreboard: r.scoreboard });
   set('[data-round-status]', status);
@@ -159,7 +164,133 @@ async function renderRound(raw) {
   }
   if (b.rows.length) { table.hidden = false; if (empty) empty.hidden = true; } else if (empty) empty.textContent = 'Nobody has scored yet.';
   renderWinners(r.winners);
+  renderResults(b, p, r.winners);
+  if (b.final && status === 'Closed · triage') set('[data-round-badge]', 'Round 1 has closed: the final standings are signed, the payout file follows.');
   if (meta) { meta.hidden = false; meta.textContent = `${b.final ? 'Final standings' : 'Standings'} · update ${Number(b.seq)} · ${String(b.updatedAt)}${b.reason ? ` · ${String(b.reason)}` : ''} · signature verified · ${String(b.manifest).slice(0, 16)}…`; }
+}
+
+/* ---------- Round 1 results: the top 3 of the FINAL signed scoreboard with the prizes of the signed program ---------- */
+const RANKS = ['first', 'second', 'third'];
+/** The results view of a verified final scoreboard: the top 3 with the prize of each rank, then everyone else. Pure. */
+export function podiumView(board, program) {
+  if (!board || board.final !== true || !Array.isArray(board.rows) || !board.rows.length) return null;
+  const row = (x) => ({ rank: Number(x.rank), handle: String(x.handle), points: Number(x.points) });
+  return {
+    top: board.rows.slice(0, 3).map((x, i) => ({ ...row(x), prize: /^[1-9]\d*$/.test(String(program?.prizes?.[RANKS[i]])) ? String(program.prizes[RANKS[i]]) : null })),
+    rest: board.rows.slice(3, 200).map(row),
+  };
+}
+function renderResults(board, program, winners) {
+  const sec = $('[data-results]'), pod = $('[data-podium]'), rest = $('[data-podium-rest]'), meta = $('[data-results-meta]');
+  const v = podiumView(board, program);
+  if (!sec || !pod || !v) return;
+  pod.textContent = '';
+  const add = (parent, tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; parent.appendChild(e); return e; };
+  for (const x of v.top) {
+    const li = add(pod, 'li', `lb-pod lb-pod--${x.rank}`);
+    add(li, 'div', 'lb-pod__amt', x.prize ? tokens(x.prize).replace(' $LEEWAY', '') : '');
+    add(li, 'div', 'lb-pod__unit', `${x.prize ? '$LEEWAY · ' : ''}${x.points} points`);
+    add(li, 'div', 'lb-pod__who', x.handle);
+    add(li, 'div', 'lb-pod__step', String(x.rank));
+  }
+  if (rest) {
+    rest.textContent = '';
+    for (const x of v.rest) { const li = add(rest, 'li'); li.appendChild(document.createTextNode(`#${x.rank} ${x.handle}`)); add(li, 'b', '', `${x.points} pts`); }
+    rest.hidden = !v.rest.length;
+  }
+  if (meta) {
+    meta.textContent = winners
+      ? 'Final scoreboard and payout file, both signed by the owner. The payout file with the wallets is shown under the standings.'
+      : 'Final scoreboard, signed by the owner. Next: the top 3 confirm a wallet in their own private advisory thread, then the owner signs the payout file and it is shown here.';
+  }
+  sec.hidden = false;
+}
+
+/* ---------- every report of the round: break-leeway/round-1-reports.json (built by community/bounty/reports.mjs) ---------- */
+// A report whose bug is still open in the latest npm release comes withheld: no summary, no component, no fix version,
+// no advisory (the claims check enforces it in CI). Points are shown only when the file was built against the scoreboard
+// this page has just verified; otherwise the column says they come with the signed scoreboard.
+const VERDICT_LABEL = { valid: 'Valid', partial: 'Valid (partial)', duplicate: 'Duplicate', invalid: 'Not a bug', 'out-of-scope': 'Out of scope' };
+const SEV_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'None' };
+const ADVISORY = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/;
+const VERSION = /^\d+\.\d+\.\d+$/;
+/** Display rows and totals of a published reports file; null when the file is not one. `board`: the verified scoreboard. Pure. */
+export function reportView(doc, board = null) {
+  if (!doc || typeof doc !== 'object' || doc.kind !== 'security-round-reports' || doc.id !== pageRoundId() || !Array.isArray(doc.reports)) return null;
+  const withPoints = Boolean(board && typeof doc.scoreboardManifest === 'string' && doc.scoreboardManifest === board.manifest);
+  const rows = doc.reports.slice(0, 2000).filter((r) => r && Number.isSafeInteger(r.n)).map((r) => {
+    const open = r.public !== true;
+    const fixedIn = !open && VERSION.test(String(r.fixedIn)) ? String(r.fixedIn) : null;
+    const status = r.status === 'fixed' && fixedIn ? `Fixed in ${fixedIn}` : r.status === 'fix-in-progress' ? 'Fix in progress' : r.status === 'not-a-bug' ? 'Not a bug' : r.status === 'out-of-scope' ? 'Out of scope' : '';
+    const statusNote = r.status === 'out-of-scope' && fixedIn ? `changed in ${fixedIn}` : '';
+    return {
+      n: r.n, num: String(r.n).padStart(2, '0'), when: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(r.reportedAt)) ? `${String(r.reportedAt).slice(0, 10)} ${String(r.reportedAt).slice(11, 16)}` : '',
+      handle: String(r.handle ?? ''), inWindow: r.inWindow === true, open,
+      component: open ? 'Withheld' : String(r.component ?? ''),
+      summary: open ? (r.status === 'out-of-scope' ? 'Out of scope; details withheld while the issue is open' : 'Details withheld until the fix is published') : String(r.summary ?? ''),
+      verdict: VERDICT_LABEL[r.verdict] ?? '', severity: SEV_LABEL[r.severity] ?? '', sevKey: SEV_LABEL[r.severity] ? r.severity : 'info',
+      points: withPoints && Number.isSafeInteger(r.points) ? String(r.points) : '—', scoring: withPoints && Number(r.points) > 0,
+      dup: Number.isSafeInteger(r.duplicateOf) ? `#${String(r.duplicateOf).padStart(2, '0')}` : '',
+      status, statusNote, statusKey: r.status === 'fixed' ? 'fixed' : r.status === 'fix-in-progress' ? 'progress' : 'none',
+      advisory: !open && ADVISORY.test(String(r.advisory)) ? String(r.advisory) : null,
+    };
+  });
+  const count = (f) => rows.filter(f).length;
+  const stats = {
+    reports: rows.length, hunters: new Set(rows.map((r) => r.handle.toLowerCase())).size,
+    valid: count((r) => r.verdict.startsWith('Valid')), duplicates: count((r) => r.verdict === 'Duplicate'),
+    rejected: count((r) => r.verdict === 'Not a bug' || r.verdict === 'Out of scope'),
+    fixed: count((r) => r.statusKey === 'fixed'), inProgress: count((r) => r.statusKey === 'progress'),
+  };
+  return { rows, stats, withPoints, latestRelease: VERSION.test(String(doc.latestRelease)) ? String(doc.latestRelease) : '' };
+}
+const FILTERS = { all: () => true, scoring: (r) => r.scoring, fixed: (r) => r.statusKey === 'fixed', progress: (r) => r.statusKey === 'progress', none: (r) => r.statusKey === 'none' };
+function renderReports(doc, board) {
+  const v = reportView(doc, board);
+  const body = $('[data-reports-rows]'), wrap = $('[data-reports-table]');
+  if (!v || !body || !wrap) return;
+  const stats = $('[data-reports-stats]');
+  if (stats) {
+    stats.textContent = '';
+    for (const [n, l] of [[v.stats.reports, 'reports'], [v.stats.hunters, 'hunters'], [v.stats.valid, 'valid'], [v.stats.duplicates, 'duplicates'], [v.stats.rejected, 'not a bug or out of scope'], [v.stats.fixed, 'fixed and public'], [v.stats.inProgress, 'fix in progress']]) {
+      const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = String(n); const s = document.createElement('span'); s.textContent = l; d.appendChild(b); d.appendChild(s); stats.appendChild(d);
+    }
+    stats.hidden = false;
+  }
+  let filter = 'all', who = '';
+  const draw = () => {
+    body.textContent = '';
+    const shown = v.rows.filter(FILTERS[filter] ?? FILTERS.all).filter((r) => !who || r.handle.toLowerCase().includes(who));
+    for (const r of shown) {
+      const tr = document.createElement('tr');
+      if (r.open) tr.className = 'is-withheld';
+      cell(tr, r.num, 'bl-rnum'); cell(tr, r.when, 'bl-rwhen', 'Reported (UTC)'); cell(tr, r.handle, 'bl-rwho', 'Hunter');
+      cell(tr, r.component, r.open ? 'bl-withheld' : '', 'Component');
+      const s = cell(tr, r.summary, `bl-rsum${r.open ? ' bl-withheld' : ''}`, 'Report');
+      if (!r.inWindow) { const i = document.createElement('small'); i.textContent = ' · sent before the window, 0 points'; s.appendChild(i); }
+      cell(tr, r.verdict, '', 'Verdict');
+      cell(tr, r.severity, `bl-sev bl-sev--${r.sevKey}`, 'Severity');
+      cell(tr, r.points, 'bl-rnum', 'Points');
+      const d = cell(tr, r.dup, '', 'Duplicate of'); if (!r.dup) d.classList.add('is-empty');
+      const st = cell(tr, '', '', 'Status'); const pill = document.createElement('span'); pill.className = `bl-pill bl-pill--${r.statusKey}`; pill.textContent = r.status; st.appendChild(pill); if (r.statusNote) { const n = document.createElement('small'); n.className = 'bl-rnote'; n.textContent = r.statusNote; st.appendChild(n); }
+      const adv = cell(tr, '', '', 'Advisory');
+      if (r.advisory) { const a = document.createElement('a'); a.className = 'bl-a'; a.rel = 'noopener'; a.target = '_blank'; a.href = `https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/${r.advisory}`; a.textContent = r.advisory; adv.appendChild(a); } else { adv.textContent = r.open ? '' : 'Pending'; if (r.open) adv.classList.add('is-empty'); }
+      body.appendChild(tr);
+    }
+    const none = $('[data-reports-none]'); if (none) none.hidden = shown.length > 0;
+  };
+  $$('[data-reports-filter]').forEach((btn) => btn.addEventListener('click', () => {
+    filter = btn.dataset.reportsFilter in FILTERS ? btn.dataset.reportsFilter : 'all';
+    $$('[data-reports-filter]').forEach((b) => { const on = b === btn; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); });
+    draw();
+  }));
+  $('[data-reports-search]')?.addEventListener('input', (e) => { who = String(e.target.value || '').trim().toLowerCase(); draw(); });
+  draw();
+  wrap.hidden = false;
+  const tools = $('[data-reports-tools]'); if (tools) tools.hidden = false;
+  const empty = $('[data-reports-empty]'); if (empty) empty.hidden = true;
+  const note = $('[data-reports-note]');
+  if (note) { note.hidden = false; note.textContent = `${v.withPoints ? 'Points add up to the signed scoreboard above' : 'Points appear here once the owner has signed the scoreboard they add up to'} · statuses against leeway-mcp ${v.latestRelease || '?'} on npm · a withheld row is disclosed once its fix is published.`; }
 }
 /** The signed top 3 (from the verified payout file only): rank, handle, points, prize and the wallet it is paid to. */
 function renderWinners(doc) {
@@ -186,5 +317,9 @@ function renderWinners(doc) {
 // so a visit before launch does not log a 404 for round-1.json
 const pinnedKey = typeof document !== 'undefined' ? String(document.querySelector('meta[name="leeway-owner-key"]')?.getAttribute('content') ?? '').trim() : '';
 if (typeof fetch === 'function' && typeof document !== 'undefined' && pinnedKey) {
-  fetch('break-leeway/round-1.json', { cache: 'no-store' }).then((res) => (res.ok ? res.json() : null)).then(renderRound).catch(() => { /* nothing published yet: the page keeps its "announced at launch" text */ });
+  const json = (res) => (res.ok ? res.json() : null);
+  // the round first (its verified scoreboard decides whether the reports list may show points), then the reports list
+  fetch('break-leeway/round-1.json', { cache: 'no-store' }).then(json).then(renderRound).catch(() => null)
+    .then((r) => fetch('break-leeway/round-1-reports.json', { cache: 'no-store' }).then(json).then((doc) => renderReports(doc, r?.scoreboard ?? null)))
+    .catch(() => { /* nothing published yet: the page keeps its static text */ });
 }

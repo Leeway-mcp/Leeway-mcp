@@ -22,6 +22,7 @@
 //   9. developer pages (developers.html, compare.html): every Leeway version they name is published on npm, every
 //      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
 //      date they were checked (offline, except the npm lookup).
+//   9b. site/break-leeway/round-N-reports.json names only releases that are on npm (latestRelease and every public fix).
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
 //  11. `leeway-mcp try` (1.2.0): while no published leeway-mcp version has it, every site page that offers
 //      `npx -y leeway-mcp try` also says "available from 1.2.0" (try.html does).
@@ -56,7 +57,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
+import { checkBreakLeewayFiles, reportsReleases } from './break-leeway-claims.mjs';
 import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkRadarClaims, readRadarFiles } from './radar-claims.mjs';
@@ -248,6 +249,11 @@ const main = registry['leeway-mcp'];
     const stale = staleNpmLabels(text, main.versions);
     check(`${name}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.map((l) => `${l.version} ("${l.context}")`).join(' | '));
   }
+}
+// Break Leeway reports list: a report is public as fixed only once the release with its fix is on npm
+for (const { file, versions } of reportsReleases(root)) {
+  const missing = versions.filter((v) => !main?.versions?.[v]);
+  check(`${file}: every release it names (latest ${versions.at(-1) ?? 'none'}, fixes) is published on npm`, versions.length > 0 && missing.length === 0, missing.length ? `not on npm: ${missing.join(', ')}` : '');
 }
 check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
 if (shown && main?.versions) check(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`);

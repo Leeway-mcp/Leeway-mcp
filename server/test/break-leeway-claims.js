@@ -204,7 +204,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
     && fails(checkBreakLeeway(html.replace(`data-round-status>${STATUS_SOON}`, 'data-round-status>Winners'), program, changelog, signedRound, contest), /static status/) && fails(checkBreakLeeway(html.replace(' data-round-status', ''), program, changelog, [], contest), /status slot/));
   check('the page has the take-part rules and a leaderboard section with no standings in the HTML', ['id="take-part"', 'id="leaderboard"', 'data-board-rows></tbody>', 'private vulnerability reporting form', 'at least 30 days old', 'One account per person', 'Sockpuppets', 'only if you finish in the top 3', '72 hours', '90 days'].every((s) => html.includes(s)));
   const js = fs.readFileSync(path.join(root, 'site', 'js', 'break-leeway.js'), 'utf8');
-  check('the page script writes text only (no innerHTML, insertAdjacentHTML, document.write or eval), reads only break-leeway/round-1.json, and has the five status labels', !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(js) && [...js.matchAll(/fetch\('([^']+)'/g)].map((m) => m[1]).join() === 'break-leeway/round-1.json'
+  check('the page script writes text only (no innerHTML, insertAdjacentHTML, document.write or eval), reads only break-leeway/round-1.json and break-leeway/round-1-reports.json, and has the five status labels', !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(js) && [...js.matchAll(/fetch\('([^']+)'/g)].map((m) => m[1]).join() === 'break-leeway/round-1.json,break-leeway/round-1-reports.json'
     && [STATUS_SOON, '`Upcoming · ${span}`', '`Open · ${span}`', "'Closed · triage'", "'Winners'"].every((s) => js.includes(s)) && !/<script(?![^>]*\ssrc=)[^>]*>[^<]/.test(html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '')));
   check('the committed repo: every round file is signed by the pinned key, a published site file exists only with a signed program, and the file-level checks pass', readRoundFiles(root).problems.length === 0 && (readRoundFiles(root).programs.size > 0 || !fs.existsSync(path.join(root, 'site', 'break-leeway', 'round-1.json'))) && allOk(checkRoundFiles(root)));
 }
@@ -306,7 +306,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   let none = null, one = null, err = '';
   try { none = await runPage(pageKey ?? '', 1); one = await runPage('MCowBQYDK2VwAyEAtestkeytestkeytestkeytestkeytestkeytest=', 2); } catch (e) { err = String(e?.stack ?? e); }
   check('the committed page pins no owner key yet, and its script then makes no request for break-leeway/round-1.json', pageKey === '' && Array.isArray(none) && none.length === 0, err || JSON.stringify({ pageKey, none }));
-  check('with an owner key pinned, the script fetches break-leeway/round-1.json once (a missing file is handled without an error)', Array.isArray(one) && one.length === 1 && one[0] === 'break-leeway/round-1.json', err || JSON.stringify(one));
+  check('with an owner key pinned, the script fetches break-leeway/round-1.json once, then the reports list once (missing files are handled without an error)', Array.isArray(one) && one.length === 2 && one[0] === 'break-leeway/round-1.json' && one[1] === 'break-leeway/round-1-reports.json', err || JSON.stringify(one));
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall break-leeway claim checks passed');

@@ -111,6 +111,7 @@
                 <div><dt>Round 1</dt><dd><a class="bl-a" href="#round-1" data-round-label>Ranked contest, coming soon</a></dd></div>
                 <div><dt>Round 1 prizes</dt><dd><span data-launch-note>Top 3 in $LEEWAY, paid by the owner after the round (amounts in the <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/BREAK_LEEWAY.md#6-prizes" target="_blank" rel="noopener">announcement</a>)</span><span data-launch-done hidden>Top 3 in $LEEWAY, signed: see <a class="bl-a" href="#round-1">Round 1</a></span></dd></div>
                 <div><dt>Results</dt><dd>The top 3 and the prize file within 14 days after the close</dd></div>
+                <div><dt>All reports</dt><dd><a class="bl-a" href="#reports">Every report and its triage result</a></dd></div>
                 <div><dt>Disclosure</dt><dd>90 days, or once the fix is out (npm; the browser stores for Guard)</dd></div>
                 <div><dt>Other rewards</dt><dd>Per-report awards and pledges are not active during Round 1</dd></div>
               </dl>
@@ -247,6 +248,25 @@
       </div>
     </section>
 
+    <!-- ============ RESULTS ============ -->
+    <!-- Shown by js/break-leeway.js only once round-1.json carries a FINAL scoreboard whose owner signature verifies in the
+         browser: the top 3 with the prize of each rank from the signed program, then everyone else. The payout file (the
+         wallets) is a separate signed file, shown under the standings once it exists. No names or amounts in this HTML. -->
+    <section class="section bl-sec" id="results" data-results hidden>
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Results ]</p>
+          <h2 class="title">Round 1 final standings, <span class="fade">signed by the owner</span></h2>
+          <p class="sec-sub">The top 3 by points on the final scoreboard receive the prize of their rank from the signed program. Everyone who scored is listed below them, and every report is in the table further down.</p>
+        </header>
+        <div class="bl-results card corners reveal">
+          <ol class="lb-podium" data-podium></ol>
+          <ol class="lb-more" data-podium-rest hidden></ol>
+          <p class="bl-results__meta" data-results-meta></p>
+        </div>
+      </div>
+    </section>
+
     <!-- ============ LEADERBOARD ============ -->
     <section class="section bl-sec" id="leaderboard">
       <div class="container">
@@ -265,6 +285,42 @@
           </div>
           <p class="bl-board__meta" data-board-meta hidden></p>
           <div class="bl-winners" data-winners hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ ALL REPORTS ============ -->
+    <!-- Filled by js/break-leeway.js from break-leeway/round-1-reports.json (community/bounty/reports.mjs, checked in CI by
+         server/scripts/break-leeway-claims.mjs): a report still open in the latest npm release shows no summary, component,
+         fix version or advisory; points only once a signed scoreboard exists. Everything is written with textContent. -->
+    <section class="section bl-sec" id="reports">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ All reports ]</p>
+          <h2 class="title">Every report, <span class="fade">checked in public</span></h2>
+          <p class="sec-sub">Every private report sent for Round 1, in the order it arrived, with its triage result: verdict, severity, duplicate link and fix status. A report's summary and component appear only once its fix is published on npm (for Leeway Guard, in the browser stores); until then the row shows only its number, time, hunter, verdict, severity and status. A hunter who disagrees with a rating can ask once for a second look in their own advisory thread.</p>
+        </header>
+        <div class="bl-reports card corners reveal">
+          <p class="bl-board__empty" data-reports-empty>The list of reports appears here once it is published.</p>
+          <div class="bl-stats" data-reports-stats hidden></div>
+          <div class="bl-rtools" data-reports-tools hidden>
+            <div class="bl-rfilters" role="group" aria-label="Filter reports">
+              <button type="button" class="bl-filter is-on" data-reports-filter="all" aria-pressed="true">All</button>
+              <button type="button" class="bl-filter" data-reports-filter="scoring" aria-pressed="false">Scoring</button>
+              <button type="button" class="bl-filter" data-reports-filter="fixed" aria-pressed="false">Fixed</button>
+              <button type="button" class="bl-filter" data-reports-filter="progress" aria-pressed="false">Fix in progress</button>
+              <button type="button" class="bl-filter" data-reports-filter="none" aria-pressed="false">Not a bug or out of scope</button>
+            </div>
+            <label class="bl-rsearch"><span class="lb-sr">Find a hunter</span><input type="search" data-reports-search placeholder="Find a hunter" autocomplete="off" spellcheck="false" /></label>
+          </div>
+          <div class="bl-rtable" data-reports-table hidden>
+            <table>
+              <thead><tr><th>#</th><th>Reported (UTC)</th><th>Hunter</th><th>Component</th><th>Report</th><th>Verdict</th><th>Severity</th><th class="bl-rnum">Points</th><th>Duplicate of</th><th>Status</th><th>Advisory</th></tr></thead>
+              <tbody data-reports-rows></tbody>
+            </table>
+          </div>
+          <p class="bl-board__empty" data-reports-none hidden>No report matches this filter.</p>
+          <p class="bl-board__meta" data-reports-note hidden></p>
         </div>
       </div>
     </section>

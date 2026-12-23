@@ -17,6 +17,9 @@
 //     "winners / awarded" only with a signed winners manifest; "paid out / sent" only with one and a confirmed transfer;
 //   - the owner key pinned in the page (<meta name="leeway-owner-key">) equals community/bounty/config.json.
 //   - every Hall of Fame credit quoted as "Found by …:" is a heading in CHANGELOG.md (credits use the changelog wording).
+//   - the public list of every report (site/break-leeway/round-N-reports.json, reportsProblems): a report still open in
+//     the latest release shows no summary, component, fix version or advisory; points only with a signed scoreboard,
+//     adding up to it exactly (check-site-claims.mjs also checks that every release the file names is on npm).
 // Pure functions, no network. Returns [{ name, ok, extra }].
 import fs from 'node:fs';
 import path from 'node:path';
@@ -423,7 +426,15 @@ export function checkRoundFiles(root) {
   const f = readRoundFiles(root);
   check('break-leeway: every round file in community/bounty/rounds/ is valid and signed by the pinned owner key', f.problems.length === 0, f.problems.join('; '));
   const siteDir = path.join(root, 'site', 'break-leeway');
+  let serverVersion = null; try { serverVersion = JSON.parse(fs.readFileSync(path.join(root, 'server', 'package.json'), 'utf8')).version; } catch { serverVersion = null; }
   for (const name of fs.existsSync(siteDir) ? fs.readdirSync(siteDir) : []) {
+    const rm = /^(round-\d+)-reports\.json$/.exec(name);
+    if (rm) {
+      let d = null; try { d = JSON.parse(fs.readFileSync(path.join(siteDir, name), 'utf8')); } catch { d = null; }
+      const errs = d ? reportsProblems(d, { id: rm[1], program: f.programs.get(rm[1]) ?? null, scoreboard: f.scoreboards.get(rm[1]) ?? null, serverVersion }) : ['unreadable'];
+      check(`break-leeway: site/break-leeway/${name} withholds every open report and its points follow the signed scoreboard`, errs.length === 0, errs.slice(0, 6).join('; '));
+      continue;
+    }
     const m = /^(round-\d+)\.json$/.exec(name);
     let s = null; try { s = JSON.parse(fs.readFileSync(path.join(siteDir, name), 'utf8')); } catch { s = null; }
     if (!m || !s) { check(`break-leeway: site/break-leeway/${name} is a published round file`, false, 'unexpected or unreadable file'); continue; }
@@ -437,6 +448,99 @@ export function checkRoundFiles(root) {
       && same(s.winners.paid, confirmedTransfers(root, id));
     const okSigs = keysAre(s.sigs, ['program', 'scoreboard', 'winners']) && same(s.sigs.program, sigView(f.sigs.get(`${id}:program`))) && same(s.sigs.scoreboard, sigView(f.sigs.get(`${id}:scoreboard`))) && same(s.sigs.winners, sigView(f.sigs.get(`${id}:winners`)));
     check(`break-leeway: site/break-leeway/${name} shows exactly the signed program, scoreboard and winners of ${id}`, keysAre(s, ['id', 'ownerPublicKey', 'program', 'scoreboard', 'sigs', 'winners']) && s.id === id && same(s.program, p) && same(s.scoreboard, f.scoreboards.get(id)) && okWinners && okSigs && (f.pub ? s.ownerPublicKey === f.pub : false));
+  }
+  return out;
+}
+
+/* ---------- the public list of every report of a round (site/break-leeway/round-N-reports.json) ---------- */
+// Built by community/bounty/reports.mjs from a private source. Disclosure rule (docs/BREAK_LEEWAY.md, sections 4 and 7):
+// nothing about a report whose bug is still open in the latest npm release is published, only its number, time, hunter,
+// verdict, severity, points, duplicate link and status. Title-like summaries, components, fix versions and advisory links
+// appear only on public rows: fixed in a published release, not a bug, or out of scope with nothing exploitable open.
+// Points are shown only once a signed scoreboard exists, and then they add up exactly to it.
+export const REPORTS_KIND = 'security-round-reports';
+const REPORT_KEYS = ['advisory', 'component', 'duplicateOf', 'fixedIn', 'handle', 'inWindow', 'n', 'points', 'public', 'reportedAt', 'severity', 'status', 'summary', 'verdict'];
+export const REPORT_COMPONENTS = ['Guard', 'server', 'Firewall', 'site', 'community'];
+export const REPORT_VERDICTS = ['valid', 'partial', 'duplicate', 'invalid', 'out-of-scope'];
+export const REPORT_STATUSES = ['fixed', 'fix-in-progress', 'not-a-bug', 'out-of-scope'];
+const REPORT_SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
+const SEMVER = /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/;
+/** -1, 0 or 1 for two x.y.z versions (no pre-releases). */
+export const semverCmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
+/**
+ * Problems of a published reports file, [] when it holds. `program` and `scoreboard`: the signed files of the round (or
+ * null); `serverVersion`: server/package.json (the latest release named may not be newer than the code). Pure.
+ */
+export function reportsProblems(doc, { id, program = null, scoreboard = null, serverVersion = null } = {}) {
+  const errs = [];
+  if (!keysAre(doc, ['id', 'kind', 'latestRelease', 'reports', 'scoreboardManifest'])) return ['a reports file has exactly the fields id, kind, latestRelease, reports, scoreboardManifest'];
+  if (doc.kind !== REPORTS_KIND || (id !== undefined && doc.id !== id)) errs.push(`kind must be ${REPORTS_KIND} and id ${id}`);
+  if (!SEMVER.test(String(doc.latestRelease))) errs.push('latestRelease must be an x.y.z version');
+  else if (serverVersion && SEMVER.test(serverVersion) && semverCmp(doc.latestRelease, serverVersion) > 0) errs.push(`latestRelease ${doc.latestRelease} is newer than server/package.json ${serverVersion}`);
+  if (!Array.isArray(doc.reports) || !doc.reports.length) return [...errs, 'reports must be a non-empty array'];
+  // points come with a signed scoreboard only, and add up exactly to it
+  if (doc.scoreboardManifest === null) { if (scoreboard) errs.push(`the round has a signed scoreboard (${String(scoreboard.manifest).slice(0, 12)}…): rebuild the reports file (node community/bounty/reports.mjs build) so its points follow it`); }
+  else if (!scoreboard || doc.scoreboardManifest !== scoreboard.manifest) errs.push('scoreboardManifest is not the committed signed scoreboard of the round');
+  const byN = new Map();
+  const sums = new Map();
+  doc.reports.forEach((r, i) => {
+    const who = `report ${r?.n ?? i + 1}`;
+    if (!keysAre(r, REPORT_KEYS)) { errs.push(`${who}: a row has exactly the fields ${REPORT_KEYS.join(', ')}`); return; }
+    if (!int(r.n, 1, 100000) || byN.has(r.n) || (i > 0 && doc.reports[i - 1].n >= r.n)) errs.push(`${who}: numbers are unique and in order`);
+    byN.set(r.n, r);
+    if (!ISO_TIME.test(String(r.reportedAt))) errs.push(`${who}: reportedAt must be an ISO UTC time`);
+    else if (i > 0 && doc.reports[i - 1].reportedAt > r.reportedAt) errs.push(`${who}: reports are in the order they were opened`);
+    if (typeof r.handle !== 'string' || !HANDLE.test(r.handle)) errs.push(`${who}: handle must be a GitHub handle`);
+    if (typeof r.inWindow !== 'boolean') errs.push(`${who}: inWindow must be true or false`);
+    else if (hasWindow(program) && ISO_TIME.test(String(r.reportedAt)) && r.inWindow !== (r.reportedAt >= program.start && r.reportedAt < program.end)) errs.push(`${who}: inWindow does not match the signed window`);
+    if (!REPORT_VERDICTS.includes(r.verdict)) errs.push(`${who}: verdict must be one of ${REPORT_VERDICTS.join(', ')}`);
+    if (!REPORT_SEVERITIES.includes(r.severity)) errs.push(`${who}: severity must be one of ${REPORT_SEVERITIES.join(', ')}`);
+    if (!REPORT_STATUSES.includes(r.status)) errs.push(`${who}: status must be one of ${REPORT_STATUSES.join(', ')}`);
+    const want = r.verdict === 'invalid' ? ['not-a-bug'] : r.verdict === 'out-of-scope' ? ['out-of-scope'] : ['fixed', 'fix-in-progress'];
+    if (!want.includes(r.status)) errs.push(`${who}: a ${r.verdict} report has status ${want.join(' or ')}`);
+    if (typeof r.public !== 'boolean') errs.push(`${who}: public must be true or false`);
+    if (r.verdict === 'duplicate' ? !int(r.duplicateOf, 1, 100000) : r.duplicateOf !== null) errs.push(`${who}: duplicateOf is the number of an earlier report, on duplicates only`);
+    // the disclosure rule
+    if (r.public === false) {
+      if (r.component !== null || r.summary !== null || r.fixedIn !== null || r.advisory !== null) errs.push(`${who}: a withheld row has no component, summary, fix version or advisory`);
+      if (r.status === 'fixed') errs.push(`${who}: a fixed row is public (or it is not fixed in a published release yet)`);
+    } else if (r.public === true) {
+      if (!REPORT_COMPONENTS.includes(r.component)) errs.push(`${who}: component must be one of ${REPORT_COMPONENTS.join(', ')}`);
+      if (typeof r.summary !== 'string' || r.summary.length < 10 || r.summary.length > 200 || /[<>]|https?:|www\./i.test(r.summary)) errs.push(`${who}: summary is one plain line, 10 to 200 characters, no markup or links`);
+      if (r.fixedIn !== null && (!SEMVER.test(String(r.fixedIn)) || !SEMVER.test(String(doc.latestRelease)) || semverCmp(r.fixedIn, doc.latestRelease) > 0)) errs.push(`${who}: fixedIn ${r.fixedIn} is not a release at or before latestRelease ${doc.latestRelease}`);
+      if (['valid', 'partial', 'duplicate'].includes(r.verdict) && (r.status !== 'fixed' || r.fixedIn === null)) errs.push(`${who}: a valid report is public only once its fix is in a published release (status fixed, fixedIn set)`);
+      if (r.verdict === 'invalid' && r.fixedIn !== null) errs.push(`${who}: a report that is not a bug has no fix version`);
+      if (r.advisory !== null && !GHSA.test(String(r.advisory))) errs.push(`${who}: advisory is a GHSA id or null`);
+    }
+    if (r.points !== null && !int(r.points, 0, 1e6)) errs.push(`${who}: points must be a whole number or null`);
+    if (doc.scoreboardManifest === null && r.points !== null) errs.push(`${who}: points are shown only once a signed scoreboard exists`);
+    if (int(r.points, 1, 1e6)) {
+      if (!['valid', 'partial'].includes(r.verdict) || r.inWindow !== true) errs.push(`${who}: only a valid report from the window scores`);
+      if (typeof r.handle === 'string') sums.set(r.handle.toLowerCase(), (sums.get(r.handle.toLowerCase()) ?? 0) + r.points);
+    }
+  });
+  for (const r of doc.reports) {
+    if (r?.verdict !== 'duplicate' || !int(r.duplicateOf, 1, 100000)) continue;
+    const o = byN.get(r.duplicateOf);
+    if (!o || o.n === r.n || o.reportedAt > r.reportedAt) errs.push(`report ${r.n}: duplicateOf ${r.duplicateOf} is not an earlier report`);
+    else if (r.public === true && o.public !== true) errs.push(`report ${r.n}: a duplicate is public only when the report it duplicates is`);
+  }
+  if (doc.scoreboardManifest !== null && scoreboard && doc.scoreboardManifest === scoreboard.manifest) {
+    const board = new Map(scoreboard.rows.map((x) => [x.handle.toLowerCase(), x.points]));
+    const off = [...new Set([...board.keys(), ...sums.keys()])].filter((h) => board.get(h) !== sums.get(h));
+    if (off.length) errs.push(`the points per hunter do not add up to the signed scoreboard (${off.map((h) => `${h}: ${sums.get(h) ?? 0} vs ${board.get(h) ?? 0}`).join(', ')})`);
+  }
+  return errs;
+}
+/** The releases a published reports file relies on (latestRelease and every public fixedIn): each must be on npm. */
+export function reportsReleases(root) {
+  const dir = path.join(root, 'site', 'break-leeway');
+  const out = [];
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!/^round-\d+-reports\.json$/.test(name)) continue;
+    let d = null; try { d = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); } catch { d = null; }
+    const versions = new Set([d?.latestRelease, ...(Array.isArray(d?.reports) ? d.reports.filter((r) => r?.public === true).map((r) => r.fixedIn) : [])].filter((v) => typeof v === 'string'));
+    out.push({ file: `site/break-leeway/${name}`, versions: [...versions].sort(semverCmp) });
   }
   return out;
 }

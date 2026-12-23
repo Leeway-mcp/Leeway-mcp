@@ -97,6 +97,33 @@ if (pinned && fs.existsSync(published)) {
   globalThis.document.querySelector = keep;
 }
 
+/* ---------- results: the top 3 of a FINAL scoreboard with the signed prizes; nothing before the final ---------- */
+const rowsOf = (n) => Array.from({ length: n }, (_, i) => ({ rank: i + 1, handle: `@h${i + 1}`, points: 100 - i }));
+const pv = page.podiumView(boardOf(p1, 1, { final: true, rows: rowsOf(5) }), p1);
+check('results: the top 3 of the final scoreboard, each with the prize of its rank from the signed program', pv && pv.top.length === 3 && pv.top.map((x) => `${x.rank}${x.handle}:${x.prize}`).join() === '1@h1:3,2@h2:2,3@h3:1');
+check('results: everyone below the top 3 is listed after them', pv && pv.rest.map((x) => x.handle).join() === '@h4,@h5');
+check('results: no results view for a scoreboard that is not final, or empty', page.podiumView(boardOf(p1, 1, { rows: rowsOf(5) }), p1) === null && page.podiumView(boardOf(p1, 1, { final: true }), p1) === null);
+check('results: fewer than 3 hunters, fewer places', page.podiumView(boardOf(p1, 1, { final: true, rows: rowsOf(2) }), p1).top.length === 2);
+
+/* ---------- the reports list: withheld rows say only that; points only against the verified scoreboard ---------- */
+const repDoc = (manifest = null) => ({ kind: 'security-round-reports', id: 'round-1', latestRelease: '2.0.0', scoreboardManifest: manifest, reports: [
+  { n: 1, reportedAt: '2027-01-02T10:00:00Z', handle: '@alice', inWindow: true, public: false, component: null, summary: null, verdict: 'valid', severity: 'high', points: manifest ? 48 : null, duplicateOf: null, status: 'fix-in-progress', fixedIn: null, advisory: null },
+  { n: 2, reportedAt: '2027-01-03T10:00:00Z', handle: '@bob', inWindow: true, public: true, component: 'server', summary: 'A fixed bug.', verdict: 'partial', severity: 'medium', points: manifest ? 15 : null, duplicateOf: null, status: 'fixed', fixedIn: '1.9.0', advisory: 'GHSA-2222-3333-5555' },
+  { n: 3, reportedAt: '2027-01-04T10:00:00Z', handle: '@carol', inWindow: true, public: false, component: null, summary: null, verdict: 'duplicate', severity: 'high', points: manifest ? 0 : null, duplicateOf: 1, status: 'fix-in-progress', fixedIn: null, advisory: null },
+  { n: 4, reportedAt: '2027-01-05T10:00:00Z', handle: '@dave', inWindow: true, public: false, component: 'site', summary: 'a leaked summary on a withheld row', verdict: 'out-of-scope', severity: 'info', points: manifest ? 0 : null, duplicateOf: null, status: 'out-of-scope', fixedIn: '1.9.0', advisory: 'GHSA-2222-3333-8888' },
+] });
+const fb = boardOf(p1, 1, { final: true, rows: rowsOf(1) });
+const rv = page.reportView(repDoc(fb.manifest), fb);
+check('reports: a withheld row shows "Withheld" and the withheld line, never a summary', rv.rows[0].component === 'Withheld' && /withheld until the fix is published/.test(rv.rows[0].summary) && rv.rows[0].advisory === null && rv.rows[0].status === 'Fix in progress');
+check('reports: even if a withheld row carried a summary, component, version or advisory, the page does not show them', rv.rows[3].component === 'Withheld' && !/leaked/.test(rv.rows[3].summary) && rv.rows[3].advisory === null && rv.rows[3].status === 'Out of scope');
+check('reports: a public fixed row shows its summary, "Fixed in 1.9.0" and the advisory', rv.rows[1].summary === 'A fixed bug.' && rv.rows[1].status === 'Fixed in 1.9.0' && rv.rows[1].advisory === 'GHSA-2222-3333-5555' && rv.rows[1].verdict === 'Valid (partial)');
+check('reports: points are shown when the file names the scoreboard this page verified', rv.withPoints && rv.rows[0].points === '48' && rv.rows[0].scoring && rv.rows[2].dup === '#01');
+const rvNo = page.reportView(repDoc(fb.manifest), null);
+const rvOther = page.reportView(repDoc('f'.repeat(64)), fb);
+check('reports: no points without a verified scoreboard, or for a file built against another scoreboard', !rvNo.withPoints && rvNo.rows.every((r) => r.points === '—') && !rvOther.withPoints && rvOther.rows.every((r) => r.points === '—'));
+check('reports: totals (reports, hunters, valid, duplicates, rejected, fixed, in progress)', JSON.stringify(rv.stats) === JSON.stringify({ reports: 4, hunters: 4, valid: 2, duplicates: 1, rejected: 1, fixed: 1, inProgress: 2 }), JSON.stringify(rv.stats));
+check('reports: a file of another round or kind is refused', page.reportView({ ...repDoc(), id: 'round-2' }) === null && page.reportView({ ...repDoc(), kind: 'x' }) === null);
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall Break Leeway page checks passed');
 process.exit(failed ? 1 : 0);

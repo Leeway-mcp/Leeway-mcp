@@ -120,3 +120,62 @@
   .lb-board .lb-table td[data-label]:not(:nth-child(3))::before { content: attr(data-label); display: block; margin-bottom: 2px; font-family: var(--f-mono); font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
   .lb-board .lb-table td.is-empty { display: none; }
 }
+
+/* Round 1 results: the top 3 of the signed final scoreboard (lb-podium from leaderboard.css), then everyone else */
+.bl-sec[hidden], .bl-reports [hidden] { display: none !important; }
+.bl-results { max-width: 760px; margin: 0 auto; padding: 30px 28px 22px; }
+.bl-results .lb-pod__who { font-size: 12.5px; }
+.bl-results .lb-more { margin-top: 18px; }
+.bl-results__meta { margin: 16px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--dim); }
+
+/* every report of the round (rows built by js/break-leeway.js with textContent only) */
+.bl-reports { padding: 0; overflow: hidden; }
+.bl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); border-bottom: 1px solid var(--line); }
+.bl-stats div { padding: 16px 18px; border-right: 1px solid var(--line); }
+.bl-stats div:last-child { border-right: 0; }
+.bl-stats b { display: block; font-family: var(--f-head); font-weight: 500; font-size: 26px; line-height: 1.1; color: #f2e3b8; font-variant-numeric: tabular-nums; }
+.bl-stats span { font-family: var(--f-mono); font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.bl-rtools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.bl-rfilters { display: flex; flex-wrap: wrap; gap: 6px; }
+.bl-filter { padding: 6px 11px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; color: var(--muted); font: 500 10.5px var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; transition: border-color 0.2s, color 0.2s; }
+.bl-filter:hover { color: #e6e6ee; }
+.bl-filter.is-on { border-color: rgba(231, 185, 79, 0.6); background: rgba(231, 185, 79, 0.08); color: var(--gold-1); }
+.bl-filter:focus-visible, .bl-rsearch input:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+.bl-rsearch input { width: 220px; max-width: 100%; height: 34px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 2px; background: #07070c; color: var(--text); font: 400 12.5px var(--f-mono); }
+.bl-rsearch input::placeholder { color: var(--dim); }
+.bl-rtable { overflow-x: auto; }
+.bl-rtable table { width: 100%; min-width: 1080px; border-collapse: collapse; font-size: 13px; }
+.bl-rtable th { text-align: left; padding: 11px 10px; font-family: var(--f-mono); font-weight: 500; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); background: #0b0b12; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.bl-rtable td { padding: 11px 10px; border-bottom: 1px solid var(--line); color: #d6d6de; vertical-align: top; font-variant-numeric: tabular-nums; }
+.bl-rtable tr:last-child td { border-bottom: 0; }
+.bl-rtable .bl-rnum { text-align: right; white-space: nowrap; }
+.bl-rtable td.bl-rnum:first-child { text-align: left; font-family: var(--f-mono); color: var(--muted); }
+.bl-rwhen { white-space: nowrap; font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); }
+.bl-rwho { font-family: var(--f-mono); font-size: 12px; color: var(--gold-1); white-space: nowrap; }
+.bl-rsum { min-width: 240px; line-height: 1.55; }
+.bl-rsum small { color: var(--dim); }
+.bl-withheld { color: var(--dim) !important; font-style: italic; }
+.bl-sev { white-space: nowrap; }
+.bl-sev--critical { color: #ff5c5c; } .bl-sev--high { color: #ff9d4d; } .bl-sev--medium { color: #e7b94f; } .bl-sev--low { color: #8fa3c7; } .bl-sev--info { color: var(--dim); }
+.bl-pill { display: inline-block; padding: 2px 9px; border: 1px solid var(--line-2); border-radius: 999px; font-family: var(--f-mono); font-size: 10.5px; letter-spacing: 0.04em; white-space: nowrap; color: var(--muted); }
+.bl-rnote { display: block; margin-top: 4px; font-family: var(--f-mono); font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+.bl-pill--fixed { border-color: rgba(111, 207, 151, 0.45); color: #8fe0b0; background: rgba(111, 207, 151, 0.06); }
+.bl-pill--progress { border-color: rgba(231, 185, 79, 0.5); color: var(--gold-1); background: rgba(231, 185, 79, 0.06); }
+.bl-rtable td .bl-a { font-family: var(--f-mono); font-size: 11px; }
+@media (max-width: 720px) {
+  .bl-results { padding: 24px 14px 18px; }
+  .bl-stats div { padding: 12px 14px; }
+  .bl-stats b { font-size: 21px; }
+  .bl-rsearch, .bl-rsearch input { width: 100%; }
+  /* rows become cards: number, time and hunter on top, the summary across, the rest in two columns */
+  .bl-rtable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .bl-rtable table, .bl-rtable tbody { display: block; min-width: 0; }
+  .bl-rtable tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .bl-rtable tr:last-child { border-bottom: 0; }
+  .bl-rtable td { display: block; padding: 0; border: 0; min-width: 0; text-align: left !important; }
+  .bl-rtable td.bl-rsum { grid-column: 1 / -1; min-width: 0; }
+  .bl-rwho { white-space: normal; overflow-wrap: anywhere; }
+  .bl-rtable td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-family: var(--f-mono); font-size: 9.5px; font-style: normal; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+  .bl-rtable td.is-empty { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .bl-filter { transition: none; } }
