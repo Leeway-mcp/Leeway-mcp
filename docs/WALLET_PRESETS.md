@@ -1,6 +1,6 @@
 # Wallet presets: one set of rules for all of an agent's wallets
 
-Status: **preview, available from 1.9.0.** It builds on the MCP spend firewall (`leeway-mcp gateway`, [SPEND_FIREWALL.md](SPEND_FIREWALL.md)), itself a preview (built as 1.6.0, on npm from 1.9.0). The gateway and these presets had a red-team pass with four re-tests on 2026-12-21 and 22, offline against mock servers; what remains is under [Known limits in the 1.8.0 notes](releases/v1.8.0.md#known-limits). None of the presets below has been tried against the live server it is written for.
+Status: **preview, available from 1.9.0.** It builds on the MCP spend firewall (`leeway-mcp gateway`, [SPEND_FIREWALL.md](SPEND_FIREWALL.md)), itself a preview (built as 1.6.0, on npm from 1.9.0). The gateway and these presets had a red-team pass with four re-tests on 2026-12-21 and 22, offline against mock servers; what remains is under [Known limits in the 1.8.0 notes](releases/v1.8.0.md#known-limits). The Robinhood and Oak presets, the `execute` class and the mapping fields added in 1.9.0 had seven red-team rounds of their own on 2026-12-22 and 23 (offline, mock servers; the last verdict: ship with notes, every finding of it fixed). None of the presets below has been tried against the live server it is written for.
 
 An agent often has more than one way to pay: a crypto wallet over MCP, a payments account, a commerce account. Each has its own limits and its own approval screen, and nothing adds them up. Leeway's gateway sits between the agent and those MCP servers. A preset is a ready mapping of one server's tools, so you put the gateway in front of it with one command. You then get:
 
@@ -143,7 +143,7 @@ Connection: `https://mcp.stripe.com` with an agent API key from `STRIPE_AGENT_AP
 
 **Two confirmations.** Stripe asks a human to confirm some actions itself (refunds, `send_money`, `transfer_money`, `convert_currency`). Leeway's approval comes first and does not replace Stripe's: a held call you approve in Leeway is forwarded once, and Stripe may then ask for its own confirmation in the client. Approving in Leeway does not confirm it on Stripe's side, and a call Stripe's confirmation stops after Leeway forwarded it is still in Leeway's ledger (at $0 for a `hold` tool). Check Stripe's records for what actually ran.
 
-### `robinhood-trading-mcp`: Robinhood Trading MCP (prototype, branch `feat/gateway-presets-rh-oak`)
+### `robinhood-trading-mcp`: Robinhood Trading MCP (prototype, new in 1.9.0)
 
 Sources, checked 2026-12-22:
 - https://robinhood.com/us/en/support/articles/trading-with-your-agent/: the tool table (names, descriptions, which agent type gets each tool), the order types (market by shares or by dollars, limit, stop limit, stop market), and trade approvals: on by default for Robinhood's built-in agents, **off by default for MCP accounts (external agents)**.
@@ -166,7 +166,7 @@ If the live schema does not declare a field the mapping reads (say Robinhood's s
 
 Connection: OAuth only, so the preset starts `npx -y mcp-remote https://agent.robinhood.com/mcp/trading` (the same caveat as Coinbase: the token cache is under the user's home folder; run the gateway as another OS user). Robinhood's own trade approvals and kill switch still apply on their side; Leeway's limits come first.
 
-### `oak-agent-kit-mcp`: Oak Agent Kit (prototype, branch `feat/gateway-presets-rh-oak`)
+### `oak-agent-kit-mcp`: Oak Agent Kit (prototype, new in 1.9.0)
 
 Sources, checked 2026-12-22:
 - https://raw.githubusercontent.com/OakAgentKit/oak/main/docs/mcp-tools-reference.md: the tool list. Action tools (`swap`, `send`, `bridge`, `lend`, `pay_many`, ...) **prepare** an action and answer with an action ID; `oak_execute` signs it on the user's computer. `swap` takes `from`, `to`, `amountIn` (base units), `slippageBps` or a saved `quoteId`. `oak_auto_run` prepares and executes in one call.
@@ -204,7 +204,7 @@ To relax them, write the preset's tools into a mapping file (`leeway-mcp upstrea
 
 Connection: `npx -y @oakagentkit/addon@0.6.2 mcp`, with `OAK_RPC_URL` passed from Leeway's environment. The wallet key is in `~/.oak/wallet.enc` and the OS keychain: an agent that runs as the same OS user and can run commands can use it without the gateway (Oak's docs say the same of its own daily limit). Run the gateway and Oak as another OS user ([ISOLATION.md](ISOLATION.md)).
 
-### Mapping fields added on `feat/gateway-presets-rh-oak`
+### Mapping fields added in 1.9.0
 
 - `"unmapped": "deny"` on an entry, a preset or a mapping file (`upstream add --deny-unmapped`): a tool the mapping does not name is refused and not offered, instead of held for you on every call. The default stays `hold`. It is part of the signed entry; a Leeway version without this field refuses the whole entry (an unknown field), so it fails closed.
 - `asset_out_path` (a `swap` with no payee): where the swap names the asset it buys. The destination check of a swap skips that one field (Oak's `to` would otherwise read as a destination); every other field is still checked. The value must be a ticker or one token address: a name-service name (`*.eth`, `*.cb.id`, `*.sol`, ...) waits for you.

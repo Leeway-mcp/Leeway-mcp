@@ -2,20 +2,6 @@
 
 ## Server
 
-### Notes · Strict unread-field rule for spend tools (unreleased)
-
-Branch `feat/gateway-presets-rh-oak`, in no release yet: for the notes of the release that ships it.
-
-**Changed: every field of a `spend` tool must be read or vouched for** (MCP spend firewall, red team presets R5 and R6).
-- Before, only a field that looked like a size or amount, or any field of a tool with `hold_if_present`, had to be read. Now `upstream add`, `presets apply`, `upstream test` and the gateway check every field a `spend` tool's live input schema declares, at any depth.
-- On upgrade, a mapping whose spend tool leaves a field unread (a `memo`, a note, a client reference) gets an `ERROR`. The tool is not pinned, or, when it was pinned before, every call of it is held. Every call of it waits for you until the mapping is fixed. `doctor` shows it as ✗, and `upstream test` names the fields.
-- To fix it, edit the mapping and add it again with `leeway-mcp upstream add <name> ... --replace`:
-  - read the field in the mapping;
-  - or list a size or amount field in `hold_if_present`;
-  - or list a field that cannot change what is bought, or who or how much is paid, in `"unread_ok": [...]`.
-- `unread_ok` takes leaf fields (`opts.kind`), never a parent with fields inside. It refuses a size or amount name (fee, tip, gas, total, ratio, ...), a payee or destination name (beneficiary, recipient, refund_address, send_to, to_wallet, any address, a `to` word such as toAsset) and a name that changes how much is spent or received (use_full_balance, close_position, max_spend, spend_limit, slippage, min_received). Never list a field there that switches the unit of the amount, such as OKX `tgtCcy` or Kraken `oflags`.
-- A preset's documented inputs count as listed, so the shipped presets need no change. `example-wallet-mcp` lists `memo`.
-
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
 
 Not on npm; the release date is not set (2026-12-XX above is a placeholder for the release commit). On the `next/1.9.0-owner-first` branch, built on 1.8.0 (`feat/wallet-presets-on-170`); the version fields say 1.9.0. Release notes draft: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). Built again on the rewritten `main` history as `release/1.9.0-main`, with the stop switch, watch, agent self-stop, circuit breaker, allowance watchdog and alerts, OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.
@@ -186,6 +172,40 @@ Every fix of 1.5.4 (red team round 1 and the rt154 pass), ported by content, not
 - **Owner state:** additions that would make an address known (a new counterparty budget, an allowlist set) are held, and a key on probation cannot confirm them.
 - **Denylist subdomains** apply to the MCP spend firewall's extra screened addresses too; a reason names a Solana address in its own case.
 - **`LEEWAY_PROXY_AUTH_MAX_SECONDS`** (Firewall, default 3600) is a new setting; a config file can only lower it.
+
+#### Wallet presets: Robinhood Trading MCP and Oak Agent Kit (prototypes), the `execute` class
+
+From `feat/gateway-presets-rh-oak` (`bded9b05`, after seven red-team rounds, R1 to R7, offline against mock servers; the R7 verdict was ship with notes, and its four Low findings are fixed), brought into 1.9.0 on `release/1.9.0-main`. Part of the MCP spend firewall preview: nothing changes unless you run `leeway-mcp gateway`. Docs: [docs/WALLET_PRESETS.md](docs/WALLET_PRESETS.md#robinhood-trading-mcp-robinhood-trading-mcp-prototype-new-in-190), [docs/SPEND_FIREWALL.md](docs/SPEND_FIREWALL.md).
+
+**Added**
+- **`robinhood-trading-mcp`** (prototype): Robinhood publishes tool names and descriptions only, so every tool is an unverified mapping. Account, market data and order previews are read; every order, cancel and write is held for you; the bank and credit card reads are denied; any tool the preset does not name is refused (`"unmapped": "deny"`). `examples/spend-firewall/robinhood-assumed-mapping.json` lets dollar-based orders be decided against your limits instead, written against an **assumed** schema (`dollar_amount`, `quantity`): read the live schema first.
+- **`oak-agent-kit-mcp`** (prototype, `@oakagentkit/addon` 0.6.2 on Robinhood Chain): `swap` is a spend valued at the amount sold (USDG and USDC 1:1), with two strict defaults (a swap into a token by address, and a `slippageBps` above 100 or left out, wait for you); `send`, `bridge`, `pay_many`, the lending tools and `run_read_tool` are held; `run_tool`, `oak_prepare`, the plan and auto runs and Oak's own settings are denied; `oak_execute` is the new `execute` class.
+- **Class `execute`** (`id_path`, `result_id_path`, `issued_by`, `ttl_sec`, `shared_issued_by`): a tool that signs an action a prepare tool of the same upstream returned. It is forwarded on its own only with the one action ID the gateway read from the answer of a prepare call it decided, once, within `ttl_sec` (default 900), and only while your brakes still let that decision through. Any other call waits for you, and every request it makes is bound to its action ID: a deny is final, a signed ID is never forwarded again, at most 16 requests per action, and IDs no prepare named are kept apart (up to 1024 per upstream). The IDs live in the gateway's memory: a restart forgets them, and every later execute waits for you.
+- **Mapping fields:** `"unmapped": "deny"` on an entry, preset or mapping file (`upstream add --deny-unmapped`; the default stays `hold`), `asset_out_path` and `asset_out_tokens` (what a swap buys), `slippage_path` and `max_slippage_bps`, `hold_if_present` (a field whose presence means the mapped amount is not the whole order), `unread_ok` (fields you vouch cannot change what is bought, or who or how much is paid).
+- **USDG** is in the gateway's USD stablecoin list, valued 1:1 (also by its Robinhood Chain address). With `unit: "atomic"` and an `asset_path`, an asset whose decimals Leeway does not know to equal the mapping's `decimals` is not valued: the call waits for you with its value unknown.
+- `doctor`: the upstream row counts `execute` tools (also in the probation "as signed" counts) and says when an entry refuses tools it does not name.
+
+**Changed: every field of a `spend` tool must be read or vouched for** (red team presets R5 and R6).
+- Before, only a field that looked like a size or amount, or any field of a tool with `hold_if_present`, had to be read. Now `upstream add`, `presets apply`, `upstream test` and the gateway check every field a `spend` tool's live input schema declares, at any depth.
+- A mapping written for the 1.6.0 to 1.8.0 previews (built from source; never on npm) whose spend tool leaves a field unread (a `memo`, a note, a client reference) gets an `ERROR`. The tool is not pinned, or, when it was pinned before, every call of it is held. Every call of it waits for you until the mapping is fixed. `doctor` shows it as ✗, and `upstream test` names the fields.
+- To fix it, edit the mapping and add it again with `leeway-mcp upstream add <name> ... --replace`:
+  - read the field in the mapping;
+  - or list a size or amount field in `hold_if_present`;
+  - or list a field that cannot change what is bought, or who or how much is paid, in `"unread_ok": [...]`.
+- `unread_ok` takes leaf fields (`opts.kind`), never a parent with fields inside. It refuses a size or amount name (fee, tip, gas, total, ratio, ...), a payee or destination name (beneficiary, recipient, refund_address, send_to, to_wallet, any address, a `to` word such as toAsset) and a name that changes how much is spent or received (use_full_balance, close_position, max_spend, spend_limit, slippage, min_received). Never list a field there that switches the unit of the amount, such as OKX `tgtCcy` or Kraken `oflags`.
+- A preset's documented inputs count as listed, so the shipped presets need no change. `example-wallet-mcp` lists `memo`.
+- A `spend` or `execute` tool whose mapping reads a path its live input schema does not declare is never pinned (`ERROR` at `upstream add`, `presets apply` and `upstream test`), and every call of it waits for you.
+
+**With the 1.9.0 features**
+- **The stop switch is one of the brakes an `execute` reads** (found merging the presets into 1.9.0; the presets were written before the stop switch). Before, the recheck of a decided action (`recheckDecided`) read the radar pause, the agent registry, the lists, the policy file and the ledger, not the stop: an `oak_execute` of a swap prepared before `leeway-mcp stop` (or Telegram `/stop`, the circuit breaker, the agent's self-stop) was signed while spending was stopped. Now it is refused with the stop named, nothing is forwarded and no request is made; after the resume the action waits for you instead of being signed on its own. A revoke has no exemption here: Leeway does not read what the upstream signs (`test/gateway-presets-stop.js`).
+- On probation (1.9.0 owner trust), a probation-signed entry's `execute` tools are held like its read and spend tools, so no action ID is armed; an `execute` call is unpriced like a held one.
+
+**Limits**
+- None of the presets has been tried against the live server it is written for. Robinhood's input schemas and the format of Oak's prepare answers (`actionId`) are assumptions; if Oak's answer names the ID elsewhere, no ID is kept and every `oak_execute` waits for you.
+- Oak is the signer: an Oak whose answer names another pending action's ID gets that action bound to the decision, and Leeway cannot tell. Keep Oak's own daily limit on, and run the gateway and Oak as another OS user ([docs/ISOLATION.md](docs/ISOLATION.md)): an agent that runs as the same OS user can use Oak's wallet key without the gateway.
+- A numeric action ID is refused outright, with no request: map such an execute tool `hold`.
+
+**Tests:** `test/gateway-presets-rh-oak.js`, `test/redteam-presets-r1.js` to `test/redteam-presets-r7.js`, `test/gateway-presets-stop.js`; `wallet-presets`, `mcp-spend-firewall`, `mcp-spend-firewall-hardening`, `review-160-gateway` and `integration-160` follow the new rules.
 
 #### 1.8.0 merged in again (`1de1af5c`)
 
