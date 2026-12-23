@@ -119,7 +119,7 @@
       show(r) {
         const [tone, title, sub] = VERDICT[r.verdict] || VERDICT.REVIEW;
         const bad = tone === 'bad';
-        const meta = [r.method, r.chain, r.gas?.cost_usd != null ? `gas ${money(r.gas.cost_usd)}` : ''].filter(Boolean).join(' · ');
+        const meta = [r.method, r.chain, r.sender ? `as ${short(r.sender)}` : '', r.gas?.cost_usd != null ? `gas ${money(r.gas.cost_usd)}` : ''].filter(Boolean).join(' · ');
         const warns = r.warnings || [];
         const finish = (d) => { document.removeEventListener('keydown', onKey, true); close(); done(d); };
         const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish('reject'); } };

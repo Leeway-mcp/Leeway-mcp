@@ -428,7 +428,34 @@ async function batchWithDeployments(p, chain, list, deploys) {
   };
 }
 
+/**
+ * The account a transaction or batch is checked as. inject.js sends `account` (the first connected account) only when
+ * the sender the dApp named is not one of the accounts connected to the site: then the request is checked as the
+ * connected account (a wallet would refuse that sender or replace it with yours), and the card says so.
+ */
+function senderOf(p) {
+  const claimed = lc(p.kind === 'tx' ? p.tx?.from || p.from : p.from);
+  const account = lc(p.account);
+  const addr = (a) => /^0x[0-9a-f]{40}$/.test(a);
+  if (addr(account) && claimed && claimed !== account) return { from: account, claimed, mismatch: true };
+  return { from: addr(claimed) ? claimed : null };
+}
+/** The sender on the result (the overlay shows it), and the mismatch as a warning that keeps the card at Review. */
+function withSender(r, s) {
+  if (!r || r.verdict === 'UNSUPPORTED' || !s.from) return r;
+  if (!s.mismatch) return { ...r, sender: s.from };
+  return { ...r, sender: s.from, verdict: worst(r.verdict, 'REVIEW'),
+    warnings: [{ severity: 'medium', message: `the site set the sender to ${short(s.claimed)}, which is not an account connected to this site: Guard checked it as your connected account ${short(s.from)}. Your wallet should refuse the other sender` }, ...(r.warnings || [])] };
+}
+
 async function analyze(p) {
+  if (p?.kind !== 'tx' && p?.kind !== 'batch') return analyzeRequest(p);
+  const s = senderOf(p);
+  const q = s.mismatch ? { ...p, from: s.from, ...(p.tx && { tx: { ...p.tx, from: s.from } }) } : p;
+  return withSender(await analyzeRequest(q), s);
+}
+
+async function analyzeRequest(p) {
   const chain = chainName(p.chainId);
   // EIP-7702: a transaction with an authorizationList or type 0x4 hands the account to the delegate. Checked on every
   // chain (never "not supported"); the call it also carries is analysed when it can be, and the worst verdict wins
