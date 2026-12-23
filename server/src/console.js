@@ -22,6 +22,7 @@ import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint, unkeyedOwnerActions, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { configErrors, elicitSetting, mcpAppsSetting } from './config.js';
 import { checkDecisionPage } from './decisions.js';
+import { teamHostSetting } from './teamhttp.js';
 import { shownText } from './content.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded, readConfigFile } from './configfile.js';
@@ -410,6 +411,13 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       if (vetoOffIgnored()) warn('deny veto', 'LEEWAY_QUORUM_DENY_VETO=off is set in the environment but not confirmed by the owner: ignored, the deny veto stays on', 'if you want it off, run `leeway-mcp team veto off` in your own terminal (owner passphrase); if you did not set it, something running as your OS user (the agent?) did: see docs/TEAM_APPROVALS.md, "The deny veto"');
       if (teamNeedsOwnerKey()) { /* said above */ } else if (!ownerKeyConfigured()) warn('approvers', `no owner key and ${UNKEYED_ENV}=${UNKEYED_VALUE} is set: any process running as this OS user can add an approver or anchor a roster of its own`, 'run `leeway-mcp owner-key init`, restart and remove the opt-out (then sign the anchored roster with \`leeway-mcp team sign\`: a roster the owner key did not sign does not count)');
     }
+    // the team server's own host (teamhttp.js, 1.9.1): version 2 approver requests are checked against it when it is set
+    const th = teamHostSetting(env);
+    const listener = String(host ?? env.LEEWAY_HTTP_HOST ?? '127.0.0.1').toLowerCase().replace(/^\[|\]$/g, '');
+    const onLoopback = listener === 'localhost' || listener === '::1' || /^127(\.\d{1,3}){3}$/.test(listener);
+    if (th.error) bad('team host', th.error, 'fix LEEWAY_TEAM_HOST in the server environment: until then every version 2 approver request is refused');
+    else if (th.host) ok('team host', `${th.host} (LEEWAY_TEAM_HOST) · approver requests signed for another host are refused`);
+    else if (!onLoopback) warn('team host', `LEEWAY_TEAM_HOST is unset and the HTTP listener is ${listener}: approver requests are not checked against this server's own name`, 'set LEEWAY_TEAM_HOST to the host or host:port approvers use (the one in `team join --server`)');
     // version 1 approver headers (bind no host, body or nonce): deprecated in 1.9.1, refused from 1.10
     warn('approver signatures', 'version 1 request signatures are still accepted on the approval, intent and roster routes: deprecated, refused from 1.10 (the server logs each approver that uses one)', 'update leeway-mcp on every approver\'s machine: 1.0.2 and later sign version 2');
   }

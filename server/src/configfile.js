@@ -135,6 +135,8 @@ export const ENV_ONLY = {
   LEEWAY_SANCTIONS_ON_ERROR: 'what screening does when the custom sanctions list cannot be used is env-only: set it in the MCP client config env',
   // the team server an approver's CLI votes on (teamhttp.js): a writable file must not point a vote at another server
   LEEWAY_TEAM_SERVER: 'the team server is env-only: set it with `leeway-mcp team join --server` or in the environment',
+  // the host a team server checks approvers' signed requests against (teamhttp.js, 1.9.1): a file must not change it
+  LEEWAY_TEAM_HOST: "the team server's own host is env-only: set it in the team server's environment",
   // distributed-team grants (teamgrants.js, preview): a new way to create grants is turned on by the owner, never by a file
   LEEWAY_TEAM_GRANTS: "distributed-team grants (a preview) are turned on in the team server's environment only; approvers' --server subcommands need no flag",
   // OpenTelemetry export (otel.js, 1.2.0): whether decisions leave the machine, where to and with which credentials is the
@@ -281,7 +283,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
   'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
   'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
-  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_ELICIT', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_X402_ALLOW_LOOPBACK', 'LEEWAY_TEAM_SERVER', 'LEEWAY_TEAM_GRANTS', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
+  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_ELICIT', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_X402_ALLOW_LOOPBACK', 'LEEWAY_TEAM_SERVER', 'LEEWAY_TEAM_HOST', 'LEEWAY_TEAM_GRANTS', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
   // approval channels and decision links (notify.js, decisions.js, outbound.js): env-only (CHANNEL_ENV_ONLY), the link lifetime only lowers
   'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_SLACK_API_URL', 'LEEWAY_DISCORD_WEBHOOK_URL',
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',

@@ -86,6 +86,18 @@ function nonceProblem(nonce, ts, now) {
   return null;
 }
 
+/**
+ * LEEWAY_TEAM_HOST (1.9.1, env only): the host approvers reach this team server at, as a URL parser writes it (lower
+ * case, host or host:port, no default port). When set, a version 2 request is checked against it, not only against the
+ * Host header it arrives with. { host } (null when unset) or { host: null, error } for a value that is not such a host.
+ */
+export function teamHostSetting(e = process.env) {
+  const raw = String(e.LEEWAY_TEAM_HOST ?? '').trim();
+  if (!raw) return { host: null };
+  let host = null;
+  try { const u = new URL(`https://${raw}`); if (u.host === raw.toLowerCase() && u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password) host = u.host; } catch { host = null; }
+  return host ? { host } : { host: null, error: `LEEWAY_TEAM_HOST must be the host approvers use, written as host or host:port (for example team.example.com or team.example.com:8443), not "${raw.replace(/[^\x21-\x7e]/g, '?').slice(0, 80)}"` };
+}
 // version 1 headers (deprecated in 1.9.1, refused from 1.10): one warning per approver and hour on stderr
 const V1_WARN_MS = 3600_000;
 const v1Warned = new Map();
@@ -105,6 +117,11 @@ export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0),
   if (!m2 && !(m1 && legacy)) return { ok: false, error: m1 ? 'this route needs a version 2 approver signature (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>): update leeway-mcp on your machine' : 'approver signature required (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>)' };
   const id = (m2 ?? m1)[1], ts = (m2 ?? m1)[2];
   if (Math.abs(now - Number(ts)) > AUTH_SKEW_MS) return { ok: false, error: 'the request signature is too old or too far ahead: check the clocks' };
+  if (m2) {
+    const th = teamHostSetting();
+    if (th.error) return { ok: false, error: `${th.error}: this team server refuses version 2 approver requests until it is fixed` };
+    if (th.host && hostOf(req) !== th.host) return { ok: false, error: `the request names host ${hostOf(req).replace(/[^\x21-\x7e]/g, '?').slice(0, 100) || '(none)'}, but this team server is ${th.host} (LEEWAY_TEAM_HOST): refused. Use ${th.host} as the server, and let a reverse proxy pass the Host header through` };
+  }
   const ap = getApprover(id);
   if (!ap) return { ok: false, error: notApproverMessage(id) };
   const payload = m2 ? authPayloadV2({ approver: id, method: req.method, path, host: hostOf(req), body: sha256hex(body), nonce: m2[3], ts }) : authPayload({ approver: id, method: req.method, path, ts });

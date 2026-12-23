@@ -190,11 +190,12 @@ try {
       a2 = await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/approvals') });
     } finally { process.stderr.write = write; }
     check('a version 1 header is still accepted, and the server warns once an hour per approver that it is deprecated and refused from 1.10', a1.status === 200 && a2.status === 200 && said.length === 1 && /approver alice .*deprecated and refused from 1\.10/.test(said[0]), `${a1.status} ${a2.status} ${JSON.stringify(said)}`);
-    // doctor: the deprecation row (Round 1 report 69)
+    // doctor: the deprecation row, and the team host row (Round 1 reports 69 and 59)
     const { doctor } = await import('../src/console.js');
     const rows = async (extra) => { const keep = { ...process.env }; Object.assign(process.env, extra); const o = []; try { await doctor({ out: (...l) => o.push(l.join(' ')) }); } finally { for (const k of Object.keys(extra)) { if (k in keep) process.env[k] = keep[k]; else delete process.env[k]; } } return o.join('\n'); };
-    const d1 = await rows({ LEEWAY_HTTP_HOST: '0.0.0.0' });
+    const d1 = await rows({ LEEWAY_HTTP_HOST: '0.0.0.0' }), d2 = await rows({ LEEWAY_HTTP_HOST: '0.0.0.0', LEEWAY_TEAM_HOST: 'team.example.com' }), d3 = await rows({});
     check('doctor: version 1 approver signatures are shown as deprecated, refused from 1.10', /! approver signatures\s+version 1 request signatures are still accepted .*refused from 1\.10/.test(d1), d1.split('\n').filter((l) => /approver sig/.test(l)).join(' | '));
+    check('doctor: LEEWAY_TEAM_HOST unset on a non-loopback listener is a warning; set, a ✓ row; unset on loopback, no row', /! team host\s+LEEWAY_TEAM_HOST is unset and the HTTP listener is 0\.0\.0\.0/.test(d1) && /✓ team host\s+team\.example\.com \(LEEWAY_TEAM_HOST\)/.test(d2) && !/team host/.test(d3), [d1, d2, d3].map((d) => d.split('\n').filter((l) => /team host/.test(l)).join(' | ')).join(' || '));
   }
   check('a bearer token is not an approver: 401', (await raw('GET', '/team/approvals', { Authorization: 'Bearer o-token' })).status === 401);
   check('a signature by a key that is not in the roster: 401', (await raw('GET', '/team/approvals', { Authorization: H.signAuth({ id: 'alice', key: K.mallory.privateKey }, 'GET', '/team/approvals') })).status === 401);

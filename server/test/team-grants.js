@@ -161,6 +161,23 @@ try {
     check('L1: a header signed for one body does not carry another body (401, nothing proposed)', swapped.status === 401 && G.listTeamGrantProposals({ pendingOnly: true }).length === pending0, JSON.stringify(swapped));
     const otherHost = await raw('GET', '/team/grants', { Authorization: H.signAuthV2(signed('alice'), { method: 'GET', path: '/team/grants', host: 'team.other.example' }) });
     check('L1: a header signed for another server (host) is refused here', otherHost.status === 401, JSON.stringify(otherHost));
+    // LEEWAY_TEAM_HOST (1.9.1; Round 1 report 59): the server checks the signed host against its own name, not only
+    // against the Host header the request arrives with (http.request: fetch does not let a test set Host)
+    const hostReq = (hostHdr, signedHost) => new Promise((ok) => {
+      const rq = http.request({ host: '127.0.0.1', port: server.address().port, path: '/team/grants', method: 'GET', headers: { Host: hostHdr, Authorization: H.signAuthV2(signed('alice'), { method: 'GET', path: '/team/grants', host: signedHost }) } }, (rs) => { let d = ''; rs.on('data', (c) => { d += c; }); rs.on('end', () => { let j = null; try { j = JSON.parse(d); } catch { /* none */ } ok({ status: rs.statusCode, json: j }); }); });
+      rq.on('error', (e) => ok({ status: 0, json: { error: e.message } }));
+      rq.end();
+    });
+    try {
+      const unset = await hostReq('team-b.example', 'team-b.example');
+      process.env.LEEWAY_TEAM_HOST = HOST;
+      const other = await hostReq('team-b.example', 'team-b.example'), own = await hostReq(HOST, HOST);
+      check('LEEWAY_TEAM_HOST: a request signed for another host is refused even with that Host header kept; one signed for this host passes (unset: both pass)', unset.status === 200 && other.status === 401 && /this team server is .* \(LEEWAY_TEAM_HOST\): refused/.test(other.json?.error ?? '') && own.status === 200, JSON.stringify([unset.status, other, own.status]));
+      process.env.LEEWAY_TEAM_HOST = `${HOST}/team`;
+      const broken = await hostReq(HOST, HOST);
+      check('LEEWAY_TEAM_HOST that is not a host: every version 2 request is refused until it is fixed', broken.status === 401 && /must be the host approvers use/.test(broken.json?.error ?? ''), JSON.stringify(broken));
+    } finally { delete process.env.LEEWAY_TEAM_HOST; }
+    check('teamHostSetting: host and host:port as a URL parser writes them; a default port, a path or a scheme is an error', H.teamHostSetting({ LEEWAY_TEAM_HOST: 'team.example.com:8443' }).host === 'team.example.com:8443' && H.teamHostSetting({ LEEWAY_TEAM_HOST: 'Team.Example.com' }).host === 'team.example.com' && ['team.example.com:443', 'https://team.example.com', 'team.example.com/x', 'a b'].every((v) => H.teamHostSetting({ LEEWAY_TEAM_HOST: v }).error) && H.teamHostSetting({}).host === null);
     // a team server before 1.0.2 (version 1 only), or any server that answers like one: the CLI never falls back to a
     // version 1 header (it binds no host, body or nonce; Round 1 report 69), and /team/grants says grants are off there
     const seen = [];
