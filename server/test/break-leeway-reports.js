@@ -113,7 +113,7 @@ if (fs.existsSync(committed)) {
   const res = checkRoundFiles(root).filter((r) => /round-1-reports\.json/.test(r.name));
   check('the committed site/break-leeway/round-1-reports.json passes the claims check', res.length === 1 && res[0].ok, res.map((r) => r.extra).join('; '));
   check('the committed reports file names no advisory id of a withheld report', !c.reports.some((r) => !r.public && /GHSA/.test(JSON.stringify(r))));
-  check('the committed reports file is the builder\'s fixed format (rebuild with node community/bounty/reports.mjs build)', fs.readFileSync(committed, 'utf8') === reportsJson(c));
+  check('the committed reports file is the builder\'s fixed format (rebuild with node community/bounty/reports.mjs build)', fs.readFileSync(committed, 'utf8').replace(/\r\n/g, '\n') === reportsJson(c));
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall Break Leeway reports checks passed');
