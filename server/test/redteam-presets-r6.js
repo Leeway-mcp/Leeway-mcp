@@ -55,9 +55,10 @@ const oakTools = () => JSON.parse(fs.readFileSync(OAKPRESET, 'utf8')).tools;
   A.issue('oak', 'oak_execute', 'act_fresh', { tool: 'swap' }, 900); A.bind('oak', 'oak_execute', 'act_fresh');
   check('R6-M1: bind() of a fresh ID retires its shortcut', A.take('oak', 'oak_execute', 'act_fresh').why === 'held');
   check('HOLDS: the bound IDs of one upstream are unknown on another', A.peek('oak2', 'oak_execute', 'act_unknown').why === 'unknown');
-  const C = new G.ActionIds({ now, max: 2 });
+  // since R7 (L1) the records bound for IDs no prepare named are kept apart, up to boundMax per upstream (not twice max)
+  const C = new G.ActionIds({ now, max: 2, boundMax: 4 });
   for (let i = 0; i < 4; i++) C.bind('oak', 'oak_execute', `act_b${i}`);
-  check('R6-M1: bind() keeps up to twice the cap of retired records, then answers false (the call is refused), and keeps them all', C.bind('oak', 'oak_execute', 'act_b4') === false && [0, 1, 2, 3].every((i) => C.peek('oak', 'oak_execute', `act_b${i}`).why === 'held'));
+  check('R6-M1: bind() keeps up to boundMax records of unknown IDs, then answers false (the call is refused), and keeps them all', C.bind('oak', 'oak_execute', 'act_b4') === false && [0, 1, 2, 3].every((i) => C.peek('oak', 'oak_execute', `act_b${i}`).why === 'held'));
   check('R6-M1: executeIdOf takes a non-empty string up to 1024 characters only', G.executeIdOf('act_1') === 'act_1' && G.executeIdOf(['act_1']) === null && G.executeIdOf({ id: 'x' }) === null && G.executeIdOf(7) === null && G.executeIdOf('') === null && G.executeIdOf('a'.repeat(1025)) === null && G.executeIdOf('id/with+base64=') === 'id/with+base64=');
 
   // R6-L2: shared execute tools read one result path

@@ -127,8 +127,14 @@ const ARRAY_MAX = 256, DEPTH_MAX = 8;
 // theirs (red team presets R6, L4: 140 tools of 63 KB each, 8.9 MB, stalled the agent's client for 21 s on every list)
 const OUTPUT_SCHEMA_MAX = 65536, OUTPUT_SCHEMA_TOTAL_MAX = 262144;
 const outputSchemaSize = (sc) => { try { return canonicalJson(sc).length; } catch { return Infinity; } };
-// the approval requests kept per held action ID (ActionIds.attach); with that many, a further held execute is refused
+// the approval requests kept per held action ID (ActionIds.attach); with that many, a further held execute is refused,
+// also while one of them is still pending (red team presets R7, L3: past 16 the oldest, the one the owner denied, was dropped)
 const HELD_REQUESTS_MAX = 16;
+// the records kept per upstream for action IDs no prepare named (ActionIds.bind): an execute of an unknown ID binds one for
+// the owner request it makes. They are kept apart from the records of the IDs prepares named (red team presets R7, L1: 4096
+// junk IDs disarmed every honest prepare, 8192 refused every execute for a day); with this many, a further unknown ID is
+// refused outright, and an ID a prepare named still signs
+const BOUND_UNKNOWN_MAX = 1024;
 // how long a held or signed action ID is kept after the hold or the signature (a denied one is kept while the process runs)
 const RETIRED_MS = 86_400_000;
 // how long a tools/list answer is trusted before a call that is not refused outright lists the tools again: a schema
@@ -161,7 +167,14 @@ export function shownSchema(sc, depth = 0) {
  * decision; used once; expired after the tool's ttl_sec. In memory: one gateway process (one agent) only.
  */
 export class ActionIds {
-  constructor({ now = () => Date.now(), max = 4096 } = {}) { this.m = new Map(); this.now = now; this.max = max; }
+  /**
+   * `m`: the records of the IDs prepares named (at most `max` fresh ones); `p`: the records bound for IDs no prepare named
+   * (at most `boundMax` per upstream: R7, L1). `statusOf(approvalId)`: the status of an owner request (the gateway sets it
+   * from the approval store), read when a held record expires (R7, L4).
+   */
+  constructor({ now = () => Date.now(), max = 4096, boundMax = BOUND_UNKNOWN_MAX, statusOf = null } = {}) {
+    this.m = new Map(); this.p = new Map(); this.pn = new Map(); this.now = now; this.max = max; this.boundMax = boundMax; this.statusOf = statusOf;
+  }
   /**
    * One record per upstream and action ID, for every execute tool of the upstream (red team presets R5, M1: the record was
    * per execute tool, so a second execute tool of the same prepare signed an ID the owner denied through the first). The
@@ -169,7 +182,32 @@ export class ActionIds {
    * kept in the signatures for the callers; only issue, peek and take read it.
    */
   static key(upstream, id) { return `${upstream}\n${id}`; }
-  get(upstream, id) { return this.m.get(ActionIds.key(upstream, id)); }
+  get(upstream, id) { const k = ActionIds.key(upstream, id); return this.m.get(k) ?? this.p.get(k); }
+  /**
+   * Drops the records that expired, except a held one with an owner request the owner denied or has not decided yet (red
+   * team presets R7, L4: a deny no execute read back was dropped with its record after a day, and an upstream with
+   * deterministic IDs had the same action armed again by the next prepare): a denied one is kept denied while the process
+   * runs, a pending one another day. Without `statusOf` a record with requests is kept.
+   */
+  sweep(t = this.now()) {
+    for (const [map, pool] of [[this.m, false], [this.p, true]]) {
+      for (const [kk, x] of map) {
+        if (x.expires > t) continue;
+        const aps = x.heldApprovals ?? (x.heldApproval ? [x.heldApproval] : []);
+        if (x.held && aps.length) {
+          if (typeof this.statusOf !== 'function') continue;
+          let st = [];
+          try { st = aps.map((a) => [a, this.statusOf(a)]); } catch { continue; }
+          const d = st.find(([, s]) => s === 'denied');
+          if (d) { x.denied = true; x.deniedBy = x.deniedBy ?? d[0]; x.expires = Infinity; continue; }
+          if (st.some(([, s]) => s === 'pending')) { x.expires = t + RETIRED_MS; continue; }
+        }
+        map.delete(kk);
+        if (pool) this.poolCount(x.upstream, -1);
+      }
+    }
+  }
+  poolCount(upstream, d = 0) { const n = (this.pn.get(upstream) ?? 0) + d; if (d) { if (n > 0) this.pn.set(upstream, n); else this.pn.delete(upstream); } return n; }
   static retired(x) { return Boolean(x?.held || x?.used || x?.denied); }
   /**
    * Arms action `id` for one execute, without the owner, by the execute tool(s) `tool` (a name or a list). An ID this
@@ -182,9 +220,8 @@ export class ActionIds {
   issue(upstream, tool, id, decision, ttlSec = EXECUTE_TTL_DEFAULT_SEC) {
     const t = this.now();
     const k = ActionIds.key(upstream, id);
-    const was = this.m.get(k);
-    if (ActionIds.retired(was)) return false;
-    for (const [kk, x] of this.m) if (x.expires <= t) this.m.delete(kk);
+    if (ActionIds.retired(this.get(upstream, id))) return false;
+    this.sweep(t);
     this.m.delete(k);
     while (this.m.size >= this.max) {
       let victim = null;
@@ -230,33 +267,32 @@ export class ActionIds {
    * M1: only a held ID's request was bound, so the deny of a request made for another argument, an expired or an unknown
    * ID was not the owner's answer for the action, and the shortcut or a later prepare signed it): the record is held, made
    * if there is none (an ID no prepare named, or one dropped), so a deny of any request made for it is final, in any call
-   * shape, and no later prepare arms it. False when the gateway keeps as many records as it can (max fresh plus max
-   * retired) and none is fresh: the caller refuses the call.
+   * shape, and no later prepare arms it. A record made here is kept apart from the IDs prepares named (`p`, at most
+   * boundMax per upstream: R7, L1), so junk IDs never take the room of an honest prepare. False when that pool is full: the
+   * caller refuses the call; an ID a prepare named is bound in its own record and is not affected.
    */
   bind(upstream, tool, id) {
     const t = this.now();
     const k = ActionIds.key(upstream, id);
-    const x = this.m.get(k);
+    const x = this.get(upstream, id);
     if (x) { x.held = true; x.expires = Math.max(x.expires, t + RETIRED_MS); return true; }
-    for (const [kk, y] of this.m) if (y.expires <= t) this.m.delete(kk);
-    while (this.m.size >= this.max * 2) {
-      let victim = null;
-      for (const [kk, y] of this.m) if (!ActionIds.retired(y)) { victim = kk; break; }
-      if (victim == null) return false;
-      this.m.delete(victim);
-    }
-    this.m.set(k, { tool: null, tools: new Set([tool]), issuedAt: t, expires: t + RETIRED_MS, used: false, held: true, bound: true });
+    this.sweep(t);
+    if (this.poolCount(upstream) >= this.boundMax) return false;
+    this.p.set(k, { tool: null, tools: new Set([tool]), issuedAt: t, expires: t + RETIRED_MS, used: false, held: true, bound: true, upstream });
+    this.poolCount(upstream, 1);
     return true;
   }
   /**
-   * The approval request a held execute of action `id` created. Every request made for the action is kept (at most
-   * HELD_REQUESTS_MAX): a deny of any of them is the owner's answer for the action (R4, L1).
+   * The approval request a held execute of action `id` created. Every request made for the action is kept: a deny of any
+   * of them is the owner's answer for the action (R4, L1). None is ever dropped (red team presets R7, L3: the list kept the
+   * last 16, so a 17th request pushed out the one the owner denied); the execute path makes no request past
+   * HELD_REQUESTS_MAX, so the list stays that short.
    */
   attach(upstream, tool, id, approvalId) {
     const x = this.get(upstream, id);
     if (!x?.held) return;
     x.heldApproval = approvalId;
-    x.heldApprovals = [...new Set([...(x.heldApprovals ?? []), approvalId])].slice(-HELD_REQUESTS_MAX);
+    x.heldApprovals = [...new Set([...(x.heldApprovals ?? []), approvalId])];
   }
   /** Marks action `id` denied by the owner: refused on every later execute, never armed again, for as long as this gateway process runs (R4, L1; R5, L2). */
   deny(upstream, tool, id, approvalId = null) {
@@ -284,7 +320,7 @@ export class ActionIds {
   markUsed(upstream, tool, id) {
     const t = this.now();
     const k = ActionIds.key(upstream, id);
-    const x = this.m.get(k);
+    const x = this.get(upstream, id);
     if (x) { x.used = true; x.expires = Math.max(x.expires, t + RETIRED_MS); return; }
     this.m.set(k, { tool: null, tools: new Set(), issuedAt: t, expires: t + RETIRED_MS, used: true });
   }
@@ -452,6 +488,8 @@ export async function createGateway({ upstreams, agent = null, env = process.env
   const access = (entry) => agentAccess(agent, entry);
   const who = agent?.id ? `agent ${agent.id}` : 'this server';
   const actionIds = deps?.actionIds ?? new ActionIds();
+  // a held action's requests are read when its record expires: a deny no execute read back is kept (red team presets R7, L4)
+  if (typeof actionIds.statusOf !== 'function' && typeof A?.getApprovalRecord === 'function') actionIds.statusOf = (aid) => A.getApprovalRecord(aid)?.status ?? null;
   // why an action decided before may not be signed without the owner now, or null: the policy decided again for its
   // counterparty, moving no new value (policy.js recheckDecided; it was counted when decided)
   const brakesNow = (d) => {
@@ -646,13 +684,14 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       const bindHeld = () => {
         if (!actionIds.bind(conn.name, tool, id)) {
           log(`${tag}: refused (no room to bind its action ID)`);
-          return failResult({ leeway: 'blocked', reason: 'the gateway keeps as many held, denied and signed action IDs as it can: this execute cannot be bound to its action ID, so it is not offered to the owner; try again later; nothing was forwarded' });
+          return failResult({ leeway: 'blocked', reason: `the gateway holds ${actionIds.boundMax} action IDs of ${conn.name} that no call it decided returned, the most it keeps (each for a day): an execute of another such ID cannot be bound to it, so it is not offered to the owner. Prepare the action through the gateway (an ID a decided call returned is not affected); nothing was forwarded` });
         }
         heldId = id;
         return null;
       };
       if (bad) {
-        if (seen.why === 'held' && !pending && aps.length >= HELD_REQUESTS_MAX) return tooMany();
+        // also while a request is pending (red team presets R7, L3): a further request would be the 17th
+        if (seen.why === 'held' && aps.length >= HELD_REQUESTS_MAX) return tooMany();
         // the shortcut does not apply; the request names what the gateway knows of the ID, and it is bound to the ID
         const known = seen.why === 'held' ? `; this action ID was held for the owner before${pending ? ` (approval ${pending[0]} is still waiting)` : ''}: only the owner's decision signs it` : '';
         execWhy = `${bad}${known}`;

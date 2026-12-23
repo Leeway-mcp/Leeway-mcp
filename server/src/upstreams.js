@@ -193,7 +193,7 @@ function specErrors(spec, where) {
     if (!Array.isArray(spec.hold_if_present) || !spec.hold_if_present.length || spec.hold_if_present.length > 16 || spec.hold_if_present.some((p) => pathError(p))) errs.push(`${where}: hold_if_present must be a list of 1 to 16 argument paths`);
     else if (spec.hold_if_present.includes(spec.amount)) errs.push(`${where}: hold_if_present must not name the amount`);
   }
-  // unread_ok (red team presets R3, L1): input fields the owner vouches cannot change what or how much is bought or paid
+  // unread_ok (red team presets R3, L1): input fields the owner vouches cannot change what is bought, or who or how much is paid
   // (a client reference, the order type): the schema check does not count them as fields the mapping fails to read
   if (spec.unread_ok != null) {
     if (!Array.isArray(spec.unread_ok) || spec.unread_ok.length > 64 || spec.unread_ok.some((p) => pathError(p))) errs.push(`${where}: unread_ok must be a list of up to 64 argument paths`);
@@ -206,6 +206,13 @@ function specErrors(spec, where) {
       if (spec.unread_ok.some((p) => read.has(bare(p)))) errs.push(`${where}: unread_ok must not name a field the mapping reads, or a parent of one`);
       const sized = spec.unread_ok.filter((p) => String(p).split('.').some((x) => isSizeField(x)));
       if (sized.length) errs.push(`${where}: unread_ok must not name a field that may size the order or carry another amount (${sized.slice(0, 5).join(', ')}): list it in hold_if_present`);
+      // never a name that reads as who is paid (red team presets R7, L2: `beneficiary` vouched next to `to` was a second
+      // recipient no list screened), nor one that switches how much is spent or received (R7, I3: use_full_balance,
+      // close_position, max_spend, slippage, min_received), in any segment: those belong in the mapping or hold_if_present
+      const payees = spec.unread_ok.filter((p) => !sized.includes(p) && String(p).split('.').some((x) => isPayeeField(x)));
+      if (payees.length) errs.push(`${where}: unread_ok must not name a field that may say who is paid (${payees.slice(0, 5).join(', ')}): map it as the payee, or list it in hold_if_present`);
+      const valued = spec.unread_ok.filter((p) => !sized.includes(p) && !payees.includes(p) && String(p).split('.').some((x) => isValueSwitchField(x)));
+      if (valued.length) errs.push(`${where}: unread_ok must not name a field that may change how much is spent or received (${valued.slice(0, 5).join(', ')}): list it in hold_if_present`);
     }
   }
   // asset_out_tokens (red team presets R1, M2): the token addresses the owner lets a swap buy without asking. With the list
@@ -792,6 +799,27 @@ export const isSizeField = (name) => {
   const joined = f.toLowerCase().replace(/[^a-z0-9]/g, '');
   return /[^\x20-\x7e]/.test(f) || SIZE_STEMS.test(f) || SIZE_STEMS.test(joined) || fieldWords(f).some((w) => SIZE_WORDS.has(w)) || SIZE_WORDS.has(joined) || SIZE_NAMES.has(joined);
 };
+// a field name that reads as who is paid or where the value goes (red team presets R7, L2): DEST_FIELD_RE (beneficiary,
+// recipient, destination, receiver, any address, pay_to, send_to, to_wallet), a payout or refund, a delivery target, or the
+// word `to` (refund_to, to_token: also what is bought). Never vouched in unread_ok: map it as the payee or hold on it.
+// `account_number` (the account that pays) is not one
+const PAYEE_STEMS = /beneficiar|recipient|receiver|payee|destination|payout|refund|deliver|onbehalf/i;
+/** Whether a field name reads as a payee or a destination (DEST_FIELD_RE, PAYEE_STEMS, the word `to`; folded, separators removed too). */
+export const isPayeeField = (name) => {
+  const f = foldName(name);
+  const joined = f.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return DEST_FIELD_RE.test(f) || DEST_FIELD_RE.test(joined) || PAYEE_STEMS.test(joined) || fieldWords(f).some((w) => w === 'to' || w === 'dest' || w === 'dst');
+};
+// a field name that switches how much is spent or received without being an amount (red team presets R7, I3): all of a
+// balance or a position, a spending limit, the slippage or the least an order may receive, a reinvestment
+const VALUE_SWITCH_STEMS = /fullbalance|entire|whole|everything|closeposition|closeall|liquidat|maxspend|spendlimit|spendcap|slippage|minreceiv|minimumreceiv|minout|minamountout|amountoutmin|minreturn|reinvest|compound/;
+const VALUE_SWITCH_WORDS = new Set(['half', 'double', 'twice', 'close', 'flatten']);
+/** Whether a field name may change how much is spent or received (VALUE_SWITCH_STEMS on the name without separators, VALUE_SWITCH_WORDS). */
+export const isValueSwitchField = (name) => {
+  const f = foldName(name);
+  const joined = f.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return VALUE_SWITCH_STEMS.test(joined) || fieldWords(f).some((w) => VALUE_SWITCH_WORDS.has(w));
+};
 // kept for callers of 1.9 previews: the same rule as a test on a whole name
 export const SIZE_FIELD_RE = { test: (name) => isSizeField(name) };
 /**
@@ -888,8 +916,8 @@ export function fieldProblemsText(fields, name = (x) => x) {
     ...(fields.some((f) => f.role === 'too_large') ? [`the input schema declares more fields than Leeway checks (${SCHEMA_WALK_MAX}): its order-size fields cannot be read`] : []),
     ...(miss.length ? [`the mapping reads ${miss.map((f) => `${name(f.path)} (${f.role})`).join(', ')}, which the input schema does not declare: the mapping was written for another schema, so the field the server really uses there is read by nobody`] : []),
     ...(size.length ? [`the input schema declares ${size.map((f) => name(f.path)).join(', ')}, which may size the order or carry another amount and which the mapping does not read (add it to hold_if_present, or map the tool as hold)`] : []),
-    ...(other.length ? [`the input schema declares ${other.map((f) => name(f.path)).join(', ')}, which the mapping does not read: a spend mapping must read every field or list it in unread_ok (only fields that cannot change what or how much is bought or paid, never one that switches the unit of the amount, such as OKX tgtCcy or Kraken oflags)`] : []),
-    ...(box.length ? [`unread_ok lists ${box.map((f) => `${name(f.path)} (fields: ${(f.fields ?? []).map(name).join(', ')}${(f.more ?? 0) ? ', …' : ''})`).join(', ')}, which the input schema declares with fields inside: list in unread_ok each field inside that cannot change what or how much is bought or paid, not the parent`] : []),
+    ...(other.length ? [`the input schema declares ${other.map((f) => name(f.path)).join(', ')}, which the mapping does not read: a spend mapping must read every field or list it in unread_ok (only fields that cannot change what is bought, or who or how much is paid, never one that switches the unit of the amount, such as OKX tgtCcy or Kraken oflags)`] : []),
+    ...(box.length ? [`unread_ok lists ${box.map((f) => `${name(f.path)} (fields: ${(f.fields ?? []).map(name).join(', ')}${(f.more ?? 0) ? ', …' : ''})`).join(', ')}, which the input schema declares with fields inside: list in unread_ok each field inside that cannot change what is bought, or who or how much is paid, not the parent`] : []),
   ].join('; ');
 }
 /**

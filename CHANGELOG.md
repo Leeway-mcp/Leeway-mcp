@@ -12,8 +12,8 @@ Branch `feat/gateway-presets-rh-oak`, in no release yet: for the notes of the re
 - To fix it, edit the mapping and add it again with `leeway-mcp upstream add <name> ... --replace`:
   - read the field in the mapping;
   - or list a size or amount field in `hold_if_present`;
-  - or list a field that cannot change what or how much is bought or paid in `"unread_ok": [...]`.
-- `unread_ok` takes leaf fields (`opts.kind`), never a parent with fields inside. It refuses a size or amount name (fee, tip, gas, total, ratio, ...). Never list a field there that switches the unit of the amount, such as OKX `tgtCcy` or Kraken `oflags`.
+  - or list a field that cannot change what is bought, or who or how much is paid, in `"unread_ok": [...]`.
+- `unread_ok` takes leaf fields (`opts.kind`), never a parent with fields inside. It refuses a size or amount name (fee, tip, gas, total, ratio, ...), a payee or destination name (beneficiary, recipient, refund_address, send_to, to_wallet, any address, a `to` word such as toAsset) and a name that changes how much is spent or received (use_full_balance, close_position, max_spend, spend_limit, slippage, min_received). Never list a field there that switches the unit of the amount, such as OKX `tgtCcy` or Kraken `oflags`.
 - A preset's documented inputs count as listed, so the shipped presets need no change. `example-wallet-mcp` lists `memo`.
 
 ### 1.9.0 · The owner is a person (2026-12-XX, unreleased)
