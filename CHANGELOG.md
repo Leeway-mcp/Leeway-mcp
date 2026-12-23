@@ -4,7 +4,7 @@
 
 ### 1.5.4 · Security patch: the fixes from Break Leeway Round 1 (2026-12-23)
 
-This release fixes the issues reported in [Break Leeway](docs/BREAK_LEEWAY.md) Round 1. Thank you to every hunter who took part. Each fix below has a private GitHub security advisory; the details are published there after the release. Same threat model as 1.5.3: defense in depth against an agent on the same machine, not a boundary; only isolation bounds total spend ([docs/AGENT_PROOF.md](docs/AGENT_PROOF.md)). Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependency. Release notes and upgrade notes: [docs/releases/v1.5.4.md](docs/releases/v1.5.4.md). Credits are GitHub handles; "also" names the hunters who reported the same issue.
+This release fixes the issues reported in [Break Leeway](docs/BREAK_LEEWAY.md) Round 1. Thank you to every hunter who took part. 41 issues are fixed (38 in the product and 3 on the site; 57 reports counting duplicates). Each fix below has a private GitHub security advisory; the details are published there after the release. Same threat model as 1.5.3: defense in depth against an agent on the same machine, not a boundary; only isolation bounds total spend ([docs/AGENT_PROOF.md](docs/AGENT_PROOF.md)). Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependency. Release notes and upgrade notes: [docs/releases/v1.5.4.md](docs/releases/v1.5.4.md). Credits are GitHub handles; "also" names the hunters who reported the same issue.
 
 #### Spend recording
 - Fixed an issue in how x402 payments are recorded (GHSA-j88m-5mmj-mhpg, reported by Radz91).

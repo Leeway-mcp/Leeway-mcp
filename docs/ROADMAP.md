@@ -168,7 +168,7 @@ Published on npm as `leeway-mcp@1.5.4` on 2026-12-23. Release notes: [v1.5.4](re
 
 | Area | What | Status |
 |---|---|---|
-| Break Leeway Round 1 | 38 reports fixed, plus the site reports and duplicates (57 in all); each has a GitHub security advisory, published after the release with the hunters' credits | ✅ 1.5.4 |
+| Break Leeway Round 1 | 41 issues fixed (38 in the product, 3 on the site; 57 reports counting duplicates); each has a GitHub security advisory, published after the release with the hunters' credits | ✅ 1.5.4 |
 | Spend recording | x402 and MPP payments marked as sent before they leave the process and recorded whatever the merchant answers; the reservations file written in one step and never read as empty; the `execute_swap` route checked again | ✅ 1.5.4 |
 | Policy, Firewall, owner state | Approvals bound to what the owner was shown, grants follow today's caps, priced mandate pins, party budgets, subdomain denylist, Firewall read list and EIP-3009 window cap, held "known address" additions | ✅ 1.5.4 |
 | Leeway Guard 0.4.3 | The Guard fixes of Round 1 (channel, card, request snapshot, typed data, batches, routers, permissions, sign-in messages) | 🔨 built, store review |
