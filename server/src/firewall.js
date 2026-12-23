@@ -649,9 +649,15 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // recipient screening: the message as text and, for a hex message, its raw bytes (a binary or ABI-encoded message)
       const listed = screenPayloadDetail(text) ?? (isHexBytes(msg) ? screenPayloadDetail(msg) : null);
       if (listed) throw refuseListed(listed);
-      const shown = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
+      // what the owner sees: the whole message when it fits, else its start and its end (two messages that share a long
+      // prefix read differently), with its length and sha256 in the details, and the end of a long one there too
+      const flat = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+      const long = flat.length > 160;
+      const shown = long ? `${flat.slice(0, 100)}…${flat.slice(-50)}` : flat;
+      const digest = sha(text);
+      const details = { risk: `personal_sign message: ${text.length} characters, sha256 ${digest}`, ...(long && { warnings: [`the summary shows the first 100 and the last 50 of ${flat.length} characters (${flat.length - 150} hidden in between); compare the sha256 with the message the app shows, or deny`, `the message ends: …${flat.slice(-130)}`] }) };
       const siwe = /wants you to sign in with your Ethereum account/.test(text);
-      return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}${text.length > 160 ? '…' : ''}"`, ...x });
+      return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}"${long ? ` (${flat.length} characters)` : ''}`, details, ...x });
     },
     async eth_sign() { throw refuse('eth_sign signs a raw 32-byte hash, which can be a transaction, a permit or an EIP-7702 delegation (the authorization digest keccak256(0x05 || rlp([chainId, address, nonce])) is such a hash, and a signed one lets the delegate run code as the account): never forwarded'); },
   };
