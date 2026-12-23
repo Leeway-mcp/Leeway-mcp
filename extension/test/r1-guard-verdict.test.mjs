@@ -55,5 +55,65 @@ console.log('\n1. permit kind from types.Permit');
   check('EIP-2612 permit with a negative value → counted as unlimited', r.grants[0]?.amount === 'unlimited' && r.verdict !== 'SAFE_TO_SIGN', brief(r));
 }
 
+/* ---------- background.js with a mocked RPC (the harness of router.test.mjs) ---------- */
+const pad = (a) => a.slice(2).toLowerCase().padStart(64, '0');
+const num = (n) => BigInt(n).toString(16).padStart(64, '0');
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const ok = (result) => json({ jsonrpc: '2.0', id: 1, result });
+const FROM = '0x' + 'a'.repeat(40);
+const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const ATTACKER = '0x2222222222222222222222222222222222222222';
+const EOAS = new Set([ATTACKER]);
+let simCalls = []; // the `from` and `to` of every simulated call, per request
+let simLogs = null; // [{ token, amount, from, to }]: Transfers in the simulation
+const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+globalThis.fetch = async (url, init = {}) => {
+  const s = String(url);
+  if (!s.includes('publicnode.com')) return json(s.includes('gopluslabs') ? { code: 1, result: {} } : {});
+  const { method, params } = JSON.parse(init.body);
+  if (method === 'eth_simulateV1') {
+    for (const b of params[0].blockStateCalls) for (const c of b.calls) simCalls.push({ from: String(c.from).toLowerCase(), to: String(c.to).toLowerCase() });
+    return ok(params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map(() => ({ status: '0x1', gasUsed: '0x5208', logs: (simLogs || []).map((l, k) => ({ address: l.token, topics: [T_TRANSFER, '0x' + pad(l.from), '0x' + pad(l.to)], data: '0x' + num(l.amount), logIndex: '0x' + k.toString(16) })), returnData: '0x' + '0'.repeat(64) })) })));
+  }
+  if (method === 'eth_getCode') return ok(EOAS.has(String(params[0]).toLowerCase()) ? '0x' : '0x6080');
+  if (method === 'eth_gasPrice') return ok('0x3b9aca00');
+  if (method === 'eth_estimateGas') return ok('0x5208');
+  return ok('0x');
+};
+const store = { recipients: [] };
+let onMessage;
+globalThis.chrome = {
+  storage: { local: {
+    get: async (keys) => { const ks = keys == null ? Object.keys(store) : Array.isArray(keys) ? keys : [keys]; return Object.fromEntries(ks.filter((k) => k in store).map((k) => [k, structuredClone(store[k])])); },
+    set: async (o) => { Object.assign(store, structuredClone(o)); },
+    remove: async (k) => { delete store[k]; },
+  } },
+  runtime: { onMessage: { addListener: (f) => { onMessage = f; } }, onInstalled: { addListener: () => {} }, onStartup: { addListener: () => {} } },
+  contextMenus: { onClicked: { addListener: () => {} }, removeAll: async () => {}, create: () => {} },
+  tabs: { sendMessage: async () => {} },
+};
+await import('../background.js');
+const send = (msg) => new Promise((res) => onMessage(msg, {}, res));
+const analyze = (payload) => send({ type: 'analyze', payload: { chainId: '0x2105', origin: 'dapp.example', from: FROM, ...payload } });
+
+/* ---------- 2. every typed-data method is watched; legacy v1 typed data is never "Looks safe" (report 71) ---------- */
+console.log('\n2. eth_signTypedData and eth_signTypedData_v1');
+{
+  const src = fs.readFileSync(path.join(here, '..', 'inject.js'), 'utf8');
+  const list = JSON.parse((src.match(/const WATCH_LIST = new Set\((\[[^\]]*\])\)/)?.[1] ?? '[]').replace(/'/g, '"'));
+  check('inject.js watches eth_signTypedData and eth_signTypedData_v1 next to v3 and v4', ['eth_signTypedData', 'eth_signTypedData_v1', 'eth_signTypedData_v3', 'eth_signTypedData_v4'].every((m) => list.includes(m)), list.join(', '));
+  const v1 = [{ type: 'string', name: 'action', value: 'Approve' }, { type: 'address', name: 'spender', value: ATTACKER }, { type: 'uint256', name: 'amount', value: '115792089237316195423570985008687907853269984665640564039457584007913129639935' }];
+  let r = await analyze({ kind: 'typed', method: 'eth_signTypedData_v1', typed: v1 });
+  check('eth_signTypedData_v1 list → Review carefully, every field listed, "legacy typed data (v1)"', r.verdict === 'REVIEW' && r.method === 'eth_signTypedData_v1 · legacy typed data (v1)' && r.details?.length === 3 && /^spender \(address\): 0x2222/.test(r.details[1]), brief(r));
+  r = await analyze({ kind: 'typed', method: 'eth_signTypedData', typed: JSON.stringify(v1) });
+  check('the unversioned eth_signTypedData with the v1 list as a JSON string → the same', r.verdict === 'REVIEW' && /legacy typed data/.test(r.method), brief(r));
+  const LISTED = (await import('../lib/sanctions-list.js')).SANCTIONS.addresses[0];
+  r = await analyze({ kind: 'typed', method: 'eth_signTypedData_v1', typed: [{ type: 'address', name: 'to', value: LISTED }] });
+  check('a v1 list naming a sanctioned address → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
+  const permit = { types: { Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, primaryType: 'Permit', domain: { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: USDC }, message: { owner: FROM, spender: ATTACKER, value: '1000000', nonce: 0, deadline: now + 600 } };
+  r = await analyze({ kind: 'typed', method: 'eth_signTypedData', typed: permit });
+  check('the unversioned eth_signTypedData with a v4 permit to a plain wallet → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -366,6 +366,25 @@ async function delegationResult(chain, args) {
   return withScreening(r, screenAddresses(delegates));
 }
 
+/**
+ * Legacy typed data (eth_signTypedData_v1, and the unversioned eth_signTypedData of wallets that map it to v1): a list
+ * of { type, name, value } with no domain, so no contract or chain it is bound to. Never "Looks safe": every field is
+ * listed, the payload is screened, and address fields get the look-alike check.
+ */
+async function legacyTypedData(p, list, chain) {
+  const fields = list.filter((f) => f && typeof f === 'object');
+  const text = (v) => (typeof v === 'object' ? JSON.stringify(v) ?? '' : String(v)).slice(0, 80);
+  const details = fields.slice(0, 12).map((f) => `${String(f.name ?? '?').slice(0, 40)} (${String(f.type ?? '?').slice(0, 20)}): ${text(f.value)}`);
+  if (fields.length > 12) details.push(`${fields.length - 12} more field(s) not listed`);
+  const warnings = [{ severity: 'medium', message: 'legacy typed data (v1): it names no contract and no chain, so Guard cannot tell what a contract would do with this signature. Sign it only for a site you trust' }];
+  if (fields.length !== list.length || !fields.length) warnings.push({ severity: 'medium', message: 'some of the typed data could not be read' });
+  let r = { verdict: 'REVIEW', kind: 'signature', chain, method: `${String(p.method || 'eth_signTypedData').slice(0, 40)} · legacy typed data (v1)`, details, grants: [], warnings };
+  const addrs = [...new Set(fields.map((f) => lc(f.value)).filter((a) => /^0x[0-9a-f]{40}$/.test(a) && a !== lc(p.from) && a !== ZERO_ADDR))];
+  const mem = await recipients();
+  r = withRecipientCheck(r, worstCheck(addrs.map((a) => checkRecipient(mem, a))));
+  return withScreening(r, screenPayload(list)?.sanctioned ?? []);
+}
+
 async function analyze(p) {
   const chain = chainName(p.chainId);
   // EIP-7702: a transaction with an authorizationList or type 0x4 hands the account to the delegate. Checked on every
@@ -399,6 +418,7 @@ async function analyze(p) {
   if (p.kind === 'typed') {
     let typed = p.typed;
     if (typeof typed === 'string') typed = JSON.parse(typed);
+    if (Array.isArray(typed)) return legacyTypedData(p, typed, chain);
     let r = await analyzeTypedData(ctx, { chainId: p.chainId, from: p.from, typed });
     if (!r.chain && !r.grants.length) r = { ...r, verdict: 'REVIEW' };
     // an ERC-7710 delegation, or typed data shaped like an EIP-7702 authorization: named, at least Review carefully

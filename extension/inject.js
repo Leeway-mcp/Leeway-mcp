@@ -4,9 +4,10 @@
 // reference early are covered too. No page data leaves the browser except the request being checked.
 (() => {
   if (window.__leewayGuard) return;
-  // eth_signTransaction is checked like a send (the signed bytes can be broadcast by anyone); ERC-7715 permission requests
+  // eth_signTransaction is checked like a send (the signed bytes can be broadcast by anyone); every typed-data method
+  // (the unversioned eth_signTypedData and _v1 too: wallets map them to v1 or to v4); ERC-7715 permission requests
   // and any wallet method that signs an EIP-7702 authorization (non-standard names such as wallet_signAuthorization)
-  const WATCH_LIST = new Set(['eth_sendTransaction', 'eth_signTransaction', 'eth_signTypedData_v4', 'eth_signTypedData_v3', 'personal_sign', 'eth_sign', 'wallet_sendCalls', 'wallet_grantPermissions', 'wallet_requestExecutionPermissions']);
+  const WATCH_LIST = new Set(['eth_sendTransaction', 'eth_signTransaction', 'eth_signTypedData_v4', 'eth_signTypedData_v3', 'eth_signTypedData', 'eth_signTypedData_v1', 'personal_sign', 'eth_sign', 'wallet_sendCalls', 'wallet_grantPermissions', 'wallet_requestExecutionPermissions']);
   const AUTH_METHOD = /^(eth|wallet)_\w*authori[sz]ation/i;
   const WATCH = { has: (m) => typeof m === 'string' && (WATCH_LIST.has(m) || AUTH_METHOD.test(m)) };
   const TAG = Symbol.for('leeway.guard.wrapped');
