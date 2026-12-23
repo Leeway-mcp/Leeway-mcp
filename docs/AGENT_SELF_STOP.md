@@ -1,6 +1,6 @@
 # The agent's own stop: `stop_spending`
 
-> In development on the `feat/next-selfstop` branch, on top of the stop switch ([STOP.md](STOP.md)). Not on npm yet.
+> **New in 1.9.0** (not on npm yet), on top of the stop switch ([STOP.md](STOP.md)).
 > Off by default: the tool exists only when the MCP client config env sets `LEEWAY_AGENT_SELF_STOP=1`.
 
 An agent that notices it may be under a prompt injection can freeze its own spending. For example, a web page, a tool

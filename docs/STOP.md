@@ -1,6 +1,6 @@
 # Stop switch: freeze every spend at once
 
-> In development on the `feat/next-stop` branch. Not on npm yet.
+> **New in 1.9.0** (not on npm yet).
 
 If an agent starts doing something you did not expect, one command, or `/stop` in your Telegram owner chat, makes
 Leeway refuse every payment and transaction the agent can make. That includes the agent wallet tools, x402 and MPP,

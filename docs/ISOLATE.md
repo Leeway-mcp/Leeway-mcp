@@ -1,5 +1,7 @@
 # `leeway-mcp isolate`: move Leeway out of the agent's reach in one command
 
+> **New in 1.9.0** (not on npm yet). Opt-in: nothing is isolated until you run it; `doctor` only suggests it.
+
 Leeway's limits hold against anything that talks to it through MCP. They do not hold against a program that runs as the
 same OS user as the Leeway server: that program can read the wallet key and rewrite Leeway's files and settings
 ([ISOLATION.md](ISOLATION.md#why-isolation-matters), threat model L2). An agent with a shell tool is such a program when

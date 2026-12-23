@@ -1,7 +1,7 @@
 # Circuit breaker: Leeway pulls the stop switch by itself
 
-> In development on the `feat/next-breaker` branch (built on the stop switch, [STOP.md](STOP.md)). Not on npm yet.
-> Off by default: whether it should be on by default, and at which thresholds, is an owner decision (below).
+> **New in 1.9.0** (not on npm yet), built on the stop switch ([STOP.md](STOP.md)).
+> Off by default (`LEEWAY_BREAKER=on` turns it on); the thresholds below are the defaults.
 
 If money leaves faster than you expect, or the agent keeps failing or being refused, Leeway stops every spend on its
 own, the same way `leeway-mcp stop` does, and tells you. Nothing resumes by itself: only you lift it.

@@ -1,6 +1,6 @@
 # Allowance watchdog: which token allowances are still open, and which to revoke
 
-> In development on the `feat/next-allowances` branch. Not on npm yet.
+> **New in 1.9.0** (not on npm yet).
 
 An allowance outlives the trade it was granted for. An unlimited `approve` to a router you used once, or a Permit2
 allowance to a contract you no longer recognise, can drain the wallet months later. `leeway-mcp allowances` reads the
@@ -154,7 +154,7 @@ watchdog adds no signing path and signs nothing itself. What the gate makes of t
 
 - The ERC-20 revoke is a proven revoke (`contracts.js`: a token Leeway knows, or an ERC-20 with a live allowance to
   that spender), so the strict contract-call rule does not ask for a human because of the calldata. It still meets the
-  limits and the policy. On the `feat/next-stop` branch it also passes the stop switch on a token Leeway knows.
+  limits and the policy. It also passes the stop switch (1.9.0) on a token Leeway knows.
 - The Permit2 revoke grants nothing (`onchain.js isRevokeCall` reads it as a revoke), but the strict rule proves only
   ERC-20 and operator revokes on-chain, so a call to Permit2 needs a human unless Permit2 is in
   `LEEWAY_CONTRACT_ALLOWLIST`. Expect an approval request for it.
@@ -172,7 +172,7 @@ same call from the wallet that owns the allowance.
 
 ## Alerts (`LEEWAY_ALLOWANCE_ALERTS=on`)
 
-> In development on the `feat/next-allowance-alerts` branch. **Off by default**: turning it on is the owner's decision.
+> **New in 1.9.0** (not on npm yet). **Off by default**: `LEEWAY_ALLOWANCE_ALERTS=on` turns it on.
 
 With alerts on, a Leeway server (stdio, HTTP or the MCP gateway) runs the same reads as `leeway-mcp allowances` for the
 agent wallet on every execution chain, and tells you when a **new risky allowance** appears: a card in the Telegram owner
@@ -264,7 +264,7 @@ minutes).
 - Already 0: "nothing to revoke", nothing signed, and the button reads **✓ Nothing to revoke**. Refused (a deny, unattended mode where it would wait for a human) or
   failed: the reason, and the button stays for a retry.
 - The revoke is recorded in the ledger like the agent's own `revoke_allowance` (a $0 transaction that counts toward
-  `LEEWAY_MAX_TX_PER_HOUR`). On the `feat/next-stop` branch a revoke on a token Leeway knows passes the stop switch.
+  `LEEWAY_MAX_TX_PER_HOUR`). A revoke on a token Leeway knows passes the stop switch (1.9.0).
 - Execution off (`LEEWAY_EXECUTION=off`) or no agent key: the press answers with the error, nothing is signed.
 
 **Permit2 allowances get no button.** Their revoke is `send_transaction` to Permit2 with `approve(token, spender, 0, 0)`;
