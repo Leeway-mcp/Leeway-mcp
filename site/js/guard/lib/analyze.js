@@ -47,13 +47,40 @@ function grants(typed) {
     }
     return out;
   }
-  if (pt === 'Permit' && m.spender && m.value !== undefined) {
-    return [{ standard: 'EIP-2612 Permit', token: domain.verifyingContract, amount: big(m.value), max: 2n ** 255n, spender: m.spender, deadline: Number(m.deadline ?? 0) }];
-  }
-  if (pt === 'Permit' && m.spender && m.allowed !== undefined) { // DAI-style: allowed = unlimited
-    return [{ standard: 'DAI Permit', token: domain.verifyingContract, amount: m.allowed === true || m.allowed === 'true' ? 2n ** 256n - 1n : 0n, max: 1n, spender: m.spender, deadline: Number(m.expiry ?? 0) }];
-  }
-  return [];
+  if (pt !== 'Permit') return [];
+  // The kind of permit comes from the fields the typed data DECLARES (types.Permit), never from the keys of the message:
+  // the wallet hashes only declared fields, so an undeclared `value: "0"` next to a DAI `allowed: true` is not signed,
+  // and must not make an unlimited DAI permit read as "0 DAI". A Permit that declares both shapes is read both ways (the
+  // worst counts, see permitShape); one that declares neither, or no spender, is not a permit Guard knows.
+  const shape = permitShape(typed);
+  if (!shape.spender || !m.spender) return [];
+  const out = [];
+  if (shape.eip2612) out.push({ standard: 'EIP-2612 Permit', token: domain.verifyingContract, amount: permitAmount(m.value), max: 2n ** 255n, spender: m.spender, deadline: Number(m.deadline ?? 0) });
+  // DAI-style: allowed = unlimited. Only a real `false` (or 0) is a revoke: wallets encode an EIP-712 bool as "truthy",
+  // so the string "false" or "0" is signed as true
+  if (shape.dai) out.push({ standard: 'DAI Permit', token: domain.verifyingContract, amount: m.allowed === false || m.allowed === 0 ? 0n : 2n ** 256n - 1n, max: 1n, spender: m.spender, deadline: Number(m.expiry ?? 0) });
+  return out;
+}
+
+/**
+ * Which permit a primaryType "Permit" is, from its declared fields: { eip2612 (declares value), dai (declares allowed),
+ * spender (declares spender), ambiguous (both or neither), declared (types.Permit was given) }. Without a types.Permit
+ * list (no wallet signs that) the message keys are the only clue.
+ */
+export function permitShape(typed) {
+  const list = Array.isArray(typed?.types?.Permit) ? typed.types.Permit : null;
+  const m = typed?.message && typeof typed.message === 'object' ? typed.message : {};
+  const has = list ? (k) => list.some((f) => f && f.name === k) : (k) => m[k] !== undefined;
+  const eip2612 = has('value'), dai = has('allowed');
+  return { eip2612, dai, spender: has('spender'), ambiguous: eip2612 === dai, declared: Boolean(list) };
+}
+
+/** An EIP-2612 permit amount: a value Guard cannot read as a whole number of at least 0 counts as unlimited. */
+function permitAmount(v) {
+  try {
+    const n = typeof v === 'bigint' ? v : BigInt(typeof v === 'number' && !Number.isSafeInteger(v) ? NaN : v ?? NaN);
+    return n < 0n ? 2n ** 256n - 1n : n;
+  } catch { return 2n ** 256n - 1n; }
 }
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
@@ -97,6 +124,14 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     ? `verifying contract ${p2.verifyingContract ?? '(none)'} is not the canonical Permit2 (${PERMIT2})`
     : null;
   if (shaped) warn('medium', `This signature claims to be for Permit2, but its ${shaped}: what it authorises depends on that contract`);
+  if (!p2 && typed?.primaryType === 'Permit') {
+    const shape = permitShape(typed);
+    if (shape.eip2612 && shape.dai) warn('medium', 'this Permit declares both an amount (value) and an on/off allowance (allowed): Guard shows it both ways, the worst one counts');
+    // fields in the message that types.Permit does not declare are not signed: a site can use them to mislead a reader
+    const declared = shape.declared ? new Set(typed.types.Permit.map((f) => f?.name)) : null;
+    const extra = declared ? Object.keys(typed.message || {}).filter((k) => !declared.has(k)) : [];
+    if (extra.length) warn('medium', `the message carries fields the signature does not include (${extra.slice(0, 4).map((k) => String(k).slice(0, 30)).join(', ')}${extra.length > 4 ? ', …' : ''}): read what your wallet shows, not the site`);
+  }
 
   if (!list.length) {
     const d = typed?.domain || {};
