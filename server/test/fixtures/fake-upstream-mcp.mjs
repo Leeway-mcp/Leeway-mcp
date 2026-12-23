@@ -18,7 +18,7 @@ const server = new McpServer({ name: 'example-wallet-mcp', version: '0.0.1' });
 const txt = (t) => ({ content: [{ type: 'text', text: t }] });
 // FAKE_UPSTREAM_VARIANT=v2: the same tools with changed input schemas (an extra field), as an upstream update would ship
 const V2 = process.env.FAKE_UPSTREAM_VARIANT === 'v2';
-const Pay = { to: z.string(), amount: z.union([z.string(), z.number()]), asset: z.string(), network: z.string().optional(), memo: z.string().optional(), ...(V2 && { fee_bps: z.number().optional() }) };
+const Pay = { to: z.string(), amount: z.union([z.string(), z.number()]), asset: z.string(), network: z.string().optional(), memo: z.string().optional(), ...(V2 && { reference: z.string().optional() }) };
 
 server.registerTool('get_balance', { description: 'Wallet balance', inputSchema: { asset: z.string().optional(), ...(V2 && { include_pending: z.boolean().optional() }) }, annotations: { readOnlyHint: true } }, async (a) => { note('get_balance', a); return txt('balance: 100 USDC'); });
 server.registerTool('send_payment', { description: 'Send a payment', inputSchema: Pay }, async (a) => { note('send_payment', a); return txt(`sent ${a.amount} ${a.asset} to ${a.to}`); });

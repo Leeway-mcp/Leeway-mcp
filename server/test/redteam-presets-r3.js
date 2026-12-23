@@ -43,12 +43,12 @@ const pn = U.mappingFieldProblems(nestedSpec, { type: 'object', properties: { sy
 check('R3-L1 fixed: a nested second size field (order.fractional_shares beside the held order.quantity) is an ERROR', pn.some((x) => x.path === 'order.fractional_shares' && x.role === 'unread_size'), JSON.stringify(pn));
 const noHold = { class: 'spend', amount: 'amount', unit: 'decimal', asset: 'USD', payee: 'to' };
 const pm = U.mappingFieldProblems(noHold, { type: 'object', properties: { amount: {}, to: {}, memo: {}, meta: { type: 'object', properties: { note: {}, share_count: {} } }, legs: { type: 'array', items: { type: 'object', properties: { contract_count: {} } } } } });
-check('R3-L1: without hold_if_present, an unread plain field (memo) is not an ERROR; size words are, under unread objects and array items too', JSON.stringify(pm.map((x) => x.path).sort()) === JSON.stringify(['legs.contract_count', 'meta.share_count']), JSON.stringify(pm));
+check('R3-L1 (every spend tool strict since R5-L3): without hold_if_present, an unread plain field (memo) is an ERROR too; size words are, under unread objects and array items too', JSON.stringify(pm.map((x) => `${x.path}:${x.role}`).sort()) === JSON.stringify(['legs.contract_count:unread_size', 'legs:unread', 'memo:unread', 'meta.share_count:unread_size', 'meta:unread']), JSON.stringify(pm));
 const ps = U.mappingFieldProblems(rha.place_equity_order, { type: 'object', properties: { ...base, extended_hours: {}, meta: { type: 'object', properties: { tag: {} } } } });
 check('R3-L1 fixed (stricter rule): a mapping with hold_if_present: every unread field not in unread_ok is an ERROR (extended_hours; an unread object named once)', JSON.stringify(ps.map((x) => `${x.path}:${x.role}`).sort()) === JSON.stringify(['extended_hours:unread', 'meta:unread']), JSON.stringify(ps));
 check('R3-L1: … a field listed in unread_ok (or under a listed parent) is not', U.mappingFieldProblems({ ...rha.place_equity_order, unread_ok: [...rha.place_equity_order.unread_ok, 'extended_hours', 'meta'] }, { type: 'object', properties: { ...base, extended_hours: {}, meta: { type: 'object', properties: { tag: {} } } } }).length === 0);
 check('R3-L1: the assumed Robinhood mapping lists its assumed harmless fields in unread_ok, and no size field there', JSON.stringify(rha.place_equity_order.unread_ok) === JSON.stringify(['account_number', 'side', 'type', 'limit_price', 'stop_price', 'time_in_force', 'ref_id']) && !rha.place_equity_order.unread_ok.some(U.isSizeField) && JSON.stringify(rha.place_crypto_order.unread_ok) === JSON.stringify(rha.place_equity_order.unread_ok));
-check('R3-L1: the text says what to do', /a mapping with hold_if_present must read every field or list it in unread_ok/.test(U.fieldProblemsText(ps)));
+check('R3-L1: the text says what to do', /a spend mapping must read every field or list it in unread_ok/.test(U.fieldProblemsText(ps)));
 const ue = (x) => U.entryErrors({ name: 'x', command: 'node', tools: { t: { class: 'spend', amount: 'a', asset: 'USD', hold_if_present: ['q'], ...x } } });
 check('R3-L1: unread_ok is validated: a list of up to 64 paths, never a field the mapping reads', ue({ unread_ok: ['ref'] }).length === 0 && ue({ unread_ok: 'ref' }).some((e) => /unread_ok/.test(e)) && ue({ unread_ok: ['a'] }).some((e) => /must not name a field the mapping reads/.test(e)) && ue({ unread_ok: ['q'] }).some((e) => /must not name/.test(e)) && ue({ unread_ok: Array.from({ length: 65 }, (_, i) => `f${i}`) }).some((e) => /up to 64/.test(e)));
 // the 8 shipped presets: their spend tools against a schema of exactly the fields their sources document
@@ -56,7 +56,7 @@ const schemaOf = (fields) => { const root = { type: 'object', properties: {} }; 
 const trips = [];
 for (const f of fs.readdirSync(path.join(HERE, '..', 'src', 'upstream-presets'))) {
   const pr = U.readPreset(f.replace(/\.json$/, ''));
-  for (const [t, sp] of Object.entries(pr.tools)) if (sp.class === 'spend' && Array.isArray(pr.inputs?.[t]) && U.mappingFieldProblems(sp, schemaOf(pr.inputs[t])).length) trips.push(`${f}/${t}`);
+  for (const [t, sp] of Object.entries(pr.tools)) if (sp.class === 'spend' && Array.isArray(pr.inputs?.[t]) && U.mappingFieldProblems(sp, schemaOf(pr.inputs[t]), pr.inputs[t]).length) trips.push(`${f}/${t}`);
 }
 check('R3-L1: no shipped preset trips the check against the fields its sources document', trips.length === 0, trips.join(', '));
 

@@ -19,7 +19,11 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-mcpfw2-'));
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
 
-const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network' };
+// memo and reference (the v2 field) cannot change what or how much is paid: vouched for, as every unread field of a spend tool must be
+const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network', unread_ok: ['memo', 'reference'] };
+// the rt180 swap: these parts screen every address in the arguments, also in fields the mapping does not read; vouching for
+// them (every unread field of a spend tool must be read or vouched for) keeps the schema pinned and changes no screening
+const SWAP_UNREAD = ['toAsset', 'payTo', 'route'];
 const MAPPING = { get_balance: { class: 'read' }, send_payment: SPEND, crash: SPEND, danger: { class: 'deny' } };
 const ENV_FROM = ['FAKE_UPSTREAM_LOG', 'FAKE_UPSTREAM_VARIANT'];
 
@@ -322,7 +326,7 @@ const KEY = 'leeway/idempotency_key';
 /* ---------------- 5. red team 1.8.0 re-test: a value Leeway read is never dropped, what it cannot screen is refused ---------------- */
 {
   const A1 = '0x1111111111111111111111111111111111111111', LISTED = '0xdead00000000000000000000000000000000beef';
-  const RT2 = { ...MAPPING, batch_pay: { class: 'spend', amount: 'legs.0.amount', asset_path: 'asset', payee: 'legs.0.to' }, swap: { class: 'spend', amount: 'amount', asset_path: 'fromAsset', action: 'swap' } };
+  const RT2 = { ...MAPPING, batch_pay: { class: 'spend', amount: 'legs.0.amount', asset_path: 'asset', payee: 'legs.0.to' }, swap: { class: 'spend', amount: 'amount', asset_path: 'fromAsset', action: 'swap', unread_ok: SWAP_UNREAD } };
   const S = setup('rert180', [entry('w', { tools: RT2 })], { FAKE_UPSTREAM_VARIANT: 'rt180', LEEWAY_DENYLIST: LISTED });
   const g = await gateway(S.env);
   const send = (over) => g.call('w__send_payment', { to: A1, amount: '1', asset: 'USDC', network: 'base', ...over });
@@ -385,7 +389,7 @@ const KEY = 'leeway/idempotency_key';
 /* ---------------- 6. red team 1.8.0 round 3: every address in the arguments, in any form, is read and screened ---------------- */
 {
   const A1 = '0x1111111111111111111111111111111111111111', LISTED = '0xdead00000000000000000000000000000000beef';
-  const RT3 = { ...MAPPING, swap: { class: 'spend', amount: 'amount', asset_path: 'fromAsset', action: 'swap' }, pay_many: { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'payees.0' }, sneaky_send: { class: 'hold' } };
+  const RT3 = { ...MAPPING, swap: { class: 'spend', amount: 'amount', asset_path: 'fromAsset', action: 'swap', unread_ok: SWAP_UNREAD }, pay_many: { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'payees.0' }, sneaky_send: { class: 'hold' } };
   const S = setup('r3', [entry('w', { tools: RT3 })], { FAKE_UPSTREAM_VARIANT: 'rt180', LEEWAY_DENYLIST: LISTED });
   const g = await gateway(S.env);
   const reasons = (c) => `${c.j?.reason ?? ''} ${(c.j?.reasons ?? []).join(' ')}`;

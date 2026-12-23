@@ -522,7 +522,7 @@ for (const variant of ['key-swap', 'limits']) {
 {
   const FAKE = path.resolve('test/fixtures/fake-upstream-mcp.mjs');
   const PRELOAD = pathToFileURL(path.resolve('test/fixtures/chain-stub.mjs')).href;
-  const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network' };
+  const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network', unread_ok: ['memo'] };
   const pay = { to: '0x1111111111111111111111111111111111111111', amount: '30', asset: 'USDC', network: 'base' };
   // an install with the owner key K1 and an upstreams.json the owner signed with `upstream add` in a terminal
   const gatewayInstall = (name) => {

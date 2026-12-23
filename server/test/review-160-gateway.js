@@ -155,7 +155,7 @@ section('F17: relative upstream paths');
 }
 
 /* ---------------- the gateway, against a hostile upstream ---------------- */
-const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network' };
+const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network', unread_ok: ['memo'] };
 function setup(name) {
   const dir = path.join(ROOT, name); fs.mkdirSync(dir, { recursive: true });
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_') && !k.startsWith('HOSTILE_')));

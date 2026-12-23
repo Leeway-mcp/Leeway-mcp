@@ -95,7 +95,7 @@ check('the ledger verifies', P.verifyLedger().ok);
 
 /* ================= part 2: the gateway with mandates and MCP Apps previews on ================= */
 console.log('— MCP spend firewall with LEEWAY_MANDATES=preview and LEEWAY_MCP_APPS=preview');
-const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network' };
+const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network', unread_ok: ['memo'] };
 U.addUpstream({ name: 'wallet', command: process.execPath, args: [FAKE], env_from: ['FAKE_UPSTREAM_LOG'], tools: { get_balance: { class: 'read' }, send_payment: SPEND } }, { signer: ownerKey });
 const om = await M.issueMandate({ signer: ownerKey, amount: 20, period: 'day', maxPerPayment: 10, payees: [PAYEE], rails: ['onchain'], chains: ['base'], expires: '7d', purpose: 'integration: names the upstream payee' });
 const oid = om.envelope.payload.id;

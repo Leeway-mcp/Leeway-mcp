@@ -31,6 +31,7 @@ Add `--agents research,ops` to let only those agents use the upstream (multi-age
 - **`spend`** tools go through your limits, policy file, spend radar, grants and owner approvals before they are forwarded, and are recorded in the hash-chained ledger as `mcp_upstream`:
   - `pay_invoice`: the amount is `amount` in whole units, the asset is read from `currency`, the payee from `payee`, and the chain is fixed (`base-sepolia`).
   - `send_usdc`: the amount is `value` in USDC base units (6 decimals), the asset is fixed (`USDC`), the payee is `to` and the chain is read from `network`.
+  - On the `feat/gateway-presets-rh-oak` branch a spend tool must read every field its live input schema declares or list it in `"unread_ok"` (fields that cannot change what or how much is paid, such as a memo). `upstream add` prints an ERROR for any other field and does not pin the tool, so every call of it waits for you until you map it. A size field (an amount, fee, tip, gas, total, ...) can never be listed in `unread_ok`: map it, or list it in `hold_if_present`.
 - **`deny`** tools are never forwarded: `add_payment_method`, `export_api_key`.
 - **Any other tool** the upstream offers is held for you on every call. With `"trust_read_only_hint": true`, a tool the upstream marks `readOnlyHint` (and not `destructiveHint`) would pass as a read; the examples leave it `false`.
 

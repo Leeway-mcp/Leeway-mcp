@@ -28,7 +28,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ListToolsRequestSchema, CallToolRequestSchema, CallToolResultSchema, ToolListChangedNotificationSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { ListToolsRequestSchema, ListToolsResultSchema, CallToolRequestSchema, CallToolResultSchema, ToolListChangedNotificationSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { ownerTrustNow, ownerNoticeText, onProbation } from './probation.js';
 import { addressesIn, undocumentedArgs, classify, schemaDrift, pinSchemas, pinnable, schemaDigest, extractSpend, argsDigest, canonicalJson, exposedName, splitName, shown, TOOL_NAME_RE, STABLES, unreadFields, presetOfEntry, entryHash, mappedFieldsMissing, mappingFieldProblems, fieldProblemsText, getPath, ACTION_ID_RE, EXECUTE_TTL_DEFAULT_SEC } from './upstreams.js';
 import { printable } from './teamlog.js';
@@ -121,8 +121,14 @@ export function argsOutsideSchema(schema, args, max = 5) {
   return out;
 }
 const ARRAY_MAX = 256, DEPTH_MAX = 8;
+// an upstream's outputSchema is passed on to the agent's client only up to this size (canonical JSON): its client may
+// compile a validator for it on every list, as the SDK client does (red team presets R5, I2)
+const OUTPUT_SCHEMA_MAX = 65536;
+const outputSchemaShown = (sc) => { try { return canonicalJson(sc).length <= OUTPUT_SCHEMA_MAX; } catch { return false; } };
 // the approval requests kept per held action ID (ActionIds.attach); with that many, a further held execute is refused
 const HELD_REQUESTS_MAX = 16;
+// how long a held or signed action ID is kept after the hold or the signature (a denied one is kept while the process runs)
+const RETIRED_MS = 86_400_000;
 // how long a tools/list answer is trusted before a call that is not refused outright lists the tools again: a schema
 // that changed without a tools/list_changed notification is seen within this window
 export const TOOLS_FRESH_MS = 5000;
@@ -154,90 +160,110 @@ export function shownSchema(sc, depth = 0) {
  */
 export class ActionIds {
   constructor({ now = () => Date.now(), max = 4096 } = {}) { this.m = new Map(); this.now = now; this.max = max; }
-  static key(upstream, tool, id) { return `${upstream}\n${tool}\n${id}`; }
   /**
-   * Arms action `id` for one execute without the owner. An ID this gateway already held for the owner, saw denied or sent
-   * to the upstream is never armed again by a later prepare that names the same ID (an upstream with deterministic or
-   * idempotent IDs: red team presets R4, L2): it keeps that state, and false is returned.
+   * One record per upstream and action ID, for every execute tool of the upstream (red team presets R5, M1: the record was
+   * per execute tool, so a second execute tool of the same prepare signed an ID the owner denied through the first). The
+   * record names the execute tools that may take it (`tools`); held, denied and signed apply to all of them. `tool` is
+   * kept in the signatures for the callers; only issue, peek and take read it.
+   */
+  static key(upstream, id) { return `${upstream}\n${id}`; }
+  get(upstream, id) { return this.m.get(ActionIds.key(upstream, id)); }
+  static retired(x) { return Boolean(x?.held || x?.used || x?.denied); }
+  /**
+   * Arms action `id` for one execute, without the owner, by the execute tool(s) `tool` (a name or a list). An ID this
+   * gateway already held for the owner, saw denied or sent to the upstream is never armed again by a later prepare that
+   * names the same ID (an upstream with deterministic or idempotent IDs: R4, L2): it keeps that state, and false is
+   * returned. At the cap (max records) the oldest fresh record is dropped; a retired one never is before it expires (R5,
+   * L2: 4096 newer prepares pushed a denied ID out, and the same ID was then armed again). With only retired records left,
+   * false is returned: that execute waits for the owner.
    */
   issue(upstream, tool, id, decision, ttlSec = EXECUTE_TTL_DEFAULT_SEC) {
     const t = this.now();
-    const k = ActionIds.key(upstream, tool, id);
+    const k = ActionIds.key(upstream, id);
     const was = this.m.get(k);
-    if (was && (was.held || was.used || was.denied)) return false;
+    if (ActionIds.retired(was)) return false;
     for (const [kk, x] of this.m) if (x.expires <= t) this.m.delete(kk);
     this.m.delete(k);
-    while (this.m.size >= this.max) this.m.delete(this.m.keys().next().value);
-    this.m.set(k, { ...decision, issuedAt: t, expires: t + ttlSec * 1000, used: false });
+    while (this.m.size >= this.max) {
+      let victim = null;
+      for (const [kk, x] of this.m) if (!ActionIds.retired(x)) { victim = kk; break; }
+      if (victim == null) return false;
+      this.m.delete(victim);
+    }
+    this.m.set(k, { ...decision, tools: new Set(Array.isArray(tool) ? tool : [tool]), issuedAt: t, expires: t + ttlSec * 1000, used: false });
     return true;
   }
-  /** Takes action `id` for one execute call: { ok: true, decision } once; else { ok: false, why: unknown|denied|used|held|expired }. */
-  take(upstream, tool, id) {
-    const x = this.m.get(ActionIds.key(upstream, tool, id));
-    if (!x) return { ok: false, why: 'unknown' };
-    if (x.denied) return { ok: false, why: 'denied', decision: x };
-    if (x.used) return { ok: false, why: 'used', decision: x };
-    if (x.held) return { ok: false, why: 'held', decision: x };
-    if (x.expires <= this.now()) { this.m.delete(ActionIds.key(upstream, tool, id)); return { ok: false, why: 'expired', decision: x }; }
-    x.used = true;
-    return { ok: true, decision: x };
-  }
-  /** What take would answer now, without taking the ID: the brakes are read before an ID is used (red team presets R2, M1). */
+  /** What take would answer now, without taking the ID (the brakes are read before an ID is used: R2, M1). */
   peek(upstream, tool, id) {
-    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    const x = this.get(upstream, id);
     if (!x) return { ok: false, why: 'unknown' };
     if (x.denied) return { ok: false, why: 'denied', decision: x };
     if (x.used) return { ok: false, why: 'used', decision: x };
     if (x.held) return { ok: false, why: 'held', decision: x };
+    if (!x.tools?.has(tool)) return { ok: false, why: 'unknown' };
     if (x.expires <= this.now()) return { ok: false, why: 'expired', decision: x };
     return { ok: true, decision: x };
   }
+  /** Takes action `id` for one execute call of `tool`: { ok: true, decision } once; else { ok: false, why: unknown|denied|used|held|expired }. */
+  take(upstream, tool, id) {
+    const p = this.peek(upstream, tool, id);
+    if (!p.ok) { if (p.why === 'expired') this.m.delete(ActionIds.key(upstream, id)); return p; }
+    const prev = p.decision.expires;
+    this.markUsed(upstream, tool, id);
+    p.decision.unusedExpires = prev;
+    return p;
+  }
   /**
-   * Retires the shortcut of action `id`: its execute was held for the owner (red team presets R3, M1). From then on only
-   * the owner's decision on that request signs it; kept a day so a denied request stays denied after the TTL.
+   * Retires the shortcut of action `id`: its execute was held for the owner (R3, M1). From then on only the owner's
+   * decision on that request signs it, through any execute tool; kept RETIRED_MS (a day) after the hold.
    */
   hold(upstream, tool, id) {
-    const x = this.m.get(ActionIds.key(upstream, tool, id));
-    if (x) { x.held = true; x.expires = Math.max(x.expires, this.now() + 86_400_000); }
+    const x = this.get(upstream, id);
+    if (x) { x.held = true; x.expires = Math.max(x.expires, this.now() + RETIRED_MS); }
   }
   /**
    * The approval request a held execute of action `id` created. Every request made for the action is kept (at most
-   * HELD_REQUESTS_MAX): a deny of any of them is the owner's answer for the action (red team presets R4, L1).
+   * HELD_REQUESTS_MAX): a deny of any of them is the owner's answer for the action (R4, L1).
    */
   attach(upstream, tool, id, approvalId) {
-    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    const x = this.get(upstream, id);
     if (!x?.held) return;
     x.heldApproval = approvalId;
     x.heldApprovals = [...new Set([...(x.heldApprovals ?? []), approvalId])].slice(-HELD_REQUESTS_MAX);
   }
-  /** Marks action `id` denied by the owner: refused on every later execute, never armed again (red team presets R4, L1). */
+  /** Marks action `id` denied by the owner: refused on every later execute, never armed again, for as long as this gateway process runs (R4, L1; R5, L2). */
   deny(upstream, tool, id, approvalId = null) {
-    const x = this.m.get(ActionIds.key(upstream, tool, id));
-    if (x) { x.denied = true; x.held = true; x.deniedBy = approvalId ?? x.deniedBy ?? null; x.expires = Math.max(x.expires, this.now() + 86_400_000); }
+    const x = this.get(upstream, id);
+    if (x) { x.denied = true; x.held = true; x.deniedBy = approvalId ?? x.deniedBy ?? null; x.expires = Infinity; }
   }
   /**
    * Starts the owner's decision for held action `id`: until the returned function is called, a concurrent execute of the
-   * same ID waits for it (`inflight`) and then reads the request it made, so one action has one pending request (red team
-   * presets R4, L1: four concurrent held executes made four requests, and a deny of one left three).
+   * same ID waits for it (`inflight`) and then reads the request it made, so one action has one pending request (R4, L1).
    */
   begin(upstream, tool, id) {
-    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    const x = this.get(upstream, id);
     if (!x || x.inflight) return () => {};
     let done;
     x.inflight = new Promise((r) => { done = r; });
     return () => { x.inflight = null; done(); };
   }
-  /** Marks action `id` signed: an execute of it was forwarded (red team presets R3, M1: never a second time). Kept a day. */
-  markUsed(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) { x.used = true; x.expires = Math.max(x.expires, this.now() + 86_400_000); } }
+  /**
+   * Marks action `id` signed: an execute of it was forwarded (R3, M1: never a second time, by any execute tool). Kept
+   * RETIRED_MS (a day) after the signature. An ID the gateway did not issue (the owner approved it) gets a record too.
+   */
+  markUsed(upstream, tool, id) {
+    const t = this.now();
+    const k = ActionIds.key(upstream, id);
+    const x = this.m.get(k);
+    if (x) { x.used = true; x.expires = Math.max(x.expires, t + RETIRED_MS); return; }
+    this.m.set(k, { tool: null, tools: new Set(), issuedAt: t, expires: t + RETIRED_MS, used: true });
+  }
   /** Gives back an ID whose execute call was never written to the upstream (not connected). */
-  restore(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) x.used = false; }
+  restore(upstream, tool, id) {
+    const x = this.get(upstream, id);
+    if (x && !x.denied && !x.held) { x.used = false; if (x.unusedExpires != null) x.expires = x.unusedExpires; }
+  }
 }
-/**
- * The action ID a prepare answer names at `path` (its structuredContent, or a JSON object as its first content block), or
- * null when none or more than one distinct ID is named there (an answer that names two is not one the gateway can bind).
- * Only the first block is read: a later block may echo text the agent wrote, or name another pending action (red team
- * presets R2, I1)
- */
 export function resultActionId(result, path) {
   if (!result || typeof result !== 'object' || result.isError) return null;
   const objs = [];
@@ -336,7 +362,10 @@ export class UpstreamConn {
     let cursor;
     const at = Date.now();
     for (let i = 0; i < 20; i++) {
-      const r = await this.client.listTools(cursor ? { cursor } : undefined, { timeout: CONNECT_TIMEOUT_MS });
+      // a plain request, not client.listTools: that compiles an AJV validator for every outputSchema on every list, which
+      // blocks the event loop (seconds for a few large schemas) and throws on a deep one, taking the upstream down (red
+      // team presets R5, I2). The gateway never validates upstream answers against it (call() is a plain request too)
+      const r = await this.client.request({ method: 'tools/list', params: cursor ? { cursor } : {} }, ListToolsResultSchema, { timeout: CONNECT_TIMEOUT_MS });
       out.push(...(r.tools ?? []));
       cursor = r.nextCursor;
       if (!cursor) break;
@@ -426,7 +455,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
         const { title: aTitle, ...annotations } = t.annotations && typeof t.annotations === 'object' ? t.annotations : {};
         tools.push({
           name: exposedName(c.name, t.name), ...(t.title && { title: `${c.name}: ${upstreamText(t.title, 120)}` }), description: desc,
-          inputSchema: shownSchema(t.inputSchema ?? { type: 'object' }), ...(t.outputSchema && { outputSchema: shownSchema(t.outputSchema) }),
+          inputSchema: shownSchema(t.inputSchema ?? { type: 'object' }), ...(t.outputSchema && outputSchemaShown(t.outputSchema) && { outputSchema: shownSchema(t.outputSchema) }),
           // the annotation the agent sees matches what Leeway does, never the upstream's claim about a money tool
           annotations: { ...annotations, ...(aTitle != null && { title: `${c.name}: ${upstreamText(aTitle, 120)}` }), readOnlyHint: k.class === 'read' },
         });
@@ -526,46 +555,53 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     // the call's only argument: forwarded, once. Anything else is decided below like a hold, the reason named
     let execWhy = null, heldId = null;
     if (k.class === 'execute') {
-      const bad = k.drift ? `its input schema ${k.drift.current && !k.drift.pinned ? 'is not pinned' : 'changed since the owner pinned it'}` : executeArgsProblem(k.spec, args) ?? executeSchemaProblem(conn.entry, tool, k.spec, listed);
-      const id = bad ? null : args[k.spec.id_path];
+      const refuseDenied = (ap) => {
+        log(`${tag}: refused (the owner denied signing this action${ap ? `, approval ${ap}` : ''})`);
+        return failResult({ leeway: 'blocked', reason: `the owner denied signing this action${ap ? ` (approval ${ap})` : ''} while it was held for them: it is not signed, now or later, and no new request is made for it; nothing was forwarded` });
+      };
+      // the action ID the call names, read before anything else (red team presets R5, L1): a denied ID stays refused in any
+      // call shape (another argument, a drifted schema, another execute tool), and a held or signed one says so
+      const id = typeof args[k.spec.id_path] === 'string' && args[k.spec.id_path] ? args[k.spec.id_path] : null;
       // a held action whose owner request is being made by a concurrent call: wait for that call, then read its request
-      // (one action, one pending request: red team presets R4, L1)
-      let seen = bad ? null : actionIds.peek(conn.name, tool, id);
+      // (one action, one pending request: R4, L1)
+      let seen = id != null ? actionIds.peek(conn.name, tool, id) : null;
       for (let i = 0; seen?.why === 'held' && seen.decision.inflight; i++) {
         if (i >= 64) return failResult({ leeway: 'blocked', reason: 'another call of this action ID is being decided: try again; nothing was forwarded' });
         await seen.decision.inflight;
         seen = actionIds.peek(conn.name, tool, id);
       }
-      // the owner's brakes as they are now (red team presets R2, M1): a radar pause, an agent disabled, a policy-file rule or
-      // a list entry added, a ledger that stops spending, since the prepare was decided. Read before the ID is taken (no
-      // await in between)
-      const brakes = seen?.ok ? brakesNow(seen.decision) : null;
-      const refuseDenied = (ap) => {
-        log(`${tag}: refused (the owner denied signing this action${ap ? `, approval ${ap}` : ''})`);
-        return failResult({ leeway: 'blocked', reason: `the owner denied signing this action${ap ? ` (approval ${ap})` : ''} while it was held for them: it is not signed, now or later, and no new request is made for it; nothing was forwarded` });
-      };
-      if (bad) execWhy = bad;
-      else if (seen?.why === 'denied') return refuseDenied(seen.decision.deniedBy);
-      else if (seen?.why === 'held') {
-        // held for the owner before (red team presets R3, M1): only the owner's decision signs it. A deny of any request made
-        // for the action is final, on every later call (R4, L1); a pending one is the same request; an approved one is used
-        // below (approvedFor or the _meta id)
-        const aps = seen.decision.heldApprovals ?? (seen.decision.heldApproval ? [seen.decision.heldApproval] : []);
-        const recs = aps.map((x) => [x, typeof A.getApprovalRecord === 'function' ? A.getApprovalRecord(x) : null]);
-        const denied = recs.find(([, r]) => r?.status === 'denied');
-        if (denied) { actionIds.deny(conn.name, tool, id, denied[0]); return refuseDenied(denied[0]); }
-        const pending = recs.find(([, r]) => r?.status === 'pending');
+      if (seen?.why === 'denied') return refuseDenied(seen.decision.deniedBy);
+      // held for the owner before (R3, M1): a deny of any request made for the action is final, on every later call (R4, L1)
+      const aps = seen?.why === 'held' ? seen.decision.heldApprovals ?? (seen.decision.heldApproval ? [seen.decision.heldApproval] : []) : [];
+      const recs = aps.map((x) => [x, typeof A.getApprovalRecord === 'function' ? A.getApprovalRecord(x) : null]);
+      const denied = recs.find(([, r]) => r?.status === 'denied');
+      if (denied) { actionIds.deny(conn.name, tool, id, denied[0]); return refuseDenied(denied[0]); }
+      const bad = k.drift ? `its input schema ${k.drift.current && !k.drift.pinned ? 'is not pinned' : 'changed since the owner pinned it'}` : executeArgsProblem(k.spec, args) ?? executeSchemaProblem(conn.entry, tool, k.spec, listed);
+      // the owner's brakes as they are now (R2, M1): a radar pause, an agent disabled, a policy-file rule or a list entry
+      // added, a ledger that stops spending, since the prepare was decided. Read before the ID is taken (no await in between)
+      const brakes = !bad && seen?.ok ? brakesNow(seen.decision) : null;
+      const pending = recs.find(([, r]) => r?.status === 'pending');
+      const tooMany = () => failResult({ leeway: 'blocked', reason: `this action ID was held for the owner and ${aps.length} requests were made for it already: prepare the action again; nothing was forwarded` });
+      if (bad) {
+        if (seen?.why === 'held' && !pending && aps.length >= HELD_REQUESTS_MAX) return tooMany();
+        // the shortcut does not apply; the request names what the gateway knows of the ID, and a held one stays bound to it
+        const known = seen?.why === 'held' ? `; this action ID was held for the owner before${pending ? ` (approval ${pending[0]} is still waiting)` : ''}: only the owner's decision signs it` : seen?.why === 'used' ? `; this action ID was signed through the gateway already (prepared by ${seen.decision.tool ?? 'a call the owner approved'})` : '';
+        execWhy = `${bad}${known}`;
+        if (seen?.why === 'held') heldId = id;
+      } else if (seen?.why === 'held') {
+        // only the owner's decision signs it: a pending request is the same request; an approved one is used below
+        // (approvedFor or the _meta id)
         if (pending && !approvalIdMeta) {
           log(`${tag}: still waiting for the owner (${pending[0]})`);
           return failResult({ leeway: 'needs_approval', approval_id: pending[0], reasons: [`${conn.name}/${tool}: this action was held for the owner, and approval ${pending[0]} is still waiting for their decision; only that decision signs it`], next: howNext(name, pending[0]) });
         }
-        if (aps.length >= HELD_REQUESTS_MAX) return failResult({ leeway: 'blocked', reason: `this action ID was held for the owner and ${aps.length} requests were made for it already: prepare the action again; nothing was forwarded` });
+        if (aps.length >= HELD_REQUESTS_MAX) return tooMany();
         const ap = aps[aps.length - 1] ?? null, rec = recs[recs.length - 1]?.[1] ?? null;
         heldId = id;
         execWhy = `this action ID was held for the owner${ap ? ` (approval ${ap}${rec ? `, ${rec.status}` : ''})` : ''}: only the owner's decision signs it`;
       } else if (brakes) {
-        // the shortcut is retired now: the owner sees a request for this signature, and their decision is the only way
-        // left to sign it (a deny is final, a brake that lifts does not re-open the shortcut: red team presets R3, M1)
+        // the shortcut is retired now, for every execute tool: the owner sees a request for this signature, and their
+        // decision is the only way left to sign it (a deny is final, a brake that lifts does not re-open the shortcut: R3, M1)
         actionIds.hold(conn.name, tool, id);
         heldId = id;
         execWhy = brakes;
@@ -582,10 +618,9 @@ export async function createGateway({ upstreams, agent = null, env = process.env
             return failResult({ leeway: e?.notSent ? 'upstream_refused' : 'outcome_unknown', reason: `upstream ${conn.name}: ${e instanceof McpError ? `error ${e.code}` : errLine(e)}${e?.notSent ? '; the tool did not run' : '; the action may have been signed: check the upstream before retrying'}` });
           }
         }
-        execWhy = t.why === 'used' ? `this action ID was signed through the gateway already (prepared by ${t.decision.tool})` : t.why === 'expired' ? `this action ID was prepared by ${t.decision.tool} more than ${Math.round((t.decision.expires - t.decision.issuedAt) / 1000)}s ago (ttl_sec)` : 'no call the gateway decided returned this action ID (prepared outside the gateway, by another agent, or before the gateway restarted)';
+        execWhy = t.why === 'used' ? `this action ID was signed through the gateway already (prepared by ${t.decision.tool ?? 'a call the owner approved'})` : t.why === 'expired' ? `this action ID was prepared by ${t.decision.tool} more than ${Math.round((t.decision.expires - t.decision.issuedAt) / 1000)}s ago (ttl_sec)` : 'no call the gateway decided returned this action ID for this tool (prepared outside the gateway, by another agent, or before the gateway restarted)';
       }
     }
-
     // spend or unmapped: decide, then forward, at most once per idempotency key
     let digest;
     try { digest = argsDigest(args); } catch (e) { return failResult({ leeway: 'blocked', reason: `the arguments cannot be read (${errLine(e)}); nothing was forwarded` }); }
@@ -669,7 +704,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       // the mapping reads a field the listed schema does not declare: written for another schema, so the server's own field
       // for it (a share quantity, a slippage) is read by nobody (red team presets R1, M1)
       // the schema declares an order-size field the mapping does not read (red team presets R2, L2)
-      const missing = mappingFieldProblems(k.spec, listed?.inputSchema);
+      const missing = mappingFieldProblems(k.spec, listed?.inputSchema, presetFor(conn.entry)?.inputs?.[tool] ?? null);
       if (missing.length) forced.push(`${conn.name}/${tool}: ${fieldProblemsText(missing, (x) => shown(x, 60))}; a human decides each call until the mapping is fixed`);
       if (k.drift) forced.push(`${conn.name}/${tool}: ${k.drift.current && !k.drift.pinned ? 'its input schema is not pinned (it was not listed when the entry was pinned, or `presets apply` left it unpinned because it declares fields the preset does not document)' : `its input schema changed since the owner pinned it (${k.drift.current ? 'the upstream lists a different schema' : 'the upstream no longer lists this tool'})`}; a human decides each call until the owner re-pins it (leeway-mcp upstream test ${conn.name} --accept-schema)`);
       // arguments the (pinned) input schema does not declare: the mapping never read them, the upstream may act on them
@@ -785,19 +820,24 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     // later call signs it again, whatever the upstream does with a second one (red team presets R3, M1)
     if (k.class === 'execute' && outcome !== 'not_run') {
       const xid = args?.[k.spec?.id_path];
-      if (typeof xid === 'string') actionIds.markUsed(conn.name, tool, xid);
+      if (typeof xid === 'string' && ACTION_ID_RE.test(xid)) actionIds.markUsed(conn.name, tool, xid);
     }
     // a decided call of a prepare tool (`issued_by` of an execute tool): the action ID its answer names may be signed once,
     // bound to this decision (red team presets R1, H1). Never logged: an ID is part of the answer
     if (outcome === 'ok' && k.class !== 'execute') {
+      // one record per action ID, shared by every execute tool this prepare feeds (red team presets R5, M1)
+      const byId = new Map();
       for (const [et, es] of Object.entries(conn.entry.tools ?? {})) {
         if (es?.class !== 'execute' || !Array.isArray(es.issued_by) || !es.issued_by.includes(tool)) continue;
         const id = resultActionId(result, es.result_id_path);
-        if (id) {
-          const armed = actionIds.issue(conn.name, et, id, { tool, argsSha256: digest, decidedBy: g.approvedBy ?? 'policy', approval: g.approval ?? null, counterparty, parties, action }, es.ttl_sec ?? EXECUTE_TTL_DEFAULT_SEC);
-          log(armed ? `${tag}: its action may be signed once by ${et}` : `${tag}: its answer names an action ID held for the owner, denied or signed before: ${et} of it waits for the owner (or stays refused)`);
-        }
-        else log(`${tag}: its answer names no single action ID at ${es.result_id_path}: ${et} of it will wait for the owner`);
+        if (!id) { log(`${tag}: its answer names no single action ID at ${es.result_id_path}: ${et} of it will wait for the owner`); continue; }
+        const b = byId.get(id) ?? { tools: [], ttl: Infinity };
+        b.tools.push(et); b.ttl = Math.min(b.ttl, es.ttl_sec ?? EXECUTE_TTL_DEFAULT_SEC);
+        byId.set(id, b);
+      }
+      for (const [id, b] of byId) {
+        const armed = actionIds.issue(conn.name, b.tools, id, { tool, argsSha256: digest, decidedBy: g.approvedBy ?? 'policy', approval: g.approval ?? null, counterparty, parties, action }, b.ttl);
+        log(armed ? `${tag}: its action may be signed once by ${b.tools.join(' or ')}` : `${tag}: its answer names an action ID held for the owner, denied or signed before (or the gateway keeps as many as it can): ${b.tools.join(', ')} of it waits for the owner (or stays refused)`);
       }
     }
     log(`${tag}${ex?.ok ? ` ${ex.amount} ${ex.asset}` : ''}: forwarded (${g.approvedBy ?? 'policy'}), ${outcome === 'ok' ? 'answered' : outcome.replace('_', ' ')}`);
@@ -853,10 +893,10 @@ export async function testUpstream(entry, { env = process.env } = {}) {
     const missingFields = {};
     for (const [n, sp] of Object.entries(entry.tools ?? {})) {
       const t = sp?.class === 'spend' || sp?.class === 'execute' ? c.tools.find((x) => x.name === n) : null;
-      const m = t ? mappingFieldProblems(sp, t.inputSchema) : [];
+      const m = t ? mappingFieldProblems(sp, t.inputSchema, preset?.inputs?.[n] ?? null) : [];
       if (m.length) missingFields[n] = { fields: m, declared: Object.keys(t.inputSchema?.properties ?? {}).slice(0, 24).map(toolNameShown) };
-      // a size field named in the ERROR is not named again in the note on unread fields
-      const sized = new Set(m.filter((f) => f.role === 'unread_size').map((f) => toolNameShown(f.path)));
+      // a field named in the ERROR is not named again in the note on unread fields
+      const sized = new Set(m.filter((f) => f.role === 'unread_size' || f.role === 'unread').map((f) => toolNameShown(f.path)));
       if (sized.size && unread[n] && !unread[n].documented) {
         unread[n].fields = unread[n].fields.filter((f) => !sized.has(f));
         if (!unread[n].fields.length) delete unread[n];

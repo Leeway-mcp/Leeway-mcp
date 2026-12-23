@@ -29,7 +29,7 @@ delete process.env.LEEWAY_OWNER_PUBKEY;
 const U = await import('../src/upstreams.js');
 
 /* ---------------- part 1: mapping, classification, argument reading ---------------- */
-const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network' };
+const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network', unread_ok: ['memo'] };
 const good = { version: 1, upstreams: [{ name: 'wallet', command: 'node', args: ['x.js'], env_from: ['SOME_KEY'], tools: { get_balance: { class: 'read' }, send_payment: SPEND, danger: { class: 'deny' } } }] };
 check('a valid upstreams file parses', U.parseUpstreams(JSON.stringify(good)).errors.length === 0, U.parseUpstreams(JSON.stringify(good)).errors.join('; '));
 const bad = (mut, re, label) => {
