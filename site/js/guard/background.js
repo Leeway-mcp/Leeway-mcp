@@ -386,6 +386,32 @@ async function legacyTypedData(p, list, chain) {
   return withScreening(r, screenPayload(list)?.sanctioned ?? []);
 }
 
+/**
+ * A wallet_sendCalls batch in which some calls deploy a contract (no `to`): the other calls are analysed as a batch of
+ * their own (decoding, screening, look-alike, simulation in order), the rows are numbered as in the request, each
+ * deployment gets its own "Review carefully" row, and the card is at least "Review carefully".
+ */
+async function batchWithDeployments(p, chain, list, deploys) {
+  const keep = list.map((_, i) => i).filter((i) => !deploys.includes(i));
+  const rest = keep.map((i) => list[i]);
+  let r;
+  try { r = await analyzeCalls(p, chain, rest, true); } catch (e) {
+    // analyzeCalls throws only when the simulation failed and no local check found anything: say so, stay at Review
+    r = { verdict: 'REVIEW', kind: 'tx', chain, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e?.message || e}` }], calls: rest.map((_, i) => ({ index: i + 1, ref: String(i + 1), label: 'call', verdict: 'REVIEW' })) };
+  }
+  const at = (n) => String(keep[Number(n) - 1] + 1);
+  const rows = (r.calls || []).map((c) => ({ ...c, index: Number(at(c.index)), ref: String(c.ref).replace(/^\d+/, at) }));
+  for (const i of deploys) rows.push({ index: i + 1, ref: String(i + 1), label: 'contract deployment', verdict: 'REVIEW', note: 'deploys a new contract: Guard does not read its code' });
+  rows.sort((a, b) => a.index - b.index); // stable: a call's own rows stay in order
+  const n = deploys.length;
+  return {
+    ...r, verdict: worst(r.verdict, 'REVIEW'), calls: rows,
+    method: `wallet_sendCalls · ${plural(list.length, 'call')}${p.atomic === true ? ' · atomic' : ''}`,
+    warnings: [{ severity: 'medium', message: `${n === 1 ? `call ${deploys[0] + 1} deploys` : `calls ${deploys.map((i) => i + 1).join(', ')} deploy`} a new contract: Guard does not read its code, and the other calls were simulated without it` }, ...(r.warnings || [])],
+    summary: !r.summary || /^A batch of /.test(r.summary) ? `A batch of ${plural(list.length, 'call')} with ${plural(n, 'contract deployment')}. The other calls are checked one by one; the verdict is the worst of them, at least Review carefully.` : r.summary,
+  };
+}
+
 async function analyze(p) {
   const chain = chainName(p.chainId);
   // EIP-7702: a transaction with an authorizationList or type 0x4 hands the account to the delegate. Checked on every
@@ -413,7 +439,12 @@ async function analyze(p) {
     const list = p.kind === 'tx' ? [{ ...(p.tx || {}), from: p.tx?.from || p.from }] : (Array.isArray(p.calls) ? p.calls.map((c) => ({ ...c, from: p.from })) : []);
     if (!list.length) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'wallet_sendCalls · empty batch', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'the batch contains no calls' }] };
     if (list.length > 25) return { verdict: 'REVIEW', kind: 'tx', chain, method: `wallet_sendCalls · ${list.length} calls`, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `the batch has ${list.length} calls, too many to check one by one: read each call in your wallet` }] };
-    if (list.some((tx) => !tx?.to)) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'contract deployment', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'this transaction deploys a new contract' }] };
+    const deploys = list.map((tx, i) => (tx?.to ? -1 : i)).filter((i) => i >= 0);
+    // a contract deployment (no `to`): its code is not read, but its init code is screened. Inside a batch every other
+    // call is still checked on its own (a deployment never hides them)
+    const initHits = deploys.flatMap((i) => screenPayload(String(list[i]?.data || list[i]?.input || ''))?.sanctioned ?? []);
+    if (deploys.length === list.length) return withScreening({ verdict: 'REVIEW', kind: 'tx', chain, method: list.length > 1 ? `wallet_sendCalls · ${plural(list.length, 'contract deployment')}` : 'contract deployment', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: list.length > 1 ? 'every call in this batch deploys a new contract' : 'this transaction deploys a new contract' }] }, initHits);
+    if (deploys.length) return withScreening(await batchWithDeployments(p, chain, list, deploys), initHits);
     return analyzeCalls(p, chain, list, p.kind === 'batch');
   }
   if (p.kind === 'typed') {

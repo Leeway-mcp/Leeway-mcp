@@ -115,5 +115,25 @@ console.log('\n2. eth_signTypedData and eth_signTypedData_v1');
   check('the unversioned eth_signTypedData with a v4 permit to a plain wallet → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
 }
 
+/* ---------- 3. a batch with a deployment still checks every other call (report 42) ---------- */
+console.log('\n3. wallet_sendCalls with a contract deployment');
+const LISTED = (await import('../lib/sanctions-list.js')).SANCTIONS.addresses[0];
+{
+  const DEPLOY = { to: null, data: '0x6080604052348015600f57600080fd5b50', value: '0x0' };
+  const transfer = (to, amount) => ({ to: USDC, data: '0xa9059cbb' + pad(to) + num(amount), value: '0x0' });
+  const approve = (spender) => ({ to: USDC, data: '0x095ea7b3' + pad(spender) + 'f'.repeat(64), value: '0x0' });
+  const batch = (calls) => analyze({ kind: 'batch', method: 'wallet_sendCalls', calls });
+  let r = await batch([DEPLOY, transfer(LISTED, 5_000_000)]);
+  check('[deploy, transfer to a sanctioned address] → Do not sign, the transfer is row 2', r.verdict === 'DO_NOT_SIGN' && r.calls?.find((c) => c.ref === '2')?.note === 'names a sanctioned address' && r.calls?.find((c) => c.ref === '1')?.label === 'contract deployment', brief(r) + JSON.stringify(r.calls));
+  r = await batch([DEPLOY, approve(ATTACKER)]);
+  check('[deploy, unlimited approve to a plain wallet] → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
+  r = await batch([transfer(FROM, 1), DEPLOY, transfer(FROM, 2)]);
+  check('[transfer, deploy, transfer] → at least Review carefully, method "wallet_sendCalls · 3 calls", rows 1, 2, 3 in order, a deployment warning', r.verdict === 'REVIEW' && r.method === 'wallet_sendCalls · 3 calls' && r.calls.filter((c) => !c.inner && !c.step).map((c) => c.ref).join(',') === '1,2,3' && r.calls[1].label === 'contract deployment' && /call 2 deploys a new contract/.test(r.warnings[0].message), brief(r) + JSON.stringify(r.calls));
+  r = await batch([{ ...DEPLOY, data: '0x6080' + pad(LISTED) }, transfer(FROM, 1)]);
+  check('a deployment whose init code names a sanctioned address → Do not sign', r.verdict === 'DO_NOT_SIGN', brief(r));
+  r = await analyze({ kind: 'tx', method: 'eth_sendTransaction', tx: { from: FROM, data: DEPLOY.data } });
+  check('a single deployment transaction → Review carefully, "contract deployment" (unchanged)', r.verdict === 'REVIEW' && r.method === 'contract deployment', brief(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
