@@ -174,8 +174,13 @@ export function parseRegistry(text, where = 'LEEWAY_APPROVERS') {
     if (typeof a.id !== 'string' || !APPROVER_ID_RE.test(a.id)) bad('id must be 1-32 characters: a-z, 0-9, "-" or "_", starting with a letter or digit');
     else if (ids.has(a.id)) bad('duplicate id'); else ids.add(a.id);
     if (a.name != null && (typeof a.name !== 'string' || !a.name.trim() || a.name.length > 64 || CTRL.test(a.name))) bad('name must be 1-64 printable characters');
-    if (!parsePublic(a.publicKey)) bad('publicKey must be an Ed25519 public key in canonical form (base64 SPKI DER, as `leeway-mcp approver-key init` prints it)');
-    else if (keys.has(a.publicKey)) bad('two approvers share one public key'); else keys.add(a.publicKey);
+    const pub = parsePublic(a.publicKey);
+    if (!pub) bad('publicKey must be an Ed25519 public key in canonical form (base64 SPKI DER, as `leeway-mcp approver-key init` prints it)');
+    else {
+      // one key, one approver: compared on the key itself, not the text (parsePublic trims it: " KEY" and "KEY" are one key)
+      const k = pub.export({ format: 'der', type: 'spki' }).toString('base64');
+      if (keys.has(k)) bad('two approvers share one public key'); else keys.add(k);
+    }
     if (a.telegram != null) {
       const t = String(a.telegram);
       if (!/^[1-9]\d{0,15}$/.test(t) || (typeof a.telegram !== 'number' && typeof a.telegram !== 'string')) bad('telegram must be the approver\'s numeric Telegram user id (a positive integer)');
