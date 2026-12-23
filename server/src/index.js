@@ -126,7 +126,7 @@ import { startTelegramPolling, notifyOwnerChange, notifyKeyConfirm } from './tel
 import { applyOwnerStateWithTrust, markSeen, ownerTrust, alertDue, noteAlerted, keyTag, probationMayConfirm, probationEffective, trustView, recordLimitsInForce } from './ownertrust.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords } from './ownerstate.js';
+import { evaluateOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -295,6 +295,9 @@ function ownerStateStartup(logRaw) {
   const t = ownerTrustAtStart;
   if (t?.selfDeclared) logf(`NOTE: owner ${t.text}`);
   else if (t?.key && t.basis === 'unconfirmed') logf(`WARNING: owner ${t.text}`);
+  // a key "confirmed (first start)" on a state folder anchored while other owner states of this OS user existed: said at
+  // every start, not only the anchoring one (hands-on review of the release head, P3-3 H2)
+  { let oa = null; try { oa = otherOwnerStatesBefore(ownerEval, t); } catch { /* doctor says why */ } if (oa) logf(`WARNING: ${oa.text}. Fix: ${oa.fix}`); }
   if (t?.confirmable && !t.selfDeclared && !ownerEval.follow) {
     let due = false;
     try { due = alertDue('key_confirm', keyTag(t.key)); } catch { /* the ledger cannot be read: no message */ }

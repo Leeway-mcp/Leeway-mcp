@@ -39,7 +39,7 @@ import { ownerChannels, refusedChannels } from './notify.js';
 import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { listIntents } from './intents.js';
-import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
+import { evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
@@ -846,11 +846,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     for (const w of ev.warnings) warn('owner state', w, 'if you did not reset or upgrade Leeway, see docs/AGENT_PROOF.md');
     // who the owner is, as far as Leeway can tell (1.9.0, ownertrust.js): confirmed, unconfirmed (probation) or self-declared
     { const t = trustNow;
+      const oa = otherOwnerStatesBefore(ev, t);
       if (t.selfDeclared) warn('owner trust', t.text, 'if the agent is not meant to be its own owner, remove LEEWAY_OWNER=self from the MCP client config env');
       // a confirmed key on a state folder whose ledger went backwards (✗ ledger head) is not shown as ✓: a moved or
       // replaced state folder starts "confirmed (first start)" with whatever key is there (hands-on review of the release
       // head, P3-3, H1)
       else if (t.key && t.basis === 'confirmed' && rw.rewound) warn('owner trust', `${t.text}. But the ledger head check fails (✗ ledger head): this state folder went backwards or was replaced, so its first start may not have been yours`, 'if you did not move, restore or replace the state folder, something running as your OS user did, possibly to start over with its own owner key: stop the agent and see docs/AGENT_PROOF.md');
+      // nor on a state folder anchored while this OS user had other owner states (P3-3, H2): an agent that points
+      // LEEWAY_LEDGER or HOME at a new folder gets a key confirmed by that folder's first start
+      else if (t.key && t.basis === 'confirmed' && oa) warn('owner trust', `${t.text}. But ${oa.text}`, oa.fix);
       else if (t.key && t.basis === 'confirmed') ok('owner trust', t.text);
       // what works (hands-on review 1.9.0, P3): only a Telegram owner chat anchored BEFORE the key appeared confirms it; a
       // chat paired now would be bounded like the key, so it is not suggested

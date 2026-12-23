@@ -1151,7 +1151,8 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
 // folders of the home folder in use and of the OS account's own home folder (os.userInfo(), which HOME or USERPROFILE do not
 // change): a fresh anchor while others exist may be the agent pointing Leeway at a new state folder (hands-on review P2-d).
-function otherAnchors() {
+// `before` (ms): only the states anchored before that time (the anchor record's own time)
+function otherAnchors({ before = null } = {}) {
   const homes = new Set([os.homedir()]);
   try { homes.add(os.userInfo().homedir); } catch { /* no passwd entry (a container) */ }
   const mine = new Set(HWM_ON ? anchorFiles(ledgerLog).map((f) => path.basename(f)) : []);
@@ -1164,11 +1165,34 @@ function otherAnchors() {
       try {
         const x = JSON.parse(fs.readFileSync(path.join(d, n), 'utf8'));
         const same = x?.ledger && path.resolve(x.ledger).toLowerCase() === path.resolve(ledgerLog).toLowerCase();
-        if (!same && (x?.host == null || x.host === os.hostname()) && Array.isArray(x?.owner?.records) && x.owner.records.some((r) => r?.kind === 'anchor')) out.add(String(x.ledger ?? n));
+        if (!same && (x?.host == null || x.host === os.hostname()) && Array.isArray(x?.owner?.records) && x.owner.records.some((r) => r?.kind === 'anchor' && (before == null || Date.parse(r.at) < before))) out.add(String(x.ledger ?? n));
       } catch { /* unreadable */ }
     }
   }
   return [...out];
+}
+
+/**
+ * The other owner states of this OS user that were anchored BEFORE this state folder's own anchor, while the owner key in
+ * force is "confirmed (first start)" (hands-on review of the 1.9.0 release head, P3-3 H2; red-team 2, F4): an agent that
+ * points LEEWAY_LEDGER (or HOME) at a new folder and runs setup there gets a key confirmed by that folder's first start.
+ * The anchoring start warns once; this keeps it a start WARNING and a doctor `!` row at every later start while those
+ * other states exist. `ev`: an evaluation (evaluateOwnerState), `trust`: ownertrust.js ownerTrust of its records.
+ * Returns {others, text, fix}, or null (the anchoring start itself, which already warns, included).
+ */
+export function otherOwnerStatesBefore(ev, trust) {
+  if (!ev || ev.anchoredNow || !trust?.key || trust.selfDeclared || trust.basis !== 'confirmed' || trust.via !== 'first-start') return null;
+  const at = Date.parse(ev.anchor?.at ?? '');
+  if (!Number.isFinite(at)) return null;
+  let others = [];
+  try { others = otherAnchors({ before: at }); } catch { return null; }
+  if (!others.length) return null;
+  const list = `${others.slice(0, 3).join(', ')}${others.length > 3 ? ` (+${others.length - 3})` : ''}`;
+  return {
+    others,
+    text: `this state folder (${ledgerLog}) was anchored ${String(ev.anchor.at).slice(0, 16).replace('T', ' ')} UTC, when this OS user already had Leeway owner states anchored for ${list}: its owner key (${trust.fingerprint}) is "confirmed" only by this folder's own first start. If you did not point Leeway at a new state folder (LEEWAY_LEDGER, HOME or USERPROFILE in the MCP client config), something running as your OS user (the agent?) did, possibly to leave the owner's settings behind and start over with its own key`,
+    fix: 'if you moved Leeway to this state folder yourself, nothing to do (this stays a `!` row while the other owner states exist); if you did not, stop the agent, put back the LEEWAY_LEDGER, HOME and USERPROFILE settings of the MCP client config, and see docs/AGENT_PROOF.md',
+  };
 }
 
 /**
