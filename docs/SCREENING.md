@@ -113,8 +113,14 @@ new recipient: 0x7e7e…7e7e is not known to the owner (never paid with an owner
   left in a router anyone can sweep is anyone's); the
   counterparty, x402 pay-to and confirmed addresses of a spend an owner approval covered, and the counterparty of a spend
   charged to a grant, session or intent mandate (verified ledger only); a counterparty an owner grant or budget session
-  on record names (unsigned ones never), and the recipients, merchants or contract of an intent mandate you approved and
-  the ledger records. **Unlike the look-alike check, a counterparty paid on two days without you is not known here.**
+  on record names (unsigned ones never, and not a grant you revoked or a session you ended), and the recipients,
+  merchants or contract of an intent mandate you approved and the ledger records (not one you ended), or the payees of a
+  portable mandate you signed (1.6.0 preview; not one you revoked). Revoking or ending stops a payee from counting as
+  known **only if nothing was paid to it under that grant, session or mandate yet**: a counterparty paid under a grant,
+  session or mandate is in the ledger and stays known for good, revoked or not. Expiry or a used-up budget does not
+  stop it either, so the payees of an expired grant, session or mandate stay known. With `LEEWAY_NEW_RECIPIENT=deny`,
+  ending a budget session therefore refuses outright a merchant it named that was never paid. **Unlike the look-alike check, a counterparty paid on two days without
+  you is not known here.**
 - **Checked:**
   - the counterparty (a plain transfer's recipient, the decoded payee of a token transfer, the contract called, the x402
     / MPP merchant host);

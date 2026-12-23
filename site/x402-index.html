@@ -110,12 +110,13 @@
                 <th scope="col" data-key="flags" data-type="num"><button type="button">Flags</button></th>
                 <th scope="col" data-key="age" data-type="num"><button type="button">Pay-to age</button></th>
                 <th scope="col" data-key="payers" data-type="num"><button type="button">Payers 24h</button></th>
+                <th scope="col" data-key="statement" data-type="text"><button type="button">Statement</button></th>
               </tr>
             </thead>
-            <tbody id="ixBody"><tr><td colspan="12" class="ix-empty">Loading…</td></tr></tbody>
+            <tbody id="ixBody"><tr><td colspan="13" class="ix-empty">Loading…</td></tr></tbody>
           </table>
         </div>
-        <p class="ix-legend">Last probe: the HTTP status of our latest unpaid GET (“no answer” when none came back). Asks: the first advertised option, in USD for USDC. Pay-to age: Base only; “≥ 30 d” is a lower bound. A dash is unknown.</p>
+        <p class="ix-legend">Last probe: the HTTP status of our latest unpaid GET (“no answer” when none came back). Asks: the first advertised option, in USD for USDC. Pay-to age: Base only; “≥ 30 d” is a lower bound. Statement (preview, available from 1.8.0): the options an endpoint asked for, compared with the merchant statement its domain serves (valid: pay-to and price as the merchant signed; mismatch: they differ; none: no statement served). A dash is unknown.</p>
       </div>
     </section>
 
@@ -130,6 +131,7 @@
             <p><b>Probes.</b> One unpaid GET per endpoint, no payment header, redirects not followed, robots.txt honoured, 2 seconds between requests to one host, a bounded number of endpoints per run. Uptime is the share of probes in the last 7 days that got an HTTP answer below 500. Price changes count changes of the advertised scheme, network, asset or amount between consecutive probes.</p>
             <p><b>Pattern flags.</b> Eight narrow text patterns (for example an instruction to ignore earlier instructions, chat markup, a request for a seed phrase, invisible characters), matched only against the 402 an endpoint itself served, never against a listing someone wrote about it. A flag records the pattern and the field, no text. Wording that reads as a mention (negated, quoted, an example) is skipped. The list is easy to evade: a missing flag says nothing.</p>
             <p><b>Chain facts.</b> Base only, read-only: distinct USDC payers to the pay-to in the last 24 hours, and its age from its USDC balance and nonce 30, 7 and 1 day back. The age is a lower bound or unknown for most addresses; it can make an address look younger than it is, never older. Payer counts can be manufactured, so read them with the age and the history.</p>
+            <p><b>Merchant statements.</b> Preview, available from 1.8.0. A seller can sign which pay-to addresses and which maximum prices it uses per endpoint, and serve that file at <code>/.well-known/leeway-merchant.json</code> on its own domain (<code>leeway-mcp merchant init</code>, then <code>leeway-mcp merchant sign</code>). The probe reads it once per host, through the same guard as every probe, and compares each option an endpoint asked for: <i>valid</i> when pay-to and price are what the merchant signed, <i>mismatch</i> when they differ, <i>none</i> when no statement is served. Facts, not ratings: a statement shows what the merchant signed, not that it is honest, and it is not a certification. A new merchant key on a domain goes to a person for review before the index is published.</p>
             <p><b>Corrections and takedown.</b> If a fact about your endpoint is wrong or you want it removed, write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> or open a GitHub issue with the URL. To opt out of probing, disallow <code>leeway-x402-index</code> in your robots.txt.</p>
             <a class="link-arrow" href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community/x402-index" target="_blank" rel="noopener">Read the method and the code <i>↗</i></a>
           </div>

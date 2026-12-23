@@ -192,12 +192,18 @@ if (process.platform === 'win32') {
   ttyCli(H.env, `${PASS}\n${PASS}\n`, 'owner-key', 'init');
   await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
   craftBad(H);
+  const roBefore = fs.readFileSync(ownerFile(H), 'utf8');
   fs.chmodSync(ownerFile(H), 0o444);
   const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
   const s2 = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
+  // read before the mode is restored: the file the two starts left behind (98f62f75: a rewrite replaced it, mode 600, on Linux and macOS)
+  const roAfter = fs.readFileSync(ownerFile(H), 'utf8');
+  const roMode = fs.statSync(ownerFile(H)).mode;
   fs.chmodSync(ownerFile(H), 0o644);
   const ro = process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() !== 0);
   if (ro) check('a read-only owner state file: two starts both start with the WARNING, and .invalid gets no line (no duplicates)', s.ok && s2.ok && /could not be moved to/.test(s.err) && /could not be moved to/.test(s2.err) && countLines(`${ownerFile(H)}.invalid`) === 0 && s.out[0]?.dailyLimitUsd === 50, `${s.err.slice(-300)} | ${countLines(`${ownerFile(H)}.invalid`)}`);
+  // as root, access(W_OK) succeeds on a 0444 file and the file is rewritten: outside the threat model, skipped like the check above
+  if (ro) check('... and the owner state file keeps its content and stays read-only (review 1.8.0, P4-B)', roAfter === roBefore && roAfter.includes('"dailyLimitUsd":"x"') && (roMode & 0o222) === 0, `mode ${(roMode & 0o777).toString(8)}, content ${roAfter === roBefore ? 'unchanged' : 'changed'}`);
   const s3 = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
   check('... once writable again, the next start moves it, once', s3.ok && countLines(`${ownerFile(H)}.invalid`) === 1 && !fs.readFileSync(ownerFile(H), 'utf8').includes('"dailyLimitUsd":"x"'), s3.err.slice(-300));
 }

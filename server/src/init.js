@@ -73,6 +73,8 @@ export function clientSnippets({ file = DEFAULT_CONFIG_FILE, env: extra = {} } =
  * @param {{sessionMaxHours: number, maxUsd: number, grantMaxUsdSetting?: string|null}} [io.limits]  the running server's session limits and its LEEWAY_GRANT_MAX_USD setting, for the session questions
  * @param {(token: string, chatId: string, text: string) => Promise<void>} [io.sendTelegram]
  * @param {{configured: () => boolean, publicKey: () => string|null, source?: () => string, init: () => Promise<{publicKey: string, file: string}>}} [io.ownerKey]
+ * @param {boolean} [io.ownerKeyAlways]                                      `setup`: offer the owner key for every profile, readonly too
+ * @param {boolean} [io.fromSetup]                                           `setup` runs the wizard (it writes the client configs itself)
  * @returns {Promise<{written: boolean, file: string, values?: Record<string,string>, clientEnv?: Record<string,string>, snippets?: object}>}
  */
 export async function runWizard(io) {
@@ -197,8 +199,11 @@ export async function runWizard(io) {
 
   // 5. owner key
   out('\n5/7 Owner key: approvals and grants count only when signed by you, not by any process on this machine.');
-  if (canSpend) out('  Without one, anything running as your OS user, including the agent, could approve and grant, so Leeway refuses approve, grant and session start (Telegram buttons still work). Create it yourself, before the agent gets a shell here.');
-  if (!canSpend) out('  readonly: skipped.');
+  // `setup` (1.9.0, setup.js) creates the owner key whatever the profile: whoever creates it first is the owner, and a
+  // readonly install that is widened later must not leave that race to the agent
+  const keyStep = canSpend || Boolean(io.ownerKeyAlways);
+  if (keyStep) out('  Without one, anything running as your OS user, including the agent, could approve and grant, so Leeway refuses approve, grant and session start (Telegram buttons still work). Create it yourself, before the agent gets a shell here.');
+  if (!keyStep) out('  readonly: skipped.');
   else if (ownerKey?.configured()) {
     const pk = ownerKey.publicKey();
     out(`  An owner key is configured, read from ${ownerKey.source ? ownerKey.source() : 'the owner key file'}.`);
@@ -276,7 +281,8 @@ export async function runWizard(io) {
   out('\nAdd Leeway to your MCP client:');
   for (const [client, sn] of Object.entries(snippets)) out(`\n${client} · ${sn.where}\n${sn.text}`);
   out('\nKeep the client config private (it can hold your bot token). If your agent has a shell, run the server as a separate OS user or in the Docker-isolated mode (docs/ISOLATION.md).');
-  if (canSpend && !pin && !ownerKey?.configured()) out('No owner key yet: anything running as your OS user, including the agent, can approve and grant. Leeway refuses approve, grant and session start until you run `npx -y leeway-mcp owner-key init` in your own terminal.');
+  if (keyStep && !pin && !ownerKey?.configured()) out('No owner key yet: anything running as your OS user, including the agent, can approve and grant. Leeway refuses approve, grant and session start until you create one in your own terminal: `npx -y leeway-mcp setup` (or `npx -y leeway-mcp owner-key init`).');
+  if (!io.fromSetup) out('To have these settings written into your MCP client configs for you (a diff and a question per file, a backup of each): run `npx -y leeway-mcp setup` yourself, in your own terminal.');
   out('Then check everything with `npx -y leeway-mcp doctor`.');
   if (canSpend) out('Create the agent wallet with `npx -y leeway-mcp init-wallet` and fund it with a small amount (testnet first).');
   const started = session ? await startSessionStep({ session, out, yes, io, signed: Boolean(pin) || Boolean(ownerKey?.configured?.()) }) : null;

@@ -12,6 +12,7 @@
 // Node built-ins and the embedded word list only: the scan loads no npm package (test/early-dispatch.js checks it), so
 // the GitHub Action can run it from the pinned tarball without installing any dependency.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { BIP39_ENGLISH as english } from './bip39-english.js';
 
@@ -677,22 +678,126 @@ const bareName = (t) => String(t).replace(/^((?:@[^/]+\/)?[^@]+)@.*$/, '$1');
 
 // Every tool name Leeway itself can register (profiles.js KNOWN_TOOLS; test/scan.js checks the two lists are equal).
 // An auto-approved Leeway tool still goes through Leeway's limits; any other auto-approved payment tool does not.
-export const LEEWAY_TOOL_NAMES = new Set(['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'policy_explain', 'x402_quote', 'spending_report', 'my_budget', 'list_sessions', 'list_intents', 'intent_status', 'verify_ledger', 'ledger_export', 'spend_report', 'radar_alerts', 'verified_statement', 'verified_attest', 'get_equity_quote', 'parity_check', 'market_hours', 'equity_policy_check', 'wallet_info', 'send_transaction', 'execute_swap', 'x402_pay', 'list_allowances', 'revoke_allowance', 'approval_status', 'list_approvals', 'list_grants', 'propose_intent', 'onchain_limits', 'revoke_onchain_permission', 'x402_mcp_pay']);
+export const LEEWAY_TOOL_NAMES = new Set(['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'policy_explain', 'x402_quote', 'spending_report', 'my_budget', 'list_sessions', 'list_intents', 'intent_status', 'verify_ledger', 'ledger_export', 'spend_report', 'radar_alerts', 'verified_statement', 'verified_attest', 'get_equity_quote', 'parity_check', 'market_hours', 'equity_policy_check', 'wallet_info', 'send_transaction', 'execute_swap', 'x402_pay', 'list_allowances', 'revoke_allowance', 'approval_status', 'list_approvals', 'list_grants', 'propose_intent', 'onchain_limits', 'revoke_onchain_permission', 'x402_mcp_pay', 'list_mandates']);
 
 // Leeway by what it runs, and only that:
 //   - the first package the command line names is leeway-mcp (npx -y leeway-mcp@1.4.0), or the Leeway image
 //   - the command is exactly leeway-mcp (a global install on PATH): a path that merely ends in leeway-mcp is not trusted
-//   - node runs a source checkout's leeway-mcp/server/src/index.js as its script (the first argument after node's flags)
+//   - node runs a source checkout's leeway-mcp/server/src/index.js as its script (the first argument after node's flags),
+//     or an absolute <dir>/src/index.js whose <dir>/package.json says "name": "leeway-mcp" (a checkout in a folder with
+//     another name: the one file read outside the client configs, a regular file of at most 256 KB, never followed further)
 // A token elsewhere on the line (--note=/opt/leeway-mcp/src/index.js) proves nothing. A server that is only *named*
 // leeway is not trusted as Leeway either: its money signals still count (LW105).
 const SOURCE_CHECKOUT_RE = /leeway-mcp[\\/](?:server[\\/])?src[\\/]index\.js$/i;
 const LEEWAY_IMAGE_RE = /^(ghcr\.io\/)?leeway-mcp\/leeway-mcp(:[\w.-]+)?(@sha256:[0-9a-f]{64})?$/i;
-export function leewayInfo(s, id) {
+const SRC_INDEX_RE = /[\\/]src[\\/]index\.js$/i;
+/**
+ * A network path: UNC (`\\host\share`, `//host/share`), a Win32 device or long-path prefix (`\\?\`, `\\.\`, `\\??\`). The
+ * scan never stats or reads one: on Windows that would connect to the host (SMB, or WebDAV for `\\host@SSL\…`) and
+ * send the user's credentials (hands-on review of 1.8.0, P2-2). docs/SCAN.md: no network connection.
+ */
+export const isNetworkPath = (p) => /^[\\/]{2}|^[\\/]\?\?[\\/]/.test(String(p ?? ''));
+// a long-path or NT prefix in front of a drive letter (\\?\C:\x, \??\C:\x: how Windows may spell a local link target) is
+// that local path; any other such prefix (\\?\UNC\, \\.\, a device) stays a network or device path
+const localSpelling = (t) => String(t).replace(/^(?:[\\/]{2}\?|[\\/]\?\?)[\\/](?=[A-Za-z]:[\\/])/, '');
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+const isInside = (child, parent) => { const rel = path.relative(parent, child); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+/**
+ * Where `abs` leads, without ever letting the OS follow a link: from `base` (a folder the user named, taken as it is) or
+ * from the filesystem root, each part is lstat-ed before anything below it is touched, and a link is read itself
+ * (readlink, never stat or realpath) and its target walked the same way. A hop whose target is a network or device path
+ * (UNC, `\\?\UNC\`, `\\.\`, `\??\`) stops the walk: nothing is resolved through it, since on Windows that would connect
+ * to the host and send the user's credentials (hands-on review 180b, P2-A). The path itself may be a network path only
+ * when it is the user's own (`trusted`: a path from the environment, such as a home or AppData folder redirected to a
+ * share, or one under `base`); one a config names never is. `within`: a target outside that folder stops the walk too
+ * ('outside'). A drive letter mapped to a network share is not told apart from a local disk.
+ * @returns {{status: 'ok', real: string, linked: boolean}|{status: 'network', at: string, target: string}|{status: 'outside'|'missing'|'loop'}|{status: 'error', error: string}}
+ */
+export function resolveLocal(abs, { base = null, within = null, trusted = false } = {}) {
+  const want = String(abs ?? '');
+  const b = base != null ? path.resolve(String(base)) : null;
+  const full = path.resolve(localSpelling(want));
+  const underBase = b != null && isInside(full, b);
+  if (!trusted && !underBase && (isNetworkPath(localSpelling(want)) || isNetworkPath(full))) return { status: 'network', at: want, target: want };
+  const root0 = path.parse(full).root;
+  let cur = underBase ? b : root0;
+  let rest = (underBase ? path.relative(b, full) : full.slice(root0.length)).split(/[\\/]+/).filter(Boolean);
+  let hops = 0, linked = false;
+  while (rest.length) {
+    const part = rest.shift();
+    if (part === '.') continue;
+    if (part === '..') { cur = path.dirname(cur); continue; }
+    const next = path.join(cur, part);
+    let st;
+    try { st = fs.lstatSync(next); } catch (e) { return e.code === 'ENOENT' || e.code === 'ENOTDIR' ? { status: 'missing' } : { status: 'error', error: e.code || e.message }; }
+    if (!st.isSymbolicLink()) { cur = next; continue; }
+    linked = true;
+    if (++hops > 40) return { status: 'loop' };
+    let t;
+    try { t = fs.readlinkSync(next); } catch (e) { return { status: 'error', error: e.code || e.message }; }
+    const local = localSpelling(t);
+    if (isNetworkPath(local)) return { status: 'network', at: next, target: String(t) };
+    const to = path.resolve(cur, local);
+    if (isNetworkPath(to)) return { status: 'network', at: next, target: to };
+    if (within != null && !isInside(to, path.resolve(within)) && !samePath(to, path.resolve(within))) return { status: 'outside' };
+    const root = path.parse(to).root;
+    rest = [...to.slice(root.length).split(/[\\/]+/).filter(Boolean), ...rest];
+    cur = root;
+  }
+  return { status: 'ok', real: cur, linked };
+}
+// `file` is inside `root` with no link on the way (lstat each part from the root down: nothing outside is reached)
+function insideNoLinks(root, file) {
+  const rel = path.relative(root, file);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  let cur = root;
+  for (const part of rel.split(/[\\/]+/)) {
+    cur = path.join(cur, part);
+    let st; try { st = fs.lstatSync(cur); } catch { return false; }
+    if (st.isSymbolicLink()) return false;
+  }
+  return true;
+}
+/**
+ * Whether `script` is an absolute <dir>/src/index.js whose <dir>/package.json names the package leeway-mcp: 'leeway',
+ * 'no', 'network' (a network path: not checked) or 'outside' (`within`, the repository a --repo scan reads: a path
+ * outside it, or reached through a link, is not checked).
+ */
+export function checkoutStatus(script, { within = null } = {}) {
+  const s = String(script ?? '');
+  if (!SRC_INDEX_RE.test(s) || s.length > 1024) return 'no';
+  // a network path before the absolute-path test: on POSIX \\host\share\... is not absolute there, yet the config names it for Windows
+  if (isNetworkPath(s)) return 'network';
+  if (!(path.isAbsolute(s) || /^[A-Za-z]:[\\/]/.test(s))) return 'no';
+  const pkg = path.join(path.dirname(path.dirname(s)), 'package.json');
+  if (isNetworkPath(pkg)) return 'network';
+  if (within != null && !insideNoLinks(within, pkg)) return 'outside';
+  // outside a --repo scan: every part of the path lstat-ed first and each link read itself, never followed by the OS, so a
+  // folder on the way that links to a network path is not traversed (hands-on review 180b, P2-A)
+  let real = pkg;
+  if (within == null) {
+    const r = resolveLocal(pkg);
+    if (r.status === 'network') return 'network';
+    if (r.status !== 'ok') return 'no';
+    real = r.real;
+  }
+  try {
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > 256 * 1024) return 'no';
+    return JSON.parse(fs.readFileSync(real, 'utf8'))?.name === 'leeway-mcp' ? 'leeway' : 'no';
+  } catch { return 'no'; }
+}
+/** True when `script` is an absolute <dir>/src/index.js and <dir>/package.json names the package leeway-mcp. */
+export const leewayCheckout = (script, opts = {}) => checkoutStatus(script, opts) === 'leeway';
+export function leewayInfo(s, id, { within = null, notChecked = null } = {}) {
   const cmd = String(s.command);
   const cmdBase = path.basename(cmd.replace(/\\/g, '/')).toLowerCase();
   const script = /^node(\.exe)?$/.test(cmdBase) ? s.args.find((a) => !a.startsWith('-')) : undefined;
+  // the checkout's package.json is read only on this machine's own disks (never a network path) and, for --repo, only
+  // inside the repository; a path not checked is listed (notChecked) and counts as not Leeway
+  const checkout = () => { const st = checkoutStatus(script, { within }); if ((st === 'network' || st === 'outside') && notChecked) notChecked.push({ path: String(script), why: st }); return st === 'leeway'; };
   const byPackage = id.bare === 'leeway-mcp' || LEEWAY_IMAGE_RE.test(id.pkg ?? '') || /^leeway-mcp(\.cmd|\.exe)?$/i.test(cmd)
-    || (script !== undefined && SOURCE_CHECKOUT_RE.test(script));
+    || (script !== undefined && (SOURCE_CHECKOUT_RE.test(script) || checkout()));
   const byName = /^leeway$/i.test(s.name);
   if (!byPackage && !byName) return null;
   const env = s.env;
@@ -707,7 +812,7 @@ export function leewayInfo(s, id) {
  * One server: { leeway, money: {level, reasons}|null, limits: string[], secrets: [{field, name, line, hit}] }
  * level: 'key' (signs with its own key), 'known' (a known payment or wallet server), 'heuristic' (name only)
  */
-export function analyzeServer(s) {
+export function analyzeServer(s, { within = null, notChecked = null } = {}) {
   const secrets = [];
   const envLine = (holder, k) => lineOf(holder, k) ?? s.line;
   for (const [field, holder, where] of [['env', s.env, 'env'], ['headers', s.headers, 'header'], ['settings', s.settings, 'setting']]) {
@@ -735,7 +840,7 @@ export function analyzeServer(s) {
     } catch { /* not a URL */ }
   }
   const id = identify(s, secrets.map((x) => x.hit.secret));
-  const leeway = leewayInfo(s, id);
+  const leeway = leewayInfo(s, id, { within, notChecked });
   const reasons = [];
   let level = null;
   const raise = (l) => { const order = { heuristic: 1, known: 2, key: 3 }; if (!level || order[l] > order[level]) level = l; };

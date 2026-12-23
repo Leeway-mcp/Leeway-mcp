@@ -90,6 +90,7 @@ severity, the threshold it crossed and the ledger seq numbers of its evidence. B
 | `link_guessing` | 5 wrong passphrases or codes on decision links within an hour (ledger `link_auth_failed`): someone who can open the links is guessing. After 10 in an hour, link approvals lock for 15 minutes | none | high |
 | `sanctioned_address` | an action was refused because its counterparty or a recipient is on a sanctions list ([recipient screening](SCREENING.md)): one alert per refusal, naming the address and the list date. The deny already holds; the alert tells you the agent tried | none | high |
 | `re_signed_nonce` | the same MPP challenge (chain and EIP-3009 nonce) was signed more than once (MPP preview, [MPP.md](MPP.md)): only one authorization can settle, each one was charged; `x402_pay` refuses a re-signing while the earlier authorization is unsettled and valid, so this names a merchant that withholds settlement past that window | none | warn |
+| `reserved_at_risk` | authorized maximums piling up: N reservations open at once (x402 `upto`, MPP charges; [design/authorized-max-budget.md](design/authorized-max-budget.md)), or P% of the daily limit held by them, with one opened in the window. The limits already count them; the alert says they are not settling | `LEEWAY_RADAR_RESERVED_COUNT` (5), `LEEWAY_RADAR_RESERVED_PCT` (50) | warn |
 
 "Actions" are spends, parked requests and policy denials: what the agent started, not owner decisions.
 

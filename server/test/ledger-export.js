@@ -118,6 +118,20 @@ check('CSV: a policy deny shows "denied" and the reasons', col(denied.seq, 'appr
 check('CSV: every row carries its entry hash', entries.every((e) => col(e.seq, 'entry_hash') === e.hash));
 const inj = E.exportRows([{ seq: 1, at: at(1, 1), day: '2026-11-01', valueUsd: 1, counterparty: R1, memo: 'tx', agentId: 'a', rules: { matched: ['=cmd|calc'] }, hash: 'h', prev: GENESIS }]);
 check('CSV injection: a rule name "=cmd|calc" is written as \'=cmd|calc', E.toCsv({ header: { format: 'f', generated_at: 'g', ledger: { entries: 1, head_seq: 1, head_hash: 'h' }, range: { since: null, until: 'u' }, filter: { agent: null, spends_only: false }, rows: 1, privacy: 'p' }, rows: inj.map((x) => x.row), totals: { spends: 1, usd: 1 }, footer: { verify: 'v', head_hash: 'h' } }).includes(",'=cmd|calc,"));
+// 1.6.0 with 1.5.2 (merge plan B7): the owner-state entries 1.5.2 writes (owner_state_anchored, owner_change_held, ...)
+// export as rows of their own kind next to the 1.6.0 kinds, carry no USD value, and are never counted as spends
+{
+  const mix = [
+    { seq: 1, at: at(1, 1), day: '2026-11-01', kind: 'owner_state_anchored', target: 'a'.repeat(64), reason: 'anchored: owner key AA:BB', hash: 'h1', prev: GENESIS },
+    { seq: 2, at: at(1, 2), day: '2026-11-01', kind: 'owner_change_held', target: 'C0123456789ABCDEF', reason: 'LEEWAY_PER_TX_LIMIT_USD 25 -> 1000', hash: 'h2', prev: 'h1' },
+    { seq: 3, at: at(1, 3), day: '2026-11-01', kind: 'reservation_opened', reservation: 'R0123456789abcdef', usd: 4, protocol: 'x402-upto', until: at(1, 4), counterparty: R1, hash: 'h3', prev: 'h2' },
+    { seq: 4, at: at(1, 3, 30), day: '2026-11-01', valueUsd: 2, counterparty: R1, memo: 'tx', approvedBy: 'policy', hash: 'h4', prev: 'h3' },
+  ];
+  const rs = E.exportRows(mix);
+  const byKind = Object.fromEntries(rs.map((x) => [x.row.kind, x]));
+  check('B7: owner_* entries export as their own rows (kind, time, entry hash), not as spends and with no USD value', ['owner_state_anchored', 'owner_change_held'].every((k) => byKind[k] && !byKind[k].spend && byKind[k].row.usd_value === '' && byKind[k].row.entry_hash.length > 0) && rs.length === 4, JSON.stringify(rs.map((x) => [x.row.kind, x.spend, x.row.usd_value])));
+  check('B7: ... next to the 1.6.0 kinds: the reservation is "reserved", and only the spend is a spend ($2)', byKind.reservation_opened?.row.decision === 'reserved' && !byKind.reservation_opened.spend && rs.filter((x) => x.spend).length === 1 && byKind.spend?.row.usd_value === 2, JSON.stringify(byKind.reservation_opened?.row ?? {}).slice(0, 200));
+}
 
 /* ---------------- JSON ---------------- */
 const j = JSON.parse(E.exportLedger({ format: 'json', now: NOW }).data);
@@ -215,10 +229,10 @@ const tool = tools.find((t) => t.name === 'ledger_export');
 check('MCP: ledger_export is listed under the readonly profile with readOnlyHint', tool?.annotations?.readOnlyHint === true && tools.length === 26, String(tools.length));
 const callTool = async (args) => JSON.parse((await client.callTool({ name: 'ledger_export', arguments: args })).content[0].text);
 // since 1.5.2 the server's first start on this used ledger anchors the owner state and records it (owner_state_anchored):
-// the head the server reports is then that entry's, and nothing but owner-state entries was added to the fixture
+// the head the server reports is then that entry's, and nothing but owner-state entries was added to the fixture (1.9.0 also records owner_trust_seen and owner_limits_recorded at a start)
 const liveEntries = fs.readFileSync(LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const HEAD_NOW = liveEntries.at(-1).hash;
-check('MCP: the server start added only owner-state entries to the fixture ledger (1.5.2 anchoring)', liveEntries.length > entries.length && liveEntries.slice(entries.length).every((e) => /^owner_state_/.test(e.kind)) && liveEntries[entries.length - 1].hash === HEAD, liveEntries.slice(entries.length).map((e) => e.kind).join(', '));
+check('MCP: the server start added only owner-state entries to the fixture ledger (1.5.2 anchoring)', liveEntries.length > entries.length && liveEntries.slice(entries.length).every((e) => /^owner_state_|^owner_trust_seen$|^owner_limits_recorded$/.test(e.kind)) && liveEntries[entries.length - 1].hash === HEAD, liveEntries.slice(entries.length).map((e) => e.kind).join(', '));
 const m1 = await callTool({ format: 'json', max_rows: 3, since: '2026-11-01' });
 check('MCP: ledger_export pages (max_rows 3) and returns the head', m1.ok && m1.rows === 3 && m1.truncated && m1.next_from_seq === 4 && m1.head.hash === HEAD_NOW && m1.json.rows.length === 3, JSON.stringify(m1).slice(0, 300));
 const v1 = JSON.parse((await client.callTool({ name: 'verify_ledger', arguments: {} })).content[0].text);

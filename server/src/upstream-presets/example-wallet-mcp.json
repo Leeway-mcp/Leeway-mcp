@@ -1,0 +1,13 @@
+{
+  "label": "Example mapping, check against the upstream's current tool list: a generic wallet MCP server (balances, transfers, signing). Tool names and argument fields differ between servers; anything the upstream offers that is not listed here is held for the owner.",
+  "trust_read_only_hint": false,
+  "tools": {
+    "get_wallet_address": { "class": "read" },
+    "get_balance": { "class": "read" },
+    "list_transactions": { "class": "read" },
+    "send_payment": { "class": "spend", "amount": "amount", "unit": "decimal", "asset_path": "asset", "payee": "to", "chain_path": "network", "note": "amount in whole units of the asset" },
+    "transfer_usdc": { "class": "spend", "amount": "amount", "unit": "atomic", "decimals": 6, "asset": "USDC", "payee": "recipient", "chain_path": "network", "note": "amount in USDC base units (6 decimals)" },
+    "sign_message": { "class": "deny", "note": "a signature can authorize anything: refused" },
+    "export_private_key": { "class": "deny" }
+  }
+}

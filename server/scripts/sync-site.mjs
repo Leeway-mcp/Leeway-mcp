@@ -1,6 +1,7 @@
 // Copies isomorphic modules into the site so the browser runs the exact code the MCP server and Leeway Guard run:
 //   server/src/onchain.js       -> site/js/onchain.js        (guard core for the playground)
 //   server/src/verified-core.js -> site/js/verified-core.js  (Leeway Verified verifier for site/verify.html)
+//   server/src/mandate-core.js  -> site/js/mandate-core.js   (mandates and ledger anchors for site/verify.html)
 //   server/src/policy-core.js   -> site/js/policy-core.js    (policy file engine for site/playground.html)
 //   server/src/hosts-core.js    -> site/js/hosts-core.js     (host rules the policy engine uses)
 //   extension/background.js     -> site/js/guard/background.js   (Leeway Guard's decoder and verdicts, with every module
@@ -58,7 +59,7 @@ const LINK_DOCS = ['docs/POLICY.md', 'examples/policies/templates/README.md'];
 
 const copy = (from) => `// GENERATED from ${from} by \`npm run sync-site\`. Do not edit here.\n` + fs.readFileSync(path.join(root, from), 'utf8');
 const outputs = [];
-for (const name of ['onchain.js', 'verified-core.js', 'policy-core.js', 'hosts-core.js']) outputs.push({ from: `server/src/${name}`, to: `site/js/${name}`, want: copy(`server/src/${name}`) });
+for (const name of ['onchain.js', 'verified-core.js', 'mandate-core.js', 'policy-core.js', 'hosts-core.js']) outputs.push({ from: `server/src/${name}`, to: `site/js/${name}`, want: copy(`server/src/${name}`) });
 outputs.push({ from: 'server/src/data.js, server/src/public_suffix_list.dat, examples/policies/templates', to: 'site/js/policy-data.js', want: await policyData() });
 // Leeway Guard: background.js and its whole lib/ folder (background.js imports from most of it; lib/ imports only lib/)
 const libDir = path.join(root, 'extension', 'lib');

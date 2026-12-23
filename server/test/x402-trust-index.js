@@ -789,7 +789,7 @@ section('builder (build.mjs) observations, offline');
   const d2 = B.build({ crawlDoc: crawl, probeDoc: probe(t2, { amount: '12000', tls: cert('a') }), prevIndex: d1, now: new Date(Date.parse(t2)), exclude: { hosts: [], urls: [] } });
   const d3 = B.build({ crawlDoc: crawl, probeDoc: probe(t3, { payTo: OTHER, amount: '9000', tls: cert('b') }), prevIndex: d2, now: new Date(Date.parse(t3)), exclude: { hosts: [], urls: [] } });
   const e = d3.endpoints[0];
-  check('method 2.1.0', d3.method_version === '2.1.0');
+  check('method 2.2.0 (the 2.1.0 observations, then merchant statements)', d3.method_version === '2.2.0');
   check('observed price range across runs: min 9000, max 12000', e.prices.length === 1 && e.prices[0].min === '9000' && e.prices[0].max === '12000', JSON.stringify(e.prices));
   check('every pay-to seen, with first and last observation', e.pay_to_seen.length === 2 && e.pay_to_seen.some((p) => p.pay_to === PAY_TO && p.first_seen_at === t1 && p.last_seen_at === t2), JSON.stringify(e.pay_to_seen));
   check('pay_to_last_changed_at is the probe where the pay-to changed', e.pay_to_last_changed_at === t3 && d2.endpoints[0].pay_to_last_changed_at === null, `${d2.endpoints[0].pay_to_last_changed_at} ${e.pay_to_last_changed_at}`);
@@ -814,7 +814,7 @@ section('builder (build.mjs) observations, offline');
   const mergedP = B.mergePrices(null, [{ scheme: 'exact', network: 'base', asset: USDC_SEPOLIA, amount: '5' }, { scheme: 'exact', network: 'eip155:8453', asset: USDC_SEPOLIA, amount: '7' }], t1);
   check('builder: "base" and "eip155:8453" are one pay-to observation and one price range', merged.length === 1 && mergedP.length === 1 && mergedP[0].min === '5' && mergedP[0].max === '7', JSON.stringify({ merged, mergedP }));
   const csv = B.toCsv(d3).split('\n');
-  check('index.csv has the new columns', /first_seen_at,last_seen_at,price_min,price_max,pay_to_seen,pay_to_last_changed_at,tls_protocol,tls_issuer,tls_not_after$/.test(csv[0]));
+  check('index.csv has the new columns', /first_seen_at,last_seen_at,price_min,price_max,pay_to_seen,pay_to_last_changed_at,tls_protocol,tls_issuer,tls_not_after,statement$/.test(csv[0]));
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

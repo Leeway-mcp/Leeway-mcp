@@ -237,7 +237,9 @@ s1st.shape = (r) => { const { amount: _a, ...o } = r; return { ...o, maxAmountRe
 const j1b = await payAt(aj1);
 check('AJ-1b: maxAmountRequired instead of amount: raise held', raisedHeld(j1b), why(j1b));
 s1st.shape = (r) => ({ ...r, amount: '0'.repeat(41) + '45000' });
-check('AJ-1c: an amount zero-padded past 40 digits: raise held', raisedHeld(await payAt(aj1)));
+// since the USDG review P4-3 a zero-padded amount is refused before the hold is asked (non-canonical): stricter than held
+const j1c = await payAt(aj1);
+check('AJ-1c: an amount zero-padded past 40 digits: refused before signing (leading zeros), never paid', j1c.status === 'blocked' && /has leading zeros/.test(j1c.reason ?? ''), `${j1c.status} ${why(j1c)}`);
 process.env.STUB_ALLOWANCE = '1000000000';
 s1st.shape = (r) => ({ ...r, scheme: 'upto', amount: '45000', extra: { ...r.extra, facilitatorAddress: '0x4444444444444444444444444444444444444444' } });
 const j1d = await payAt(aj1);

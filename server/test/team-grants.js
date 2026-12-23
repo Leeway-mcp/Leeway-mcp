@@ -21,19 +21,25 @@ const proposalsFile = path.join(dir, 'team-grant-proposals.json');
 const keypair = () => crypto.generateKeyPairSync('ed25519');
 const spki = (k) => k.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
 const K = { alice: keypair(), bob: keypair(), carol: keypair(), dave: keypair(), erin: keypair(), mallory: keypair() };
+// the owner key the product requires for team approvals (1.3.0: without one, and without the opt-out, no approver counts
+// and `team init` is refused): pinned like `leeway-mcp setup` pins it. The registry's entries are owner-signed, as
+// `leeway-mcp approvers add` signs them, and `team init` signs the roster's first version with it
+const OWNER = keypair();
+const { canonical } = await import('../src/teamlog.js'); // imports nothing of Leeway's configuration
+const ownerSigned = (e, t = 'leeway-approver') => ({ ...e, proof: { via: 'owner', sig: crypto.sign(null, Buffer.from(canonical({ t, v: 1, ...e })), OWNER.privateKey).toString('base64') } });
 fs.writeFileSync(approversFile, JSON.stringify({ approvers: [
   { id: 'alice', name: 'Alice', publicKey: spki(K.alice), roles: ['treasurer'] },
   { id: 'bob', name: 'Bob', publicKey: spki(K.bob), roles: ['treasurer'] },
   { id: 'carol', name: 'Carol', publicKey: spki(K.carol) },
-] }, null, 2), { mode: 0o600 });
+].map((e) => ownerSigned(e)) }, null, 2), { mode: 0o600 });
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 // every state path under the test folder, set before any module that reads them is imported
 Object.assign(process.env, {
   LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: log, LEEWAY_GRANTS: grantsFile, LEEWAY_SESSIONS: sessionsFile, LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'), LEEWAY_IDEMPOTENCY: path.join(dir, 'idempotency'),
-  LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
+  LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner-key.json'), LEEWAY_OWNER_PUBKEY: spki(OWNER),
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '5000', LEEWAY_GRANT_MAX_USD: '100',
   LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
-  LEEWAY_AGENTS: JSON.stringify({ agents: [{ id: 'treasury', tokenHash: sha('t-token'), profile: 'full' }, { id: 'ops', tokenHash: sha('o-token'), profile: 'full' }] }), LEEWAY_AGENTS_FILE: '', LEEWAY_AGENT_ID: '',
+  LEEWAY_AGENTS: JSON.stringify({ agents: [{ id: 'treasury', tokenHash: sha('t-token'), profile: 'full' }, { id: 'ops', tokenHash: sha('o-token'), profile: 'full' }].map((e) => ownerSigned(e, 'leeway-agent')) }), LEEWAY_AGENTS_FILE: '', LEEWAY_AGENT_ID: '',
   LEEWAY_APPROVERS_FILE: approversFile, LEEWAY_APPROVERS: '', LEEWAY_QUORUM: '', LEEWAY_QUORUM_DENY_VETO: '',
   LEEWAY_POLICY_FILE: '', LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: '', LEEWAY_TEAM_SERVER: '',
   LEEWAY_TEAM_GRANTS: 'preview',
@@ -86,7 +92,7 @@ async function toolCount(profile, flag) {
 let server = null, fake = null;
 try {
   check('start-up: no configuration error with LEEWAY_TEAM_GRANTS=preview', configErrors.length === 0, configErrors.join('; '));
-  const r1 = T.initRoster({ quorum: 'default=2' });
+  const r1 = T.initRoster({ quorum: 'default=2', signer: OWNER.privateKey });
   check('roster v1 anchored: three approvers, default=2', r1.version === 1 && T.rosterState().anchored && T.needCount(T.requirementFor({ kind: 'grant', valueUsd: 40 })) === 2);
 
   /* ---------- the team API on loopback ---------- */
@@ -299,6 +305,8 @@ try {
   // L1: any one approver withdraws a pending proposal, also with LEEWAY_QUORUM_DENY_VETO=off (a deny alone does not end it)
   {
     process.env.LEEWAY_QUORUM_DENY_VETO = 'off';
+    // with an owner key, the env's `off` counts once the owner confirmed it in the ledger (1.5.3 `team veto off`)
+    T.recordDenyVeto({ veto: 'off', signer: OWNER.privateKey });
     const [w1, w2] = G.listTeamGrantProposals({ pendingOnly: true }).filter((x) => x.proposed_by === 'bob');
     const d1 = G.voteTeamGrant(w1.id, 'deny', local('carol'));
     check('L1: deny veto off: a deny alone leaves the proposal pending', d1.status === 'pending' && d1.quorum.denied_by.includes('carol'));

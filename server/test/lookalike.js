@@ -377,7 +377,10 @@ check('a ledger whose chain breaks: entries from the break on never make an addr
 /* ================= MCP over stdio with the chain stub: send_transaction and x402_pay ================= */
 const PK = generatePrivateKey();
 const AGENT = privateKeyToAccount(PK).address.toLowerCase();
-const seed = (env, entries) => spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(POLICY_URL)}); for (const e of ${JSON.stringify(entries)}) P.record(e);`], { env, encoding: 'utf8', timeout: 60000 });
+// the payments made before, recorded after the owner state was anchored on the empty ledger (as a fresh state folder's first
+// server start anchors it): seeded first, the server's first start would anchor on a ledger that already had entries, which
+// 1.9.0 treats as an owner state started over and bounds by Leeway's defaults (execution off, a $5 micro daily cap)
+const seed = (env, entries) => spawnSync(process.execPath, ['--input-type=module', '-e', `const O = await import(${JSON.stringify(POLICY_URL.replace(/policy\.js$/, 'ownerstate.js'))}); O.evaluateOwnerState({ write: true }); const P = await import(${JSON.stringify(POLICY_URL)}); for (const e of ${JSON.stringify(entries)}) P.record(e);`], { env, encoding: 'utf8', timeout: 60000 });
 const parse = (r) => { const t = r?.content?.[0]?.text ?? ''; try { return r?.isError ? { _isError: true, _text: t } : JSON.parse(t); } catch { return { _text: t, _isError: Boolean(r?.isError) }; } };
 async function mcp(name, { setup = [], calls, env: extra = {} }) {
   const d = fs.mkdtempSync(path.join(dir, `mcp-${name}-`));

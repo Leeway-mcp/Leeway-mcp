@@ -47,24 +47,32 @@ export const ONCHAIN_LIMIT_WRITE_TOOLS = ['revoke_onchain_permission'];
 export const ONCHAIN_LIMIT_TOOLS = [...ONCHAIN_LIMIT_READ_TOOLS, ...ONCHAIN_LIMIT_WRITE_TOOLS];
 /** Paid MCP tools (paidmcp.js), only with LEEWAY_PAID_MCP=preview: signs an x402 payment, so only where the agent may pay. */
 export const PAID_MCP_TOOLS = ['x402_mcp_pay'];
+/**
+ * Portable owner-signed mandates (mandates.js), only with LEEWAY_MANDATES=preview: `list_mandates` only reads (the owner
+ * issues and revokes mandates in a terminal, with the owner key), so it is in every profile while the flag is on.
+ */
+export const MANDATE_READ_TOOLS = ['list_mandates'];
 /** Every tool name tools.js can register, whatever the flags (the catalogue the drift test compares against). */
-export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS, ...PAID_MCP_TOOLS];
+export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS, ...PAID_MCP_TOOLS, ...MANDATE_READ_TOOLS];
 
 /** True when LEEWAY_ONCHAIN_LIMITS turns the 0.8 on-chain limits on (same reading as onchainLimits.js; an unsupported value is reported there). */
 export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
 /** True when LEEWAY_PAID_MCP=preview (same reading as paidmcp.js; an invalid value is reported there and counts as off). */
 export const paidMcpPreview = (env = process.env) => String(env.LEEWAY_PAID_MCP ?? '').trim().toLowerCase() === 'preview';
+/** True when LEEWAY_MANDATES=preview (same reading as mandates.js; an invalid value is reported there and counts as off). */
+export const mandatesOn = (env = process.env) => String(env.LEEWAY_MANDATES ?? '').trim().toLowerCase() === 'preview';
 
 /** The tool catalogue and profiles for an environment (the on-chain limit tools exist only with the flag on). */
 export function catalogue(env = process.env) {
   const ol = onchainLimitsOn(env);
   const pm = paidMcpPreview(env);
-  const all = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])];
+  const md = mandatesOn(env) ? MANDATE_READ_TOOLS : [];
+  const all = [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])];
   return {
     all,
     profiles: {
-      readonly: [...READ_TOOLS, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : [])],
-      payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])],
+      readonly: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : [])],
+      payments: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])],
       full: all,
     },
   };
@@ -89,8 +97,10 @@ export function resolveTools(env = process.env) {
   if (rawTools) {
     const names = rawTools.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
     const off = names.filter((n) => !ALL.includes(n) && ONCHAIN_LIMIT_TOOLS.includes(n));
-    const unknown = names.filter((n) => !ALL.includes(n) && !ONCHAIN_LIMIT_TOOLS.includes(n));
+    const offMd = names.filter((n) => !ALL.includes(n) && MANDATE_READ_TOOLS.includes(n));
+    const unknown = names.filter((n) => !ALL.includes(n) && !ONCHAIN_LIMIT_TOOLS.includes(n) && !MANDATE_READ_TOOLS.includes(n));
     if (off.length) errors.push(`LEEWAY_TOOLS names ${off.join(', ')}, which exist${off.length > 1 ? '' : 's'} only with LEEWAY_ONCHAIN_LIMITS=spend-permissions`);
+    if (offMd.length) errors.push(`LEEWAY_TOOLS names ${offMd.join(', ')}, which exists only with LEEWAY_MANDATES=preview`);
     if (unknown.length) errors.push(`LEEWAY_TOOLS has unknown tool name${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')} (valid: ${ALL.join(', ')})`);
     if (!names.length) errors.push('LEEWAY_TOOLS is set but lists no tool');
     const tools = errors.length ? [] : ALL.filter((n) => names.includes(n));

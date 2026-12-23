@@ -51,6 +51,11 @@ for (const k of ['LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_DAILY_CAP_USD', 'LE
 const realFetch = globalThis.fetch;
 await import('./fixtures/chain-stub.mjs'); // replaces globalThis.fetch: RPC answered locally, everything else blocked
 
+// the owner state is anchored before the first ledger entry, as a fresh state folder's first server start anchors it: the
+// entries the in-process checks write would otherwise make the spawned server's first start an anchor on a ledger that
+// already had entries, which 1.9.0 treats as an owner state started over and bounds by Leeway's defaults (execution off,
+// the default limits: docs/AGENT_PROOF.md)
+await (await import('../src/ownerstate.js')).evaluateOwnerState({ write: true });
 const A = await import('../src/agents.js');
 const P = await import('../src/policy.js');
 const { evaluate, record, reserveSpend, releaseClaim, verifyLedger, createGrant, claimGrant, listGrants, createSession, agentBudget, policy } = P;

@@ -114,6 +114,23 @@ check('limits: junk counterparty, zero amount, per-tx above total refused', thro
 revokeGrant(gd.id, 'test');
 check('revoked grant no longer covers', evaluate({ valueUsd: 5, merchant: 'deny.shop' }).decision === 'needs_approval' && listGrants().find((x) => x.id === gd.id)?.status === 'revoked' && throws(() => revokeGrant(gd.id), /already revoked/));
 
+/* ---------- a revoked or expired grant is reported as such, not by the x402 host (review 1.8.0, like P4-2 for sessions) ---------- */
+{
+  const x402At = (cp) => evaluate({ valueUsd: 5, merchant: cp, x402: true, x402Host: `${cp}:8443` });
+  const uncovered = (r) => r.reasons.find((x) => /cover this payment/.test(x)) ?? '';
+  const gRev = createGrant({ counterparty: 'p4g-rev.example', maxUsdTotal: 20, hours: 1, createdVia: 'test' });
+  revokeGrant(gRev.id, 'test');
+  const rRev = x402At('p4g-rev.example');
+  check('a revoked grant, x402 payment on another port: reported as revoked, not by the host', rRev.decision === 'needs_approval' && uncovered(rRev).includes(`grant ${gRev.id} is revoked`) && !uncovered(rRev).includes('exact https host'), uncovered(rRev) || why(rRev));
+  const gExp = createGrant({ counterparty: 'p4g-exp.example', maxUsdTotal: 20, hours: 1, createdVia: 'test', now: Date.now() - 2 * HOUR });
+  const rExp = x402At('p4g-exp.example');
+  check('an expired grant, x402 payment on another port: reported as expired, not by the host', rExp.decision === 'needs_approval' && uncovered(rExp).includes(`grant ${gExp.id} is expired`) && !uncovered(rExp).includes('exact https host'), uncovered(rExp) || why(rExp));
+  const gOn = createGrant({ counterparty: 'p4g-on.example', maxUsdTotal: 20, hours: 1, createdVia: 'test' });
+  const rOn = x402At('p4g-on.example');
+  check('an active grant, x402 payment on another port: still the host message', rOn.decision === 'needs_approval' && !rOn.grant && uncovered(rOn).includes(`grant ${gOn.id} is for p4g-on.example; an x402 payment matches a grant only for the exact https host, without another port`), uncovered(rOn) || why(rOn));
+  revokeGrant(gOn.id, 'test');
+}
+
 /* ---------- CLI ---------- */
 const cli = (...args) => spawnSync(process.execPath, ['src/index.js', ...args], { env: process.env, encoding: 'utf8' });
 const made = cli('grant', 'cli.shop', '20', '2', '--per-tx', '5');

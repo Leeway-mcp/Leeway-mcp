@@ -161,7 +161,11 @@ const ownerRecords = (h) => { try { return fs.readFileSync(path.join(h, '.leeway
   let s = await serve(H.env);
   const pinEnv = { ...H.env, LEEWAY_OWNER_PUBKEY: pub };
   s = await serve(pinEnv);
-  check('the first owner key of an unkeyed install: the default follows it to the daily limit without a held change of its own', s.budget?.microDailyUsd === 50 && !/HELD[^\n]*LEEWAY_MICRO_DAILY_USD/.test(s.err), `${JSON.stringify(s.budget?.microDailyUsd)} ${(s.err.match(/[^\n]*MICRO_DAILY[^\n]*/) ?? [''])[0].slice(0, 200)}`);
+  // 1.9.0: the adopted key is unconfirmed and on probation (ownertrust.js): the move is recorded, the $5 cap stays in force
+  // until the key is confirmed in the Telegram owner chat, or at once with LEEWAY_OWNER=self (test/owner-probation.js)
+  check('the first owner key of an unkeyed install: no held change of its own; on probation the $5 cap stays in force', s.budget?.microDailyUsd === 5 && !/HELD[^\n]*LEEWAY_MICRO_DAILY_USD/.test(s.err), `${JSON.stringify(s.budget?.microDailyUsd)} ${(s.err.match(/[^\n]*MICRO_DAILY[^\n]*/) ?? [''])[0].slice(0, 200)}`);
+  const self = await serve({ ...pinEnv, LEEWAY_OWNER: 'self' });
+  check('... with LEEWAY_OWNER=self the default follows the key to the daily limit', self.budget?.microDailyUsd === 50, JSON.stringify(self.budget?.microDailyUsd));
   const recs = ownerRecords(H.h);
   check('... the move is recorded in the "adopted" record and said in its WARNING, not labelled "tightened" (review P3-2)', recs.some((r) => r.kind === 'adopted' && r.state.limits.microDailyUsd === 50) && !recs.some((r) => r.kind === 'tightened' && r.state.limits.microDailyUsd === 50) && /first owner key[^\n]*micro daily cap \(LEEWAY_MICRO_DAILY_USD\) moves from \$5 to \$50/.test(s.err), recs.map((r) => `${r.kind}:${r.state?.limits?.microDailyUsd}`).join(' '));
 }
@@ -233,8 +237,8 @@ for (const [label, extra, first, again, want] of [
 
 /* ---------- a 1.5.2 confirmation never puts an unseen micro daily cap raise in force (1.6.0 re-review P2-1) ---------- */
 // 1.5.2 has no micro daily cap: its CLI and Telegram button never show a raise of it, but its v2 signature binds the whole
-// target state. A decision 1.5.3 writes also carries a signature over the v2 payload plus `shows` (proof.sigShows); one
-// without it is read with the micro daily cap never looser than the accepted one, on the same owner state head.
+// target state. A decision 1.5.3 and 1.6.0 write also carries a signature over the v2 payload plus `shows` (proof.sigShows);
+// one without it is read with the micro daily cap never looser than the accepted one, on the same owner state head.
 {
   const kp = generateKeyPairSync('ed25519');
   const kpub = kp.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
@@ -253,7 +257,7 @@ for (const [label, extra, first, again, want] of [
     const { records } = O.readRecords(); const f = O.fold(records);
     const h = [...f.held.values()].at(-1);
     const key = crypto.createPrivateKey(${JSON.stringify(kpem)});
-    const sig = crypto.sign(null, Buffer.from(canonical(O.changePayload(h))), key).toString('base64');
+    const sig = crypto.sign(null, Buffer.from(canonical(O.changePayload(h, 'confirm', 2))), key).toString('base64');
     const r = { v: 1, at: new Date().toISOString(), kind: 'confirmed', change: h.change, nonce: h.nonce, from: h.from, to: h.to, state: h.state, via: 'owner', by: 'cli', proof: { via: 'owner', sig } };
     const forged = { ...r, shows: O.SHOWS, proof: { ...r.proof, sigShows: sig } };
     const shown = { ...r, shows: O.SHOWS, proof: { ...r.proof, sigShows: crypto.sign(null, Buffer.from(canonical(O.shownPayload(h))), key).toString('base64') } };
@@ -266,7 +270,7 @@ for (const [label, extra, first, again, want] of [
   check('[shows] ... a SHOWS signature that does not verify reads the same; a valid one puts $100 in force', c.forged === 5 && c.shown === 100, JSON.stringify(c));
   s = await serve(raised);
   const recs = ownerRecords(H.h), hd = recs.filter((r) => r.kind === 'held').at(-1);
-  check('[shows] the next 1.5.3 start: daily 100, micro $5, the raise held again (from == to), and the WARNING says why', s.budget?.dailyLimitUsd === 100 && s.budget?.microDailyUsd === 5 && hd?.from === hd?.to && /HELD \(not applied; confirmed with an older version that cannot show the micro daily cap\): LEEWAY_MICRO_DAILY_USD 5 -> 100/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 300));
+  check('[shows] the next 1.6.0 start: daily 100, micro $5, the raise held again (from == to), and the WARNING says why', s.budget?.dailyLimitUsd === 100 && s.budget?.microDailyUsd === 5 && hd?.from === hd?.to && /HELD \(not applied; confirmed with an older version that cannot show the micro daily cap\): LEEWAY_MICRO_DAILY_USD 5 -> 100/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 300));
   // the advice names this version: a `leeway-mcp` that resolves to 1.5.2 would confirm and keep the cap again (review r2, F3-2)
   check('[shows] ... and its advice names the version to confirm it with (npx -y leeway-mcp@<this version>)', /cannot show the micro daily cap\): [^\n]*confirm it with this version: `npx -y leeway-mcp@\d+\.\d+\.\d+ owner-key confirm C[0-9A-F]{16}`/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [s.err])[0].slice(0, 500));
   const d = script(raised, `import crypto from 'node:crypto';
@@ -279,20 +283,27 @@ for (const [label, extra, first, again, want] of [
   check('[shows] confirmed with this version: the record carries `shows` and the SHOWS signature, and $100 is in force', d.res && JSON.stringify(d.shows) === '["limits.microDailyUsd"]' && d.sigShows && d.micro === 100, JSON.stringify(d));
   s = await serve(raised);
   check('[shows] ... the next start applies it, nothing held', s.budget?.microDailyUsd === 100 && !/HELD/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [''])[0].slice(0, 200));
-  // a held change whose only difference is a setting this version does not know (a newer version's): said in words, not
-  // offered for confirmation here
-  const u = script(raised, `import fs from 'node:fs'; import crypto from 'node:crypto';
-    const O = await import('SRC/ownerstate.js');
+  // the reservation TTL lowered in a change 1.6.0 held and confirmed with 1.5.x (v2, no knows): the TTL is kept, and the
+  // next start holds it again (from == to) with a WARNING that says why (1.6.0 re-review P3-1)
+  const ttl60 = { ...raised, LEEWAY_RESERVATION_TTL_SECONDS: '60' };
+  s = await serve(ttl60);
+  const t = script(ttl60, `import fs from 'node:fs'; import crypto from 'node:crypto';
+    const O = await import('SRC/ownerstate.js'); const P = await import('SRC/policy.js'); const A = await import('SRC/anchorstore.js');
+    ${CANON}
     const { records } = O.readRecords(); const f = O.fold(records);
-    const st = JSON.parse(JSON.stringify(f.accepted)); st.limits.reservationTtlSeconds = 60;
-    const to = O.stateHash(st);
-    fs.appendFileSync(O.ownerStateFile, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'held', change: O.changeId(f.acceptedHash, to), nonce: crypto.randomBytes(8).toString('hex'), base: f.head, from: f.acceptedHash, to, state: st, items: [] }) + '\\n');
-    const ev = O.evaluateOwnerState();
-    const h = ev.recordedHeld.at(-1);
-    let refused = '';
-    try { O.decideChange(h.change, { signer: crypto.createPrivateKey(${JSON.stringify(kpem)}) }); } catch (e) { refused = e.message; }
-    console.log(JSON.stringify({ items: h.items, unshown: h.unshown === true, line: O.heldLine(h), refused }));`);
-  check('[shows] a held change with only a setting this version cannot show: a readable item, not an empty list, and no confirmation here', u.unshown && /cannot show/.test(u.items?.[0]) && !/\): \./.test(u.line) && /cannot show, so it is not confirmed here and nothing was signed\. To apply it, confirm it with the newer version of Leeway that recorded it/.test(u.refused) && !/reject it here/.test(u.refused), JSON.stringify(u).slice(0, 500));
+    const h = [...f.held.values()].at(-1);
+    const key = crypto.createPrivateKey(${JSON.stringify(kpem)});
+    const sig = crypto.sign(null, Buffer.from(canonical(O.changePayload(h, 'confirm', 2))), key).toString('base64');
+    const sigShows = crypto.sign(null, Buffer.from(canonical(O.shownPayload(h))), key).toString('base64');
+    const r = { v: 1, at: new Date().toISOString(), kind: 'confirmed', change: h.change, nonce: h.nonce, from: h.from, to: h.to, state: h.state, shows: O.SHOWS, via: 'owner', by: 'cli', proof: { via: 'owner', sig, sigShows } };
+    fs.appendFileSync(O.ownerStateFile, JSON.stringify(r) + '\\n');
+    const g = O.fold([...records, r]);
+    P.recordEvent('owner_state_changed', { target: g.head, reason: 'confirmed (older version)' });
+    A.writeOwnerCopy(P.stateFiles.ledgerLog, [...records, r]);
+    console.log(JSON.stringify({ held: h.items, ttl: g.accepted.limits.reservationTtlSeconds ?? 900, how: g.history.at(-1).how }));`);
+  check('[shows] a TTL 900 -> 60 change confirmed as 1.5.3 confirms it (v2 and SHOWS, no knows): taken, the TTL kept at 900', t.ttl === 900 && /limits\.reservationTtlSeconds/.test(t.how), JSON.stringify(t));
+  s = await serve(ttl60);
+  check('[shows] ... the next start holds TTL 60 again (from == to), and the WARNING says it was confirmed with an older version that cannot show the TTL', /HELD \(not applied; confirmed with an older version that cannot show the TTL\): LEEWAY_RESERVATION_TTL_SECONDS 900 -> 60/.test(s.err), (s.err.match(/[^\n]*HELD[^\n]*/) ?? [s.err.slice(-300)])[0].slice(0, 300));
 }
 
 /* ---------- a counterparty budget too large to be a number (1.6.0 re-review P2-2) ---------- */

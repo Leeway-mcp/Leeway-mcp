@@ -25,8 +25,8 @@ const lc = (s) => String(s ?? '').toLowerCase();
 /** The server's known ERC-20 contracts (sanctions.js KNOWN_ERC20: the curated token list and the pinned x402 USDC, every chain). */
 async function knownErc20() {
   const { TOKENS } = await import(pathToFileURL(src('onchain.js')).href);
-  const { X402_USDC } = await import(pathToFileURL(src('data.js')).href);
-  return [...new Set([...Object.values(TOKENS).flatMap((t) => Object.values(t).map(([a]) => lc(a))), ...Object.values(X402_USDC).map((u) => lc(u.address))])].sort();
+  const { X402_USDC_ONLY } = await import(pathToFileURL(src('data.js')).href);
+  return [...new Set([...Object.values(TOKENS).flatMap((t) => Object.values(t).map(([a]) => lc(a))), ...Object.values(X402_USDC_ONLY).map(lc)])].sort();
 }
 
 /** The bundled sanctions list as an ES module: addresses lower-case and deduplicated, with the list's pin and digests. */

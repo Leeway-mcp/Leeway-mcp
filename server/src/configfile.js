@@ -49,7 +49,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry, parseApprovePins, formatPin } from './config.js';
-import { SIGNER_ENV_KEYS } from './signers/config.js';
+// signers/keys.js, not signers/config.js: that one loads data.js, whose chain tables must see the file applied first
+import { SIGNER_ENV_KEYS } from './signers/keys.js';
 import { RPC_ENV } from './rpcenv.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
@@ -86,8 +87,11 @@ export const ENV_ONLY = {
   // owner actions without an owner key (owner.js, 1.3.0): the opt-out that lets unsigned approvals and grants count again
   // loosens the default, so a writable file never sets it
   LEEWAY_UNKEYED_OWNER: 'owner actions without an owner key are allowed in the MCP client config env only (and should not be)',
+  // LEEWAY_OWNER=self (ownertrust.js, 1.9.0): loosening is not held for an unconfirmed owner key, so a file never sets it
+  LEEWAY_OWNER: 'LEEWAY_OWNER=self (the agent may be its own owner) is set in the MCP client config env only',
   LEEWAY_AGENTS: 'the agent registry is env-only: a config file cannot add agents',
   LEEWAY_AGENTS_FILE: 'the agent registry path is env-only: a config file cannot point at another registry',
+  LEEWAY_UPSTREAMS_FILE: 'the MCP spend firewall upstreams file is env-only: a config file cannot point at another tool mapping',
   LEEWAY_AGENT_ID: 'the stdio agent identity is env-only: a config file cannot switch agents',
   // LEEWAY_POLICY_FILE names the policy file (policyfile.js); it can only tighten anyway, but which reviewed file is in
   // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
@@ -96,6 +100,11 @@ export const ENV_ONLY = {
   // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
   // make the agent present an older (looser) statement the owner signed earlier
   LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
+  // portable mandates (mandates.js): where the owner-signed documents are cached. Editing the cache can only remove a
+  // mandate, but which folder the server reads is the owner's call
+  LEEWAY_MANDATES_FILE: 'the mandate store path is env-only: set it in the MCP client config env',
+  // the policy digest reference file (mandates.js) sits next to the mandate store: same rule
+  LEEWAY_POLICY_DIGEST_FILE: 'the policy digest path is env-only: set it in the MCP client config env',
   // x402 Endpoint Facts (x402index.js): the policy file's x402_index conditions read what it says, so a writable file
   // pointing it at a forged index could keep those rules from firing (an unset index makes them fail closed)
   LEEWAY_X402_INDEX: 'the x402 index source is env-only: set it in the MCP client config env',
@@ -163,6 +172,7 @@ const NUM = {
   LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD: 0, LEEWAY_RADAR_SPIKE_FACTOR: 3, LEEWAY_RADAR_SPIKE_MIN_USD: 5, LEEWAY_RADAR_DENIAL_BURST: 5,
   LEEWAY_RADAR_NEAR_LIMIT_PCT: 90, LEEWAY_RADAR_NEAR_LIMIT_COUNT: 3, LEEWAY_RADAR_NEW_METHOD_MIN_USD: 0, LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY: 20,
   LEEWAY_RADAR_PRICE_CHANGE_PCT: 10, LEEWAY_RADAR_EXPIRED_APPROVALS: 3, LEEWAY_RADAR_DEDUP_MIN: 60,
+  LEEWAY_RADAR_RESERVED_PCT: 50, LEEWAY_RADAR_RESERVED_COUNT: 5,
   // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them (the daily
   // cap for everything mandates cover follows the effective daily limit, like the session cap)
   LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null, LEEWAY_INTENT_DAILY_CAP_USD: null,
@@ -173,7 +183,8 @@ const NUM = {
 };
 // spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
 // a longer look-back): an untrusted file may only raise them
-const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24 };
+// (an authorized-maximum reservation held longer counts against the limits longer: a file may only lengthen it)
+const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24, LEEWAY_RESERVATION_TTL_SECONDS: 900 };
 // lists where more entries are stricter: the file's entries are added to the environment's (more rules that pause, more quiet hours)
 const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
@@ -241,11 +252,11 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_MICRO_DAILY_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',
   'LEEWAY_OWNER_PUBKEY', 'LEEWAY_PAYMASTER_URL', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_POLICY_FILE', 'LEEWAY_PROFILE',
   'LEEWAY_PROXY_ALLOWED_ORIGINS', 'LEEWAY_PROXY_CHAIN', 'LEEWAY_PROXY_CLIENT_TOKENS', 'LEEWAY_PROXY_HOST', 'LEEWAY_PROXY_PERSONAL_SIGN',
-  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN', 'LEEWAY_MPP', 'LEEWAY_PAID_MCP', 'LEEWAY_PAID_MCP_LOCAL', 'LEEWAY_PAID_MCP_PINS',
+  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN', 'LEEWAY_MPP', 'LEEWAY_CIRCLE', 'LEEWAY_PAID_MCP', 'LEEWAY_PAID_MCP_LOCAL', 'LEEWAY_PAID_MCP_PINS', 'LEEWAY_MANDATES', 'LEEWAY_MANDATES_FILE', 'LEEWAY_POLICY_DIGEST_FILE',
   'LEEWAY_RADAR_DENIAL_BURST', 'LEEWAY_RADAR_DENIAL_WINDOW_MIN', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_RADAR_EXPIRED_APPROVALS',
   'LEEWAY_RADAR_LOOKBACK_HOURS', 'LEEWAY_RADAR_MAX_ALERTS_PER_HOUR', 'LEEWAY_RADAR_NEAR_LIMIT_COUNT', 'LEEWAY_RADAR_NEAR_LIMIT_PCT',
   'LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD', 'LEEWAY_RADAR_NEW_METHOD_MIN_USD', 'LEEWAY_RADAR_PAUSE_MIN', 'LEEWAY_RADAR_PAUSE_ON',
-  'LEEWAY_RADAR_PRICE_CHANGE_PCT', 'LEEWAY_RADAR_QUIET_HOURS_UTC', 'LEEWAY_RADAR_SPIKE_FACTOR', 'LEEWAY_RADAR_SPIKE_MIN_USD',
+  'LEEWAY_RADAR_PRICE_CHANGE_PCT', 'LEEWAY_RADAR_QUIET_HOURS_UTC', 'LEEWAY_RADAR_RESERVED_PCT', 'LEEWAY_RADAR_RESERVED_COUNT', 'LEEWAY_RESERVATION_TTL_SECONDS', 'LEEWAY_RADAR_SPIKE_FACTOR', 'LEEWAY_RADAR_SPIKE_MIN_USD',
   'LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_SESSIONS', 'LEEWAY_SESSION_DAILY_CAP_USD',
   'LEEWAY_SESSION_HTTP_LOOPBACK', 'LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_TEMPLATES', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_ALLOW_EOA',
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
@@ -259,6 +270,10 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_WEBHOOK_ALLOW_LOOPBACK', 'LEEWAY_AGENT_UID',
   // owner actions without an owner key (owner.js, 1.3.0): env-only (ENV_ONLY)
   'LEEWAY_UNKEYED_OWNER',
+  // the owner's declaration that the agent may be its own owner (ownertrust.js, 1.9.0): env-only (ENV_ONLY)
+  'LEEWAY_OWNER',
+  // MCP spend firewall (upstreams.js, preview): env-only (ENV_ONLY)
+  'LEEWAY_UPSTREAMS_FILE',
   // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
   'LEEWAY_PASSKEY', 'LEEWAY_PASSKEYS',
   // pluggable signers (signers/config.js SIGNER_ENV_KEYS): env-only, except LEEWAY_SIGNER safe-allowance -> safe-propose
@@ -267,6 +282,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_TURNKEY_API_URL', 'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY',
   'LEEWAY_SAFE_KEY_SIGNER', 'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
   'LEEWAY_CDP_API_KEY_ID', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET', 'LEEWAY_CDP_ACCOUNT', 'LEEWAY_CDP_API_URL', 'LEEWAY_CDP_BROADCAST',
+  'LEEWAY_CIRCLE_API_KEY', 'LEEWAY_CIRCLE_ENTITY_SECRET', 'LEEWAY_CIRCLE_WALLET_ID', 'LEEWAY_CIRCLE_WALLET_ADDRESS', 'LEEWAY_CIRCLE_API_URL', 'LEEWAY_CIRCLE_ENTITY_PUBLIC_KEY',
   // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
   'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_SANCTIONS_ON_ERROR', 'LEEWAY_MALICIOUS_LIST',
   // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
@@ -390,6 +406,20 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       // the MPP preview is enabled from the client's environment only (THREAT_MODEL S38); a file, trusted or not, can only turn it off
       if (fv.toLowerCase() === 'off') set(k, 'off', how);
       else ignore(k, 'the MPP preview is enabled from the client config env only: a config file can only set LEEWAY_MPP=off');
+      continue;
+    }
+    if (k === 'LEEWAY_CIRCLE') {
+      // the Circle preview (Arc chains, Gateway batched x402, the circle signer) is enabled from the client's environment
+      // only, like the MPP preview; a file, trusted or not, can only turn it off
+      if (fv.toLowerCase() === 'off') set(k, 'off', how);
+      else ignore(k, 'the Circle preview is enabled from the client config env only: a config file can only set LEEWAY_CIRCLE=off');
+      continue;
+    }
+    if (k === 'LEEWAY_MANDATES') {
+      // portable mandates (preview) let owner-signed mandates stand in for approvals: enabled from the client's
+      // environment only; a file, trusted or not, can only turn them off
+      if (fv.toLowerCase() === 'off') set(k, 'off', how);
+      else ignore(k, 'portable mandates are enabled from the client config env only: a config file can only set LEEWAY_MANDATES=off');
       continue;
     }
     if (k === 'LEEWAY_PAID_MCP' || k === 'LEEWAY_PAID_MCP_LOCAL') {

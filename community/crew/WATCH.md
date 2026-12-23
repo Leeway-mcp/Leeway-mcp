@@ -40,7 +40,7 @@ community/crew/
 
 Every alert has a link to the transaction or wallet on the chain's explorer. Approval, outflow and blocklist
 alerts also have a button to revoke.cash for the wallet on that chain. Approval alerts also mention leeway-mcp
-`revoke_allowance`. Spender reputation is fail-safe: if GoPlus is down, rate-limited or answers badly, the alert
+`revoke_allowance`. Spender reputation fails closed: if GoPlus is down, rate-limited or answers badly, the alert
 says *"could not check (GoPlus did not answer). Treat the spender as unknown."* An unchecked spender is never
 called clean.
 

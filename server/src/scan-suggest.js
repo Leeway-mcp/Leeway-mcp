@@ -410,9 +410,11 @@ export function diffBase(report, p) {
 /**
  * The text `scan --suggest` prints. Every line that is not part of a diff starts with "#".
  * @param {object} report runScan's report, run with keepText (report._texts: path -> text)
- * @param {{profile?: 'readonly'|'payments'}} o
+ * @param {{profile?: 'readonly'|'payments', upstreams?: {name: string, preset: string|null}[], upstreamsNotChecked?: string[]}} o
+ *   upstreams: the gateway's upstreams (upstreams.json, read without checking signatures: names and presets only);
+ *   upstreamsNotChecked: upstreams files a config names on a network path (never opened)
  */
-export function renderSuggest(report, { profile = 'readonly' } = {}) {
+export function renderSuggest(report, { profile = 'readonly', upstreams = [], upstreamsNotChecked = [] } = {}) {
   const secrets = [...(report._secrets ?? [])];
   const R = makeRedactor(secrets);
   const texts = report._texts ?? new Map();
@@ -422,11 +424,15 @@ export function renderSuggest(report, { profile = 'readonly' } = {}) {
   out.push(profile === 'payments'
     ? '# Leeway entry: profile payments (pay x402 APIs, no swaps or arbitrary sends), $25 per payment and $50 a day. Before it can sign, run `npx -y leeway-mcp owner-key init` in your own terminal and pin the printed key as LEEWAY_OWNER_PUBKEY in the entry\'s env, then `npx -y leeway-mcp init-wallet`.'
     : '# Leeway entry: profile readonly (checks only: nothing can sign, LEEWAY_EXECUTION=off), $50 a day and $25 per payment ready for when signing is turned on. --profile payments suggests an entry that can pay x402 APIs.');
+  // an upstreams file a gateway entry names on a network path: never opened (it would connect to that host)
+  for (const f of upstreamsNotChecked.slice(0, 8)) out.push(`# Gateway upstreams file ${show(f)}: not checked (network path)`);
   const leewayClients = new Set(report.servers.filter((v) => v.leeway?.match === 'package' && !v.disabled).map((v) => v.client));
   const byFile = new Map();
   for (const v of report.servers) { if (!byFile.has(v.file)) byFile.set(v.file, []); byFile.get(v.file).push(v); }
   const added = new Set();
-  let shown = 0;
+  let shown = 0, bypass = 0;
+  // clients that run Leeway's MCP spend firewall (`leeway-mcp gateway`)
+  const gatewayClients = new Set(report.servers.filter((v) => v.gateway && !v.disabled).map((v) => v.client));
   for (const file of report.files) {
     const servers = byFile.get(file.path) ?? [];
     const movers = servers.filter((v) => v.money && !v.disabled && v.leeway?.match !== 'package');
@@ -462,10 +468,20 @@ export function renderSuggest(report, { profile = 'readonly' } = {}) {
       section.push(head, `# Edit this file by hand: ${leewayInClient ? '' : 'add Leeway (the entry in the README, "Any other MCP client", in this client\'s format) and '}remove or check ${movers.map((v) => `${q(v.name)} (line ${v.line})`).join(', ')}.`);
       if (movers.some((v) => v.plaintextSecrets.length)) section.push('# A server here holds a plain-text secret: treat it as leaked.');
     }
+    // a wallet or payment server a gateway preset knows: put it behind the gateway rather than lose its tools; with the
+    // gateway already in this client, or the same server already one of its upstreams, a direct entry is a way around it
+    for (const v of movers.filter((x) => x.preset)) {
+      const up = upstreams.find((u) => u.preset === v.preset);
+      if (gatewayClients.has(file.client) || up) {
+        bypass++;
+        section.push(`# BYPASS RISK: ${q(v.name)} (line ${v.line}) gives the agent direct access to the server of gateway preset ${v.preset}${up ? `, which is already behind the gateway as upstream ${q(up.name)}` : ', while this client also runs leeway-mcp gateway'}: calls made through it skip your limits, approvals and ledger. ${up ? 'Remove it from this client; the agent keeps the tools through the gateway.' : `Put it behind the gateway (npx -y leeway-mcp upstream presets apply ${v.preset}), then remove it from this client.`}`);
+      } else section.push(`# ${q(v.name)} (line ${v.line}) is the server of gateway preset ${v.preset}. To keep its tools under your limits instead of removing them: npx -y leeway-mcp upstream presets apply ${v.preset}, add "npx -y leeway-mcp gateway" to this client, then remove ${q(v.name)}.`);
+    }
     // a section that would print a secret is dropped whole (the diff checks itself; this is the last guard)
     const text = section.join('\n');
     out.push(R(text) === text ? text : `\n${head}\n# Not shown: a line of it looks like a secret. Change this file by hand.`);
   }
+  if (bypass) out.splice(3, 0, `# BYPASS RISK: ${bypass} server(s) below give the agent direct access to a wallet or payment server that Leeway's gateway also fronts. A limit is only as good as the agent's other ways to pay.`);
   if (!shown) out.push('', '# Nothing to suggest: no config file has an enabled server that can move money without Leeway in front.');
   else {
     out.push('', '# Review each change before you make it, by hand or with git: save a diff as <file> and, in the folder its "apply in" line names (its paths are relative to that folder), run git apply --check <file>, then git apply <file>.');

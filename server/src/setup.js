@@ -1,0 +1,436 @@
+// `leeway-mcp setup` (1.9.0, "the owner is a person"): the owner-first setup a human runs in their own terminal.
+//
+// Whoever creates the owner key first is the owner. Until 1.9.0 the safe order (a person creates the key and pins it as
+// LEEWAY_OWNER_PUBKEY, then the agent starts) was documented but not the easy path: `init` created the key and only printed
+// client snippets. `setup` makes that order one command:
+//   1. the `init` wizard (init.js runWizard), with the owner key step offered for every profile: the key is created with
+//      the same passphrase prompts as `owner-key init`;
+//   2. the pin (LEEWAY_OWNER_PUBKEY) and the wizard's client settings written into the env block of the MCP client
+//      configs it finds (Claude Desktop, Claude Code's project .mcp.json, Cursor, VS Code): for each file a diff, a
+//      question, and a backup before the write. A file that is not plain JSON is never written (its snippet is printed);
+//      a secret (the Telegram bot token) is never written;
+//   3. `doctor`, with the env of each entry it wrote (the settings that client starts Leeway with, kept keys included).
+//
+// It refuses to run without a terminal, and says why: an agent piping answers into it must not complete it. That check
+// is a usability guard, not a boundary: anything that can allocate a pseudo-terminal passes it. What 1.9.0 adds for that
+// case is probation (ownertrust.js): a key that appears after Leeway's first start without out-of-band confirmation cannot
+// loosen anything, and every surface says it is unconfirmed. A key that exists before the first start (what `setup` makes
+// when it runs first) is anchored as the owner's: that still depends on the person running `setup` before the agent does.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { clientLocations, normalizeServers, identify, leewayInfo } from './scan-core.js';
+import { mergeConfig, KEY_GROUPS, SP_ENV_ONLY } from './configfile.js';
+import { SIGNER_ENV_KEYS } from './signers/keys.js';
+import { RPC_ENV } from './rpcenv.js';
+
+/** The clients `setup` writes to, and the config kinds it understands (JSON with mcpServers, or VS Code's servers). */
+export const SETUP_CLIENTS = ['Claude Desktop', 'Claude Code', 'Cursor', 'VS Code'];
+const KINDS = ['mcpServers', 'vscode-servers'];
+/** Settings `setup` never writes into a client config (secrets, and the wizard's placeholder for one). */
+// The Slack and Discord webhook URLs are secrets too: whoever has one posts into the owner's channel (hands-on review
+// 1.9.0, P3)
+export const NEVER_WRITTEN = ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_AGENT_KEY', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_SMTP_PASS', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_DISCORD_WEBHOOK_URL'];
+const PLACEHOLDER_RE = /^PASTE_[A-Z_]+_HERE$/;
+const VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version ?? ''); } catch { return ''; } })();
+
+// Settings an existing Leeway entry already has, which `setup` keeps (hands-on review 1.9.0 release, P2-1). The closing
+// doctor and the person's answer both depend on them, so each one is listed, and one that loosens or redirects what the
+// person sets up is named in a WARNING and kept only when the person answers yes (the default drops it). "Loosens" is
+// Leeway's own tighten-only rule for an untrusted config file (configfile.js mergeConfig): a kept value that rule would
+// ignore, refuse or narrow is one the person did not choose here, so it gets the same suspicion. Plus what that rule
+// never sees: LEEWAY_OWNER (the owner may be the agent), the state paths, and the OS settings that move the state folder.
+// Not asked (listed, kept): the wallet and signer settings, chain RPCs, the firewall proxy, telemetry and previews, which
+// change what the server does but not the owner's limits, approvals or state; dropping them by default would break a wallet.
+const STATE_PATHS = new Set([...(KEY_GROUPS.find((g) => g.includes('LEEWAY_LEDGER')) ?? []), 'LEEWAY_CONFIG', 'LEEWAY_OWNER_KEY_FILE', 'LEEWAY_POLICY_FILE', 'LEEWAY_UPSTREAMS_FILE', 'LEEWAY_AGENTS_FILE', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_MANDATES_FILE', 'LEEWAY_POLICY_DIGEST_FILE', 'LEEWAY_VERIFIED_DIR', 'LEEWAY_DECISION_SECRET_FILE']);
+const OS_REDIRECT = /^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|HOMEDRIVE|HOMEPATH|XDG_[A-Z_]+|NODE_OPTIONS|NODE_PATH)$/;
+const NOT_ASKED = new Set([...SIGNER_ENV_KEYS, ...Object.values(RPC_ENV), ...SP_ENV_ONLY, 'LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE']);
+const NOT_ASKED_RE = /^LEEWAY_(OTEL_|PROXY_|X402_INDEX|MCP_APPS$|ELICIT$|TEAM_SERVER$|AGENT_ID$|MPP$|CIRCLE$|MANDATES$|PAID_MCP)/;
+const SECRET_RE = /(TOKEN|SECRET|PASS|PRIVATE|MNEMONIC|SEED|_API_KEY|AGENT_KEY|WEBHOOK_URL|SMTP_USER|OTEL_HEADERS)/;
+/** Whether the value of setting `k` is a secret: masked wherever setup shows it. */
+export const isSecretKey = (k) => NEVER_WRITTEN.includes(k) || (SECRET_RE.test(k) && !/_FILE$/.test(k));
+/** `value` as setup shows it: a secret masked (its length only). */
+export const shownValue = (k, value) => (isSecretKey(k) && String(value ?? '') && !PLACEHOLDER_RE.test(String(value)) ? `•••• (secret, ${String(value).length} characters)` : String(value ?? ''));
+// a diff line `"KEY": "value"` with a secret value, masked
+const maskLine = (l) => l.replace(/^(\s*"([A-Za-z0-9_]+)"\s*:\s*")((?:[^"\\]|\\.)*)("\s*,?\s*)$/, (m, a, k, v, z) => (isSecretKey(k) && v && !PLACEHOLDER_RE.test(v) ? `${a}•••• (secret)${z}` : m));
+// the tighten-only rule's reason, said for a setting setup keeps
+const loosenText = (why) => {
+  const m = /^(above|below) (?:the default )?([^:\s]+):/.exec(why);
+  if (m) return m[1] === 'above' ? `above ${m[2]}, what Leeway uses without it: it raises a limit` : `below ${m[2]}, what Leeway uses without it: it loosens a setting where a higher value is stricter`;
+  if (/cannot turn this protection off|can only turn .* on/.test(why)) return 'it turns a protection off';
+  if (/cannot loosen/.test(why)) return 'it loosens a setting';
+  return `Leeway would not take it from a config file, as it can widen what passes (${why.replace(/ in the config file/g, '')})`;
+};
+
+/**
+ * Why setting `key`=`value`, already in a Leeway entry and kept by setup (not one of `want`, the settings setup writes),
+ * loosens or redirects what the person sets up, or null. A non-null answer is a WARNING, and setup asks before keeping it.
+ */
+export function keptRisk(key, value, want = {}) {
+  const v = String(value ?? '').trim();
+  if (key === 'LEEWAY_OWNER_PUBKEY') return null; // a pin only narrows who signs; another pin than setup's is named (pinReplaced)
+  if (key === 'LEEWAY_OWNER') return 'it declares that the agent may be its own owner: the owner key is labelled self-declared and nothing is held for an unconfirmed key (no probation)';
+  if (key === 'LEEWAY_UNKEYED_OWNER') return 'it allows owner actions without an owner key: anything running as your OS user can approve';
+  if (STATE_PATHS.has(key)) return 'it points Leeway at another file or folder than its state folder: another ledger, owner state or settings than the ones this setup checks (with a custom ledger path the rewind protection is off)';
+  if (OS_REDIRECT.test(key)) return /^NODE_/.test(key) ? 'it changes what code Node.js loads into the server' : 'it moves Leeway\'s state folder (~/.leeway-mcp) and the ledger head copies: another owner state than the one this setup checks';
+  if (!key.startsWith('LEEWAY_') || NOT_ASKED.has(key) || NOT_ASKED_RE.test(key)) return null;
+  if (['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'].includes(key) && !('LEEWAY_TELEGRAM_CHAT_ID' in want)) return 'a Telegram owner chat approves payments and confirms owner changes: keep it only if the bot and the chat are yours';
+  const off = (x) => /^(off|false|0|no)$/i.test(String(x ?? '').trim());
+  // execution is on by default: a kept value loosens only what the person turned off here
+  if (key === 'LEEWAY_EXECUTION') return off(want.LEEWAY_EXECUTION) && !off(v) ? 'it turns execution (signing) on, which you turned off here' : null;
+  const base = Object.fromEntries(Object.entries(want).filter(([k]) => k.startsWith('LEEWAY_')));
+  let st;
+  try { st = mergeConfig(base, { [key]: v }); } catch (e) { return `it could not be checked (${e.message})`; }
+  // an unknown setting changes nothing; an invalid value stops the server (doctor below says so): neither loosens
+  if (st.errors.length) return null;
+  if (st.ignored.length) return loosenText(st.ignored[0].why);
+  if (key === 'LEEWAY_EXECUTION_CHAINS') {
+    const kept = new Set(String(base[key] ?? '').split(',').map((x) => x.trim()).filter(Boolean));
+    const extra = v.split(',').map((x) => x.trim()).filter((c) => c && !kept.has(c));
+    if (extra.length) return `it adds chains beyond ${base[key] ? 'the ones you chose' : 'the default (base-sepolia)'}: ${extra.join(', ')}`;
+  }
+  return null;
+}
+
+/** Why setup refuses to run without a terminal: shown to whoever (or whatever) started it. */
+export const NO_TTY_TEXT = [
+  'leeway-mcp setup must be run by a person, in a terminal (stdin/stdout are not a TTY here). Nothing was created or written.',
+  'It creates the owner key, which decides who can approve payments and raise limits: whoever creates it first is the owner.',
+  'If an AI agent, a script or a pipe started this command, stop here: run `npx -y leeway-mcp setup` yourself, in your own terminal.',
+  'This check keeps setup out of pipes and scripts. It is not a boundary: a program can fake a terminal (a pseudo-terminal).',
+  'That is why, since 1.9.0, an owner key that appears after Leeway first ran is held as unconfirmed: it can approve and tighten,',
+  'but cannot loosen anything. Only a Telegram owner chat paired before it appeared can confirm it; without one, it stays on',
+  'probation until you run setup yourself on a fresh state folder (docs/AGENT_PROOF.md, "Who goes first").',
+];
+
+/**
+ * The config files `setup` may write: the user configs of Claude Desktop, Cursor and VS Code, and the project configs
+ * (Claude Code .mcp.json, .cursor/mcp.json, .vscode/mcp.json) of `project`. `home`, `env` and `platform` are injected so
+ * tests point them at a scratch folder.
+ */
+export function setupTargets({ platform = process.platform, home = os.homedir(), env = process.env, project = null } = {}) {
+  const { configs } = clientLocations({ platform, home, env, project });
+  return configs.filter((c) => SETUP_CLIENTS.includes(c.client) && KINDS.includes(c.kind) && (c.scope === 'user' || c.scope === 'project') && !(c.client === 'Claude Code' && c.scope !== 'project'));
+}
+
+// A container entry (docker or podman run): the env block of the MCP config reaches the docker CLI, not the container. A
+// variable reaches the container only when the arguments pass it (-e NAME or --env NAME without a value); with --env-file
+// it belongs in that file (hands-on review 1.9.0, P3)
+const CONTAINER_RE = /(^|[\\/])(docker|podman)(\.exe)?$/i;
+function containerEntry(e) {
+  if (!e || typeof e !== 'object' || !CONTAINER_RE.test(String(e.command ?? '')) || !Array.isArray(e.args) || !e.args.includes('run')) return null;
+  const a = e.args.map(String);
+  const files = [];
+  const passed = new Set();
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === '--env-file' && a[i + 1] != null) files.push(a[i + 1]);
+    else if (a[i].startsWith('--env-file=')) files.push(a[i].slice(11));
+    else if ((a[i] === '-e' || a[i] === '--env') && a[i + 1] != null) passed.add(a[i + 1]);
+    else if (a[i].startsWith('--env=')) passed.add(a[i].slice(6));
+  }
+  return { files, passed };
+}
+const detectIndent = (text) => { const m = /\n([ \t]+)"/.exec(String(text)); return m ? m[1] : 2; };
+const containerKey = (kind) => (kind === 'vscode-servers' ? 'servers' : 'mcpServers');
+const serverEntry = (kind, env) => ({ ...(kind === 'vscode-servers' && { type: 'stdio' }), command: 'npx', args: ['-y', 'leeway-mcp'], ...(Object.keys(env).length && { env }) });
+// the version an entry pins (npx leeway-mcp@1.5.3, or an image tag :1.5.3), or null (hands-on review of the release
+// head, P4-3: an entry pinned before 1.9.0 runs without probation while the closing doctor is this version's)
+const pinnedVersion = (id) => { const m = /^leeway-mcp@(\d+\.\d+\.\d+)$/.exec(String(id?.pkg ?? '')) ?? /^ghcr\.io\/leeway-mcp\/leeway-mcp:v?(\d+\.\d+\.\d+)$/.exec(String(id?.pkg ?? '')); return m ? m[1] : null; };
+const below = (v, w) => { const a = v.split('.').map(Number), b = w.split('.').map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+
+/**
+ * What writing `env` into one client config changes. `text`: the file's content, or null when it does not exist; `create`:
+ * add a Leeway entry when the file has none (or create the file). Returns {ok, why?, changed, before, after, entries
+ * (the Leeway entries it updates), added (the entry it adds, or null), pinReplaced ({entry, from}[]), skipped (keys not
+ * written), kept ({entry, key, value, warn}[]: the env keys an entry already has that setup keeps; `warn` says how one
+ * loosens or redirects, keptRisk), envs ({entry: env}: each written entry's env after the change, what its client starts
+ * with), tokenKept (entries that keep the bot token they have while setup writes a Telegram chat), oldPins ({entry,
+ * version}[]: entries pinned to a version before 1.9.0)}. Only the Leeway
+ * entries (matched by the package they run, scan-core.js leewayInfo) are touched; their other env keys, and every other
+ * server, are kept, except the keys `drop` names ({entry: [keys]}).
+ */
+export function planConfigEdit(text, { kind, env = {}, create = false, drop = {} } = {}) {
+  const want = Object.fromEntries(Object.entries(env).filter(([k, v]) => typeof v === 'string' && !NEVER_WRITTEN.includes(k) && !PLACEHOLDER_RE.test(v)));
+  const skipped = Object.keys(env).filter((k) => !(k in want));
+  const key = containerKey(kind);
+  let data;
+  if (text == null) {
+    if (!create) return { ok: false, why: 'the file does not exist', changed: false };
+    data = {};
+  } else {
+    // a UTF-8 byte order mark (Windows editors write one) is not part of the JSON (hands-on review 1.9.0, P3); the file is
+    // written back without it
+    try { data = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { return { ok: false, why: 'it is not plain JSON (comments or trailing commas): Leeway does not rewrite it; add the env block by hand', changed: false }; }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, why: 'its top level is not a JSON object', changed: false };
+  }
+  const before = text == null ? '' : String(text);
+  const box = data[key] && typeof data[key] === 'object' && !Array.isArray(data[key]) ? data[key] : null;
+  if (data[key] != null && !box) return { ok: false, why: `"${key}" is not an object`, changed: false };
+  const entries = [], oldPins = [];
+  for (const s of normalizeServers(kind, data)) {
+    const id = identify(s);
+    const info = leewayInfo(s, id);
+    if (info?.match === 'package' && !s.url) {
+      entries.push(s.name);
+      const v = pinnedVersion(id);
+      if (v && below(v, '1.9.0')) oldPins.push({ entry: s.name, version: v });
+    }
+  }
+  const pinReplaced = [];
+  // container entries: what the env block cannot pass is not written there; the plan says where it goes instead
+  const container = [];
+  for (const name of [...entries]) {
+    const c = containerEntry(data[key][name]);
+    if (!c) continue;
+    const missing = Object.keys(want).filter((k) => !c.passed.has(k) && !c.passed.has(`${k}=${want[k]}`));
+    if (!missing.length) continue;
+    entries.splice(entries.indexOf(name), 1);
+    container.push({ entry: name, envFiles: c.files, keys: missing, why: c.files.length ? `entry "${name}" runs a container with --env-file: add ${missing.map((k) => `${k}=${want[k]}`).join(', ')} to ${c.files.join(' or ')} (the env block of the MCP config does not reach the container), then restart the client` : `entry "${name}" runs a container: the env block does not reach it; pass ${missing.join(', ')} with -e NAME=value in its args (or an --env-file), then restart the client` });
+  }
+  if (container.length && !entries.length) return { ok: false, why: container.map((c) => c.why).join('; '), changed: false, container, before: text == null ? '' : String(text), after: text == null ? '' : String(text), entries, added: null, pinReplaced, skipped };
+  let added = null;
+  const out = JSON.parse(JSON.stringify(data));
+  const kept = [], envs = {}, tokenKept = [];
+  if (!entries.length) {
+    if (!create) return { ok: true, changed: false, before, after: before, entries, added, pinReplaced, skipped, kept, envs, tokenKept, oldPins, none: true };
+    out[key] = out[key] ?? {};
+    added = !('leeway' in out[key]) ? 'leeway' : !('leeway-mcp' in out[key]) ? 'leeway-mcp' : `leeway-${Date.now()}`;
+    out[key][added] = serverEntry(kind, want);
+    envs[added] = { ...want };
+  } else {
+    for (const name of entries) {
+      const e = out[key][name];
+      const cur = e.env && typeof e.env === 'object' && !Array.isArray(e.env) ? e.env : {};
+      if (want.LEEWAY_OWNER_PUBKEY && typeof cur.LEEWAY_OWNER_PUBKEY === 'string' && cur.LEEWAY_OWNER_PUBKEY.trim() && cur.LEEWAY_OWNER_PUBKEY.trim() !== want.LEEWAY_OWNER_PUBKEY) pinReplaced.push({ entry: name, from: cur.LEEWAY_OWNER_PUBKEY.trim() });
+      const dropped = new Set(Array.isArray(drop[name]) ? drop[name] : []);
+      for (const [k, v] of Object.entries(cur)) if (!(k in want)) kept.push({ entry: name, key: k, value: v, warn: keptRisk(k, v, want), ...(dropped.has(k) && { dropped: true }) });
+      e.env = { ...cur, ...want };
+      for (const k of dropped) if (!(k in want)) delete e.env[k];
+      // the bot token the entry has stays next to the chat id setup writes (a token is never written): it may be another
+      // bot's (hands-on review of the release head, P4-2)
+      if (want.LEEWAY_TELEGRAM_CHAT_ID && typeof e.env.LEEWAY_TELEGRAM_BOT_TOKEN === 'string' && e.env.LEEWAY_TELEGRAM_BOT_TOKEN.trim() && !PLACEHOLDER_RE.test(e.env.LEEWAY_TELEGRAM_BOT_TOKEN)) tokenKept.push(name);
+      envs[name] = { ...e.env };
+    }
+  }
+  const indent = detectIndent(before);
+  const after = JSON.stringify(out, null, indent) + (before === '' || before.endsWith('\n') ? '\n' : '');
+  return { ok: true, changed: after !== before, before, after, entries, added, pinReplaced, skipped, kept, envs, tokenKept, oldPins, ...(container.length && { container }) };
+}
+
+/** A short line diff (the changed block with `context` lines around it): `- ` removed, `+ ` added, `  ` kept. */
+export function lineDiff(before, after, context = 2) {
+  const a = String(before).split('\n'), b = String(after).split('\n');
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  if (p === a.length && p === b.length) return [];
+  const out = [];
+  for (let i = Math.max(0, p - context); i < p; i++) out.push(`  ${a[i]}`);
+  for (let i = p; i < a.length - s; i++) out.push(`- ${a[i]}`);
+  for (let i = p; i < b.length - s; i++) out.push(`+ ${b[i]}`);
+  for (let i = b.length - s; i < Math.min(b.length, b.length - s + context); i++) out.push(`  ${b[i]}`);
+  return out;
+}
+
+/**
+ * Writes `text` to `file` after copying the current file to <file>.leeway-backup-<time> (when it exists): a temporary
+ * file in the same folder, then a rename. Returns the backup path (or null for a new file).
+ */
+export function writeWithBackup(file, text, { now = Date.now() } = {}) {
+  let backup = null, mode;
+  // a unique backup name: two writes in the same millisecond (or a backup left from before) get a counter, never an
+  // EEXIST (hands-on review 1.9.0, P3)
+  try {
+    const st = fs.statSync(file); mode = st.mode & 0o777;
+    const stem = `${file}.leeway-backup-${new Date(now).toISOString().replace(/[:.]/g, '-')}`;
+    for (let i = 0; ; i++) {
+      const name = i ? `${stem}-${i}` : stem;
+      try { fs.copyFileSync(file, name, fs.constants.COPYFILE_EXCL); backup = name; break; } catch (e) { if (e.code !== 'EEXIST' || i >= 99) throw e; }
+    }
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.leeway-tmp-${process.pid}`;
+  fs.writeFileSync(tmp, text, { mode: mode ?? 0o600 });
+  fs.renameSync(tmp, file);
+  return backup;
+}
+
+// a client counts as installed (and a missing user config may be created) when the folder its config lives in exists
+const folderExists = (f) => { try { return fs.statSync(path.dirname(f)).isDirectory(); } catch { return false; } };
+const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+const fpShort = (k) => { try { return k ? `${k.slice(0, 12)}…` : ''; } catch { return ''; } };
+
+/**
+ * Runs `setup`. Everything that touches the terminal, the disk or another process is injected (tests run it in a scratch
+ * folder with scripted answers):
+ *   ask(question, def), askSecret(question), out(line)          the terminal
+ *   wizard(io) -> runWizard result                                init.js runWizard with the owner key step (ownerKeyAlways)
+ *   targets: setupTargets() result                                the client configs to look at
+ *   readFile(f), writeFile(f, text) -> backup|null, canCreate(f)  the config files
+ *   ownerState() -> {anchored, mode, key}|null                    the owner state as anchored now (read only)
+ *   doctor(env) -> Promise<{code, text}>                          `doctor` with one written entry's env
+ *   isolation() -> {container, separateUser}                      console.js isolationSignals
+ * Returns {wizard, written: [{file, backup}], skipped: [{file, why}], doctor (the first run), doctors}.
+ */
+export async function runSetup(io) {
+  const { ask, out, targets = [], readFile = readText, writeFile = writeWithBackup, canCreate = folderExists } = io;
+  const yes = async (q, def = false) => {
+    for (let i = 0; i < 5; i++) {
+      const a = String(await ask(`${q} [y/n] (${def ? 'y' : 'n'}): `, def ? 'y' : 'n')).trim().toLowerCase() || (def ? 'y' : 'n');
+      if (a === 'y' || a === 'n') return a === 'y';
+      out('  choose y or n');
+    }
+    return false;
+  };
+  out('Leeway owner-first setup. Run this yourself, in your own terminal, before an AI agent gets a shell on this machine:');
+  out('whoever creates the owner key first is the owner. It creates the owner key, writes its pin (LEEWAY_OWNER_PUBKEY) into');
+  out('your MCP client configs (you see a diff and answer for each file; a backup is kept), then runs `doctor`.');
+  const st = typeof io.ownerState === 'function' ? io.ownerState() : null;
+  if (st?.anchored && st.mode !== 'key') {
+    out('');
+    out('NOTE: Leeway already ran on this machine without an owner key (the owner state is anchored without one). A key you');
+    out('create now is adopted at the next server start as UNCONFIRMED, on probation: it can approve and tighten, but it cannot');
+    out('loosen limits, chains, large grants or the micro daily cap. Only a Telegram owner chat that was anchored BEFORE the key');
+    out('appears can confirm it (a chat paired now or later cannot: whoever holds the key could have paired it). Otherwise it');
+    out('stays on probation until you run setup on a fresh state folder (nothing anchored yet), or declare LEEWAY_OWNER=self');
+    out('(the agent may be the owner: labelled self-declared everywhere). See docs/AGENT_PROOF.md.');
+  } else if (st?.anchored && st.mode === 'key') out(`\nAn owner key is anchored already (${fpShort(st.key)}): the wizard shows its fingerprint to compare.`);
+  out('');
+  const w = await io.wizard();
+  if (!w?.written) { out('\nsetup stopped: the wizard wrote nothing, so no client config is changed.'); return { wizard: w, written: [], skipped: [], doctor: null }; }
+  const env = { ...(w.clientEnv ?? {}) };
+  if (!env.LEEWAY_OWNER_PUBKEY) out('\nWARNING: no owner key is pinned (none was created or confirmed above). The client configs get your other settings; until an owner key is pinned, whoever creates one first is the owner. Run `npx -y leeway-mcp setup` again once you have one.');
+  out('\nMCP client configs:');
+  const written = [], skipped = [], docTargets = [];
+  const list = targets.length ? targets : [];
+  for (const t of list) {
+    const text = readFile(t.path);
+    const create = text == null ? (t.scope === 'user' && canCreate(t.path)) : true;
+    if (text == null && !create) { skipped.push({ file: t.path, why: 'not found' }); continue; }
+    const plan = planConfigEdit(text, { kind: t.kind, env, create: false });
+    let p = plan, adding = false;
+    if (plan.ok && plan.none) {
+      if (!await yes(`${t.client} (${t.path}) has no Leeway server${text == null ? ' (the file does not exist yet)' : ''}. Add one with these settings?`, false)) { skipped.push({ file: t.path, why: 'no Leeway entry; not added' }); continue; }
+      adding = true;
+      p = planConfigEdit(text, { kind: t.kind, env, create: true });
+    } else if (text == null) {
+      if (!await yes(`${t.client}: ${t.path} does not exist. Create it with a Leeway server?`, false)) { skipped.push({ file: t.path, why: 'not created' }); continue; }
+      adding = true;
+      p = planConfigEdit(null, { kind: t.kind, env, create: true });
+    }
+    if (!p.ok) { out(`  ${t.client} · ${t.path}: not written: ${p.why}.`); skipped.push({ file: t.path, why: p.why }); continue; }
+    // the settings an existing entry keeps that loosen or redirect what the person sets up (hands-on review 1.9.0 release,
+    // P2-1): each one is named in a WARNING and kept only when the person answers yes; the default removes it
+    const risky = (p.kept ?? []).filter((k) => k.warn);
+    if (risky.length) {
+      out(`\n  ${t.client} · ${t.path}: the Leeway entry already has settings that loosen or redirect what you set up here:`);
+      for (const k of risky) out(`    WARNING: "${k.entry}" has ${k.key}=${shownValue(k.key, k.value)}: ${k.warn}.`);
+      out('    If you did not set one of these yourself, something else did (an agent, or a repository you cloned): see docs/AGENT_PROOF.md. Each one is removed unless you keep it.');
+      const drop = {};
+      for (const k of risky) if (!await yes(`    Keep ${k.key} in "${k.entry}"? Answer y only if you set it yourself.`, false)) (drop[k.entry] ??= []).push(k.key);
+      if (Object.keys(drop).length) p = planConfigEdit(text, { kind: t.kind, env, create: adding, drop });
+    }
+    if (!p.changed) { out(`  ${t.client} · ${t.path}: already has these settings.`); skipped.push({ file: t.path, why: 'up to date' }); continue; }
+    out(`\n  ${t.client} · ${t.path}${p.added ? ` (adds the server "${p.added}")` : ` (updates ${p.entries.map((x) => `"${x}"`).join(', ')})`}:`);
+    for (const l of lineDiff(p.before, p.after)) out(`    ${maskLine(l)}`);
+    // the whole env block each entry gets: the diff's context lines do not show the keys it keeps (P2-1)
+    for (const [name, e] of Object.entries(p.envs ?? {})) {
+      out(`  The env block of "${name}" after this change (what the client starts Leeway with; secrets masked):`);
+      for (const [k, v] of Object.entries(e)) out(`    ${k}=${shownValue(k, v)}${k in env ? '' : '   (kept: it was there before)'}`);
+    }
+    for (const c of p.container ?? []) out(`  NOTE: ${c.why}.`);
+    for (const r of p.pinReplaced) out(`  WARNING: "${r.entry}" pins another owner key now (${fpShort(r.from)}). If you did not pin that one yourself, something else did (the agent?): see docs/AGENT_PROOF.md.`);
+    for (const o of p.oldPins ?? []) out(`  NOTE: "${o.entry}" runs leeway-mcp@${o.version}, a version before 1.9.0: it has no probation and no owner trust labels, and the doctor below is ${VERSION ? `leeway-mcp ${VERSION}` : 'this version'}, not that version. To run what this setup checks, change the pin to leeway-mcp${VERSION ? `@${VERSION}` : ''} (or remove it).`);
+    // the bot token (a secret) is never written: an entry without one starts with no Telegram owner chat, whatever the
+    // wizard's chat id (hands-on review of the release head, P4-1)
+    const chat = Boolean(env.LEEWAY_TELEGRAM_CHAT_ID);
+    const notWritten = p.skipped.filter((k) => !(chat && k === 'LEEWAY_TELEGRAM_BOT_TOKEN'));
+    if (notWritten.length) out(`  Not written (secrets and placeholders are never written): ${notWritten.join(', ')}. Add ${notWritten.length > 1 ? 'them' : 'it'} to the env block yourself.`);
+    for (const name of p.tokenKept ?? []) out(`  NOTE: "${name}" keeps the LEEWAY_TELEGRAM_BOT_TOKEN it already has (setup never writes or shows a token): if the bot you set up in the wizard is another bot, replace that token with the new bot's.`);
+    const noToken = chat ? Object.keys(p.envs ?? {}).filter((n) => !(p.tokenKept ?? []).includes(n)) : [];
+    if (noToken.length) out(`  Telegram: the bot token is never written. Add LEEWAY_TELEGRAM_BOT_TOKEN to the env block of ${noToken.map((n) => `"${n}"`).join(', ')} yourself before the client first starts Leeway: a first start without it anchors no Telegram owner chat, and the token added later is held as an owner change until you confirm it.`);
+    if (!await yes(`  Write this change to ${t.path}? A backup is kept next to it.`, false)) { skipped.push({ file: t.path, why: 'declined' }); continue; }
+    try {
+      const backup = writeFile(t.path, p.after);
+      written.push({ file: t.path, backup });
+      out(`  ✓ written${backup ? ` (backup: ${backup})` : ''}`);
+      for (const [entry, e] of Object.entries(p.envs ?? {})) docTargets.push({ file: t.path, entry, env: e, pin: (p.oldPins ?? []).find((o) => o.entry === entry)?.version ?? null });
+    } catch (e) { out(`  ✕ not written: ${e.message}`); skipped.push({ file: t.path, why: e.message }); }
+  }
+  if (!written.length) out('  No client config was written. Add the settings from the snippets above to your client config by hand.');
+  out('  Claude Code user scope (~/.claude.json) is not written here: use the `claude mcp add` line above, or a project .mcp.json.');
+  if (written.length) out('  Restart those clients so the server starts with the new settings.');
+  // doctor with each written entry's own env, as its client starts Leeway (P2-1): not the wizard's settings, which leave
+  // out what an entry kept and carry the bot token placeholder (P4-1: doctor said "Telegram owner chat on" for a config
+  // written without a token). Entries with the same env share one run
+  let doc = null;
+  const doctors = [];
+  if (typeof io.doctor === 'function') {
+    const runs = [];
+    const canon = (e) => JSON.stringify(Object.entries(e).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    for (const d of docTargets) { const k = canon(d.env); const r = runs.find((x) => x.k === k); if (r) r.who.push(d); else runs.push({ k, env: d.env, who: [d] }); }
+    if (!runs.length) runs.push({ env: Object.fromEntries(Object.entries(env).filter(([k, v]) => !NEVER_WRITTEN.includes(k) && !PLACEHOLDER_RE.test(String(v)))), who: [] });
+    for (const r of runs) {
+      out(r.who.length
+        ? `\nleeway-mcp doctor, with the env of ${r.who.map((d) => `"${d.entry}" in ${d.file}`).join(' and ')} (what ${r.who.length > 1 ? 'those clients start' : 'that client starts'} Leeway with):`
+        : '\nleeway-mcp doctor, with the settings of the snippets above (no client config was written; the secrets they leave out are not set):');
+      for (const d of r.who.filter((x) => x.pin)) out(`  NOTE: "${d.entry}" runs leeway-mcp@${d.pin}; this doctor is ${VERSION ? `leeway-mcp ${VERSION}` : 'this version'}.`);
+      try { const x = await io.doctor(r.env); doctors.push(x); for (const l of String(x.text ?? '').trimEnd().split('\n')) out(`  ${l}`); } catch (e) { out(`  doctor could not run: ${e.message}`); }
+    }
+    doc = doctors[0] ?? null;
+  }
+  const iso = typeof io.isolation === 'function' ? io.isolation() : null;
+  out('');
+  if (iso?.container || iso?.separateUser) out(`Lock or diary: Leeway runs ${iso.container ? `in a container (${iso.container})` : 'as a separate OS user'}. With the owner key above and the agent unable to reach this ${iso.container ? 'container or the Docker daemon' : 'user'}, the limits are a lock.`);
+  else out('Lock or diary: Leeway runs as your OS user. The owner key stops forged approvals, but an agent with a shell as your user can read the wallet key or rewrite Leeway\'s files: for real money, isolate Leeway (docs/ISOLATION.md). Until then the limits are a lock against an agent without a shell, and an honest record (a diary) against one with it.');
+  return { wizard: w, written, skipped, doctor: doc, doctors };
+}
+
+/** Terminal entry point for `leeway-mcp setup`. Resolves to the exit code. */
+export async function setupMain({ stdin = process.stdin, stdout = process.stdout, argv = process.argv.slice(3) } = {}) {
+  if (!stdin.isTTY || !stdout.isTTY) { console.error(NO_TTY_TEXT.join('\n')); return 1; }
+  const projIx = argv.indexOf('--project');
+  const project = projIx >= 0 && argv[projIx + 1] ? path.resolve(argv[projIx + 1]) : process.cwd();
+  const { runWizard, sessionStarter } = await import('./init.js');
+  const { configFilePath, DEFAULT_CONFIG_FILE } = await import('./configfile.js');
+  const { promptPassphrase, initOwnerKeyInteractive, ownerKeyConfigured, ownerPublicKeyB64, ownerKeySource, unlockOwnerKey, ownerProofRequired } = await import('./owner.js');
+  const P = await import('./policy.js');
+  const { isolationSignals } = await import('./console.js');
+  const ask = (q) => new Promise((resolve) => {
+    const rl = readline.createInterface({ input: stdin, output: stdout, terminal: true });
+    rl.question(q, (a) => { rl.close(); resolve(a); });
+  });
+  const out = (s) => stdout.write(`${s}\n`);
+  // the owner state as anchored now (read only: setup never anchors or records anything itself)
+  let anchored = null;
+  try {
+    const OS = await import('./ownerstate.js');
+    const f = OS.fold(OS.readRecords().records);
+    if (f.accepted) anchored = { anchored: true, mode: f.accepted.owner.mode, key: f.accepted.owner.key ?? null };
+  } catch { /* unreadable: doctor says so */ }
+  const startSession = sessionStarter({ ownerKeyConfigured, unlockOwnerKey, promptPassphrase, createSession: P.createSession });
+  const self = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.js');
+  const doctor = (env) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [self, 'doctor'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let text = '';
+    child.stdout.on('data', (b) => { text += b; });
+    child.stderr.on('data', (b) => { text += b; });
+    child.on('close', (code) => resolve({ code, text }));
+  });
+  try {
+    await runSetup({
+      ask, out, targets: setupTargets({ project }), ownerState: () => anchored, doctor, isolation: () => isolationSignals(),
+      wizard: () => runWizard({
+        ask, askSecret: (q) => promptPassphrase(q), out, file: configFilePath() || DEFAULT_CONFIG_FILE,
+        ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive() },
+        ownerKeyAlways: true, fromSetup: true,
+        interactive: true, startSession, ownerProofRequired, limits: { sessionMaxHours: P.policy.sessionMaxHours, maxUsd: Math.min(P.policy.grantMaxUsd, P.policy.hardCapUsd), grantMaxUsdSetting: process.env.LEEWAY_GRANT_MAX_USD ?? null },
+      }),
+    });
+    return 0;
+  } catch (e) { console.error(e.message); return 1; } finally { stdin.pause?.(); stdin.unref?.(); }
+}

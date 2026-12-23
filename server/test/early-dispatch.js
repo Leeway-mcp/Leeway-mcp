@@ -1,8 +1,9 @@
-// Early commands in index.js: `try` (trylaunch.js), `replay` (replay-early.js), `scan` (scan-entry.js) and `new`
-// (new-entry.js) each run before the config file is loaded and exit. Checks: they are the first imports of index.js, in a
-// fixed order and before load-config.js; each acts only on its own exact argv[2] and the four names differ, so none can take
-// another's command; what they load for every other command is Node built-ins and npm packages, never a Leeway module
-// that reads settings or state; and each command runs end to end without creating ~/.leeway-mcp. Offline.
+// Early commands in index.js: `try` (trylaunch.js), `replay` (replay-early.js), `scan` (scan-entry.js), `new`
+// (new-entry.js) and `merchant` (merchant-entry.js) each run before the config file is loaded and exit. Checks: they
+// are the first imports of index.js, in a fixed order and before load-config.js; each acts only on its own exact
+// argv[2] and the five names differ, so none can take another's command; what they load for every other command is Node
+// built-ins and npm packages, never a Leeway module that reads settings or state; and each command runs end to end
+// without creating ~/.leeway-mcp. Offline.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,12 +14,12 @@ const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
 
-const EARLY = [['trylaunch.js', 'try'], ['replay-early.js', 'replay'], ['scan-entry.js', 'scan'], ['new-entry.js', 'new']];
+const EARLY = [['trylaunch.js', 'try'], ['replay-early.js', 'replay'], ['scan-entry.js', 'scan'], ['new-entry.js', 'new'], ['merchant-entry.js', 'merchant']];
 
 /* ---- order in index.js ---- */
 const index = fs.readFileSync(path.join(SRC, 'index.js'), 'utf8');
 const imports = [...index.matchAll(/^import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-check('index.js: the first imports are trylaunch.js, replay-early.js, scan-entry.js, new-entry.js, then load-config.js', JSON.stringify(imports.slice(0, 5)) === JSON.stringify(['./trylaunch.js', './replay-early.js', './scan-entry.js', './new-entry.js', './load-config.js']), imports.slice(0, 5).join(' '));
+check('index.js: the first imports are trylaunch.js, replay-early.js, scan-entry.js, new-entry.js, merchant-entry.js, then load-config.js', JSON.stringify(imports.slice(0, 6)) === JSON.stringify(['./trylaunch.js', './replay-early.js', './scan-entry.js', './new-entry.js', './merchant-entry.js', './load-config.js']), imports.slice(0, 6).join(' '));
 
 /* ---- each acts on its own exact command only ---- */
 const names = new Set();
@@ -30,10 +31,15 @@ for (const [file, cmd] of EARLY) {
   check(`${file}: the ${cmd} branch exits the process`, new RegExp(`if \\(process\\.argv\\[2\\] === '${cmd}'\\)[\\s\\S]{0,600}process\\.exit\\(`).test(src));
   names.add(cmd);
 }
-check('the four early commands are distinct', names.size === EARLY.length);
+check('the five early commands are distinct', names.size === EARLY.length);
 
 /* ---- what they load: no Leeway module that reads settings or state ---- */
-const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js', 'scan-analyze.js', 'scan-repo.js', 'scan-sarif.js', 'scan-suggest.js', 'bip39-english.js', 'new-entry.js', 'new.js']);
+const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-entry.js', 'scan.js', 'scan-core.js', 'scan-analyze.js', 'scan-repo.js', 'scan-sarif.js', 'scan-suggest.js', 'bip39-english.js', 'new-entry.js', 'new.js',
+  // presets.js (scan --suggest, 1.8.0) reads the preset files bundled in src/upstream-presets: node built-ins only, no
+  // environment variable, no settings, no state
+  'presets.js',
+  // merchant.js signs with the isomorphic cores (no Node API in them, no settings, no state)
+  'merchant-entry.js', 'merchant.js', 'merchant-core.js', 'verified-core.js', 'policy-core.js']);
 function closure(file, seen = new Set()) {
   if (seen.has(file)) return seen;
   seen.add(file);
@@ -84,6 +90,10 @@ const run = (args) => spawnSync(process.execPath, [path.join(SRC, 'index.js'), .
   let rep = null; try { rep = JSON.parse(r.stdout); } catch {}
   check('scan --json: the scan report, from scan.js', r.status === 0 && rep?.tool === 'leeway-mcp scan' && rep.readOnly === true, `exit ${r.status}`);
   fs.rmSync(empty, { recursive: true, force: true });
+}
+{
+  const r = run(['merchant']);
+  check('merchant: the usage, from merchant.js (exit 2)', r.status === 2 && /usage: leeway-mcp merchant init/.test(r.stdout + r.stderr), `exit ${r.status}`);
 }
 {
   const r = run(['new']);

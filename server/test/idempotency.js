@@ -37,6 +37,11 @@ const ENV = {
 };
 // the module under test reads its paths at import: same files as the server below
 Object.assign(process.env, ENV);
+// the owner state is anchored before the first ledger entry, as a fresh state folder's first server start anchors it: the
+// entries the in-process checks write would otherwise make the spawned server's first start an anchor on a ledger that
+// already had entries, which 1.9.0 treats as an owner state started over and bounds by Leeway's defaults (execution off,
+// the default limits: docs/AGENT_PROOF.md)
+await (await import('../src/ownerstate.js')).evaluateOwnerState({ write: true });
 const I = await import('../src/idempotency.js');
 const P = await import('../src/policy.js');
 

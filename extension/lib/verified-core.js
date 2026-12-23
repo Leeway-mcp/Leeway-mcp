@@ -25,6 +25,9 @@ export const KEYS_VERSION = 1;
  */
 export const EXPORT_MANIFEST_TYPE = 'leeway.ledger.export-manifest';
 export const EXPORT_MANIFEST_VERSION = 2;
+/** Portable owner-signed spending mandates (server/src/mandate-core.js, docs/specs/leeway-mandate-v1.md). */
+export const MANDATE_TYPE = 'leeway.mandate';
+export const MANDATE_VERSION = 1;
 /** Where an owner publishes the key document on their site (spec section 6). */
 export const KEYS_WELL_KNOWN_PATH = '/.well-known/leeway-verified.json';
 /**
@@ -36,6 +39,7 @@ export function signingContext(type, version) {
   if (type === ATTESTATION_TYPE) return `leeway-verified/v${version}/attestation\n`;
   if (type === KEYS_TYPE) return `leeway-verified/v${version}/keys\n`;
   if (type === EXPORT_MANIFEST_TYPE) return `leeway-ledger-export/v${version}/manifest\n`;
+  if (type === MANDATE_TYPE) return `leeway-mandate/v${version}\n`;
   throw new Error(`no signing context for ${type}`);
 }
 /** The context of a current statement (kept for callers of the 0.9 API). */
@@ -52,6 +56,8 @@ export const WALLET_COMMITMENT_TAG = 'leeway-verified/v0/wallet';
 export const LEDGER_GENESIS = '0'.repeat(64);
 export const KEY_ROLES = ['owner', 'issuer'];
 export const DECISION_PATHS = ['policy', 'grant', 'session', 'mandate', 'approval', 'unrecorded'];
+/** approval.owner.label (1.9.0): who the owner key belongs to, as far as the issuer could tell (ownertrust.js). */
+export const OWNER_LABELS = ['confirmed', 'unconfirmed', 'self-declared'];
 
 // Coinbase SpendPermissionManager (same CREATE2 address on Base and Base Sepolia; see server/src/onchainLimits.js)
 export const SPEND_PERMISSION_MANAGER = '0xf85210B21cC50302F477BA56686d2019dC9b67Ad';
@@ -192,6 +198,8 @@ export function shapeErrors(env) {
     const T = A.team, strs = (xs) => Array.isArray(xs) && xs.length <= 32 && xs.every((x) => typeof x === 'string' && x.length <= 120);
     if (!isObj(T) || !strs(T.quorum) || !T.quorum.length || !isInt(T.approvers_active) || typeof T.deny_veto !== 'boolean' || typeof T.telegram_votes !== 'boolean' || !strs(T.via_key_rules) || (T.decision_links != null && T.decision_links !== 'deny-only')) e.push('approval.team must be {quorum, approvers_active, deny_veto, telegram_votes, via_key_rules, decision_links?}');
   }
+  // approval.owner (1.9.0): who the owner key belongs to, as far as the issuer could tell; older verifiers ignore it
+  if (isObj(A) && A.owner != null && (!isObj(A.owner) || !OWNER_LABELS.includes(A.owner.label) || typeof A.owner.probation !== 'boolean' || (A.owner.via != null && !['first-start', 'telegram'].includes(A.owner.via)))) e.push('approval.owner must be {label: confirmed|unconfirmed|self-declared, via?: first-start|telegram, probation}');
   if (p.lists != null && !isObj(p.lists)) e.push('lists must be an object');
   else if (p.lists != null) {
     for (const k of ['allowlist', 'denylist']) if (p.lists[k] != null && !isShortList(p.lists[k])) e.push(`lists.${k} must be at most ${MAX_LIST} strings of at most ${MAX_LIST_ITEM} characters`);
@@ -231,6 +239,7 @@ export function summarize(p) {
   const L = p.limits, A = p.approval;
   const parts = [`${usd(L.daily_usd)}/day`, `per-tx ${usd(L.per_tx_usd)}`, `human approval above ${usd(A.required_above_usd)}`, `refused above ${usd(A.denied_above_usd)}`, `max ${L.velocity.max_tx_per_hour} tx/hour`];
   if (L.treasury) parts.push(`shared daily cap ${usd(L.treasury.daily_usd)}`);
+  if (A.owner && A.owner.label !== 'confirmed') parts.push(A.owner.label === 'self-declared' ? 'owner self-declared (the agent may be its own owner)' : `owner key unconfirmed${A.owner.probation ? ' (probation: it cannot loosen)' : ''}`);
   if (A.team) parts.push(`team approvals: quorum ${A.team.quorum.join(', ')} (${A.team.approvers_active} active approver${A.team.approvers_active === 1 ? '' : 's'}; no owner signature required)`);
   if (p.policy_file) parts.push(`policy file ${p.policy_file.sha256.slice(0, 12)}… (${p.policy_file.rules} rules)`);
   parts.push(`ledger #${p.ledger.seq} ${p.ledger.head.slice(0, 12)}…`);
@@ -258,7 +267,7 @@ export function formatUnits(units, decimals) {
 /* ---------------- ledger export (the hash chain of server/src/policy.js) ---------------- */
 // The ledger's own canonical form (policy.js): object keys sorted, arrays as JSON.stringify writes them. Not the
 // statement canonicalization: it must reproduce the hashes the server wrote.
-const ledgerCanonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+export const ledgerCanonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${ledgerCanonical(v[k])}`).join(',')}}`
   : JSON.stringify(v));
 /**
@@ -532,6 +541,8 @@ export function attestationShapeErrors(env) {
     if (E.tool != null && !isShort(E.tool, 16)) e.push('entry.tool must be a short string');
     if (E.chain != null && !isShort(E.chain, 32)) e.push('entry.chain must be a short string');
     if (E.counterparty != null && !isShort(E.counterparty, 200)) e.push('entry.counterparty must be a string of at most 200 characters');
+    // since 1.8.0: a Solana payee as it was paid; `counterparty` is its lower-case form
+    if (E.counterparty_exact != null && !(isShort(E.counterparty_exact, 200) && E.counterparty_exact.toLowerCase() === E.counterparty)) e.push('entry.counterparty_exact must be the counterparty as it was paid (its lower-case form is entry.counterparty)');
   }
   const P = p.policy;
   if (!isObj(P)) e.push('policy must be an object');
@@ -619,7 +630,7 @@ export function summarizeAttestation(p) {
     : 'recorded before 1.0: the decision path was not written to the ledger';
   const pol = p.policy.file ? `policy file ${p.policy.file.sha256.slice(0, 12)}…` : 'no policy file';
   const st = p.policy.statement ? `statement ${p.policy.statement.id} in force` : 'no statement in force';
-  return `Ledger entry #${E.seq} of agent ${p.subject.agent_id} (${usd(E.value_usd)}${E.counterparty ? ` to ${E.counterparty}` : ''}, ${E.at}) was ${how}; ${pol}, ${st}${p.simulation ? `, simulation ${p.simulation.verdict}` : ''}; ledger head #${p.ledger.seq} at issue.`;
+  return `Ledger entry #${E.seq} of agent ${p.subject.agent_id} (${usd(E.value_usd)}${E.counterparty ? ` to ${E.counterparty_exact ?? E.counterparty}` : ''}, ${E.at}) was ${how}; ${pol}, ${st}${p.simulation ? `, simulation ${p.simulation.verdict}` : ''}; ledger head #${p.ledger.seq} at issue.`;
 }
 
 /**
@@ -697,6 +708,7 @@ export async function verifyAttestation(env, o = {}) {
           if ((le.envDigest ?? null) !== (p.policy.env_digest ?? null)) diffs.push('policy.env_digest differs from the entry');
           if (p.subject.mode === 'multi-agent' && le.agentId !== p.subject.agent_id) diffs.push(`the entry belongs to agent ${le.agentId ?? '(none)'}, not ${p.subject.agent_id}`);
           if (E.counterparty != null && le.counterparty !== E.counterparty) diffs.push('counterparty differs from the entry');
+          if (E.counterparty_exact != null && le.counterpartyExact !== E.counterparty_exact) diffs.push('counterparty_exact differs from the entry');
           // the approval evidence: the decision record (channel, time) and, in team mode, the quorum and every vote, one to one
           if (le.approval && D.approval) diffs.push(...approvalEvidenceDiffs(entries.slice(0, E.seq - 1), le.approval, D.approval));
           // the statement named as in force must be the last unexpired verified_issued record before the entry

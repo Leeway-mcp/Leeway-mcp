@@ -5,7 +5,8 @@
 // counts), the server says so at start (WARNING and the owner's channels) and doctor shows the roster red.
 //
 // Regressions of the hands-on review (final-190c, P1-B): TR3 (a first roster anchored by an in-process call or a raw
-// append on a keyed install), TR-FW1 (the same through the firewall: nothing reaches the wallet), TRTG (the start warning
+// append on a keyed install), TR-FW1 (the same through the firewall: nothing reaches the wallet), TR-GW (the same through
+// the MCP spend firewall gateway, 1.6.0: nothing reaches the upstream), TRTG (the start warning
 // and the Telegram owner message, doctor red) and TR-H (an honest owner-signed team with an unapproved later version).
 // Honest controls: an owner-signed team approves within the rules, a roster change voted by the current roster applies,
 // the opt-out path (no owner key) behaves as documented, and `team sign` is the owner's way back.
@@ -51,11 +52,15 @@ const STUB = preload('stub.mjs', `await import(${JSON.stringify(pathToFileURL(pa
 let passed = 0, failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${String(extra).slice(0, 400)}` : ''}`); if (cond) passed++; else failed++; };
 
+// 1.9.0: most scenarios here add an owner key to a state folder that already has history (an opt-out install, a ledger
+// written by hand), which puts the key on probation, and `team sign` is refused on probation (test/owner-probation.js).
+// The owner declares itself here (LEEWAY_OWNER=self, which only lifts probation), so the roster chain is tested as in 1.5.3.
+const OWNER_SELF = { LEEWAY_OWNER: 'self' };
 const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && k !== 'TG_MOCK_STATE' && !k.startsWith('STUB_')));
 function scratch(name, extra = {}) {
   const h = path.join(ROOT, name);
   fs.mkdirSync(h, { recursive: true });
-  return { h, ledger: path.join(h, '.leeway-mcp', 'ledger.jsonl'), af: path.join(h, 'approvers.json'), env: { ...base, HOME: h, USERPROFILE: h, APPDATA: path.join(h, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(h, 'AppData', 'Local'), LEEWAY_CONFIG: 'none', LEEWAY_EXECUTION: 'off', LEEWAY_RADAR: 'off', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', ...extra } };
+  return { h, ledger: path.join(h, '.leeway-mcp', 'ledger.jsonl'), af: path.join(h, 'approvers.json'), env: { ...base, HOME: h, USERPROFILE: h, APPDATA: path.join(h, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(h, 'AppData', 'Local'), ...OWNER_SELF, LEEWAY_CONFIG: 'none', LEEWAY_EXECUTION: 'off', LEEWAY_RADAR: 'off', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', ...extra } };
 }
 // a script in its own process, with Leeway's modules from `src` (SRC/ is replaced by its file URL); its last line is JSON
 function script(env, code, src = SRC) {
@@ -218,6 +223,43 @@ try {
       const fwd = seen.slice(n).filter((x) => x.method === 'eth_sendTransaction').length;
       check('TR-FW1: the agent\'s vote is refused and the resent $400 transfer is NOT forwarded to the wallet', /^ERR/.test(v.vote ?? '') && fwd === 0 && Boolean(r.error), `vote ${JSON.stringify(v)} · forwarded ${fwd} · ${JSON.stringify(r).slice(0, 200)}`);
       px.child.kill();
+    }
+  }
+
+  /* ============ TR-GW: the same through the MCP spend firewall (1.6.0 gateway): nothing reaches the upstream ============ */
+  {
+    // a $400 upstream payment through the gateway in-process, voted by one approver, then retried with the approval
+    const GW = (env, who, pem, upLog) => {
+      const r = script({ ...env, FAKE_UPSTREAM_LOG: upLog }, `${APPLY}
+        const G = await import('SRC/mcpgateway.js'); const U = await import('SRC/upstreams.js'); const A = await import('SRC/approvals.js'); const crypto = await import('node:crypto');
+        const entry = { name: 'wallet', command: process.execPath, args: [${JSON.stringify(path.join(FIX, 'fake-upstream-mcp.mjs'))}], env_from: ['FAKE_UPSTREAM_LOG'], tools: U.readPreset('example-wallet-mcp').tools };
+        const gw = await G.createGateway({ upstreams: [entry] });
+        const args = { to: '0x' + '3'.repeat(40), amount: '400', asset: 'USDC', network: 'base-sepolia' };
+        const dec = (x) => x?._meta?.[G.META_DECISION] ?? null;
+        const first = dec(await gw.handleCall('wallet__send_payment', args));
+        const id = first?.approval_id ?? null;
+        let vote; try { vote = A.decide(id, 'approve', 'cli:${who}', { signer: crypto.createPrivateKey(${JSON.stringify(pem)}), approver: '${who}' })?.status; } catch (e) { vote = 'ERR ' + e.message.slice(0, 160); }
+        const again = await gw.handleCall('wallet__send_payment', args, { [G.META_APPROVAL]: id ?? '' });
+        await gw.close();
+        console.log(JSON.stringify({ first, id, vote, again: dec(again), forwarded: Boolean(again?._meta?.[G.META_FORWARDED]) }));`);
+      let calls = 0;
+      try { calls = fs.readFileSync(upLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.tool === 'send_payment').length; } catch { /* no call */ }
+      return { ...r, calls };
+    };
+    {
+      const { H, pin, team } = await keyedInstall('trgw');
+      const bot = keypair();
+      RAW(pin, H.ledger, rosterEntry([view('bot', bot.pub)], 1, null), H.af, [{ id: 'bot', name: 'bot', publicKey: bot.pub }]);
+      const r = GW(team, 'bot', bot.pem, path.join(H.h, 'upstream-calls.jsonl'));
+      check('TR-GW: the $400 upstream payment is held for approval', r.first?.leeway === 'needs_approval' && Boolean(r.id), JSON.stringify(r));
+      check('TR-GW: the agent\'s vote is refused and the retried call is NOT forwarded to the upstream', /^ERR/.test(r.vote ?? '') && !r.forwarded && r.calls === 0, JSON.stringify(r));
+    }
+    {
+      const { H, team } = await keyedInstall('trgw-ok');
+      const alice = keypair();
+      const init = INIT(team, [{ id: 'alice', publicKey: alice.pub }]);
+      const r = GW(team, 'alice', alice.pem, path.join(H.h, 'upstream-calls.jsonl'));
+      check('TR-GW (control): on an owner-signed roster alice\'s vote approves it and the retried call is forwarded once', init.signed === true && r.vote === 'approved' && r.forwarded && r.calls === 1, `${JSON.stringify(init)} ${JSON.stringify(r)}`);
     }
   }
 
@@ -1223,7 +1265,7 @@ try {
     const writeHead = (H) => { const L = ledgerOf(H).at(-1); fs.writeFileSync(path.join(path.dirname(H.ledger), 'ledger.head.json'), JSON.stringify({ seq: L.seq, hash: L.hash, at: L.at })); };
     const writeRoster = (H, e) => fs.writeFileSync(H.af, JSON.stringify({ version: e.version, quorum: e.quorum, hash: e.rosterHash, approvers: e.approvers.map(({ telegram, ...a }) => ({ ...a, ...(telegram != null && { telegram }) })) }, null, 2));
     const cutovers = (H) => ledgerOf(H).filter((e) => e.kind === 'roster_cutover' || e.rosterCutover === true);
-    const notes = (err) => err.match(/NOTE:[^\n]*/g) ?? [];
+    const notes = (err) => (err.match(/NOTE:[^\n]*/g) ?? []).filter((l) => !/^NOTE: owner self-declared/.test(l)); // (LEEWAY_OWNER=self: see OWNER_SELF)
     // a 1.5.2-format first roster signed with the owner key of HOME (what npm 1.5.2's team init wrote)
     const LEGACY_GENESIS = (env, who, quorum) => script(env, `${OWNER} const TL = await import('SRC/teamlog.js'); const crypto = await import('node:crypto');
       const approvers = ${JSON.stringify(who)}.map(TL.rosterEntryView); const quorum = ${JSON.stringify(quorum)}; const hash = TL.rosterHash({ version: 1, quorum, approvers });

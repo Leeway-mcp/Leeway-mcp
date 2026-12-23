@@ -1,0 +1,38 @@
+{
+  "label": "circle-agent-stack-mcp 0.1.3 (USDC payments through the Circle CLI; a community package, not published by Circle): mapping read from the package source, checked 2026-12-15, not tried against a live account; anything not listed is held for the owner.",
+  "product": "circle-agent-stack-mcp (community MCP wrapper around the Circle CLI)",
+  "category": "stablecoin payments (CLI)",
+  "verification": {
+    "status": "source",
+    "checked": "2026-12-15",
+    "live_tested": false,
+    "sources": [
+      { "url": "https://www.npmjs.com/package/circle-agent-stack-mcp", "checked": "2026-12-15", "what": "version 0.1.3 (published 2026-06-04), one maintainer, repository github.com/kinance/circle-agent-stack-mcp" },
+      { "url": "https://github.com/kinance/circle-agent-stack-mcp", "checked": "2026-12-15", "what": "tool source read from the 0.1.3 package: dist/tools/{wallet,transfer,x402,policy}.js" },
+      { "url": "https://developers.circle.com/agent-stack/circle-cli/command-reference", "checked": "2026-12-15", "what": "Circle's own CLI (@circle-fin/cli): no MCP mode; its transfer command is `circle wallet transfer <toAddress> --amount --chain`" }
+    ],
+    "notes": [
+      "Circle's own CLI offers no MCP server (command reference, 2026-12-15). This preset is for the community package, which runs `circle` commands; the commands it runs (`transfer create --wallet ...`) differ from Circle's current reference, so check it against your CLI version before use.",
+      "circle_x402_pay is valued at max_price_usdc, the most the agent allows the endpoint to charge, and counted against the upstream as its counterparty (the endpoint URL is not recorded).",
+      "The wrapper passes CIRCLE_API_KEY from its environment to the CLI: an agent that can read that key can use the CLI directly."
+    ]
+  },
+  "unverified": [],
+  "connect": {
+    "stdio": { "command": "npx", "args": ["-y", "circle-agent-stack-mcp@0.1.3"], "env_from": ["CIRCLE_API_KEY"] }
+  },
+  "match": { "packages": ["circle-agent-stack-mcp"], "hosts": [] },
+  "trust_read_only_hint": false,
+  "inputs": {
+    "circle_transfer_usdc": ["wallet_id", "to_address", "amount_usdc", "memo"],
+    "circle_x402_pay": ["wallet_id", "endpoint_url", "max_price_usdc", "method", "body", "body.*"]
+  },
+  "tools": {
+    "circle_wallet_list": { "class": "read" },
+    "circle_balance": { "class": "read" },
+    "circle_transfer_usdc": { "class": "spend", "amount": "amount_usdc", "unit": "decimal", "asset": "USDC", "payee": "to_address", "note": "amount_usdc in whole USDC" },
+    "circle_x402_pay": { "class": "spend", "amount": "max_price_usdc", "unit": "decimal", "asset": "USDC", "note": "valued at the price cap the agent sets; no payee is read (a URL can carry an API key, so it never reaches the ledger)" },
+    "circle_wallet_create": { "class": "hold", "note": "creates a wallet (hosted wallets are custodial)" },
+    "circle_policy_set": { "class": "deny", "note": "the agent would set its own wallet's spending caps and allowlist: refused" }
+  }
+}

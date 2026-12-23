@@ -13,27 +13,24 @@
 //                                 (LEEWAY_SAFE_ROLES_MODIFIER, LEEWAY_SAFE_ROLE_KEY; the member key is LEEWAY_SAFE_KEY_SIGNER)
 //   LEEWAY_SIGNER=cdp             (preview) an EVM account of a Coinbase Developer Platform Server Wallet (v2 API) signs over
 //                                 CDP's REST API (API key JWT + wallet secret JWT); LEEWAY_CDP_ACCOUNT names the account
+//   LEEWAY_SIGNER=circle          (preview, needs LEEWAY_CIRCLE=preview) a Circle developer-controlled EOA wallet signs
+//                                 typed data (x402, Circle Gateway, MPP) over Circle's REST API (API key + entity secret)
 //
 // Every setting here is environment-only (configfile.js: a config file cannot pick the signer, point it at another
 // wallet or service, or set a credential; the one exception is moving safe-allowance to safe-propose, which only
 // tightens). This module is pure: it reads the environment it is given and never logs or returns a secret.
 import crypto from 'node:crypto';
 import { CHAINS } from '../data.js';
+import { circleOn } from '../circle.js';
+import { SIGNER_ENV_KEYS } from './keys.js';
 
-export const SIGNERS = ['local', 'smart', 'privy', 'turnkey', 'safe-allowance', 'safe-propose', 'safe-roles', 'cdp'];
+export const SIGNERS = ['local', 'smart', 'privy', 'turnkey', 'safe-allowance', 'safe-propose', 'safe-roles', 'cdp', 'circle'];
 /** Signers that hold a key and can act as the Safe delegate (safe-allowance) or proposer (safe-propose). */
 export const KEY_SIGNERS = ['local', 'privy', 'turnkey'];
 /** Credentials: never logged, never returned, scrubbed from every provider error (signers/http.js). */
-export const SECRET_KEYS = ['LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_SAFE_API_KEY', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET'];
-/** Every signer setting: environment only (configfile.js ENV_ONLY), credentials and identifiers alike. */
-export const SIGNER_ENV_KEYS = [
-  'LEEWAY_SIGNER',
-  'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL', 'LEEWAY_PRIVY_BROADCAST',
-  'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH', 'LEEWAY_TURNKEY_API_URL',
-  'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY', 'LEEWAY_SAFE_KEY_SIGNER',
-  'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
-  'LEEWAY_CDP_API_KEY_ID', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET', 'LEEWAY_CDP_ACCOUNT', 'LEEWAY_CDP_API_URL', 'LEEWAY_CDP_BROADCAST',
-];
+export const SECRET_KEYS = ['LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_SAFE_API_KEY', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET', 'LEEWAY_CIRCLE_API_KEY', 'LEEWAY_CIRCLE_ENTITY_SECRET'];
+/** Every signer setting: environment only (configfile.js ENV_ONLY), credentials and identifiers alike (signers/keys.js). */
+export { SIGNER_ENV_KEYS };
 
 // Safe AllowanceModule deployments per Leeway chain, from safe-global/safe-modules-deployments
 // (src/assets/allowance-module/v0.1.0 and v0.1.1, networkAddresses, read 2026-12-04). Both versions take the same
@@ -218,6 +215,30 @@ function cdpConfig(env, errors) {
   return c;
 }
 
+// Circle developer-controlled wallets (signers/circle.js): API key "PREFIX:ID:SECRET" (developer-controlled-wallets.yaml,
+// securitySchemes.BearerAuth), entity secret = 64 hex characters (entity-secret-management.md), wallet id = a UUID
+// (components.schemas.Id)
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function circleConfig(env, errors) {
+  const c = { apiKey: str(env.LEEWAY_CIRCLE_API_KEY), entitySecret: str(env.LEEWAY_CIRCLE_ENTITY_SECRET).replace(/^0x/i, ''), walletId: str(env.LEEWAY_CIRCLE_WALLET_ID), walletAddress: str(env.LEEWAY_CIRCLE_WALLET_ADDRESS) || null, entityPublicKey: null };
+  if (!circleOn(env)) errors.push('LEEWAY_SIGNER=circle is a preview: set LEEWAY_CIRCLE=preview in the MCP client config env to use it');
+  for (const [k, v] of [['LEEWAY_CIRCLE_API_KEY', c.apiKey], ['LEEWAY_CIRCLE_ENTITY_SECRET', c.entitySecret], ['LEEWAY_CIRCLE_WALLET_ID', c.walletId]]) if (!v) errors.push(`${k} is required for the circle signer`);
+  if (c.apiKey && !/^[A-Za-z0-9_]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(c.apiKey)) errors.push('LEEWAY_CIRCLE_API_KEY must be the Circle API key as the console shows it (PREFIX:ID:SECRET)');
+  if (c.entitySecret && !/^[0-9a-fA-F]{64}$/.test(c.entitySecret)) errors.push('LEEWAY_CIRCLE_ENTITY_SECRET must be the entity secret (64 hex characters)');
+  if (c.walletId && !UUID.test(c.walletId)) errors.push('LEEWAY_CIRCLE_WALLET_ID must be the Circle wallet id (a UUID)');
+  if (c.walletAddress && !ADDR.test(c.walletAddress)) errors.push('LEEWAY_CIRCLE_WALLET_ADDRESS must be the 0x address of the wallet');
+  const pk = str(env.LEEWAY_CIRCLE_ENTITY_PUBLIC_KEY);
+  if (pk) {
+    try {
+      const k = crypto.createPublicKey({ key: pk.replace(/\\n/g, '\n'), format: 'pem' });
+      if (k.asymmetricKeyType !== 'rsa') throw new Error('not RSA');
+      c.entityPublicKey = k.export({ type: 'spki', format: 'pem' });
+    } catch { errors.push('LEEWAY_CIRCLE_ENTITY_PUBLIC_KEY must be the entity RSA public key in PEM (GET /v1/w3s/config/entity/publicKey)'); }
+  }
+  c.apiUrl = serviceUrl(str(env.LEEWAY_CIRCLE_API_URL) || 'https://api.circle.com', 'LEEWAY_CIRCLE_API_URL', errors);
+  return c;
+}
+
 /**
  * The signer configuration this environment selects. Pure: nothing is fetched, nothing secret is logged or returned
  * in `errors`. @returns {{name: string, errors: string[], privy?: object, turnkey?: object, safe?: object, key?: object}}
@@ -233,6 +254,7 @@ export function signerConfig(env = process.env) {
   if (name === 'privy') cfg.privy = privyConfig(env, errors);
   if (name === 'turnkey') cfg.turnkey = turnkeyConfig(env, errors);
   if (name === 'cdp') cfg.cdp = cdpConfig(env, errors);
+  if (name === 'circle') cfg.circle = circleConfig(env, errors);
   if (name === 'safe-allowance' || name === 'safe-propose' || name === 'safe-roles') {
     cfg.safe = safeConfig(env, name, errors);
     if (cfg.safe.keySigner === 'privy') cfg.privy = privyConfig(env, errors);

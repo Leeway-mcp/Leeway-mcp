@@ -57,6 +57,7 @@ import { configErrors } from './config.js';
 import { readConfigFile, writeConfigFile, MAX_CONFIG_BYTES, QUORUM_RULE_RE } from './configfile.js';
 import { ownerKeyConfigured, ownerProofRequired, requireOwnerKey, proofFor, verifyProof, attestTelegram, ownerPublicKeyB64, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { canonical, votePayload, sigHash, rosterHash, rosterPayload, rosterPayloadV2, rosterEntryView, fingerprint, walkTeamEntries, rosterChainWalk, rosterDiff, rosterVersionOk, MAX_ROSTER_VERSION, printable, printableText, vetoPayload, rosterProvenance, hasUnprintable, CUTOVER_KIND, isCutoverMark } from './teamlog.js';
+import { probationAuthorityProblem, probationRosterSignProblem, probationVetoOffProblem, onProbation } from './probation.js';
 export { votePayload, sigHash, fingerprint, rosterHash, vetoPayload };
 
 const env = process.env;
@@ -436,7 +437,8 @@ export function ownerVetoSetting() {
   const key = ownerPublicKeyB64();
   if (!key) return null;
   const recs = rosterLedger.vetoRecords() ?? [];
-  const memoKey = `${key}:${recs.length}:${recs.at(-1)?.hash ?? '-'}`;
+  // probation (1.9.0) decides whether an `off` record signed with the key counts (owner.js verifyProof): part of the key
+  const memoKey = `${key}:${recs.length}:${recs.at(-1)?.hash ?? '-'}:${onProbation() ? 'probation' : '-'}`;
   if (vetoMemo?.key === memoKey) return vetoMemo.value;
   let value = null, lastSeq = 1;
   for (const r of recs) {
@@ -466,6 +468,8 @@ export function recordDenyVeto({ veto, signer = null, by = 'cli', now = Date.now
   requireOwnerKey('team veto');
   if (!ownerKeyConfigured()) throw new Error('team veto needs an owner key: without one LEEWAY_QUORUM_DENY_VETO decides alone (run `leeway-mcp owner-key init` in your own terminal first)');
   if (veto !== 'on' && veto !== 'off') throw new Error('usage: leeway-mcp team veto on|off');
+  // 1.9.0 probation: turning the veto off is a loosening, which a key on probation cannot make (`on` still works)
+  if (veto === 'off') { const why = probationVetoOffProblem(); if (why) throw new Error(why); }
   let tip = rosterLedger.tip();
   if (!tip) { rosterLedger.open(now); tip = rosterLedger.tip(); }
   if (!tip) throw new Error('the ledger fails verification: nothing was recorded');
@@ -672,6 +676,9 @@ function unmeetable(rules, approvers) {
  */
 export function initRoster({ approvers = [], quorum, signer = null, by = 'cli', now = Date.now(), replace = false, preview = false } = {}) {
   requireOwnerKey('team init'); // no owner key and no opt-out: refused before anything is written (1.3.0)
+  // 1.9.0 probation (probation.js): an owner key nobody confirmed creates no new approval authority, so it signs no roster
+  // (hands-on review 1.9.0 round 2, P1-1). Votes of any roster stay bounded by probation too (approvals.js, policy.js)
+  { const why = probationAuthorityProblem('team init'); if (why) throw new Error(why); }
   const existing = rosterLedger.latest();
   let rosters = [], approvedVersion = 0;
   if (existing) {
@@ -890,6 +897,8 @@ export function rosterToRebind({ otherKeys = [] } = {}) {
 }
 export function signRoster({ signer = null, entry = null, expectBase = null, rebind = false, by = 'cli', now = Date.now() } = {}) {
   requireOwnerKey('team sign');
+  // 1.9.0 probation (probation.js): an owner key nobody confirmed signs no roster, as it inits none (initRoster)
+  { const why = probationRosterSignProblem(rebind ? 'team sign --rebind' : 'team sign'); if (why) throw new Error(why); }
   if (!ownerKeyConfigured()) throw new Error('team sign needs an owner key: run `leeway-mcp owner-key init` in your own terminal first');
   // --rebind: the roster in force, signed again bound to this ledger (the chain verifies)
   const s = rebind ? (() => { const b = rosterToRebind(); return { ...b, problem: null, from: { version: b.roster.version, seq: b.roster.seq }, fromRoster: b.roster, later: [], chain: null }; })() : rosterToSign();
@@ -935,6 +944,7 @@ function sign(a, signer) {
 /** Owner-only, 0.9 registries (no anchored roster): register an approver. */
 export function addApprover(id, opts = {}, { signer = null, now = Date.now(), disabledIds = new Set() } = {}) {
   requireOwnerKey('approvers add');
+  { const why = probationAuthorityProblem('approvers add'); if (why) throw new Error(why); }
   if (rosterLedger.latest()) throw new Error(anchoredRefusal('adding an approver'));
   const file = writableFile();
   const cur = readForWrite(file);

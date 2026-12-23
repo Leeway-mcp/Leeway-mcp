@@ -1,0 +1,48 @@
+{
+  "payload": {
+    "type": "leeway.mandate",
+    "version": 1,
+    "id": "lm_00112233445566aa",
+    "issued_at": "2026-12-11T12:00:00.000Z",
+    "expires_at": "2026-12-18T12:00:00.000Z",
+    "issuer": {
+      "alg": "Ed25519",
+      "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+      "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+      "role": "owner"
+    },
+    "agent": {
+      "agent_id": "research",
+      "mode": "single-agent"
+    },
+    "budget": {
+      "amount": 20,
+      "asset": "USD",
+      "period": "day",
+      "max_per_payment": 5
+    },
+    "payees": [
+      "0x1212121212121212121212121212121212121212",
+      "api.example.com"
+    ],
+    "rails": [
+      "mpp",
+      "onchain",
+      "x402"
+    ],
+    "chains": [
+      "base-sepolia"
+    ],
+    "policy": {
+      "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+      "file_sha256": null
+    },
+    "nonce": "0123456789abcdef0123456789abcdef",
+    "purpose": "API credits for the research agent"
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+    "value": "RCFqmEz0CLC1Jgey7BaMwaiI3iHdDIMPSVnf8+mCo+qoCXzJlMHGh3VZfsib0tU9T33n3XETcHsXfWlDnFDYCQ=="
+  }
+}

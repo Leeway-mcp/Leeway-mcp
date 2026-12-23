@@ -1,0 +1,96 @@
+{
+  "note": "Captured with an unpaid GET (no payment header sent) from an x402 merchant on Robinhood Chain, for test/x402-usdg.js and test/x402-usdg-e2e.js. payment_required is the PAYMENT-REQUIRED header (x402 v2) base64-decoded; payment_required_b64 is the header. body is the x402 v1 JSON body with its merchant prose (pricing, get_started) left out. Identifying details of the merchant were replaced with neutral stand-ins before the file was committed (host, URL path, service name, icon, payee name, descriptions; the bazaar extension reduced to its input and output types) and payment_required_b64 re-encoded from payment_required; schemes, networks, amounts, assets, pay_to addresses, maxTimeoutSeconds and extra are as sent.",
+  "url": "https://merchant.example/v1/check",
+  "captured_at": "2026-12-20T23:12:14Z",
+  "http_status": 402,
+  "payment_required": {
+    "x402Version": 2,
+    "error": "Payment required",
+    "resource": {
+      "url": "https://merchant.example/v1/check",
+      "description": "A paid pre-trade check for a Robinhood Chain stock token (stand-in text).",
+      "mimeType": "application/json",
+      "serviceName": "Merchant",
+      "tags": [
+        "risk"
+      ],
+      "iconUrl": "https://merchant.example/icon-512.png"
+    },
+    "accepts": [
+      {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "amount": "5623",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0x3c7022c492bAD845106430dB43D1A3fBFB88f3eB",
+        "maxTimeoutSeconds": 80,
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        }
+      },
+      {
+        "scheme": "exact",
+        "network": "eip155:4663",
+        "amount": "8623",
+        "asset": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+        "payTo": "0x3c7022c492bAD845106430dB43D1A3fBFB88f3eB",
+        "maxTimeoutSeconds": 80,
+        "extra": {
+          "name": "Global Dollar",
+          "version": "1"
+        }
+      }
+    ],
+    "extensions": {
+      "bazaar": {
+        "info": {
+          "input": {
+            "type": "http",
+            "method": "GET",
+            "queryParams": {
+              "symbol": "NVDA"
+            }
+          },
+          "output": {
+            "type": "json"
+          }
+        }
+      },
+      "payee-name": {
+        "info": {
+          "name": "merchant.example"
+        }
+      }
+    }
+  },
+  "payment_required_b64": "eyJ4NDAyVmVyc2lvbiI6MiwiZXJyb3IiOiJQYXltZW50IHJlcXVpcmVkIiwicmVzb3VyY2UiOnsidXJsIjoiaHR0cHM6Ly9tZXJjaGFudC5leGFtcGxlL3YxL2NoZWNrIiwiZGVzY3JpcHRpb24iOiJBIHBhaWQgcHJlLXRyYWRlIGNoZWNrIGZvciBhIFJvYmluaG9vZCBDaGFpbiBzdG9jayB0b2tlbiAoc3RhbmQtaW4gdGV4dCkuIiwibWltZVR5cGUiOiJhcHBsaWNhdGlvbi9qc29uIiwic2VydmljZU5hbWUiOiJNZXJjaGFudCIsInRhZ3MiOlsicmlzayJdLCJpY29uVXJsIjoiaHR0cHM6Ly9tZXJjaGFudC5leGFtcGxlL2ljb24tNTEyLnBuZyJ9LCJhY2NlcHRzIjpbeyJzY2hlbWUiOiJleGFjdCIsIm5ldHdvcmsiOiJlaXAxNTU6ODQ1MyIsImFtb3VudCI6IjU2MjMiLCJhc3NldCI6IjB4ODMzNTg5ZkNENmVEYjZFMDhmNGM3QzMyRDRmNzFiNTRiZEEwMjkxMyIsInBheVRvIjoiMHgzYzcwMjJjNDkyYkFEODQ1MTA2NDMwZEI0M0QxQTNmQkZCODhmM2VCIiwibWF4VGltZW91dFNlY29uZHMiOjgwLCJleHRyYSI6eyJuYW1lIjoiVVNEIENvaW4iLCJ2ZXJzaW9uIjoiMiJ9fSx7InNjaGVtZSI6ImV4YWN0IiwibmV0d29yayI6ImVpcDE1NTo0NjYzIiwiYW1vdW50IjoiODYyMyIsImFzc2V0IjoiMHg1ZmM1MzYwRDA0MDBhMEZkNGYyYWY1NTJBREQwNDJENzE2RjFkMTY4IiwicGF5VG8iOiIweDNjNzAyMmM0OTJiQUQ4NDUxMDY0MzBkQjQzRDFBM2ZCRkI4OGYzZUIiLCJtYXhUaW1lb3V0U2Vjb25kcyI6ODAsImV4dHJhIjp7Im5hbWUiOiJHbG9iYWwgRG9sbGFyIiwidmVyc2lvbiI6IjEifX1dLCJleHRlbnNpb25zIjp7ImJhemFhciI6eyJpbmZvIjp7ImlucHV0Ijp7InR5cGUiOiJodHRwIiwibWV0aG9kIjoiR0VUIiwicXVlcnlQYXJhbXMiOnsic3ltYm9sIjoiTlZEQSJ9fSwib3V0cHV0Ijp7InR5cGUiOiJqc29uIn19fSwicGF5ZWUtbmFtZSI6eyJpbmZvIjp7Im5hbWUiOiJtZXJjaGFudC5leGFtcGxlIn19fX0=",
+  "body": {
+    "x402Version": 1,
+    "error": "Payment required",
+    "accepts": [
+      {
+        "scheme": "exact",
+        "network": "base",
+        "maxAmountRequired": "5623",
+        "resource": "https://merchant.example/v1/check",
+        "description": "A paid pre-trade check for a Robinhood Chain stock token (stand-in text).",
+        "mimeType": "application/json",
+        "outputSchema": {
+          "input": {
+            "type": "http",
+            "method": "GET",
+            "discoverable": true
+          }
+        },
+        "payTo": "0x3c7022c492bAD845106430dB43D1A3fBFB88f3eB",
+        "maxTimeoutSeconds": 80,
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        }
+      }
+    ]
+  }
+}

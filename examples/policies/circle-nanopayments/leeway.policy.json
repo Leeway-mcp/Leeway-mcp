@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "description": "Example circle-nanopayments (preview, needs LEEWAY_CIRCLE=preview): an agent that buys API calls over x402 in USDC on Arc and Base, including Circle Gateway batched nanopayments of a fraction of a cent. Only the listed API hosts, at most $0.01 per call before the owner is asked, $2 a UTC day in total, and nothing else. Budgets are counted to the micro-dollar. A starting point, not compliance or legal advice: replace the example hosts and run policy test before use.",
+  "rules": [
+    {
+      "name": "x402-only",
+      "description": "This agent only pays for API calls: transfers, swaps, contract calls, permits and other signatures are refused (revoking an allowance stays possible)",
+      "when": { "action": ["transfer", "swap", "contract_call", "permit", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "circle-chains-only",
+      "description": "Payments settle on Arc or Base (mainnet or testnet), where Circle Gateway and the Circle facilitator both run; any other network is refused",
+      "when": { "action": "x402", "chain": { "not_in": ["arc", "arc-testnet", "base", "base-sepolia"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "listed-apis-only",
+      "description": "The API hosts this agent may pay (replace these): any other merchant is refused, whoever approves",
+      "when": { "action": "x402", "merchant": { "not_in": ["api.example-data.com", "*.example-inference.com"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "nano-per-call",
+      "description": "Nanopayments: any single call above one cent asks the owner",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 0.01, "over": "needs_approval" }
+    },
+    {
+      "name": "data-api-daily",
+      "description": "The data API on its own: $0.50 a UTC day, then the owner decides",
+      "when": { "action": "x402", "merchant": "api.example-data.com" },
+      "effect": "allow",
+      "budget": { "daily_usd": 0.5, "over": "needs_approval" }
+    },
+    {
+      "name": "daily-ceiling",
+      "description": "All payments together: $2 a UTC day, then refused until the next day",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "daily_usd": 2, "over": "deny" }
+    },
+    {
+      "name": "large-call",
+      "description": "A single payment of $1 or more is refused, whoever approves",
+      "when": { "action": "x402", "usd": { "min": 1 } },
+      "effect": "deny"
+    },
+    {
+      "name": "mpp-asks",
+      "description": "MPP is a preview in Leeway: every MPP charge asks the owner",
+      "when": { "action": "x402", "protocol": "mpp" },
+      "effect": "needs_approval"
+    }
+  ]
+}

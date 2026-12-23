@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { parseJsonc, parseEnvLine, keyAssignments, scanLine, analyzeSourceText, leewayConfigChecks, SOURCE_EXT } from './scan-core.js';
+import { parseJsonc, parseEnvLine, keyAssignments, scanLine, analyzeSourceText, leewayConfigChecks, SOURCE_EXT, resolveLocal } from './scan-core.js';
 import {
   DOCS, FRONT_TEXT, SKILL_EXT, analyzeConfig, analyzeSkill, assignmentSecret, leewayCheckFinding, lineSecretFinding, recordSecret, summarize,
 } from './scan-analyze.js';
@@ -231,7 +231,7 @@ export function runRepoScan(dir, o = {}) {
   const seen = new Map();
   let ticks = 0;
   const tick = () => { if ((++ticks & 255) === 0 && clock() > deadline) throw DEADLINE; };
-  const ctx = { secrets, seen, add, tick };
+  const ctx = { secrets, seen, add, tick, repoRoot: root };
 
   // a secret in a file or folder name: every listed path is searched (each name once), reported, and redacted from
   // every output, the SARIF URI included
@@ -417,9 +417,14 @@ export function runRepoScan(dir, o = {}) {
   // scan read; a link that resolves nowhere (a dangling link) has nothing to read; anything else was not covered
   const checkedSet = new Set(checked);
   for (const l of linkedSensitive) {
-    let real = null;
-    try { real = fs.realpathSync.native(l.abs); } catch { skipped.symlinks.push(l.rel); continue; }
-    const rel = inside(real, root) ? path.relative(root, real).split(path.sep).join('/') : null;
+    // read hop by hop from the repository root, never resolved by the OS: every part lstat-ed before anything below it, a
+    // hop to a network path or out of the repository ends it (hands-on review of 1.8.0, P2-2; review 180b, P2-A)
+    const res = resolveLocal(l.abs, { base: root, within: root });
+    if (res.status === 'network') { skipped.symlinks.push(l.rel); unreadSensitive.push({ rel: l.rel, why: 'a link to a network path (not followed)', cls: l.cls }); continue; }
+    if (res.status === 'missing' || res.status === 'loop') { skipped.symlinks.push(l.rel); continue; } // nothing to read
+    if (res.status === 'error') { skipped.symlinks.push(l.rel); unreadSensitive.push({ rel: l.rel, why: `a link this scan could not read (${res.error})`, cls: l.cls }); continue; }
+    const real = res.status === 'ok' ? res.real : null;
+    const rel = real !== null && inside(real, root) ? path.relative(root, real).split(path.sep).join('/') : null;
     const covered = rel !== null && (l.cls.type === 'skill-dir' ? true : checkedSet.has(rel));
     skipped.symlinks.push(l.rel);
     if (!covered) unreadSensitive.push({ rel: l.rel, why: rel === null ? 'a link to a path outside the repository' : 'a link to a file this scan did not read', cls: l.cls });

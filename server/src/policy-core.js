@@ -53,7 +53,12 @@ const APPLIES = {
 // change happen), so a value without the flag can only be read more strictly: a range that every value from the bound
 // up satisfies matches, a range whose max is below the bound fails, and any other range is unknown (`max: 14` with 3
 // days observed: the history is too short for the rule), which fails closed like a missing fact.
-export const X402_INDEX_BOOL = ['listed', 'pay_to_matches', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host'];
+// Merchant statements (docs/specs/merchant-statement-v1.md, preview): merchant_statement_valid (the index carries a
+// statement for this origin that verifies here: signature, key document, validity window, domain = the paid host),
+// pay_to_in_merchant_statement and price_within_statement (the live option against what the merchant signed). Unknown
+// when the index has no statement record for the origin or the statement is not valid: a restricting rule applies.
+// What the merchant signed, not that it is honest: never a reason to allow more than the limits do.
+export const X402_INDEX_BOOL = ['listed', 'pay_to_matches', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host', 'merchant_statement_valid', 'pay_to_in_merchant_statement', 'price_within_statement'];
 export const X402_INDEX_RANGE = { uptime_7d: { max: 1 }, returned_402_7d: { max: 1 }, age_days: {}, price_changes_30d: { int: true }, payers_24h: { int: true }, price_over_max_pct: {}, pay_to_changed_days: {} };
 // range facts that are a lower bound unless flagged exact (`<fact>_exact: true`, not a fact a rule can test)
 const X402_INDEX_LOWER = ['pay_to_changed_days'];
@@ -329,6 +334,8 @@ function unknownWhy(facts, status, k) {
   if (lowerBound(facts, k)) return `observed only ${facts[k]} d: too short to tell`;
   if (k === 'pay_to_seen_for_host' || k === 'pay_to_changed_days') return 'the index has no pay-to history for this host';
   if (k === 'age_days' || k === 'payers_24h') return 'the index has no data on this pay-to';
+  if (k === 'merchant_statement_valid') return 'the index has not checked a merchant statement for this host';
+  if (k === 'pay_to_in_merchant_statement' || k === 'price_within_statement') return facts?.merchant_statement_valid === false ? 'no valid merchant statement for this host' : facts?.merchant_statement_valid === true ? 'the live option cannot be compared with the merchant statement' : 'the index has not checked a merchant statement for this host';
   // a listed endpoint: what is missing is a comparable observation (no amount for this option, or a live network or
   // pay-to that cannot be compared), not the endpoint
   if (facts?.listed === true) return 'no comparable observation on this endpoint';

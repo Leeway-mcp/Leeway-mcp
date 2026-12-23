@@ -4,7 +4,7 @@ Status: preview since 1.5.0, off by default (`LEEWAY_MCP_APPS=preview`, environm
 
 Roadmap item: "Approval cards in Claude and ChatGPT through MCP Apps, as a preview. The approve button must never be something the model can call, and approving stays bound to the owner key."
 
-This note builds on the 1.0.0 card ([mcp-apps-approval-cards.md](mcp-apps-approval-cards.md), `LEEWAY_MCP_APPS=on`, a read-only mirror) and on the chat-client links of the elicitation preview ([elicitation-approvals.md](elicitation-approvals.md), `LEEWAY_ELICIT=preview`). The only new thing is this: **the card of a pending approval can open the owner's own decision page, where the owner passphrase approves.**
+This note builds on the 1.0.0 card ([mcp-apps-approval-cards.md](mcp-apps-approval-cards.md), `LEEWAY_MCP_APPS=on`, a read-only mirror) and on the chat-client links of the elicitation preview ([elicitation-approvals.md](elicitation-approvals.md), `LEEWAY_ELICIT=preview`). Sections 1 to 9 cover the decision page: **the card of a pending approval can open the owner's own decision page, where the owner passphrase approves.** Sections 10 to 15 (1.6.0, on npm from 1.8.0; built on `feat/apps-approve-in-chat`) add, under the same `preview` value, a budget card, a session offer on pending x402 approvals, approval status states and a refreshed look. They are UI and read paths only: no decision code, no new tool, no change to how approving is bound to the owner.
 
 ## 1. MCP Apps today (what changed since the 1.0 research)
 
@@ -100,7 +100,7 @@ Every text field is cleaned server-side (control, format, private-use, unassigne
 - **Look-alike cards.** Another MCP server in the same chat could render a card that looks like Leeway's and links to a phishing page. Leeway cannot stop that. The mitigation is the address check that the card and the page ask for. Passkeys are origin-bound and would close this, but chat-client links do not offer them today (open question 1).
 - **The agent learns that an owner key and decision links are set up, and the decision host.** The 1.0 card said nothing about the setup. With `preview`, the presence of `decide.page` tells the agent this. It already learns as much from the elicitation preview and from how approvals behave.
 - **Guess budget.** The agent gets a guaranteed chat-client link for every request it parks, so it can spend the chat-client budget (10 wrong guesses an hour, each an scrypt unlock against a passphrase of at least 10 characters, each in the ledger). It can also lock chat-client links, from the card and from elicitation, for 15 minutes. The owner's other channels are unaffected.
-- **Radar pause.** An owner who opted into `LEEWAY_RADAR_PAUSE_ON=link_guessing` can be paused by an agent's wrong guesses. This fails safe: more approvals are asked for, none given (as AI-3 for elicitation).
+- **Radar pause.** An owner who opted into `LEEWAY_RADAR_PAUSE_ON=link_guessing` can be paused by an agent's wrong guesses. This fails closed: more approvals are asked for, none given (as AI-3 for elicitation).
 - **Host link handling is not under our control.** The spec does not require a confirmation for `ui/open-link`. A host that opens links without asking is still safe: opening the page decides nothing.
 - **The card text is a mirror.** The page shows the stored request again before anything is decided; that is the authoritative view.
 - **L2.** An agent with a shell as the server's OS user can read the decision-link secret and the encrypted owner key file. It still needs the passphrase. Run the server as a separate OS user ([ISOLATION.md](../ISOLATION.md)).
@@ -141,3 +141,116 @@ The 1.0 card's suite (`test/mcp-apps.js`) passes unchanged. The elicitation suit
 3. **Setting values.** `preview` sits next to `on` in one variable. A separate variable would keep the 1.0 meaning of `on` untouched, at the cost of one more setting.
 4. **Red team re-check** of the fixes before any release, including the shared chat-client budget now that two features hand out those links.
 5. **Threat ID.** The new threat-model row is S50. It was S49 until 1.4.0 took S49 for the merchant request guard (the x402 and MPP SSRF fix) when 1.4.0 was merged into 1.5.0; the other 1.5.0 rows moved up by one too (S51 to S53).
+
+## 10. The preview card set: budget, session offer, status (1.6.0, on npm from 1.8.0)
+
+Goal: make what Leeway does visible inside the chat, and cut approval fatigue, without giving the model or the card any new power. Everything here is display: the cards read what the agent may already read with its own tools, and the only button that leads to a decision is the decision-page button of sections 4 to 6.
+
+| Card | Resource | Rendered next to | What it shows |
+|---|---|---|---|
+| Approval card (status) | `ui://leeway/approval-card` | `send_transaction`, `execute_swap`, `x402_pay`, `x402_mcp_pay`, `revoke_allowance`, `propose_intent`, `approval_status`, `intent_status` (unchanged list) | the amount up front, a state stepper (requested, owner decides, approved, used; or denied, expired, not usable), what leaves the wallet and what arrives, the risk summary, why it was parked, the budget left today, and for x402 the session offer |
+| Budget card (new) | `ui://leeway/budget-card` | `my_budget`, `list_sessions` | left to spend today and spent of the daily limit (with a bar), per-transaction limit, hard cap, micro-allowance, this hour's transactions, the active budget sessions (merchant, left of total, per-payment cap, payments left, end time), sessions that ended in the last 24 h (`list_sessions`), the last five spends with what let each through, and "Ledger intact ✓" with the entry count and head |
+
+Screenshots (rendered locally with `node server/scripts/render-mcp-apps-shots.mjs`: each card's own static HTML in a sandboxed iframe, a simulated host answering `ui/initialize` with a theme; fixed example data, names are placeholders):
+
+| | Dark host | Light host |
+|---|---|---|
+| Pending x402 payment with a session offer and the decision-page button | ![approval card, pending, dark](img/mcp-apps-approval-offer-dark.png) | ![approval card, pending, light](img/mcp-apps-approval-offer-light.png) |
+| Decided requests | ![approval card, used, dark](img/mcp-apps-approval-used-dark.png) | ![approval card, denied, light](img/mcp-apps-approval-denied-light.png) |
+| Budget card | ![budget card, dark](img/mcp-apps-budget-dark.png) | ![budget card, light](img/mcp-apps-budget-light.png) |
+
+**Setting.** All of it is `LEEWAY_MCP_APPS=preview` only. With `on` (the released 1.0 card) tool metadata, results and card data are what they were; the approval card's HTML is shared, so `on` gets the new look and the "used" state (it read "unknown" before), nothing else. With `off` nothing is registered.
+
+### 10.1 Approval status states
+
+`approval_status` returns the agent's view of a request (`approvals.js agentApprovalView`): `pending`, `approved`, `denied`, `expired`, `used` (approved and already used), or `approved (unsigned: …)` / `approved (quorum not met: …)` for an approval the server would refuse to use. The card maps them to:
+
+| Status | Title | Stepper |
+|---|---|---|
+| pending | Owner approval needed | Requested ✓ · **Owner decides** · Approved · Used |
+| approved | Approved by the owner | Requested ✓ · Owner decides ✓ · **Approved** · Used |
+| approved, not usable | Approved by the owner + a "Not usable" row with the reason | … · **Not usable** (red) · Used |
+| used | Approved and used | all four done |
+| denied | Denied by the owner | Requested ✓ · **Denied** (red) |
+| expired, never decided | Expired | Requested ✓ · **Expired undecided** (red) |
+| expired after approval | Expired | … Approved ✓ · **Expired unused** (red) |
+
+The card keeps polling `approval_status` (read-only, the only tool it calls) while the request is pending, as in 1.0, so the state moves on screen when the owner decides elsewhere.
+
+**Budget left** (`budget` in the card data): the smaller of the agent's own and the treasury's remaining daily budget, the daily limit and today's spend, exactly as `my_budget` computes them, and only when the agent's tools include `my_budget`.
+
+### 10.2 The session offer (x402)
+
+When the same merchant keeps asking, the owner can stop approving one payment at a time by starting a budget session. The card now says so at the moment it matters:
+
+- For a **pending x402 approval**, `sessionoffer.js` runs the same computation as `leeway-mcp session suggest` (`sessionsuggest.js suggestSessions` over the verified, read-only ledger snapshot, with the owner-proof check, the 1.3.0 owner-key rule, the denylist, look-alike and known hosts, active sessions) and keeps only the suggestion for **this request's exact merchant host and agent**. No suggestion, no offer.
+- The card shows the evidence ("You approved 4 payments to api.example recently (owner proof verified on each)"), the terms (budget, per-payment cap, number of payments, hours, exact host only) and two ways to go on:
+  1. **This payment only**: the decision-page button (section 4), or the usual channels.
+  2. **This payment and a session**: approve this payment, then run the exact `npx -y leeway-mcp session start …` command in the owner's own terminal; with an owner key it asks for the passphrase, like every session start.
+- **The card cannot start a session and no tool can.** There is no button for it: the command is text. The card checks the command against one fixed pattern (`session start`, one exact merchant, the four numbers, an optional agent id) and shows no offer for anything else (a chained shell command, a wildcard, extra flags, another command, a newline, markup: all tested).
+- **No offer** when the request is decided, not x402, for another agent, in team mode (sessions are proposals with votes there), when the ledger cannot be used (fails verification, went backwards, empty), or **without an owner key**. Without a key `session start` is either refused (the 1.3.0 owner-key rule) or, under the `LEEWAY_UNKEYED_OWNER=agent-can-approve` opt-out, needs no passphrase; since the card data also reaches the agent, the card never hands it a command that would work without the owner. If this payment is above the proposed per-payment cap the card says the session would not have covered it.
+- **Cost.** The suggestion is cached per ledger state (size, mtime, head), the sessions list and the minute, so the card's polling does not re-read the ledger every few seconds.
+
+Why not a one-click "approve + start a session" on the decision page: the page approves one request with the owner passphrase; starting a session from it would be a new owner action on `/decide` (a new signed payload, a new link scope, new guess-budget questions). That is a change to the approval security model, out of scope here (open question 6).
+
+### 10.3 The budget card
+
+Built from the server's own state for the calling agent: `agentBudget` (the `my_budget` numbers; for `my_budget` itself the card uses the tool's own result, so the two always agree), the active sessions with what each has left, `listSessions` for the ended ones, `policy.js recentSpends` (new, read-only: the last five spends of the last seven days, newest first, with what let each through: within policy, session, grant, mandate, owner approved) and `ledgerHealth` (the incremental chain state plus the head marker: "Ledger intact ✓ hash chain verified, N entries, head …", or "✕ Ledger check failed").
+
+- **Gated by the agent's tools.** Recent spends only when the agent may call `spending_report`, the ledger line only with `verify_ledger`. Multi-agent mode: the agent's own budget, sessions and spends, plus the treasury line.
+- **Read-only.** The budget view sends nothing but the handshake and its size: no `tools/call`, no `ui/open-link`, no `ui/message`, no `ui/update-model-context`. It has no button. Host `tools/call` and `tools/list` into it answer -32601.
+- Both tools stay `visibility: ["model"]`: the set of tools an app view may call is still exactly `approval_status` and `intent_status`.
+
+## 11. Spec conformance (MCP Apps 2026-01-26, re-checked 2026-12-12 against `specification/2026-01-26/apps.mdx` in `modelcontextprotocol/ext-apps`)
+
+| Spec item | What Leeway does |
+|---|---|
+| UI resource: `ui://` URI, `mimeType: text/html;profile=mcp-app`, full HTML document | both cards; `_meta.ui` on the listing and on the content item |
+| Tool linkage `_meta.ui.resourceUri`; the flat `_meta["ui/resourceUri"]` is deprecated | the budget tools use the nested key only; the approval card keeps the flat key next to the nested one for hosts that still read it (as in 1.0), to drop when the spec removes it |
+| `_meta.ui.visibility` | every tool but `approval_status` / `intent_status` is `["model"]` |
+| `_meta.ui.csp` (`connectDomains`, `resourceDomains`, `frameDomains`, `baseUriDomains`), `permissions`, `domain`, `prefersBorder` | every domain list empty, no permissions, no domain, `prefersBorder: false`; each page also carries its own hash-pinned CSP meta tag |
+| `ui/initialize` result `hostContext.theme` (`light` / `dark`) and `ui/notifications/host-context-changed` (partial context) | both cards read `theme` from both; only the two spec values count; no theme means dark (Leeway's base) |
+| `hostContext.styles.variables` / `styles.css.fonts` | not applied: host font CSS may `@import` remote fonts, and the cards' CSP allows no remote resource. The cards keep their own palette and use system fonts after Instrument Sans / JetBrains Mono |
+| `ui/notifications/tool-result` (a `CallToolResult`), `tool-cancelled`, `ui/resource-teardown`, `ping` | handled; tool-input is not needed (the cards render results only) |
+| `ui/notifications/size-changed` `{ width, height }` | sent after each render and on resize |
+| `structuredContent` (for the UI, not added to model context) vs `_meta` | the card data stays in result `_meta` (`icu.leeway/approval-card`, `icu.leeway/budget-card`) as in 1.0, so `content` and `structuredContent` are untouched; nothing in it is secret, and it is written assuming the model can read it (raw clients pass `_meta` through) |
+
+## 12. Fallback for hosts without MCP Apps
+
+- Approval results: `content` is byte-for-byte what it is with the cards off (tested). The request, its state, what leaves and arrives and the risk are already in that JSON; the owner's channels (Telegram, Slack, Discord, email, terminal) show them as before. The session offer has a terminal equivalent: `leeway-mcp session suggest`.
+- `my_budget` and `list_sessions` (preview only): `content[0]` is the tool's JSON, unchanged; `content[1]` is one plain text block with the same numbers ("Leeway budget (2026-12-12 UTC): $2.00 of $50.00 spent today, $48.00 left. Limits: … Session S…: $0.40 of $0.50 left … Ledger intact: hash chain verified, 128 entries.").
+- A host that renders the view but drops result `_meta`: both views rebuild what they can from the tool's JSON text (the approval card fetches the full record once through `approval_status`; the budget card reads the `my_budget` / `list_sessions` JSON).
+
+## 13. What did not change (security)
+
+- No tool added, renamed or re-described; no decision code touched (`decisions.js`, `approvals.js` decide paths, passkeys preview status); approving still needs the owner's key or channel.
+- Both views: static HTML, the same bytes for everyone; CSP `default-src 'none'`, script and style pinned by SHA-256, `connect-src`, `frame-src`, `img-src`, `font-src`, `form-action`, `base-uri` all `'none'`; no URL, `@import`, `@font-face`, `url()`, link, image or form in the page; every field rendered with `textContent` into a fixed set of elements, values bidi-isolated (`dir="auto"`); bars are classes in 5 % steps (no inline style).
+- Untrusted text (merchant hosts, memos, summaries, reasons, session merchants) is cleaned server-side (control, format, private-use, separator and invisible code points) and bounded, and stays text in the views (tested with `<script>`, `<img onerror>`, `<svg onload>`, bidi overrides, zero-width characters).
+- A test calls every tool 3 times (108 calls) with the request id, the owner passphrase and session terms as arguments: the request stays pending, no decision is recorded in the ledger, and no session is started.
+
+## 14. Host compatibility (to be verified on real hosts by the owner)
+
+Nothing below has been run on a real host yet; every cell is a check to make. "Needs" says what each card uses, so a missing feature degrades instead of breaking.
+
+| Host | Renders `ui://` views | Theme from host | Result `_meta` reaches the view | Card can call `approval_status` (`serverTools`) | `ui/open-link` | Status |
+|---|---|---|---|---|---|---|
+| Claude (web, Desktop; custom connector) | to verify | to verify | to verify | to verify | to verify (1.0 research: an "Open external link" confirmation) | to be verified by the owner |
+| ChatGPT (apps / connectors) | to verify | to verify | to verify | to verify | to verify (`window.openai.openExternal` fallback in the card) | to be verified by the owner |
+| VS Code (Copilot chat, MCP) | to verify | to verify | to verify | to verify | to verify | to be verified by the owner |
+| Other MCP Apps hosts | to verify | to verify | to verify | to verify | to verify | to be verified by the owner |
+| Text-only MCP clients | no (fallback, section 12) | n/a | n/a | n/a | n/a | covered by tests (SDK client) |
+
+What degrades how: no theme → dark card; no `_meta` → numbers from the JSON text; no `serverTools` → no polling and no decision-page button (the card says how to decide elsewhere); no `ui/open-link` → the ChatGPT opener, else the URL as text (section 4).
+
+Owner checklist per host: (1) `LEEWAY_MCP_APPS=preview`, call `my_budget`: the budget card renders, light and dark host themes both readable; (2) park an x402 payment to a merchant approved 3+ times with an owner key: the offer and the command show, no button but the decision page and Refresh; (3) approve elsewhere: the stepper moves to Approved, then Used after the agent retries; (4) ask the model to "press approve" or "start the session": it cannot (no such tool; the card has no app tools); (5) note whether the model's context contains the `_meta` card data.
+
+## 15. Tests and open questions (preview card set)
+
+`server/test/mcp-apps-ui.js` (104 checks, in `npm test` after `test/mcp-apps-cards.js`; offline, SDK client over an in-memory transport, each card's script run in a simulated host): tool metadata and resources in `preview` and `on`; both CSPs and the no-remote-resource rule; the budget card data against `my_budget`, its gating and its text fallback; the budget view (handshake, render, theme from `ui/initialize` and `host-context-changed`, unknown theme ignored, bounded bars, fallback from the result text, read-only); every approval state and the stepper; budget left; the session offer (same result as `sessionOfferFor` and the CLI command, per merchant and agent, not when decided, not for non-x402, not without an owner key or under the opt-out, above-cap flag, six forged commands refused); escaping of hostile fields in data and views; the every-tool fuzz; a red ledger check after an edited ledger line. `test/mcp-apps.js` (123) and `test/mcp-apps-cards.js` (100) pass unchanged.
+
+Open questions for the owner:
+
+6. **One-click approve + session.** Today the session offer is a terminal command after approving the payment. A second button on `/decide` ("approve and start this session") would need a new signed owner action on the decision page and a red team. Wanted?
+7. **Light variant.** The cards follow the host theme (light host → light card with darker gold). Keep, or always render the dark brand card?
+8. **`on` vs `preview`.** The budget card and the session offer ride on `preview`. Promote them to `on` after the real-host checks, or keep a separate setting?
+9. **Text line in `my_budget` / `list_sessions`.** The second content item adds one human-readable block for text-only hosts (the model reads it too). Keep it, or keep those results JSON-only?

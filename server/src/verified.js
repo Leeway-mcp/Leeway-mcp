@@ -27,7 +27,7 @@ import crypto from 'node:crypto';
 import { readNumEnv, normCounterparty } from './config.js';
 import { loaded } from './configfile.js';
 import { ownerKeyConfigured, ownerPublicKeyB64, ownerKeyFingerprint, ownerKeyFile } from './owner.js';
-import { verifyLedger, ledgerRewind, listGrants, listSessions, activePolicyFile, recordVerifiedIssued, ledgerVerifiedIssued, attestationContext } from './policy.js';
+import { verifyLedger, ledgerRewind, listGrants, listSessions, activePolicyFile, recordVerifiedIssued, ledgerVerifiedIssued, attestationContext, bookLapsedReservations } from './policy.js';
 import { describeRule } from './policyfile.js';
 import { listIntents } from './intents.js';
 import { agentsEnabled, getAgent, agentOwnLimits } from './agents.js';
@@ -35,6 +35,7 @@ import { loadAccount, accountMode, agentAddress, execution } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
 import { teamEnabled, quorumRules, formatRule, denyVeto, listApprovers, getApprover } from './team.js';
 import { onchainLimitsOn } from './profiles.js';
+import { ownerTrustNow } from './probation.js';
 import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, ATTEST_DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, ATTESTATION_TYPE, ATTESTATION_VERSION, KEYS_TYPE, KEYS_VERSION, KEYS_WELL_KNOWN_PATH, canonicalize, signingBytes, walletCommitment, verifyStatement, verifyAttestation, verifyKeyDocument, summarize, summarizeAttestation, channelOf, formatNeed } from './verified-core.js';
 import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
 
@@ -172,6 +173,7 @@ async function agentWallets() {
  */
 export async function buildStatement({ agent, expires = '7d', disclose = [], now = Date.now() } = {}) {
   if (!ownerKeyConfigured()) throw new Error('Leeway Verified needs an owner key: run `leeway-mcp owner-key init` first (the statement is signed with it)');
+  bookLapsedReservations(); // a lapsed Gateway hold is attested as the spend the limits count (policy.js)
   const v = verifyLedger();
   if (!v.ok) throw new Error(`the ledger does not verify (entry ${v.firstBadSeq}: ${v.error}): no statement is issued on a broken ledger`);
   const rw = ledgerRewind();
@@ -220,6 +222,8 @@ export async function buildStatement({ agent, expires = '7d', disclose = [], now
     owner_signature_required: !team,
     channels: team ? ['approver-key-cli', ...(team.telegram_votes ? ['telegram'] : []), 'decision-links-deny-only'] : ['owner-key-cli', ...(telegram ? ['telegram'] : [])],
     ...(team && { team }),
+    // who the owner key belongs to, as far as Leeway can tell (1.9.0, ownertrust.js): confirmed, unconfirmed or self-declared
+    ...(!team && ownerTrustNow() && ownerTrustNow().label !== 'none' && { owner: { label: ownerTrustNow().label, ...(ownerTrustNow().via && { via: ownerTrustNow().via }), probation: Boolean(ownerTrustNow().probation) } }),
     pre_approvals: {
       grants: { active: grants.length, remaining_usd: sum(grants, (g) => g.remainingUsd) },
       sessions: { active: sessions.length, remaining_usd: sum(sessions, (s) => s.remainingUsd) },
@@ -540,7 +544,7 @@ export async function attestEntry({ seq, agent = null, expires = '30d', disclose
     issued_at: new Date(now).toISOString(), expires_at: new Date(now + ttl * 1000).toISOString(),
     issuer: { alg: 'Ed25519', public_key: issuer.publicKey, fingerprint: issuer.fingerprint, role: 'issuer', ...(loadKeyDocument()?.envelope?.payload?.publish && { keys: loadKeyDocument().envelope.payload.publish }) },
     subject: { agent_id: e.agentId ?? (String(env.LEEWAY_AGENT_ID ?? '').trim().toLowerCase() || DEFAULT_AGENT), mode },
-    entry: { seq: e.seq, hash: e.hash, at: e.at, kind: e.kind === 'mandate_used' ? 'mandate_used' : 'spend', value_usd: e.valueUsd, format, ...(e.tool && { tool: e.tool }), ...(e.chain && { chain: e.chain }), ...(show.has('counterparty') && { counterparty: String(e.counterparty ?? '') }) },
+    entry: { seq: e.seq, hash: e.hash, at: e.at, kind: e.kind === 'mandate_used' ? 'mandate_used' : 'spend', value_usd: e.valueUsd, format, ...(e.tool && { tool: e.tool }), ...(e.chain && { chain: e.chain }), ...(show.has('counterparty') && { counterparty: String(e.counterparty ?? ''), ...(typeof e.counterpartyExact === 'string' && e.counterpartyExact.toLowerCase() === e.counterparty && { counterparty_exact: e.counterpartyExact }) }) },
     policy: { file: e.rules ? { sha256: String(e.rules.sha256), matched: [...(e.rules.matched ?? [])].map(String).slice(0, 32) } : null, env_digest: format ? e.envDigest : null, statement },
     decision: { path: path_, ...(e.grant && { grant: String(e.grant) }), ...(e.session && { session: String(e.session) }), ...(e.mandate && { mandate: String(e.mandate) }), ...(approval && { approval }) },
     simulation: e.sim && /^[0-9a-f]{64}$/.test(String(e.sim.sha256)) ? { sha256: String(e.sim.sha256), verdict: String(e.sim.verdict ?? 'unknown') } : null,

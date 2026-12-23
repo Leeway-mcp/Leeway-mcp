@@ -43,6 +43,9 @@ record({ valueUsd: 3.1, counterparty: '0x000000000000000000000000000000000000dea
 const pend = createApproval({ kind: 'x402', params: { u: 1 }, summary: 'Pay $12 USDC to api.example.com', valueUsd: 12, reasons: ['above per-tx'], counterparty: 'api.example.com' });
 const done = createApproval({ kind: 'tx', params: { u: 2 }, summary: 'transfer → 0x000000000000000000000000000000000000dead on base-sepolia', valueUsd: 30, reasons: ['above per-tx'], counterparty: '0x000000000000000000000000000000000000dead' });
 decide(done.id, 'deny', 'cli');
+// red team 1.8.0 re-test N7: agent text with a bidi override and a zero-width space, and a value Leeway could not read
+const odd = createApproval({ kind: 'proxy_mcp', params: { u: 3 }, summary: 'MCP w/send: amount unknown USDC to pay\u202emoc.evil', valueUsd: 0, reasons: ['no amount'], counterparty: 'a\u200bb', details: { out: [], in: [], approvals: [], value_unknown: true, warnings: [] } });
+decide(odd.id, 'deny', 'cli');
 
 /* ---------- doctor: healthy config ---------- */
 const good = doctor({ LEEWAY_HTTP_TOKEN: agentToken, LEEWAY_ADMIN_TOKEN: ownerToken });
@@ -169,10 +172,13 @@ const cp = Object.fromEntries(d.counterparties.map((c) => [c.counterparty, c]));
 check('dashboard data: per-counterparty spend vs budget', cp['0x000000000000000000000000000000000000dead']?.spentUsd === 3.1 && cp['0x000000000000000000000000000000000000dead'].limitUsd === 20 && cp['api.example.com']?.limitUsd === 5 && Math.abs(cp['api.example.com'].spentUsd - 0.4) < 1e-9);
 check('dashboard data: velocity vs maxima', d.velocity.transactions === 2 && d.velocity.maxTransactions === 20 && d.velocity.maxMicroPayments === 10);
 check('dashboard data: 30-day history, oldest first', d.history.length === 30 && d.history.at(-1).day === d.today.day && d.history.at(-4).spentUsd === 7.5);
-// 4 spends + the owner's denial (approval_decided, 0.7.5) + owner_state_anchored (1.5.2: the first server start anchored the
-// owner state on a ledger that already had entries, as on an upgrade)
-check('dashboard data: ledger integrity', d.ledger.ok === true && d.ledger.entries === 6 && d.ledger.head.length === 12, `${d.ledger.entries} entries`);
+// 4 spends + the owner's two denials (approval_decided, 0.7.5) + owner_state_anchored (1.5.2: the first server start anchored the
+// owner state on a ledger that already had entries, as on an upgrade) + owner_trust_seen and owner_limits_recorded (1.9.0:
+// the first start of 1.9.0 on this state folder, and the limits in force at a server start)
+check('dashboard data: ledger integrity', d.ledger.ok === true && d.ledger.entries === 9 && d.ledger.head.length === 12, `${d.ledger.entries} entries`);
 check('dashboard data: pending and recent approvals with counterparty', d.approvals.pending[0]?.id === pend.id && d.approvals.pending[0].counterparty === 'api.example.com' && d.approvals.recent[0]?.status === 'denied');
+const oddRow = [...d.approvals.pending, ...d.approvals.recent].find((a) => a.id === odd.id);
+check('N7 dashboard data: agent text in the summary and counterparty is escaped (\\u202e, \\u200b), never raw', oddRow && oddRow.summary.includes('\\u202e') && !oddRow.summary.includes('\u202e') && oddRow.counterparty === 'a\\u200bb', JSON.stringify(oddRow && { s: oddRow.summary, c: oddRow.counterparty }));
 check('dashboard data: wallet address and chains, no key', d.wallet.address === agent && Array.isArray(d.wallet.chains) && !JSON.stringify(d).includes(key.slice(2, 30)));
 check('dashboard data: grants hidden until policy.js exports listGrants', d.grants === null || Array.isArray(d.grants));
 for (const [name, r] of [['data', res], ['page 401', loginPage]]) {
@@ -185,6 +191,7 @@ const cspH = page.headers.get('content-security-policy') || '';
 const nonce = (cspH.match(/'nonce-([^']+)'/) || [])[1];
 check('dashboard page: 200 with ?token=', page.status === 200 && /text\/html/.test(page.headers.get('content-type')));
 check('dashboard page: strict CSP with a per-response nonce', /default-src 'self'/.test(cspH) && /frame-ancestors 'none'/.test(cspH) && !/unsafe-inline/.test(cspH) && Boolean(nonce) && html.includes(`<script nonce="${nonce}">`) && html.includes(`<style nonce="${nonce}">`), cspH.slice(0, 60));
+check('N7 dashboard page: a value Leeway could not read renders as unknown, not $0.00', html.includes("a.details&&a.details.value_unknown?'unknown'"));
 check('dashboard page: no-store, nosniff, no-referrer', page.headers.get('cache-control') === 'no-store' && page.headers.get('x-content-type-options') === 'nosniff' && page.headers.get('referrer-policy') === 'no-referrer');
 // the per-response CSP nonce is base64 and may contain "//x": take it out before looking for URLs
 check('dashboard page: self-contained, no external URLs', !/(https?:)?\/\/[a-z0-9]/i.test(html.replace(/<!--[\s\S]*?-->/g, '').split(nonce || '\u0000').join('')) && !/\bsrc=/.test(html) && !/<link\b/i.test(html));

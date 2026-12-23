@@ -22,7 +22,7 @@ Three tools. `propose_intent` is in the `payments` and `full` profiles. `list_in
 | Field | Applies to | Meaning |
 |---|---|---|
 | `action` | all | `swap`, `transfer`, `x402` or `contract-call` |
-| `chain` | all | the chain the transactions run on (`x402`: a network `x402_pay` settles on: Base, Base Sepolia, Polygon, Polygon Amoy, Ethereum, Sepolia, Arbitrum, Avalanche) |
+| `chain` | all | the chain the transactions run on (`x402`: a network `x402_pay` settles on: Base, Base Sepolia, Polygon, Polygon Amoy, Ethereum, Sepolia, Arbitrum, Avalanche in USDC, Robinhood Chain in USDG, `exact` only) |
 | `assets` | all | tokens that may leave the wallet: `native`, a curated symbol (`USDC`) or a 0x address. For a swap, the tokens that may be sold. For `x402`, always USDC (Circle's, at its pinned address on the chain). For `contract-call`, it may be empty, which means no value may leave |
 | `buy_assets` | swap | tokens that may be bought (required) |
 | `max_slippage_bps` | swap | highest slippage allowed (required, 1 to 300) |
@@ -128,6 +128,10 @@ Leeway's mandate is narrower than each of these in some places (exact methods, s
 6. Coinbase Developer Platform, Spend Permissions: https://docs.cdp.coinbase.com/wallet-api/v2/evm-features/spend-permissions
 
 Sources were read on 2026-12-04. The ERCs are drafts and may change.
+
+## Owner-signed mandates (preview)
+
+_Since 1.8.0 (built as 1.6.0, which was not published on its own)._ An intent mandate starts with the agent's proposal. A **portable mandate** starts with the owner: `leeway-mcp mandate issue` signs a budget per period, named payees, rails, chains and an expiry with the owner key, and the ledger registers it. It covers a payment that would otherwise wait for the owner only when the payment fits it exactly, under the same rules as above (nothing a mandate never waives is waived), and the spend entry records the mandate's digest. Intent mandates are tried first. The document can be shown to a merchant or an auditor as it is (`leeway-mcp mandate verify`, or the verify page). Off unless `LEEWAY_MANDATES=preview`; format and semantics: [specs/leeway-mandate-v1.md](specs/leeway-mandate-v1.md); an example document: [examples/mandates/](../examples/mandates/). Portable mandates do not cover MCP spend firewall (upstream) tool calls.
 
 ## Limits of this design
 

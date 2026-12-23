@@ -34,7 +34,7 @@
 import { pinnedApproveCall } from './approvalpins.js';
 import { TOKENS, isRevokeCall, accountWalk, rpcFailure } from './onchain.js';
 import { TOKENIZED } from './equities.js';
-import { CHAINS, X402_USDC } from './data.js';
+import { CHAINS, X402_USDC_ONLY } from './data.js';
 import { configErrors, parseContractAllowlist, formatAllowEntry } from './config.js';
 import { isHexBytes } from './hex.js';
 
@@ -185,11 +185,13 @@ export async function accountTargets(chain, steps, { from, rpc } = {}) {
   return out;
 }
 
-// Tokens whose plain transfer() is a known quantity: the curated list, verified tokenized stocks, x402 USDC.
+// Tokens whose plain transfer() is a known quantity: the curated list, verified tokenized stocks, x402 USDC. The other
+// pinned x402 assets (USDG on Robinhood Chain) are not: x402_pay pays them through its own gate, and a plain transfer
+// or approve of one outside x402 needs a human whatever its USD value, as before it was pinned (data.js X402_USDC_ONLY).
 /** Known tokens beyond the curated list (x402 USDC, verified tokenized stocks) on `chain`: their balances are measured too. */
 export function knownTokenList(chain) {
   const out = new Set();
-  if (X402_USDC[chain]) out.add(X402_USDC[chain].address);
+  if (X402_USDC_ONLY[chain]) out.add(X402_USDC_ONLY[chain]);
   for (const list of Object.values(TOKENIZED)) for (const t of list) if (t.chains?.[chain]) out.add(lc(t.chains[chain]));
   return [...out];
 }
@@ -203,7 +205,7 @@ export function touchedOnlyTokenList(chain) {
 export function knownToken(chain, address) {
   const a = lc(address);
   if (Object.values(TOKENS[chain] || {}).some(([t]) => lc(t) === a)) return true;
-  if (X402_USDC[chain]?.address === a) return true;
+  if (X402_USDC_ONLY[chain] === a) return true;
   return Object.values(TOKENIZED).some((list) => list.some((t) => lc(t.chains[chain]) === a));
 }
 const isPlainTransfer = (data) => /^0xa9059cbb0{24}[0-9a-f]{40}[0-9a-f]{64}$/.test(lc(data));

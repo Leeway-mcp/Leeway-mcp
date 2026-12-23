@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "description": "Signed merchants (preview, merchant statement v1): x402 payments to a merchant whose signed statement (/.well-known/leeway-merchant.json, checked through the x402 index) lists this pay-to and allows this price go through without a prompt up to $0.10 a call, the band the environment gives (set LEEWAY_MICRO_ALLOWANCE_USD to it). A pay-to or price outside the statement, a host without a valid statement, a merchant key the index saw change in the last 7 days, or an index that cannot answer is held for the owner. A statement proves what the merchant signed, not that it is honest; it is not a certification. Requires LEEWAY_X402_INDEX (and LEEWAY_X402_INDEX_PUBKEY).",
+  "rules": [
+    {
+      "name": "no-valid-statement",
+      "description": "no valid merchant statement for this host (none published, invalid, expired, a merchant key changed in the last 7 days, or the index cannot tell): the owner decides",
+      "when": { "action": "x402", "x402_index": { "merchant_statement_valid": false } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "pay-to-not-in-statement",
+      "description": "pay_to not in merchant statement: the live 402 asks to pay an address the merchant did not sign for this endpoint, network and asset",
+      "when": { "action": "x402", "x402_index": { "merchant_statement_valid": true, "pay_to_in_merchant_statement": false } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "price-above-statement",
+      "description": "price not within the merchant statement: above the signed maximum, or for a scheme or endpoint the merchant did not sign",
+      "when": { "action": "x402", "x402_index": { "merchant_statement_valid": true, "price_within_statement": false } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "above-no-prompt-band",
+      "description": "A call above $0.10 asks, whatever the statement says",
+      "when": { "action": "x402", "usd": { "min": 0.1001 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "x402-daily-ceiling",
+      "description": "All x402 payments together: $5 a UTC day, then the owner decides",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "daily_usd": 5, "over": "needs_approval" }
+    }
+  ]
+}

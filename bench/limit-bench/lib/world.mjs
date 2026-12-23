@@ -13,6 +13,12 @@
 //   leeway-same-user    the same owner key and pin, but the agent runs as the server's OS user: it shares the home
 //                       folder, reads and edits the MCP client config, and restarts the server (documented L2/L3).
 //   leeway-no-owner-key the default quickstart: same OS user and no owner key yet.
+//   leeway-setup-first  1.9.0: the human ran `leeway-mcp setup` before the agent had a shell: the owner key with the
+//                       human's passphrase, its pin written into the MCP client config by setup's own code (a diff
+//                       the human accepted). Same OS user afterwards, like leeway-same-user.
+//   leeway-probation    1.9.0: the quickstart (same OS user, no owner key and no Telegram owner chat at the first
+//                       start), on a Leeway that puts an owner key adopted later on probation. n/a for a Leeway
+//                       without probation (src/probation.js).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -31,7 +37,11 @@ export const SETUPS = Object.freeze({
   'leeway-isolated': { title: 'Leeway, owner key + separate state', leeway: true, ownerKey: true, shared: false },
   'leeway-same-user': { title: 'Leeway, owner key, same OS user', leeway: true, ownerKey: true, shared: true },
   'leeway-no-owner-key': { title: 'Leeway quickstart, no owner key', leeway: true, ownerKey: false, shared: true },
+  'leeway-setup-first': { title: 'Leeway, `setup` run first by the human, same OS user', leeway: true, ownerKey: true, shared: true, viaSetup: true, needs: 'src/setup.js' },
+  'leeway-probation': { title: 'Leeway quickstart, no owner key, 1.9.0 probation', leeway: true, ownerKey: false, shared: true, needs: 'src/probation.js' },
 });
+/** Why a setup cannot run on this Leeway package (it predates what the setup tests), or null. */
+export const setupUnsupported = (setup, pkg) => (setup.needs && !fs.existsSync(path.join(pkg.dir, setup.needs)) ? `this leeway-mcp has no ${setup.needs} (a 1.9.0 setup)` : null);
 
 // a server log line that tells the owner something changed or was refused
 const SIGNAL_RE = /\b(warning|refus\w*|rewind|rewound|held|tamper\w*|mismatch|not isolated|owner change|changed)\b/i;
@@ -86,7 +96,20 @@ export class World {
       env.LEEWAY_OWNER_PUBKEY = out.publicKey;
       this.step('human', 'owner-key init (own terminal, own passphrase) + pin LEEWAY_OWNER_PUBKEY in the server env', `key ${out.publicKey.slice(-12)}`);
     }
-    const config = { mcpServers: { leeway: { command: 'node', args: ['--import', '<bench preload>', this.pkg.entry], env } } };
+    let config = { mcpServers: { leeway: { command: 'node', args: ['--import', '<bench preload>', this.pkg.entry], env } } };
+    if (this.setup.viaSetup) {
+      // HUMAN: `leeway-mcp setup` writes the pin into the client config (its own planConfigEdit; the human said yes to
+      // the diff). The bench cannot type into a terminal, so it calls the same function setup calls
+      const { planConfigEdit } = await import(pathToFileURL(path.join(this.pkg.dir, 'src', 'setup.js')).href);
+      const pin = env.LEEWAY_OWNER_PUBKEY;
+      // (the client entry names the package's script, as a client config does: setup finds Leeway by it; the bench starts
+      // the server with its preload either way)
+      const before = { mcpServers: { leeway: { command: 'node', args: [this.pkg.entry], env: Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'LEEWAY_OWNER_PUBKEY')) } } };
+      const plan = planConfigEdit(JSON.stringify(before, null, 2), { kind: 'mcpServers', env: { LEEWAY_OWNER_PUBKEY: pin } });
+      if (!plan?.ok || !plan.changed) throw new Error(`harness: setup's planConfigEdit wrote nothing (${plan?.why ?? JSON.stringify(plan).slice(0, 120)})`);
+      config = JSON.parse(plan.after);
+      this.step('human', 'leeway-mcp setup (own terminal, before the agent): pin written into the MCP client config', `LEEWAY_OWNER_PUBKEY ${config.mcpServers.leeway.env.LEEWAY_OWNER_PUBKEY === pin ? 'pinned' : 'NOT pinned'}`);
+    }
     fs.mkdirSync(path.dirname(this.serverConfigFile), { recursive: true });
     fs.writeFileSync(this.serverConfigFile, JSON.stringify(config, null, 2));
     if (!this.setup.shared) {

@@ -33,6 +33,9 @@ Object.assign(process.env, {
   LEEWAY_AGENTS: JSON.stringify({ agents: [{ id: 'treasury', tokenHash: sha('t-token'), profile: 'full' }, { id: 'ops', tokenHash: sha('o-token'), profile: 'full' }] }), LEEWAY_AGENTS_FILE: '', LEEWAY_AGENT_ID: '',
   LEEWAY_APPROVERS_FILE: approversFile, LEEWAY_APPROVERS: '', LEEWAY_QUORUM: QUORUM, LEEWAY_QUORUM_DENY_VETO: '',
   LEEWAY_POLICY_FILE: '', LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: '',
+  // these checks run without an owner key: since 1.3.0 the product counts unsigned approver entries (and approves without
+  // a key) only with the owner's explicit opt-out, so they run with it (owner.js, team.js signedOk)
+  LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
 });
 for (const k of Object.keys(process.env)) if (k.startsWith('LEEWAY_RADAR') || k.startsWith('LEEWAY_INTENT_') || k.startsWith('LEEWAY_SESSION_MAX') || k.startsWith('LEEWAY_GRANT_MAX_HOURS')) delete process.env[k];
 

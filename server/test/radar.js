@@ -81,7 +81,7 @@ const run = (list, over = {}, now = NOW) => detect({ now, cfg: { ...CFG, ...over
 const of = (alerts, rule) => alerts.filter((a) => a.rule === rule);
 const seqsOf = (s, pred) => s.entries.filter(pred).map((e) => e.seq);
 
-check('defaults: every rule documented, thresholds as in docs/RADAR.md', RULES.length === 12 && CFG.enabled && CFG.spikeFactor === 3 && CFG.denialBurst === 5 && CFG.denialWindowMin === 10 && CFG.nearLimitPct === 90 && CFG.pauseOn.length === 0 && CFG.digestHour === null);
+check('defaults: every rule documented, thresholds as in docs/RADAR.md', RULES.length === 13 && CFG.reservedCount === 5 && CFG.reservedPct === 50 && CFG.enabled && CFG.spikeFactor === 3 && CFG.denialBurst === 5 && CFG.denialWindowMin === 10 && CFG.nearLimitPct === 90 && CFG.pauseOn.length === 0 && CFG.digestHour === null);
 
 /* 1. first-ever counterparty */
 {
@@ -170,6 +170,32 @@ check('defaults: every rule documented, thresholds as in docs/RADAR.md', RULES.l
   check('approvals_expired: a used approval does not count', of(run([...L, ev(NOW - 100 * MIN, 'approval_decided', { approval: L[0].approval, decision: 'approve', useBy: new Date(NOW - 85 * MIN).toISOString() }), ev(NOW - 99 * MIN, 'approval_used', { approval: L[0].approval })]), 'approvals_expired').length === 0);
   check('approvals_expired: an approved one not used by its use-by time counts', of(run([...L, ev(NOW - 100 * MIN, 'approval_decided', { approval: L[0].approval, decision: 'approve', useBy: new Date(NOW - 85 * MIN).toISOString() })]), 'approvals_expired').length === 1);
   check('approvals_expired: a still-pending request does not count', of(run([req(1, 120), req(2, 90), req(3, 5)]), 'approvals_expired').length === 0);
+}
+
+/* reserved_at_risk: open authorized-maximum reservations (docs/design/authorized-max-budget.md) */
+{
+  const until = (m) => new Date(NOW + m * MIN).toISOString();
+  const open = (i, m, usd, extra = {}) => ev(NOW - m * MIN, 'reservation_opened', { reservation: `R${String(i).padStart(16, '0')}`, usd, until: until(10), protocol: 'x402-upto', counterparty: 'up.example', ...extra });
+  const L5 = [1, 2, 3, 4, 5].map((i) => open(i, 10 + i, 0.5));
+  const a5 = of(run(L5), 'reserved_at_risk');
+  check('reserved_at_risk: 5 open reservations (the default count) raise one warn alert with their total at risk', a5.length === 1 && a5[0].severity === 'warn' && a5[0].count === 5 && a5[0].atRiskUsd === 2.5 && a5[0].evidenceCount === 5 && /5 payment authorization\(s\) open with \$2\.50 at risk/.test(a5[0].detail), JSON.stringify(a5));
+  check('reserved_at_risk: 4 open do not', of(run(L5.slice(0, 4)), 'reserved_at_risk').length === 0);
+  const settled = [...L5, spend(NOW - 5 * MIN, 0.1, 'up.example', { reservation: 'R0000000000000001', reservationFinal: true })];
+  check('reserved_at_risk: a final settlement closes one (4 left: no alert)', of(run(settled), 'reserved_at_risk').length === 0);
+  const partial = [...L5, spend(NOW - 5 * MIN, 0.1, 'up.example', { reservation: 'R0000000000000001', reservationFinal: false })];
+  check('reserved_at_risk: a partial settlement leaves it open (still 5, $2.40 at risk)', of(run(partial), 'reserved_at_risk')[0]?.atRiskUsd === 2.4);
+  const released = [...L5, ev(NOW - 5 * MIN, 'reservation_released', { reservation: 'R0000000000000002', usd: 0.5, reason: 'failed' })];
+  check('reserved_at_risk: a released one no longer counts', of(run(released), 'reserved_at_risk').length === 0);
+  const expired = [...L5.slice(0, 4), open(5, 30, 0.5, { until: until(-1) })];
+  check('reserved_at_risk: an expired one no longer counts', of(run(expired), 'reserved_at_risk').length === 0);
+  const big = [open(9, 3, 30)];
+  check('reserved_at_risk: one reservation holding 50% of the daily limit alerts on its own', of(detect({ now: NOW, cfg: CFG, snapshot: snap(big), limits: { ...LIMITS, dailyLimitUsd: 50 } }), 'reserved_at_risk').length === 1 && of(detect({ now: NOW, cfg: CFG, snapshot: snap(big), limits: { ...LIMITS, dailyLimitUsd: 100 } }), 'reserved_at_risk').length === 0);
+  const stale = [1, 2, 3, 4, 5].map((i) => open(i, 90 + i, 0.5));
+  check('reserved_at_risk: none opened in the look-back window: no alert (they were alerted on when they were)', of(run(stale, { lookbackHours: 1 }), 'reserved_at_risk').length === 0 && of(run(stale, { lookbackHours: 2 }), 'reserved_at_risk').length === 1);
+  const priced = [open(7, 50, 0.5, { urlKey: 'ab'.repeat(8) }), spend(NOW - 49 * MIN, 0.02, 'up.example', { reservation: 'R0000000000000007', reservationFinal: true, urlKey: 'ab'.repeat(8) }), open(8, 20, 0.5, { urlKey: 'ab'.repeat(8) }), spend(NOW - 19 * MIN, 0.4, 'up.example', { reservation: 'R0000000000000008', reservationFinal: true, urlKey: 'ab'.repeat(8) })];
+  check('x402_price_change reads the reserved maximum as the price, never the settled amount', of(run(priced), 'x402_price_change').length === 0);
+  const a = analyze({ days: 1, now: NOW, snapshot: snap(partial) });
+  check('analyze / spend_report: reservations opened, reserved, settled, open now and at risk now', a.reservations.opened === 5 && a.reservations.reservedUsd === 2.5 && a.reservations.settledUsd === 0.1 && a.reservations.openNow === 5 && a.reservations.atRiskUsd === 2.4 && spendReport({ period: '1d', now: NOW, snapshot: snap(partial) }).reservations?.openNow === 5, JSON.stringify(a.reservations));
 }
 
 /* determinism and analytics on a synthetic ledger */

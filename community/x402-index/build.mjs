@@ -30,6 +30,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, FLAG_IDS, DAY_MS, UA, endpointKey, normOptions, canonNetwork } from './lib.mjs';
 import { signFile } from './sign.mjs';
+import { STATEMENT_STATUSES } from './merchant.mjs';
+import { MERCHANT_ERRORS } from '../../server/src/merchant-core.js';
 
 export const DEFAULTS = { maxEndpoints: 500, historyDays: 60, historyMax: 90, delistDays: 14, observationsMax: 20 };
 const h10 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 10);
@@ -137,6 +139,46 @@ export function mergeTls(prev, now, at) {
   return { ...now, cert_first_seen_at: same ? isoOk(p.cert_first_seen_at) ?? at : at, cert_changed_at: changed ? at : isoOk(p?.cert_changed_at) ?? null, as_of: at };
 }
 
+/**
+ * An endpoint's merchant statement facts (method 2.2.0, merchant.mjs endpointStatement), re-validated: known values only.
+ */
+const STATEMENT_REASONS = ['endpoint not in merchant statement', 'pay_to not in merchant statement', 'price above the merchant statement maximum', 'scheme not in merchant statement', 'the URL is not on the domain of the merchant statement'];
+const triBool = (v) => (v === true || v === false ? v : null);
+export function normStatement(x) {
+  if (!x || typeof x !== 'object' || !STATEMENT_STATUSES.includes(x.status)) return null;
+  return {
+    status: x.status, statement_valid: triBool(x.statement_valid), pay_to_in_statement: triBool(x.pay_to_in_statement), price_within_statement: triBool(x.price_within_statement),
+    ...(STATEMENT_REASONS.includes(x.reason) && { reason: x.reason }), ...(MERCHANT_ERRORS.includes(x.error_code) && { error_code: x.error_code }), checked_at: isoOk(x.checked_at),
+  };
+}
+const MERCHANT_RECORD_STATUSES = ['valid', 'invalid', 'none', 'unavailable'];
+const FP_RE = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+/**
+ * What the index keeps per origin (method 2.2.0): the latest check (status, error category, time), the served document
+ * when it was valid (so a buyer can verify it again), and the merchant key history: the fingerprint, when it was first
+ * seen, and when it last changed (a change is a new identity: delta.mjs asks a person to look). A valid statement that
+ * has expired by the time of the facts is kept as invalid (expired), without its document.
+ */
+export function mergeMerchant(old, now, t) {
+  const o = old && typeof old === 'object' ? old : null, n = now && typeof now === 'object' ? now : null;
+  const src = n ?? o;
+  if (!src || !MERCHANT_RECORD_STATUSES.includes(src.status)) return null;
+  let status = src.status, code = MERCHANT_ERRORS.includes(src.error_code) ? src.error_code : null;
+  let document = status === 'valid' && src.document && typeof src.document === 'object' ? src.document : null;
+  const expires = isoOk(src.expires_at);
+  if (status === 'valid' && (!document || !expires || Date.parse(expires) <= t)) { status = 'invalid'; code = document && expires ? 'expired' : 'format'; document = null; }
+  const prevFp = o && FP_RE.test(String(o.key_fingerprint)) ? o.key_fingerprint : null;
+  const fp = status === 'valid' && FP_RE.test(String(src.key_fingerprint)) ? src.key_fingerprint : prevFp;
+  const at = isoOk(src.checked_at);
+  const changed = Boolean(n && status === 'valid' && prevFp && fp !== prevFp);
+  return {
+    status, ...(code && status !== 'valid' && { error_code: code }), checked_at: at,
+    ...(status === 'valid' && { statement_id: /^lm_[0-9a-f]{16}$/.test(String(src.statement_id)) ? src.statement_id : null, expires_at: expires }),
+    ...(fp && { key_fingerprint: fp, key_first_seen_at: changed || !prevFp ? at : isoOk(o?.key_first_seen_at) ?? at, key_changed_at: changed ? at : isoOk(o?.key_changed_at) }),
+    ...(document && { document }),
+  };
+}
+
 /** Age of a pay-to at time `t`: exact from first_seen_at, a lower bound from older_than_at, else null. */
 export function ageOf(p, t) {
   if (p?.first_seen_at) return { age_days: round(Math.max(0, (t - Date.parse(p.first_seen_at)) / DAY_MS), 1), age_is_lower_bound: false };
@@ -171,6 +213,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
     let prices = Array.isArray(p?.prices) ? p.prices : seeded ? mergePrices(null, accepts, acceptsAt) : null;
     let payToSeen = Array.isArray(p?.pay_to_seen) ? p.pay_to_seen : seeded ? mergePayTo(null, accepts, acceptsAt) : null;
     let tls = p?.tls ?? null;
+    let statement = normStatement(p?.statement);
     const readable = history.filter((e) => e.p != null).map((e) => e.at).sort();
     let firstSeen = isoOk(p?.first_seen_at) ?? readable[0] ?? (seeded ? acceptsAt : null);
     let lastSeen = isoOk(p?.last_seen_at) ?? readable.at(-1) ?? (seeded ? acceptsAt : null);
@@ -187,6 +230,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
       lastProbe = { at: r.at, reachable: r.reachable, http_status: r.http_status ?? null, returned_402: Boolean(r.returned_402), readable_402: Boolean(r.readable_402), ms: r.ms ?? null, x402_version: r.x402_version ?? null, error: r.error ?? null };
       if (r.readable_402) { accepts = normOptions(r.accepts); acceptsAt = r.at; }
       flags = r.flags ?? [];
+      if (r.statement) statement = normStatement(r.statement);
     } else if (r?.skipped) {
       lastProbe = { ...(lastProbe ?? {}), skipped_at: r.at, skipped: String(r.skipped).slice(0, 120) };
     }
@@ -205,6 +249,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
       first_seen_at: firstSeen, last_seen_at: lastSeen, prices, pay_to_seen: payToSeen,
       ...(payToSeen.length && { pay_to_last_changed_at: changedAt }),
       ...(tls && { tls }),
+      ...(statement && { statement }),
       history,
     });
   }
@@ -237,6 +282,21 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
     };
   }
 
+  // merchant statements per origin of an indexed endpoint (method 2.2.0): this run's checks, else the previous index's
+  const merchants = {};
+  const prevM = prevIndex?.merchants && typeof prevIndex.merchants === 'object' ? prevIndex.merchants : {};
+  const newM = probeDoc?.merchants && typeof probeDoc.merchants === 'object' ? probeDoc.merchants : {};
+  const origins = new Set(endpoints.map((e) => { const u = new URL(e.key); return u.protocol === 'https:' ? `${u.protocol}//${u.host}` : null; }).filter(Boolean));
+  for (const o of [...origins].sort()) { const rec = mergeMerchant(prevM[o], newM[o], t); if (rec) merchants[o] = rec; }
+  const merchantCount = (st) => Object.values(merchants).filter((m) => m.status === st).length;
+  // an endpoint's statement facts never outlive the origin's record: an expired or replaced statement turns them unknown
+  for (const e of endpoints) {
+    if (!e.statement) continue;
+    const u = new URL(e.key), m = merchants[`${u.protocol}//${u.host}`];
+    if (!m) delete e.statement;
+    else if (m.status !== 'valid' && ['valid', 'mismatch'].includes(e.statement.status)) e.statement = { status: m.status, statement_valid: m.status === 'unavailable' ? null : false, pay_to_in_statement: null, price_within_statement: null, ...(m.error_code && { error_code: m.error_code }), checked_at: m.checked_at };
+  }
+
   const probedNow = (probeDoc?.results ?? []).filter((r) => !r.skipped);
   const flagCounts = {};
   for (const e of endpoints) for (const id of new Set(e.flags.map((f) => f.id))) flagCounts[id] = (flagCounts[id] ?? 0) + 1;
@@ -260,6 +320,8 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
         prices: 'per scheme, network and asset: the lowest (min) and highest (max) amount advertised in any readable 402 the probes saw, in the asset\'s atomic units, with first and last observation; observed prices, not what a payment is charged',
         pay_to_seen: 'every network and pay-to address the endpoint advertised in a readable 402, with first and last observation',
         pay_to_last_changed_at: 'the probe at which the advertised pay-to addresses last differed from the previous readable 402 (null: no change observed; absent: no pay-to observed)',
+        statement: 'method 2.2.0: the merchant statement facts for the options this endpoint advertised, against /.well-known/leeway-merchant.json of its origin: status valid, mismatch, none, invalid or unavailable; statement_valid, pay_to_in_statement, price_within_statement (null: unknown). What the merchant signed, not that it is honest; not a certification',
+        merchants: 'method 2.2.0: per origin, the latest statement check, the served document when valid (buyers verify it again), and the merchant key fingerprint with when it was first seen and last changed',
         tls: 'the latest probe\'s TLS protocol and leaf certificate (SHA-256 fingerprint, issuer organisation, validity), when that certificate was first seen and when the certificate last changed; facts about one connection, not a judgement',
       },
     },
@@ -277,9 +339,11 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
       flags: Object.fromEntries(Object.entries(flagCounts).sort()),
       pay_to_addresses: Object.keys(pay_to).length,
       pay_to_with_age: Object.values(pay_to).filter((p) => p.age_days != null).length,
+      ...(Object.keys(merchants).length && { merchant_statements: { valid: merchantCount('valid'), invalid: merchantCount('invalid'), none: merchantCount('none'), unavailable: merchantCount('unavailable') } }),
     },
     endpoints,
     pay_to,
+    ...(Object.keys(merchants).length && { merchants }),
   };
   // nothing changed but the clock: keep the previous time stamp (a byte-identical file, nothing to commit)
   if (prevIndex?.generated_at && sameContent(doc, prevIndex)) doc.generated_at = prevIndex.generated_at;
@@ -289,7 +353,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
 const strip = (d) => JSON.stringify({ ...d, generated_at: null });
 export const sameContent = (a, b) => strip(a) === strip(b);
 
-const CSV_COLS = ['url', 'sources', 'listed_now', 'last_probe_at', 'reachable', 'http_status', 'returned_402', 'ms', 'x402_version', 'scheme', 'network', 'asset', 'amount', 'pay_to', 'uptime_7d', 'returned_402_7d', 'probes_7d', 'price_changes_30d', 'pay_to_changes_30d', 'flags', 'pay_to_age_days', 'pay_to_age_is_lower_bound', 'pay_to_payers_24h', 'pay_to_transfers_24h', 'first_seen_at', 'last_seen_at', 'price_min', 'price_max', 'pay_to_seen', 'pay_to_last_changed_at', 'tls_protocol', 'tls_issuer', 'tls_not_after'];
+const CSV_COLS = ['url', 'sources', 'listed_now', 'last_probe_at', 'reachable', 'http_status', 'returned_402', 'ms', 'x402_version', 'scheme', 'network', 'asset', 'amount', 'pay_to', 'uptime_7d', 'returned_402_7d', 'probes_7d', 'price_changes_30d', 'pay_to_changes_30d', 'flags', 'pay_to_age_days', 'pay_to_age_is_lower_bound', 'pay_to_payers_24h', 'pay_to_transfers_24h', 'first_seen_at', 'last_seen_at', 'price_min', 'price_max', 'pay_to_seen', 'pay_to_last_changed_at', 'tls_protocol', 'tls_issuer', 'tls_not_after', 'statement'];
 // quoted when it holds a separator of any locale (comma or semicolon), a quote or a line break; a cell that could start
 // a spreadsheet formula is also prefixed with an apostrophe
 const cell = (v) => { const s = v == null ? '' : String(v); const formula = /^[=+\-@\t\r]/.test(s); return /[",;\n\r]/.test(s) || formula ? `"${(formula ? "'" : '') + s.replace(/"/g, '""')}"` : s; };
@@ -303,7 +367,7 @@ export function toCsv(doc) {
     // the observed price range of the first option's scheme, network and asset
     const pr = (e.prices ?? []).find((x) => o.network && netKey(x.network) === netKey(o.network) && x.asset === canonId(o.asset) && (x.scheme ?? null) === (o.scheme ?? null));
     rows.push([e.url, e.sources.join(' '), e.listed_now, lp.at, lp.reachable, lp.http_status, lp.returned_402, lp.ms, lp.x402_version, o.scheme, o.network, o.asset, o.amount, o.pay_to, e.uptime_7d, e.returned_402_7d, e.probes_7d, e.price_changes_30d, e.pay_to_changes_30d, [...new Set(e.flags.map((f) => f.id))].join(' '), p?.age_days, p?.age_is_lower_bound, p?.payers_24h, p?.transfers_24h,
-      e.first_seen_at, e.last_seen_at, pr?.min, pr?.max, (e.pay_to_seen ?? []).length, e.pay_to_last_changed_at, e.tls?.protocol, e.tls?.issuer, e.tls?.not_after].map(cell).join(','));
+      e.first_seen_at, e.last_seen_at, pr?.min, pr?.max, (e.pay_to_seen ?? []).length, e.pay_to_last_changed_at, e.tls?.protocol, e.tls?.issuer, e.tls?.not_after, e.statement?.status].map(cell).join(','));
   }
   return rows.join('\n') + '\n';
 }
@@ -318,7 +382,7 @@ export function serialize(doc) {
   const lines = keys.map((k, i) => {
     let v;
     if (k === 'endpoints' && Array.isArray(doc.endpoints)) v = doc.endpoints.length ? `[${NL}${doc.endpoints.map((e) => `    ${JSON.stringify(e)}`).join(`,${NL}`)}${NL}  ]` : '[]';
-    else if (k === 'pay_to' && doc.pay_to && typeof doc.pay_to === 'object') { const es = Object.entries(doc.pay_to); v = es.length ? `{${NL}${es.map(([a, p]) => `    ${JSON.stringify(a)}: ${JSON.stringify(p)}`).join(`,${NL}`)}${NL}  }` : '{}'; }
+    else if ((k === 'pay_to' || k === 'merchants') && doc[k] && typeof doc[k] === 'object') { const es = Object.entries(doc[k]); v = es.length ? `{${NL}${es.map(([a, p]) => `    ${JSON.stringify(a)}: ${JSON.stringify(p)}`).join(`,${NL}`)}${NL}  }` : '{}'; }
     else v = JSON.stringify(doc[k], null, 2).split(NL).join(`${NL}  `);
     return `  ${JSON.stringify(k)}: ${v}${i === keys.length - 1 ? '' : ','}`;
   });

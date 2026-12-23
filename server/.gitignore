@@ -3,3 +3,7 @@
 CHANGELOG.md
 # copied from the repository at pack time (scripts/copy-changelog.mjs)
 examples/
+# Arc testnet E2E evidence (scripts/e2e-arc-testnet.mjs default E2E_ARC_OUT): the run's ledger and state, never commit
+e2e-arc-*/
+# USDG live E2E evidence (scripts/e2e-usdg-live.mjs default E2E_USDG_OUT): the run's ledger, owner key and state, never commit
+e2e-usdg-*/

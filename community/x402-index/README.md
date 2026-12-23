@@ -111,7 +111,7 @@ and query, without the fragment, credentials, or query parameters whose name loo
 and is not kept. Network names are compared in CAIP-2 form (`base` and `eip155:8453` are one network) with the same
 table as the Leeway server (`lib.mjs` `NETWORK_ALIASES`, checked against `server/src/x402-networks.js`).
 
-## Method (method version 2.1.0)
+## Method (method version 2.2.0)
 
 ### Probe (`probe.mjs`)
 
@@ -148,6 +148,27 @@ and validity dates (validated; no other certificate text).
 - **Selection:** endpoints already in the index first (those whose last probe returned readable requirements, then
   the least recently probed), with 20% of the slots kept for endpoints the index has not seen yet. The index follows a sample of endpoints over time; it is not a census of
   every listing (PayAI alone reported about 19,600 on 2026-12-05).
+
+### Merchant statements (method 2.2.0, preview)
+
+A seller can publish a signed merchant statement at `https://<host>/.well-known/leeway-merchant.json`
+([docs/specs/merchant-statement-v1.md](../../docs/specs/merchant-statement-v1.md)): per endpoint, the pay-to addresses
+it uses on each network and asset, and the highest price. After the endpoint probes, `probe.mjs` reads that file once
+per https origin that served readable x402 requirements in the run (`--no-statements` skips it), with the same address
+safety, robots.txt and pacing as every probe, no redirect followed, at most 64 KB read. The document is verified with the
+server's own verifier (`server/src/merchant-core.js`: signature, the merchant's key document, validity window, domain =
+the host it was served on, consistency), and each option an endpoint advertised is compared with it.
+
+| Field | Meaning |
+|---|---|
+| `statement.status` (per endpoint) | `valid` (every advertised option is in the statement), `mismatch` (one is not: `reason` says which fact), `none` (404: no statement), `invalid` (`error_code`: a fixed category), `unavailable` (could not be read) |
+| `statement.pay_to_in_statement`, `statement.price_within_statement` | `true` / `false` / `null` (cannot be compared) |
+| `merchants{ "<https origin>": ... }` | the latest check per origin; for a valid statement the served document (Leeway verifies it again), and the merchant key fingerprint with when it was first seen and when it last changed |
+
+A merchant key that changes on an origin is a large change for `delta.mjs` (any change, by default): a person looks
+before the index is signed, because a new key on a known domain is what a domain takeover looks like. A statement that
+expires is kept as `invalid` (`expired`), without its document. **Facts, not ratings:** a statement proves what the
+merchant signed, not that it is honest; it is not a certification, and the index does not vouch for anyone.
 
 ### Pattern flags (facts, not verdicts)
 
@@ -233,7 +254,7 @@ byte-identical file and the workflow has nothing to commit.
 
 `index.json`: `schema`, `method_version`, `generated_at`, `disclaimer`, `method` (probe parameters, chain parameters
 and call count, the heuristic list, field definitions), `sources` (with their terms and what was read),
-`sources_not_read`, `summary`, `endpoints[]`, `pay_to{ "base:<address>": ... }`. `index.csv`: one row per endpoint
+`sources_not_read`, `summary`, `endpoints[]`, `pay_to{ "base:<address>": ... }` and, since 2.2.0, `merchants{}`. `index.csv`: one row per endpoint
 with its first advertised option and that pay-to's chain facts (a cell holding a comma, semicolon, quote or line break
 is quoted; one that could start a spreadsheet formula is also prefixed with an apostrophe).
 

@@ -28,7 +28,7 @@
 // (verifyWebhook below does all three).
 import crypto from 'node:crypto';
 import { notifyApproval as notifyTelegram, telegramEnabled, sendOwnerMessage } from './telegram.js';
-import { approvalLines, formats, fromHtml } from './content.js';
+import { approvalLines, formats, fromHtml, valueText, shownText } from './content.js';
 import { decisionLinks } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { sendMail } from './smtp.js';
@@ -87,7 +87,7 @@ export function emailText(a, links = decisionLinks(a.id)) {
     : [`Decide: ${cliHint(a.id)}`];
   return [...approvalLines(a, formats.plain), '', ...tail].join('\n');
 }
-export const emailSubject = (a) => `Leeway approval needed: ${a.id} · $${a.value_usd ?? '?'}`;
+export const emailSubject = (a) => `Leeway approval needed: ${a.id} · ${valueText(a)}`;
 
 /* ---------------- transports: each resolves to true/false and never throws ---------------- */
 
@@ -126,7 +126,9 @@ export const notifyEmail = (a) => (emailEnabled() ? mail(emailSubject(a), emailT
 export function webhookBody(a, { eventId = crypto.randomBytes(12).toString('hex'), timestamp = Math.floor(Date.now() / 1000) } = {}) {
   return {
     type: 'approval_requested', event_id: eventId, timestamp,
-    approval: { id: a.id, kind: a.kind ?? null, summary: a.summary, value_usd: a.value_usd ?? null, counterparty: a.counterparty ?? null, reasons: a.reasons ?? [], expires_at: a.expires_at, agent_id: a.agent_id ?? null, agent_name: a.agent_name ?? null, ...(a.agent_id == null && a.agent_label && { agent_label: a.agent_label }), ...(a.quorum && { quorum: { required: a.quorum.required, rules: a.quorum.rules, progress: a.quorum.progress ?? null } }), details: a.details ?? null },
+    // summary, counterparty, reasons and warnings: agent text, escaped like every channel (control, bidi, invisible
+    // characters as \uXXXX; red team 1.8.0 re-test N7, round 3 R3-7)
+    approval: { id: a.id, kind: a.kind ?? null, summary: shownText(a.summary), value_usd: a.details?.value_unknown === true ? null : a.value_usd ?? null, ...(a.details?.value_unknown === true && { value_unknown: true }), counterparty: a.counterparty == null ? null : shownText(a.counterparty), reasons: (a.reasons ?? []).map(shownText), expires_at: a.expires_at, agent_id: a.agent_id ?? null, agent_name: a.agent_name ?? null, ...(a.agent_id == null && a.agent_label && { agent_label: a.agent_label }), ...(a.quorum && { quorum: { required: a.quorum.required, rules: a.quorum.rules, progress: a.quorum.progress ?? null } }), details: a.details ? { ...a.details, ...(Array.isArray(a.details.warnings) && { warnings: a.details.warnings.map(shownText) }), ...(typeof a.details.risk === 'string' && { risk: shownText(a.details.risk) }) } : null },
     text: approvalLines(a, formats.plain).join('\n'),
     approve_hint: `${approveCmd(a.id)}  (or deny ${a.id})`,
   };
@@ -178,12 +180,13 @@ export const notifyWebhook = (a) => postWebhook(webhookBody(a));
  * Spend radar: an alert or the daily digest to the owner, on every configured channel (Telegram message without
  * buttons; Slack, Discord and email as escaped text; webhook body `{type: 'radar_alert' | 'radar_digest', ...}` on the
  * approval webhook, signed the same way). `html` is what radar.js built: every field in it is escaped.
+ * `telegram` false (1.9.0, the owner security event): every channel but Telegram, which got a message of its own.
  * @returns {Promise<string[]>} the channels that accepted it (empty when none is configured or all failed)
  */
-export async function notifyOwner({ html, webhook }) {
+export async function notifyOwner({ html, webhook, telegram = true }) {
   const subject = fromHtml(String(html).split('\n')[0])[0].slice(0, 120) || 'Leeway radar';
   const sent = await Promise.all([
-    telegramEnabled ? sendOwnerMessage(html).then((ok) => ok && 'telegram') : false,
+    telegramEnabled && telegram ? sendOwnerMessage(html).then((ok) => ok && 'telegram') : false,
     slackEnabled() ? slack(fromHtml(html, formats.slack).join('\n')).then((ok) => ok && 'slack') : false,
     discordEnabled() ? discord(fromHtml(html, formats.discord).join('\n')).then((ok) => ok && 'discord') : false,
     emailEnabled() ? mail(subject, fromHtml(html).join('\n')).then((ok) => ok && 'email') : false,

@@ -38,6 +38,9 @@ npx leeway-mcp http --port 3333          # agent: Authorization: Bearer lwa_…
 
 # 3b. stdio: each MCP client runs the server as one agent
 LEEWAY_AGENT_ID=research npx leeway-mcp
+
+# 4. After the first start (1.9.0): acknowledge the agent records it anchored on, in your own terminal
+npx leeway-mcp owner-state acknowledge-setup   # lists them, asks for "acknowledge setup" and the owner passphrase
 ```
 
 ## The registry

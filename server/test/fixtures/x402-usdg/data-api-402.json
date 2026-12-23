@@ -1,0 +1,104 @@
+{
+  "note": "Captured with an unpaid GET (no payment header sent) from a paid-data API that takes USDG on Robinhood Chain, for test/x402-usdg.js. payment_required is the PAYMENT-REQUIRED header (x402 v2) base64-decoded; payment_required_b64 is the header. Identifying details of the API were replaced with neutral stand-ins before the file was committed (host, URL path, service name, icon, payee name, descriptions; the bazaar extension reduced to its input and output types) and payment_required_b64 re-encoded from payment_required; schemes, networks, amounts, assets, pay_to addresses, maxTimeoutSeconds and extra are as sent.",
+  "url": "https://data-api.example/v1/snapshot?symbol=NVDA",
+  "captured_at": "2026-12-20T23:12:14Z",
+  "http_status": 402,
+  "payment_required": {
+    "x402Version": 2,
+    "error": "payment_required",
+    "resource": {
+      "url": "https://data-api.example/v1/snapshot",
+      "description": "A paid market-data snapshot (stand-in text).",
+      "mimeType": "application/json",
+      "serviceName": "Data API",
+      "tags": [
+        "market-data"
+      ],
+      "iconUrl": "https://data-api.example/icon-512.png"
+    },
+    "accepts": [
+      {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "amount": "10000",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xb2291782DF6E6eF830aC5fBF203e7f81180F89b9",
+        "maxTimeoutSeconds": 120,
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        }
+      },
+      {
+        "scheme": "exact",
+        "network": "eip155:4663",
+        "amount": "10000",
+        "asset": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+        "payTo": "0xb2291782DF6E6eF830aC5fBF203e7f81180F89b9",
+        "maxTimeoutSeconds": 120,
+        "extra": {
+          "name": "Global Dollar",
+          "version": "1"
+        }
+      },
+      {
+        "scheme": "exact",
+        "network": "eip155:42161",
+        "amount": "10000",
+        "asset": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+        "payTo": "0xb2291782DF6E6eF830aC5fBF203e7f81180F89b9",
+        "maxTimeoutSeconds": 120,
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        }
+      },
+      {
+        "scheme": "exact",
+        "network": "eip155:137",
+        "amount": "10000",
+        "asset": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+        "payTo": "0xb2291782DF6E6eF830aC5fBF203e7f81180F89b9",
+        "maxTimeoutSeconds": 120,
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        }
+      },
+      {
+        "scheme": "exact",
+        "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        "amount": "10000",
+        "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "payTo": "97wP7Wk3Cctbi6WAWgV29NcBpbUBc34BFYDeXmMe6LFa",
+        "maxTimeoutSeconds": 120,
+        "extra": {
+          "feePayer": "BENrLoUbndxoNMUS5JXApGMtNykLjFXXixMtpDwDR9SP"
+        }
+      }
+    ],
+    "payee": {
+      "name": "data-api.example",
+      "address": "0xb2291782DF6E6eF830aC5fBF203e7f81180F89b9",
+      "resolves": "ENS universal resolver on Ethereum mainnet; the same address on every EVM network in accepts"
+    },
+    "extensions": {
+      "bazaar": {
+        "info": {
+          "input": {
+            "type": "http",
+            "method": "POST",
+            "bodyType": "json",
+            "body": {
+              "symbol": "BTC"
+            }
+          },
+          "output": {
+            "type": "json"
+          }
+        }
+      }
+    }
+  },
+  "payment_required_b64": "eyJ4NDAyVmVyc2lvbiI6MiwiZXJyb3IiOiJwYXltZW50X3JlcXVpcmVkIiwicmVzb3VyY2UiOnsidXJsIjoiaHR0cHM6Ly9kYXRhLWFwaS5leGFtcGxlL3YxL3NuYXBzaG90IiwiZGVzY3JpcHRpb24iOiJBIHBhaWQgbWFya2V0LWRhdGEgc25hcHNob3QgKHN0YW5kLWluIHRleHQpLiIsIm1pbWVUeXBlIjoiYXBwbGljYXRpb24vanNvbiIsInNlcnZpY2VOYW1lIjoiRGF0YSBBUEkiLCJ0YWdzIjpbIm1hcmtldC1kYXRhIl0sImljb25VcmwiOiJodHRwczovL2RhdGEtYXBpLmV4YW1wbGUvaWNvbi01MTIucG5nIn0sImFjY2VwdHMiOlt7InNjaGVtZSI6ImV4YWN0IiwibmV0d29yayI6ImVpcDE1NTo4NDUzIiwiYW1vdW50IjoiMTAwMDAiLCJhc3NldCI6IjB4ODMzNTg5ZkNENmVEYjZFMDhmNGM3QzMyRDRmNzFiNTRiZEEwMjkxMyIsInBheVRvIjoiMHhiMjI5MTc4MkRGNkU2ZUY4MzBhQzVmQkYyMDNlN2Y4MTE4MEY4OWI5IiwibWF4VGltZW91dFNlY29uZHMiOjEyMCwiZXh0cmEiOnsibmFtZSI6IlVTRCBDb2luIiwidmVyc2lvbiI6IjIifX0seyJzY2hlbWUiOiJleGFjdCIsIm5ldHdvcmsiOiJlaXAxNTU6NDY2MyIsImFtb3VudCI6IjEwMDAwIiwiYXNzZXQiOiIweDVmYzUzNjBEMDQwMGEwRmQ0ZjJhZjU1MkFERDA0MkQ3MTZGMWQxNjgiLCJwYXlUbyI6IjB4YjIyOTE3ODJERjZFNmVGODMwYUM1ZkJGMjAzZTdmODExODBGODliOSIsIm1heFRpbWVvdXRTZWNvbmRzIjoxMjAsImV4dHJhIjp7Im5hbWUiOiJHbG9iYWwgRG9sbGFyIiwidmVyc2lvbiI6IjEifX0seyJzY2hlbWUiOiJleGFjdCIsIm5ldHdvcmsiOiJlaXAxNTU6NDIxNjEiLCJhbW91bnQiOiIxMDAwMCIsImFzc2V0IjoiMHhhZjg4ZDA2NWU3N2M4Y0MyMjM5MzI3QzVFRGIzQTQzMjI2OGU1ODMxIiwicGF5VG8iOiIweGIyMjkxNzgyREY2RTZlRjgzMGFDNWZCRjIwM2U3ZjgxMTgwRjg5YjkiLCJtYXhUaW1lb3V0U2Vjb25kcyI6MTIwLCJleHRyYSI6eyJuYW1lIjoiVVNEIENvaW4iLCJ2ZXJzaW9uIjoiMiJ9fSx7InNjaGVtZSI6ImV4YWN0IiwibmV0d29yayI6ImVpcDE1NToxMzciLCJhbW91bnQiOiIxMDAwMCIsImFzc2V0IjoiMHgzYzQ5OWM1NDJjRUY1RTM4MTFlMTE5MmNlNzBkOGNDMDNkNWMzMzU5IiwicGF5VG8iOiIweGIyMjkxNzgyREY2RTZlRjgzMGFDNWZCRjIwM2U3ZjgxMTgwRjg5YjkiLCJtYXhUaW1lb3V0U2Vjb25kcyI6MTIwLCJleHRyYSI6eyJuYW1lIjoiVVNEIENvaW4iLCJ2ZXJzaW9uIjoiMiJ9fSx7InNjaGVtZSI6ImV4YWN0IiwibmV0d29yayI6InNvbGFuYTo1ZXlrdDRVc0Z2OFA4TkpkVFJFcFkxdnpxS3FaS3ZkcCIsImFtb3VudCI6IjEwMDAwIiwiYXNzZXQiOiJFUGpGV2RkNUF1ZnFTU3FlTTJxTjF4enliYXBDOEc0d0VHR2tad3lURHQxdiIsInBheVRvIjoiOTd3UDdXazNDY3RiaTZXQVdnVjI5TmNCcGJVQmMzNEJGWURlWG1NZTZMRmEiLCJtYXhUaW1lb3V0U2Vjb25kcyI6MTIwLCJleHRyYSI6eyJmZWVQYXllciI6IkJFTnJMb1VibmR4b05NVVM1SlhBcEdNdE55a0xqRlhYaXhNdHBEd0RSOVNQIn19XSwicGF5ZWUiOnsibmFtZSI6ImRhdGEtYXBpLmV4YW1wbGUiLCJhZGRyZXNzIjoiMHhiMjI5MTc4MkRGNkU2ZUY4MzBhQzVmQkYyMDNlN2Y4MTE4MEY4OWI5IiwicmVzb2x2ZXMiOiJFTlMgdW5pdmVyc2FsIHJlc29sdmVyIG9uIEV0aGVyZXVtIG1haW5uZXQ7IHRoZSBzYW1lIGFkZHJlc3Mgb24gZXZlcnkgRVZNIG5ldHdvcmsgaW4gYWNjZXB0cyJ9LCJleHRlbnNpb25zIjp7ImJhemFhciI6eyJpbmZvIjp7ImlucHV0Ijp7InR5cGUiOiJodHRwIiwibWV0aG9kIjoiUE9TVCIsImJvZHlUeXBlIjoianNvbiIsImJvZHkiOnsic3ltYm9sIjoiQlRDIn19LCJvdXRwdXQiOnsidHlwZSI6Impzb24ifX19fX0="
+}

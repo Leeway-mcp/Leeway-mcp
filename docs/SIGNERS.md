@@ -34,6 +34,7 @@ Only then does the request reach the signer. Afterwards the spend is recorded in
 | `privy` | a Privy server wallet, over Privy's REST API | the Privy wallet | one transaction per call | yes | yes |
 | `turnkey` | a Turnkey wallet account, over Turnkey's API | the Turnkey account | one transaction per call | yes | yes |
 | `cdp` (preview) | an EVM account of a CDP Server Wallet (v2 API), over CDP's REST API | the CDP account | one transaction per call, on CDP's networks only | yes | yes |
+| `circle` (preview, needs `LEEWAY_CIRCLE=preview`) | a Circle developer-controlled EOA wallet, over Circle's API (API key + entity secret); see [integrations/CIRCLE.md](integrations/CIRCLE.md#the-circle-signer-developer-controlled-wallets) | the Circle wallet | nothing: typed data only (transactions are refused) | no | yes (x402, Circle Gateway, MPP) |
 | `safe-allowance` | the delegate key (`LEEWAY_SAFE_KEY_SIGNER`: local, privy or turnkey) calls the Safe AllowanceModule | the Safe | transfers only, within the allowance the Safe owners set | no | no |
 | `safe-propose` | nothing is executed: the proposer key signs a proposal for the Safe Transaction Service, and the Safe owners sign the transaction | the Safe | a proposal per call | no (propose the swap call with `send_transaction`) | no |
 | `safe-roles` (preview) | the member key (`LEEWAY_SAFE_KEY_SIGNER`) calls `execTransactionWithRole` on the Zodiac Roles modifier of the Safe; the Safe runs the call within the role the owners scoped | the Safe | one modifier call per request (any call the role allows) | no | no |

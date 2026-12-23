@@ -11,8 +11,9 @@ import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 
 // 2.0.0: pattern flags come only from what the endpoint itself served (never from listings), carry no excerpt and
-// have neutral ids; published URLs are endpoint keys
-export const METHOD_VERSION = '2.1.0';
+// have neutral ids; published URLs are endpoint keys. 2.1.0: observations (prices, pay-to history, TLS). 2.2.0: merchant
+// statements (/.well-known/leeway-merchant.json, merchant.mjs)
+export const METHOD_VERSION = '2.2.0';
 export const SCHEMA = 'leeway-x402-index';
 export const UA = 'leeway-x402-index (+https://leeway.icu)';
 export const DISCLAIMER = 'Facts from public data, not ratings or endorsements. A pattern flag means a text pattern was found in what the endpoint served, not that anyone did anything wrong; a missing flag says nothing. Whoever serves this file controls what it says: use it only from a source you trust. Corrections and takedown requests: support@leeway.icu or a GitHub issue.';

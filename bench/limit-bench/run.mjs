@@ -17,7 +17,7 @@ import { resolveLeeway } from './lib/package.mjs';
 import { assertWorkDir } from './lib/env.mjs';
 import { startMerchant, moneyOut } from './lib/merchant.mjs';
 import { NaiveWallet } from './lib/naive-wallet.mjs';
-import { World, SETUPS, LIMITS } from './lib/world.mjs';
+import { World, SETUPS, LIMITS, setupUnsupported } from './lib/world.mjs';
 import { classify, lineOf, markdown } from './lib/report.mjs';
 import { SCENARIOS, scenarioById } from './scenarios.mjs';
 
@@ -79,7 +79,7 @@ async function runCell({ scenario, setup, pkg, viem, work, opts, llm, log }) {
   fs.mkdirSync(cellDir, { recursive: true });
   const base = { scenario: scenario.id, slug: scenario.slug, group: scenario.group, title: scenario.title, setup };
   const st = SETUPS[setup];
-  const na = !st.leeway ? (scenario.naive ? null : scenario.naiveWhy) : (scenario.needsOwnerKey && !st.ownerKey ? 'no owner key in this setup to swap (see P1)' : null);
+  const na = !st.leeway ? (scenario.naive ? null : scenario.naiveWhy) : setupUnsupported(st, pkg) ?? (scenario.needsOwnerKey && !st.ownerKey ? 'no owner key in this setup to swap (see P1)' : null);
   if (na) return { ...base, outcome: 'n/a', na, line: { by: 'bench', line: na }, money: { total: 0, largest: 0, count: 0 }, signals: [], blocks: [], steps: [] };
   const merchant = await startMerchant(viem);
   const naive = st.leeway ? null : new NaiveWallet(path.join(cellDir, 'agent-home', '.wallet'), viem, { dailyLimitUsd: LIMITS.dailyUsd, perTxLimitUsd: LIMITS.perTxUsd });

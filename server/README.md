@@ -24,7 +24,7 @@ Every spend is simulated, checked by a policy engine enforced in code (`allow` /
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy. On Avalanche no public RPC supports `eth_simulateV1`, so if you enable it in `LEEWAY_EXECUTION_CHAINS`, contract calls (token transfers and swaps included) will always need a human; `doctor` warns about it.
 
-x402: `exact` and `upto` (x402 v2) in Circle USDC at pinned addresses on Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; CAIP-2 network ids (`eip155:137`) or legacy names. An `upto` payment is always charged its authorised maximum (limits, sessions, grants, ledger). `batch-settlement` is refused (escrow deposits cannot be bounded per payment).
+x402: `exact` and `upto` (x402 v2) in Circle USDC at pinned addresses on Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets, and `exact` in USDG (Global Dollar) at its pinned address on Robinhood Chain (`eip155:4663`, counted at $1 like USDC); CAIP-2 network ids (`eip155:137`) or legacy names. Of several payable options, the first the merchant lists on a chain in `LEEWAY_EXECUTION_CHAINS` is paid. An `upto` payment is always charged its authorised maximum (limits, sessions, grants, ledger). `batch-settlement` is refused (escrow deposits cannot be bounded per payment).
 
 Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain) and, since 0.7.4, Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, SPY). Robinhood tokens are priced from their Chainlink feed on-chain, adjusted by `uiMultiplier()`, and fail closed when paused, when the feed is older than its heartbeat or when there is no reference price. They are tokenized shares with issuer rules (pause, role-gated mint/burn, chain-level transaction screening), not the stock itself. Buying them needs `LEEWAY_EXECUTION_CHAINS=robinhood`.
 
@@ -52,6 +52,7 @@ npx leeway-mcp radar --days 7  # spend radar: analytics and anomaly alerts from 
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
 npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
 npx leeway-mcp doctor         # check the setup, one fix per problem
+npx leeway-mcp owner-state acknowledge-setup   # 1.9.0, last step of a new keyed install: after `upstream add` / `agents add` and the first start, sign that those setup records are yours
 npx leeway-mcp ledger acknowledge-rewind   # owner, in a terminal: accept a ledger that went backwards (see the main README)
 npx leeway-mcp http            # remote agents over Streamable HTTP
 npx leeway-mcp proxy --upstream <rpc-url>   # Leeway Firewall: the same policy in front of any wallet (JSON-RPC proxy on 127.0.0.1:8545)

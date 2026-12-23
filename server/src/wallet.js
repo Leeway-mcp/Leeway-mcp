@@ -44,6 +44,12 @@ export const execution = {
   enabled: executionSwitch(),
   chains: list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => CHAINS[c]),
 };
+// what LEEWAY_EXECUTION asked for, and why the owner state in force keeps execution off when it is on here (set by
+// ownerstate.js applyOwnerState and ownertrust.js applyOwnerStateWithTrust): the refusal names that, not the setting
+execution.configured = execution.enabled;
+execution.offBy = null;
+/** Why a signing tool is refused with execution off: LEEWAY_EXECUTION=off, or the owner state in force. */
+export const executionOffText = () => (execution.offBy ? `execution is off: ${execution.offBy}` : 'execution is turned off (LEEWAY_EXECUTION=off)');
 // The owner-key opt-out is for throwaway testnet setups (1.5.2, red team F4): with execution on a chain that is not a
 // testnet and no owner key, it stops the server and every command (doctor still runs and names it). Before, doctor
 // reported it and the server started anyway, so an agent that could edit the client config and restart the server got
@@ -79,7 +85,7 @@ export function assertCanExecute(chain) {
   const account = loadAccount();
   // a remote signer (privy, turnkey, a Safe with such a key) needs no key on this machine: signers/index.js checks it
   if (!account && usesLocalKey(signerSettings)) throw new Error('no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount');
-  if (!execution.enabled) throw new Error('execution is turned off (LEEWAY_EXECUTION=off)');
+  if (!execution.enabled) throw new Error(executionOffText());
   if (!execution.chains.includes(chain)) throw new Error(`execution on ${chain} is not enabled. Enabled: ${execution.chains.join(', ') || 'none'}. Set LEEWAY_EXECUTION_CHAINS to opt in`);
   return account;
 }

@@ -1,0 +1,13 @@
+{
+  "label": "Example mapping, check against the upstream's current tool list: a generic trading MCP server (quotes, positions, orders). Orders are valued by their notional in a USD stablecoin; tool names and argument fields differ between servers; anything not listed here is held for the owner.",
+  "trust_read_only_hint": false,
+  "tools": {
+    "get_quote": { "class": "read" },
+    "get_positions": { "class": "read" },
+    "get_order_status": { "class": "read" },
+    "place_order": { "class": "spend", "amount": "notional_usd", "unit": "decimal", "asset": "USD", "action": "swap", "note": "valued at its USD notional" },
+    "cancel_order": { "class": "read", "note": "moves no funds" },
+    "withdraw": { "class": "spend", "amount": "amount", "unit": "decimal", "asset_path": "currency", "payee": "destination" },
+    "enable_margin": { "class": "deny", "note": "changes the account's risk: refused" }
+  }
+}

@@ -47,6 +47,17 @@
 //                         the origin is more than two probe intervals older than the index, or when a live pay-to is
 //                         given but cannot be compared (no valid network)
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
+//
+// Merchant statements (preview, method 2.2.0; docs/specs/merchant-statement-v1.md): a seller signs its pay-to addresses
+// and maximum prices per endpoint and serves them at /.well-known/leeway-merchant.json; the probe carries a valid
+// document in the index (merchants[<origin>]). This server verifies it again when it loads the index (signature, key
+// document, validity window, domain = the origin) and compares the LIVE option it is about to pay:
+//   merchant_statement_valid      true: a statement for the paid origin verifies here; false: the origin serves none or
+//                                 an invalid one; unknown: no record for the origin, or the probe could not fetch it
+//   pay_to_in_merchant_statement  the live (network, asset, pay-to) is one the merchant signed for this method and path
+//   price_within_statement        the live amount is at or below the signed max_amount for that option and scheme
+// The last two are unknown unless the statement is valid. A statement proves what the merchant signed, not that it is
+// honest: a policy rule can hold a payment on a mismatch, never allow one the limits would stop.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,6 +67,7 @@ import { readConfigFile } from './configfile.js';
 import { withFileLock } from './lockfile.js';
 import { X402_INDEX_ERRORS } from './policy-core.js';
 import { canonNetwork } from './x402-networks.js';
+import { verifyMerchantDocument, checkOption, MERCHANT_ERRORS, NOTE as MERCHANT_NOTE } from './merchant-core.js';
 
 export const INDEX_SCHEMA = 'leeway-x402-index';
 export const INDEX_MAJOR = 2;
@@ -63,6 +75,8 @@ export const MAX_INDEX_BYTES = 16 * 1024 * 1024;
 export const MAX_SIG_BYTES = 1024;
 export const STALE_MS = 8 * 86_400_000;
 const TTL_OK_MS = 3_600_000, TTL_FAIL_MS = 300_000, FETCH_TIMEOUT_MS = 10_000, FUTURE_MS = 5 * 60_000;
+/** Days after an observed merchant key change during which the merchant statement facts are unknown (fail closed). */
+export const MERCHANT_KEY_SETTLE_DAYS = 7;
 const DAY_MS = 86_400_000;
 // The probe runs once a day (.github/workflows/x402-index.yml, docs/X402_TRUST_INDEX.md). An origin whose newest readable
 // observation is more than two runs older than the index has stopped answering the probe with a readable 402: what it
@@ -72,7 +86,10 @@ export const OBSERVATION_FRESH_MS = 2 * PROBE_INTERVAL_MS;
 /** URLs longer than this are not keyed (endpointKey, originKey, pathKey: null, so every endpoint fact is unknown). */
 export const MAX_URL_LENGTH = 2048;
 /** The facts the policy file can test (`when.x402_index`). */
-export const FACT_KEYS = ['listed', 'uptime_7d', 'returned_402_7d', 'price_changes_30d', 'flags', 'pay_to_matches', 'age_days', 'payers_24h', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days'];
+export const FACT_KEYS = ['listed', 'uptime_7d', 'returned_402_7d', 'price_changes_30d', 'flags', 'pay_to_matches', 'age_days', 'payers_24h', 'pay_to_seen_for_endpoint', 'pay_to_seen_for_host', 'price_over_max_pct', 'pay_to_changed_days', 'merchant_statement_valid', 'pay_to_in_merchant_statement', 'price_within_statement'];
+/** Merchant statements per origin the index may carry (method 2.2.0), and what the probe found for an origin. */
+export const MAX_MERCHANTS = 2000;
+const MERCHANT_STATUSES = ['valid', 'invalid', 'none', 'unavailable'];
 export const NOTE = 'Facts from public data (community/x402-index), not ratings or endorsements. A missing pattern flag says nothing. Whoever serves this index controls what it says; a fact it does not have is unknown, and a policy-file rule that tests an unknown fact still applies (fail closed).';
 const OFF = ['', 'off', 'none', 'false', '0', 'no'];
 const FLAG_RE = /^pattern-[a-z0-9-]{1,40}$/;
@@ -304,7 +321,87 @@ export function parseIndex(text, { now = Date.now() } = {}) {
   if (doc.pay_to && typeof doc.pay_to === 'object' && !Array.isArray(doc.pay_to)) {
     for (const [k, v] of Object.entries(doc.pay_to)) if (/^base:0x[0-9a-f]{40}$/.test(k) && v && typeof v === 'object') payTo.set(k, v);
   }
-  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), endpoints, byPath, byHost, payTo, count: endpoints.size };
+  // merchant statements (method 2.2.0): per https origin, what the probe found at /.well-known/leeway-merchant.json. A
+  // document the probe found valid is carried as it was served; verifyIndexMerchants (loadIndex) verifies it again here,
+  // so the index can withhold a statement (facts unknown) but cannot make one up
+  const merchantDocs = new Map();
+  if (doc.merchants && typeof doc.merchants === 'object' && !Array.isArray(doc.merchants)) {
+    for (const [o, r] of Object.entries(doc.merchants).slice(0, MAX_MERCHANTS)) {
+      if (!r || typeof r !== 'object' || !o.startsWith('https://') || originKey(o) !== o) continue;
+      const status = MERCHANT_STATUSES.includes(r.status) ? r.status : 'unavailable';
+      merchantDocs.set(o, {
+        status, ...(MERCHANT_ERRORS.includes(r.error_code) && { error_code: r.error_code }),
+        document: status === 'valid' && r.document && typeof r.document === 'object' && !Array.isArray(r.document) ? r.document : null,
+        checked_at: isoOk(r.checked_at), key_changed_at: isoOk(r.key_changed_at),
+        // a key change the index names with a time that does not parse (no zone, a date only, any other text): when it
+        // happened is unknown, so it counts as recent (fail closed, merchantFacts)
+        ...(r.key_changed_at != null && !isoOk(r.key_changed_at) && { key_changed_unreadable: true }),
+      });
+    }
+  }
+  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), endpoints, byPath, byHost, payTo, merchantDocs, count: endpoints.size };
+}
+
+const nodeVerifyEd25519 = async (spki, msg, sig) => {
+  try { const k = crypto.createPublicKey({ key: Buffer.from(spki), format: 'der', type: 'spki' }); return k.asymmetricKeyType === 'ed25519' && crypto.verify(null, Buffer.from(msg), k, Buffer.from(sig)); } catch { return false; }
+};
+const nodeSha256Hex = async (bytes) => crypto.createHash('sha256').update(Buffer.from(bytes)).digest('hex');
+/**
+ * Verifies every merchant statement a parsed index carries, here (signature, key document, validity window, domain =
+ * the origin it is listed under), whatever the index says about it. @returns {Map<origin, {status, error_code?, payload?, key_fingerprint?}>}
+ */
+export async function verifyIndexMerchants(idx, { now = Date.now() } = {}) {
+  const out = new Map();
+  for (const [o, r] of idx?.merchantDocs ?? []) {
+    if (r.status !== 'valid') { out.set(o, { status: r.status, ...(r.error_code && { error_code: r.error_code }), checked_at: r.checked_at }); continue; }
+    if (!r.document) { out.set(o, { status: 'invalid', error_code: 'format', checked_at: r.checked_at }); continue; }
+    let v;
+    try { v = await verifyMerchantDocument(r.document, { now, host: new URL(o).host, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex }); } catch { v = { ok: false, error_code: 'error' }; }
+    out.set(o, v.ok
+      ? { status: 'valid', payload: v.payload, key_fingerprint: v.key_fingerprint, checked_at: r.checked_at, key_changed_at: r.key_changed_at, ...(r.key_changed_unreadable && { key_changed_unreadable: true }) }
+      : { status: 'invalid', error_code: MERCHANT_ERRORS.includes(v.error_code) ? v.error_code : 'error', checked_at: r.checked_at });
+  }
+  return out;
+}
+
+/**
+ * The merchant statement facts for one live option (spec section 4.2): unknown (null) when the index has no record for
+ * the paid origin or could not fetch it; merchant_statement_valid false when the origin serves none or an invalid one
+ * (then the other two stay unknown); otherwise the live option compared with what the merchant signed, at `now`.
+ */
+function merchantFacts(idx, { url, payTo, network, amount, asset, scheme, now }) {
+  const none = { merchant_statement_valid: null, pay_to_in_merchant_statement: null, price_within_statement: null };
+  const origin = originKey(url);
+  const m = origin && origin.startsWith('https://') ? idx.merchants?.get(origin) ?? null : null;
+  if (!m) return { facts: none, display: null };
+  const bad = (status, code) => ({ facts: { ...none, merchant_statement_valid: status === 'unavailable' ? null : false }, display: { status, ...(code && { error_code: code }), ...(m.checked_at && { checked_at: m.checked_at }), note: MERCHANT_NOTE } });
+  if (m.status !== 'valid') return bad(m.status, m.error_code ?? null);
+  const p = m.payload;
+  // a merchant key that changed recently (the index saw another fingerprint for this origin) is a new identity: whoever
+  // took over the domain can sign a statement with a key of their own. For MERCHANT_KEY_SETTLE_DAYS after the change
+  // every merchant fact is unknown, so a rule that restricts on them applies (fail closed); a change dated in the
+  // future counts as recent, and so does a change whose time does not parse (key_changed_unreadable: no date shown)
+  const changed = m.key_changed_at ? Date.parse(m.key_changed_at) : NaN;
+  if (m.key_changed_unreadable) {
+    return { facts: none, display: { status: 'key_changed', key_fingerprint: m.key_fingerprint, key_changed_at: null, facts_known_again_at: null, ...(m.checked_at && { checked_at: m.checked_at }), note: MERCHANT_NOTE } };
+  }
+  if (Number.isFinite(changed) && now - changed < MERCHANT_KEY_SETTLE_DAYS * 864e5) {
+    return { facts: none, display: { status: 'key_changed', key_fingerprint: m.key_fingerprint, key_changed_at: m.key_changed_at, facts_known_again_at: new Date(changed + MERCHANT_KEY_SETTLE_DAYS * 864e5).toISOString(), ...(m.checked_at && { checked_at: m.checked_at }), note: MERCHANT_NOTE } };
+  }
+  // the validity window at this clock: the verification ran when the index was loaded (cached for an hour)
+  if (now >= Date.parse(p.expires_at)) return bad('invalid', 'expired');
+  if (Date.parse(p.issued_at) > now + FUTURE_MS) return bad('invalid', 'time');
+  const c = checkOption(p, { url, method: 'GET', scheme, network, asset, payTo, amount }, { canonNetwork });
+  const mismatch = c.pay_to_in_statement === false || c.price_within_statement === false;
+  return {
+    facts: { merchant_statement_valid: true, pay_to_in_merchant_statement: c.pay_to_in_statement, price_within_statement: c.price_within_statement },
+    display: {
+      status: mismatch ? 'mismatch' : 'valid', statement_id: p.id, domain: p.domain, ...(p.merchant.name && { name: cleanText(p.merchant.name, 64) }),
+      key_fingerprint: m.key_fingerprint, expires_at: p.expires_at, ...(m.key_changed_at && { key_changed_at: m.key_changed_at }),
+      endpoint_in_statement: c.endpoint_in_statement, pay_to_in_statement: c.pay_to_in_statement, price_within_statement: c.price_within_statement,
+      ...(c.reason && { reason: c.reason }), note: MERCHANT_NOTE,
+    },
+  };
 }
 
 /** Whether a base64 Ed25519 signature over `bytes` verifies with the pinned key. */
@@ -406,6 +503,8 @@ export async function loadIndex({ env = process.env, fetchImpl = globalThis.fetc
       if (result.status !== 'ok') result = { status: 'invalid', error_code: result.error_code, error: result.error };
       else {
         if (pk) result.signed = true;
+        // merchant statements: verified here, whatever the index says (an error leaves that origin's facts unknown)
+        try { result.merchants = await verifyIndexMerchants(result, { now }); } catch { result.merchants = new Map(); }
         // rollback: older than an index already accepted from this source and key (after the signature: only an index
         // that counts can raise the record)
         const rb = checkRollback({ file: stateFile, key: seenKey(s, env.LEEWAY_X402_INDEX_PUBKEY), generatedAt: result.generated_at, now });
@@ -528,6 +627,7 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   const changeLower = liveState === 'not_observed' || liveState === 'not_current' ? false : since != null && Number.isFinite(since) ? !(host.changedAt != null && host.changedAt >= (host.firstAt ?? -Infinity)) : null;
   const sinceDays = liveState === 'not_observed' || liveState === 'not_current' ? 0 : since != null && Number.isFinite(since) ? Math.max(0, (Math.min(now, host.lastSeenAt) - since) / DAY_MS) : null;
   const changedDays = sinceDays == null ? null : Math.floor(sinceDays * 10) / 10;
+  const ms = merchantFacts(idx, { url, payTo, network, amount, asset, scheme, now });
   const facts = {
     listed: Boolean(ep),
     uptime_7d: ep ? num(ep.uptime_7d, { max: 1 }) : null,
@@ -541,6 +641,7 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     pay_to_seen_for_host: host && host.payTo.size && liveId ? host.payTo.has(liveId) : null,
     price_over_max_pct: overMaxPct(amount, range),
     pay_to_changed_days: changedDays,
+    ...ms.facts,
     ...(changeLower === false && changedDays != null && { pay_to_changed_days_exact: true }),
   };
   const policy = stale ? unknownFacts('stale', staleCode) : { status: 'ok', ...facts };
@@ -552,6 +653,7 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     host: host ? { origin: cleanText(origin, 300), endpoints: host.endpoints, pay_to_observed: host.payTo.size, pay_to_seen_for_host: facts.pay_to_seen_for_host, pay_to_changed_days: changedDays, ...(changedDays != null && { pay_to_changed_days_is_lower_bound: Boolean(changeLower) }), ...(liveState && liveState !== 'unknown' && { live_pay_to: liveState }), ...(host.changedAt != null && { pay_to_last_changed_at: new Date(host.changedAt).toISOString() }), ...(host.firstAt != null && { pay_to_first_observed_at: new Date(host.firstAt).toISOString() }), ...(host.lastSeenAt != null && { pay_to_last_observed_at: new Date(host.lastSeenAt).toISOString() }), ...(host.lastSeenAt != null && !fresh && { observations_stale: true }) } : null,
     ...(ep && { price: { observed_min: range?.min ?? null, observed_max: range?.max ?? null, live: DIGITS.test(String(amount ?? '')) ? String(amount) : null, over_max_pct: facts.price_over_max_pct, unit: 'atomic units of the asset' } }),
     pay_to: p ? { chain: 'base', address: live, age_days: age, age_is_lower_bound: lower, first_seen_at: isoOk(p.first_seen_at), older_than_at: isoOk(p.older_than_at), payers_24h: facts.payers_24h, transfers_24h: num(p.transfers_24h, { int: true }), as_of: isoOk(p.as_of) } : null,
+    ...(ms.display && { merchant_statement: ms.display }),
     note: NOTE,
   };
   return { policy, display };
@@ -569,6 +671,7 @@ const STALE_NOTES = {
  * a pay-to that differs or was not seen on the host), uptime and counts after them: every approval channel keeps only
  * the first 250 characters of the risk text this line is part of, so the owner sees why the payment was parked.
  */
+const MS_REASONS = ['endpoint not in merchant statement', 'pay_to not in merchant statement', 'price above the merchant statement maximum', 'scheme not in merchant statement', 'the URL is not on the domain of the merchant statement'];
 export function factsLine(display) {
   if (!display) return '';
   const st = ['ok', 'stale', 'unavailable', 'invalid', 'unverified'].includes(display.status) ? display.status : 'unknown';
@@ -587,15 +690,27 @@ export function factsLine(display) {
   const staleTag = st === 'stale' ? ' (stale)' : '';
   const pr = display.price;
   const priceBit = pr && typeof pr.over_max_pct === 'number' && pr.over_max_pct > 0 ? `price ${pr.over_max_pct}% above the highest observed` : null;
+  // merchant statement: a mismatch or a missing / invalid statement decides, so it comes first; a match comes after the
+  // deciding facts. Reasons are this server's fixed strings (merchant-core.js checkOption), never text from the document
+  const ms = display.merchant_statement;
+  // a recent merchant key change names itself and when the facts count again (both validated ISO times, or "unknown"
+  // when the index gave a time that does not parse)
+  const day = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(t) ? t.slice(0, 10) : null);
+  const msBad = !ms ? null : ms.status === 'mismatch' ? (MS_REASONS.includes(ms.reason) ? ms.reason : 'live option differs from the merchant statement')
+    : ms.status === 'key_changed' ? `merchant key changed ${day(ms.key_changed_at) ? `on ${day(ms.key_changed_at)}` : '(date unreadable)'}: statement facts unknown ${day(ms.facts_known_again_at) ? `until ${day(ms.facts_known_again_at)}` : 'until the index dates the change'}`
+      : ms.status === 'valid' ? null : `merchant statement: ${['none', 'invalid', 'unavailable'].includes(ms.status) ? ms.status : 'unknown'}`;
+  const msGood = ms?.status === 'valid' ? (ms.pay_to_in_statement === true && ms.price_within_statement === true ? 'pay-to and price within the merchant statement' : 'merchant statement valid, live option not comparable') : null;
   const payTo = p ? `pay-to ${p.age_days != null ? `${p.age_is_lower_bound ? 'at least ' : ''}${p.age_days} d old` : 'age unknown'}${p.payers_24h != null ? `, ${p.payers_24h} payer(s) in 24h` : ''}` : 'pay-to not in the index';
-  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[change, hostUnseen, payTo].filter(Boolean).join('; ')}`;
+  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[msBad, change, hostUnseen, msGood, payTo].filter(Boolean).join('; ')}`;
   const e = display.endpoint;
   const deciding = [
+    msBad,
     e.pay_to_seen_for_endpoint === false ? 'pay-to not seen on this endpoint' : null,
     priceBit,
     change,
     e.pay_to_matches === false ? 'pay-to differs from the one last seen' : null,
     hostUnseen,
+    msGood,
   ].filter(Boolean);
   const parts = [...deciding, `uptime 7d ${e.uptime_7d == null ? 'unknown' : `${Math.round(e.uptime_7d * 100)}%`} (${e.probes_7d ?? 0} probes)`, `${e.price_changes_30d ?? '?'} price change(s) in 30d`];
   const ids = [...new Set(e.flags.map((f) => f.id).filter((id) => FLAG_RE.test(id)))];

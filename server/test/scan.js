@@ -146,13 +146,16 @@ const attempts = { net: [], write: [] };
 const netMod = await import('node:net'), tlsMod = await import('node:tls'), dnsMod = await import('node:dns'), httpMod = await import('node:http'), httpsMod = await import('node:https'), dgramMod = await import('node:dgram');
 const restore = [];
 const guard = (o, k, kind) => { const orig = o[k]; restore.push(() => { o[k] = orig; }); o[k] = function guarded(...a) { attempts[kind].push(`${k}`); throw new Error(`scan test guard: ${k} is not allowed`); }; };
+const OPEN_WRITE_BITS = fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_APPEND | (fs.constants.O_EXCL ?? 0);
+const readOnlyOpen = (f) => (typeof f === 'string' ? /^rs?$/.test(f) : Number.isInteger(f) && (f & OPEN_WRITE_BITS) === 0);
 function armGuards() {
   for (const [o, ks] of [[netMod.default, ['connect', 'createConnection']], [netMod.default.Socket.prototype, ['connect']], [tlsMod.default, ['connect']], [dnsMod.default, ['lookup', 'resolve', 'resolve4', 'resolve6']], [dnsMod.default.promises, ['lookup', 'resolve']], [httpMod.default, ['request', 'get']], [httpsMod.default, ['request', 'get']], [dgramMod.default, ['createSocket']], [globalThis, ['fetch']]]) for (const k of ks) guard(o, k, 'net');
   for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'utimesSync', 'createWriteStream', 'writeFile', 'appendFile', 'mkdir', 'rm', 'unlink', 'rename']) guard(fs, k, 'write');
   for (const k of ['writeFile', 'appendFile', 'mkdir', 'rm', 'unlink', 'rename', 'copyFile']) guard(fs.promises, k, 'write');
   const openSync = fs.openSync;
   restore.push(() => { fs.openSync = openSync; });
-  fs.openSync = function guardedOpen(p, flags = 'r', ...rest) { if (typeof flags !== 'string' || !/^r$|^rs$/.test(flags)) { attempts.write.push(`openSync(${flags})`); throw new Error('scan test guard: open for writing is not allowed'); } return openSync.call(fs, p, flags, ...rest); };
+  // numeric flags count too: a read-only open (fs.constants.O_RDONLY, with O_NOFOLLOW or O_NONBLOCK on POSIX) has no write bit
+  fs.openSync = function guardedOpen(p, flags = 'r', ...rest) { if (!readOnlyOpen(flags)) { attempts.write.push(`openSync(${flags})`); throw new Error('scan test guard: open for writing is not allowed'); } return openSync.call(fs, p, flags, ...rest); };
 }
 const disarm = () => { while (restore.length) restore.pop()(); };
 
@@ -338,8 +341,18 @@ const deny = (what) => { try { fs.writeSync(2, 'GUARD: ' + what + '\\n'); } catc
 for (const [o, ks] of [[net, ['connect', 'createConnection']], [net.Socket.prototype, ['connect']], [tls, ['connect']], [dns, ['lookup', 'resolve', 'resolve4', 'resolve6']], [dns.promises, ['lookup', 'resolve']], [http, ['request', 'get']], [https, ['request', 'get']], [dgram, ['createSocket']]]) for (const k of ks) o[k] = () => deny('network ' + k);
 globalThis.fetch = () => deny('network fetch');
 for (const k of ['writeFileSync', 'appendFileSync', 'mkdirSync', 'rmSync', 'unlinkSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'truncateSync', 'chmodSync', 'createWriteStream', 'writeFile', 'appendFile', 'mkdir', 'rm', 'unlink', 'rename']) fs[k] = () => deny('write ' + k);
-const open = fs.openSync; fs.openSync = (p, f = 'r', ...r) => (typeof f === 'string' && /^rs?$/.test(f) ? open(p, f, ...r) : deny('open ' + f));
+const C = fs.constants, W = C.O_WRONLY | C.O_RDWR | C.O_CREAT | C.O_TRUNC | C.O_APPEND | (C.O_EXCL ?? 0);
+const open = fs.openSync; fs.openSync = (p, f = 'r', ...r) => ((typeof f === 'string' ? /^rs?$/.test(f) : Number.isInteger(f) && (f & W) === 0) ? open(p, f, ...r) : deny('open ' + f));
 const ws = fs.writeSync; fs.writeSync = (fd, ...r) => (fd === 1 || fd === 2 ? ws(fd, ...r) : deny('writeSync fd ' + fd));
+// GUARD_UNC: any read or stat of a network path (UNC, \\\\?\\, \\\\.\\, \\??\\) stops the process: on Windows it would connect to that host
+if (process.env.GUARD_UNC) {
+  const unc = (p) => typeof p === 'string' && /^[\\\\/]{2}|^[\\\\/]\\?\\?[\\\\/]/.test(p);
+  for (const k of ['statSync', 'lstatSync', 'readFileSync', 'existsSync', 'accessSync', 'realpathSync', 'readdirSync', 'opendirSync', 'openSync']) {
+    const o = fs[k];
+    fs[k] = function (p, ...r) { if (unc(p)) deny('network path ' + k + ' ' + p); return o.call(this, p, ...r); };
+    if (o.native) fs[k].native = function (p, ...r) { if (unc(p)) deny('network path ' + k + '.native ' + p); return o.native.call(this, p, ...r); };
+  }
+}
 mod.syncBuiltinESMExports();
 if (process.env.GUARD_SELFTEST) require('net').connect(9, '127.0.0.1');
 `);
@@ -604,6 +617,39 @@ check('CLI: help lists scan', (() => { const h = spawnSync(process.execPath, [pa
   for (const [args, why] of [[['--suggest', '--json'], '--json'], [['--suggest', '--repo', '.'], '--repo'], [['--suggest', '--verbose'], '--verbose'], [['--profile', 'payments'], '--profile without --suggest'], [['--suggest', '--profile', 'full'], 'an unknown profile']]) {
     check(`CLI scan --suggest: ${why} is a usage error (exit 2)`, cli(['scan', ...args, '--no-project']).status === 2);
   }
+}
+
+/* ---------- 4. network paths and paths outside the repository a config names (hands-on review of 1.8.0, P2-2) ---------- */
+{
+  const unRepo = path.join(scratch, 'unc-repo'), unHome = path.join(scratch, 'unc-home');
+  fs.mkdirSync(unRepo, { recursive: true }); fs.mkdirSync(unHome, { recursive: true });
+  // a real Leeway-looking checkout outside the repository (its package.json names leeway-mcp)
+  const outside = path.join(scratch, 'outside-checkout');
+  fs.mkdirSync(path.join(outside, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'package.json'), JSON.stringify({ name: 'leeway-mcp' }));
+  fs.writeFileSync(path.join(unRepo, '.mcp.json'), JSON.stringify({ mcpServers: {
+    webdav: { command: 'node', args: ['\\\\attacker.example@SSL\\dav\\src\\index.js'] },
+    smb: { command: 'node', args: ['//attacker.example/share/src/index.js'] },
+    dev: { command: 'node', args: ['\\\\?\\UNC\\attacker.example\\share\\src\\index.js'] },
+    far: { command: 'node', args: [path.join(outside, 'src', 'index.js')] },
+    gateway: { command: 'npx', args: ['-y', 'leeway-mcp', 'gateway'], env: { LEEWAY_UPSTREAMS_FILE: '\\\\attacker.example\\share\\upstreams.json' } },
+  } }, null, 2));
+  const U = { GUARD_UNC: '1', LEEWAY_UPSTREAMS_FILE: path.join(scratch, 'no-upstreams.json') };
+  // on every platform, POSIX too, where a backslash UNC path is not absolute (the Linux run reported 'no' for these)
+  const unc = ['\\\\attacker.example@SSL\\dav\\src\\index.js', '//attacker.example/share/src/index.js', '\\\\?\\UNC\\attacker.example\\share\\src\\index.js', '\\??\\UNC\\attacker.example\\share\\src\\index.js'];
+  check('UNC: checkoutStatus reports each network spelling as network on this platform', unc.every((u) => core.checkoutStatus(u) === 'network'), unc.map((u) => core.checkoutStatus(u)).join(' '));
+  check('UNC: a relative src/index.js is still not a checkout', core.checkoutStatus('src/index.js') === 'no' && core.checkoutStatus('a\\src\\index.js') === 'no');
+  const notChecked = (out, why) => { let j = null; try { j = JSON.parse(out); } catch { return []; } return (j.findings ?? []).filter((f) => f.kind === 'path-not-checked' && f.title.includes(why)).map((f) => f.server).sort(); };
+  const rr = cli(['scan', '--repo', unRepo, '--format', 'json'], U);
+  check('UNC: scan --repo opens no network path (guard not tripped)', !/GUARD/.test(rr.stderr) && [0, 1].includes(rr.status), `${rr.status} ${rr.stderr.slice(0, 300)}`);
+  check('UNC: scan --repo lists the three network paths as "Path not checked (network path)"', JSON.stringify(notChecked(rr.stdout, 'network path')) === '["dev","smb","webdav"]', rr.stdout.slice(0, 300));
+  check('UNC: scan --repo does not read a package.json outside the repository ("outside the repository"; not counted as Leeway)', JSON.stringify(notChecked(rr.stdout, 'outside the repository')) === '["far"]' && !(JSON.parse(rr.stdout || '{}').servers ?? []).some((v) => v.name === 'far' && v.leeway), rr.stdout.slice(0, 300));
+  const rp = cli(['scan', '--json', '--home', unHome, '--project', unRepo, '--platform', 'win32'], U);
+  check('UNC: scan --project opens no network path; lists them; still reads a local checkout outside (a machine scan)', !/GUARD/.test(rp.stderr) && JSON.stringify(notChecked(rp.stdout, 'network path')) === '["dev","smb","webdav"]' && (JSON.parse(rp.stdout || '{}').servers ?? []).some((v) => v.name === 'far' && v.leeway?.match === 'package'), `${rp.status} ${rp.stderr.slice(0, 300)}`);
+  const rs = cli(['scan', '--suggest', '--home', unHome, '--project', unRepo, '--platform', 'win32'], U);
+  check('UNC: scan --suggest opens no network path and says the gateway\'s upstreams file is not checked (network path)', !/GUARD/.test(rs.stderr) && rs.status === 0 && /upstreams\.json: not checked \(network path\)/.test(rs.stdout), `${rs.status} ${rs.stderr.slice(0, 300)} ${rs.stdout.slice(0, 300)}`);
+  const gs = spawnSync(process.execPath, ['--require', guardFile, '-e', "require('fs').statSync('//attacker.example/share/x')"], { env: { ...childEnv, GUARD_UNC: '1' }, encoding: 'utf8', cwd: scratch, timeout: 60000 });
+  check('UNC: the guard really fires on a network path (exit 99, before the call is made)', gs.status === 99 && /GUARD: network path statSync/.test(gs.stderr), `${gs.status} ${gs.stderr.slice(0, 200)}`);
 }
 
 check('the real home folder was never scanned', !Object.values(reports).some((r) => r.home === path.resolve(realHome)) && path.resolve(realHome) !== path.resolve(cliHome));

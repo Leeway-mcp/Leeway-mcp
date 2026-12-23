@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "upstreams": [
+    {
+      "name": "payments",
+      "description": "example payments MCP server over stdio (illustration only)",
+      "command": "node",
+      "args": ["/path/to/payments-mcp-server.js"],
+      "env_from": ["PAYMENTS_API_KEY"],
+      "trust_read_only_hint": false,
+      "require_idempotency_key": true,
+      "timeout_ms": 30000,
+      "tools": {
+        "get_balance": { "class": "read" },
+        "list_payments": { "class": "read" },
+        "create_invoice": { "class": "read", "note": "an invoice asks to be paid: it moves no funds" },
+        "pay_invoice": { "class": "spend", "amount": "amount", "unit": "decimal", "asset_path": "currency", "payee": "payee", "chain": "base-sepolia", "note": "amount in whole units of the currency" },
+        "send_usdc": { "class": "spend", "amount": "value", "unit": "atomic", "decimals": 6, "asset": "USDC", "payee": "to", "chain_path": "network", "note": "value in USDC base units (6 decimals)" },
+        "add_payment_method": { "class": "deny", "note": "changes where money can come from: refused" },
+        "export_api_key": { "class": "deny" }
+      }
+    },
+    {
+      "name": "trading",
+      "description": "example trading MCP server over Streamable HTTP (illustration only)",
+      "url": "https://trading.example.com/mcp",
+      "bearer_env": "TRADING_API_TOKEN",
+      "trust_read_only_hint": false,
+      "tools": {
+        "get_quote": { "class": "read" },
+        "get_positions": { "class": "read" },
+        "place_order": { "class": "spend", "amount": "notional_usd", "unit": "decimal", "asset": "USD", "action": "swap", "note": "valued at its USD notional" },
+        "withdraw": { "class": "spend", "amount": "amount", "unit": "decimal", "asset_path": "currency", "payee": "destination" },
+        "enable_margin": { "class": "deny", "note": "changes the account's risk: refused" }
+      }
+    }
+  ]
+}

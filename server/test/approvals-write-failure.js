@@ -68,6 +68,8 @@ check('still one approval_used for it after the refused uses', usedEntries(a.id)
 // the ledger lock looks held by another process (EEXIST), so the spend record goes to the pending-spend journal. The
 // drain must take the approval from the ledger's approval_used entry, not from the store's `used` flag that stayed behind.
 const e1 = newReq(5);
+// as execute.js parks a payment: the request's amount and counterparty in the ledger (the drain compares the spend with them)
+P.recordEvent('approval_requested', { tool: 'x402', approval: e1.id, usd: 4, counterparty: 'shop.example' });
 decide(e1.id, 'approve', 'cli');
 const ledgerLock = `${process.env.LEEWAY_LEDGER_LOG}.lock`;
 const linkWas = fs.linkSync, openWas = fs.openSync, appendWas = fs.appendFileSync, waitWas = LOCK.waitMs;

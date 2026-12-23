@@ -15,12 +15,14 @@ import { pinAllows } from './approvalpins.js';
 import { telegramEnabled, notifyIntent } from './telegram.js';
 import { enabledChannels } from './notify.js';
 import { proposeIntent, getIntent, listIntents, INTENT_ACTIONS } from './intents.js';
+import { mandatesForTool, mandatesPreview, publishPolicyDigest } from './mandates.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 import { currentStatement, attestForTool } from './verified.js';
 import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, prepareCard, registerCardResource } from './card.js';
+import { BUDGET_TOOLS, withBudgetCard } from './budgetcard.js';
 import { elicitSetting, ELICIT_TOOLS, maybeElicit, prepareElicit } from './elicit.js';
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
@@ -30,6 +32,7 @@ import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './ide
 import { MAX_HEX_DATA } from './hex.js';
 import { traceTool } from './otel.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
+import { ownerTrustNow, ownerNoticeText } from './probation.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -73,11 +76,14 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `log`: where the elicitation answers are logged (never the URL).
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {} } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '1.5.3' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '1.9.0' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   const ctx = contextFor(agent);
   const bind = agent?.bindId ?? null;
+  // portable mandates (preview): publish the policy this server runs, so the owner's terminal can compare a mandate
+  // with it (mandates.js publishPolicyDigest; a reference only, coverage always reads the live policy)
+  if (mandatesPreview()) publishPolicyDigest(bind);
   // multi-agent mode: views are scoped to this agent (its grants, sessions, approvals, spend), and every call checks
   // that the agent is still active, so disabling it or rotating its token stops a long-lived stdio session too
   const mine = bind ? { agent: bind } : {};
@@ -88,8 +94,12 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // LEEWAY_MCP_APPS=preview (1.5.0) only adds a decision-page link to a pending approval's card data (card.js
   // decidePageFor): still no tool is added, and none decides. prepareCard first checks, on a loopback base URL, that
   // the decision page there is this Leeway's (decisions.js checkDecisionPage).
+  // LEEWAY_MCP_APPS=preview also links the read-only budget card (budgetcard.js) from my_budget and list_sessions: their
+  // result gains the card data in `_meta` and one plain text line with the same numbers; no tool is added
   const apps = mcpAppsSetting().on;
-  const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => { const r = await cb(...args); await prepareCard(); return withCard(name, r, { mine, visible }); } : cb);
+  const appsPreview = mcpAppsSetting().preview;
+  const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => { const r = await cb(...args); await prepareCard(); return withCard(name, r, { mine, visible }); }
+    : appsPreview && BUDGET_TOOLS.includes(name) ? async (...args) => withBudgetCard(name, await cb(...args), { agent: bind, visible }) : cb);
   // OpenTelemetry (otel.js, opt-in): one span per call when LEEWAY_OTEL_ENDPOINT is set; otherwise traceTool returns the
   // callback itself. It wraps the agent check too, so a call refused for a disabled agent is a span as well
   const traced = (name, cb) => traceTool(name, cb, { agentId: agent?.id ?? null });
@@ -102,7 +112,23 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     maybeElicit(server.server, r, { relatedRequestId: extra?.requestId, log });
     return r;
   } : cb);
-  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config) } : config, traced(name, alive(elicitAfter(name, card(name, cb))))) : undefined);
+  // owner security notice (1.9.0, ownertrust.js): when the owner key is unconfirmed or self-declared, the first tool result
+  // of this session that is a JSON object gains an `owner_notice` field that says so, for the agent to pass on to the
+  // person who runs Leeway. A field, not a second content item: clients that join the text items and parse them as JSON
+  // keep working
+  let noticeSent = false;
+  const ownerNotice = (cb) => async (...args) => {
+    const r = await cb(...args);
+    if (noticeSent || !r || r.isError || !Array.isArray(r.content) || r.content[0]?.type !== 'text') return r;
+    const n = ownerNoticeText(ownerTrustNow());
+    if (!n) return r;
+    let obj;
+    try { obj = JSON.parse(r.content[0].text); } catch { return r; }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return r;
+    noticeSent = true;
+    return { ...r, content: [{ ...r.content[0], text: JSON.stringify({ ...obj, owner_notice: n }, null, 2) }, ...r.content.slice(1)] };
+  };
+  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config, { preview: appsPreview }) } : config, traced(name, alive(ownerNotice(elicitAfter(name, card(name, cb)))))) : undefined);
   if (apps) registerCardResource(server);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
@@ -307,17 +333,17 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
-    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants, active x402 budget sessions (budget used and left, payments, expiry) and the active policy limits.',
+    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants, active x402 budget sessions (budget used and left, payments, expiry), what is reserved for payments not settled yet (reserved: authorized maximums, such as those of x402 upto payments, counted against the limits until the payment settles) and the active policy limits.',
     inputSchema: { days: z.number().int().min(1).max(30).default(1).describe('How many UTC days of per-day totals to include (today counts as 1)') },
     annotations: { readOnlyHint: true },
   }, safe(({ days }) => report({ days, ...mine })));
 
   server.registerTool('my_budget', {
     title: 'My remaining budget',
-    description: 'What this agent may still spend: its own daily limit, spent today and remaining, per-transaction limit, hard cap and hourly velocity (transactions and micro-payments), plus the shared treasury (global) budget it also counts against. effectiveRemainingUsd is the smaller of the two. In multi-agent mode each agent sees only its own budget; in single-agent mode these are the global limits. Read-only.',
+    description: 'What this agent may still spend: its own daily limit, spent today and remaining, per-transaction limit, hard cap and hourly velocity (transactions and micro-payments), plus the shared treasury (global) budget it also counts against. effectiveRemainingUsd is the smaller of the two. spentTodayUsd includes what is still reserved for payments not settled yet (atRiskUsd and reservations: authorized maximums, such as those of x402 upto payments, held until the payment settles); settledTodayUsd is what the ledger recorded as spent. In multi-agent mode each agent sees only its own budget; in single-agent mode these are the global limits. owner (1.9.0): whether the owner key is confirmed, unconfirmed (on probation: it approves and tightens but cannot loosen) or self-declared (LEEWAY_OWNER=self). Read-only.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => agentBudget(bind)));
+  }, safe(() => { const o = ownerTrustNow(); return o ? { ...agentBudget(bind), owner: o } : agentBudget(bind); }));
 
   server.registerTool('list_grants', {
     title: 'Spend grants',
@@ -353,6 +379,14 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     inputSchema: { intent_id: z.string().regex(/^M[0-9A-Fa-f]{16}$/, 'an intent id: M followed by 16 hex characters') },
     annotations: { readOnlyHint: true },
   }, safe(({ intent_id }) => getIntent(intent_id, Date.now(), mine) ?? { error: `no intent with id ${intent_id}` }));
+
+  // portable owner-signed mandates (LEEWAY_MANDATES=preview; profiles.js shows the tool only with the flag on)
+  server.registerTool('list_mandates', {
+    title: 'Owner-signed mandates',
+    description: 'Portable spending mandates the owner signed with the owner key for this agent: budget per period (day, week, month or total), per-payment cap, named payees (merchant hosts or addresses), rails (x402, mpp, paid-mcp, onchain), chains, validity and the policy digest it was signed under. Lists active mandates first, with the budget left in the current period, then revoked, expired, used-up and changed ones and why. A payment that would wait for the owner passes without approval only if it fits an active mandate exactly; it is recorded with the mandate digest (approved_by mandate:<id>). A mandate never overrides a deny, the hard cap or velocity limits. Read-only: the agent cannot create, widen or revoke a mandate (the owner does, in a terminal).',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => mandatesForTool({ agent: bind })));
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
@@ -585,8 +619,8 @@ function registerExecutionTools(server, ctx, mine = {}) {
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
     description: mpp
-      ? 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2, or an MPP challenge: WWW-Authenticate: Payment, preview), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with x402 scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), or an MPP "charge" (methods usdc and evm, EIP-3009 authorization bound to the challenge; session and subscription intents are refused), within policy, and returns the paid content and settlement receipt with the protocol used. A 402 offering both protocols is paid over x402 first, never twice. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).'
-      : 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
+      ? 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2, or an MPP challenge: WWW-Authenticate: Payment, preview), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets) or USDG at its pinned address on Robinhood Chain (exact only; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS; of several payable options, the first the merchant lists on an enabled chain) with x402 scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), or an MPP "charge" (methods usdc and evm, EIP-3009 authorization bound to the challenge; session and subscription intents are refused), within policy, and returns the paid content and settlement receipt with the protocol used. A 402 offering both protocols is paid over x402 first, never twice. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).'
+      : 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets) or USDG at its pinned address on Robinhood Chain (exact only; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS; of several payable options, the first the merchant lists on an enabled chain) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
     inputSchema: {
       url: z.string().url().max(2048),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),

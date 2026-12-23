@@ -61,6 +61,10 @@ const offer = (c, q) => {
     'upto-polygon': v2([upto('eip155:137', USDC.polygon, { name: 'USD Coin' })]),
     'upto-v1': { x402Version: 1, accepts: [{ ...upto('polygon-amoy'), maxAmountRequired: max, amount: undefined }] },
     'exact-amoy-caip': v2([exact('eip155:80002', USDC.amoy)]),
+    // review P4-4: x402Version other than the number 1 or 2; a "-hdr" case is sent in the PAYMENT-REQUIRED header
+    'v2str-hdr': { ...v2([exact('eip155:80002', USDC.amoy)]), x402Version: '2' },
+    'v3-hdr': { ...v2([exact('eip155:80002', USDC.amoy)]), x402Version: 3 },
+    'v1str': { x402Version: '1', accepts: [{ ...exact('polygon-amoy', USDC.amoy), maxAmountRequired: max, amount: undefined }] },
     'exact-amoy-legacy': { x402Version: 1, accepts: [{ ...exact('polygon-amoy', USDC.amoy), maxAmountRequired: max, amount: undefined }] },
     'exact-polygon': v2([exact('eip155:137', USDC.polygon, { name: 'USD Coin', version: '2' })]),
     'exact-polygon-usdce': v2([exact('eip155:137', USDC_E)]),
@@ -127,7 +131,7 @@ const merchantFetch = async (input, init = {}) => {
   }
   const req = offer(c === 'redir-paid' ? 'upto' : c, u.searchParams);
   if (!req) return new Response('', { status: 404 });
-  return req.x402Version === 2 ? new Response('{}', { status: 402, headers: { 'PAYMENT-REQUIRED': b64(req) } }) : new Response(JSON.stringify(req), { status: 402, headers: { 'content-type': 'application/json' } });
+  return req.x402Version === 2 || c.endsWith('-hdr') ? new Response('{}', { status: 402, headers: { 'PAYMENT-REQUIRED': b64(req) } }) : new Response(JSON.stringify(req), { status: 402, headers: { 'content-type': 'application/json' } });
 };
 const ctx = { evaluate, addressSecurity: async () => ({ cybercrime: '0', phishing_activities: '0', contract_address: '0' }) };
 const pay = (host, c, q = '', extra = {}) => payX402(ctx, { url: `https://${host}/${c}${q ? `?${q}` : ''}`, fetchImpl: merchantFetch, ...extra });
@@ -140,7 +144,7 @@ const spentBy = (who) => report().counterparties[who]?.spentUsd ?? 0;
 check('CAIP-2 ids map to the pinned chains', x402Chain('eip155:137') === 'polygon' && x402Chain('eip155:80002') === 'polygon-amoy' && x402Chain('eip155:8453') === 'base' && x402Chain('eip155:84532') === 'base-sepolia' && x402Chain('eip155:1') === 'ethereum' && x402Chain('eip155:42161') === 'arbitrum' && x402Chain('eip155:43114') === 'avalanche' && x402Chain('eip155:11155111') === 'sepolia');
 check('legacy x402 v1 names still map', x402Chain('polygon') === 'polygon' && x402Chain('polygon-amoy') === 'polygon-amoy' && x402Chain('base') === 'base' && x402Chain('base-sepolia') === 'base-sepolia');
 check('malformed or unknown network ids map to nothing', ['eip155:0137', 'EIP155:137', 'eip155:137 ', 'eip155:999999', 'eip155:10', 'optimism', 'bsc', '__proto__', 'constructor', '', null, 137].every((n) => x402Chain(n) === null));
-check('every pinned USDC is on a chain Leeway knows, with its chain id', Object.keys(X402_USDC).every((c) => CHAINS[c] && /^0x[0-9a-f]{40}$/.test(X402_USDC[c].address) && X402_USDC[c].decimals === 6 && X402_USDC[c].version === '2'));
+check('every pinned asset is on a chain Leeway knows, with its chain id; every pinned USDC is version "2" (USDG on robinhood: test/x402-usdg.js)', Object.keys(X402_USDC).every((c) => CHAINS[c] && /^0x[0-9a-f]{40}$/.test(X402_USDC[c].address) && X402_USDC[c].decimals === 6 && (X402_USDC[c].symbol ? c === 'robinhood' && X402_USDC[c].symbol === 'USDG' : X402_USDC[c].version === '2')));
 check('Polygon Amoy is a testnet chain; Polygon PoS is a mainnet', CHAINS['polygon-amoy']?.id === 80002 && CHAINS['polygon-amoy'].testnet === true && CHAINS.polygon.id === 137 && !CHAINS.polygon.testnet);
 
 for (const c of ['caip-leading-zero', 'caip-upper', 'caip-space', 'caip-unknown']) {
@@ -269,6 +273,19 @@ check('pay: a redirect on the first request is refused before signing', r.status
 const spentRedir = spentBy('redir.example');
 r = await pay('redir.example', 'redir-paid', usdQ(0.07));
 check('pay: an upto whose paid request redirects is not followed, and is recorded at the maximum', r.status === 'payment_failed' && /redirects are not followed/.test(r.reason) && r.charged_usd === 0.07 && spentBy('redir.example') === spentRedir + 0.07 && last().redirectedPaid === true, why(r));
+
+/* ================= x402Version strictly the number 1 or 2 (USDG review P4-4) ================= */
+// before, a header saying "2" (a string) was read as v1: USDC answered a v2 header with X-PAYMENT. Now nothing is signed
+for (const [c, label] of [['v2str-hdr', 'a PAYMENT-REQUIRED header with x402Version "2" (a string)'], ['v3-hdr', 'a header with x402Version 3'], ['v1str', 'a v1 body with x402Version "1" (a string)']]) {
+  before = seen.length;
+  const sl = spentBy('ver.example');
+  r = await pay('ver.example', c, 'max=20000');
+  check(`P4-4: ${label}: refused, nothing signed or recorded, never answered with X-PAYMENT`, r.status === 'blocked' && /x402Version that is not the number 1 or 2/.test(r.reason) && seen.length === before && spentBy('ver.example') === sl, why(r));
+}
+const qver = await quote('ver.example', 'v2str-hdr', 'max=20000');
+check('P4-4 quote: x402Version "2" shows as given, the option not payable, nothing settles', qver.x402_version === '2' && !qver.settles && qver.options[0]?.payable === false && /not the number 1 or 2/.test(qver.options[0]?.problem ?? ''), JSON.stringify({ v: qver.x402_version, p: qver.options[0]?.problem }));
+r = await pay('ver.example', 'exact-amoy-caip', 'max=20000');
+check('P4-4: the number 2 in the header is still paid with PAYMENT-SIGNATURE', r.status === 'paid' && last().case === 'exact-amoy-caip' && last().payload.x402Version === 2 && last().ok === true, why(r));
 
 check('ledger hash chain intact after all of the above', verifyLedger().ok);
 

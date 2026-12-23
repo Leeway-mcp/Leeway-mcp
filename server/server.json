@@ -9,12 +9,12 @@
     "source": "github",
     "subfolder": "server"
   },
-  "version": "1.5.3",
+  "version": "1.9.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "leeway-mcp",
-      "version": "1.5.3",
+      "version": "1.9.0",
       "transport": {
         "type": "stdio"
       },

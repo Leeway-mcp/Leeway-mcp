@@ -68,7 +68,7 @@ import { passkeyPreview, mintApprovalChallenge, verifyApprovalAssertion, discard
 import { teamRequested, linkCanApprove, LINK_DECIDER } from './team.js';
 import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey, ownerProofRequired } from './owner.js';
 import { approvalDecidedInLedger, recordEvent, isLookalikeReason, ledgerLinkFails } from './policy.js';
-import { approvalLines, formats } from './content.js';
+import { approvalLines, formats, shownText } from './content.js';
 import { numEnv } from './config.js';
 
 const env = process.env;
@@ -471,7 +471,7 @@ export async function handleDecision(req, res, url) {
     // checked again under the approvals lock: the request is still the one this link was issued for, never decided before
     const guard = (a) => bindingError(a, payload) || (approvalDecidedInLedger(a.id) ? `Approval ${a.id} was already decided (recorded in the ledger).` : null);
     const a = decide(record.id, decision, LINK_DECIDER, { signer, guard });
-    return reply(res, 200, 'Leeway decision', `<h1>${a.status === 'approved' ? '✅ Approved' : '✕ Denied'}: ${esc(a.id)}</h1><p>${esc(a.summary)}</p>${a.use_by ? `<p class="muted">The agent that asked can use it once, until ${esc(a.use_by.slice(11, 16))} UTC.</p>` : ''}`, { 'Set-Cookie': `${cookieName(token)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict` });
+    return reply(res, 200, 'Leeway decision', `<h1>${a.status === 'approved' ? '✅ Approved' : '✕ Denied'}: ${esc(a.id)}</h1><p>${esc(shownText(a.summary))}</p>${a.use_by ? `<p class="muted">The agent that asked can use it once, until ${esc(a.use_by.slice(11, 16))} UTC.</p>` : ''}`, { 'Set-Cookie': `${cookieName(token)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict` });
   } catch (e) {
     return nothing(res, 409, e.message);
   }

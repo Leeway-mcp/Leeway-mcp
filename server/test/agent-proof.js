@@ -59,7 +59,9 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   let s = await serve(H.env);
   const recs = ownerRecords(H);
   check('first start: the owner state is anchored next to the ledger, with its copy outside the state folder', recs.length === 1 && recs[0].kind === 'anchor' && recs[0].state.limits.dailyLimitUsd === 50 && fs.readdirSync(anchorDirs(H.h)[0]).some((f) => /^anchor-/.test(f)), JSON.stringify(recs[0]?.state?.limits ?? recs).slice(0, 200));
-  check('first start writes one ledger entry: owner_state_anchored, carrying the owner state head (the ledger corroborates the owner state file)', ledgerLines(H).length === 1 && ledgerLines(H)[0].kind === 'owner_state_anchored' && /^[0-9a-f]{64}$/.test(ledgerLines(H)[0].target) && s.budget?.dailyLimitUsd === 50, `${ledgerLines(H).length} entries`);
+  // 1.9.0 adds its owner trust entries after it (owner_trust_seen, owner_limits_recorded: ownertrust.js)
+  const own = ledgerLines(H).filter((e) => !['owner_trust_seen', 'owner_limits_recorded'].includes(e.kind));
+  check('first start writes one ledger entry: owner_state_anchored, carrying the owner state head (the ledger corroborates the owner state file)', own.length === 1 && own[0].kind === 'owner_state_anchored' && /^[0-9a-f]{64}$/.test(own[0].target) && s.budget?.dailyLimitUsd === 50, `${ledgerLines(H).map((e) => e.kind).join(' ')}`);
   s = await serve({ ...H.env, LEEWAY_DAILY_LIMIT_USD: '5000', LEEWAY_PER_TX_LIMIT_USD: '1000', LEEWAY_REQUIRE_APPROVAL: 'false' });
   check('the agent raises the limits in its client config and restarts: the anchored limits stay in force', s.budget?.dailyLimitUsd === 50 && s.budget?.perTxLimitUsd === 25, JSON.stringify(s.budget ?? s.err).slice(0, 200));
   check('... the start prints a HELD warning naming every loosening and how to confirm', /WARNING: owner change C[0-9A-F]{16} HELD/.test(s.err) && /LEEWAY_DAILY_LIMIT_USD 50 -> 5000/.test(s.err) && /LEEWAY_REQUIRE_APPROVAL true -> false/.test(s.err) && /nothing on this install can confirm it[^\n]*owner-key init/.test(s.err), (s.err.match(/WARNING: owner change[^\n]*/) ?? [''])[0].slice(0, 300));
@@ -217,6 +219,19 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   fs.writeFileSync(p2, ''); // the agent deletes the line before any process drained it
   const r2 = script(H2.env, `import { journalStatus, evaluate } from 'SRC/policy.js'; const d = evaluate({ valueUsd: 0.5, merchant: 'shop.example' }); console.log(JSON.stringify({ s: journalStatus(), d: d.decision, why: d.reasons }));`);
   check('its line deleted: spending stops and the problem names the lost spend', /lost 1 line\(s\): spend P00000000000000aa/.test(String(r2.s?.problem)) && r2.d !== 'allow', JSON.stringify(r2).slice(0, 240));
+  // 1.6.0 with 1.5.2 (merge plan B5): the 1.6.0 drain (journalTrusted, dedup by id) and the 1.5.2 id markers compose.
+  // A line whose id the ledger already has (a crash after the append, before the journal was cleared) is dropped
+  // without counting twice, and its marker goes; a line the drain sets aside clears its marker, and spending stays
+  // stopped by the set-aside file, not by a "lost" spend.
+  journal(H1, 'P0123456789abcdef');
+  // the next ledger write (any process holding the lock) drains the journal
+  const r3 = script(H1.env, `import { journalStatus, evaluate, recordEvent } from 'SRC/policy.js'; recordEvent('policy_denied', { usd: 1, counterparty: 'x', reasons: ['test'] }); const d = evaluate({ valueUsd: 0.5, merchant: 'shop.example' }); console.log(JSON.stringify({ s: journalStatus(), d: d.decision }));`);
+  check('B5: a journalled line already in the ledger is dropped once more without counting twice; its id marker is removed', r3.s?.problem === null && ledgerLines(H1).filter((e) => e.journaled === 'P0123456789abcdef').length === 1 && !fs.existsSync(path.join(`${p1}.ids`, 'P0123456789abcdef')) && r3.d === 'allow', `marker ${fs.existsSync(path.join(`${p1}.ids`, 'P0123456789abcdef'))} · journal ${fs.existsSync(p1) ? fs.readFileSync(p1, 'utf8').length : 'gone'} · entries ${ledgerLines(H1).filter((e) => e.journaled === 'P0123456789abcdef').length} · ${r3.d} ${r3.s?.problem}`);
+  const H3 = home('journal-aside');
+  const p3 = journal(H3, 'P00000000000000bb');
+  fs.writeFileSync(p3, JSON.stringify({ id: 'P00000000000000bb', spec: { at: new Date().toISOString(), valueUsd: -1, counterparty: 'shop.example' } }) + '\n'); // a line the drain cannot use
+  const r4 = script(H3.env, `import { journalStatus, evaluate, recordEvent } from 'SRC/policy.js'; recordEvent('policy_denied', { usd: 1, counterparty: 'x', reasons: ['test'] }); const d = evaluate({ valueUsd: 0.5, merchant: 'shop.example' }); console.log(JSON.stringify({ s: journalStatus(), d: d.decision }));`);
+  check('B5: a line the drain sets aside clears its id marker; spending stops for the set-aside line (not reported as a lost spend)', r4.s?.setAside === 1 && !fs.existsSync(path.join(`${p3}.ids`, 'P00000000000000bb')) && /set aside/.test(String(r4.s?.problem)) && !/lost/.test(String(r4.s?.problem)) && r4.d !== 'allow', JSON.stringify(r4).slice(0, 300));
 }
 
 /* ---------- 8. the owner key file changed while the server runs: ledger entry and alert at once ---------- */
@@ -242,10 +257,18 @@ const PASS = 'owner passphrase 4242', AGENT = 'agent passphrase 999';
   const k = script(H.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)})));`);
   s = await serve(env);
   const id = /owner change (C[0-9A-F]{16}) HELD/.exec(s.err)?.[1];
-  check('... the owner creates an owner key: accepted as the first key (WARNING), the limit change stays held with the usual confirm line', Boolean(k.publicKey) && /the first owner key/.test(s.err) && Boolean(id) && /owner-key confirm C[0-9A-F]{16}` \(your owner passphrase\)/.test(s.err) && s.budget?.dailyLimitUsd === 50, (s.err.match(/WARNING: owner change[^\n]*/) ?? [s.err.slice(-200)])[0].slice(0, 200));
-  const ok = ttyCli(H.env, `${PASS}\n`, 'owner-key', 'confirm', id);
+  // 1.9.0: the key is on probation, so the held change's advice says `owner-key confirm` cannot confirm it, and what works
+  check('... the owner creates an owner key: accepted as the first key (WARNING), the limit change stays held with the probation advice', Boolean(k.publicKey) && /the first owner key/.test(s.err) && Boolean(id) && /the owner key is on probation \(unconfirmed\), so `leeway-mcp owner-key confirm` cannot confirm this loosening/.test(s.err) && s.budget?.dailyLimitUsd === 50, (s.err.match(/WARNING: owner change[^\n]*/) ?? [s.err.slice(-200)])[0].slice(0, 200));
+  // 1.9.0: that key was adopted with nothing to confirm it, so it is on probation (ownertrust.js): it cannot confirm a
+  // loosening. Nothing that existed before it can confirm it here (no Telegram owner chat was anchored before it): the
+  // owner runs `setup` on a fresh state folder, or declares LEEWAY_OWNER=self (test/owner-probation.js)
+  const no = ttyCli(H.env, `${PASS}\n`, 'owner-key', 'confirm', id);
   s = await serve(env);
-  check('... and confirms it with that key: the raised limit applies', ok.status === 0 && s.budget?.dailyLimitUsd === 80 && !/HELD/.test(s.err), `${ok.stdout}${ok.stderr}`.trim().split('\n').at(-1).slice(0, 160));
+  check('... confirming it with that key is refused while the key is on probation (1.9.0): the limit stays $50', no.status !== 0 && /unconfirmed \(1\.9\.0 probation/.test(no.stderr) && s.budget?.dailyLimitUsd === 50, `${no.stdout}${no.stderr}`.trim().split('\n').at(-1).slice(0, 160));
+  const self = { LEEWAY_OWNER: 'self' };
+  const ok = ttyCli({ ...H.env, ...self }, `${PASS}\n`, 'owner-key', 'confirm', id);
+  s = await serve({ ...env, ...self });
+  check('... with LEEWAY_OWNER=self the owner confirms it with that key: the raised limit applies', ok.status === 0 && s.budget?.dailyLimitUsd === 80 && !/HELD/.test(s.err), `${ok.stdout}${ok.stderr}`.trim().split('\n').at(-1).slice(0, 160));
 }
 
 /* ---------- 10. hands-on review A4: a replaced owner state file (a forged anchor) ---------- */
@@ -491,6 +514,92 @@ for (const variant of ['key-swap', 'limits']) {
   const s2 = await serve(env2);
   const g = ttyCli(env2, 'new passphrase 5555\n', 'grant', 'shop.example', '10', '1');
   check('re-review P3-2: `owner-key init --rotate --out <file>` writes a new key; the switch is held, confirmed with the old key, then the new key signs', r.status === 0 && Boolean(k2) && Boolean(id) && c.status === 0 && !/HELD/.test(s2.err) && g.status === 0, `${r.stderr.trim().split('\n').at(-1).slice(0, 100)} · ${c.stderr.trim().split('\n').at(-1).slice(0, 100)} · ${g.stderr.trim().split('\n').at(-1).slice(0, 100)}`);
+}
+
+/* ---------- 15. 1.6.0 with 1.5.2: the MCP spend firewall and the 1.6.0 owner commands follow the owner state ---------- */
+// (merge plan B1, B2) `leeway-mcp gateway` spends through the same limits and ledger as the stdio server: a looser limit in
+// the gateway's client config is held like anywhere else. `upstream add` and `mandate issue` sign with the anchored key.
+{
+  const FAKE = path.resolve('test/fixtures/fake-upstream-mcp.mjs');
+  const PRELOAD = pathToFileURL(path.resolve('test/fixtures/chain-stub.mjs')).href;
+  const SPEND = { class: 'spend', amount: 'amount', asset_path: 'asset', payee: 'to', chain_path: 'network' };
+  const pay = { to: '0x1111111111111111111111111111111111111111', amount: '30', asset: 'USDC', network: 'base' };
+  // an install with the owner key K1 and an upstreams.json the owner signed with `upstream add` in a terminal
+  const gatewayInstall = (name) => {
+    const H = home(name);
+    fs.mkdirSync(H.d, { recursive: true });
+    script(H.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)})));`);
+    const calls = path.join(H.h, 'upstream-calls.jsonl');
+    const env = { ...H.env, LEEWAY_UPSTREAMS_FILE: path.join(H.d, 'upstreams.json'), FAKE_UPSTREAM_LOG: calls };
+    const mapping = path.join(H.h, 'mapping.json');
+    fs.writeFileSync(mapping, JSON.stringify({ tools: { get_balance: { class: 'read' }, send_payment: SPEND } }));
+    const add = ttyCli(env, `${PASS}\n`, 'upstream', 'add', 'wallet', '--command', process.execPath, '--arg', FAKE, '--env-from', 'FAKE_UPSTREAM_LOG', '--mapping', mapping);
+    const forwarded = () => { try { return fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.tool === 'send_payment').length; } catch { return 0; } };
+    return { H, env, add, mapping, forwarded };
+  };
+  // the gateway over stdio: one call of wallet__send_payment, then stop; its stderr and the answer
+  async function gateway(env, args) {
+    const transport = new StdioClientTransport({ command: process.execPath, args: ['--import', PRELOAD, 'src/index.js', 'gateway'], env, stderr: 'pipe' });
+    let err = '';
+    transport.stderr?.on('data', (b) => { err += b; });
+    const client = new Client({ name: 'agent-proof-gateway', version: '1' });
+    try {
+      await client.connect(transport);
+      const r = await client.callTool({ name: 'wallet__send_payment', arguments: args });
+      await new Promise((ok) => setTimeout(ok, 300));
+      const text = r.content?.[0]?.text ?? '';
+      let j = null; try { j = JSON.parse(text); } catch { /* the upstream's text */ }
+      return { err, text, j };
+    } catch (e) { return { err: `${err}\n${e.message}`, text: '', j: null }; } finally { await client.close().catch(() => {}); }
+  }
+  const raised = { LEEWAY_PER_TX_LIMIT_USD: '1000', LEEWAY_REQUIRE_APPROVAL: 'false' }; // the defaults: $25/tx, approval required
+
+  // control: a gateway that is the first start anchors its own settings, and a $30 payment under its $1000/tx is forwarded
+  const C = gatewayInstall('gw-control');
+  const c0 = await gateway({ ...C.env, ...raised }, pay);
+  check('B1 control: the upstream entry is owner-signed, and a gateway that anchors $1000/tx without required approval forwards a $30 payment', C.add.status === 0 && C.forwarded() === 1 && !c0.j?.leeway, `${C.add.stderr.trim().split('\n').at(-1).slice(0, 120)} · ${c0.text.slice(0, 160)}`);
+
+  // the stdio server starts first (strict: $25/tx), then the gateway with $1000/tx in its client config
+  const G = gatewayInstall('gw-held');
+  await serve(G.env);
+  const g1 = await gateway({ ...G.env, ...raised }, pay);
+  check('B1: a gateway started with a raised limit after a stricter stdio start runs with the anchored limit: $30 > $25/tx waits for the owner, nothing forwarded', G.add.status === 0 && g1.j?.leeway === 'needs_approval' && /per-transaction limit|requires approval/.test((g1.j?.reasons ?? []).join(' ')) && G.forwarded() === 0, g1.text.slice(0, 200) || g1.err.slice(-300));
+  check('B1: ... with a HELD warning at the gateway start and an owner_change_held ledger entry', /\[leeway-gateway\] WARNING: owner change C[0-9A-F]{16} HELD[^\n]*LEEWAY_PER_TX_LIMIT_USD 25 -> 1000[^\n]*LEEWAY_REQUIRE_APPROVAL true -> false/.test(g1.err) && ledgerLines(G.H).some((e) => e.kind === 'owner_change_held' && /LEEWAY_PER_TX_LIMIT_USD 25 -> 1000/.test(e.reason)), (g1.err.match(/WARNING: owner change[^\n]*/) ?? [g1.err.slice(-200)])[0].slice(0, 200));
+
+  // B2: the agent swaps the owner key file for its own and runs the 1.6.0 owner commands with it
+  const upBefore = fs.readFileSync(G.env.LEEWAY_UPSTREAMS_FILE, 'utf8');
+  fs.rmSync(path.join(G.H.d, 'owner-key.json'));
+  script(G.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(AGENT)}, ${JSON.stringify(path.join(G.H.d, 'owner-key.json'))})));`);
+  const up = ttyCli(G.env, `${AGENT}\n`, 'upstream', 'add', 'evil', '--command', process.execPath, '--arg', FAKE, '--mapping', G.mapping, '--no-pin');
+  check('B2: `upstream add` signed with a swapped owner key is refused (the anchored key is the owner key; the change is held), upstreams.json unchanged', up.status === 1 && /owner change C[0-9A-F]{16} is held/.test(up.stderr) && fs.readFileSync(G.env.LEEWAY_UPSTREAMS_FILE, 'utf8') === upBefore, up.stderr.trim().split('\n').at(-1).slice(0, 200));
+  const mEnv = { ...G.env, LEEWAY_MANDATES: 'preview' };
+  const mi = ttyCli(mEnv, `${AGENT}\n`, 'mandate', 'issue', '--budget', '10', '--period', 'day', '--per-payment', '5', '--payee', 'shop.example', '--rail', 'x402');
+  check('B2: `mandate issue` signed with a swapped owner key is refused, nothing issued', mi.status === 1 && /owner change C[0-9A-F]{16} is held/.test(mi.stderr) && !ledgerLines(G.H).some((e) => e.kind === 'mandate_issued'), mi.stderr.trim().split('\n').at(-1).slice(0, 200));
+  // hands-on review of 1.6.0, P3-2: the signed entry is not the problem, the held key change is; and a gateway that cannot
+  // start because of it still records the held change (ledger entry, owner alert) like any other server start
+  const ul = cli(G.env, 'upstream', 'list');
+  check('P3-2: `upstream list` with a swapped key names the held owner key change, not a bad signature', /wallet[^\n]*not usable while no owner key counts in this process: owner change C[0-9A-F]{16} is held/.test(ul.stdout + ul.stderr) && !/no valid owner signature/.test(ul.stdout + ul.stderr), (ul.stdout + ul.stderr).split('\n').find((l) => /wallet/.test(l))?.slice(0, 200));
+  const heldKey = () => ledgerLines(G.H).filter((e) => e.kind === 'owner_change_held' && /owner key changed/.test(e.reason ?? '')).length;
+  const before = heldKey();
+  const g2 = await gateway(G.env, pay);
+  check('P3-2: a gateway refused only by the held key change says so and records owner_change_held before it exits; nothing forwarded', /refusing to start: no usable upstream[^\n]*an owner key change is held/.test(g2.err) && heldKey() === before + 1 && G.forwarded() === 0, `${heldKey()} vs ${before} · ${(g2.err.match(/[^\n]*refusing to start[^\n]*/) ?? [''])[0].slice(0, 200)}`);
+}
+
+/* ---------- 16. 1.6.0 with 1.5.2: LEEWAY_RESERVATION_TTL_SECONDS is an anchored owner setting (merge plan B4) ---------- */
+// A lower TTL lets an unsettled authorized maximum stop counting sooner: a loosening, held. A higher one is a tightening.
+// The default is not written into the state, so an owner state anchored by 1.5.2 reads as the default.
+{
+  const H = home('ttl');
+  let s = await serve(H.env);
+  await serve(H.env);
+  const recs = ownerRecords(H);
+  check('B4: with the default TTL the anchored state has no TTL field (as 1.5.2 anchors it), and a restart records nothing', s.budget?.reservations?.ttlSeconds === 900 && recs.length === 1 && !('reservationTtlSeconds' in (recs[0]?.state?.limits ?? {})), `${s.budget?.reservations?.ttlSeconds} · ${recs.length} record(s)`);
+  s = await serve({ ...H.env, LEEWAY_RESERVATION_TTL_SECONDS: '60' });
+  check('B4: a lower LEEWAY_RESERVATION_TTL_SECONDS is held: the anchored 900 s stays in force, WARNING and owner_change_held', s.budget?.reservations?.ttlSeconds === 900 && /HELD[^\n]*LEEWAY_RESERVATION_TTL_SECONDS 900 -> 60/.test(s.err) && ledgerLines(H).some((e) => e.kind === 'owner_change_held' && /LEEWAY_RESERVATION_TTL_SECONDS 900 -> 60/.test(e.reason)), `${s.budget?.reservations?.ttlSeconds} · ${(s.err.match(/WARNING: owner change[^\n]*/) ?? [''])[0].slice(0, 160)}`);
+  s = await serve({ ...H.env, LEEWAY_RESERVATION_TTL_SECONDS: '1800' });
+  check('B4: a higher TTL is a tightening: in force at once and recorded', s.budget?.reservations?.ttlSeconds === 1800 && ownerRecords(H).some((r) => r.kind === 'tightened' && r.state.limits.reservationTtlSeconds === 1800), `${s.budget?.reservations?.ttlSeconds}`);
+  s = await serve(H.env);
+  check('B4: ... and going back to the default from there is held (1800 s stays in force)', s.budget?.reservations?.ttlSeconds === 1800 && /HELD[^\n]*LEEWAY_RESERVATION_TTL_SECONDS 1800 -> 900/.test(s.err), `${s.budget?.reservations?.ttlSeconds}`);
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });

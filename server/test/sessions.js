@@ -259,6 +259,18 @@ check('`session list` shows it', cli('session', 'list').stdout.includes(cliId));
 const en = cli('session', 'end', cliId);
 check('`session end <id>`', en.status === 0 && /ended/.test(en.stdout) && listSessions().find((x) => x.id === cliId)?.status === 'ended', en.stdout.trim());
 check('`session start` without the required options prints usage', cli('session', 'start', '--merchant', 'x.example').status === 1);
+// review 1.8.0, P4-3: `session --help` printed only the one-line usage; the start flags were shown only after a malformed `session start`
+{
+  const bad = cli('session', 'start', '--merchant', 'x.example').stderr.trim();
+  const malformed = bad.includes('usage: leeway-mcp session start') ? bad.slice(bad.indexOf('usage: leeway-mcp session start')) : 'usage text not found';
+  const flags = ['--budget <usd>', '--per-payment <usd>', '--merchant <host>', '--hours <h>', '[--max-payments <n>]', '[--agent <id>]', '--template <name>', 'session list | end <id> | templates | suggest', 'templates: '];
+  for (const args of [['session', '--help'], ['session', 'start', '--help'], ['sessions', '-h'], ['help', 'session']]) {
+    const h = cli(...args);
+    check(`P4-3: \`${args.join(' ')}\` lists the subcommands and the start flags, exit 0`, h.status === 0 && flags.every((f) => h.stdout.includes(f)) && h.stdout.includes(malformed), h.stdout.trim().split('\n').slice(0, 2).join(' | '));
+  }
+  const tgHelp = spawnSync(process.execPath, ['src/index.js', 'session', '--help'], { env: { ...process.env, LEEWAY_TEAM_GRANTS: 'preview' }, encoding: 'utf8', input: '', timeout: 30000 });
+  check('P4-3: with LEEWAY_TEAM_GRANTS=preview, `session --help` lists the team subcommands too', tgHelp.status === 0 && /session propose --budget/.test(tgHelp.stdout) && /session proposals/.test(tgHelp.stdout) && tgHelp.stdout.includes('--per-payment <usd>'), tgHelp.stdout.trim().slice(0, 200));
+}
 check('with the opt-out, an unkeyed `session start` says loudly that it cannot be told apart from the agent', /WARNING: session start without an owner key \(LEEWAY_UNKEYED_OWNER=agent-can-approve\): no owner key: anything running as your OS user, including the agent, can approve and grant/.test(st.stderr), st.stderr.trim().slice(0, 200));
 // the default (no opt-out): refused before anything is written, with one line naming owner-key init
 const noOptEnv = { ...process.env }; delete noOptEnv.LEEWAY_UNKEYED_OWNER;
@@ -398,6 +410,21 @@ check('dashboard data shows sessions with budget used / left and expiry', ds && 
   const why = r.reasons.find((x) => /do not cover this payment/.test(x)) ?? '';
   check('two sessions for one merchant, neither covers: the reason names both, each with its own reason', r.decision === 'needs_approval' && why.includes(`session ${capped.id}, session ${gone.id}`) && why.includes(`$0.3 is above the per-payment cap of $0.1 of session ${capped.id}`) && why.includes(`session ${gone.id} is ended`), why || r.reasons.join(' | '));
   P.endSession(capped.id, 'cli');
+}
+
+/* ---------- an ended session for the host without the port is reported as ended, not by its host (review 1.8.0, P4-2) ---------- */
+{
+  const old = P.createSession({ merchants: ['p42.example'], budgetUsd: 1, perPaymentUsd: 0.5, hours: 1 });
+  P.endSession(old.id, 'cli');
+  const cur = P.createSession({ merchants: ['p42.example:8443'], budgetUsd: 1.2, perPaymentUsd: 0.6, hours: 1 });
+  const r = P.evaluate({ valueUsd: 0.7, merchant: 'p42.example:8443', x402Host: 'p42.example:8443' });
+  const why = r.reasons.find((x) => /do not cover this payment/.test(x)) ?? '';
+  check('P4-2: an ended session for the host without the port is named as ended, not as another host', r.decision === 'needs_approval' && why.includes(`session ${old.id} is ended`) && !why.includes(`session ${old.id} names`) && why.includes(`$0.7 is above the per-payment cap of $0.6 of session ${cur.id}`), why || r.reasons.join(' | '));
+  const live = P.createSession({ merchants: ['p42.example'], budgetUsd: 1, perPaymentUsd: 1, hours: 1 });
+  const r2 = P.evaluate({ valueUsd: 0.7, merchant: 'p42.example:8443', x402Host: 'p42.example:8443' });
+  const why2 = r2.reasons.find((x) => /do not cover this payment/.test(x)) ?? '';
+  check('P4-2: an active session for the host without the port is still named by its host', why2.includes(`session ${live.id} names p42.example, not p42.example:8443 (host and port must match exactly)`), why2 || r2.reasons.join(' | '));
+  for (const s of [cur, live]) P.endSession(s.id, 'cli');
 }
 
 /* ================= owner-key mode: signatures required ================= */

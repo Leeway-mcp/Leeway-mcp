@@ -167,7 +167,10 @@ const proof = await call('verify_ledger', {});
 // + spend radar entries (0.7.5): approval_requested / approval_decided / policy_denied, which carry no valueUsd
 const radarKinds = new Set(['approval_requested', 'approval_decided', 'policy_denied']);
 const lines = fs.readFileSync(proof.file, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
-check('verify_ledger: hash chain intact', proof.ok === true && lines.filter((e) => !radarKinds.has(e.kind)).length === 5 && proof.entries === lines.length, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
+// + the first start's owner bookkeeping (1.9.0): owner_trust_seen (where 1.9.0 first saw this ledger) and
+// owner_limits_recorded (the limits in force), once each, no valueUsd either
+const ownerKinds = new Set(['owner_trust_seen', 'owner_limits_recorded']);
+check('verify_ledger: hash chain intact', proof.ok === true && lines.filter((e) => !radarKinds.has(e.kind) && !ownerKinds.has(e.kind)).length === 5 && [...ownerKinds].every((k) => lines.filter((e) => e.kind === k).length === 1) && proof.entries === lines.length, `${proof.entries} entries · ${proof.head?.slice(0, 16)} · ${lines.map((e) => e.kind ?? 'spend').join(',')}`);
 check('the owner decision is recorded exactly once (one approval_decided entry, with decision, by and paramsHash)', lines.filter((e) => e.kind === 'approval_decided').length === 1 && lines.filter((e) => e.kind === 'approval_decided').every((e) => e.decision === 'approve' && e.by && e.paramsHash && e.approval), lines.filter((e) => e.kind === 'approval_decided').map((e) => JSON.stringify(e)).join(' '));
 check('radar entries are never spends (no valueUsd)', lines.filter((e) => radarKinds.has(e.kind)).every((e) => !('valueUsd' in e)) && lines.some((e) => e.kind === 'approval_requested'), lines.map((e) => e.kind || 'spend').join(','));
 await client.close();

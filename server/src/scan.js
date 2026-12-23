@@ -1,7 +1,8 @@
 // `leeway-mcp scan`: which of your AI tools can spend your money? A local, offline, read-only report.
 //
-// It reads only the config files and skill folders listed in scan-core.js clientLocations (no disk crawl), never
-// opens a network connection, never writes a file, and never prints a secret: a key or seed phrase is shown as its
+// It reads only the config files and skill folders listed in scan-core.js clientLocations (no disk crawl), plus the
+// package.json of a node script that may be a Leeway source checkout (scan-core.js leewayCheckout) and, with --suggest,
+// the gateway's upstreams.json files (gatewayUpstreams); it never opens a network connection, never writes a file, and never prints a secret: a key or seed phrase is shown as its
 // kind, file, line and a fingerprint (4 + 4 hex characters of its SHA-256).
 //
 //   leeway-mcp scan [--json] [--project <dir> | --no-project] [--home <dir> --platform win32|darwin|linux]
@@ -19,11 +20,12 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { clientLocations, redact, makeRedactor, redactDeep, MAX_CONFIG_BYTES, MAX_CLAUDE_JSON_BYTES } from './scan-core.js';
+import { clientLocations, redact, makeRedactor, redactDeep, isNetworkPath, resolveLocal, MAX_CONFIG_BYTES, MAX_CLAUDE_JSON_BYTES } from './scan-core.js';
 import { DOCS, FRONT_FIX, FRONT_TEXT, ORDER, SKILL_EXT, analyzeConfig, analyzeSkill, skillUnit, summarize } from './scan-analyze.js';
 import { runRepoScan, REPO_DEFAULTS } from './scan-repo.js';
 import { renderSarif } from './scan-sarif.js';
 import { DIFF_KINDS, SUGGEST_PROFILES, renderSuggest } from './scan-suggest.js';
+import { matchPreset } from './presets.js';
 
 export { FRONT_FIX, FRONT_TEXT };
 export const SCAN_VERSION = 1;
@@ -31,45 +33,95 @@ const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 const MAX_SKILL_FILES = 3000;
 const MAX_SKILL_DEPTH = 4;
 
-/* ------------------------------------------------------------------ reading (read-only, bounded) */
-// lstat, then one read with flag 'r'. A symlinked config file is followed (dotfile managers link them); a directory, a
-// device or a file over the size cap is not read.
-function readText(p, maxBytes) {
-  let st;
-  try { st = fs.statSync(p); } catch (e) { return { status: e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : 'error', error: e.code || e.message }; }
-  if (!st.isFile()) return { status: 'error', error: 'not a regular file' };
-  if (st.size > maxBytes) return { status: 'too-large', error: `larger than ${Math.round(maxBytes / 1048576)} MB` };
-  let linked = false;
-  try { linked = fs.lstatSync(p).isSymbolicLink(); } catch { /* raced away */ }
-  try { return { status: 'read', text: fs.readFileSync(p, { encoding: 'utf8', flag: 'r' }), linked }; } catch (e) { return { status: 'error', error: e.code || e.message }; }
+/**
+ * The MCP spend firewall's upstreams as `--suggest` compares them with the client configs: name and the gateway preset
+ * the server matches. From LEEWAY_UPSTREAMS_FILE, else <home>/.leeway-mcp/upstreams.json, and from the file each
+ * enabled gateway entry names in its own env (LEEWAY_UPSTREAMS_FILE: an absolute path, or ~/ for <home>); read only,
+ * signatures not checked (nothing here decides anything), any problem: none from that file.
+ */
+function gatewayUpstreams(home, servers = [], notChecked = []) {
+  const own = String(process.env.LEEWAY_UPSTREAMS_FILE ?? '').trim() || (home ? path.join(home, '.leeway-mcp', 'upstreams.json') : null);
+  const files = [own];
+  for (const v of servers) {
+    if (!v?.gateway || v.disabled || typeof v.upstreamsFile !== 'string') continue;
+    const f = v.upstreamsFile.trim();
+    // a network path named by a config (UNC, device or long-path prefix) is never opened: listed as not checked
+    // (hands-on review of 1.8.0, P2-2)
+    if (isNetworkPath(f)) { if (!notChecked.includes(f)) notChecked.push(f); continue; }
+    if (/^~[\\/]/.test(f) && home) files.push(path.join(home, f.slice(2)));
+    else if (path.isAbsolute(f) || /^[A-Za-z]:[\\/]/.test(f)) files.push(f);
+  }
+  const out = [];
+  for (const f of [...new Set(files.filter(Boolean))].slice(0, 8)) {
+    const r = readText(f, MAX_CONFIG_BYTES, home, f === own);
+    if (r.status === 'network') { if (!notChecked.includes(f)) notChecked.push(f); continue; }
+    if (r.status !== 'read') continue;
+    try {
+      const doc = JSON.parse(r.text);
+      out.push(...(Array.isArray(doc?.upstreams) ? doc.upstreams : []).slice(0, 16).filter((e) => typeof e?.name === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(e.name)).map((e) => ({
+        name: e.name,
+        preset: matchPreset({ command: typeof e.command === 'string' ? e.command : '', args: Array.isArray(e.args) ? e.args.filter((a) => typeof a === 'string') : [], url: typeof e.url === 'string' ? e.url : null }) ?? (/^preset ([a-z0-9-]{1,48})$/.exec(String(e.description ?? ''))?.[1] ?? null),
+      })));
+    } catch { /* not JSON: none from this file */ }
+  }
+  return out;
 }
 
-// the files of a skill folder: depth-limited, no symlinked folder below the top level, text files only
-function listSkillFiles(root, budget) {
+/* ------------------------------------------------------------------ reading (read-only, bounded) */
+const shownPath = (p) => String(p).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').slice(0, 200);
+// A symlinked config file is followed (dotfile managers link them), but only hop by hop: every part of the path is
+// lstat-ed and each link read itself (resolveLocal) from `base` (the home or project folder the scan was given) down,
+// so the OS never follows a link, and a hop to a network path stops it ('network': not read; hands-on review 180b,
+// P2-A). `trusted`: the path itself comes from the user's environment (a client's config path, the home or AppData
+// folder, which may be redirected to a share), not from a config. Then stat and one read with flag 'r' of the path it
+// leads to; a directory, a device or a file over the size cap is not read.
+function readText(p, maxBytes, base = null, trusted = false) {
+  const res = resolveLocal(p, { base, trusted });
+  if (res.status === 'network') return { status: 'network', error: `a link to a network path (${shownPath(res.target)}), not followed`, target: res.target };
+  if (res.status === 'missing') return { status: 'missing' };
+  if (res.status !== 'ok') return { status: 'error', error: res.status === 'loop' ? 'a loop of links' : res.error };
+  let st;
+  try { st = fs.statSync(res.real); } catch (e) { return { status: e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : 'error', error: e.code || e.message }; }
+  if (!st.isFile()) return { status: 'error', error: 'not a regular file' };
+  if (st.size > maxBytes) return { status: 'too-large', error: `larger than ${Math.round(maxBytes / 1048576)} MB` };
+  try { return { status: 'read', text: fs.readFileSync(res.real, { encoding: 'utf8', flag: 'r' }), linked: res.linked }; } catch (e) { return { status: 'error', error: e.code || e.message }; }
+}
+
+// The files of a skill folder: depth-limited, no symlinked folder below the top level, text files only. Each is
+// { path (as shown: under the skill folder), real (where it is: no link in it) }. A link on the way (the skill folder
+// itself, or a linked folder or file directly under it) is read hop by hop (resolveLocal): one that leads to a network
+// path is not followed and is listed in `network` (hands-on review 180b, P2-A).
+function listSkillFiles(root, budget, base = null, network = []) {
   const files = [];
+  const top = resolveLocal(root, { base, trusted: true });
+  if (top.status === 'network') { network.push({ path: root, target: top.target }); return null; }
+  if (top.status !== 'ok') return null;
   let rootSt;
-  try { rootSt = fs.statSync(root); } catch { return null; }
+  try { rootSt = fs.statSync(top.real); } catch { return null; }
   if (!rootSt.isDirectory()) return null;
-  const walk = (dir, depth) => {
+  const walk = (dir, shown, depth) => {
     if (depth > MAX_SKILL_DEPTH || budget.left <= 0) return;
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       if (budget.left <= 0) { budget.truncated = true; return; }
-      const p = path.join(dir, e.name);
+      const p = path.join(dir, e.name), q = path.join(shown, e.name);
       if (e.name === 'node_modules' || e.name === '.git' || e.name === '__pycache__') continue;
       if (e.isSymbolicLink()) {
         // a linked skill folder directly under the root is followed once (skills are often linked from a repo)
         if (depth !== 0) continue;
-        let st; try { st = fs.statSync(p); } catch { continue; }
-        if (st.isDirectory()) walk(p, depth + 1);
-        else if (st.isFile() && SKILL_EXT.has(path.extname(e.name).toLowerCase())) { files.push(p); budget.left--; }
-      } else if (e.isDirectory()) walk(p, depth + 1);
-      else if (e.isFile() && SKILL_EXT.has(path.extname(e.name).toLowerCase())) { files.push(p); budget.left--; }
+        const r = resolveLocal(p, { base: top.real });
+        if (r.status === 'network') { network.push({ path: q, target: r.target }); continue; }
+        if (r.status !== 'ok') continue;
+        let st; try { st = fs.statSync(r.real); } catch { continue; }
+        if (st.isDirectory()) walk(r.real, q, depth + 1);
+        else if (st.isFile() && SKILL_EXT.has(path.extname(e.name).toLowerCase())) { files.push({ path: q, real: r.real }); budget.left--; }
+      } else if (e.isDirectory()) walk(p, q, depth + 1);
+      else if (e.isFile() && SKILL_EXT.has(path.extname(e.name).toLowerCase())) { files.push({ path: q, real: p }); budget.left--; }
     }
   };
-  walk(root, 0);
+  walk(top.real, root, 0);
   return files;
 }
 
@@ -96,12 +148,17 @@ export function runScan(o = {}) {
   const notRead = []; // config and skill files found and not read: the report says it is incomplete
   const texts = new Map(); // with keepText: the text of the configs `--suggest` can change, for the diff it prints
 
+  // the folder a path is under (the project's first: it may sit inside the home folder): links are read from there down
+  const baseFor = (p) => [project, home].find((b) => b && (() => { const rel = path.relative(b, p); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); })()) ?? null;
+  const networkNote = (client, p, target, what) => add({ severity: 'info', kind: 'path-not-checked', client, file: p, line: null, title: 'Path not checked (network path)', what: `This ${what} is a link that leads to a network path (${shownPath(target)}): the scan never follows one (it would connect to that host and send your credentials), so it was not read, anything in it is not covered, and the scan is incomplete.`, fix: 'Keep MCP configs and skills on a local disk; a link to a network path that you did not make is a warning sign.' });
+
   for (const c of loc.configs) {
-    const r = readText(c.path, c.kind === 'claude-json' ? MAX_CLAUDE_JSON_BYTES : MAX_CONFIG_BYTES);
-    const file = { client: c.client, path: c.path, scope: c.scope, kind: c.kind, status: r.status, servers: 0 };
+    const r = readText(c.path, c.kind === 'claude-json' ? MAX_CLAUDE_JSON_BYTES : MAX_CONFIG_BYTES, baseFor(c.path), true);
+    const file = { client: c.client, path: c.path, scope: c.scope, kind: c.kind, status: r.status === 'network' ? 'error' : r.status, servers: 0 };
     if (r.linked) file.symlink = true;
     files.push(file);
     if (r.status === 'missing') continue;
+    if (r.status === 'network') { file.error = r.error; notRead.push(c.path); networkNote(c.client, c.path, r.target, 'config file'); continue; }
     if (r.status !== 'read') { file.error = r.error; notRead.push(c.path); add({ severity: 'info', kind: 'unreadable', client: c.client, file: c.path, line: null, title: 'Config file not read', what: `${r.error}: this file was skipped, so anything in it is not covered by this report.`, fix: 'Check the file by hand.' }); continue; }
     analyzeConfig(c, r.text, { secrets, seen, add, servers, file });
     if (o.keepText && DIFF_KINDS.has(c.kind)) texts.set(c.path, r.text);
@@ -109,12 +166,14 @@ export function runScan(o = {}) {
 
   const budget = { left: MAX_SKILL_FILES, truncated: false };
   for (const s of loc.skills) {
-    const list = listSkillFiles(s.path, budget);
+    const network = [];
+    const list = listSkillFiles(s.path, budget, baseFor(s.path), network);
+    for (const n of network) { notRead.push(n.path); networkNote(s.client, n.path, n.target, n.path === s.path ? 'skill folder' : 'skill'); }
     if (!list) continue;
     const entry = { client: s.client, path: s.path, scope: s.scope, kind: s.kind, files: list.length, flagged: 0 };
     skillsOut.push(entry);
-    for (const f of list) {
-      const r = readText(f, MAX_SKILL_FILE_BYTES);
+    for (const { path: f, real } of list) {
+      const r = readText(real, MAX_SKILL_FILE_BYTES, baseFor(real), true); // a path the walk above reached hop by hop
       if (r.status !== 'read') { notRead.push(f); add({ severity: 'info', kind: 'unreadable', client: s.client, file: f, line: null, title: 'Skill file not read', what: `${r.error}: this skill file was skipped, so anything in it is not covered by this report.`, fix: 'Check the file by hand.' }); continue; }
       analyzeSkill(s, f, skillUnit(s.path, f), r.text, { secrets, seen, add, entry });
     }
@@ -169,7 +228,7 @@ export function renderText(raw, { verbose = false } = {}) {
   out.push(`${s.servers} MCP server${s.servers === 1 ? '' : 's'} · ${s.canMoveMoney} can move money · ${s.plaintextSecrets} plain-text secret${s.plaintextSecrets === 1 ? '' : 's'} · ${s.withoutLimit} without a spending limit · ${s.flaggedSkills} skill warning${s.flaggedSkills === 1 ? '' : 's'}`);
   out.push(s.leeway.length ? `Leeway: ${s.leeway.map((l) => `${l.client} "${l.name}", profile ${l.profile}`).join('; ')}` : `Leeway: not configured in any ${repo ? 'MCP config of this repository' : 'client'}`);
   if (s.complete === false) out.push(`Incomplete: ${s.incomplete.join('; ')} (see below)`);
-  const shown = report.findings.filter((f) => verbose || f.severity !== 'info' || ['leeway', 'parse-error', 'scan-incomplete', 'unreadable', 'skills-truncated', 'leeway-limit-unchecked'].includes(f.kind));
+  const shown = report.findings.filter((f) => verbose || f.severity !== 'info' || ['leeway', 'parse-error', 'scan-incomplete', 'unreadable', 'skills-truncated', 'leeway-limit-unchecked', 'path-not-checked'].includes(f.kind));
   if (!shown.some((f) => f.severity !== 'info')) {
     if (s.complete === false) out.push('', 'Nothing found in the files that were read, but the scan is incomplete: what was not read is not covered (see below).');
     else out.push('', repo ? 'Nothing to report: no MCP server that can move money, no plain-text key, no skill that reads keys, no code that pays without a limit.' : 'Nothing to report: no server that can move money, no plain-text key, no skill that reads keys.');
@@ -340,7 +399,7 @@ export function scanMain(args, { stdout = 1, stderr = 2 } = {}) {
     if (repoDir && (format === 'sarif' || val('--sarif'))) sarif = renderSarif(report, { toolVersion: toolVersion() });
     if (val('--sarif')) writeSarifFile(val('--sarif'), sarif, { force: args.includes('--force') });
   } catch (e) { writeOut(stderr, `leeway-mcp scan: ${defuseCommands(oneLine(redact(e.message, report?._secrets ?? [])))}\n`); return 2; }
-  if (suggest) { writeOut(stdout, renderSuggest(report, { profile: val('--profile') ?? 'readonly' })); return 0; }
+  if (suggest) { const notChecked = []; const upstreams = gatewayUpstreams(report.home, report.servers, notChecked); writeOut(stdout, renderSuggest(report, { profile: val('--profile') ?? 'readonly', upstreams, upstreamsNotChecked: notChecked })); return 0; }
   writeOut(stdout, format === 'sarif' ? sarif : format === 'json' ? renderJson(report) : renderText(report, { verbose: args.includes('--verbose') }));
   const level = failOn ?? (repoDir ? 'high' : null);
   const fails = level === 'none' ? false

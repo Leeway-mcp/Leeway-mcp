@@ -21,6 +21,146 @@ does (and does not do) on a machine the agent shares with it. Background: [ISOLA
   - Approvals out of band, in the Telegram owner chat.
   - An agent client config that holds only the MCP URL and the agent token.
 
+## Who goes first
+
+Leeway cannot tell a human at a keyboard from an agent with a shell. An owner key is whatever key exists and is
+pinned, so the owner is whoever creates and pins it first. If the agent gets there first, the agent is the owner.
+
+- **Run `npx -y leeway-mcp setup` yourself, before the agent has a shell on the machine** (since 1.9.0). It creates
+  the owner key with a passphrase you type, writes the pin `LEEWAY_OWNER_PUBKEY` into the `env` block of the MCP
+  client configs it finds (Claude Desktop, a project's Claude Code `.mcp.json`, Cursor, VS Code; a diff and a question
+  per file, a backup of each), and runs `doctor`. On earlier versions: `npx -y leeway-mcp owner-key init`, then pin
+  the printed key by hand.
+- **`setup` refuses to run without a terminal.** That keeps it out of pipes and scripts, and makes the passphrase a
+  prompt rather than an argument. It is not a boundary: a program can open a pseudo-terminal and answer the prompts,
+  so an agent with a shell can run `setup` too. What protects you is the order (you first) and, for a key that
+  appears later, the next point.
+- **A key that appears after Leeway's first start is unconfirmed.** See
+  [Unconfirmed owner keys](#unconfirmed-owner-keys-190) below.
+- **If you add upstreams or agents before the first start** (`owner-key init`, then `upstream add`, `presets apply`
+  or `agents add`, then the first start), `doctor` then shows a `! owner state` row for those setup records. The last
+  step of such an install is `leeway-mcp owner-state acknowledge-setup`, in your own terminal: see
+  [the last step of a new keyed install](#what-152-adds-on-a-shared-machine) below.
+
+## Unconfirmed owner keys (1.9.0)
+
+From 1.9.0 every surface says who the owner is, as far as Leeway can tell: `doctor` (an `owner trust` row), `my_budget`
+(`owner`), the approval cards on every channel, `owner-key show` and `owner-key changes`, the export manifest (`owner`,
+which `verify-export` reports) and the Verified statement (`approval.owner`).
+
+| Label | When | What it means |
+| --- | --- | --- |
+| confirmed (first start) | the key was pinned before Leeway's first start on this state folder (what `setup` makes when you run it first) | the key existed before Leeway ran. Leeway cannot tell who created it before that |
+| confirmed (Telegram) | you pressed Confirm for the key in a Telegram owner chat that was anchored before the key appeared | as strong as that chat and its bot token |
+| unconfirmed (probation) | the key appeared from 1.9.0 on with nothing that existed before it to confirm it: adopted after the first start on an install with no owner key and no Telegram owner chat, anchored after an owner-state reset or on a ledger that already had entries, or added after the `LEEWAY_UNKEYED_OWNER` opt-out | see below |
+| unconfirmed | the key appeared that way before 1.9.0 | it keeps working; `doctor` warns |
+| self-declared | `LEEWAY_OWNER=self` is set in the MCP client config env | you said the agent may be its own owner: nothing is held for probation, and the limits are a record of what the agent did, not a lock against it |
+
+**Probation.** An unconfirmed key on probation can approve and tighten, but it cannot loosen anything:
+
+- an approval it signs counts only for a request within the limits in force: at most the per-transaction limit, and
+  within what is left of the daily limit (spends in flight included; the value is reserved under the ledger lock when
+  the approval is used). The value is the one the hash-chained ledger recorded when the request was made
+  (`approval_requested`) and the one Leeway prices when the approval is used, never the value stored in
+  `approvals.json`; an approval whose request is not in the ledger is not used while the key is on probation. The
+  reserved value is held for up to 10 minutes while the spend is under way; an approval used without a spend (a refused
+  signer, a crash) keeps that part of the day reserved until then, and an agent that keeps doing so only blocks its own
+  daily budget;
+- what it can approve: a request held for another reason when Leeway measures everything the request moves, within the
+  limits above. That covers a payment to a new recipient, a contract call whose outflow the simulation measured, and a
+  priced EIP-3009 transfer authorization;
+- what it cannot approve, at any amount: a request whose value has no bound, because what it hands over is limited only
+  by the wallet. These requests are recorded in the ledger as unpriced (`approval_requested` with `unpriced: true`):
+  - a token allowance or any other grant of authority: ERC-20 `approve` or `increaseAllowance`, `setApprovalForAll`,
+    a Permit2 approval, an EIP-2612, DAI-style or Permit2 permit signature, a change of owner, admin, role or code, an
+    ERC-7710 delegation or a signature shaped like an EIP-7702 authorization, a marketplace order;
+  - any other signature through the firewall: typed data it cannot decode, and `personal_sign`;
+  - a transaction the simulation held because what leaves could not be measured, traced or attributed (for example on
+    a node without `eth_simulateV1`);
+  - an unmapped or held gateway tool, or an unpriced token;
+  - a gateway spend call the gateway holds although it read an amount, because Leeway cannot see who is paid or how
+    much leaves: a transfer whose mapping reads no payee (`circle_x402_pay`), a payee that is a name, a decimals
+    argument the mapping does not read, a changed or unpinned input schema, arguments the schema or the preset does not
+    document, arguments too large to screen, or a spend read only in part (no payee read, or an asset Leeway cannot read,
+    counted at one dollar a unit for the limits).
+
+  Only a Telegram owner chat anchored before the key appeared decides these while the key is on probation. A confirmed
+  owner key, `LEEWAY_OWNER=self` and the `LEEWAY_UNKEYED_OWNER` opt-out approve them as before;
+- a grant or budget session it signs counts only up to the per-transaction limit, and covers a spend only within what
+  is left of the daily limit; an intent mandate or a portable mandate it signs counts for nothing;
+- an upstream tool mapping it signs can only hold or deny a tool: a read or spend mapping is held, and the read-only
+  hint does not count. A held call is unpriced, so an approval with the key does not count for it either: the MCP
+  spend firewall forwards nothing from that upstream, reads included (even an approved `get_balance` stays blocked).
+  Only a Telegram owner chat anchored before the key appeared can let a call through. `doctor` and `upstream list`
+  show the mapping in force (every mapped tool hold, deny stays deny), and `doctor` says so in a `!` row;
+- it creates no other approval authority: `team init` and `approvers add` signed with it are refused, and an approver
+  entry it signs counts for nothing. In team mode the team's votes are bounded exactly like the key (approvals within
+  the limits in force, grants and sessions up to the per-transaction limit, no intent mandates), whoever set the roster
+  up: a roster written around `team init` (the ledger entry and the file) counts no more than the key itself;
+- the limits, chains and micro daily cap in force are the stricter of what was in force before the key appeared and
+  every later step of the owner state, over the whole chain. A loosening is never confirmed with that key: `decideChange`
+  refuses it, in the CLI and around it. The key may still confirm a new Telegram owner chat or a key swap; the chat then
+  decides like the key, and a new key inherits the probation. Removing and re-adding the key, an opt-out round trip or
+  a reset keep the bound.
+- A state anchored after an owner-state reset (or on a ledger that already had entries) is bounded by Leeway's
+  defaults and the strictest limits the ledger recorded at earlier starts (`owner_limits_recorded`). Execution is off
+  in that bound.
+
+**What lifts probation:**
+
+- a **Confirm** press in a Telegram owner chat that was anchored **before** the key appeared. The server sends that chat
+  a message with the key's fingerprint and two buttons, at most once a day. Confirm is recorded as an
+  `owner_key_confirmed` entry in the hash-chained ledger; a record in `<ledger>.owner-trust.jsonl` without that entry
+  confirms nothing. **Not mine** is recorded as `owner_key_disowned` and voids that message's Confirm. The buttons
+  expire after 48 hours;
+- running `leeway-mcp setup` yourself on a fresh state folder (a new key, pinned before the first start);
+- `LEEWAY_OWNER=self`, labelled "self-declared" everywhere.
+
+A Telegram chat paired after the key appeared does not confirm it: whoever held the key could have paired it. If you
+had no Telegram owner chat before the key appeared, nothing on the machine can confirm the key: it stays on probation
+until you run `setup` on a fresh state folder or declare `LEEWAY_OWNER=self`. There is no command-line way to confirm
+a key: anything running as your OS user can run a command.
+
+The fresh state folder is open to an agent with a shell as your OS user too, and Leeway cannot tell its fresh start from
+yours: it can move `~/.leeway-mcp` away (or point `LEEWAY_LEDGER`, `HOME` or `USERPROFILE` elsewhere) and run `setup`
+itself. While the ledger head copies outside the state folder remain this is loud (every start warns `LEDGER WENT
+BACKWARDS`; `doctor` shows `✗ ledger head` and a `!` owner trust row; a new ledger path gets a WARNING at its first
+start). Once the agent deletes those copies too, it is silent. This is the "roll the whole state back" limit below;
+only isolation closes it.
+
+While a key is unconfirmed, the warning also reaches you outside the start log: at most once a day an owner security
+event goes to every owner channel you configured (Slack, Discord, email, and the webhook as `owner_security`; Telegram
+gets the Confirm message instead when the key can be confirmed there), the first tool result of every MCP session
+carries an `owner_notice` field for the agent to pass on, and the radar daily digest has an owner line.
+
+What probation does not do:
+
+- It does not tell a person from an agent, and the case where the agent is the owner is not closed. An agent that
+  runs `setup` before Leeway's first start gets "confirmed (first start)". An agent running as your OS user can read
+  the bot token of a Telegram owner chat anchored before its key and compute the confirmation a press makes. Going
+  first, and isolation (the bot token where the agent cannot read it), still decide.
+- It is 1.9.0 behaviour. An older Leeway (1.8.x) started on the same state folder applies the owner state chain as
+  written: it gives a key on probation its full power, including any loosening the key confirmed, for as long as it
+  runs. 1.9.0 puts the key back on probation at its next start. Deleting `<ledger>.owner-trust.jsonl` makes a confirmed
+  key unconfirmed again; it never confirms one.
+- Keys adopted before 1.9.0 are not put on probation, so existing installs keep working. They are labelled unconfirmed,
+  with a `doctor` warning. "Before 1.9.0" means before the first 1.9.0 start the ledger records (its `owner_trust_seen`
+  entry): a ledger that lost that entry reads the same, and the label says so rather than calling the key legitimate.
+- An install upgraded straight from 1.5.1 or earlier is treated the same way (1.9.0 upgrade path). Those versions kept
+  no owner state, so the first 1.9.0 start finds a ledger with entries and nothing else. 1.9.0 anchors it as an
+  upgraded install, not bounded and with any key it finds unconfirmed but not on probation, only when all of these
+  hold: there is no owner state file; no ledger entry is one that 1.5.2 or later writes (any `owner_*` entry, among
+  them `owner_state_anchored` and `owner_trust_seen`, a `roster_cutover` entry or a `rosterCutover` field); there is
+  no copy of the ledger head outside the state folder; and the chain verifies and did not go backwards. The start
+  prints one WARNING, the anchor and its `owner_state_anchored` entry record `upgradedFromPre152`, and `doctor` shows
+  a `! owner state` row for 30 days. Anything else on a ledger with entries (an owner state deleted on a ledger any
+  newer version started on, a reset, a ledger that fails verification) is anchored as started over and bounded, and
+  the WARNING and the `doctor` row name the bound and the ways out (`LEEWAY_OWNER=self`, or a fresh state folder with
+  `leeway-mcp setup`). The residual: a ledger
+  rebuilt without those entries, with its head copies and the owner state deleted together, looks like such an
+  upgrade. That is the fresh-state-folder case (deleting all of it starts a new install, also not bounded), not a
+  new lever, and the WARNING and the `doctor` row still show.
+
 ## When the agent is its own owner: caps need a second keyholder
 
 If the agent creates the owner key, picks the passphrase, or can read the Telegram owner account, then the agent is
@@ -81,7 +221,12 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
 - the limits: daily, per transaction, hard cap, micro allowance, the micro daily cap (1.5.3), velocity, the grant, session and intent caps, and
   `LEEWAY_REQUIRE_APPROVAL`;
 - the allowlist, denylist, counterparty limits and `LEEWAY_NEW_RECIPIENT`;
-- whether execution is on, and on which chains.
+- whether execution is on, and on which chains;
+- since 1.8.0 (built as 1.6.0): the reservation TTL, `LEEWAY_RESERVATION_TTL_SECONDS` (a lower value is held). The
+  1.6.0 MCP spend firewall (`leeway-mcp gateway`) anchors and checks these like the other servers. Not anchored:
+  `LEEWAY_MANDATES` and `upstreams.json` (mandates and upstream mappings count only when signed with the anchored owner
+  key), and the radar thresholds. A "ledger head anchor" in 1.6.0 is an on-chain one (`leeway-mcp ledger anchor`), not the
+  head copies or the Telegram pinned head described here.
 
 **A tighter setting applies at once. A looser one is held.** When a later start sees a looser setting:
 - the anchored setting stays in force (the server uses the stricter of anchored and configured);
@@ -181,8 +326,71 @@ in the ledger (`owner_state_anchored`, `owner_state_changed`) with a hash of the
   `leeway-mcp owner-state reset` (a backup of the owner state file lacks that change too).
 
 On a ledger that already has entries, anchoring again gives a WARNING and an `owner_state_anchored` ledger entry, which
-the exported ledger shows. This is also what the first 1.5.2 start does on an existing install. A new owner state for a
-ledger path, when this OS user already has owner states anchored for another one, prints a WARNING naming them.
+the exported ledger shows. This is also what the first 1.5.2 start does on an existing install. Since 1.8.0 one ledger
+is not counted as having entries: with an owner key, a ledger that holds only upstream records signed with that owner
+key (what `leeway-mcp upstream add` or `presets apply` writes before the first server or gateway start of a new
+install) anchors without the WARNING (review 180c); since 1.9.0 agent records (`agents add`) and the gateway's upstream
+adoption, which carry no signature by design, may sit next to them, and the NOTE below names them too. Since the
+1.9.0c review this holds on a custom `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` path as well: 1.8.0 kept the WARNING
+there because an anchoring start wrote nothing to such a ledger, but every 1.9.0 start writes `owner_trust_seen` and
+`owner_limits_recorded`, and on a custom path deleting the ledger, its head and the owner state anchors with no
+WARNING anyway. Without an owner key, 1.9.0 counts no agent or upstream record, signed or not, on any ledger path. Any
+other entry (a spend, an unsigned record, a record signed with another key, a reset) still gives the WARNING. Such a
+start is not silent: it prints one line, `` NOTE: the owner state was anchored on a ledger that holds only N upstream
+record(s) signed with your owner key: expected on a new install after `upstream add` or `presets apply`; if this is
+not a new install, a ledger cut back to such records looks the same: see docs/AGENT_PROOF.md. On a new install,
+`leeway-mcp owner-state acknowledge-setup` in your own terminal signs that these records are yours (doctor shows a `!`
+row until then) ``, the first start's owner alert carries it, and its `owner_state_anchored` ledger entry records it
+(`setupExempt`: how many records of each kind, and the seq of the last), which `doctor` shows as a `! owner state` row
+for as long as the ledger holds that entry, until you acknowledge it (below). On a new install that row is expected.
+If you see it on an install that is not new, check the ledger
+(`leeway-mcp ledger verify`, the export) against a backup: like every rewind check, this one trusts the head marker
+and its copies outside the state folder, so a ledger cut back to your first upstream record, with `ledger.head.json`
+rewritten to match and the outside copies and the owner state file deleted, anchors with that NOTE and no WARNING. That is the documented residual below
+("rewriting the ledger, its head marker, the head copies and the owner state consistently"; THREAT_MODEL S58), not a
+new lever: in 1.5.3 a full wipe of the same files is as quiet. With a Telegram owner chat whose bot token the agent
+cannot use, the pinned head catches it. A new owner state for a ledger path, when this OS user already has owner states
+anchored for another one, prints a WARNING naming them.
+
+**The last step of a new keyed install: `leeway-mcp owner-state acknowledge-setup`** (1.9.0). If you followed the
+documented order (`owner-key init`, then `upstream add`, `presets apply` or `agents add`, then the first start),
+`doctor` shows the `! owner state` row above. Once you have checked it, run `leeway-mcp owner-state acknowledge-setup`
+in your own terminal. It lists the entries the anchoring counted as setup records (the range, how many of each kind,
+and each entry: which upstream and whether your key signed it, which agent), asks you to type `acknowledge setup`, then
+your owner passphrase, and appends an `owner_state_setup_acknowledged` ledger entry signed with the owner key in force.
+The signature covers that anchoring entry's seq and hash, the counts it recorded, the ledger entry the acknowledgement
+follows (its place in the ledger) and the entry's `by` and `reason`. Before it asks, it prints the anchoring date on a
+line of its own: a ledger cut back and anchored again shows a recent date, so if you set the install up earlier than
+that, do not acknowledge. Agent records are listed as unsigned: `agents add` does not sign them, so only the dates and
+your memory say they are yours. `doctor` then shows
+`✓ owner state  setup records acknowledged by the owner on <date> UTC (ledger entry N, owner key …)`. Acknowledge only
+records you wrote yourself on a new install: on an install that is not new, the row is the trace of a ledger cut back to
+its setup records, and acknowledging it hides that trace.
+- It is refused without a terminal, like `accept-reset` (a usability guard, not a boundary: your passphrase is what
+  protects you), and no MCP tool can do it.
+- An acknowledgement entry that is unsigned, badly signed or signed with another key counts for nothing: the row stays
+  `!` and names it. Anything running as your OS user can append a line to the ledger, never one that verifies without
+  your key.
+- It names one anchoring. If the ledger is cut back and the owner state anchored again, or a later exempt
+  `owner_state_anchored` entry is appended, the new anchoring is not acknowledged: the `!` row comes back and names the
+  old acknowledgement as one that does not count.
+- It is bound to its place in the ledger. If entries between the anchoring and the acknowledgement are removed and the
+  ledger rebuilt (the hash chain has no secret), it no longer follows the entry it was signed to follow: it counts for
+  nothing and `doctor` names it.
+- With `LEEWAY_OWNER_PUBKEY` set, only an acknowledgement signed with the pinned key counts, and `doctor` shows a
+  `✗ owner key pin` row whenever the pin and the owner key in force differ. On a custom ledger path (`LEEWAY_LEDGER`,
+  `LEEWAY_LEDGER_LOG`) the owner key in force comes from the owner state file, which is not checked against the ledger
+  there: anything running as your OS user can put its own key in it and sign an acknowledgement. So on a custom path
+  without the pin the acknowledgement stays a `!` row ("this does not show that the owner signed it"); pin your key
+  and it becomes ✓.
+- After an owner key rotation it no longer counts (it was signed with the key replaced): `doctor` says so, and you run
+  it again with the key in force.
+- While the owner key is on probation it is refused (before the passphrase), and a signed entry counts for nothing: an
+  unconfirmed key, which Leeway cannot tell from one the agent created, must not turn the one trace of a cut-back ledger
+  into a ✓. On the documented order this does not come up: the exempt anchoring confirms the key it anchors
+  ("confirmed (first start)").
+- It changes no owner setting, limit or trust label. An owner-state reset clears the row and the acknowledgement with
+  it.
 
 **Starting over:** if you deleted the state folder on purpose, or lost the owner key or its passphrase, run
 `leeway-mcp owner-state reset` in your own terminal and type `reset owner state`. It records an `owner_state_reset`
@@ -246,7 +454,9 @@ What still works for a same-user agent, and stays documented in [THREAT_MODEL.md
   or runs `accept-reset` with an owner key it anchored itself, can keep the start quiet; the `doctor` row and, with a
   Telegram owner chat whose bot token it cannot read, the message there remain;
 - rewriting the ledger, its head marker, the head copies and the owner state consistently, when no Telegram owner chat
-  is configured or the agent can use the bot token or keep the server from reaching Telegram;
+  is configured or the agent can use the bot token or keep the server from reaching Telegram. Since 1.8.0 this includes
+  a cut-back to the owner's first upstream record with the head marker rewritten and the outside copies and the owner
+  state deleted: the start anchors with the one-line NOTE above, not a WARNING;
 - a custom `LEEWAY_LEDGER` or `LEEWAY_LEDGER_LOG` path: no head copies and no check of the owner state against the
   ledger. Since 1.5.3 every server start says so (`WARNING: rewind protection off: custom ledger path (…)`) and `doctor`
   shows a `! ledger head copy` row. Only `LEEWAY_OWNER_PUBKEY` in the MCP client config keeps the owner key there. Since 1.5.3, while an owner key is
@@ -257,12 +467,18 @@ What still works for a same-user agent, and stays documented in [THREAT_MODEL.md
 - another `HOME` or `USERPROFILE` for the server: a fresh state folder, warned about only when the account's real profile
   already has anchors;
 - running 1.5.1 or older on the same state folder: it does not read the owner state or the head copies;
+- rebuilding the ledger without any entry 1.5.2 or later writes, re-chaining it, and deleting the head copies and the
+  owner state: the next 1.9.0 start anchors it as an install upgraded from 1.5.1 or earlier (not bounded), with a
+  WARNING and a `doctor` row for 30 days. Deleting the whole state folder and the copies does as much;
 - reading the agent wallet key and signing without Leeway;
 - reading the Telegram bot token: forging attestations and Telegram confirmations, editing or unpinning the pin;
 - replacing the owner key file and putting it back between two 30-second checks of the watch (a change still in place
   at the next start is held);
 - editing a policy file it can write (L15; the policy file is not anchored);
 - creating the first owner key before the human does, on an install without a Telegram owner chat;
+- muting the once-a-day owner alert of an unconfirmed key: the alert is skipped when the ledger records one in the last
+  24 hours (`owner_alert_sent`), and an appended entry looks the same as one Leeway wrote. The start-log WARNING, the
+  `doctor` row, the `owner_notice` of every MCP session and the radar digest line still show;
 - the firewall (`leeway-firewall`) started by the agent with its own settings: the same anchors apply to the state
   folder it uses, but an agent that controls its environment picks that folder.
 

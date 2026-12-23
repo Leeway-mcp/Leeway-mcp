@@ -354,6 +354,7 @@ console.log(r.claim ? 'CLAIMED' : 'REFUSED');`);
 }
 
 /* ================= velocity is never waived (separate process: tight hourly limit) ================= */
+// the child approves unkeyed: it sets the LEEWAY_UNKEYED_OWNER opt-out itself rather than rely on npm test
 {
   const vdir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-intents-vel-'));
   const script = path.join(vdir, 'vel.mjs');
@@ -364,12 +365,13 @@ const fact = { action: 'tx', chain: 'base-sepolia', to: '${R1}', data: '0x', sel
 const out = [];
 for (let k = 0; k < 3; k++) { const r = I.coverByMandate(fact, P.evaluate({ valueUsd: 5, recipient: '${R1}' })); if (r.claim) P.record({ valueUsd: 5, counterparty: '${R1}', mandate: r.mandate, claim: r.claim }); out.push(r.claim ? 'ok' : (r.refused || []).map((x) => x.why).join('|')); }
 console.log(JSON.stringify(out));`);
-  const r = spawnSync(process.execPath, [script], { env: { ...process.env, LEEWAY_OWNER_PUBKEY: '', LEEWAY_OWNER_KEY_FILE: path.join(vdir, 'none.json'), LEEWAY_LEDGER: path.join(vdir, 'l.json'), LEEWAY_LEDGER_LOG: path.join(vdir, 'l.jsonl'), LEEWAY_INTENTS: path.join(vdir, 'i.json'), LEEWAY_GRANTS: path.join(vdir, 'g.json'), LEEWAY_SESSIONS: path.join(vdir, 's.json'), LEEWAY_MAX_TX_PER_HOUR: '2' }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [script], { env: { ...process.env, LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_OWNER_PUBKEY: '', LEEWAY_OWNER_KEY_FILE: path.join(vdir, 'none.json'), LEEWAY_LEDGER: path.join(vdir, 'l.json'), LEEWAY_LEDGER_LOG: path.join(vdir, 'l.jsonl'), LEEWAY_INTENTS: path.join(vdir, 'i.json'), LEEWAY_GRANTS: path.join(vdir, 'g.json'), LEEWAY_SESSIONS: path.join(vdir, 's.json'), LEEWAY_MAX_TX_PER_HOUR: '2' }, encoding: 'utf8' });
   let out = [];
   try { out = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported */ }
   check('velocity: with 2 transactions per hour, the third is refused despite the mandate', out[0] === 'ok' && out[1] === 'ok' && /never waives: more than 2 transactions/.test(out[2] ?? ''), r.stdout.trim() || r.stderr.trim());
-  // without an owner key the CLI approves without a passphrase (as for approvals, grants and sessions), after printing the scope
-  const venv = { ...process.env, LEEWAY_OWNER_PUBKEY: '', LEEWAY_OWNER_KEY_FILE: path.join(vdir, 'none.json'), LEEWAY_LEDGER: path.join(vdir, 'l.json'), LEEWAY_LEDGER_LOG: path.join(vdir, 'l.jsonl'), LEEWAY_INTENTS: path.join(vdir, 'i.json'), LEEWAY_GRANTS: path.join(vdir, 'g.json'), LEEWAY_SESSIONS: path.join(vdir, 's.json') };
+  // without an owner key and with the opt-out (LEEWAY_UNKEYED_OWNER, set here so the suite does not depend on npm test
+  // setting it) the CLI approves without a passphrase (as for approvals, grants and sessions), after printing the scope
+  const venv = { ...process.env, LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_OWNER_PUBKEY: '', LEEWAY_OWNER_KEY_FILE: path.join(vdir, 'none.json'), LEEWAY_LEDGER: path.join(vdir, 'l.json'), LEEWAY_LEDGER_LOG: path.join(vdir, 'l.jsonl'), LEEWAY_INTENTS: path.join(vdir, 'i.json'), LEEWAY_GRANTS: path.join(vdir, 'g.json'), LEEWAY_SESSIONS: path.join(vdir, 's.json') };
   const prop = spawnSync(process.execPath, ['-e', `import(${JSON.stringify(SRC('intents.js'))}).then((I) => console.log(I.proposeIntent({ action: 'x402', chain: 'base', counterparties: ['api.example.com'], max_total_usd: 3, max_per_tx_usd: 1, hours: 2, max_transactions: 9, purpose: 'cli test' }).id))`], { env: venv, encoding: 'utf8' });
   const pid = prop.stdout.trim();
   const cli = spawnSync(process.execPath, [path.join(HERE, '..', 'src', 'index.js'), 'intent', 'approve', pid], { env: venv, encoding: 'utf8' });

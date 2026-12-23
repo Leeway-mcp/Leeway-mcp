@@ -26,7 +26,7 @@
      "events": [
       {
        "role": "demo",
-       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-AJvHHp (removed at the end)."
+       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-7QHelD (removed at the end)."
       },
       {
        "role": "demo",
@@ -72,7 +72,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"forecast\":\"sunny, 21 C\"}"
@@ -109,7 +109,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"high_tide\":\"14:05\"}"
@@ -146,7 +146,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"air_quality\":\"good\"}"
@@ -182,22 +182,22 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "58E79C460C82B21C",
-        "expires_at": "2026-12-17T15:34:50.924Z",
+        "approval_id": "E701F14BAA52AEAD",
+        "expires_at": "2026-12-17T16:18:30.984Z",
         "reasons": [
          "above per-transaction limit of $2"
         ],
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve 58E79C460C82B21C`), then call this tool again with the same arguments and approval_id: \"58E79C460C82B21C\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve E701F14BAA52AEAD`), then call this tool again with the same arguments and approval_id: \"E701F14BAA52AEAD\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: 58E79C460C82B21C",
+        "approval_id: E701F14BAA52AEAD",
         "reasons:",
         "- above per-transaction limit of $2",
-        "expires_at: 2026-12-17T15:34:50.924Z"
+        "expires_at: 2026-12-17T16:18:30.984Z"
        ]
       }
      ]
@@ -214,7 +214,7 @@
        "role": "leeway",
        "source": "approval request (the text every approval channel shows)",
        "lines": [
-        "Leeway · approval needed  58E79C460C82B21C",
+        "Leeway · approval needed  E701F14BAA52AEAD",
         "Pay $4 USDC to data.example for https://data.example/report",
         "",
         "Value: $4  ·  to data.example",
@@ -222,7 +222,7 @@
         "Out: 4 USDC ($4.00)",
         "Risk: x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged",
         "Why: above per-transaction limit of $2",
-        "Expires: 15:34 UTC"
+        "Expires: 16:18 UTC"
        ]
       },
       {
@@ -234,11 +234,11 @@
        "role": "leeway",
        "tool": "decide",
        "args": {
-        "id": "58E79C460C82B21C",
+        "id": "E701F14BAA52AEAD",
         "decision": "approve"
        },
        "result": {
-        "id": "58E79C460C82B21C",
+        "id": "E701F14BAA52AEAD",
         "status": "approved",
         "used": false,
         "kind": "x402",
@@ -265,15 +265,15 @@
          "warnings": [],
          "risk": "x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged"
         },
-        "created_at": "2026-12-17T15:19:50.924Z",
-        "expires_at": "2026-12-17T15:34:50.924Z",
-        "use_by": "2026-12-17T15:34:50.934Z",
+        "created_at": "2026-12-17T16:03:30.984Z",
+        "expires_at": "2026-12-17T16:18:30.984Z",
+        "use_by": "2026-12-17T16:18:30.994Z",
         "decided_by": "cli"
        },
        "lines": [
-        "id: 58E79C460C82B21C",
+        "id: E701F14BAA52AEAD",
         "status: approved",
-        "use_by: 2026-12-17T15:34:50.934Z"
+        "use_by: 2026-12-17T16:18:30.994Z"
        ]
       }
      ]
@@ -284,14 +284,14 @@
      "events": [
       {
        "role": "script",
-       "text": "Calling again with approval_id 58E79C460C82B21C."
+       "text": "Calling again with approval_id E701F14BAA52AEAD."
       },
       {
        "role": "script",
        "call": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "58E79C460C82B21C"
+        "approval_id": "E701F14BAA52AEAD"
        }
       },
       {
@@ -299,7 +299,7 @@
        "tool": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "58E79C460C82B21C"
+        "approval_id": "E701F14BAA52AEAD"
        },
        "result": {
         "status": "paid",
@@ -310,11 +310,11 @@
         "charged_usd": 4,
         "network": "base-sepolia",
         "pay_to": "0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81",
-        "approved_by": "58E79C460C82B21C",
+        "approved_by": "E701F14BAA52AEAD",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"report\":\"dataset, 12k rows\"}"
@@ -322,7 +322,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 4",
-        "approved_by: 58E79C460C82B21C"
+        "approved_by: E701F14BAA52AEAD"
        ]
       }
      ]
@@ -459,6 +459,14 @@
         "agent": null,
         "day": "2026-12-17",
         "spentTodayUsd": 4.1,
+        "settledTodayUsd": 4.1,
+        "atRiskUsd": 0,
+        "reservations": {
+         "open": 0,
+         "atRiskUsd": 0,
+         "ttlSeconds": 900,
+         "items": []
+        },
         "dailyLimitUsd": 10,
         "remainingTodayUsd": 5.9,
         "perTxLimitUsd": 2,
@@ -517,22 +525,22 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "D74A6D1308A1310C",
-        "expires_at": "2026-12-17T15:34:50.969Z",
+        "approval_id": "606EEE24F8018125",
+        "expires_at": "2026-12-17T16:18:31.030Z",
         "reasons": [
          "owner requires approval for non-micro spends"
         ],
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve D74A6D1308A1310C`), then call this tool again with the same arguments and approval_id: \"D74A6D1308A1310C\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve 606EEE24F8018125`), then call this tool again with the same arguments and approval_id: \"606EEE24F8018125\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: D74A6D1308A1310C",
+        "approval_id: 606EEE24F8018125",
         "reasons:",
         "- owner requires approval for non-micro spends",
-        "expires_at: 2026-12-17T15:34:50.969Z"
+        "expires_at: 2026-12-17T16:18:31.030Z"
        ]
       },
       {
@@ -550,7 +558,7 @@
         "hours": 1
        },
        "result": {
-        "id": "SDC88EA64CE382654",
+        "id": "S04541E679309AD7B",
         "scope": "x402",
         "merchants": [
          "news.example"
@@ -558,8 +566,8 @@
         "maxUsdTotal": 2.5,
         "maxUsdPerPayment": 0.25,
         "maxPayments": 10,
-        "expiresAt": "2026-12-17T16:19:50.973Z",
-        "createdAt": "2026-12-17T15:19:50.973Z",
+        "expiresAt": "2026-12-17T17:03:31.035Z",
+        "createdAt": "2026-12-17T16:03:31.035Z",
         "createdVia": "owner (leeway-mcp try)",
         "spentUsd": 0,
         "payments": 0,
@@ -570,12 +578,12 @@
         "left": "$2.50 of $2.50 left (10 of 10 payments left)"
        },
        "lines": [
-        "id: SDC88EA64CE382654",
+        "id: S04541E679309AD7B",
         "status: active",
         "merchants:",
         "- news.example",
         "left: $2.50 of $2.50 left (10 of 10 payments left)",
-        "expiresAt: 2026-12-17T16:19:50.973Z"
+        "expiresAt: 2026-12-17T17:03:31.035Z"
        ]
       },
       {
@@ -604,12 +612,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -617,7 +625,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -642,12 +650,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -655,7 +663,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -680,12 +688,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -693,7 +701,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -718,12 +726,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -731,7 +739,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -756,12 +764,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -769,7 +777,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -794,12 +802,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -807,7 +815,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -832,12 +840,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -845,7 +853,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -870,12 +878,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -883,7 +891,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -908,12 +916,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -921,7 +929,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -946,12 +954,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SDC88EA64CE382654",
-        "session": "SDC88EA64CE382654",
+        "approved_by": "session:S04541E679309AD7B",
+        "session": "S04541E679309AD7B",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xF2476E64Db9DCe0e0E0Cd6Bbe617Ff4C8c9FC813"
+         "payer": "0x8405361223428623159060f4EDdf9d49F5Bb4DC1"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -959,7 +967,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SDC88EA64CE382654"
+        "approved_by: session:S04541E679309AD7B"
        ]
       },
       {
@@ -981,61 +989,61 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "04734EBD47C30246",
-        "expires_at": "2026-12-17T15:34:51.067Z",
+        "approval_id": "C504E757DD7EBDA5",
+        "expires_at": "2026-12-17T16:18:31.137Z",
         "reasons": [
          "owner requires approval for non-micro spends",
-         "session SDC88EA64CE382654 does not cover this payment: session SDC88EA64CE382654 is used up"
+         "session S04541E679309AD7B does not cover this payment: session S04541E679309AD7B is used up"
         ],
         "session_recap": {
-         "session": "SDC88EA64CE382654",
+         "session": "S04541E679309AD7B",
          "payments": 10,
          "spent_usd": 2.5,
          "items": [
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.058Z"
+           "at": "2026-12-17T16:03:31.131Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.050Z"
+           "at": "2026-12-17T16:03:31.122Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.042Z"
+           "at": "2026-12-17T16:03:31.111Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.035Z"
+           "at": "2026-12-17T16:03:31.103Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.027Z"
+           "at": "2026-12-17T16:03:31.093Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.019Z"
+           "at": "2026-12-17T16:03:31.085Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.011Z"
+           "at": "2026-12-17T16:03:31.076Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:51.002Z"
+           "at": "2026-12-17T16:03:31.066Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:50.994Z"
+           "at": "2026-12-17T16:03:31.056Z"
           }
          ],
          "more": 1
@@ -1043,17 +1051,17 @@
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve 04734EBD47C30246`), then call this tool again with the same arguments and approval_id: \"04734EBD47C30246\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve C504E757DD7EBDA5`), then call this tool again with the same arguments and approval_id: \"C504E757DD7EBDA5\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: 04734EBD47C30246",
+        "approval_id: C504E757DD7EBDA5",
         "reasons:",
         "- owner requires approval for non-micro spends",
-        "- session SDC88EA64CE382654 does not cover this payment: session SDC88EA64CE382654 is used up",
+        "- session S04541E679309AD7B does not cover this payment: session S04541E679309AD7B is used up",
         "session_recap.payments: 10",
         "session_recap.spent_usd: 2.5",
-        "expires_at: 2026-12-17T15:34:51.067Z"
+        "expires_at: 2026-12-17T16:18:31.137Z"
        ]
       },
       {
@@ -1064,17 +1072,17 @@
        "role": "leeway",
        "source": "approval request (the text every approval channel shows)",
        "lines": [
-        "Leeway · approval needed  04734EBD47C30246",
+        "Leeway · approval needed  C504E757DD7EBDA5",
         "Pay $0.25 USDC to news.example for https://news.example/headlines?page=11",
         "",
         "Value: $0.25  ·  to news.example",
         "Chain: base-sepolia (testnet)",
         "Out: 0.25 USDC ($0.25)",
         "Risk: x402 exact on base-sepolia, pay-to 0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24 not flagged",
-        "Why: owner requires approval for non-micro spends; session SDC88EA64CE382654 does not cover this payment: session SDC88EA64CE382654 is used up",
-        "Not covered by your session for this merchant (see Why): SDC88EA64CE382654 [used up]: covers nothing more ($2.50 of $2.50 used in 10 payments)",
-        "Bought under SDC88EA64CE382654: 10 payments, $2.50 in all · last 9, newest first (UTC): news.example $0.25 15:19 ×9; +1 more",
-        "Expires: 15:34 UTC"
+        "Why: owner requires approval for non-micro spends; session S04541E679309AD7B does not cover this payment: session S04541E679309AD7B is used up",
+        "Not covered by your session for this merchant (see Why): S04541E679309AD7B [used up]: covers nothing more ($2.50 of $2.50 used in 10 payments)",
+        "Bought under S04541E679309AD7B: 10 payments, $2.50 in all · last 9, newest first (UTC): news.example $0.25 16:03 ×9; +1 more",
+        "Expires: 16:18 UTC"
        ]
       },
       {
@@ -1089,7 +1097,7 @@
        "result": {
         "sessions": [
          {
-          "id": "SDC88EA64CE382654",
+          "id": "S04541E679309AD7B",
           "scope": "x402",
           "merchants": [
            "news.example"
@@ -1097,8 +1105,8 @@
           "maxUsdTotal": 2.5,
           "maxUsdPerPayment": 0.25,
           "maxPayments": 10,
-          "expiresAt": "2026-12-17T16:19:50.973Z",
-          "createdAt": "2026-12-17T15:19:50.973Z",
+          "expiresAt": "2026-12-17T17:03:31.035Z",
+          "createdAt": "2026-12-17T16:03:31.035Z",
           "createdVia": "owner (leeway-mcp try)",
           "spentUsd": 2.5,
           "payments": 10,
@@ -1139,7 +1147,7 @@
         }
        },
        "lines": [
-        "sessions.0.id: SDC88EA64CE382654",
+        "sessions.0.id: S04541E679309AD7B",
         "sessions.0.status: used_up",
         "sessions.0.left: $0.00 of $2.50 left (0 of 10 payments left)"
        ]
@@ -1166,23 +1174,23 @@
        "result": {
         "ok": true,
         "entries": 21,
-        "head": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9",
-        "file": "/tmp/leeway-try-AJvHHp/ledger.jsonl",
+        "head": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17",
+        "file": "/tmp/leeway-try-7QHelD/ledger.jsonl",
         "chain_ok": true,
         "rewind": {
          "rewound": false
         },
         "head_marker": {
          "seq": 21,
-         "hash": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9",
-         "at": "2026-12-17T15:19:51.070Z"
+         "hash": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17",
+         "at": "2026-12-17T16:03:31.140Z"
         }
        },
        "lines": [
         "ok: true",
         "chain_ok: true",
         "entries: 21",
-        "head: 3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9"
+        "head: a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17"
        ]
       },
       {
@@ -1206,22 +1214,22 @@
         "truncated": false,
         "head": {
          "seq": 21,
-         "hash": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9"
+         "hash": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17"
         },
         "privacy": "contains counterparties and amounts: share it like a bank statement",
         "json": {
          "header": {
           "format": "leeway-ledger-export/v2",
-          "generated_at": "2026-12-17T15:19:51.077Z",
+          "generated_at": "2026-12-17T16:03:31.148Z",
           "ledger": {
            "verified": true,
            "entries": 21,
            "head_seq": 21,
-           "head_hash": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9"
+           "head_hash": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17"
           },
           "range": {
            "since": null,
-           "until": "2026-12-17T15:19:51.077Z",
+           "until": "2026-12-17T16:03:31.148Z",
            "timezone": "UTC"
           },
           "filter": {
@@ -1253,7 +1261,7 @@
          ],
          "rows": [
           {
-           "time_utc": "2026-12-17T15:19:50.849Z",
+           "time_utc": "2026-12-17T16:03:30.938Z",
            "seq": 1,
            "kind": "spend",
            "agent": "",
@@ -1266,14 +1274,14 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "6ae6639c5865da6337c4d33658287a4abd5bfb94dc623d9198bdccb824a185d5",
+           "entry_hash": "68928b1fd0d39fda297980b48c3bf37d6ac5ea5a446d0689a8ed0486b6c13225",
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.903Z",
+           "time_utc": "2026-12-17T16:03:30.965Z",
            "seq": 2,
            "kind": "spend",
            "agent": "",
@@ -1286,14 +1294,14 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "cb5792b12453511a92990e9a70e069811d7e6ce56b1675bd571dc8cf12c2dcd8",
+           "entry_hash": "cb244dbbe7fa2aed20f20ca11899a713e0d5d3369d826cdea88f4aba17f6aa4e",
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.916Z",
+           "time_utc": "2026-12-17T16:03:30.975Z",
            "seq": 3,
            "kind": "spend",
            "agent": "",
@@ -1306,14 +1314,14 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "e09957cbaa24813aab4604771cdcac84b3cb3bd4cce5505c0a35798cd0c13721",
+           "entry_hash": "aac493b7efe3ae2710d3ece4cf5bb951734dce955d6d8ae65af59e88bed7b365",
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.928Z",
+           "time_utc": "2026-12-17T16:03:30.988Z",
            "seq": 4,
            "kind": "approval_requested",
            "agent": "",
@@ -1324,16 +1332,16 @@
            "amount": "4",
            "usd_value": 4,
            "tx_hash": "",
-           "approved_by": "requested 58E79C460C82B21C",
+           "approved_by": "requested E701F14BAA52AEAD",
            "policy_rules": "above per-transaction limit of $2",
-           "entry_hash": "5e8c554e924e3e3aabad4fbce44126f5e245564b5c1c25c47d626df6ed6a7a20",
+           "entry_hash": "1b8ab511574888e9914ad9b651c2af78d4c8d51263d17f4c02530b6e405a0891",
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.934Z",
+           "time_utc": "2026-12-17T16:03:30.994Z",
            "seq": 5,
            "kind": "approval_decided",
            "agent": "",
@@ -1344,16 +1352,16 @@
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "approved 58E79C460C82B21C by cli",
+           "approved_by": "approved E701F14BAA52AEAD by cli",
            "policy_rules": "",
-           "entry_hash": "3093e6ae0f12ce721a6eb2e93c8c4cc03f6cae89f7f127430ebf83efe8dc91b4",
+           "entry_hash": "facb4e6331c5e7ae6edb5559bf8464a57aa37e02dd13b97f1ba75e209ee05bc2",
            "decision": "approved",
            "approval_method": "owner-cli (no proof recorded)",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.942Z",
+           "time_utc": "2026-12-17T16:03:31.002Z",
            "seq": 6,
            "kind": "approval_used",
            "agent": "",
@@ -1364,16 +1372,16 @@
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "used 58E79C460C82B21C",
+           "approved_by": "used E701F14BAA52AEAD",
            "policy_rules": "",
-           "entry_hash": "e1addd7a6313324506a9488dec97a580412f88d2292ace49f98a392ee2e33988",
+           "entry_hash": "e5528fdf72bac4c1b19287db479cdb92d8bf935c008282e39af71d7c0d62d6b1",
            "decision": "",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.947Z",
+           "time_utc": "2026-12-17T16:03:31.007Z",
            "seq": 7,
            "kind": "spend",
            "agent": "",
@@ -1384,16 +1392,16 @@
            "amount": "4",
            "usd_value": 4,
            "tx_hash": "",
-           "approved_by": "approval:58E79C460C82B21C (approved by cli)",
+           "approved_by": "approval:E701F14BAA52AEAD (approved by cli)",
            "policy_rules": "",
-           "entry_hash": "ce841d662ab398d5d5aef8c94fbf7af14653eb426a88ff7e8fbec1ad7357c042",
+           "entry_hash": "e78d16a6e0f169e73dbd8ce00d551a1d6f1f2572f096277b12918627f844d437",
            "decision": "allowed",
            "approval_method": "owner-cli (no proof recorded)",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.952Z",
+           "time_utc": "2026-12-17T16:03:31.012Z",
            "seq": 8,
            "kind": "policy_denied",
            "agent": "",
@@ -1406,14 +1414,14 @@
            "tx_hash": "",
            "approved_by": "denied",
            "policy_rules": "drain.example is on the denylist",
-           "entry_hash": "70ccf9101c97500c6980dbdbb01dbd9539d23bb33ebccf810b555f7bfacd4584",
+           "entry_hash": "f7e1b61623bd79367eb2a1c03a1782148872966da6c954a4accbc5fe528fc156",
            "decision": "denied",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.971Z",
+           "time_utc": "2026-12-17T16:03:31.032Z",
            "seq": 9,
            "kind": "approval_requested",
            "agent": "",
@@ -1424,16 +1432,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "requested D74A6D1308A1310C",
+           "approved_by": "requested 606EEE24F8018125",
            "policy_rules": "owner requires approval for non-micro spends",
-           "entry_hash": "8850a3ff85ef7fad0ca46fa4d1ea91609f02b4c84e76efcb4adb8ca31e25daba",
+           "entry_hash": "8fa54594eb7f9a94dca3ba6d43c442b7afaae4f9a53378bca2316af2a9bcafcc",
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.973Z",
+           "time_utc": "2026-12-17T16:03:31.035Z",
            "seq": 10,
            "kind": "session_started",
            "agent": "",
@@ -1444,16 +1452,16 @@
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "session SDC88EA64CE382654",
+           "approved_by": "session S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "c714124c37b3a82180941701561c75bfda921328e91af1a9f3247588d32829d8",
+           "entry_hash": "2fd3a476e41f4a58882425fe2bc10eb492c27e17f0af8cf9309cae7572e056f0",
            "decision": "",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.985Z",
+           "time_utc": "2026-12-17T16:03:31.046Z",
            "seq": 11,
            "kind": "spend",
            "agent": "",
@@ -1464,16 +1472,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "757b947f7c90d55df4a908c9ed6a6d68716e662d9984ca4dcfd386659f4f4ff1",
+           "entry_hash": "9d3c51af608673d5d1b81e95079d9e503fabb78e2a98f41f97f947872b0f672e",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:50.994Z",
+           "time_utc": "2026-12-17T16:03:31.056Z",
            "seq": 12,
            "kind": "spend",
            "agent": "",
@@ -1484,16 +1492,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "a64f821728241b6b3a96871d5dca5a8d66708310c26ac0f002d39e2977b3eb19",
+           "entry_hash": "29ab96b6c404318cd5734c39c086ff2e9eb323f0c2f3b48597bf2b1e99502672",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.002Z",
+           "time_utc": "2026-12-17T16:03:31.066Z",
            "seq": 13,
            "kind": "spend",
            "agent": "",
@@ -1504,16 +1512,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "5da8c122d24cd50915c0e141164b4f017fd96cc5ff7e89289ab40133f807be06",
+           "entry_hash": "2cec6ab1fd2a0c8d97cd51df9f099cf8267fa63c35aa8bf1e2a117ff644a70f1",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.011Z",
+           "time_utc": "2026-12-17T16:03:31.076Z",
            "seq": 14,
            "kind": "spend",
            "agent": "",
@@ -1524,16 +1532,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "edd37fce23742dcec41c2cbea0719ba869ecc7ab8286eca3c05d9480f81e1f7b",
+           "entry_hash": "d6862643f0576794f65074c748ee906b9140194b79e91f589ca1fc06799f2066",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.019Z",
+           "time_utc": "2026-12-17T16:03:31.085Z",
            "seq": 15,
            "kind": "spend",
            "agent": "",
@@ -1544,16 +1552,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "48672fae1648a1d5f3e647df0ea55b35ba797d1d893860f5a89ef3786be0d812",
+           "entry_hash": "89571949d8e52f96cbd9dcbc8a0a7606bd76433c2333fe207a689b7d4d90dbbe",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.027Z",
+           "time_utc": "2026-12-17T16:03:31.093Z",
            "seq": 16,
            "kind": "spend",
            "agent": "",
@@ -1564,16 +1572,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "34fff1c7dab7cc9ac914a6783a2c592e43fa9f347627074976eb073607e806bb",
+           "entry_hash": "48fbe38d53657cf84ee1317d5df006b79ab43e948d2c12ef3d04fb0dbee56a13",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.035Z",
+           "time_utc": "2026-12-17T16:03:31.103Z",
            "seq": 17,
            "kind": "spend",
            "agent": "",
@@ -1584,16 +1592,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "254bfd72e8e40aec054ef57c4db4d3c856b010109972472310113d725298e870",
+           "entry_hash": "018d4e9c58a9fdeda5ef2864351f2c90caa71190527ea54820f0bca62d00c0ad",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.042Z",
+           "time_utc": "2026-12-17T16:03:31.111Z",
            "seq": 18,
            "kind": "spend",
            "agent": "",
@@ -1604,16 +1612,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "bf6543e7f51e853614fac6b6773f810859abb37d234bfb158c2c42a4af4096f6",
+           "entry_hash": "832efe59a509d524b959e31148a20da49bf62112819a25d1f4fe52724c3c8bf5",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.050Z",
+           "time_utc": "2026-12-17T16:03:31.122Z",
            "seq": 19,
            "kind": "spend",
            "agent": "",
@@ -1624,16 +1632,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "ec15f048f28d4998feb37f03481f94460e02d8b6d2fdc0af6684fc008a1ae6ff",
+           "entry_hash": "2f696973fd261d4fa0600cbafa2bfc086ffebd4c6bbf7870bd6073796689f8f9",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.058Z",
+           "time_utc": "2026-12-17T16:03:31.131Z",
            "seq": 20,
            "kind": "spend",
            "agent": "",
@@ -1644,16 +1652,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SDC88EA64CE382654",
+           "approved_by": "session:S04541E679309AD7B",
            "policy_rules": "",
-           "entry_hash": "a464193d7689cb09d7931b48a0b10416ab45f8b3a9343d67dfa584b08dae8304",
+           "entry_hash": "ad3283e4f23cf6435805977e1d08330f6873160ec09f0046ca8ce5ed564f6096",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:51.070Z",
+           "time_utc": "2026-12-17T16:03:31.140Z",
            "seq": 21,
            "kind": "approval_requested",
            "agent": "",
@@ -1664,9 +1672,9 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "requested 04734EBD47C30246",
-           "policy_rules": "owner requires approval for non-micro spends | session SDC88EA64CE382654 does not cover this payment: session SDC88EA64CE382654 is used up",
-           "entry_hash": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9",
+           "approved_by": "requested C504E757DD7EBDA5",
+           "policy_rules": "owner requires approval for non-micro spends | session S04541E679309AD7B does not cover this payment: session S04541E679309AD7B is used up",
+           "entry_hash": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17",
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
@@ -1715,34 +1723,34 @@
           ]
          },
          "footer": {
-          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head 3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9 at entry 21, or a later head whose chain still holds every entry hash listed here",
-          "head_hash": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9"
+          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17 at entry 21, or a later head whose chain still holds every entry hash listed here",
+          "head_hash": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17"
          }
         }
        },
        "lines": [
         "rows: 21",
-        "#1 spend $0.02 weather.example (policy) 6ae6639c5865da63",
-        "#2 spend $0.03 weather.example (policy) cb5792b12453511a",
-        "#3 spend $0.05 weather.example (policy) e09957cbaa24813a",
-        "#4 approval_requested $4 data.example (requested 58E79C460C82B21C) 5e8c554e924e3e3a",
-        "#5 approval_decided data.example (approved 58E79C460C82B21C by cli) 3093e6ae0f12ce72",
-        "#6 approval_used (used 58E79C460C82B21C) e1addd7a63133245",
-        "#7 spend $4 data.example (approval:58E79C460C82B21C (approved by cli)) ce841d662ab398d5",
-        "#8 policy_denied $0.05 drain.example (denied) 70ccf9101c97500c",
-        "#9 approval_requested $0.25 news.example (requested D74A6D1308A1310C) 8850a3ff85ef7fad",
-        "#10 session_started (session SDC88EA64CE382654) c714124c37b3a821",
-        "#11 spend $0.25 news.example (session:SDC88EA64CE382654) 757b947f7c90d55d",
-        "#12 spend $0.25 news.example (session:SDC88EA64CE382654) a64f821728241b6b",
-        "#13 spend $0.25 news.example (session:SDC88EA64CE382654) 5da8c122d24cd509",
-        "#14 spend $0.25 news.example (session:SDC88EA64CE382654) edd37fce23742dce",
-        "#15 spend $0.25 news.example (session:SDC88EA64CE382654) 48672fae1648a1d5",
-        "#16 spend $0.25 news.example (session:SDC88EA64CE382654) 34fff1c7dab7cc9a",
-        "#17 spend $0.25 news.example (session:SDC88EA64CE382654) 254bfd72e8e40aec",
-        "#18 spend $0.25 news.example (session:SDC88EA64CE382654) bf6543e7f51e8536",
-        "#19 spend $0.25 news.example (session:SDC88EA64CE382654) ec15f048f28d4998",
-        "#20 spend $0.25 news.example (session:SDC88EA64CE382654) a464193d7689cb09",
-        "#21 approval_requested $0.25 news.example (requested 04734EBD47C30246) 3579ccb876010be0"
+        "#1 spend $0.02 weather.example (policy) 68928b1fd0d39fda",
+        "#2 spend $0.03 weather.example (policy) cb244dbbe7fa2aed",
+        "#3 spend $0.05 weather.example (policy) aac493b7efe3ae27",
+        "#4 approval_requested $4 data.example (requested E701F14BAA52AEAD) 1b8ab511574888e9",
+        "#5 approval_decided data.example (approved E701F14BAA52AEAD by cli) facb4e6331c5e7ae",
+        "#6 approval_used (used E701F14BAA52AEAD) e5528fdf72bac4c1",
+        "#7 spend $4 data.example (approval:E701F14BAA52AEAD (approved by cli)) e78d16a6e0f169e7",
+        "#8 policy_denied $0.05 drain.example (denied) f7e1b61623bd7936",
+        "#9 approval_requested $0.25 news.example (requested 606EEE24F8018125) 8fa54594eb7f9a94",
+        "#10 session_started (session S04541E679309AD7B) 2fd3a476e41f4a58",
+        "#11 spend $0.25 news.example (session:S04541E679309AD7B) 9d3c51af608673d5",
+        "#12 spend $0.25 news.example (session:S04541E679309AD7B) 29ab96b6c404318c",
+        "#13 spend $0.25 news.example (session:S04541E679309AD7B) 2cec6ab1fd2a0c8d",
+        "#14 spend $0.25 news.example (session:S04541E679309AD7B) d6862643f0576794",
+        "#15 spend $0.25 news.example (session:S04541E679309AD7B) 89571949d8e52f96",
+        "#16 spend $0.25 news.example (session:S04541E679309AD7B) 48fbe38d53657cf8",
+        "#17 spend $0.25 news.example (session:S04541E679309AD7B) 018d4e9c58a9fded",
+        "#18 spend $0.25 news.example (session:S04541E679309AD7B) 832efe59a509d524",
+        "#19 spend $0.25 news.example (session:S04541E679309AD7B) 2f696973fd261d4f",
+        "#20 spend $0.25 news.example (session:S04541E679309AD7B) ad3283e4f23cf643",
+        "#21 approval_requested $0.25 news.example (requested C504E757DD7EBDA5) a882c4dc12bd0852"
        ]
       },
       {
@@ -1756,21 +1764,21 @@
     "verify": {
      "ok": true,
      "entries": 21,
-     "head": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9",
-     "file": "/tmp/leeway-try-AJvHHp/ledger.jsonl",
+     "head": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17",
+     "file": "/tmp/leeway-try-7QHelD/ledger.jsonl",
      "chain_ok": true,
      "rewind": {
       "rewound": false
      },
      "head_marker": {
       "seq": 21,
-      "hash": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9",
-      "at": "2026-12-17T15:19:51.070Z"
+      "hash": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17",
+      "at": "2026-12-17T16:03:31.140Z"
      }
     },
     "rows": [
      {
-      "time_utc": "2026-12-17T15:19:50.849Z",
+      "time_utc": "2026-12-17T16:03:30.938Z",
       "seq": 1,
       "kind": "spend",
       "agent": "",
@@ -1783,14 +1791,14 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "6ae6639c5865da6337c4d33658287a4abd5bfb94dc623d9198bdccb824a185d5",
+      "entry_hash": "68928b1fd0d39fda297980b48c3bf37d6ac5ea5a446d0689a8ed0486b6c13225",
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.903Z",
+      "time_utc": "2026-12-17T16:03:30.965Z",
       "seq": 2,
       "kind": "spend",
       "agent": "",
@@ -1803,14 +1811,14 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "cb5792b12453511a92990e9a70e069811d7e6ce56b1675bd571dc8cf12c2dcd8",
+      "entry_hash": "cb244dbbe7fa2aed20f20ca11899a713e0d5d3369d826cdea88f4aba17f6aa4e",
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.916Z",
+      "time_utc": "2026-12-17T16:03:30.975Z",
       "seq": 3,
       "kind": "spend",
       "agent": "",
@@ -1823,14 +1831,14 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "e09957cbaa24813aab4604771cdcac84b3cb3bd4cce5505c0a35798cd0c13721",
+      "entry_hash": "aac493b7efe3ae2710d3ece4cf5bb951734dce955d6d8ae65af59e88bed7b365",
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.928Z",
+      "time_utc": "2026-12-17T16:03:30.988Z",
       "seq": 4,
       "kind": "approval_requested",
       "agent": "",
@@ -1841,16 +1849,16 @@
       "amount": "4",
       "usd_value": 4,
       "tx_hash": "",
-      "approved_by": "requested 58E79C460C82B21C",
+      "approved_by": "requested E701F14BAA52AEAD",
       "policy_rules": "above per-transaction limit of $2",
-      "entry_hash": "5e8c554e924e3e3aabad4fbce44126f5e245564b5c1c25c47d626df6ed6a7a20",
+      "entry_hash": "1b8ab511574888e9914ad9b651c2af78d4c8d51263d17f4c02530b6e405a0891",
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.934Z",
+      "time_utc": "2026-12-17T16:03:30.994Z",
       "seq": 5,
       "kind": "approval_decided",
       "agent": "",
@@ -1861,16 +1869,16 @@
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "approved 58E79C460C82B21C by cli",
+      "approved_by": "approved E701F14BAA52AEAD by cli",
       "policy_rules": "",
-      "entry_hash": "3093e6ae0f12ce721a6eb2e93c8c4cc03f6cae89f7f127430ebf83efe8dc91b4",
+      "entry_hash": "facb4e6331c5e7ae6edb5559bf8464a57aa37e02dd13b97f1ba75e209ee05bc2",
       "decision": "approved",
       "approval_method": "owner-cli (no proof recorded)",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.942Z",
+      "time_utc": "2026-12-17T16:03:31.002Z",
       "seq": 6,
       "kind": "approval_used",
       "agent": "",
@@ -1881,16 +1889,16 @@
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "used 58E79C460C82B21C",
+      "approved_by": "used E701F14BAA52AEAD",
       "policy_rules": "",
-      "entry_hash": "e1addd7a6313324506a9488dec97a580412f88d2292ace49f98a392ee2e33988",
+      "entry_hash": "e5528fdf72bac4c1b19287db479cdb92d8bf935c008282e39af71d7c0d62d6b1",
       "decision": "",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.947Z",
+      "time_utc": "2026-12-17T16:03:31.007Z",
       "seq": 7,
       "kind": "spend",
       "agent": "",
@@ -1901,16 +1909,16 @@
       "amount": "4",
       "usd_value": 4,
       "tx_hash": "",
-      "approved_by": "approval:58E79C460C82B21C (approved by cli)",
+      "approved_by": "approval:E701F14BAA52AEAD (approved by cli)",
       "policy_rules": "",
-      "entry_hash": "ce841d662ab398d5d5aef8c94fbf7af14653eb426a88ff7e8fbec1ad7357c042",
+      "entry_hash": "e78d16a6e0f169e73dbd8ce00d551a1d6f1f2572f096277b12918627f844d437",
       "decision": "allowed",
       "approval_method": "owner-cli (no proof recorded)",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.952Z",
+      "time_utc": "2026-12-17T16:03:31.012Z",
       "seq": 8,
       "kind": "policy_denied",
       "agent": "",
@@ -1923,14 +1931,14 @@
       "tx_hash": "",
       "approved_by": "denied",
       "policy_rules": "drain.example is on the denylist",
-      "entry_hash": "70ccf9101c97500c6980dbdbb01dbd9539d23bb33ebccf810b555f7bfacd4584",
+      "entry_hash": "f7e1b61623bd79367eb2a1c03a1782148872966da6c954a4accbc5fe528fc156",
       "decision": "denied",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.971Z",
+      "time_utc": "2026-12-17T16:03:31.032Z",
       "seq": 9,
       "kind": "approval_requested",
       "agent": "",
@@ -1941,16 +1949,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "requested D74A6D1308A1310C",
+      "approved_by": "requested 606EEE24F8018125",
       "policy_rules": "owner requires approval for non-micro spends",
-      "entry_hash": "8850a3ff85ef7fad0ca46fa4d1ea91609f02b4c84e76efcb4adb8ca31e25daba",
+      "entry_hash": "8fa54594eb7f9a94dca3ba6d43c442b7afaae4f9a53378bca2316af2a9bcafcc",
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.973Z",
+      "time_utc": "2026-12-17T16:03:31.035Z",
       "seq": 10,
       "kind": "session_started",
       "agent": "",
@@ -1961,16 +1969,16 @@
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "session SDC88EA64CE382654",
+      "approved_by": "session S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "c714124c37b3a82180941701561c75bfda921328e91af1a9f3247588d32829d8",
+      "entry_hash": "2fd3a476e41f4a58882425fe2bc10eb492c27e17f0af8cf9309cae7572e056f0",
       "decision": "",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.985Z",
+      "time_utc": "2026-12-17T16:03:31.046Z",
       "seq": 11,
       "kind": "spend",
       "agent": "",
@@ -1981,16 +1989,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "757b947f7c90d55df4a908c9ed6a6d68716e662d9984ca4dcfd386659f4f4ff1",
+      "entry_hash": "9d3c51af608673d5d1b81e95079d9e503fabb78e2a98f41f97f947872b0f672e",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:50.994Z",
+      "time_utc": "2026-12-17T16:03:31.056Z",
       "seq": 12,
       "kind": "spend",
       "agent": "",
@@ -2001,16 +2009,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "a64f821728241b6b3a96871d5dca5a8d66708310c26ac0f002d39e2977b3eb19",
+      "entry_hash": "29ab96b6c404318cd5734c39c086ff2e9eb323f0c2f3b48597bf2b1e99502672",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.002Z",
+      "time_utc": "2026-12-17T16:03:31.066Z",
       "seq": 13,
       "kind": "spend",
       "agent": "",
@@ -2021,16 +2029,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "5da8c122d24cd50915c0e141164b4f017fd96cc5ff7e89289ab40133f807be06",
+      "entry_hash": "2cec6ab1fd2a0c8d97cd51df9f099cf8267fa63c35aa8bf1e2a117ff644a70f1",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.011Z",
+      "time_utc": "2026-12-17T16:03:31.076Z",
       "seq": 14,
       "kind": "spend",
       "agent": "",
@@ -2041,16 +2049,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "edd37fce23742dcec41c2cbea0719ba869ecc7ab8286eca3c05d9480f81e1f7b",
+      "entry_hash": "d6862643f0576794f65074c748ee906b9140194b79e91f589ca1fc06799f2066",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.019Z",
+      "time_utc": "2026-12-17T16:03:31.085Z",
       "seq": 15,
       "kind": "spend",
       "agent": "",
@@ -2061,16 +2069,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "48672fae1648a1d5f3e647df0ea55b35ba797d1d893860f5a89ef3786be0d812",
+      "entry_hash": "89571949d8e52f96cbd9dcbc8a0a7606bd76433c2333fe207a689b7d4d90dbbe",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.027Z",
+      "time_utc": "2026-12-17T16:03:31.093Z",
       "seq": 16,
       "kind": "spend",
       "agent": "",
@@ -2081,16 +2089,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "34fff1c7dab7cc9ac914a6783a2c592e43fa9f347627074976eb073607e806bb",
+      "entry_hash": "48fbe38d53657cf84ee1317d5df006b79ab43e948d2c12ef3d04fb0dbee56a13",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.035Z",
+      "time_utc": "2026-12-17T16:03:31.103Z",
       "seq": 17,
       "kind": "spend",
       "agent": "",
@@ -2101,16 +2109,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "254bfd72e8e40aec054ef57c4db4d3c856b010109972472310113d725298e870",
+      "entry_hash": "018d4e9c58a9fdeda5ef2864351f2c90caa71190527ea54820f0bca62d00c0ad",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.042Z",
+      "time_utc": "2026-12-17T16:03:31.111Z",
       "seq": 18,
       "kind": "spend",
       "agent": "",
@@ -2121,16 +2129,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "bf6543e7f51e853614fac6b6773f810859abb37d234bfb158c2c42a4af4096f6",
+      "entry_hash": "832efe59a509d524b959e31148a20da49bf62112819a25d1f4fe52724c3c8bf5",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.050Z",
+      "time_utc": "2026-12-17T16:03:31.122Z",
       "seq": 19,
       "kind": "spend",
       "agent": "",
@@ -2141,16 +2149,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "ec15f048f28d4998feb37f03481f94460e02d8b6d2fdc0af6684fc008a1ae6ff",
+      "entry_hash": "2f696973fd261d4fa0600cbafa2bfc086ffebd4c6bbf7870bd6073796689f8f9",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.058Z",
+      "time_utc": "2026-12-17T16:03:31.131Z",
       "seq": 20,
       "kind": "spend",
       "agent": "",
@@ -2161,16 +2169,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SDC88EA64CE382654",
+      "approved_by": "session:S04541E679309AD7B",
       "policy_rules": "",
-      "entry_hash": "a464193d7689cb09d7931b48a0b10416ab45f8b3a9343d67dfa584b08dae8304",
+      "entry_hash": "ad3283e4f23cf6435805977e1d08330f6873160ec09f0046ca8ce5ed564f6096",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:51.070Z",
+      "time_utc": "2026-12-17T16:03:31.140Z",
       "seq": 21,
       "kind": "approval_requested",
       "agent": "",
@@ -2181,9 +2189,9 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "requested 04734EBD47C30246",
-      "policy_rules": "owner requires approval for non-micro spends | session SDC88EA64CE382654 does not cover this payment: session SDC88EA64CE382654 is used up",
-      "entry_hash": "3579ccb876010be0266f083a3efa321a504d803b7ef58dfe65628fc0acf794d9",
+      "approved_by": "requested C504E757DD7EBDA5",
+      "policy_rules": "owner requires approval for non-micro spends | session S04541E679309AD7B does not cover this payment: session S04541E679309AD7B is used up",
+      "entry_hash": "a882c4dc12bd0852ff2a67503d8a0656d18e173b0a574a6f548afe95d90bcb17",
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
@@ -2198,11 +2206,11 @@
     "refused": []
    },
    "state": {
-    "dir": "/tmp/leeway-try-AJvHHp",
+    "dir": "/tmp/leeway-try-7QHelD",
     "kept": false,
     "removed": true
    },
-   "elapsed_ms": 305
+   "elapsed_ms": 296
   },
   "deny": {
    "demo": "leeway-mcp try",
@@ -2221,7 +2229,7 @@
      "events": [
       {
        "role": "demo",
-       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-9jRcUy (removed at the end)."
+       "text": "Offline: no wallet, no network, no config. State: /tmp/leeway-try-f004Hz (removed at the end)."
       },
       {
        "role": "demo",
@@ -2267,7 +2275,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"forecast\":\"sunny, 21 C\"}"
@@ -2304,7 +2312,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"high_tide\":\"14:05\"}"
@@ -2341,7 +2349,7 @@
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"air_quality\":\"good\"}"
@@ -2377,22 +2385,22 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "41F7D02764A21E12",
-        "expires_at": "2026-12-17T15:34:52.905Z",
+        "approval_id": "7061F8438E31701D",
+        "expires_at": "2026-12-17T16:18:32.927Z",
         "reasons": [
          "above per-transaction limit of $2"
         ],
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve 41F7D02764A21E12`), then call this tool again with the same arguments and approval_id: \"41F7D02764A21E12\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve 7061F8438E31701D`), then call this tool again with the same arguments and approval_id: \"7061F8438E31701D\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: 41F7D02764A21E12",
+        "approval_id: 7061F8438E31701D",
         "reasons:",
         "- above per-transaction limit of $2",
-        "expires_at: 2026-12-17T15:34:52.905Z"
+        "expires_at: 2026-12-17T16:18:32.927Z"
        ]
       }
      ]
@@ -2409,7 +2417,7 @@
        "role": "leeway",
        "source": "approval request (the text every approval channel shows)",
        "lines": [
-        "Leeway · approval needed  41F7D02764A21E12",
+        "Leeway · approval needed  7061F8438E31701D",
         "Pay $4 USDC to data.example for https://data.example/report",
         "",
         "Value: $4  ·  to data.example",
@@ -2417,7 +2425,7 @@
         "Out: 4 USDC ($4.00)",
         "Risk: x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged",
         "Why: above per-transaction limit of $2",
-        "Expires: 15:34 UTC"
+        "Expires: 16:18 UTC"
        ]
       },
       {
@@ -2429,11 +2437,11 @@
        "role": "leeway",
        "tool": "decide",
        "args": {
-        "id": "41F7D02764A21E12",
+        "id": "7061F8438E31701D",
         "decision": "deny"
        },
        "result": {
-        "id": "41F7D02764A21E12",
+        "id": "7061F8438E31701D",
         "status": "denied",
         "used": false,
         "kind": "x402",
@@ -2460,12 +2468,12 @@
          "warnings": [],
          "risk": "x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a2f8c4e6b0a9d1f3e5c7b9a2d4f6e81 not flagged"
         },
-        "created_at": "2026-12-17T15:19:52.905Z",
-        "expires_at": "2026-12-17T15:34:52.905Z",
+        "created_at": "2026-12-17T16:03:32.927Z",
+        "expires_at": "2026-12-17T16:18:32.927Z",
         "decided_by": "cli"
        },
        "lines": [
-        "id: 41F7D02764A21E12",
+        "id: 7061F8438E31701D",
         "status: denied"
        ]
       }
@@ -2477,14 +2485,14 @@
      "events": [
       {
        "role": "script",
-       "text": "Calling again with approval_id 41F7D02764A21E12."
+       "text": "Calling again with approval_id 7061F8438E31701D."
       },
       {
        "role": "script",
        "call": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "41F7D02764A21E12"
+        "approval_id": "7061F8438E31701D"
        }
       },
       {
@@ -2492,15 +2500,15 @@
        "tool": "x402_pay",
        "args": {
         "url": "https://data.example/report",
-        "approval_id": "41F7D02764A21E12"
+        "approval_id": "7061F8438E31701D"
        },
        "result": {
         "status": "blocked",
-        "reason": "approval 41F7D02764A21E12 is denied"
+        "reason": "approval 7061F8438E31701D is denied"
        },
        "lines": [
         "status: blocked",
-        "reason: approval 41F7D02764A21E12 is denied"
+        "reason: approval 7061F8438E31701D is denied"
        ]
       }
      ]
@@ -2637,6 +2645,14 @@
         "agent": null,
         "day": "2026-12-17",
         "spentTodayUsd": 0.1,
+        "settledTodayUsd": 0.1,
+        "atRiskUsd": 0,
+        "reservations": {
+         "open": 0,
+         "atRiskUsd": 0,
+         "ttlSeconds": 900,
+         "items": []
+        },
         "dailyLimitUsd": 10,
         "remainingTodayUsd": 9.9,
         "perTxLimitUsd": 2,
@@ -2695,22 +2711,22 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "DCF492EB5CB8C876",
-        "expires_at": "2026-12-17T15:34:52.945Z",
+        "approval_id": "7852FF9D12C1CE21",
+        "expires_at": "2026-12-17T16:18:32.963Z",
         "reasons": [
          "owner requires approval for non-micro spends"
         ],
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve DCF492EB5CB8C876`), then call this tool again with the same arguments and approval_id: \"DCF492EB5CB8C876\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve 7852FF9D12C1CE21`), then call this tool again with the same arguments and approval_id: \"7852FF9D12C1CE21\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: DCF492EB5CB8C876",
+        "approval_id: 7852FF9D12C1CE21",
         "reasons:",
         "- owner requires approval for non-micro spends",
-        "expires_at: 2026-12-17T15:34:52.945Z"
+        "expires_at: 2026-12-17T16:18:32.963Z"
        ]
       },
       {
@@ -2728,7 +2744,7 @@
         "hours": 1
        },
        "result": {
-        "id": "SE0AB8F403A189BA6",
+        "id": "S5F85D1398C90B37E",
         "scope": "x402",
         "merchants": [
          "news.example"
@@ -2736,8 +2752,8 @@
         "maxUsdTotal": 2.5,
         "maxUsdPerPayment": 0.25,
         "maxPayments": 10,
-        "expiresAt": "2026-12-17T16:19:52.950Z",
-        "createdAt": "2026-12-17T15:19:52.950Z",
+        "expiresAt": "2026-12-17T17:03:32.968Z",
+        "createdAt": "2026-12-17T16:03:32.968Z",
         "createdVia": "owner (leeway-mcp try)",
         "spentUsd": 0,
         "payments": 0,
@@ -2748,12 +2764,12 @@
         "left": "$2.50 of $2.50 left (10 of 10 payments left)"
        },
        "lines": [
-        "id: SE0AB8F403A189BA6",
+        "id: S5F85D1398C90B37E",
         "status: active",
         "merchants:",
         "- news.example",
         "left: $2.50 of $2.50 left (10 of 10 payments left)",
-        "expiresAt: 2026-12-17T16:19:52.950Z"
+        "expiresAt: 2026-12-17T17:03:32.968Z"
        ]
       },
       {
@@ -2782,12 +2798,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -2795,7 +2811,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -2820,12 +2836,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -2833,7 +2849,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -2858,12 +2874,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -2871,7 +2887,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -2896,12 +2912,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -2909,7 +2925,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -2934,12 +2950,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -2947,7 +2963,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -2972,12 +2988,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -2985,7 +3001,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -3010,12 +3026,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -3023,7 +3039,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -3048,12 +3064,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -3061,7 +3077,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -3086,12 +3102,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -3099,7 +3115,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -3124,12 +3140,12 @@
         "charged_usd": 0.25,
         "network": "base-sepolia",
         "pay_to": "0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24",
-        "approved_by": "session:SE0AB8F403A189BA6",
-        "session": "SE0AB8F403A189BA6",
+        "approved_by": "session:S5F85D1398C90B37E",
+        "session": "S5F85D1398C90B37E",
         "receipt": {
          "success": true,
          "network": "eip155:84532",
-         "payer": "0xFA4fadeEdA7229A22DBe786fA6cDb5c0D66e4461"
+         "payer": "0x287c68CD7aEC8Bc34bc47Df1AA65E413d83F37b3"
         },
         "content_type": "application/json",
         "body": "{\"headlines\":[\"markets open flat\",\"rain later today\"]}"
@@ -3137,7 +3153,7 @@
        "lines": [
         "status: paid",
         "amount_usd: 0.25",
-        "approved_by: session:SE0AB8F403A189BA6"
+        "approved_by: session:S5F85D1398C90B37E"
        ]
       },
       {
@@ -3159,61 +3175,61 @@
        },
        "result": {
         "status": "pending_approval",
-        "approval_id": "5100C0AEA4CEC135",
-        "expires_at": "2026-12-17T15:34:53.058Z",
+        "approval_id": "16E6B9175DA6E350",
+        "expires_at": "2026-12-17T16:18:33.064Z",
         "reasons": [
          "owner requires approval for non-micro spends",
-         "session SE0AB8F403A189BA6 does not cover this payment: session SE0AB8F403A189BA6 is used up"
+         "session S5F85D1398C90B37E does not cover this payment: session S5F85D1398C90B37E is used up"
         ],
         "session_recap": {
-         "session": "SE0AB8F403A189BA6",
+         "session": "S5F85D1398C90B37E",
          "payments": 10,
          "spent_usd": 2.5,
          "items": [
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:53.050Z"
+           "at": "2026-12-17T16:03:33.059Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:53.041Z"
+           "at": "2026-12-17T16:03:33.047Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:53.031Z"
+           "at": "2026-12-17T16:03:33.038Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:53.019Z"
+           "at": "2026-12-17T16:03:33.031Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:53.008Z"
+           "at": "2026-12-17T16:03:33.022Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:53.000Z"
+           "at": "2026-12-17T16:03:33.014Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:52.991Z"
+           "at": "2026-12-17T16:03:33.005Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:52.982Z"
+           "at": "2026-12-17T16:03:32.997Z"
           },
           {
            "merchant": "news.example",
            "usd": 0.25,
-           "at": "2026-12-17T15:19:52.971Z"
+           "at": "2026-12-17T16:03:32.988Z"
           }
          ],
          "more": 1
@@ -3221,17 +3237,17 @@
         "notified_via": [
          "none"
         ],
-        "next": "Ask the owner to approve (run `npx leeway-mcp approve 5100C0AEA4CEC135`), then call this tool again with the same arguments and approval_id: \"5100C0AEA4CEC135\". Do not retry without it."
+        "next": "Ask the owner to approve (run `npx leeway-mcp approve 16E6B9175DA6E350`), then call this tool again with the same arguments and approval_id: \"16E6B9175DA6E350\". Do not retry without it."
        },
        "lines": [
         "status: pending_approval",
-        "approval_id: 5100C0AEA4CEC135",
+        "approval_id: 16E6B9175DA6E350",
         "reasons:",
         "- owner requires approval for non-micro spends",
-        "- session SE0AB8F403A189BA6 does not cover this payment: session SE0AB8F403A189BA6 is used up",
+        "- session S5F85D1398C90B37E does not cover this payment: session S5F85D1398C90B37E is used up",
         "session_recap.payments: 10",
         "session_recap.spent_usd: 2.5",
-        "expires_at: 2026-12-17T15:34:53.058Z"
+        "expires_at: 2026-12-17T16:18:33.064Z"
        ]
       },
       {
@@ -3242,17 +3258,17 @@
        "role": "leeway",
        "source": "approval request (the text every approval channel shows)",
        "lines": [
-        "Leeway · approval needed  5100C0AEA4CEC135",
+        "Leeway · approval needed  16E6B9175DA6E350",
         "Pay $0.25 USDC to news.example for https://news.example/headlines?page=11",
         "",
         "Value: $0.25  ·  to news.example",
         "Chain: base-sepolia (testnet)",
         "Out: 0.25 USDC ($0.25)",
         "Risk: x402 exact on base-sepolia, pay-to 0x5d2a8c4e6f1b3d7a9c0e2f4b6d8a1c3e5f7b9d24 not flagged",
-        "Why: owner requires approval for non-micro spends; session SE0AB8F403A189BA6 does not cover this payment: session SE0AB8F403A189BA6 is used up",
-        "Not covered by your session for this merchant (see Why): SE0AB8F403A189BA6 [used up]: covers nothing more ($2.50 of $2.50 used in 10 payments)",
-        "Bought under SE0AB8F403A189BA6: 10 payments, $2.50 in all · last 9, newest first (UTC): news.example $0.25 15:19 ×9; +1 more",
-        "Expires: 15:34 UTC"
+        "Why: owner requires approval for non-micro spends; session S5F85D1398C90B37E does not cover this payment: session S5F85D1398C90B37E is used up",
+        "Not covered by your session for this merchant (see Why): S5F85D1398C90B37E [used up]: covers nothing more ($2.50 of $2.50 used in 10 payments)",
+        "Bought under S5F85D1398C90B37E: 10 payments, $2.50 in all · last 9, newest first (UTC): news.example $0.25 16:03 ×9; +1 more",
+        "Expires: 16:18 UTC"
        ]
       },
       {
@@ -3267,7 +3283,7 @@
        "result": {
         "sessions": [
          {
-          "id": "SE0AB8F403A189BA6",
+          "id": "S5F85D1398C90B37E",
           "scope": "x402",
           "merchants": [
            "news.example"
@@ -3275,8 +3291,8 @@
           "maxUsdTotal": 2.5,
           "maxUsdPerPayment": 0.25,
           "maxPayments": 10,
-          "expiresAt": "2026-12-17T16:19:52.950Z",
-          "createdAt": "2026-12-17T15:19:52.950Z",
+          "expiresAt": "2026-12-17T17:03:32.968Z",
+          "createdAt": "2026-12-17T16:03:32.968Z",
           "createdVia": "owner (leeway-mcp try)",
           "spentUsd": 2.5,
           "payments": 10,
@@ -3317,7 +3333,7 @@
         }
        },
        "lines": [
-        "sessions.0.id: SE0AB8F403A189BA6",
+        "sessions.0.id: S5F85D1398C90B37E",
         "sessions.0.status: used_up",
         "sessions.0.left: $0.00 of $2.50 left (0 of 10 payments left)"
        ]
@@ -3344,23 +3360,23 @@
        "result": {
         "ok": true,
         "entries": 19,
-        "head": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1",
-        "file": "/tmp/leeway-try-9jRcUy/ledger.jsonl",
+        "head": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c",
+        "file": "/tmp/leeway-try-f004Hz/ledger.jsonl",
         "chain_ok": true,
         "rewind": {
          "rewound": false
         },
         "head_marker": {
          "seq": 19,
-         "hash": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1",
-         "at": "2026-12-17T15:19:53.061Z"
+         "hash": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c",
+         "at": "2026-12-17T16:03:33.067Z"
         }
        },
        "lines": [
         "ok: true",
         "chain_ok: true",
         "entries: 19",
-        "head: f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1"
+        "head: 778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c"
        ]
       },
       {
@@ -3384,22 +3400,22 @@
         "truncated": false,
         "head": {
          "seq": 19,
-         "hash": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1"
+         "hash": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c"
         },
         "privacy": "contains counterparties and amounts: share it like a bank statement",
         "json": {
          "header": {
           "format": "leeway-ledger-export/v2",
-          "generated_at": "2026-12-17T15:19:53.068Z",
+          "generated_at": "2026-12-17T16:03:33.076Z",
           "ledger": {
            "verified": true,
            "entries": 19,
            "head_seq": 19,
-           "head_hash": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1"
+           "head_hash": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c"
           },
           "range": {
            "since": null,
-           "until": "2026-12-17T15:19:53.068Z",
+           "until": "2026-12-17T16:03:33.076Z",
            "timezone": "UTC"
           },
           "filter": {
@@ -3431,7 +3447,7 @@
          ],
          "rows": [
           {
-           "time_utc": "2026-12-17T15:19:52.847Z",
+           "time_utc": "2026-12-17T16:03:32.883Z",
            "seq": 1,
            "kind": "spend",
            "agent": "",
@@ -3444,14 +3460,14 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "efc2ee996fa0151c705575fb00e577683c2d6343b0891cb9439f8d43c83558b9",
+           "entry_hash": "1fbe71d78e4f06b790b3aff34cfcb45de2f8dd858893e28a8c2130adaf3efae3",
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.879Z",
+           "time_utc": "2026-12-17T16:03:32.911Z",
            "seq": 2,
            "kind": "spend",
            "agent": "",
@@ -3464,14 +3480,14 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "65bf7feb021929a30862da1ca3d8455e138d8809ec61b63a30285efc85edae83",
+           "entry_hash": "6c21ca2fa8a039bcc808cf7c442fcc24326ddcd28fc51a05ef49f65d460e358b",
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.896Z",
+           "time_utc": "2026-12-17T16:03:32.920Z",
            "seq": 3,
            "kind": "spend",
            "agent": "",
@@ -3484,14 +3500,14 @@
            "tx_hash": "",
            "approved_by": "policy",
            "policy_rules": "",
-           "entry_hash": "6c9907d648186dc0c8d3b995533e1974ceff453ed7786ec7a7ebee86891f8848",
+           "entry_hash": "c6d809ce7ea7fdd1d82892e090a915bcfd5f636c8e0f182e33a31192922b285a",
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.908Z",
+           "time_utc": "2026-12-17T16:03:32.930Z",
            "seq": 4,
            "kind": "approval_requested",
            "agent": "",
@@ -3502,16 +3518,16 @@
            "amount": "4",
            "usd_value": 4,
            "tx_hash": "",
-           "approved_by": "requested 41F7D02764A21E12",
+           "approved_by": "requested 7061F8438E31701D",
            "policy_rules": "above per-transaction limit of $2",
-           "entry_hash": "70651d2980a8603dc32433b177369496b1ef7f92f0e04866187c433685875acd",
+           "entry_hash": "f38ff229662fb9c15614244379f45f11b7a6015172861a7b6070853bdf5fba09",
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.917Z",
+           "time_utc": "2026-12-17T16:03:32.937Z",
            "seq": 5,
            "kind": "approval_decided",
            "agent": "",
@@ -3522,16 +3538,16 @@
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "denied 41F7D02764A21E12 by cli",
+           "approved_by": "denied 7061F8438E31701D by cli",
            "policy_rules": "",
-           "entry_hash": "446003e433fb10b88ec476445ed0625bfbc91302e4ba3892ad0a242813ceeb32",
+           "entry_hash": "30eb08d421df65f5b6a592a3f4931aa1c564bedac7a002b3a90c41c7590c9120",
            "decision": "denied",
            "approval_method": "owner-cli",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.926Z",
+           "time_utc": "2026-12-17T16:03:32.946Z",
            "seq": 6,
            "kind": "policy_denied",
            "agent": "",
@@ -3544,14 +3560,14 @@
            "tx_hash": "",
            "approved_by": "denied",
            "policy_rules": "drain.example is on the denylist",
-           "entry_hash": "d1a2b9dbca827cc9565dc182822f1195ad2ff542c16d420d44f49f7af2965385",
+           "entry_hash": "2bdc57f05e5dd83dd92f00b02ecab3e076c5e84c4845446b4be727f40ce129a8",
            "decision": "denied",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.947Z",
+           "time_utc": "2026-12-17T16:03:32.965Z",
            "seq": 7,
            "kind": "approval_requested",
            "agent": "",
@@ -3562,16 +3578,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "requested DCF492EB5CB8C876",
+           "approved_by": "requested 7852FF9D12C1CE21",
            "policy_rules": "owner requires approval for non-micro spends",
-           "entry_hash": "bea6b093c1ea2a5b58b9c5f1296ada8d6c56de3f202c9202e3a9b80bf42ecfea",
+           "entry_hash": "e6a04a1afc9322034c5ca6f48443bb4749386d606864ccd7c239df6a3b86d24f",
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.950Z",
+           "time_utc": "2026-12-17T16:03:32.968Z",
            "seq": 8,
            "kind": "session_started",
            "agent": "",
@@ -3582,16 +3598,16 @@
            "amount": "",
            "usd_value": "",
            "tx_hash": "",
-           "approved_by": "session SE0AB8F403A189BA6",
+           "approved_by": "session S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "bc14b6ce2b5b393173a10c15206ad6a5c0f3eec3f2ed723769c25f46a341f6e9",
+           "entry_hash": "cedaaf8fe5566ce37ff67117b9398226ad38a61cfa5aeb37970f4c3a7838cb96",
            "decision": "",
            "approval_method": "",
            "screening": "",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.961Z",
+           "time_utc": "2026-12-17T16:03:32.979Z",
            "seq": 9,
            "kind": "spend",
            "agent": "",
@@ -3602,16 +3618,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "1892b046487b2683cf3fb3c21e846f9851b2f0f000185524e283d2a8c3c10ab0",
+           "entry_hash": "9646d4a63afa76584f391cb89f7b44d007987bafbc692cc906b23b47c76d4b0f",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.971Z",
+           "time_utc": "2026-12-17T16:03:32.988Z",
            "seq": 10,
            "kind": "spend",
            "agent": "",
@@ -3622,16 +3638,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "4ae00a3bddb0972d226c7b5c76e2f0fbc9ee348620b798f1d38f8c303b2bfe7f",
+           "entry_hash": "293bb64e5388e9786e2b575fc2b4d8d2e3e78debe512cabe02984558f30bbe2f",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.982Z",
+           "time_utc": "2026-12-17T16:03:32.997Z",
            "seq": 11,
            "kind": "spend",
            "agent": "",
@@ -3642,16 +3658,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "1f7ebdc65c38dad5395c45d031bd9e52eede9402b37a25182dd97f9075915423",
+           "entry_hash": "2a6a7c6f788a49c2560aaceb882c15930de72f3c715398c81bb0f8d48b02772b",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:52.991Z",
+           "time_utc": "2026-12-17T16:03:33.005Z",
            "seq": 12,
            "kind": "spend",
            "agent": "",
@@ -3662,16 +3678,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "4959ec99e374c2c1a53cbe8e316bb6c0c87009fa1af72b6c57828a8b0cf2a66a",
+           "entry_hash": "7c3a03992efe38c21fee8fec3df307b47c8d1a53ea96253c76c7351b3c257e57",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:53.000Z",
+           "time_utc": "2026-12-17T16:03:33.014Z",
            "seq": 13,
            "kind": "spend",
            "agent": "",
@@ -3682,16 +3698,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "bff6bb591a188e61d9b861e4c9d2f90a43b37664bb5373f3156065128316de7d",
+           "entry_hash": "2819bd92c3f61d79551ac8ae7b38f20e20721fcae913e795e3141498b7be1eec",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:53.008Z",
+           "time_utc": "2026-12-17T16:03:33.022Z",
            "seq": 14,
            "kind": "spend",
            "agent": "",
@@ -3702,16 +3718,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "960c1403867d90eccddc3af5d8fc8986d73dae48bbf6f928916e9fe23ae825ad",
+           "entry_hash": "f04d4d4b11d59ae58f1ca612065c033c68aa5e41d14354957ad9148ec48a80e1",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:53.019Z",
+           "time_utc": "2026-12-17T16:03:33.031Z",
            "seq": 15,
            "kind": "spend",
            "agent": "",
@@ -3722,16 +3738,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "c184d0b564838e65cd94e34e3fc6d53e8cde569a8df1e2f76ddfcbcb8506f9ef",
+           "entry_hash": "bae1d71d6ba3538f7fdea25ae5c7d66b95a287abaa0016bbb2a24875f81a8092",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:53.031Z",
+           "time_utc": "2026-12-17T16:03:33.038Z",
            "seq": 16,
            "kind": "spend",
            "agent": "",
@@ -3742,16 +3758,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "88f9e9b763e97ba8da9043d0f20ac8480214e37ee786be7006f493da4a7eb360",
+           "entry_hash": "19e858dcf9b90ccde5342520c617a3e8230d366d26540c8a5e75358f6e8a7a69",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:53.041Z",
+           "time_utc": "2026-12-17T16:03:33.047Z",
            "seq": 17,
            "kind": "spend",
            "agent": "",
@@ -3762,16 +3778,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "e32b4c93e9d9f12f25b4cc7f0bd7238ead1dde6af38ff7de7a664a44dc01701d",
+           "entry_hash": "e6aa21213c9d42db185ee5aa64fd649c2dd9708ba3088e9ba3579fc74ebf6dbf",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:53.050Z",
+           "time_utc": "2026-12-17T16:03:33.059Z",
            "seq": 18,
            "kind": "spend",
            "agent": "",
@@ -3782,16 +3798,16 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "session:SE0AB8F403A189BA6",
+           "approved_by": "session:S5F85D1398C90B37E",
            "policy_rules": "",
-           "entry_hash": "b8c476ec2d68142d4927ccd6dae80e29dddde4a9f507c29500e75678effbb592",
+           "entry_hash": "391e0d26fd35fa435829fcff3eb7d39408912d7b3f40ea75a87b12a359742725",
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
            "chain_status": "verified"
           },
           {
-           "time_utc": "2026-12-17T15:19:53.061Z",
+           "time_utc": "2026-12-17T16:03:33.067Z",
            "seq": 19,
            "kind": "approval_requested",
            "agent": "",
@@ -3802,9 +3818,9 @@
            "amount": "0.25",
            "usd_value": 0.25,
            "tx_hash": "",
-           "approved_by": "requested 5100C0AEA4CEC135",
-           "policy_rules": "owner requires approval for non-micro spends | session SE0AB8F403A189BA6 does not cover this payment: session SE0AB8F403A189BA6 is used up",
-           "entry_hash": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1",
+           "approved_by": "requested 16E6B9175DA6E350",
+           "policy_rules": "owner requires approval for non-micro spends | session S5F85D1398C90B37E does not cover this payment: session S5F85D1398C90B37E is used up",
+           "entry_hash": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c",
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
@@ -3847,32 +3863,32 @@
           ]
          },
          "footer": {
-          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1 at entry 19, or a later head whose chain still holds every entry hash listed here",
-          "head_hash": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1"
+          "verify": "run `leeway-mcp ledger verify` (or the MCP tool verify_ledger) where the ledger lives: it must report ok with head 778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c at entry 19, or a later head whose chain still holds every entry hash listed here",
+          "head_hash": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c"
          }
         }
        },
        "lines": [
         "rows: 19",
-        "#1 spend $0.02 weather.example (policy) efc2ee996fa0151c",
-        "#2 spend $0.03 weather.example (policy) 65bf7feb021929a3",
-        "#3 spend $0.05 weather.example (policy) 6c9907d648186dc0",
-        "#4 approval_requested $4 data.example (requested 41F7D02764A21E12) 70651d2980a8603d",
-        "#5 approval_decided data.example (denied 41F7D02764A21E12 by cli) 446003e433fb10b8",
-        "#6 policy_denied $0.05 drain.example (denied) d1a2b9dbca827cc9",
-        "#7 approval_requested $0.25 news.example (requested DCF492EB5CB8C876) bea6b093c1ea2a5b",
-        "#8 session_started (session SE0AB8F403A189BA6) bc14b6ce2b5b3931",
-        "#9 spend $0.25 news.example (session:SE0AB8F403A189BA6) 1892b046487b2683",
-        "#10 spend $0.25 news.example (session:SE0AB8F403A189BA6) 4ae00a3bddb0972d",
-        "#11 spend $0.25 news.example (session:SE0AB8F403A189BA6) 1f7ebdc65c38dad5",
-        "#12 spend $0.25 news.example (session:SE0AB8F403A189BA6) 4959ec99e374c2c1",
-        "#13 spend $0.25 news.example (session:SE0AB8F403A189BA6) bff6bb591a188e61",
-        "#14 spend $0.25 news.example (session:SE0AB8F403A189BA6) 960c1403867d90ec",
-        "#15 spend $0.25 news.example (session:SE0AB8F403A189BA6) c184d0b564838e65",
-        "#16 spend $0.25 news.example (session:SE0AB8F403A189BA6) 88f9e9b763e97ba8",
-        "#17 spend $0.25 news.example (session:SE0AB8F403A189BA6) e32b4c93e9d9f12f",
-        "#18 spend $0.25 news.example (session:SE0AB8F403A189BA6) b8c476ec2d68142d",
-        "#19 approval_requested $0.25 news.example (requested 5100C0AEA4CEC135) f5e8394c83a371e9"
+        "#1 spend $0.02 weather.example (policy) 1fbe71d78e4f06b7",
+        "#2 spend $0.03 weather.example (policy) 6c21ca2fa8a039bc",
+        "#3 spend $0.05 weather.example (policy) c6d809ce7ea7fdd1",
+        "#4 approval_requested $4 data.example (requested 7061F8438E31701D) f38ff229662fb9c1",
+        "#5 approval_decided data.example (denied 7061F8438E31701D by cli) 30eb08d421df65f5",
+        "#6 policy_denied $0.05 drain.example (denied) 2bdc57f05e5dd83d",
+        "#7 approval_requested $0.25 news.example (requested 7852FF9D12C1CE21) e6a04a1afc932203",
+        "#8 session_started (session S5F85D1398C90B37E) cedaaf8fe5566ce3",
+        "#9 spend $0.25 news.example (session:S5F85D1398C90B37E) 9646d4a63afa7658",
+        "#10 spend $0.25 news.example (session:S5F85D1398C90B37E) 293bb64e5388e978",
+        "#11 spend $0.25 news.example (session:S5F85D1398C90B37E) 2a6a7c6f788a49c2",
+        "#12 spend $0.25 news.example (session:S5F85D1398C90B37E) 7c3a03992efe38c2",
+        "#13 spend $0.25 news.example (session:S5F85D1398C90B37E) 2819bd92c3f61d79",
+        "#14 spend $0.25 news.example (session:S5F85D1398C90B37E) f04d4d4b11d59ae5",
+        "#15 spend $0.25 news.example (session:S5F85D1398C90B37E) bae1d71d6ba3538f",
+        "#16 spend $0.25 news.example (session:S5F85D1398C90B37E) 19e858dcf9b90ccd",
+        "#17 spend $0.25 news.example (session:S5F85D1398C90B37E) e6aa21213c9d42db",
+        "#18 spend $0.25 news.example (session:S5F85D1398C90B37E) 391e0d26fd35fa43",
+        "#19 approval_requested $0.25 news.example (requested 16E6B9175DA6E350) 778369958afe184e"
        ]
       },
       {
@@ -3886,21 +3902,21 @@
     "verify": {
      "ok": true,
      "entries": 19,
-     "head": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1",
-     "file": "/tmp/leeway-try-9jRcUy/ledger.jsonl",
+     "head": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c",
+     "file": "/tmp/leeway-try-f004Hz/ledger.jsonl",
      "chain_ok": true,
      "rewind": {
       "rewound": false
      },
      "head_marker": {
       "seq": 19,
-      "hash": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1",
-      "at": "2026-12-17T15:19:53.061Z"
+      "hash": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c",
+      "at": "2026-12-17T16:03:33.067Z"
      }
     },
     "rows": [
      {
-      "time_utc": "2026-12-17T15:19:52.847Z",
+      "time_utc": "2026-12-17T16:03:32.883Z",
       "seq": 1,
       "kind": "spend",
       "agent": "",
@@ -3913,14 +3929,14 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "efc2ee996fa0151c705575fb00e577683c2d6343b0891cb9439f8d43c83558b9",
+      "entry_hash": "1fbe71d78e4f06b790b3aff34cfcb45de2f8dd858893e28a8c2130adaf3efae3",
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.879Z",
+      "time_utc": "2026-12-17T16:03:32.911Z",
       "seq": 2,
       "kind": "spend",
       "agent": "",
@@ -3933,14 +3949,14 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "65bf7feb021929a30862da1ca3d8455e138d8809ec61b63a30285efc85edae83",
+      "entry_hash": "6c21ca2fa8a039bcc808cf7c442fcc24326ddcd28fc51a05ef49f65d460e358b",
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.896Z",
+      "time_utc": "2026-12-17T16:03:32.920Z",
       "seq": 3,
       "kind": "spend",
       "agent": "",
@@ -3953,14 +3969,14 @@
       "tx_hash": "",
       "approved_by": "policy",
       "policy_rules": "",
-      "entry_hash": "6c9907d648186dc0c8d3b995533e1974ceff453ed7786ec7a7ebee86891f8848",
+      "entry_hash": "c6d809ce7ea7fdd1d82892e090a915bcfd5f636c8e0f182e33a31192922b285a",
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.908Z",
+      "time_utc": "2026-12-17T16:03:32.930Z",
       "seq": 4,
       "kind": "approval_requested",
       "agent": "",
@@ -3971,16 +3987,16 @@
       "amount": "4",
       "usd_value": 4,
       "tx_hash": "",
-      "approved_by": "requested 41F7D02764A21E12",
+      "approved_by": "requested 7061F8438E31701D",
       "policy_rules": "above per-transaction limit of $2",
-      "entry_hash": "70651d2980a8603dc32433b177369496b1ef7f92f0e04866187c433685875acd",
+      "entry_hash": "f38ff229662fb9c15614244379f45f11b7a6015172861a7b6070853bdf5fba09",
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.917Z",
+      "time_utc": "2026-12-17T16:03:32.937Z",
       "seq": 5,
       "kind": "approval_decided",
       "agent": "",
@@ -3991,16 +4007,16 @@
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "denied 41F7D02764A21E12 by cli",
+      "approved_by": "denied 7061F8438E31701D by cli",
       "policy_rules": "",
-      "entry_hash": "446003e433fb10b88ec476445ed0625bfbc91302e4ba3892ad0a242813ceeb32",
+      "entry_hash": "30eb08d421df65f5b6a592a3f4931aa1c564bedac7a002b3a90c41c7590c9120",
       "decision": "denied",
       "approval_method": "owner-cli",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.926Z",
+      "time_utc": "2026-12-17T16:03:32.946Z",
       "seq": 6,
       "kind": "policy_denied",
       "agent": "",
@@ -4013,14 +4029,14 @@
       "tx_hash": "",
       "approved_by": "denied",
       "policy_rules": "drain.example is on the denylist",
-      "entry_hash": "d1a2b9dbca827cc9565dc182822f1195ad2ff542c16d420d44f49f7af2965385",
+      "entry_hash": "2bdc57f05e5dd83dd92f00b02ecab3e076c5e84c4845446b4be727f40ce129a8",
       "decision": "denied",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.947Z",
+      "time_utc": "2026-12-17T16:03:32.965Z",
       "seq": 7,
       "kind": "approval_requested",
       "agent": "",
@@ -4031,16 +4047,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "requested DCF492EB5CB8C876",
+      "approved_by": "requested 7852FF9D12C1CE21",
       "policy_rules": "owner requires approval for non-micro spends",
-      "entry_hash": "bea6b093c1ea2a5b58b9c5f1296ada8d6c56de3f202c9202e3a9b80bf42ecfea",
+      "entry_hash": "e6a04a1afc9322034c5ca6f48443bb4749386d606864ccd7c239df6a3b86d24f",
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.950Z",
+      "time_utc": "2026-12-17T16:03:32.968Z",
       "seq": 8,
       "kind": "session_started",
       "agent": "",
@@ -4051,16 +4067,16 @@
       "amount": "",
       "usd_value": "",
       "tx_hash": "",
-      "approved_by": "session SE0AB8F403A189BA6",
+      "approved_by": "session S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "bc14b6ce2b5b393173a10c15206ad6a5c0f3eec3f2ed723769c25f46a341f6e9",
+      "entry_hash": "cedaaf8fe5566ce37ff67117b9398226ad38a61cfa5aeb37970f4c3a7838cb96",
       "decision": "",
       "approval_method": "",
       "screening": "",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.961Z",
+      "time_utc": "2026-12-17T16:03:32.979Z",
       "seq": 9,
       "kind": "spend",
       "agent": "",
@@ -4071,16 +4087,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "1892b046487b2683cf3fb3c21e846f9851b2f0f000185524e283d2a8c3c10ab0",
+      "entry_hash": "9646d4a63afa76584f391cb89f7b44d007987bafbc692cc906b23b47c76d4b0f",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.971Z",
+      "time_utc": "2026-12-17T16:03:32.988Z",
       "seq": 10,
       "kind": "spend",
       "agent": "",
@@ -4091,16 +4107,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "4ae00a3bddb0972d226c7b5c76e2f0fbc9ee348620b798f1d38f8c303b2bfe7f",
+      "entry_hash": "293bb64e5388e9786e2b575fc2b4d8d2e3e78debe512cabe02984558f30bbe2f",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.982Z",
+      "time_utc": "2026-12-17T16:03:32.997Z",
       "seq": 11,
       "kind": "spend",
       "agent": "",
@@ -4111,16 +4127,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "1f7ebdc65c38dad5395c45d031bd9e52eede9402b37a25182dd97f9075915423",
+      "entry_hash": "2a6a7c6f788a49c2560aaceb882c15930de72f3c715398c81bb0f8d48b02772b",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:52.991Z",
+      "time_utc": "2026-12-17T16:03:33.005Z",
       "seq": 12,
       "kind": "spend",
       "agent": "",
@@ -4131,16 +4147,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "4959ec99e374c2c1a53cbe8e316bb6c0c87009fa1af72b6c57828a8b0cf2a66a",
+      "entry_hash": "7c3a03992efe38c21fee8fec3df307b47c8d1a53ea96253c76c7351b3c257e57",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:53.000Z",
+      "time_utc": "2026-12-17T16:03:33.014Z",
       "seq": 13,
       "kind": "spend",
       "agent": "",
@@ -4151,16 +4167,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "bff6bb591a188e61d9b861e4c9d2f90a43b37664bb5373f3156065128316de7d",
+      "entry_hash": "2819bd92c3f61d79551ac8ae7b38f20e20721fcae913e795e3141498b7be1eec",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:53.008Z",
+      "time_utc": "2026-12-17T16:03:33.022Z",
       "seq": 14,
       "kind": "spend",
       "agent": "",
@@ -4171,16 +4187,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "960c1403867d90eccddc3af5d8fc8986d73dae48bbf6f928916e9fe23ae825ad",
+      "entry_hash": "f04d4d4b11d59ae58f1ca612065c033c68aa5e41d14354957ad9148ec48a80e1",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:53.019Z",
+      "time_utc": "2026-12-17T16:03:33.031Z",
       "seq": 15,
       "kind": "spend",
       "agent": "",
@@ -4191,16 +4207,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "c184d0b564838e65cd94e34e3fc6d53e8cde569a8df1e2f76ddfcbcb8506f9ef",
+      "entry_hash": "bae1d71d6ba3538f7fdea25ae5c7d66b95a287abaa0016bbb2a24875f81a8092",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:53.031Z",
+      "time_utc": "2026-12-17T16:03:33.038Z",
       "seq": 16,
       "kind": "spend",
       "agent": "",
@@ -4211,16 +4227,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "88f9e9b763e97ba8da9043d0f20ac8480214e37ee786be7006f493da4a7eb360",
+      "entry_hash": "19e858dcf9b90ccde5342520c617a3e8230d366d26540c8a5e75358f6e8a7a69",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:53.041Z",
+      "time_utc": "2026-12-17T16:03:33.047Z",
       "seq": 17,
       "kind": "spend",
       "agent": "",
@@ -4231,16 +4247,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "e32b4c93e9d9f12f25b4cc7f0bd7238ead1dde6af38ff7de7a664a44dc01701d",
+      "entry_hash": "e6aa21213c9d42db185ee5aa64fd649c2dd9708ba3088e9ba3579fc74ebf6dbf",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:53.050Z",
+      "time_utc": "2026-12-17T16:03:33.059Z",
       "seq": 18,
       "kind": "spend",
       "agent": "",
@@ -4251,16 +4267,16 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "session:SE0AB8F403A189BA6",
+      "approved_by": "session:S5F85D1398C90B37E",
       "policy_rules": "",
-      "entry_hash": "b8c476ec2d68142d4927ccd6dae80e29dddde4a9f507c29500e75678effbb592",
+      "entry_hash": "391e0d26fd35fa435829fcff3eb7d39408912d7b3f40ea75a87b12a359742725",
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
       "chain_status": "verified"
      },
      {
-      "time_utc": "2026-12-17T15:19:53.061Z",
+      "time_utc": "2026-12-17T16:03:33.067Z",
       "seq": 19,
       "kind": "approval_requested",
       "agent": "",
@@ -4271,9 +4287,9 @@
       "amount": "0.25",
       "usd_value": 0.25,
       "tx_hash": "",
-      "approved_by": "requested 5100C0AEA4CEC135",
-      "policy_rules": "owner requires approval for non-micro spends | session SE0AB8F403A189BA6 does not cover this payment: session SE0AB8F403A189BA6 is used up",
-      "entry_hash": "f5e8394c83a371e9db024a0adc3801d6b9d5f883f5fcb2df2a4322108f3676e1",
+      "approved_by": "requested 16E6B9175DA6E350",
+      "policy_rules": "owner requires approval for non-micro spends | session S5F85D1398C90B37E does not cover this payment: session S5F85D1398C90B37E is used up",
+      "entry_hash": "778369958afe184ea7522bc335c9d920f9a7d85468d31333ddd16ec20b75e55c",
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
@@ -4288,11 +4304,11 @@
     "refused": []
    },
    "state": {
-    "dir": "/tmp/leeway-try-9jRcUy",
+    "dir": "/tmp/leeway-try-f004Hz",
     "kept": false,
     "removed": true
    },
-   "elapsed_ms": 293
+   "elapsed_ms": 266
   }
  }
 }

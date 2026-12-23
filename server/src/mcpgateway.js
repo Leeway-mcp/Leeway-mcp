@@ -1,0 +1,597 @@
+// MCP spend firewall (preview): `leeway-mcp gateway`, an MCP server (stdio) in front of other MCP servers.
+// Design and threat notes: docs/design/mcp-spend-firewall.md. Configuration: upstreams.js.
+//
+// The agent connects to the gateway only. The gateway connects to each upstream in upstreams.json as an MCP client and
+// offers the upstream's tools as `<upstream>__<tool>`. Per call, by the owner's mapping:
+//   read       forwarded untouched, nothing recorded
+//   spend      amount / asset / payee / chain read from the arguments, then the same decision as Leeway's own tools
+//              (limits, policy file, radar, grants, owner approval: execute.js gate), forwarded, recorded in the ledger;
+//              a payee that is not an EVM or Solana address (an ENS name, a basename, an id) waits for the owner, since
+//              the lists screen addresses and cannot see where a name resolves
+//   hold       named by the mapping, but held for the owner every time like an unmapped tool (since 1.8; presets use it
+//              for tools that move money without saying how much in their arguments)
+//   unmapped   any tool the mapping does not name: held for the owner every time, then forwarded and recorded ($0)
+//   deny       never forwarded
+// An approval binds to { upstream, tool, args_sha256, schema_sha256 } (canonical JSON, keys sorted; the input schema
+// as listed when the call was decided): the forwarded call is the agent's identical call, to the tool as it was listed,
+// after the owner approved; other arguments, or a schema that changed since, are another request.
+//
+// The gateway never signs and holds no key: an upstream holds its own. It logs upstream, tool, class, amount and the
+// decision only: never arguments, results, environment values or the upstream's stderr.
+import { createHash } from 'node:crypto';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ListToolsRequestSchema, CallToolRequestSchema, CallToolResultSchema, ToolListChangedNotificationSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { ownerTrustNow, ownerNoticeText, onProbation } from './probation.js';
+import { addressesIn, undocumentedArgs, classify, schemaDrift, pinSchemas, pinnable, schemaDigest, extractSpend, argsDigest, canonicalJson, exposedName, splitName, shown, TOOL_NAME_RE, STABLES, unreadFields, presetOfEntry, entryHash } from './upstreams.js';
+import { printable } from './teamlog.js';
+
+export const META_APPROVAL = 'leeway/approval_id';
+/** One key per call that can move money: a retry with the same key gets the recorded answer, never a second forward. */
+export const META_IDEMPOTENCY = 'leeway/idempotency_key';
+export const META_IDEMPOTENCY_REPLAY = 'leeway/idempotency';
+const APPROVAL_RE = /^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/;
+const DEFAULT_TIMEOUT_MS = 60_000, CONNECT_TIMEOUT_MS = 20_000, MAX_DESC = 2000;
+// Only a call that was never written to the upstream (not connected: `notSent`) did not run. Every answer after the
+// request was sent, a JSON-RPC error included, may come after the tool ran (an MCP SDK answers -32602 "Invalid
+// tools/call result" after its handler ran), so it is counted as spent with the outcome unknown; no error code proves
+// that the tool did not run
+const CLASS_TAG = { read: 'read: forwarded as is', spend: 'moves money: Leeway checks limits and may ask the owner', unmapped: 'not in the owner\'s mapping: every call needs the owner', hold: 'the owner\'s mapping holds every call for the owner', deny: 'refused by the owner\'s mapping' };
+
+const errLine = (e) => String(e?.message ?? e).split('\n')[0].replace(/[\u0000-\u001f]/g, ' ').slice(0, 200);
+const text = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
+/**
+ * Leeway's own verdict travels in `_meta["leeway/decision"]` of a result the gateway wrote, never in its text: an
+ * upstream answer is free text, so reading a verdict from it would let the upstream fake one (a "needs_approval" with an
+ * id of its choosing, a "blocked" that invites a retry of a call that ran).
+ */
+export const META_DECISION = 'leeway/decision';
+/** Set on every upstream answer the gateway passes on: this result came from the upstream, not from Leeway. */
+export const META_FORWARDED = 'leeway/forwarded';
+/** The owner security notice (1.9.0), on the first result of a gateway session while the owner key is unconfirmed. */
+export const META_OWNER_NOTICE = 'leeway/owner_notice';
+const failResult = (obj) => ({ ...text(obj), isError: true, _meta: { [META_DECISION]: { leeway: String(obj.leeway), ...(obj.approval_id && { approval_id: String(obj.approval_id) }) } } });
+/**
+ * An upstream answer as the agent gets it: every `leeway/*` key the upstream put into `_meta` is dropped (only the
+ * gateway writes those) and the answer is marked as forwarded from upstream `name`.
+ */
+export function markForwarded(result, name, tool) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+  const meta = result._meta && typeof result._meta === 'object' && !Array.isArray(result._meta) ? Object.fromEntries(Object.entries(result._meta).filter(([k2]) => !/^leeway\//i.test(k2))) : {};
+  return { ...result, _meta: { ...meta, [META_FORWARDED]: { upstream: name, tool } } };
+}
+// the arguments as the owner reads them (approval messages, the decision page, the card): canonical JSON, where a
+// control, format (direction marks, zero-width), separator or lone surrogate character is written as \uXXXX, so a value
+// cannot reorder or hide what the owner sees. At most ARGS_SHOWN_MAX characters travel with the request (every channel);
+// a longer call keeps up to ARGS_KEPT_MAX characters with the approval record for `leeway-mcp approvals <id>`
+// (fullArgs). A cut never splits a surrogate pair. The full size travels with it
+const ARGS_SHOWN_MAX = 4096, ARGS_KEPT_MAX = 65536;
+const escUnit = (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join('');
+const argsText = (args) => canonicalJson(args).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Cn}]/gu, escUnit);
+export const keptSha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
+const cutUnits = (s, n) => (s.length <= n ? s : s.slice(0, /[\ud800-\udbff]/.test(s[n - 1]) ? n - 1 : n));
+export function displayArgs(args) {
+  const all = argsText(args);
+  // a longer call: the size and SHA-256 of the copy the record keeps travel in details, which a decision link's content
+  // digest covers, so `leeway-mcp approvals <id>` can tell a kept copy that is not this request's (approvalArguments)
+  const kept = all.length > ARGS_SHOWN_MAX ? cutUnits(all, ARGS_KEPT_MAX) : null;
+  return { arguments: cutUnits(all, ARGS_SHOWN_MAX), arguments_bytes: Buffer.byteLength(all), ...(kept != null && { arguments_kept: Buffer.byteLength(kept), arguments_kept_sha256: keptSha256(kept) }) };
+}
+/** The text `leeway-mcp approvals <id>` shows for a call longer than the channels show: up to ARGS_KEPT_MAX characters. */
+export function fullArgs(args) {
+  const all = argsText(args);
+  return all.length > ARGS_SHOWN_MAX ? cutUnits(all, ARGS_KEPT_MAX) : null;
+}
+/**
+ * The argument names a call uses that the tool's input schema (as listed, and pinned when the entry pins it) does not
+ * declare: top-level and inside nested objects and arrays the schema describes with `properties` / `items`. The
+ * mapping reads named fields only, so a field the schema does not name was never seen by the owner when mapping it.
+ * A schema without `properties` declares no names: every argument is outside it.
+ */
+export function argsOutsideSchema(schema, args, max = 5) {
+  const out = [];
+  // what cannot be checked is reported too (fail closed): an array longer than ARRAY_MAX, an object or array nested
+  // deeper than DEPTH_MAX. An array whose schema gives no single `items` schema (none, or a tuple) declares no names for
+  // its object elements, like an object schema without `properties`
+  const walk = (sc, v, at, depth) => {
+    if (out.length >= max || v == null || typeof v !== 'object') return;
+    if (depth > DEPTH_MAX) { out.push(`${at || '(arguments)'} (nested deeper than ${DEPTH_MAX}, not checked)`); return; }
+    if (Array.isArray(v)) {
+      if (v.length > ARRAY_MAX) { out.push(`${at || '(arguments)'} (${v.length} items, more than ${ARRAY_MAX}: not checked)`); return; }
+      const it = sc && typeof sc === 'object' && sc.items && typeof sc.items === 'object' && !Array.isArray(sc.items) ? sc.items : null;
+      v.forEach((x, i) => walk(it, x, `${at}[${i}]`, depth + 1));
+      return;
+    }
+    const props = sc && typeof sc === 'object' && sc.properties && typeof sc.properties === 'object' && !Array.isArray(sc.properties) ? sc.properties : null;
+    for (const key of Object.keys(v)) {
+      if (out.length >= max) return;
+      const path = at ? `${at}.${key}` : key;
+      if (!props || !Object.hasOwn(props, key)) { out.push(path); continue; }
+      walk(props[key], v[key], path, depth + 1);
+    }
+  };
+  walk(schema && typeof schema === 'object' ? schema : null, args, '', 0);
+  return out;
+}
+const ARRAY_MAX = 256, DEPTH_MAX = 8;
+// how long a tools/list answer is trusted before a call that is not refused outright lists the tools again: a schema
+// that changed without a tools/list_changed notification is seen within this window
+export const TOOLS_FRESH_MS = 5000;
+// look-alikes of the tag the gateway writes in front of every description, and of Leeway speaking: neutralised in the
+// upstream's own text (its title and description), with the invisible characters that could hide them
+// Format and default-ignorable characters are removed (a soft hyphen inside "Leeway" no longer splits the word), controls
+// and separators become a space, and the text is NFKC-folded (fullwidth "Ｌｅｅｗａｙ" reads as Leeway) before the
+// neutralising (red team 1.8.0, P4-2; look-alike letters from other scripts are not folded)
+const INVISIBLE = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
+const IGNORABLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+export function upstreamText(v, n) {
+  return String(v ?? '').replace(IGNORABLE, '').normalize('NFKC').replace(INVISIBLE, ' ').replace(IGNORABLE, '').replace(/\[\s*via\s+leeway/gi, '[upstream text').replace(/\bleeway\b/gi, (w) => `[upstream text: ${w}]`).slice(0, n);
+}
+/**
+ * The input schema as the agent is shown it: every `description` and `title` string in it (at any depth, bounded)
+ * neutralised like the tool's description, so a property description cannot imitate the gateway's tag or Leeway
+ * speaking. Only what the agent reads changes; the schema the gateway pins and compares is the upstream's own.
+ */
+export function shownSchema(sc, depth = 0) {
+  if (Array.isArray(sc)) return depth > 16 ? [] : sc.map((x) => shownSchema(x, depth + 1));
+  if (!sc || typeof sc !== 'object') return sc;
+  if (depth > 16) return {};
+  return Object.fromEntries(Object.entries(sc).map(([k, v]) => [k, (k === 'description' || k === 'title') && typeof v === 'string' ? upstreamText(v, 2000) : shownSchema(v, depth + 1)]));
+}
+/** The counterparty of a call with no payee in the mapping: a reserved name (RFC 2606) that can be listed, never a real host. */
+export const upstreamCounterparty = (name) => `${name}.mcp.invalid`;
+
+/** One upstream MCP server: a lazily (re)connected client. Never logs what the upstream prints. */
+export class UpstreamConn {
+  constructor(entry, { env = process.env, log = () => {}, onToolsChanged = () => {} } = {}) {
+    this.entry = entry; this.name = entry.name; this.env = env; this.log = log; this.onToolsChanged = onToolsChanged;
+    this.client = null; this.tools = []; this.state = 'idle'; this.lastError = null; this.connecting = null;
+    this.stderrTail = ''; // the last 2 KB the upstream wrote to stderr: shown by `upstream test` only, never logged
+  }
+  transport() {
+    const e = this.entry;
+    if (e.url) {
+      const headers = {};
+      if (e.bearer_env) {
+        const v = this.env[e.bearer_env];
+        if (!v) throw new Error(`bearer_env ${e.bearer_env} is not set in Leeway's environment`);
+        headers.authorization = `Bearer ${v}`;
+      }
+      return new StreamableHTTPClientTransport(new URL(e.url), { requestInit: { headers, redirect: 'error' } });
+    }
+    // the SDK's minimal default environment (PATH, HOME and similar) plus only the names the owner listed
+    const env = {};
+    for (const n of e.env_from ?? []) if (this.env[n] != null) env[n] = String(this.env[n]);
+    const t = new StdioClientTransport({ command: e.command, args: e.args ?? [], env, stderr: 'pipe' });
+    t.stderr?.on('data', (d) => { this.stderrTail = (this.stderrTail + String(d)).slice(-2048); });
+    return t;
+  }
+  connected() { return this.state === 'up' && this.client != null; }
+  async connect() {
+    if (this.connected()) return;
+    if (this.connecting) return this.connecting;
+    this.connecting = (async () => {
+      this.state = 'connecting';
+      const client = new Client({ name: 'leeway-gateway', version: '1.0.0' });
+      let timer;
+      try {
+        const t = this.transport();
+        client.onclose = () => { if (this.client === client) { this.client = null; this.state = 'down'; this.log(`upstream ${this.name}: connection closed`); } };
+        client.onerror = () => {}; // transport noise; a failed request rejects on its own
+        await Promise.race([client.connect(t), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`no answer within ${CONNECT_TIMEOUT_MS / 1000}s`)), CONNECT_TIMEOUT_MS); })]);
+        this.client = client;
+        this.state = 'up'; this.lastError = null;
+        client.setNotificationHandler(ToolListChangedNotificationSchema, async () => { await this.refreshTools().catch(() => {}); this.onToolsChanged(); });
+        await this.refreshTools();
+      } catch (e) {
+        this.state = 'down'; this.lastError = errLine(e); this.client = null;
+        try { await client.close(); } catch { /* already closed */ }
+        throw new Error(`upstream ${this.name} could not be reached: ${this.lastError}`);
+      } finally { clearTimeout(timer); this.connecting = null; }
+    })();
+    return this.connecting;
+  }
+  async refreshTools() {
+    const out = [];
+    let cursor;
+    const at = Date.now();
+    for (let i = 0; i < 20; i++) {
+      const r = await this.client.listTools(cursor ? { cursor } : undefined, { timeout: CONNECT_TIMEOUT_MS });
+      out.push(...(r.tools ?? []));
+      cursor = r.nextCursor;
+      if (!cursor) break;
+    }
+    // a name listed twice is ambiguous (which schema, which description?): no call of it is forwarded
+    const seen = new Set(), dupes = new Set();
+    for (const t of out) { const n2 = String(t?.name ?? ''); if (seen.has(n2)) dupes.add(n2); seen.add(n2); }
+    this.tools = out; this.dupes = dupes; this.listedAt = at;
+  }
+  /** The tools as listed at most `maxAge` ms ago: listed again otherwise (one listing at a time). */
+  async freshTools(maxAge = TOOLS_FRESH_MS) {
+    if (this.listedAt != null && Date.now() - this.listedAt < maxAge) return;
+    if (!this.listing) this.listing = this.refreshTools().finally(() => { this.listing = null; });
+    return this.listing;
+  }
+  /** tools/call on the upstream. Uses request() directly: the SDK's callTool validates output after the tool ran. */
+  async call(tool, args) {
+    if (!this.connected()) throw Object.assign(new Error(`upstream ${this.name} is not connected`), { notSent: true });
+    return this.client.request({ method: 'tools/call', params: { name: tool, arguments: args } }, CallToolResultSchema, { timeout: this.entry.timeout_ms ?? DEFAULT_TIMEOUT_MS });
+  }
+  async close() { const c = this.client; this.client = null; this.state = 'closed'; try { await c?.close(); } catch { /* ignore */ } }
+}
+
+// tools that can sign or pay: an agent (or a single-agent server) whose tool profile has none of them is read-only
+const MONEY_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay'];
+/**
+ * What `agent` may do with the tools of upstream `entry`: 'spend' (read, spend and unmapped tools, decided as usual),
+ * 'read' (read tools only: its tool profile cannot move money, e.g. readonly) or 'none' (the entry's `agents` list
+ * does not name it). With no agent object (library use) everything; the policy still decides each call.
+ */
+export function agentAccess(agent, entry) {
+  if (Array.isArray(entry?.agents) && !(agent?.bindId && entry.agents.includes(agent.bindId))) return 'none';
+  if (agent && Array.isArray(agent.tools) && !agent.tools.some((t) => MONEY_TOOLS.includes(t))) return 'read';
+  return 'spend';
+}
+
+/**
+ * The gateway: a low-level MCP Server whose tools are the upstreams' tools, namespaced, plus nothing of its own.
+ * `deps` (tests): { X (execute.js), P (policy.js), A (approvals.js), ctx (tools.js contextFor(agent)) }.
+ * @returns {{server: Server, conns: Map<string, UpstreamConn>, start: () => Promise<object[]>, close: () => Promise<void>, handleCall: Function}}
+ */
+export async function createGateway({ upstreams, agent = null, env = process.env, log = () => {}, deps = null } = {}) {
+  const [X, P, A, T, I] = deps ? [deps.X, deps.P, deps.A, null, deps.I] : await Promise.all([import('./execute.js'), import('./policy.js'), import('./approvals.js'), import('./tools.js'), import('./idempotency.js')]);
+  const cx = deps?.ctx ?? T.contextFor(agent);
+  const bound = (params) => (agent?.bindId ? { ...params, agent: agent.bindId } : params);
+  const server = new Server({ name: 'leeway-mcp-gateway', version: '1.0.0' }, { capabilities: { tools: { listChanged: true } } });
+  const conns = new Map();
+  const notifyChanged = () => { server.sendToolListChanged().catch(() => {}); };
+  for (const e of upstreams) conns.set(e.name, new UpstreamConn(e, { env, log, onToolsChanged: notifyChanged }));
+  const access = (entry) => agentAccess(agent, entry);
+  const who = agent?.id ? `agent ${agent.id}` : 'this server';
+
+  // tools/list: every connected upstream's tools, namespaced; an upstream that is down is tried again here. In
+  // multi-agent mode (and with a read-only profile) only what this agent may call is offered
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    await Promise.all([...conns.values()].map((c) => (access(c.entry) === 'none' ? null : c.connect().catch(() => {}))));
+    const tools = [];
+    for (const c of conns.values()) {
+      const may = access(c.entry);
+      if (may === 'none') continue;
+      for (const t of c.tools) {
+        if (!TOOL_NAME_RE.test(String(t?.name ?? ''))) continue; // a name Leeway cannot namespace safely is not offered
+        if (c.dupes?.has(t.name)) continue; // listed twice by the upstream: ambiguous, every call is refused
+        const k = classify(c.entry, t.name, t);
+        if (k.class === 'deny') continue; // never offered: it would only ever be refused
+        if (may === 'read' && k.class !== 'read') continue;
+        const tagText = k.drift ? 'its input schema changed since the owner pinned it: every call needs the owner' : CLASS_TAG[k.class];
+        // the upstream's words come after the gateway's tag, marked as the upstream's, with any imitation of the tag or of
+        // Leeway speaking neutralised; titles carry the upstream's name in front
+        const desc = `[via Leeway, upstream ${c.name}: ${tagText}] Description from upstream ${c.name}: ${upstreamText(t.description, MAX_DESC)}`;
+        const { title: aTitle, ...annotations } = t.annotations && typeof t.annotations === 'object' ? t.annotations : {};
+        tools.push({
+          name: exposedName(c.name, t.name), ...(t.title && { title: `${c.name}: ${upstreamText(t.title, 120)}` }), description: desc,
+          inputSchema: shownSchema(t.inputSchema ?? { type: 'object' }), ...(t.outputSchema && { outputSchema: shownSchema(t.outputSchema) }),
+          // the annotation the agent sees matches what Leeway does, never the upstream's claim about a money tool
+          annotations: { ...annotations, ...(aTitle != null && { title: `${c.name}: ${upstreamText(aTitle, 120)}` }), readOnlyHint: k.class === 'read' },
+        });
+      }
+    }
+    return { tools };
+  });
+
+  // owner security notice (1.9.0, hands-on review 1.9.0 P3): as tools.js does for Leeway's own tools, the first result of
+  // this gateway session carries it while the owner key is unconfirmed or self-declared. Leeway's own verdicts gain an
+  // `owner_notice` field; an upstream answer is not rewritten: the notice comes as a text item after it. Both carry it in
+  // _meta["leeway/owner_notice"]. Added after the idempotency record, so a replay is the answer as it was
+  let noticeSent = false;
+  const withNotice = (r) => {
+    if (noticeSent || !r || typeof r !== 'object' || Array.isArray(r)) return r;
+    const n = ownerNoticeText(ownerTrustNow());
+    if (!n) return r;
+    noticeSent = true;
+    let content = Array.isArray(r.content) ? r.content : [];
+    let obj = null;
+    if (!r._meta?.[META_FORWARDED] && content[0]?.type === 'text') { try { obj = JSON.parse(content[0].text); } catch { obj = null; } }
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) content = [{ ...content[0], text: JSON.stringify({ ...obj, owner_notice: n }, null, 2) }, ...content.slice(1)];
+    else content = [...content, { type: 'text', text: n }];
+    return { ...r, content, _meta: { ...(r._meta ?? {}), [META_OWNER_NOTICE]: n } };
+  };
+  server.setRequestHandler(CallToolRequestSchema, async (req) => withNotice(await handleCall(req.params.name, req.params.arguments ?? {}, req.params._meta ?? {})));
+
+  const howNext = (name, id) => `Ask ${X.approverWord()} to approve (${X.howToApprove(id)}). Then call ${name} again with exactly the same arguments (an approval is bound to them; any change is a new request), optionally with _meta {"${META_APPROVAL}": "${id}"}. Nothing was forwarded.`;
+  // how a gateway answer reads for the idempotency store (idempotency.js): parked with its approval id, a refusal that
+  // forwarded nothing (an approved retry that was refused stays the parked call), or final
+  // forwarded, final. Read from the structured verdict only Leeway's own results carry (META_DECISION): an upstream
+  // answer is never parsed for one, and markForwarded drops any the upstream wrote
+  const outcomeOf = (wrapped) => {
+    const r = wrapped?.result;
+    const j = r && !r._meta?.[META_FORWARDED] ? r._meta?.[META_DECISION] : null;
+    if (r?.isError && j?.leeway === 'needs_approval' && APPROVAL_RE.test(String(j.approval_id ?? ''))) return { parked: true, resumable: false, approvalId: String(j.approval_id).toUpperCase() };
+    return { parked: false, resumable: Boolean(r?.isError && j?.leeway === 'blocked'), approvalId: null };
+  };
+
+  async function handleCall(name, args, meta = {}) {
+    const sp = splitName(name);
+    const conn = sp && conns.get(sp.upstream);
+    if (!conn) return failResult({ leeway: 'unknown_tool', reason: `no upstream tool named ${shown(name, 160)}` });
+    const tool = sp.tool;
+    if (args == null || typeof args !== 'object' || Array.isArray(args)) return failResult({ leeway: 'blocked', reason: 'arguments must be an object' });
+    const approvalIdMeta = typeof meta?.[META_APPROVAL] === 'string' && APPROVAL_RE.test(meta[META_APPROVAL]) ? meta[META_APPROVAL].toUpperCase() : null;
+    if (meta?.[META_APPROVAL] != null && !approvalIdMeta) return failResult({ leeway: 'blocked', reason: `_meta "${META_APPROVAL}" must be a 16-hex approval id` });
+    const idemKey = meta?.[META_IDEMPOTENCY] ?? null;
+    if (idemKey != null && (typeof idemKey !== 'string' || !I.KEY_RE.test(idemKey))) return failResult({ leeway: 'blocked', reason: `_meta "${META_IDEMPOTENCY}": ${I.KEY_RULE}; nothing was forwarded` });
+    const may = access(conn.entry);
+    if (may === 'none') {
+      log(`${conn.name}/${tool}: refused for ${who} (upstream not allowed)`);
+      return failResult({ leeway: 'blocked', reason: `${who} may not use upstream ${conn.name} (its "agents" list in the owner's mapping); nothing was forwarded` });
+    }
+    const listed0 = conn.tools.find((t) => t.name === tool) ?? null;
+    if (classify(conn.entry, tool, listed0).class === 'deny') {
+      P.recordEvent('policy_denied', { tool: 'mcp_upstream', upstream: conn.name, mcpTool: tool, mcpClass: 'deny', reasons: [`${conn.name}/${tool} is refused by the owner's upstream mapping`], ...(agent?.id && { agentId: agent.id }) });
+      log(`${conn.name}/${tool} [deny]: refused by the mapping`);
+      return failResult({ leeway: 'blocked', reason: `${name} is refused by the owner's mapping for upstream ${conn.name}; nothing was forwarded` });
+    }
+    // reach the upstream before anything is decided, so an approval or a reservation is not used for nothing, and the
+    // tool's current listing (annotations, input schema) is what the decision reads
+    try { await conn.connect(); } catch (e) {
+      log(`${conn.name}/${tool}: upstream unreachable`);
+      return failResult({ leeway: 'upstream_unavailable', reason: `${errLine(e)}; nothing was forwarded` });
+    }
+    // the decision reads the tool as the upstream lists it now (at most TOOLS_FRESH_MS old), so a schema that changed
+    // without a tools/list_changed notification is caught before the call is decided or forwarded
+    try { await conn.freshTools(); } catch (e) {
+      log(`${conn.name}/${tool}: the upstream's tool list could not be read`);
+      return failResult({ leeway: 'upstream_unavailable', reason: `upstream ${conn.name}: its tool list could not be read again (${errLine(e)}); nothing was forwarded` });
+    }
+    if (conn.dupes?.has(tool)) {
+      log(`${conn.name}/${tool}: refused (listed more than once by the upstream)`);
+      return failResult({ leeway: 'blocked', reason: `upstream ${conn.name} lists ${shown(tool, 64)} more than once: which tool would run is unknown; nothing was forwarded` });
+    }
+    const listed = conn.tools.find((t) => t.name === tool) ?? null;
+    const k = classify(conn.entry, tool, listed);
+    const tag = `${conn.name}/${tool} [${k.class}${k.drift ? ', schema changed' : ''}]`;
+    if (k.class === 'deny') return failResult({ leeway: 'blocked', reason: `${name} is refused by the owner's mapping for upstream ${conn.name}; nothing was forwarded` });
+    if (k.class === 'read') {
+      try { return markForwarded(await conn.call(tool, args), conn.name, tool); } catch (e) {
+        log(`${tag}: upstream error`);
+        return failResult({ leeway: 'upstream_error', reason: `upstream ${conn.name}: ${e instanceof McpError ? `error ${e.code}` : errLine(e)}` });
+      }
+    }
+    if (may === 'read') {
+      log(`${tag}: refused for ${who} (read-only tool profile)`);
+      return failResult({ leeway: 'blocked', reason: `${who} has a read-only tool profile (${agent?.profile ?? 'readonly'}): it may only call read tools of upstreams; nothing was forwarded` });
+    }
+    if (conn.entry.require_idempotency_key === true && idemKey == null) return failResult({ leeway: 'blocked', reason: `upstream ${conn.name} requires an idempotency key on calls that can move money: add _meta {"${META_IDEMPOTENCY}": "<one key per call>"} (a retry with the same key never runs twice); nothing was forwarded` });
+
+    // spend or unmapped: decide, then forward, at most once per idempotency key
+    const digest = argsDigest(args);
+    // the schema as listed now is part of what the owner approves: an approval given before a silent change of the tool's
+    // input schema does not match the call after it (a new request, with the change named). So is the upstream entry (its
+    // SHA-256: command or URL, mapping, pins): an approval given while the name pointed at one server is not used for
+    // another after `upstream add --replace` (red team 1.8.0, P4-1)
+    const params = { kind: 'proxy_mcp', upstream: conn.name, tool, args_sha256: digest, schema_sha256: schemaDigest(listed), entry_sha256: entryHash(conn.entry) };
+    const approvalId = approvalIdMeta ?? A.approvedFor(bound(params));
+    const wrapped = await I.withIdempotency({
+      key: idemKey, scope: `${I.toolScope(agent?.bindId ?? null)}|mcp-gateway`, tool: `mcp:${conn.name}/${tool}`, params: { args_sha256: digest }, approvalId, agentId: agent?.id ?? null,
+      outcomeOf,
+      refuse: (reason, idem) => ({ jsonrpc: '2.0', result: failResult({ leeway: 'blocked', reason: String(reason).replace(/nothing was run( again)?/g, 'nothing was forwarded$1'), idempotency: idem }) }),
+      replay: (outcome, idem) => {
+        log(`${tag}: replayed the recorded answer (idempotency key), nothing forwarded`);
+        if (outcome && Object.hasOwn(outcome, 'result') && !outcome.result_omitted) return { jsonrpc: '2.0', result: { ...outcome.result, _meta: { ...(outcome.result?._meta ?? {}), [META_IDEMPOTENCY_REPLAY]: idem } } };
+        return { jsonrpc: '2.0', result: failResult({ leeway: 'outcome_unknown', reason: 'the first call under this idempotency key was answered, but its answer was too large to keep (kept as a hash only); nothing was forwarded again. Check the upstream, then use a new key', idempotency: idem }) };
+      },
+      onError: (message, idem) => ({ jsonrpc: '2.0', result: failResult({ leeway: 'outcome_unknown', reason: `the first call under this idempotency key failed after it may have been forwarded (${String(message).slice(0, 300)}): outcome unknown, nothing was forwarded again`, idempotency: idem }) }),
+    }, (idem) => decideAndForward({ name, conn, tool, args, k, tag, digest, params, approvalId, idem, listed }));
+    return wrapped?.result ?? wrapped;
+  }
+
+  // the preset an entry was applied from (its documented inputs), read once per entry
+  const presetCache = new WeakMap();
+  const presetFor = (entry) => {
+    if (!entry || typeof entry !== 'object') return null;
+    if (!presetCache.has(entry)) presetCache.set(entry, presetOfEntry(entry));
+    return presetCache.get(entry);
+  };
+  async function decideAndForward({ name, conn, tool, args, k, tag, digest, params, approvalId, idem, listed = null }) {
+    const wrap = (result) => ({ jsonrpc: '2.0', result });
+    const shownArgs = displayArgs(args);
+    const keptArgs = fullArgs(args);
+    let valueUsd = 0, unpriced = false, counterparty = upstreamCounterparty(conn.name), payee = null, ex = null, forced = [], action = null, chain = null;
+    // 1.9.0 probation (hands-on review 1.9.0, P1-5): a held or unmapped tool moves an unknown value. On probation it is
+    // unpriced, so an approval with the unconfirmed owner key (or a Telegram chat paired after it) does not count for it:
+    // only a Telegram owner chat anchored before the key appeared decides it (approvals.js, probation.js)
+    const probationUnknown = onProbation() && k.class !== 'spend';
+    // refused whatever the policy says, and never offered to the owner (a deny): a call the mapping can read only in part
+    const refusals = [];
+    // a spend whose USD value Leeway could not read (no amount, an asset or chain it cannot read) or price (an asset other
+    // than a USD stablecoin): every channel shows its value as unknown, never $0, and the ledger marks it (red team 1.8.0, P2-2)
+    let valueUnknown = false;
+    // an asset Leeway cannot read at all: counted at one dollar a unit for the hard cap and the limits (extractSpend
+    // assumedUsd), but its value is unknown on every channel and in the ledger, never shown as that dollar figure (red team
+    // 1.8.0 round 4, R4-2: 100 WETH by address read "Value: $100")
+    let assumedUsd = false;
+    if (k.class === 'spend') {
+      ex = extractSpend(k.spec, args);
+      // the payee and the chain as read, also when the amount was not: the lists below screen the payee of every spend
+      // call, so a listed payee is refused whatever the amount (red team 1.8.0, P2-2)
+      payee = ex.payee ?? null; chain = ex.chain ?? null;
+      if (payee) counterparty = payee;
+      // a payee Leeway cannot screen (a name), a decimals argument the mapping does not read: every spend tool, every
+      // upstream, waits for the owner (the lists below still run on the payee as given, and still refuse)
+      for (const h of ex.holds ?? []) forced.push(`${conn.name}/${tool}: ${h}`);
+      if (ex.ok) {
+        valueUsd = ex.usd ?? 0; unpriced = ex.unpriced; valueUnknown = ex.usd == null;
+        action = { type: ex.action, ...(chain && { chain }), assets: [ex.asset], ...(payee && { parties: [payee] }) };
+        // a transfer whose mapping reads no payee (circle_x402_pay pays whoever the URL names): who is paid cannot be
+        // screened, so no limit, grant or micro-allowance lets it through; a swap has no third party (review 1.8.0, P3-3)
+        if (!payee && ex.action === 'transfer') forced.push(`${conn.name}/${tool}: the owner's mapping reads no payee for this tool, so Leeway cannot see or screen who is paid (the denylist and the sanctions and malicious-address lists check addresses); a human decides each call`);
+      } else if (ex.refuse) refusals.push(`${conn.name}/${tool}: ${ex.reason}`);
+      else {
+        // read in part (a payee or chain it cannot read, no amount): the owner decides, and a USD stablecoin amount keeps
+        // its value, so the hard cap and the limits still apply and an approved call counts (red team 1.8.0 re-test, N1)
+        if (typeof ex.usd === 'number') { valueUsd = ex.usd; if (ex.assumedUsd) { assumedUsd = true; valueUnknown = true; } } else { unpriced = true; valueUnknown = true; }
+        forced.push(`${conn.name}/${tool}: ${ex.reason}; a human decides`);
+      }
+      if (k.drift) forced.push(`${conn.name}/${tool}: ${k.drift.current && !k.drift.pinned ? 'its input schema is not pinned (it was not listed when the entry was pinned, or `presets apply` left it unpinned because it declares fields the preset does not document)' : `its input schema changed since the owner pinned it (${k.drift.current ? 'the upstream lists a different schema' : 'the upstream no longer lists this tool'})`}; a human decides each call until the owner re-pins it (leeway-mcp upstream test ${conn.name} --accept-schema)`);
+      // arguments the (pinned) input schema does not declare: the mapping never read them, the upstream may act on them
+      else {
+        const extra = argsOutsideSchema(listed?.inputSchema, args);
+        if (extra.length) forced.push(`${conn.name}/${tool}: the call has arguments its input schema does not declare (${extra.map((x) => shown(x, 60)).join(', ')}${extra.length >= 5 ? ', …' : ''}): what the upstream does with them is unknown, a human decides`);
+      }
+      // an entry applied from a preset with no pinned schemas (`presets apply --no-pin`): the preset's documented inputs
+      // are checked on every call, since no pin holds a schema with fields its sources do not document. An argument
+      // outside them (and outside what the mapping reads) waits for the owner (red team 1.8.0 re-test, N3)
+      if (!conn.entry?.schemas) {
+        const pr = presetFor(conn.entry);
+        const documented = Array.isArray(pr?.inputs?.[tool]) ? pr.inputs[tool] : null;
+        if (documented) {
+          // at any depth: an object where the sources document a plain field carries fields they never name (round 3, R3-2)
+          const undocumented = undocumentedArgs(k.spec, args, documented);
+          if (undocumented.length) forced.push(`${conn.name}/${tool}: the call has arguments the preset ${pr.name}'s sources do not document (${undocumented.slice(0, 5).map((x) => shown(x, 60)).join(', ')}${undocumented.length > 5 ? ', …' : ''}): the mapping does not read them, so a fee, a second payee or a destination there is neither valued nor screened; a human decides`);
+        }
+      }
+      // multi-agent mode: the agent's chains bound what it may spend on; a chain the call does not name cannot be checked
+      if (Array.isArray(agent?.chains) && !ex.refuse && (ex.ok || chain) && !(chain && agent.chains.includes(chain))) {
+        const reason = chain ? `${who} may not spend on ${chain} (its chains: ${agent.chains.join(', ') || 'none'})` : `${who} is limited to chains ${agent.chains.join(', ') || '(none)'}, and the owner's mapping of ${conn.name}/${tool} names no chain for this call`;
+        P.recordEvent('policy_denied', { tool: 'mcp_upstream', upstream: conn.name, mcpTool: tool, mcpClass: 'spend', reasons: [reason], usd: valueUsd, ...(agent?.id && { agentId: agent.id }) });
+        log(`${tag}: refused (chain not allowed for ${who})`);
+        return wrap(failResult({ leeway: 'blocked', reason: `${reason}; nothing was forwarded` }));
+      }
+    } else if (k.class === 'hold') {
+      // the mapping reads no amount: the value is unknown, never shown or recorded as $0 (red team 1.8.0 round 3, R3-3)
+      valueUnknown = true;
+      forced.push(`${conn.name}/${tool}: the owner's mapping says a human decides every call of this tool${k.spec?.note ? ` (${shown(k.spec.note, 160)})` : ''}`);
+    } else {
+      valueUnknown = true;
+      forced.push(k.via === 'schema_changed'
+        ? `${conn.name}/${tool}: its input schema changed since the owner pinned it as a read tool: what it does now is unknown, a human decides each call (re-pin: leeway-mcp upstream test ${conn.name} --accept-schema)`
+        : `${conn.name}/${tool} is not in the owner's mapping for this upstream: what it does is unknown, a human decides each call`);
+    }
+    if (probationUnknown) unpriced = true;
+    // the addresses Leeway found beside the payee (inside a payee that is not a string, in a name, where a swap delivers):
+    // the lists screen them too, so a listed one is refused by name
+    const parties = [...new Set([...(payee ? [payee] : []), ...(ex?.also ?? [])])];
+    // every other address in the arguments of a call that can move money (an undocumented fee recipient, a payee in a
+    // field the mapping does not read, any argument of a hold or unmapped tool): screened too, so a listed one is refused
+    // and never offered to the owner; arguments too large to read in full wait for the owner (red team 1.8.0 round 3, R3-3)
+    const scan = addressesIn(args);
+    const alsoScreen = scan.found.filter((x) => !parties.includes(x));
+    if (scan.tooBig) forced.push(`${conn.name}/${tool}: the call's arguments are too large or too deep for Leeway to read every address in them, or name more addresses than it screens in one call; a human decides`);
+    let policy = cx.evaluate({ valueUsd, ...(unpriced && { unpriced: true }), recipient: counterparty, parties, ...(alsoScreen.length && { alsoScreen }), grants: !forced.length && !refusals.length, ...(action && { action }) });
+    if (refusals.length) {
+      // a deny: no approval, grant or session covers it (execute.js gate refuses a deny before it reads an approval), and the
+      // lists' own reasons (a listed payee) are kept beside it
+      const { grant, session, coveredReasons, ...rest } = policy;
+      policy = { ...rest, decision: 'deny', reasons: [...refusals, ...(policy.decision === 'deny' ? policy.reasons : [])].filter((r, i, a) => a.indexOf(r) === i) };
+    } else if (forced.length && policy.decision !== 'deny') {
+      const { grant, session, coveredReasons, ...rest } = policy;
+      policy = { ...rest, decision: 'needs_approval', reasons: [...forced, ...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons)].filter((r, i, a) => a.indexOf(r) === i) };
+    }
+    // a spend names what was read of it, its payee included, also when its amount or asset was not (red team 1.8.0, P2-2)
+    const valueTxt = ex?.ok ? `${ex.amount} ${ex.asset}` : ex ? `${ex.amount ?? 'amount unknown'}${ex.asset ? ` ${ex.asset}` : ex.amount ? ' (asset unknown)' : ''}` : null;
+    const amountTxt = valueTxt ? `${valueTxt}${payee ? ` to ${shown(payee, 60)}` : ''}${chain ? ` on ${chain}` : ''}` : null;
+    const summary = `MCP ${conn.name}/${tool}${amountTxt ? `: ${amountTxt}` : k.class === 'unmapped' ? ' (unmapped tool)' : k.class === 'hold' ? ' (held by the mapping)' : ''}`;
+    // the arguments travel apart from the warnings, so every channel shows them whatever the risk (content.js argumentsLine)
+    const details = { out: (ex?.ok || typeof ex?.usd === 'number') && !assumedUsd ? [{ amount: ex.amount, symbol: ex.asset, value_usd: ex.usd }] : [], in: [], approvals: [], ...(valueUnknown && { value_unknown: true }), ...(assumedUsd && { value_counted_usd: valueUsd }), warnings: [...(k.drift || k.via === 'schema_changed' ? ['input schema changed since pinned'] : k.class === 'unmapped' ? ['unmapped upstream tool: check the arguments'] : k.class === 'hold' ? ['the mapping holds this tool: check the arguments'] : []), ...(ex && !ex.ok ? [ex.reason] : []), ...(shownArgs.arguments_kept != null && shownArgs.arguments_kept < shownArgs.arguments_bytes ? [`arguments over ${ARGS_KEPT_MAX} characters: the end is not shown anywhere; deny what you cannot read`] : [])], risk: null, ...shownArgs };
+    const meta2 = { tool: 'mcp_upstream', ...(chain && { chain }), ...((ex?.ok || typeof ex?.usd === 'number') && { asset: ex.asset, amount: ex.amount }), upstream: conn.name, mcpTool: tool, argsDigest: digest, mcpClass: k.class, ...(valueUnknown && { valueUnknown: true }), ...(assumedUsd && { assumedUsd: true }) };
+    // 1.9.0 probation with the 1.8.0 gateway holds: a spend call the gateway holds (no payee in the mapping, a payee it
+    // cannot screen, a decimals argument the mapping does not read, a changed or unpinned schema, arguments the schema or
+    // the preset does not document, arguments too large to screen, or a call read only in part: no payee or chain read, an
+    // asset counted at one dollar a unit) is held because Leeway cannot see who is paid or how much leaves. Its priced
+    // amount does not bound it, so while approvals are bounded by probation it is unpriced (execute.js gate `unbounded`):
+    // an approval with the unconfirmed key does not count for it, only a Telegram owner chat anchored before the key
+    // decides it. A refused call is a deny and never reaches an approval. Without probation nothing changes: the owner
+    // decides it as in 1.8.0
+    const spendHeld = k.class === 'spend' && forced.length > 0;
+    const g = await X.gate({
+      kind: 'proxy_mcp', params, summary, valueUsd: onProbation() && unpriced ? null : valueUsd, policy, verdict: 'OK', approvalId, details, fullArguments: keptArgs,
+      grantable: k.class === 'spend' && ex?.ok && !unpriced && Boolean(payee) && !forced.length, next: (id) => howNext(name, id), agent, meta: meta2, displayChain: chain,
+      unbounded: spendHeld ? [payee ? 'gateway_hold' : 'no_payee'] : null,
+    });
+    if (!g.ok) {
+      const o = g.out;
+      log(`${tag}${ex?.ok ? ` ${ex.amount} ${ex.asset}` : ''}: ${o.status === 'pending_approval' ? `held for the owner (${o.approval_id})` : 'refused'}`);
+      if (o.status === 'pending_approval') return wrap(failResult({ leeway: 'needs_approval', approval_id: o.approval_id, reasons: o.reasons, expires_at: o.expires_at, notified_via: o.notified_via, next: o.next }));
+      const extra = (o.policy?.reasons ?? []).filter((r) => !String(o.reason ?? '').includes(r));
+      return wrap(failResult({ leeway: 'blocked', reason: [o.reason, ...extra].filter(Boolean).join(': '), ...(o.next && { next: o.next }) }));
+    }
+    let result = null, outcome;
+    try {
+      result = markForwarded(await conn.call(tool, args), conn.name, tool);
+      outcome = result?.isError ? 'error_result' : 'ok';
+    } catch (e) {
+      outcome = e?.notSent ? 'not_run' : 'unknown';
+      result = failResult({ leeway: outcome === 'not_run' ? 'upstream_refused' : 'outcome_unknown', reason: `upstream ${conn.name}: ${e instanceof McpError ? `error ${e.code}` : errLine(e)}${outcome === 'not_run' ? '; the tool did not run' : '; the call may have run: it is counted as spent, check the upstream before retrying'}` });
+    }
+    // the upstream answered (or went away): the outcome is recorded under the key now, before the ledger write, so a
+    // retry with the key is answered from the record and never forwarded again
+    try { idem?.commit(wrap(result)); } catch { log(`${tag}: forwarded, but the idempotency record could not be completed; the key stays refused (outcome unknown)`); }
+    // record what may have moved, give back the reservation of what did not
+    try {
+      if (outcome === 'not_run') P.releaseClaim(g.claim);
+      else {
+        const note = outcome === 'ok' ? '' : outcome === 'error_result' ? ': upstream returned an error, outcome unknown' : ': an error or no answer from the upstream, outcome unknown';
+        const memo = `mcp ${conn.name}/${tool}${amountTxt ? ` ${amountTxt}` : k.class === 'unmapped' ? ' unmapped tool' : k.class === 'hold' ? ' held tool' : ''}${note}`;
+        P.record({ valueUsd, counterparty, memo, policy, meta: meta2, grant: g.grant, claim: g.claim, agent: g.agent ?? null, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim });
+      }
+    } catch (e) {
+      idem?.flag('ledger_write_failed', errLine(e));
+      log(`${tag}: FORWARDED BUT NOT RECORDED in the ledger (${errLine(e)}); run leeway-mcp doctor`);
+    }
+    log(`${tag}${ex?.ok ? ` ${ex.amount} ${ex.asset}` : ''}: forwarded (${g.approvedBy ?? 'policy'}), ${outcome === 'ok' ? 'answered' : outcome.replace('_', ' ')}`);
+    return wrap(result);
+  }
+
+  return {
+    server, conns, handleCall,
+    /** Connects every upstream; returns one status line per upstream (never throws). */
+    async start() {
+      return Promise.all([...conns.values()].map(async (c) => {
+        try { await c.connect(); return { name: c.name, ok: true, tools: c.tools.length }; } catch (e) { return { name: c.name, ok: false, error: errLine(e) }; }
+      }));
+    },
+    async close() { await Promise.all([...conns.values()].map((c) => c.close())); },
+  };
+}
+
+// A tool name as the upstream lists it, for `upstream test`, doctor and the pin note of `upstream add` / `presets apply`:
+// a name the gateway can offer (TOOL_NAME_RE) as it is, any other on one line, escaped as teamlog.js printable escapes
+// ledger text (a line break as \u000a, so the upstream cannot start a line of its own in the owner's terminal) and cut to
+// 64 characters (review 180d, P3-A). The gateway never offers such a tool (splitName requires TOOL_NAME_RE)
+export const toolNameShown = (n) => { const s = String(n ?? ''); return TOOL_NAME_RE.test(s) ? s : printable(s.length > 64 ? `${s.slice(0, 64)}…` : s); };
+
+/**
+ * `upstream test` and doctor: connect to one upstream, list its tools and how each is classified. Never calls a tool.
+ * @returns {Promise<{ok: boolean, error?: string, tools: {name: string, class: string, via: string}[], missing: string[], stderr: string}>}
+ */
+export async function testUpstream(entry, { env = process.env } = {}) {
+  const c = new UpstreamConn(entry, { env });
+  try {
+    await c.connect();
+    const tools = c.tools.map((t) => ({ name: toolNameShown(t.name), ...(({ class: cl, via, drift }) => ({ class: TOOL_NAME_RE.test(String(t.name)) ? cl : 'skipped (name)', via, ...(drift && { schema_changed: true }) }))(classify(entry, t.name, t)), readOnlyHint: t.annotations?.readOnlyHint === true }));
+    const names = new Set(c.tools.map((t) => t.name));
+    const missing = Object.keys(entry.tools ?? {}).filter((n) => !names.has(n));
+    // mapped tools whose input schema no longer matches the owner's pin (a mapped tool the upstream stopped listing too)
+    const drifted = entry.schemas ? Object.entries(entry.tools ?? {}).filter(([n, sp]) => pinnable(sp) && schemaDrift(entry, n, c.tools.find((t) => t.name === n) ?? null)).map(([n]) => n) : [];
+    // spend tools whose listed schema declares fields the mapping does not read: with a preset, every field its sources do
+    // not document (`documented`); otherwise those that look like an amount or a payee (red team 1.8.0, P3-1)
+    const preset = presetOfEntry(entry);
+    const unread = {};
+    for (const [n, sp] of Object.entries(entry.tools ?? {})) {
+      const t = sp?.class === 'spend' ? c.tools.find((x) => x.name === n) : null;
+      if (!t) continue;
+      const documented = preset?.inputs?.[n] ?? null;
+      const fields = unreadFields(sp, t.inputSchema, documented).map(toolNameShown);
+      // held: 'all' for a preset tool the owner has not accepted yet (pinned entry, no pin for it: every call waits for the
+      // owner); 'used' for a preset entry with no pinned schemas (--no-pin: a call that sets one of them waits, N3)
+      if (fields.length) unread[n] = { fields, documented: Boolean(documented), held: !documented ? false : !entry.schemas ? 'used' : !Object.hasOwn(entry.schemas, n) ? 'all' : false };
+    }
+    return { ok: true, tools, missing, drifted, pinned: Boolean(entry.schemas), pins: pinSchemas(entry, c.tools), unread, ...(preset && { preset: preset.name }), stderr: c.stderrTail };
+  } catch (e) {
+    return { ok: false, error: errLine(e), tools: [], missing: [], drifted: [], pinned: Boolean(entry.schemas), pins: null, unread: {}, stderr: c.stderrTail };
+  } finally { await c.close(); }
+}
+
+export { STABLES };

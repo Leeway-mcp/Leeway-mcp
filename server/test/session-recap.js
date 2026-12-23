@@ -139,6 +139,21 @@ const cliLine = out.stdout.split('\n').find((l) => l.includes('Bought under'));
 check('`leeway-mcp approvals` lists the pending request with the recap line', out.status === 0 && Boolean(cliLine) && cliLine.includes(`Bought under ${s.id}: 14 payments, $3.20 in all`) && cliLine.includes('+5 more'), (out.stdout + out.stderr).trim().split('\n').slice(-3).join(' | '));
 check('`leeway-mcp approvals`: a hostile label does not start a line of its own', !out.stdout.split('\n').some((l) => /^\s*approve:/i.test(l)));
 
+/* ---------- a payment held under the session (a reservation, 1.6.0 / 1.7.0): the recap names it ---------- */
+{
+  const HELD = 'held.example';
+  const s4 = P.createSession({ merchants: [HELD], budgetUsd: 1, perPaymentUsd: 0.5, hours: 2, createdVia: 'test', signer: OWNER_SIGNER });
+  const o = P.openReservation({ usd: 0.2, counterparty: HELD, session: s4.id, protocol: 'upto' });
+  const only = P.sessionsForHost(HELD)[0];
+  check('a session whose only payment is held carries a recap: 0 payments, the hold named', only?.recap?.payments === 0 && only.recap.in_flight === 1 && Math.abs(only.recap.in_flight_usd - 0.2) < 1e-9 && recapText(only.recap) === `Bought under ${s4.id}: 0 payments, $0.00 in all; $0.20 held for 1 payment not settled yet`, JSON.stringify(only?.recap));
+  P.record({ valueUsd: 0.3, counterparty: HELD, memo: `x402 ${HELD} paid`, session: s4.id, meta: { tool: 'x402' } });
+  const both = P.sessionsForHost(HELD)[0];
+  check('with a payment recorded and one held: the recap and "left" add up ($0.30 bought, $0.20 held, $0.50 of $1.00 left)', Boolean(recapText(both?.recap)?.startsWith(`Bought under ${s4.id}: 1 payment, $0.30 in all; $0.20 held for 1 payment not settled yet · last 1`)) && /^\$0\.50 of \$1\.00 left/.test(both.left), `${recapText(both?.recap)} | ${both?.left}`);
+  P.releaseReservation(o.reservation);
+  const after = P.sessionsForHost(HELD)[0];
+  check('once the hold is released the recap no longer names it', after?.recap?.payments === 1 && after.recap.in_flight === undefined && !/held for/.test(recapText(after.recap)), JSON.stringify(after?.recap));
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

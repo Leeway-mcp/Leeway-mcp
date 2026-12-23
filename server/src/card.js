@@ -35,7 +35,6 @@
 // the typed code, never a passkey), its wrong guesses have their own budget, and GET never decides. On a click the card
 // first asks approval_status and opens only the page in that fresh answer. The card still cannot approve, no tool
 // decides, and nothing is embedded: the card's CSP keeps frame-src 'none' and /decide refuses framing.
-import crypto from 'node:crypto';
 import { configErrors, mcpAppsSetting } from './config.js';
 import { elicitationLink, decisionPageProblem, checkDecisionPage, DECIDE_PAGE_SOURCE, DECIDE_PAGE_RE } from './decisions.js';
 import { getApproval, getApprovalRecord, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
@@ -43,6 +42,10 @@ import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './t
 import { teamEnabled, linkCanApprove } from './team.js';
 import { sessionLine, RECAP_LINE_MAX } from './sessiontext.js';
 import { recapFor } from './content.js';
+import { cardText, num, list, iso, STYLE, THEME_JS, viewCsp, viewHtml, VIEW_RESOURCE_UI } from './cardkit.js';
+import { BUDGET_URI, BUDGET_TOOLS, registerBudgetResource } from './budgetcard.js';
+import { sessionOfferFor } from './sessionoffer.js';
+import { agentBudget } from './policy.js';
 
 export const CARD_URI = 'ui://leeway/approval-card';
 export const CARD_MIME = 'text/html;profile=mcp-app';
@@ -68,33 +71,36 @@ export { mcpAppsSetting };
  * server fetch, scan or list anything. Only approval_status and intent_status are ["model", "app"]: the card refreshes
  * with them.
  */
-export function uiToolMeta(name, config = {}) {
+export function uiToolMeta(name, config = {}, { preview = mcpAppsSetting().preview } = {}) {
   const card = CARD_TOOLS.includes(name);
-  return { ...config._meta, ui: { ...(card && { resourceUri: CARD_URI }), visibility: READ_BACK[name] ? ['model', 'app'] : ['model'] }, ...(card && { 'ui/resourceUri': CARD_URI }) };
+  // LEEWAY_MCP_APPS=preview: my_budget and list_sessions link the budget card (budgetcard.js), with the spec's nested
+  // key only (the flat key is deprecated); they stay model-only: the budget card calls no tool
+  const budget = preview && BUDGET_TOOLS.includes(name);
+  return { ...config._meta, ui: { ...(card && { resourceUri: CARD_URI }), ...(budget && { resourceUri: BUDGET_URI }), visibility: READ_BACK[name] ? ['model', 'app'] : ['model'] }, ...(card && { 'ui/resourceUri': CARD_URI }) };
 }
 
 /* ---------------- the card data ---------------- */
-// Request text can carry what an attacker chose (a token symbol, a merchant host, a summary). Every control, format
-// (zero-width, bidi overrides, tags), private-use, unassigned, surrogate and line or paragraph separator code point is
-// replaced, plus the invisible letters and marks fonts draw as nothing (Hangul fillers, variation selectors, the
-// combining grapheme joiner, Mongolian free variation selectors, the braille blank, musical formatting, the object
-// replacement character). Fields are bounded like the notifications (content.js) and rendered as text only.
-const BS = String.fromCharCode(92);
-const cps = [0x00ad, 0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5, [0x180b, 0x180f], 0x2800, 0x3164, [0xfe00, 0xfe0f], 0xffa0, 0xfffc, [0x1d173, 0x1d17a], [0xe0000, 0xe007f], [0xe0100, 0xe01ef]]
-  .map((x) => (Array.isArray(x) ? `${String.fromCodePoint(x[0])}-${String.fromCodePoint(x[1])}` : String.fromCodePoint(x))).join('');
-const STRIP = new RegExp(`[${['Cc', 'Cf', 'Co', 'Cn', 'Cs', 'Zl', 'Zp'].map((c) => `${BS}p{${c}}`).join('')}${cps}]`, 'gu');
-export const cardText = (v, n) => { const s = String(v ?? '').replace(STRIP, ' ').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
-const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-const list = (xs, k, n) => (Array.isArray(xs) ? xs.slice(0, k).map((x) => cardText(x, n)).filter(Boolean) : []);
+// Every text field is cleaned and bounded by cardText (cardkit.js) and rendered as text only.
+export { cardText };
 const assets = (xs) => (Array.isArray(xs) ? xs.slice(0, 8).map((x) => ({ amount: cardText(x?.amount, 40), symbol: cardText(x?.symbol, 48), value_usd: num(x?.value_usd) })) : []);
 // how many entries a list had beyond what the card shows (the stored *_total, approvals.js boundedDetails)
 const more = (xs, total, k) => { const n = Array.isArray(xs) ? xs.length : 0; return Math.max(0, Math.max(num(total) ?? 0, n) - Math.min(k, n)); };
-const iso = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null);
 const ID16 = /^[0-9A-F]{16}$/;
+// the arguments of an MCP spend firewall call as stored (approvals.js boundedDetails): not whitespace-collapsed like
+// cardText (a space inside a value is part of it), only control and direction characters blanked
+const argsOf = (d) => {
+  if (typeof d.arguments !== 'string') return {};
+  const shown = d.arguments.slice(0, 4096).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, ' ');
+  const total = Number.isSafeInteger(d.arguments_bytes) ? d.arguments_bytes : 0;
+  return { arguments: shown, arguments_not_shown: Math.max(0, total - Buffer.byteLength(shown)) };
+};
 const MANDATE_ID = /^M[0-9A-F]{16}$/;
-const APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired'];
+const APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired', 'used'];
+// approval_status shows the effective status (approvals.js agentApprovalView): "used" for an approved request already
+// used, "approved (unsigned: ...)" or "approved (quorum not met: ...)" for one the server would refuse to use
+const statusOf = (s) => { const v = String(s ?? ''); return APPROVAL_STATUSES.includes(v) ? v : /^approved \(/.test(v) ? 'approved' : 'unknown'; };
 const INTENT_STATUSES = ['pending', 'active', 'approved', 'denied', 'expired', 'used_up', 'ended', 'unsigned', 'unrecorded', 'invalid', 'not_yet_valid', 'over_limit'];
-const KINDS = { tx: 'Transaction', swap: 'Swap', x402: 'x402 payment', proxy_tx: 'Firewall: transaction', proxy_raw: 'Firewall: raw transaction', proxy_calls: 'Firewall: batched calls', proxy_sign: 'Firewall: signature' };
+const KINDS = { tx: 'Transaction', swap: 'Swap', x402: 'x402 payment', proxy_tx: 'Firewall: transaction', proxy_raw: 'Firewall: raw transaction', proxy_calls: 'Firewall: batched calls', proxy_sign: 'Firewall: signature', proxy_mcp: 'MCP spend firewall: upstream tool call' };
 const actionOf = (kind) => KINDS[kind] ?? (kind ? cardText(kind, 40) : 'Request');
 
 function agentOf(a) {
@@ -144,18 +150,57 @@ export function decidePageFor(id, now = Date.now()) {
 // the chain or network of a stored request (approvals.js chainOf, set at creation from its own parameters), or null
 const chainFor = (id) => { try { const c = getApprovalRecord(id)?.chain; return typeof c === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c) ? c : null; } catch { return null; } };
 
-/** Card data for a stored approval (approvals.js pub). `visible`: the tools this server exposes (refresh needs approval_status). */
-export function approvalCard(a, { notified = null, visible = null, tg } = {}) {
+/**
+ * What the calling agent may still spend today (LEEWAY_MCP_APPS=preview, only when it may call my_budget): the smaller
+ * of its own and the treasury's remaining daily budget, as my_budget shows it. Display only.
+ */
+export function budgetLeftFor(agent = null, visible = null) {
+  if (!mcpAppsSetting().preview || !visible?.has?.('my_budget')) return null;
+  try {
+    const b = agentBudget(agent ?? null);
+    return { remaining_usd: num(b.effectiveRemainingUsd), limit_usd: num(b.dailyLimitUsd), spent_usd: num(b.spentTodayUsd) };
+  } catch { return null; }
+}
+
+/**
+ * The session offer for a pending x402 approval (LEEWAY_MCP_APPS=preview, sessionoffer.js): the terms `leeway-mcp
+ * session suggest` proposes for this request's exact merchant host and agent, and the command, or null. Display only.
+ */
+export function sessionOfferForCard(a) {
+  if (!mcpAppsSetting().preview || a?.status !== 'pending' || a?.kind !== 'x402' || typeof a.session_host !== 'string' || !a.session_host) return null;
+  const o = sessionOfferFor({ host: a.session_host, agentId: a.agent_id ?? null, valueUsd: num(a.value_usd) });
+  if (!o) return null;
+  return {
+    merchant: cardText(o.merchant, 100), budget_usd: num(o.budget_usd), per_payment_usd: num(o.per_payment_usd), max_payments: num(o.max_payments), hours: num(o.hours),
+    trust: o.trust === 'verified' ? 'verified' : 'ledger', approvals: num(o.approvals), command: cardText(o.command, 300), covers_this: typeof o.covers_this === 'boolean' ? o.covers_this : null,
+  };
+}
+
+/**
+ * Card data for a stored approval (approvals.js pub). `visible`: the tools this server exposes (refresh needs
+ * approval_status). `agent`: the bound agent id in multi-agent mode (preview: whose budget the card shows).
+ */
+export function approvalCard(a, { notified = null, visible = null, tg, agent = null } = {}) {
   if (!a || typeof a !== 'object' || !APPROVAL_ID_RE.test(String(a.id ?? ''))) return null;
   const id = String(a.id).toUpperCase();
   const d = a.details && typeof a.details === 'object' ? a.details : {};
-  const page = a.status === 'pending' ? decidePageFor(id) : null;
+  const status = statusOf(a.status);
+  const page = status === 'pending' ? decidePageFor(id) : null;
+  const budget = budgetLeftFor(agent, visible);
+  const offer = status === 'pending' ? sessionOfferForCard(a) : null;
   return {
-    v: 1, type: 'approval', id, status: APPROVAL_STATUSES.includes(a.status) ? a.status : 'unknown', used: Boolean(a.used),
+    v: 1, type: 'approval', id, status, used: Boolean(a.used) || status === 'used',
+    ...(/^approved \(/.test(String(a.status ?? '')) && { not_usable: cardText(a.status, 120) }),
+    ...(budget && { budget }),
+    ...(offer && { session_offer: offer }),
     action: actionOf(a.kind), summary: cardText(a.summary, 400), chain: chainFor(id),
-    value_usd: num(a.value_usd), counterparty: a.counterparty ? cardText(a.counterparty, 100) : null,
+    // a value the gateway could not read or price (details.value_unknown) is no price on the card, never $0 or the dollar
+    // count of an asset it cannot read (red team 1.8.0 round 4, R4-2)
+    value_usd: d.value_unknown === true ? null : num(a.value_usd), counterparty: a.counterparty ? cardText(a.counterparty, 100) : null,
     out: assets(d.out), in: assets(d.in), allowances: list(d.approvals, 10, 160),
     risk: d.risk ? cardText(d.risk, 250) : null, warnings: list(d.warnings, 3, 160), onchain: d.onchain ? cardText(d.onchain, 300) : null,
+    // an MCP spend firewall call: its arguments, whatever the risk, and how many bytes the card does not show
+    ...argsOf(d),
     more: { out: more(d.out, d.out_total, 8), in: more(d.in, d.in_total, 8), allowances: more(d.approvals, d.approvals_total, 10), warnings: more(d.warnings, d.warnings_total, 3), reasons: more(a.reasons, null, 10) },
     reasons: list(a.reasons, 10, 300), agent: agentOf(a),
     created_at: iso(a.created_at), expires_at: iso(a.expires_at), use_by: iso(a.use_by), decided_by: a.decided_by ? cardText(a.decided_by, 64) : null,
@@ -205,11 +250,11 @@ const resultCard = (name, out) => ({ v: 1, type: 'result', tool: name, status: c
  */
 export function cardFor(name, out, { mine = {}, visible = null, tg } = {}) {
   if (!out || typeof out !== 'object') return null;
-  if (name === 'approval_status') return approvalCard(out, { visible, tg });
+  if (name === 'approval_status') return approvalCard(out, { visible, tg, agent: mine.agent ?? null });
   if (name === 'intent_status' || name === 'propose_intent') return intentCard(out, { visible, tg });
   if (out.status === 'pending_approval' && typeof out.approval_id === 'string') {
     const a = agentApprovalView(getApproval(out.approval_id, mine));
-    return a ? approvalCard(a, { notified: out.notified_via, visible, tg }) : null;
+    return a ? approvalCard(a, { notified: out.notified_via, visible, tg, agent: mine.agent ?? null }) : null;
   }
   return resultCard(name, out);
 }
@@ -237,40 +282,8 @@ export function withCard(name, result, opts = {}) {
 }
 
 /* ---------------- the card (static HTML) ---------------- */
-const STYLE = `:root{--bg:#0a0a11;--bg2:#0d0d15;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.16);--text:#f5f5f7;--muted:#a0a0b0;--dim:#8a8a99;--gold1:#fbe7a1;--gold2:#e7b94f;--up:#21d36b;--down:#ff6b6b;--warn:#f5c26b}
-*{box-sizing:border-box}html,body{margin:0;background:transparent}
-body{font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}
-.card{background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:14px 16px;max-width:680px}
-.head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.brand{font:700 11px/1 ui-monospace,"JetBrains Mono",Menlo,monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--gold2);background:linear-gradient(180deg,#fbe7a1,#e9bd55 45%,#c48a28);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
-.badge{font:600 11px/1 ui-monospace,Menlo,monospace;padding:4px 8px;border-radius:999px;border:1px solid var(--line2);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-.badge.pending{color:var(--gold1);border-color:rgba(231,185,79,.55)}
-.badge.approved,.badge.active,.badge.sent,.badge.paid{color:var(--up);border-color:rgba(33,211,107,.45)}
-.badge.denied,.badge.expired,.badge.blocked,.badge.error,.badge.used_up,.badge.ended{color:var(--down);border-color:rgba(255,107,107,.45)}
-.id{margin-left:auto;font:12px/1 ui-monospace,Menlo,monospace;color:var(--dim)}
-h1{font-size:15px;font-weight:600;margin:10px 0 2px}
-.summary{color:var(--muted);margin:0 0 10px;overflow-wrap:anywhere}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:0;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
-dt{color:var(--dim);font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;padding-top:2px}
-dd{margin:0;overflow-wrap:anywhere;unicode-bidi:isolate}
-li,span,code,.summary{unicode-bidi:isolate}
-.more{color:var(--warn);font-size:12px}
-.amount{font-weight:600;color:var(--gold1)}
-.mono{font-family:ui-monospace,"JetBrains Mono",Menlo,monospace;font-size:12.5px}
-.risk{color:var(--warn)}
-ul{margin:0;padding-left:18px}
-.decide{margin-top:12px}
-h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 6px;font-weight:600}
-.line{margin:4px 0;color:var(--muted)}
-code{font:12.5px ui-monospace,"JetBrains Mono",Menlo,monospace;color:var(--gold1);background:var(--bg2);border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;overflow-wrap:anywhere}
-.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-button{font-family:inherit;font-weight:600;font-size:13px;line-height:1;padding:9px 14px;border-radius:6px;border:1px solid var(--line2);background:var(--bg2);color:var(--text);cursor:pointer}
-button.primary{background:linear-gradient(180deg,#fbe7a1,#e9bd55 45%,#c48a28);color:#1a1205;border-color:transparent}
-button:focus-visible{outline:2px solid var(--gold2);outline-offset:2px}
-button[disabled]{opacity:.5;cursor:default}
-.note{margin:12px 0 0;font-size:12px;color:var(--dim)}
-.status{margin:6px 0 0;font-size:12px;color:var(--dim);overflow-wrap:anywhere}
-@media (max-width:440px){dl{grid-template-columns:1fr;gap:2px}dt{padding-top:6px}.id{margin-left:0}}`;
+// The stylesheet is shared with the budget card (cardkit.js STYLE): Leeway's dark base and gold, a light variant for
+// hosts that say their theme is light, no remote fonts.
 
 // The view side of the MCP Apps bridge (JSON-RPC 2.0 over postMessage with the host), without the SDK so the card
 // needs no external script. It accepts messages from its parent window only, answers every host request other than
@@ -287,11 +300,13 @@ var PAGE_RE = /${DECIDE_PAGE_SOURCE}/;
 var DELAYS = [5000, 10000, 15000, 30000];
 var MAX_POLLS = 120;
 var CHANNELS = { telegram: 'Telegram', slack: 'Slack', discord: 'Discord', email: 'Email', webhook: 'Webhook' };
-var TAGS ={ approval: { pending: 'Owner approval needed', approved: 'Approved by the owner', denied: 'Denied by the owner', expired: 'Expired' },
+var CMD_RE = /^npx -y leeway-mcp session start --merchant [A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})? --budget [0-9]+(?:\.[0-9]+)? --per-payment [0-9]+(?:\.[0-9]+)? --max-payments [0-9]{1,6} --hours [0-9]+(?:\.[0-9]+)?(?: --agent [a-z0-9][a-z0-9_-]{0,31})?$/;
+var TAGS ={ approval: { pending: 'Owner approval needed', approved: 'Approved by the owner', denied: 'Denied by the owner', expired: 'Expired', used: 'Approved and used' },
   intent: { pending: 'Intent mandate: owner approval needed', active: 'Mandate active', approved: 'Mandate approved', denied: 'Mandate denied', expired: 'Mandate expired', used_up: 'Mandate used up', ended: 'Mandate ended' } };
 var root = document.getElementById('root');
 var up = window.parent;
 var nextId = 1, waiting = {}, host = null, model = null, timer = null, polls = 0, statusText = '', lastSize = '';
+${THEME_JS}
 
 function send(msg) { if (up && up !== window) up.postMessage(msg, '*'); }
 function request(method, params) {
@@ -324,6 +339,7 @@ window.addEventListener('message', function (ev) {
     return;
   }
   if (m.method === 'ui/notifications/tool-result') onResult(m.params, false);
+  else if (m.method === 'ui/notifications/host-context-changed') { applyTheme(m.params); render(); }
   else if (m.method === 'ui/notifications/tool-cancelled') { stop(); setStatus('The call was cancelled.'); }
 });
 
@@ -478,10 +494,57 @@ function line(sec, text, command) {
   sec.appendChild(p);
 }
 
+// the amount and what it is, large: what the owner is asked about
+function hero(m) {
+  var h = el('div', 'hero');
+  if (typeof m.value_usd === 'number') h.appendChild(el('span', 'big', money(m.value_usd)));
+  else h.appendChild(el('span', 'big unknown', 'No price'));
+  h.appendChild(el('span', 'sub', String(m.action || 'Request') + (typeof m.chain === 'string' ? ' on ' + m.chain : '')));
+  root.appendChild(h);
+}
+// where the request is: requested, the owner's decision, approved, used (or denied, or expired)
+function steps(m) {
+  var st = String(m.status), decided = Boolean(m.decided_by);
+  var s = [['Requested', 'done'], ['Owner decides', 'todo'], ['Approved', 'todo'], ['Used', 'todo']];
+  if (st === 'pending') s[1][1] = 'now';
+  else if (st === 'denied') { s[1] = ['Denied', 'bad']; s.length = 2; }
+  else if (st === 'expired' && !decided) { s[1] = ['Expired undecided', 'bad']; s.length = 2; }
+  else if (st === 'expired') { s[1][1] = 'done'; s[2][1] = 'done'; s[3] = ['Expired unused', 'bad']; }
+  else if (st === 'approved') { s[1][1] = 'done'; s[2][1] = m.not_usable ? 'bad' : 'now'; if (m.not_usable) s[2][0] = 'Not usable'; }
+  else if (st === 'used') { s[1][1] = 'done'; s[2][1] = 'done'; s[3][1] = 'done'; }
+  else return;
+  var box = el('div', 'steps');
+  s.forEach(function (x) { var d = el('div', 'step ' + x[1]); var b = el('div', 'bar'); b.appendChild(el('span', 'fill')); d.appendChild(b); d.appendChild(el('span', 'lbl', x[0])); box.appendChild(d); });
+  root.appendChild(box);
+}
+// The session offer (LEEWAY_MCP_APPS=preview): the terms session suggest proposes for this merchant and the exact
+// command, to run in the owner's own terminal. The card cannot start a session; no button here does anything but the
+// decision page (the one above). A command that does not match CMD_RE shows no offer.
+function offer(m, hasPage) {
+  var o = m.session_offer;
+  if (!o || typeof o !== 'object' || typeof o.command !== 'string' || !CMD_RE.test(o.command) || typeof o.merchant !== 'string') return;
+  if (typeof o.budget_usd !== 'number' || typeof o.per_payment_usd !== 'number' || typeof o.hours !== 'number' || typeof o.max_payments !== 'number') return;
+  var p = el('div', 'panel');
+  p.appendChild(el('h2', null, 'Stop asking for this merchant'));
+  var ev = el('p', 'line', (o.trust === 'verified' ? 'You approved ' + o.approvals + ' payments to ' : 'The ledger says you approved ' + o.approvals + ' payments to ') + o.merchant + ' recently' + (o.trust === 'verified' ? ' (owner proof verified on each).' : ' (not verified).') + ' A budget session would cover the next ones:');
+  ev.setAttribute('dir', 'auto');
+  p.appendChild(ev);
+  var t = el('p', 'terms', 'Up to ' + money(o.budget_usd) + ' in total, at most ' + money(o.per_payment_usd) + ' per payment, at most ' + o.max_payments + ' payments, for ' + o.hours + ' h, exact host ' + o.merchant + ' only');
+  t.setAttribute('dir', 'auto');
+  p.appendChild(t);
+  p.appendChild(el('p', 'line', '1. This payment only: ' + (hasPage ? 'Open decision page below.' : 'decide in Telegram, from the links Leeway sent you, or in a terminal.')));
+  p.appendChild(el('p', 'line', '2. This payment and a session: approve this payment first, then run this in your own terminal (it asks for your owner passphrase):'));
+  p.appendChild(el('code', 'block', o.command));
+  if (o.covers_this === false) p.appendChild(el('p', 'small', 'This payment is above the proposed per-payment cap: a session with these terms would not have covered it.'));
+  p.appendChild(el('p', 'small', 'This card cannot start a session and neither can the agent. A session never covers what the policy denies, a look-alike or new recipient, or a velocity limit.'));
+  root.appendChild(p);
+}
+
 function render() {
   root.replaceChildren();
   var m = model;
   var head = el('div', 'head');
+  head.appendChild(el('span', 'mark', 'L'));
   head.appendChild(el('span', 'brand', 'Leeway'));
   if (m) {
     head.appendChild(el('span', 'badge ' + String(m.status).replace(/[^a-z_]/g, ''), String(m.status).replace(/_/g, ' ')));
@@ -498,8 +561,9 @@ function render() {
   }
   var titles = TAGS[m.type] || {};
   root.appendChild(el('h1', null, titles[m.status] || (m.type === 'intent' ? 'Intent mandate' : 'Approval request')));
+  if (m.type === 'approval') { hero(m); steps(m); }
   var dl = el('dl');
-  row(dl, 'Action', m.action);
+  if (m.type === 'intent') row(dl, 'Action', m.action);
   if (m.type === 'intent') {
     var x402 = m.scope_action === 'x402';
     row(dl, 'Purpose (written by the agent)', m.purpose);
@@ -517,18 +581,21 @@ function render() {
     row(dl, 'Used', m.spent_usd != null ? money(m.spent_usd) + ' spent, ' + money(m.remaining_usd) + ' left' + (m.transactions_left != null ? ', ' + m.transactions_left + ' transactions left' : '') : null);
   } else {
     row(dl, 'Request (from the agent or merchant)', m.summary);
-    if (typeof m.value_usd === 'number') row(dl, 'Amount', money(m.value_usd), 'amount');
-    else row(dl, 'Amount', 'unknown (no price)', 'risk');
+    if (typeof m.value_usd !== 'number') row(dl, 'Amount', 'unknown (no price)', 'risk'); // never only in the headline
     row(dl, 'Chain', typeof m.chain === 'string' ? m.chain : null, 'mono');
     row(dl, m.action === 'x402 payment' ? 'Merchant (pays to)' : 'Counterparty', m.counterparty, 'mono');
-    row(dl, 'Out', assetText(m.out), 'mono', moreOf(m, 'out'));
-    row(dl, 'In', assetText(m.in), 'mono', moreOf(m, 'in'));
+    row(dl, 'Leaves the wallet', assetText(m.out), 'mono', moreOf(m, 'out'));
+    row(dl, 'Arrives', assetText(m.in), 'mono', moreOf(m, 'in'));
     row(dl, 'Allowances', strings(m.allowances), 'mono', moreOf(m, 'allowances'));
     row(dl, 'Funding', m.onchain);
+    row(dl, 'Arguments (sent to the upstream as they are)', typeof m.arguments === 'string' ? m.arguments : null, 'mono', typeof m.arguments_not_shown === 'number' && m.arguments_not_shown > 0 ? ' (' + m.arguments_not_shown + ' bytes not shown)' : null);
     row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk', moreOf(m, 'warnings'));
     row(dl, 'Why (may quote the agent or merchant)', strings(m.reasons), null, moreOf(m, 'reasons'));
     row(dl, 'Budget session for this merchant (did not cover this request)', strings(m.sessions).length ? strings(m.sessions) : null, 'mono');
     row(dl, 'Already bought under that session', typeof m.recap === 'string' ? m.recap : null, 'mono');
+    var bl = m.budget && typeof m.budget === 'object' && typeof m.budget.remaining_usd === 'number' ? m.budget : null;
+    if (bl) row(dl, 'Budget left today', money(bl.remaining_usd) + (typeof bl.limit_usd === 'number' ? ' of ' + money(bl.limit_usd) + ' (the agent\'s daily limit)' : ''), 'amount');
+    if (m.not_usable) row(dl, 'Not usable', String(m.not_usable), 'risk');
   }
   row(dl, 'Agent', m.agent && m.agent.id ? (m.agent.name && m.agent.name !== m.agent.id ? m.agent.name + ' (' + m.agent.id + ')' : m.agent.id) : null);
   if (m.status === 'pending') row(dl, 'Expires', when(m.expires_at));
@@ -569,6 +636,7 @@ function render() {
       actions.appendChild(b);
     }
   }
+  if (m.status === 'pending' && m.type === 'approval') offer(m, pg && !pg.expired && canCheck());
   if (canRefresh()) {
     var r = el('button', null, 'Refresh status');
     r.setAttribute('type', 'button');
@@ -596,42 +664,22 @@ function size() {
 render();
 if (typeof ResizeObserver === 'function') { try { new ResizeObserver(function () { size(); }).observe(root); } catch (e) { /* sizes are sent after each render */ } }
 request('ui/initialize', { appInfo: { name: 'leeway-approval-card', version: '1.0.0' }, appCapabilities: { availableDisplayModes: ['inline'] }, protocolVersion: PROTOCOL })
-  .then(function (r) { host = r && typeof r === 'object' ? r : {}; notify('ui/notifications/initialized', {}); lastSize = ''; size(); schedule(); },
+  .then(function (r) { host = r && typeof r === 'object' ? r : {}; applyTheme(host.hostContext); notify('ui/notifications/initialized', {}); lastSize = ''; render(); schedule(); },
     function () { host = {}; setStatus('This chat app did not complete the MCP Apps handshake.'); });
 })();`;
 
-const sha256 = (s) => `'sha256-${crypto.createHash('sha256').update(s, 'utf8').digest('base64')}'`;
 /** The card's own CSP: its inline script and style by hash, nothing from the network, no frames, forms or plugins. */
-export const CARD_CSP = `default-src 'none'; script-src ${sha256(SCRIPT)}; style-src ${sha256(STYLE)}; img-src 'none'; font-src 'none'; connect-src 'none'; media-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'`;
-const HTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${CARD_CSP}">
-<meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Leeway approval card</title>
-<style>${STYLE}</style>
-</head>
-<body>
-<main id="root" class="card" aria-live="polite"></main>
-<script>${SCRIPT}</script>
-</body>
-</html>
-`;
+export const CARD_CSP = viewCsp(SCRIPT, STYLE);
+const HTML = viewHtml({ title: 'Leeway approval card', script: SCRIPT, style: STYLE });
 /** The card document: static, the same for every request and configuration. */
 export const cardHtml = () => HTML;
 /** The script and style the CSP hashes cover (tests). */
 export const cardParts = () => ({ script: SCRIPT, style: STYLE });
 
-/**
- * Resource `_meta.ui`: every CSP domain list empty (the host's most restrictive policy: no network, no remote assets,
- * no frames, base-uri 'self'), no permissions (camera, microphone, geolocation, clipboard), and the card draws its
- * own border. No `domain`: a local stdio server has no URL a host could derive a sandbox origin from.
- */
-export const CARD_RESOURCE_UI = Object.freeze({ csp: Object.freeze({ connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] }), prefersBorder: false });
+/** Resource `_meta.ui` (cardkit.js VIEW_RESOURCE_UI): every CSP domain list empty, no permissions, no sandbox domain. */
+export const CARD_RESOURCE_UI = VIEW_RESOURCE_UI;
 
-/** Registers ui://leeway/approval-card on an McpServer (tools.js, with LEEWAY_MCP_APPS on). */
+/** Registers ui://leeway/approval-card on an McpServer (tools.js, with LEEWAY_MCP_APPS on), plus ui://leeway/budget-card with `preview`. */
 export function registerCardResource(server) {
   server.registerResource('approval-card', CARD_URI, {
     title: 'Leeway approval card',
@@ -639,4 +687,5 @@ export function registerCardResource(server) {
     mimeType: CARD_MIME,
     _meta: { ui: CARD_RESOURCE_UI },
   }, async () => ({ contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: HTML, _meta: { ui: CARD_RESOURCE_UI } }] }));
+  if (mcpAppsSetting().preview) registerBudgetResource(server);
 }

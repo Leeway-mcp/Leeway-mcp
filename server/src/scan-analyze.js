@@ -1,10 +1,12 @@
 // `leeway-mcp scan`: the findings of one config file, one skill file and (with --repo) one env, text or source file.
 // Shared by the machine scan (scan.js) and the repository scan (scan-repo.js). No fs, no network: the callers read the
-// files and pass the text. A finding never carries a secret value: its kind, file, line and fingerprint only.
+// files and pass the text. A finding never carries a secret value: its kind, file, line and fingerprint only. (The
+// gateway presets that name known wallet and payment servers are read from Leeway's own package: presets.js.)
 import path from 'node:path';
+import { matchPreset } from './presets.js';
 import {
   parseJsonc, parseTomlLite, normalizeServers, analyzeServer, analyzeSkillText, scanLine, isPaymentTool, lineOf,
-  leewayConfigChecks, leewayOptOutChecks, detectSecretValue,
+  leewayConfigChecks, leewayOptOutChecks, detectSecretValue, isReference,
 } from './scan-core.js';
 
 export const DOCS = 'https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCAN.md';
@@ -56,7 +58,7 @@ export function lineSecretFinding({ hit, client, file, line, where }) {
  *   tick: called once per line (the repository scan stops a file there at its time limit)
  */
 export function analyzeConfig(c, text, ctx) {
-  const { add, servers, file, repo = false, tick } = ctx;
+  const { add, servers, file, repo = false, tick, repoRoot = null } = ctx;
   const covered = new Set();
   let data = null;
   try { data = c.kind === 'codex' ? parseTomlLite(text) : parseJsonc(text); } catch (e) {
@@ -67,12 +69,23 @@ export function analyzeConfig(c, text, ctx) {
   const list = data ? normalizeServers(c.kind, data) : [];
   file.servers = list.length;
   for (const s of list) {
-    const a = analyzeServer(s);
+    // a path the scan does not check (a network path; for --repo, one outside the repository): listed, never touched
+    const notChecked = [];
+    const a = analyzeServer(s, { within: repo ? repoRoot : null, notChecked });
+    for (const n of notChecked) add({ severity: 'info', kind: 'path-not-checked', client: c.client, file: c.path, line: s.line, server: s.name, title: `Path not checked (${n.why === 'network' ? 'network path' : 'outside the repository'})`, what: `Server "${s.name}" runs ${n.path.length > 200 ? `${n.path.slice(0, 200)}…` : n.path}: ${n.why === 'network' ? 'a network path. The scan never opens one (it would connect to that host)' : 'outside the repository, or reached through a link. A --repo scan reads only the repository'}, so whether it is a Leeway checkout was not checked and it is treated as another server.`, fix: n.why === 'network' ? 'Run MCP servers from a local path; a network path in a config you did not write is a warning sign.' : 'Check that path by hand on the machine that runs it.' });
+    // a server a gateway preset knows (src/upstream-presets): a known wallet or payment server, and the preset that puts
+    // it behind Leeway's MCP spend firewall; a Leeway entry that runs `gateway` is that firewall
+    const isLeeway = a.leeway?.match === 'package';
+    const preset = isLeeway ? null : matchPreset(s);
+    const gateway = isLeeway && s.args.includes('gateway');
+    // the upstreams file a gateway entry names in its own env (a literal path, not a reference): --suggest reads it too
+    const upf = gateway && typeof s.env?.LEEWAY_UPSTREAMS_FILE === 'string' && !isReference(s.env.LEEWAY_UPSTREAMS_FILE) ? s.env.LEEWAY_UPSTREAMS_FILE.trim() : '';
+    if (preset && (!a.money || a.money.level === 'heuristic')) a.money = { level: 'known', reasons: [...(a.money?.reasons ?? []).filter((r) => !/heuristic/.test(r)), `known payment / wallet server (gateway preset ${preset})`] };
     const where = `${c.client}${s.scope ? ` (${s.scope})` : c.scope && c.scope !== 'user' ? ` (${c.scope})` : ''}`;
     const entry = {
       client: c.client, file: c.path, line: s.line, scope: s.scope ?? c.scope, name: s.name,
       transport: s.url ? 'http' : 'stdio', package: a.id.pkg, host: a.id.host, disabled: s.disabled,
-      leeway: a.leeway, money: a.money, limits: a.limits,
+      leeway: a.leeway, money: a.money, limits: a.limits, ...(preset && { preset }), ...(gateway && { gateway: true, ...(upf && upf.length <= 1024 && { upstreamsFile: upf }) }),
       plaintextSecrets: a.secrets.map((x) => ({ kind: x.hit.kind, field: x.field, name: x.name, line: x.line, fingerprint: x.hit.fingerprint })),
     };
     servers.push(entry);

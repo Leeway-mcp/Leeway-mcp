@@ -24,6 +24,10 @@ Object.assign(process.env, {
   LEEWAY_DECISION_SECRET_FILE: secretFile, LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '',
   LEEWAY_EXECUTION: 'off', LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_CONFIG: 'none',
   LEEWAY_DECISION_LINK_TTL_MIN: '5', // links live 5 minutes, approvals 15: the shorter one wins
+  // the decision-link checks without an owner key (a typed code approves) and the team checks with unsigned approver
+  // entries run in the mode the product requires for that since 1.3.0: the owner's explicit opt-out (owner.js). The
+  // owner-key checks further down create a key, which then decides as before
+  LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
 });
 
 let failed = 0, passed = 0;
@@ -148,6 +152,32 @@ check('webhook `text` carries the Telegram content', plainOf(hook?.body?.text ||
 check('content covers the agent, out, in, allowances, on-chain, risk, reasons and expiry', ['Agent: Alpha bot (alpha-1)', 'Out: 8 USDC ($8.00)', 'In: 0.002 ETH ($7.90)', 'Allowances: 8 USDC → 0xrouter', 'On-chain: funded by', 'Risk: SAFE_TO_SIGN · gas is high', 'Why: owner requires approval', 'Expires: '].every((s) => want.includes(s)));
 const long = { ...r1, summary: 'S'.repeat(5000), reasons: Array.from({ length: 40 }, (_, i) => `reason ${i} ${'r'.repeat(400)}`), details: { ...details, warnings: Array.from({ length: 20 }, () => 'w'.repeat(500)) } };
 check('long request text is bounded like Telegram (same per-field caps)', approvalLines(long).join('\n').length < 3000 && plainOf(approvalLines(long, formats.plain).join('\n'), 'plain') === plainOf(approvalText(long), 'telegram'));
+// red team 1.8.0, P3-2: an agent-chosen payee or summary with a bidi override or a zero-width character is shown escaped
+// (\uXXXX, as the CLI shows it) on every channel, never raw (it would reorder what the owner reads) or dropped (Telegram
+// showed `0xdead…beef<U+200B>` as the clean address)
+{
+  const RAW = /[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad]/;
+  const bidi = { ...r1, kind: 'proxy_mcp', summary: 'MCP w/send: 3 USDC to \u202ehte.kilativ on base', counterparty: '\u202ehte.kilativ', reasons: ['payee \u2066x\u2069 \u0085y'], details: { ...details, warnings: ['w\u00ad'] } };
+  const strip = (t) => t.replace(/\u200b(?=[.\/])|(?<=:)\u200b/g, ''); // the zero-width space defang adds to break links
+  const texts = { slack: notify.slackText(bidi, null), discord: notify.discordText(bidi, null), email: notify.emailText(bidi, null), plain: approvalLines(bidi, formats.plain).join('\n'), telegram: approvalText(bidi) };
+  check('P3-2: payee and summary bidi / zero-width / C1 characters are escaped on Slack, Discord, email, the decision page and Telegram, never raw', Object.values(texts).every((t) => !RAW.test(strip(t))), JSON.stringify(Object.fromEntries(Object.entries(texts).map(([k, t]) => [k, (strip(t).match(RAW) ?? []).map((c) => c.codePointAt(0).toString(16))]))));
+  check('P3-2: … and shown, not dropped: \\u202e in the summary and the counterparty, \\u2066 in the reasons, on every channel', Object.values(texts).every((t) => (t.match(/\\{1,2}u202e/g) ?? []).length >= 2 && /\\{1,2}u2066/.test(t)), JSON.stringify(texts.telegram));
+  const wh = notify.webhookBody(bidi).approval;
+  check('re-test N7: the signed webhook escapes approval.summary and approval.counterparty too', !RAW.test(wh.summary + wh.counterparty) && /\\u202e/.test(wh.summary) && wh.counterparty === '\\u202ehte.kilativ', JSON.stringify({ s: wh.summary, c: wh.counterparty }));
+  check('round 3 R3-7: the webhook escapes approval.reasons and approval.details.warnings too', !RAW.test(wh.reasons.join(' ') + wh.details.warnings.join(' ')) && /\\u2066/.test(wh.reasons.join(' ')) && /\\u00ad/.test(wh.details.warnings.join(' ')), JSON.stringify({ r: wh.reasons, w: wh.details.warnings }));
+}
+// red team 1.8.0 round 4, R4-2: an MCP spend whose asset Leeway could not read is counted at one dollar a unit for the
+// limits, but no channel shows that count as its value (100 WETH by address read "Value: $100")
+{
+  const { approvalCard } = await import('../src/card.js');
+  const assumed = { ...r1, kind: 'proxy_mcp', value_usd: 100, summary: 'MCP cbw/send: 100 (asset unknown) to 0x1111111111111111111111111111111111111111 on base', details: { out: [], in: [], approvals: [], warnings: [], value_unknown: true, value_counted_usd: 100 } };
+  const texts = { slack: notify.slackText(assumed, null), discord: notify.discordText(assumed, null), email: notify.emailText(assumed, null), subject: notify.emailSubject(assumed), plain: approvalLines(assumed, formats.plain).join('\n'), telegram: approvalText(assumed) };
+  check('round 4 R4-2: every channel shows the value as unknown, with what the limits counted, never "Value: $100"', Object.values(texts).map((t) => t.replace(/\\/g, '')).every((t) => /unknown \(counted as \$100\.00 for the limits\)/.test(t) && !/Value: (<b>|\*{1,2})?\$100/.test(t) && !/\(\$100\.00\)/.test(t)), JSON.stringify(texts).slice(0, 600));
+  const wh = notify.webhookBody(assumed).approval;
+  check('round 4 R4-2: the webhook gives value_usd null and value_unknown, with the count in details.value_counted_usd', wh.value_usd === null && wh.value_unknown === true && wh.details.value_counted_usd === 100, JSON.stringify({ v: wh.value_usd, u: wh.value_unknown, d: wh.details }).slice(0, 300));
+  const card = approvalCard({ ...assumed, status: 'pending', expires_at: new Date(Date.now() + 600000).toISOString() });
+  check('round 4 R4-2: the MCP Apps card shows no price, not $100 (and an unknown value is never $0 there)', card?.value_usd === null && approvalCard({ ...assumed, value_usd: 0, details: { value_unknown: true }, status: 'pending', expires_at: new Date(Date.now() + 600000).toISOString() })?.value_usd === null, JSON.stringify(card ?? null).slice(0, 300));
+}
 check('attacker-shaped text is not a live link or mention in Slack, Discord or email', ![slackMsg, discordMsg, email.text].some((t) => t.includes('https://evil.example')) && !discordMsg.includes('](') && !slackMsg.includes('<tg.shop>') && discordMsg.includes('\\@everyone'));
 check('Discord request disables mentions and embeds', JSON.stringify(discordHook.at(-1).body.allowed_mentions) === '{"parse":[]}' && discordHook.at(-1).body.flags === 4);
 check('Slack request disables unfurling', slackHook.at(-1).body.unfurl_links === false && slackHook.at(-1).body.unfurl_media === false);

@@ -34,7 +34,11 @@
 //  11d. the reverse: a site page or README (the root one and the packaged one) that labels a version "npm publish
 //      pending", "not on npm yet" (or says "Not in the version on npm today" next to a 1.5.0 feature) once npm has that
 //      version or a later one fails, so the labels go with the release (hands-on review 1.5.0, P3-4). The label is read
-//      in the text a reader sees, before or after its version, in parentheses or a <span> (npm-label-claims.mjs, N2).
+//      in the text a reader sees, before or after its version, in parentheses or a <span> (npm-label-claims.mjs, N2); in
+//      Markdown also on a wrapped list item's indented lines and in a table cell, with its row's version (1.5.1 P3-C).
+//  11e. 1.6.0 to 1.8.0 lab features (the MCP spend firewall and its wallet presets, owner-signed portable mandates and
+//      ledger head anchors, ledger reservations for authorized maximums, the MCP Apps budget card and session offer): the
+//      same with "available from 1.8.0", the first npm release with them, and no page calls them released (lab-claims.mjs).
 //  12. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
 //      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
 //  13. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
@@ -47,11 +51,14 @@
 //  16. no site page, site script, llms.txt, README, roadmap or threat model claims holder rewards (holder rewards, epoch
 //      payouts, hold to earn, staking yield, ...); nothing links rewards.html, the sitemap does not list it, and
 //      rewards.html stays a noindex notice that holder rewards were dropped (offline, no-hold-points-claims.mjs).
-//  17. the translated homepages (site/zh/index.html, site/ko/index.html): checks 2, 3, 4, 7 and 11 run on them too,
+//  17. merchant statements: while no release has them, every part of a site page that names them says "not in a
+//      published release yet"; such a page says "not ratings" and "not a certification", and no sentence about them
+//      uses endorsement words (offline, merchant-claims.mjs).
+//  18. the translated homepages (site/zh/index.html, site/ko/index.html): checks 2, 3, 4, 7 and 11 run on them too,
 //      with their own wording (HOME_PATTERNS), and each keeps the ids, classes, versions, links, commands and labels
 //      of index.html, hreflang alternates and language switchers on every homepage, and none of the Chinese or Korean
 //      wording the English page would never use (offline, i18n-claims.mjs; see docs/i18n.md).
-//  18. the homepages' JSON-LD gives Leeway Guard the version in extension/manifest.json (the store build; offline).
+//  19. the homepages' JSON-LD gives Leeway Guard the version in extension/manifest.json (the store build; offline).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -68,6 +75,8 @@ import { checkCrew, readCrewFiles } from './crew-claims.mjs';
 import { staleNpmLabels, npmLabelFiles } from './npm-label-claims.mjs';
 import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
 import { checkNoHoldPoints, readNoHoldFiles, checkNoHolderRewards, readNoHolderRewardsFiles } from './no-hold-points-claims.mjs';
+import { checkMerchantClaims, readMerchantFiles } from './merchant-claims.mjs';
+import { checkLabClaims, readLabPages, labPublished } from './lab-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 import { MCPB_URL } from './mcpb-config.mjs';
 import { checkI18n, readI18nFiles, HOME_PATTERNS, availableFrom } from './i18n-claims.mjs';
@@ -154,7 +163,7 @@ for (const [name, html] of [...pages, ...translated]) {
 // Developer pages: preview features are labelled, comparison rows are sourced and dated.
 const devPages = pages.slice(2);
 {
-  const PREVIEW_FLAGS = ['LEEWAY_MCP_APPS', 'LEEWAY_MPP', 'LEEWAY_SIGNER'];
+  const PREVIEW_FLAGS = ['LEEWAY_MCP_APPS', 'LEEWAY_MPP', 'LEEWAY_SIGNER', 'LEEWAY_CIRCLE'];
   for (const [name, html] of devPages) {
     const blocks = html.split(/(?=<article\b|<td\b|<li\b)/);
     const unlabelled = [];
@@ -201,6 +210,9 @@ for (const [name, ok, extra] of checkNoHoldPoints(readNoHoldFiles(root))) check(
 // No holder rewards: no holder rewards, staking, payouts or points for holding (owner decision, 2026-12-09).
 for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, ok ? '' : extra);
 
+// Merchant statements: facts about what a seller signed, labelled as a preview, never an endorsement.
+for (const [name, ok, extra] of checkMerchantClaims(readMerchantFiles(root))) check(name, ok, ok ? '' : extra);
+
 // Translated homepages: same structure, figures and labels as index.html, hreflang on all, no bigger claims.
 for (const [name, ok, extra] of checkI18n(readI18nFiles(root))) check(name, ok, ok ? '' : extra);
 
@@ -244,6 +256,8 @@ const main = registry['leeway-mcp'];
     if (main?.versions) check(`${f}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.length ? `stale: ${[...new Set(stale)].join(', ')}` : '');
     if (V15.test(html)) check(`${f}: 1.5.0 features (NDJSON, manifest, verify-export, sanctions pin, Trust Index facts) are marked "available from 1.5.0" until it is on npm`, v15Out || unlabelled.length === 0, v15Out ? 'published' : unlabelled.length ? `${unlabelled.length} unlabelled: ${unlabelled.map((u) => u.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50)).join(' | ')}` : 'not on npm yet');
   }
+  // 11e. 1.6.0 to 1.8.0 lab features: labelled per section until a release at or above 1.8.0 is on npm (lab-claims.mjs)
+  for (const [name, ok, extra] of checkLabClaims({ pages: readLabPages(root), published: labPublished(main?.versions) })) check(name, ok, ok ? '' : extra);
   // 11d for the READMEs (the repository's front page and the npm package page)
   if (main?.versions) for (const { name, text } of npmLabelFiles(root).filter((x) => !x.html)) {
     const stale = staleNpmLabels(text, main.versions);

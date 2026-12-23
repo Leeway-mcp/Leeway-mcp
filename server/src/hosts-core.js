@@ -10,6 +10,20 @@
 
 export const HOST_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 export const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
+const B58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+/**
+ * True for a base58 string that decodes to exactly 32 bytes (a Solana address, ed25519 public key or PDA). Pure: upstreams.js (payee_format) and
+ * policy.js (the ledger keeps such a payee's case in counterpartyExact) use it.
+ */
+export function isSolanaAddress(v) {
+  if (typeof v !== 'string' || !B58_RE.test(v)) return false;
+  let n = 0n;
+  for (const ch of v) n = n * 58n + BigInt(B58.indexOf(ch));
+  const zeros = v.length - v.replace(/^1+/, '').length;
+  const bytes = n === 0n ? 0 : Math.ceil(n.toString(16).length / 2);
+  return zeros + bytes === 32;
+}
 
 /**
  * canonCounterparty, normCounterparty and counterpartyEntryError over a platform's domainToASCII.

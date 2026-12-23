@@ -29,8 +29,9 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, ownerPublicKeyB64, attestTelegram, OWNER_KEY_HINT, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
+import { probationApprovalProblem, probationApprovalValue, probationBinds, onProbation, PROBATION_WHY, PROBATION_HOW } from './probation.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, ledgerApprovalUse, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, ledgerApprovalUse, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost, withLock, probationClaim, releaseClaim, ledgerApprovalRequest } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
 import { withFileLock } from './lockfile.js';
@@ -194,7 +195,9 @@ const notUsable = (a, usedInLedger) => {
   if (a.status !== 'approved' || a.used || usedInLedger || a.kind === 'roster') return null;
   const why = proofProblem(a, a.paramsHash);
   if (!why) return null;
-  const label = teamEnabled() ? (teamNeedsOwnerKey() ? 'approved (unsigned: not usable without an owner key)' : 'approved (quorum not met: not usable)')
+  // 1.9.0 probation: approved, signed, but beyond what an approval counts for while the owner key is on probation
+  const label = why.includes(PROBATION_WHY) ? 'approved (owner key on probation: not usable)'
+    : teamEnabled() ? (teamNeedsOwnerKey() ? 'approved (unsigned: not usable without an owner key)' : 'approved (quorum not met: not usable)')
     : ownerKeyConfigured() ? 'approved (unsigned: no valid owner signature, not usable)'
     : 'approved (unsigned: not usable without an owner key)';
   return { label, why };
@@ -232,6 +235,28 @@ export const LEGACY_ID = /^[0-9A-F]{6}$/i;
 // What the owner is shown besides the summary (assets out / in, allowances, warnings, risk, on-chain funding), kept with the
 // request so the CLI and the decision page show the notifications' lines; bounded like the messages (content.js).
 const cutText = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
+// an MCP spend firewall call longer than the channels show: the approval record keeps up to this many characters of its
+// display arguments (mcpgateway.js fullArgs) for `leeway-mcp approvals <id>`; never in pub, so no agent-facing answer carries it
+const ARGS_KEPT_MAX = 65536;
+/**
+ * The kept display arguments of a stored MCP spend firewall request (`leeway-mcp approvals <id>`): { text, ok, why }.
+ * The copy counts as this request's only when it starts with the stored `details.arguments` and has the size and
+ * SHA-256 the details name (details are covered by a decision link's content digest; the copy itself is not). Null
+ * when the request has no kept copy and its details name none.
+ */
+export function approvalArguments(id) {
+  const { a } = only(read().items, id);
+  if (!a) return null;
+  const d = a.details || {};
+  const full = typeof a.argumentsFull === 'string' ? a.argumentsFull : null;
+  if (full == null && d.arguments_kept == null) return null;
+  const fail = (why) => ({ text: null, ok: false, why });
+  if (full == null) return fail('the kept copy is missing from the approval record');
+  if (typeof d.arguments !== 'string' || !full.startsWith(d.arguments)) return fail('the kept copy does not start with the arguments the request shows');
+  if (Buffer.byteLength(full) !== d.arguments_kept) return fail('the kept copy does not have the size the request names');
+  if (typeof d.arguments_kept_sha256 !== 'string' || crypto.createHash('sha256').update(full, 'utf8').digest('hex') !== d.arguments_kept_sha256) return fail('the kept copy does not have the SHA-256 the request names');
+  return { text: full, ok: true, why: null };
+}
 function boundedDetails(d) {
   if (!d || typeof d !== 'object') return null;
   const assets = (xs) => (Array.isArray(xs) ? xs.slice(0, 8).map((x) => ({ amount: cutText(x?.amount, 40), symbol: cutText(x?.symbol, 48), value_usd: Number.isFinite(Number(x?.value_usd)) && x?.value_usd != null ? Number(x.value_usd) : null })) : []);
@@ -242,8 +267,15 @@ function boundedDetails(d) {
   const approvals = Array.isArray(d.approvals) ? [...d.approvals].sort((x, y) => risky(x) - risky(y)) : [];
   const total = (xs, k) => (Array.isArray(xs) && xs.length > k ? xs.length : null);
   const totals = Object.fromEntries([['out_total', total(d.out, 8)], ['in_total', total(d.in, 8)], ['approvals_total', total(d.approvals, 10)], ['warnings_total', total(d.warnings, 3)]].filter(([, v]) => v != null));
-  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...totals, ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }) };
-  return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain ? out : null;
+  // an MCP spend firewall call: its canonical arguments as the gateway stored them for display (mcpgateway.js), at most
+  // 4096 characters, and their full size in bytes, so every channel can say how much it does not show
+  // (arguments_kept: the bytes of a longer call the approval record keeps for `leeway-mcp approvals <id>`)
+  const args = typeof d.arguments === 'string' ? cutText(d.arguments, 4096) : null;
+  const argsBytes = args == null ? null : Math.max(Number.isSafeInteger(d.arguments_bytes) && d.arguments_bytes > 0 ? d.arguments_bytes : 0, Buffer.byteLength(args));
+  const argsKept = args != null && Number.isSafeInteger(d.arguments_kept) && d.arguments_kept > 0 ? Math.min(d.arguments_kept, argsBytes) : null;
+  const keptSha = argsKept != null && typeof d.arguments_kept_sha256 === 'string' && /^[0-9a-f]{64}$/.test(d.arguments_kept_sha256) ? d.arguments_kept_sha256 : null;
+  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...totals, ...(d.value_unknown === true && { value_unknown: true }), ...(d.value_unknown === true && Number.isFinite(d.value_counted_usd) && d.value_counted_usd >= 0 && { value_counted_usd: d.value_counted_usd }), ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }), ...(args != null && { arguments: args, arguments_bytes: argsBytes, ...(argsKept != null && { arguments_kept: argsKept, ...(keptSha && { arguments_kept_sha256: keptSha }) }) }) };
+  return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain || out.arguments != null || out.value_unknown ? out : null;
 }
 
 /**
@@ -267,7 +299,7 @@ export const agentApprovalView = (a) => {
 const chainLabel = (c) => (typeof c === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c) ? c : null);
 const chainOf = (p) => chainLabel(p && typeof p === 'object' ? (p.chain ?? p.network) : null);
 
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null, chain: shownChain = undefined }) {
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null, chain: shownChain = undefined, fullArguments = null }) {
   const now = Date.now();
   const chain = shownChain !== undefined ? chainLabel(shownChain) : kind === 'proxy_sign' ? null : chainOf(params);
   // roster changes (team.js proposeRosterChange): a team request of kind `roster` that needs every rule in force, by key;
@@ -278,7 +310,7 @@ export function createApproval({ kind, params, summary, valueUsd, reasons, count
   const need = teamEnabled() ? (roster ? mergeNeeds(rosterRequirement(), requirementFor({ kind, valueUsd: null, agentId: null, authority: true }).map((r) => ({ ...r, via: 'key' }))) : requirementFor({ kind, valueUsd, agentId: agentId || null, authority })) : null;
   const team = teamEnabled() ? { team: true, need, authority: Boolean(authority || roster), votes: [], useBy: new Date(now + (ttl + USE_MIN) * 60_000).toISOString() } : null;
   if (roster && !team) throw new Error('a roster change needs team approvals (a registry)');
-  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...(chain && { chain }), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
+  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...(chain && { chain }), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }), ...(kind === 'proxy_mcp' && typeof fullArguments === 'string' && fullArguments !== '' && { argumentsFull: fullArguments.slice(0, ARGS_KEPT_MAX) }) };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));
@@ -448,7 +480,9 @@ function teamDecide(db, a, decision, by, { signer, approver, vote = null }) {
     a.status = status;
     a.decidedBy = by;
     a.decidedAt = new Date(now).toISOString();
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: status === 'approved' ? 'approve' : 'deny', by, useBy: status === 'approved' ? a.useBy : null, agentId: a.agentId ?? null }, now);
+    // what it was for, as an owner decision records it: the pending-spend journal drain checks a journalled spend's
+    // counterparty against it (hands-on review 1.5.1, P3-A)
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: status === 'approved' ? 'approve' : 'deny', by, useBy: status === 'approved' ? a.useBy : null, agentId: a.agentId ?? null, counterparty: a.counterparty ?? null }, now);
   };
   // a deny without an approver identity (the admin endpoint, `deny` without --as, a decision link) only takes permission
   // away: it denies. A decision link is never an approver's vote, even if an approver id were passed with it, so it never
@@ -506,19 +540,30 @@ const usedHere = new Set();
 
 // Why approval `a` (refreshed) may not be used for these params by this agent, or null.
 // `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
-function unusable(a, hash, agentId = null) {
+// `usd`: the value the executor priced for this use (consume), null when it could not be priced, undefined for a check
+// that uses nothing (checkApproval, approval_status): probation (probation.js) reads it, never approvals.json's valueUsd
+function unusable(a, hash, agentId = null, usd = undefined) {
   if (a.kind === 'roster') return `approval ${a.id} is a roster change: it is applied when its quorum is met, never used by an agent`;
   if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
   if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
   if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
   if ((a.agentId ?? null) !== (agentId == null || agentId === '' ? null : String(agentId))) return `approval ${a.id} was requested by another agent: it can only be used by the agent that asked for it`;
   if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
-  return proofProblem(a, hash);
+  return proofProblem(a, hash, usd);
+}
+// 1.9.0 probation (probation.js): why this approval does not count while the owner key is on probation, or null. Its value
+// is bound to the ledger's record of the request (approval_requested) and to what the executor priced for the use, never
+// to the valueUsd approvals.json stores (hands-on review 1.9.0 round 2, P1-2)
+function probationProblem(a, usd, team) {
+  if (!onProbation()) return null;
+  let requested = null;
+  try { requested = ledgerApprovalRequest(a.id); } catch { requested = null; }
+  return probationApprovalProblem(a, { usd, requested, team });
 }
 // Whether an approved request carries what this server needs to use it: the team's quorum, a valid owner signature, or
 // (no owner key, no opt-out) a valid Telegram attestation. Null when it does, else why not. unusable() and pub() share it,
 // so approval_status reports the state the server acts on, not just the stored "approved".
-function proofProblem(a, hash) {
+function proofProblem(a, hash, usd = undefined) {
   if (teamEnabled()) {
     // team mode: M distinct approvers' signatures over (id, these parameters, useBy), each recorded in the ledger,
     // against the quorum recorded at creation (raised by today's rules); a deny in the ledger vetoes it. No owner override:
@@ -528,12 +573,17 @@ function proofProblem(a, hash) {
     const t = teamTally(a);
     if (t.denied) return `approval ${a.id} was denied by ${t.denials.join(', ')}`;
     if (!t.met) return `approval ${a.id} does not have its quorum: ${progressText(t)}`;
-    return null;
+    // 1.9.0 probation: the team's votes count only within the limits in force, like the key on probation (whoever holds
+    // it could have set up the roster); consume() reserves it under the ledger lock (hands-on review 1.9.0 round 2, P1-1)
+    return probationProblem(a, usd, true);
   }
   // the signature covers the id, the parameters actually being executed and the use-by time
   // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked,
   // and against the ledger's record of the decision (its counter and, since 1.5.0, the challenge nonce: red team NEW-3)
   if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
+  // 1.9.0 probation (probation.js): an approval proven by an unconfirmed owner key (a passkey it enrolled, or a Telegram
+  // chat paired after it) counts only within the limits in force; consume() reserves it under the ledger lock
+  if (ownerKeyConfigured()) { const p = probationProblem(a, usd, false); if (p) return p; }
   // no owner key and no opt-out (1.3.0): only a valid Telegram attestation counts, so an approval written by the CLI, the
   // admin endpoint or into approvals.json by another process (the agent) cannot be used
   // an owner key created after this server started (owner-key init, then approve): the server still has none loaded, and
@@ -558,19 +608,36 @@ export function checkApproval(id, params, agentId = null) {
  * Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not.
  * `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
  */
-export function consume(id, params, agentId = null) {
-  return locked(() => {
+// `out` (optional): {usd} the value about to be spent; on probation (probation.js) `out.claim` is set to the in-flight
+// claim reserved for it, which the caller settles with record() or drops with releaseClaim()
+export function consume(id, params, agentId = null, out = null) {
+  // the ledger lock around the whole use: the probation check, its claim and the single-use record are one step, so
+  // parallel uses cannot each pass against the same remaining daily budget (hands-on review 1.9.0, P1-4)
+  return locked(() => withLock(() => {
     const db = read();
     const { a, error } = only(db.items, id);
     if (error) return error;
     if (!a) return `no approval with id ${id}`;
     refresh(a);
     const hash = hashParams(params);
-    const why = unusable(a, hash, agentId);
+    // `out.usd`: what the executor priced for this use (null: it could not be priced); no `out`: nothing priced it
+    const usdNow = out && 'usd' in out ? out.usd : undefined;
+    const why = unusable(a, hash, agentId, usdNow);
     if (why) return why;
+    // probation: what this approval lets through is reserved now, against the daily limits in force (global and the
+    // agent's), in team mode too (hands-on review 1.9.0 round 2, P1-1). The value and the counterparty are the ledger's
+    // record of the request and the executor's pricing, never what approvals.json says
+    let claim = null;
+    if (onProbation() && (teamEnabled() || (ownerKeyConfigured() && probationBinds(a.proof)))) {
+      const req = ledgerApprovalRequest(a.id);
+      const r = probationClaim(probationApprovalValue(req, usdNow), { agentId: a.agentId ?? null, counterparty: req?.counterparty ?? '' });
+      if (r.why) return `approval ${a.id} cannot be used: ${r.why}, and ${PROBATION_WHY}. ${PROBATION_HOW}`;
+      claim = r.claim;
+    }
     // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
     const spent = markApprovalUsed(a.id, hash, Date.now(), a.agentId ?? null);
-    if (spent) return spent;
+    if (spent) { if (claim) releaseClaim(claim); return spent; }
+    if (out && claim) out.claim = claim;
     a.used = true;
     a.usedAt = new Date().toISOString();
     usedHere.add(a.id);
@@ -581,7 +648,7 @@ export function consume(id, params, agentId = null) {
     // (hands-on review 1.5.0, P2-1).
     try { write(db); } catch (e) { console.error(`[leeway-mcp] approval ${a.id}: used (recorded in the ledger); ${file} was not updated: ${e.message}`); }
     return null;
-  });
+  }));
 }
 
 /**

@@ -17,7 +17,7 @@
 //                                                Leeway follows mppx (the framed preimage also removes the id/realm boundary ambiguity).
 import { createHash } from 'node:crypto';
 import { isAddress, keccak256, stringToBytes } from 'viem';
-import { CHAINS, X402_USDC } from './data.js';
+import { CHAINS, X402_USDC, pinSymbol } from './data.js';
 import { configErrors } from './config.js';
 import { x402LoopbackAllowed, isLoopbackName, isLoopbackIp, X402_LOOPBACK_HINT } from './outbound.js';
 
@@ -181,7 +181,9 @@ const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:
 const REQUEST_KEYS = ['amount', 'currency', 'recipient', 'description', 'externalId', 'methodDetails'];
 const USDC_EVM_KEYS = ['chainId', 'decimals', 'credentialTypes'];
 const EVM_KEYS = ['chainId', 'permit2Address', 'credentialTypes', 'decimals', 'splits'];
-const chainOfId = (id) => Object.keys(X402_USDC).find((c) => CHAINS[c].id === id) ?? null;
+// MPP methods usdc / evm pay Circle USDC: the chains whose pinned x402 asset is USDC (not Robinhood Chain's USDG)
+const USDC_CHAINS = Object.keys(X402_USDC).filter((c) => pinSymbol(X402_USDC[c]) === 'USDC');
+const chainOfId = (id) => USDC_CHAINS.find((c) => CHAINS[c].id === id) ?? null;
 /** The Leeway chain a decimal EIP-155 chain id names, among the pinned USDC networks, or null. */
 export const mppChain = (chainId) => (Number.isInteger(chainId) && chainId > 0 ? chainOfId(chainId) : null);
 // RFC 9530 Content-Digest of the request body x402_pay sends (GET, no body). A merchant that binds a payment to another
@@ -255,7 +257,7 @@ export function checkChallenge(c, { now = Date.now() } = {}) {
   }
   if (!Number.isInteger(chainId) || chainId <= 0) return no('methodDetails chainId is not a positive integer: refused', { priceable });
   const chain = mppChain(chainId);
-  if (!chain) return no(`chain id ${chainId} is not a network Leeway pays USDC on (${Object.keys(X402_USDC).map((c) => `${c}=${CHAINS[c].id}`).join(', ')})`, { priceable });
+  if (!chain) return no(`chain id ${chainId} is not a network Leeway pays USDC on (${USDC_CHAINS.map((c) => `${c}=${CHAINS[c].id}`).join(', ')})`, { priceable });
   const pin = X402_USDC[chain];
   if (typeof req.currency !== 'string' || lc(req.currency) !== pin.address) return no(`request.currency ${shown(req.currency, 48)} is not Circle's native USDC on ${chain} (${pin.address}): refused`, { priceable });
   if (lc(req.recipient) === pin.address) return no('request.recipient is the USDC token contract itself: refused', { priceable });

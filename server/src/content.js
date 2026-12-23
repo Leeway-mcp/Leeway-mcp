@@ -13,6 +13,8 @@
 import { formatRule } from './team.js';
 import { sessionLine, approvalRecapText, RECAP_LINE_MAX } from './sessiontext.js';
 import { CHAINS } from './data.js';
+import { ownerTrustNow } from './probation.js';
+import { printable } from './teamlog.js';
 
 const htmlEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 // A zero-width space after a scheme ("https:​//") and before every dot that starts a label ("www​.host​.example/path",
@@ -20,21 +22,51 @@ const htmlEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': 
 // in a summary, a token symbol or a host. Digits after a dot ("1.50") are left alone; the text reads the same.
 export const defang = (s) => String(s).replace(/([a-z][a-z0-9+.-]*):\/\//gi, '$1:\u200b//').replace(/([a-z0-9-])\.(?=[a-z])/gi, '$1\u200b.');
 const discordEsc = (s) => defang(s).replace(/[\\*_~`|>[\]()#@<:-]/g, '\\$&');
+// inside a Slack or Discord code span a backtick would end the span, so it is written as \u0060: what the owner reads
+// differs from what is sent only in that spelling, never silently. In the arguments (canonical JSON) a backslash in a
+// value is always written \\, so a written \u0060 cannot be confused with one that was sent as text
+const tick = (s) => s.replace(/`/g, '\\u0060');
 
 export const formats = {
   // Telegram HTML (telegram.js renders its own message; this format exists for parity checks)
   telegram: { esc: htmlEsc, bold: (s) => `<b>${htmlEsc(s)}</b>`, code: (s) => `<code>${htmlEsc(s)}</code>` },
   // Slack mrkdwn: & < > are the only control characters; links need <url|text>, which escaping prevents
-  slack: { esc: (s) => htmlEsc(defang(s)), bold: (s) => `*${htmlEsc(defang(s)).replace(/\*/g, '')}*`, code: (s) => `\`${htmlEsc(defang(s)).replace(/`/g, '')}\`` },
+  slack: { esc: (s) => htmlEsc(defang(s)), bold: (s) => `*${htmlEsc(defang(s)).replace(/\*/g, '')}*`, code: (s) => `\`${tick(htmlEsc(defang(s)))}\`` },
   // Discord markdown: escape every markdown character (masked links need [ ] ( )); mentions are also
   // disabled in the request (allowed_mentions)
-  discord: { esc: discordEsc, bold: (s) => `**${discordEsc(s)}**`, code: (s) => `\`${defang(s).replace(/`/g, '')}\`` },
+  discord: { esc: discordEsc, bold: (s) => `**${discordEsc(s)}**`, code: (s) => `\`${tick(defang(s))}\`` },
   // plain text (email body, webhook `text`, the decision page, which HTML-escapes it again)
   plain: { esc: (s) => defang(s), bold: (s) => defang(s), code: (s) => defang(s) },
   // the owner's own terminal (`leeway-mcp approvals`, `approve`): no markup and nothing to defang, so a URL copied from
   // the terminal stays intact (a chat channel keeps the defang above)
   cli: { esc: (s) => String(s), bold: (s) => String(s), code: (s) => String(s) },
 };
+// how much of a call's arguments each channel shows (argumentsLine): the stored text holds up to ARGS_SHOWN_MAX
+// characters; Telegram (4096 per message) and Discord (2000) show less. What is not shown is counted, never silent
+export const ARGS_SHOWN_MAX = 4096;
+const ARGS_SHOWN = new Map([[formats.telegram, 1500], [formats.discord, 700]]);
+const utf8len = (s) => new TextEncoder().encode(s).length;
+
+/**
+ * The arguments line of an MCP spend firewall request (details.arguments: the call's canonical JSON as the gateway
+ * stored it, with control, format and separator characters written as \uXXXX; details.arguments_bytes: its full size).
+ * Shown on every channel whatever the risk, so the owner never decides an upstream call blind. Null for other requests.
+ */
+export function argumentsLine(a, f = formats.plain) {
+  const d = a?.details || {};
+  if (typeof d.arguments !== 'string') return null;
+  const n = ARGS_SHOWN.get(f) ?? ARGS_SHOWN_MAX;
+  const s = d.arguments.replace(/[\r\n\t]+/g, ' ');
+  const shown = s.length > n ? s.slice(0, /[\ud800-\udbff]/.test(s[n - 1]) ? n - 1 : n) : s; // never half a surrogate pair
+  const total = Math.max(Number.isSafeInteger(d.arguments_bytes) ? d.arguments_bytes : 0, utf8len(s));
+  const hidden = total - utf8len(shown);
+  // where the rest can be read: the stored text (a channel that shows less), or the copy the approval record keeps of a
+  // longer call (details.arguments_kept bytes, up to 64 KiB) for `leeway-mcp approvals <id>`
+  const kept = Number.isSafeInteger(d.arguments_kept) && d.arguments_kept > 0 ? d.arguments_kept : 0;
+  const cmd = `leeway-mcp approvals${/^[0-9A-Za-z]{1,40}$/.test(String(a?.id ?? '')) ? ` ${a.id}` : ''}`;
+  const where = hidden <= 0 ? '' : total - utf8len(s) <= 0 || kept >= total ? `; \`${cmd}\` shows them all` : kept > 0 ? `; \`${cmd}\` shows the first ${kept}, the rest is shown nowhere` : '';
+  return `Arguments: ${f.code(shown)}${hidden > 0 ? ` ${f.bold(`(${hidden} bytes not shown${where})`)}` : ''}`;
+}
 
 // the bounds of telegram.js approvalText: a request cannot make a message unbounded. Every field is one line: a line
 // break or tab in request-carried text (a summary, a reason, a merchant's text) becomes a space, so it cannot start a
@@ -43,6 +75,22 @@ const cut = (v, n) => { const t = String(v ?? '').replace(/[\r\n\t]+/g, ' '); re
 // `total`: the full count when the stored list was already cut (approvals.js boundedDetails *_total)
 const cutList = (xs, each, k = 10, total = null) => { const n = Math.max(total ?? 0, xs?.length ?? 0); return (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + (n > Math.min(k, xs?.length ?? 0) ? `; +${n - Math.min(k, xs?.length ?? 0)} more` : ''); };
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
+/**
+ * Request-carried text the owner decides on (the summary, the counterparty, the reasons and warnings: a payee name, a
+ * merchant's or an agent's words) as the CLI prints it (teamlog.js printable): every control, format (bidi overrides and
+ * isolates, zero-width characters, the soft hyphen), separator, private-use, unassigned and Default_Ignorable character
+ * written as \uXXXX (a line break or tab becomes a space: every field is one line), before the channel's own escaping
+ * and defang, so it cannot reorder or hide what the owner reads on Slack, Discord, email or the decision page, and
+ * Telegram shows it instead of dropping it (red team 1.8.0, P3-2)
+ */
+export const shownText = (v) => printable(String(v ?? '').replace(/[\r\n\t]+/g, ' '));
+/**
+ * The value of a request as every channel names it: `unknown` for an MCP spend firewall call whose USD value the gateway
+ * could not read or price (details.value_unknown: no amount, an asset it cannot read or price), never "$0" (red team
+ * 1.8.0, P2-2), with what the limits counted when Leeway counted an asset it cannot read at one dollar a unit (round 4,
+ * R4-2: never that figure as the value); otherwise the stored USD value.
+ */
+export const valueText = (a) => (a?.details?.value_unknown === true ? (Number.isFinite(a.details.value_counted_usd) ? `unknown (counted as $${Number(a.details.value_counted_usd).toFixed(2)} for the limits)` : 'unknown') : `$${cut(a?.value_usd ?? '?', 24)}`);
 
 /** The approval message as lines, in format `f` (one of `formats`). `a` is the public approval (approvals.js pub). */
 export function approvalLines(a, f = formats.plain) {
@@ -51,21 +99,37 @@ export function approvalLines(a, f = formats.plain) {
   return [
     `${f.bold('Leeway · approval needed')}  ${f.code(cut(a.id, 32))}`,
     agentLine(a, f),
-    f.esc(cut(a.summary, 400)),
+    f.esc(cut(shownText(a.summary), 400)),
     '',
-    `Value: ${f.bold(`$${cut(a.value_usd ?? '?', 24)}`)}${a.counterparty ? `  ·  to ${f.code(cut(a.counterparty, 100))}` : ''}`,
+    `Value: ${f.bold(valueText(a))}${a.counterparty ? `  ·  to ${f.code(cut(shownText(a.counterparty), 100))}` : ''}`,
     chainLine(a, f),
     d.out?.length ? `Out: ${asset(d.out, 300, d.out_total)}` : null,
     d.in?.length ? `In: ${asset(d.in, 300, d.in_total)}` : null,
     d.approvals?.length ? `Allowances: ${f.esc(cut(cutList(d.approvals, 160, 10, d.approvals_total), 500))}` : null,
     d.onchain ? `On-chain: ${f.esc(cut(d.onchain, 300))}` : null,
-    d.risk ? `Risk: ${f.esc(cut(d.risk, 250))}${d.warnings?.length ? ` · ${f.esc(cut(cutList(d.warnings, 160, 3, d.warnings_total), 250))}` : ''}` : null,
-    a.reasons?.length ? `Why: ${f.esc(cut(cutList(a.reasons, 300), 800))}` : null,
+    argumentsLine(a, f),
+    d.risk ? `Risk: ${f.esc(cut(shownText(d.risk), 250))}${d.warnings?.length ? ` · ${f.esc(cut(cutList(d.warnings.map(shownText), 160, 3, d.warnings_total), 250))}` : ''}`
+      : d.warnings?.length ? `Warnings: ${f.esc(cut(cutList(d.warnings.map(shownText), 160, 3, d.warnings_total), 250))}` : null,
+    a.reasons?.length ? `Why: ${f.esc(cut(cutList(a.reasons.map(shownText), 300), 800))}` : null,
     sessionsLine(a, f),
     recapLine(a, f),
     quorumLine(a, f),
+    ownerTrustLine(f),
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,
   ].filter((l) => l != null);
+}
+
+/**
+ * Who the owner is, on every approval card (1.9.0, ownertrust.js), when it is not a confirmed owner key: "Owner key:
+ * unconfirmed (probation) ..." or "Owner: self-declared ...". Null for a confirmed key and without an owner key.
+ */
+export function ownerTrustLine(f = formats.plain) {
+  const t = ownerTrustNow();
+  if (!t || t.label === 'confirmed' || t.label === 'none') return null;
+  if (t.label === 'self-declared') return `Owner: ${f.bold('self-declared')} (${f.code('LEEWAY_OWNER=self')}): the agent may be its own owner`;
+  return t.probation
+    ? `Owner key: ${f.bold('unconfirmed (probation)')}: approving with it counts only within the limits in force; ${t.confirm_in === 'telegram' ? 'confirm the key in the Telegram owner chat (anchored before it appeared)' : 'nothing on this machine can confirm it (docs/AGENT_PROOF.md)'}`
+    : `Owner key: ${f.bold('unconfirmed')}: nothing confirmed that a person created it`;
 }
 
 /**

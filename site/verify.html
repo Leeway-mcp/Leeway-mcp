@@ -70,11 +70,12 @@
 
   <main class="vf container">
     <h1>Verify a Leeway statement or attestation <span class="vf-tag">v1</span></h1>
-    <p class="vf-sub">A Leeway Verified <b>statement</b> says how an AI agent's spending is limited, signed by its owner. An <b>attestation</b> says which policy guarded one recorded payment, signed by the server's issuer key. A <b>key document</b> is the owner's signed list of keys, rotations and revocations. Paste any of them below. Everything is checked in this browser: nothing is uploaded; the only network requests are the optional read-only on-chain check and, if you ask for it, one fetch of the owner's key document.</p>
+    <p class="vf-sub">A Leeway Verified <b>statement</b> says how an AI agent's spending is limited, signed by its owner. An <b>attestation</b> says which policy guarded one recorded payment, signed by the server's issuer key. A <b>key document</b> is the owner's signed list of keys, rotations and revocations. A <b>mandate</b> (preview) is the owner's signed spending authority for one agent: a budget per period, named payees, rails and an expiry. Paste any of them below, or check a whole ledger export further down. Everything is checked in this browser: nothing is uploaded; the only network requests are the optional read-only on-chain check and, if you ask for it, one fetch of the owner's key document.</p>
 
     <div class="vf-card">
       <h2>Document</h2>
-      <textarea id="stmt" spellcheck="false" placeholder='{"payload": {"type": "leeway.verified.statement" | "leeway.verified.attestation" | "leeway.verified.keys", ...}, "signature": {...}}' aria-label="Document JSON"></textarea>
+      <p class="vf-sub">Mandates (<code>leeway.mandate</code>) are a preview, available from 1.8.0.</p>
+      <textarea id="stmt" spellcheck="false" placeholder='{"payload": {"type": "leeway.verified.statement" | "leeway.verified.attestation" | "leeway.verified.keys" | "leeway.mandate", ...}, "signature": {...}}' aria-label="Document JSON"></textarea>
       <div class="vf-row"><input type="file" id="stmtFile" accept=".json,application/json" aria-label="Open a statement, attestation or key document file" /></div>
 
       <label for="pin">Key you expect (fingerprint or base64 public key, optional but recommended: the owner key for a statement or key document, the issuer key for an attestation without a key document)</label>
@@ -100,6 +101,19 @@
 
     <div id="result" hidden></div>
 
+    <div class="vf-card" id="ledgerCard">
+      <h2>Ledger export: chain, mandates, anchors</h2>
+      <p class="vf-sub">Preview: mandates and ledger head anchors are available from 1.8.0.</p>
+      <p class="vf-sub">Paste or open a ledger.jsonl export. This page recomputes its hash chain, lists the owner-signed mandates it references (each one's signature, revocation and the payments recorded under it) and its ledger head anchors. A transaction hash is shown with its explorer link as text: nothing is looked up, and this check makes no network request.</p>
+      <textarea id="ledgerText" spellcheck="false" style="min-height:90px" placeholder='{"seq":1,"at":"...","kind":"mandate_issued",...,"prev":"000...","hash":"..."}' aria-label="Ledger export (JSONL)"></textarea>
+      <div class="vf-row"><input type="file" id="ledgerOnlyFile" accept=".jsonl,.json,.txt" aria-label="Open a ledger export" /></div>
+      <label for="ledgerPin">Owner key you expect (fingerprint or base64 public key, optional: mandates signed by another key are flagged)</label>
+      <input type="text" id="ledgerPin" spellcheck="false" autocomplete="off" placeholder="AB:CD:EF:… as the owner published it" />
+      <div class="vf-row"><button class="btn vf-btn" id="checkLedger" type="button">Check the ledger</button></div>
+      <p class="vf-status" id="ledgerStatus" role="status"></p>
+      <div id="ledgerResult" hidden></div>
+    </div>
+
     <div class="vf-card">
       <h2>What a valid statement proves</h2>
       <ul class="vf-facts">
@@ -112,7 +126,13 @@
         <li>The server holding the issuer key (listed in the owner's key document) states that its ledger holds this entry, with this hash, and that this decision path let it through: a policy rule, a grant, a session, a mandate, an owner approval via a named channel, or a team quorum with the voters' keys.</li>
         <li>With a ledger export: the entry is really there, with the same evidence. With the statement it names: the limits in force then digest to the same value.</li>
       </ul>
-      <h2>What neither proves</h2>
+      <h2>What a valid mandate proves (preview, available from 1.8.0)</h2>
+      <ul class="vf-facts">
+        <li>The owner holding this key authorized this agent to pay up to this budget, per period, to these payees over these rails until this time, under the policy with this digest, and nobody changed it since.</li>
+        <li>With a ledger export: the server registered it, and every payment recorded under it carries its digest and fits its terms. An anchor shows which ledger head was published, and where.</li>
+        <li>Nothing about the merchant or the purchase itself: a mandate states what the owner allowed, the ledger shows what was paid under it.</li>
+      </ul>
+      <h2>What none of them proves</h2>
       <ul class="vf-facts">
         <li>That the agent has no other wallet or key outside Leeway, or that the payment was a good idea.</li>
         <li>How the agent behaves later, or that a compromised machine still enforces the off-chain limits or keeps an honest ledger.</li>

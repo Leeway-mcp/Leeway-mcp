@@ -108,7 +108,7 @@ They combine with the other `x402_index` facts and every other condition ([docs/
 `policy test` fixtures take them in `input.x402_index`; `"pay_to_changed_days": 3` is a lower bound there too, unless
 the fixture adds `"pay_to_changed_days_exact": true`.
 
-## Fail safe
+## Fail closed
 
 The policy file can only restrict, and nothing the index says can take a decision below the environment policy (the
 limits, the allowlist, the micro-allowance, sessions and grants decide first; the policy file can only park or refuse

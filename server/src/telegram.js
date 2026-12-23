@@ -17,10 +17,11 @@ import { createGrant, createSession, normSessionMerchant, policy, recordEvent } 
 import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang } from './content.js';
+import { agentLine, argumentsLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText } from './content.js';
 import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow } from './owner.js';
-import { evaluateOwnerState, applyOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
+import { applyOwnerStateWithTrust, decideKeyByTelegram, keyConfirmMessage } from './ownertrust.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID?.trim(); // trimmed like the anchored identity (ownerstate.js telegramIdentity)
@@ -125,17 +126,22 @@ export function approvalText(a) {
     `<b>Leeway · approval needed</b>  <code>${ecut(a.id, 32)}</code>`,
     // the agent that asked (multi-agent mode, or the single-agent LEEWAY_AGENT_ID label): the line every channel shows
     agentLine(a, formats.telegram),
-    rcut(a.summary, 400),
+    // the summary, counterparty, risk, warnings and reasons escaped as every channel shows them (content.js shownText:
+    // \uXXXX for a bidi override or a zero-width character, never dropped; red team 1.8.0, P3-2)
+    rcut(shownText(a.summary), 400),
     '',
-    `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
+    `Value: <b>${ecut(valueText(a), 64)}</b>${a.counterparty ? `  ·  to <code>${ecut(shownText(a.counterparty), 100)}</code>` : ''}`,
     // the chain or network and mainnet / testnet, the line every channel and the decision page show (content.js)
     chainLine(a, formats.telegram),
     d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
     d.in?.length ? `In: ${asset(d.in, 300)}` : null,
     d.approvals?.length ? `Allowances: ${ecut(cutList(d.approvals, 160), 500)}` : null,
     d.onchain ? `On-chain: ${rcut(d.onchain, 300)}` : null,
-    d.risk ? `Risk: ${rcut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
-    a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
+    // an MCP spend firewall call: its arguments, whatever the risk (content.js argumentsLine, the line every channel shows)
+    argumentsLine(a, formats.telegram),
+    d.risk ? `Risk: ${rcut(shownText(d.risk), 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings.map(shownText), 160, 3), 250)}` : ''}`
+      : d.warnings?.length ? `Warnings: ${ecut(cutList(d.warnings.map(shownText), 160, 3), 250)}` : null,
+    a.reasons?.length ? `Why: ${ecut(cutList(a.reasons.map(shownText), 300), 800)}` : null,
     // x402: the budget sessions for this merchant and what each has left, the line every channel shows (content.js)
     sessionsLine(a, formats.telegram),
     // x402 after a budget session: what it already bought, the line every channel shows (content.js recapLine); merchant
@@ -144,6 +150,8 @@ export function approvalText(a) {
     ((t) => (t ? rcut(t, RECAP_LINE_MAX) : null))(recapFor(a)),
     // team mode: the same quorum line as Slack, Discord, email and the webhook (content.js)
     quorumLine(a, formats.telegram),
+    // who the owner is when the key is not confirmed (1.9.0): the line every channel shows (content.js)
+    ownerTrustLine(formats.telegram),
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,
   ].filter((l) => l != null).join('\n');
 }
@@ -220,8 +228,17 @@ function handleOwnerChangeCallback(op, id, tag, by) {
   // from an older message or a crafted callback decides nothing (decideChange refuses it too)
   if (op === 'oc' && h.keyDowngrade) return `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY${h.ownerKey ? ` (${h.ownerKey})` : ''} and restart it: that withdraws ${h.change}. To remove the owner key on purpose: leeway-mcp owner-key confirm ${h.change}, in your own terminal`;
   const r = decideChange(id, { signer: 'telegram', by, decision: op === 'oc' ? 'confirm' : 'reject', ev });
-  if (op === 'oc') { try { applyOwnerState(evaluateOwnerState({ write: true })); } catch { /* applied at the next start */ } return `✅ Confirmed owner change ${r.change}: in force now`; }
+  if (op === 'oc') { try { applyOwnerStateWithTrust(evaluateOwnerState({ write: true })); } catch { /* applied at the next start */ } return `✅ Confirmed owner change ${r.change}: in force now`; }
   return `✕ Kept the current settings (owner change ${r.change} stays held)`;
+}
+
+/**
+ * An unconfirmed owner key (1.9.0, ownertrust.js): what it is and Confirm / Not mine buttons bound to the key and where it
+ * appeared. Sent only to the anchored owner chat.
+ */
+export async function notifyKeyConfirm(t) {
+  if (!telegramEnabled || !telegramTrustedNow() || !t?.key) return false;
+  try { const r = await api('sendMessage', { chat_id: chatId, ...keyConfirmMessage(t) }); return Boolean(r?.ok); } catch { return false; }
 }
 
 export async function notifyApproval(a) {
@@ -247,7 +264,12 @@ export function handleCallback(q) {
   // a Telegram bot or chat that differs from the anchored one (a held owner change, ownerstate.js) decides nothing
   if (!telegramTrustedNow()) return 'Not authorised: this bot or chat is not the Telegram owner chat Leeway anchored (see `leeway-mcp owner-key changes`)';
   const [op, id, tag, ...rest] = String(q.data).split(':');
-  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id', 'oc', 'ox'].includes(op) || !id || rest.length) return 'Nothing to do';
+  // the key confirmation buttons carry the message's issue time as a fourth part (they expire, and "Not mine" voids the
+  // message's Confirm); every other button has three parts
+  const keyButton = op === 'kc' || op === 'kn';
+  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id', 'oc', 'ox', 'kc', 'kn'].includes(op) || !id || rest.length > (keyButton ? 1 : 0)) return 'Nothing to do';
+  // an unconfirmed owner key (1.9.0): Confirm (kc) or Not mine (kn), owner chat only, also in team mode
+  if (keyButton) { try { return decideKeyByTelegram(op, id, tag, { issued: rest[0] ?? '', by: `telegram:${q.from?.username || q.from?.id}`, evaluate: () => evaluateOwnerState() }); } catch (e) { return e.message; } }
   if (op === 'oc' || op === 'ox') { try { return handleOwnerChangeCallback(op, id, tag, `telegram:${q.from?.username || q.from?.id}`); } catch (e) { return e.message; } }
   if (teamEnabled()) return handleTeamCallback(q, op, id, tag);
   const by = `telegram:${q.from?.username || q.from?.id}`;

@@ -36,8 +36,10 @@ import crypto from 'node:crypto';
 import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent, setMandateNamesResolver, normCounterparty } from './policy.js';
 import { teamEnabled, requirementFor, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, notApproverMessage } from './team.js';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, OWNER_KEY_HINT } from './owner.js';
+import { probationTeamProblem } from './probation.js';
 import { readNumEnv, unattendedSetting, UNATTENDED_REASON } from './config.js';
-import { CHAINS, X402_USDC as X402_PINS } from './data.js';
+import { CHAINS, X402_USDC as X402_PINS, pinSymbol, pinSchemes } from './data.js';
+import { x402AssetsText } from './x402-networks.js';
 import { TOKENS } from './onchain.js';
 import { ACCOUNT_CALL } from './contracts.js';
 import { screenPayload } from './sanctions.js';
@@ -49,7 +51,8 @@ const round = (n) => Number(Number(n).toFixed(6));
 export const INTENT_ACTIONS = ['swap', 'transfer', 'x402', 'contract-call'];
 export const INTENT_ID_RE = /^M[0-9A-F]{16}$/i;
 const ADDR = /^0x[0-9a-f]{40}$/;
-// x402 settles in Circle USDC at its pinned address per chain (data.js X402_USDC, every network x402_pay settles on)
+// x402 settles in the asset pinned per chain (data.js X402_USDC, every network x402_pay settles on): Circle USDC, and
+// USDG on Robinhood Chain
 const X402_USDC = Object.fromEntries(Object.entries(X402_PINS).map(([c, p]) => [c, p.address]));
 // x402 schemes a mandate may name: exact (one EIP-3009 authorization for the price) and upto (Permit2, charged at the
 // maximum). A mandate covers only the schemes it names; without any, exact only.
@@ -95,7 +98,7 @@ const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
 /** SHA-256 of the canonical scope: what the Telegram button, the owner signature and the ledger entry are bound to. */
 export const scopeHashOf = (scope) => crypto.createHash('sha256').update(canonical(scope)).digest('hex');
 
-const symbolOf = (chain, a) => (a === 'native' ? CHAINS[chain]?.symbol ?? 'native' : Object.entries(TOKENS[chain] || {}).find(([, [x]]) => lc(x) === a)?.[0] ?? (X402_USDC[chain] === a ? 'USDC' : null));
+const symbolOf = (chain, a) => (a === 'native' ? CHAINS[chain]?.symbol ?? 'native' : Object.entries(TOKENS[chain] || {}).find(([, [x]]) => lc(x) === a)?.[0] ?? (X402_USDC[chain] === a ? pinSymbol(X402_PINS[chain]) : null));
 // "native", the chain's native symbol, a curated symbol (TOKENS) or a 0x address -> "native" or a lower-case address
 function asset(chain, raw) {
   const s = String(raw ?? '').trim();
@@ -104,7 +107,7 @@ function asset(chain, raw) {
   if (ADDR.test(lc(s))) return lc(s);
   const hit = TOKENS[chain]?.[s.toUpperCase()];
   if (hit) return lc(hit[0]);
-  if (s.toUpperCase() === 'USDC' && X402_USDC[chain]) return X402_USDC[chain];
+  if (X402_USDC[chain] && s.toUpperCase() === pinSymbol(X402_PINS[chain])) return X402_USDC[chain];
   throw new Error(`unknown asset "${s}" on ${chain}: use native, a curated symbol (${[CHAINS[chain].symbol, ...Object.keys(TOKENS[chain] || {})].join(', ')}) or a 0x token address`);
 }
 const set = (xs) => [...new Set(xs)].sort();
@@ -122,7 +125,7 @@ export function canonScope(input = {}) {
   if (!INTENT_ACTIONS.includes(action)) throw new Error(`action must be one of ${INTENT_ACTIONS.join(', ')}`);
   const chain = String(input.chain ?? '');
   if (!CHAINS[chain]) throw new Error(`unknown chain "${chain}"`);
-  if (action === 'x402' && !X402_USDC[chain]) throw new Error(`x402 mandates settle in USDC on the networks x402_pay pays on only (${Object.keys(X402_USDC).join(', ')})`);
+  if (action === 'x402' && !X402_USDC[chain]) throw new Error(`x402 mandates settle on the networks x402_pay pays on only, in the asset pinned there (${x402AssetsText()})`);
   const maxTotalUsd = usdNum(input.max_total_usd, 'max_total_usd'), maxPerTxUsd = usdNum(input.max_per_tx_usd, 'max_per_tx_usd');
   const cap = Math.min(policy.intentMaxUsd, policy.hardCapUsd);
   if (maxTotalUsd > cap) throw new Error(`max_total_usd $${maxTotalUsd} is above LEEWAY_INTENT_MAX_USD ($${cap})`);
@@ -156,10 +159,11 @@ export function canonScope(input = {}) {
     scope.counterparties = set(list(input.counterparties, 'counterparties (recipient addresses)', 20).map((x) => { const a = lc(String(x).trim()); must(ADDR.test(a), `transfer counterparties are 0x recipient addresses, got "${x}"`); deny(a); return a; }));
   } else if (action === 'x402') {
     forbid(['buy_assets', 'contract', 'methods', 'allowances', 'max_slippage_bps']);
-    if (!none(input.assets)) for (const a of input.assets) must(asset(chain, a) === X402_USDC[chain], 'x402 mandates pay in USDC only');
+    if (!none(input.assets)) for (const a of input.assets) must(asset(chain, a) === X402_USDC[chain], `x402 mandates on ${chain} pay in ${pinSymbol(X402_PINS[chain])} only`);
     scope.assets = [X402_USDC[chain]];
     const schemes = none(input.schemes) ? ['exact'] : list(input.schemes, 'schemes', 2).map((x) => String(x).trim().toLowerCase());
     for (const x of schemes) must(X402_SCHEMES.includes(x), `x402 schemes must be exact or upto ("${x}")`);
+    for (const x of schemes) must(pinSchemes(X402_PINS[chain]).includes(x), `x402_pay pays ${pinSymbol(X402_PINS[chain])} on ${chain} with ${pinSchemes(X402_PINS[chain]).join(' or ')} only ("${x}")`);
     scope.schemes = set(schemes);
     // protocols (MPP preview): the wire protocols the mandate covers. Absent: both (an x402 mandate for a host covers an MPP
     // charge to the same host, bounded identically); named: only those. Not stored when absent, so older mandates keep their hash
@@ -215,7 +219,9 @@ function statusOf(i, now, u = null) {
   // the approval is recorded in the hash-chained ledger with the same scope hash and end: a file edit cannot widen it
   if (!u?.created || u.created.scopeHash !== i.scopeHash || u.created.validUntil !== i.validUntil) return 'unrecorded';
   if (i.endedAt || u.ended || endedSeenHere.has(i.id)) { endedSeenHere.add(i.id); return 'ended'; }
-  if (teamEnabled() ? !mandateTally(i).met : ownerProofRequired() && !verifyProof(mandatePayload(i), i.proof)) return 'unsigned';
+  // 1.9.0 probation (probation.js probationTeamProblem): in team mode the votes are bounded like the owner key on
+  // probation, so an intent mandate (a standing authority) counts for nothing while it lasts
+  if (teamEnabled() ? !mandateTally(i).met || Boolean(probationTeamProblem(mandatePayload(i))) : ownerProofRequired() && !verifyProof(mandatePayload(i), i.proof)) return 'unsigned';
   if (!(Date.parse(i.validUntil) - Date.parse(i.validFrom) <= i.scope.hours * HOUR_MS + 1000)) return 'invalid';
   if (now < Date.parse(i.validFrom)) return 'not_yet_valid';
   if (past(i.validUntil, now) || now === Date.parse(i.validUntil)) return 'expired';
@@ -228,8 +234,9 @@ function statusOf(i, now, u = null) {
 
 // New recipients (policy.js recipientKnown, LEEWAY_NEW_RECIPIENT): the counterparties an approved mandate names are
 // known to the owner: a transfer's recipients, an x402 mandate's merchants, a contract-call mandate's contract. Only a
-// mandate the owner approved and the ledger records (not invalid, unrecorded or unsigned), for the same agent.
-const NAMED_STATUSES = new Set(['active', 'used_up', 'expired', 'ended', 'over_limit', 'not_yet_valid']);
+// mandate the owner approved and the ledger records (not invalid, unrecorded or unsigned), for the same agent. One the
+// owner ended is the owner taking the trust back: its counterparties are new again (an expired one still names them)
+const NAMED_STATUSES = new Set(['active', 'used_up', 'expired', 'over_limit', 'not_yet_valid']);
 setMandateNamesResolver((usage, now, agentId) => {
   const out = new Set();
   for (const i of read()) {
@@ -445,7 +452,7 @@ export function scopeMismatch(s, fact) {
 }
 
 // what no mandate ever covers, whatever its scope
-function factRefusal(fact, prior) {
+export function factRefusal(fact, prior) {
   if (!prior || prior.decision === 'deny') return 'policy denies it';
   if (fact.unpriced || !(Number(fact.valueUsd) >= 0)) return 'outgoing value could not be priced';
   if (fact.reputationUnavailable) return 'counterparty reputation is unavailable';

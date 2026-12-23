@@ -11,15 +11,17 @@
 //   propose?(ctx, chain, call), reconcile?(ctx)     safe-propose: the proposal instead of execution, and its settlement
 //   (safe-roles: plan() builds the Zodiac Roles execTransactionWithRole call the member key sends; preview)
 //   (cdp: a CDP Server Wallet v2 EVM account signs, or signs and sends with LEEWAY_CDP_BROADCAST=cdp; preview)
+//   (circle: a Circle developer-controlled EOA wallet signs typed data only; preview behind LEEWAY_CIRCLE=preview)
 // Errors carry `broadcast` ('not_sent' | 'maybe') so the executor releases a reservation only when nothing can have
 // reached the network.
 import * as data from '../data.js';
-import { execution, loadAccount } from '../wallet.js';
+import { execution, executionOffText, loadAccount } from '../wallet.js';
 import { signerConfig, usesLocalKey } from './config.js';
 import { localSigner, smartSigner, localKeySigner } from './local.js';
 import { privySigner } from './privy.js';
 import { turnkeySigner } from './turnkey.js';
 import { cdpSigner } from './cdp.js';
+import { circleSigner } from './circle.js';
 import { safeAllowanceSigner } from './safe-allowance.js';
 import { safeProposeSigner } from './safe-propose.js';
 import { safeRolesSigner } from './safe-roles.js';
@@ -51,6 +53,7 @@ export function createSigner(cfg = signerConfig(process.env), deps = {}) {
     case 'privy': s = privySigner(cfg.privy, d); break;
     case 'turnkey': s = turnkeySigner(cfg.turnkey, d); break;
     case 'cdp': s = cdpSigner(cfg.cdp, d); break;
+    case 'circle': s = circleSigner(cfg.circle, d); break;
     case 'safe-allowance': s = safeAllowanceSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
     case 'safe-propose': s = safeProposeSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
     case 'safe-roles': s = safeRolesSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
@@ -124,7 +127,7 @@ export const signerConfigured = (signer = activeSigner()) => signerProblem(signe
 export function assertSignerReady(signer, chain) {
   const p = signerProblem(signer);
   if (p) throw new Error(p);
-  if (!execution.enabled) throw new Error('execution is turned off (LEEWAY_EXECUTION=off)');
+  if (!execution.enabled) throw new Error(executionOffText());
   if (!execution.chains.includes(chain)) throw new Error(`execution on ${chain} is not enabled. Enabled: ${execution.chains.join(', ') || 'none'}. Set LEEWAY_EXECUTION_CHAINS to opt in`);
   if (signer.chains && !signer.chains.includes(chain)) throw new Error(`the ${signer.name} signer works on ${signer.chains.join(', ')} only (LEEWAY_SAFE_CHAIN)`);
   return signer;

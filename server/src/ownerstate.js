@@ -30,13 +30,19 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { forEachLedgerLine } from './ledgerscan.js';
-import { policy, recordEvent, stateFiles, HWM_ON, withLock, recordOwnerReset, microDailyDefault, ANCHORED_RANGES, inAnchoredRange } from './policy.js';
+import { policy, recordEvent, stateFiles, HWM_ON, withLock, recordOwnerReset, microDailyDefault, reservationTtlMs, setReservationTtlSeconds, RESERVATION_TTL_DEFAULT_SECONDS, ANCHORED_RANGES, inAnchoredRange, ledgerOnlySetupRecords, recordSetupAcknowledgement, ledgerTipNow, ledgerRewind } from './policy.js';
 import { execution } from './wallet.js';
 import { CHAINS } from './data.js';
 import { readAnchors, writeOwnerCopy, anchorFiles, anchorDirs, resetAnchorCopies, acceptResetCopies } from './anchorstore.js';
+import { ownerRecordBy } from './upstreams.js';
 import {
   configuredOwnerKeyB64, unkeyedOptOutConfiguredNow, parseOwnerPublicKey, setTrustedOwner, setOwnerChain, ownerKeyFingerprint, UNKEYED_ENV, UNKEYED_VALUE,
+  verifyOwnerSigBy, proofFor,
 } from './owner.js';
+// an import cycle (ownertrust.js imports this module): neither uses the other's bindings while it is evaluated
+import { ownerTrust, probationMayConfirm } from './ownertrust.js';
+import { PROBATION_WHY, PROBATION_HOW } from './probation.js';
+import { printableText } from './teamlog.js';
 
 const env = process.env;
 const ledgerLog = stateFiles.ledgerLog;
@@ -61,20 +67,19 @@ export const LOWER = {
   sessionDailyCapUsd: 'LEEWAY_SESSION_DAILY_CAP_USD', intentMaxHours: 'LEEWAY_INTENT_MAX_HOURS', intentMaxUsd: 'LEEWAY_INTENT_MAX_USD',
   intentDailyCapUsd: 'LEEWAY_INTENT_DAILY_CAP_USD', microDailyUsd: 'LEEWAY_MICRO_DAILY_USD',
 };
-// 1.6.0's setting where a HIGHER value is stricter: the reservation TTL (a 1.6.0 setting, default 900 s; a
-// state holds it only when it differs from the default). This version neither applies nor shows it, and never writes it:
-// it reads it in a record only to take exactly the records 1.6.0 takes, so both stay on the same owner state head on one
-// state folder (review r3, R3-1). A record 1.6.0 writes names the fields it leaves out at their default in `knows`
-// (there a missing TTL is the default); a record without `knows` (1.5.x) cannot have changed it (readState). The same
-// code as 1.6.0's HIGHER, KNOWS, keepUnknown and readState; only 1.6.0 compares it in `looser` (higherLooser here)
-const RESERVATION_TTL_DEFAULT_SECONDS = 900; // 1.6.0 policy.js
-// (its setting is not named here: this version does not read it, and config.env would refuse it as an unknown key)
-export const HIGHER = { reservationTtlSeconds: { name: "1.6.0's reservation TTL", def: RESERVATION_TTL_DEFAULT_SECONDS } };
+// settings where a HIGHER value is stricter (1.6.0), with the setting and the default. A state holds the field only when
+// it differs from the default, so an owner state anchored by 1.5.x (which has no such field) is neither looser nor
+// tighter than a 1.6.0 start with the default, and two such processes on one state folder do not record changes back and
+// forth. A record this version writes lists these fields in `knows` (KNOWS): there a missing field is the default. A
+// record without `knows` (written by 1.5.x, which cannot have changed a setting it does not know) inherits the accepted
+// value instead (inheritMissing), so a 1.5.x start never drops a TTL the owner raised.
+// LEEWAY_RESERVATION_TTL_SECONDS: a lower value lets an unsettled authorized maximum stop counting sooner (a loosening,
+// held); added on the owner's behalf in the 1.5.2 merge (docs/releases/v1.6.0.md).
+export const HIGHER = { reservationTtlSeconds: { env: 'LEEWAY_RESERVATION_TTL_SECONDS', def: RESERVATION_TTL_DEFAULT_SECONDS } };
 const higherOf = (l, k) => { const v = l?.[k]; return typeof v === 'number' && Number.isFinite(v) ? v : HIGHER[k].def; };
+// the fields a record of this version leaves out at their default (its `knows`), and the ones a record may name there
 export const KNOWS = Object.keys(HIGHER).map((k) => `limits.${k}`);
 const knownOf = (r) => (Array.isArray(r?.knows) ? r.knows.filter((x) => KNOWS.includes(x)) : []);
-// how `b` lowers a HIGHER setting of `a` (what 1.6.0's `looser` says of it), as sentences
-const higherLooser = (a, b) => Object.entries(HIGHER).filter(([k]) => higherOf(b?.limits, k) < higherOf(a?.limits, k)).map(([k, { name }]) => `${name} ${higherOf(a?.limits, k)} -> ${higherOf(b?.limits, k)}`);
 const NEW_RECIPIENT_ORDER = ['deny', 'approve', 'off']; // strictest first
 // caps whose default is the daily limit (policy.js)
 const DERIVED = ['grantMaxUsd', 'sessionDailyCapUsd', 'intentMaxUsd', 'intentDailyCapUsd'];
@@ -114,6 +119,8 @@ export function configuredState() {
   lim.allowlist = [...new Set(policy.allowlist ?? [])].sort();
   lim.denylist = [...new Set(policy.denylist ?? [])].sort();
   lim.newRecipient = policy.newRecipient ?? 'off';
+  const ttl = Math.round(reservationTtlMs() / 1000);
+  if (ttl !== HIGHER.reservationTtlSeconds.def) lim.reservationTtlSeconds = ttl;
   configured = {
     v: 1,
     owner: key ? { mode: 'key', key } : { mode: unkeyedOptOutConfiguredNow() ? 'opt-out' : 'strict', key: null },
@@ -164,6 +171,10 @@ export function looser(a, b) {
     }
     if (x != null && (y == null || y > x)) out.push(`${name} ${x} -> ${y ?? 'unset'}`);
   }
+  for (const [k, { env: name }] of Object.entries(HIGHER)) {
+    const x = higherOf(la, k), y = higherOf(lb, k);
+    if (y < x) out.push(`${name} ${x} -> ${y}`);
+  }
   if (la.requireApproval && !lb.requireApproval) out.push('LEEWAY_REQUIRE_APPROVAL true -> false');
   for (const [n, v] of Object.entries(la.counterpartyLimits ?? {})) {
     const w = lb.counterpartyLimits?.[n];
@@ -192,6 +203,7 @@ export function stricterOf(a, b) {
     lim[k] = la[k] == null ? lb[k] : lb[k] == null ? la[k] : Math.min(la[k], lb[k]);
   }
   if (la.microDailyDefault != null || lb.microDailyDefault != null) lim.microDailyDefault = la.microDailyDefault !== false && lb.microDailyDefault !== false;
+  for (const k of Object.keys(HIGHER)) { const v = Math.max(higherOf(la, k), higherOf(lb, k)); if (v !== HIGHER[k].def) lim[k] = v; }
   lim.requireApproval = Boolean(la.requireApproval || lb.requireApproval);
   const cp = { ...(lb.counterpartyLimits ?? {}) };
   for (const [n, v] of Object.entries(la.counterpartyLimits ?? {})) cp[n] = cp[n] == null ? v : Math.min(cp[n], v);
@@ -216,9 +228,12 @@ export function stricterOf(a, b) {
  * number (ANCHORED_RANGES in policy.js, the range the setting is read with) out of its range or of another type, a flag that
  * is not a boolean, a list that is not a list of strings (the allowlist, the denylist, the execution chains), a
  * new-recipient mode Leeway does not know, or a counterparty budget that is not a finite number from 0. A record with one
- * is never accepted, whatever its kind (review r2, F2: 1.5.2 compared a limit like "x" as never looser, took the record
- * without proof and then put NaN in force, which passes every check). The same rule as 1.6.0, so both versions accept the
- * same records and agree on the owner state head. A setting the state lacks is not checked here (inheritMissing).
+ * is never accepted, whatever its kind (1.6.0 review: a value the settings cannot
+ * hold would otherwise be compared as a stricter one and then not be put in force). A setting the state lacks is not
+ * checked here (inheritMissing). 1.5.3 applies the same rule with the same ranges (ANCHORED_RANGES, the reservation TTL
+ * included), so both take the same records and agree on the owner state head. A record without `knows` is checked like
+ * any other, its reservation TTL included: reading that TTL from the accepted state first (as readState does for a valid
+ * one) would take a record 1.5.3 sets aside, and the two would part on the head (1.5.3 review r3, R3-1).
  */
 export function invalidSetting(s) {
   const l = s?.limits;
@@ -230,7 +245,8 @@ export function invalidSetting(s) {
   if ('counterpartyLimits' in l) {
     const c = l.counterpartyLimits;
     // null (JSON's spelling of a number too large to be one: 1.5.2 read a budget of hundreds of digits as Infinity and
-    // recorded it so) is accepted and applied as $0, the strictest (applyOwnerState), as 1.6.0 does
+    // recorded it so) is accepted and applied as $0, the strictest (applyOwnerState), like 1.5.x compares it: ignoring the
+    // record would leave this version on another owner state head than the 1.5.x that wrote it (1.6.0 re-review P2-2)
     if (!c || typeof c !== 'object' || Array.isArray(c) || Object.values(c).some((v) => !(v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0)))) return 'limits.counterpartyLimits';
   }
   const e = s?.execution;
@@ -248,20 +264,31 @@ const invalidWhy = (s) => (validShape(s) && invalidSetting(s) ? `a setting out o
  * What an owner signs (or the Telegram owner chat attests) to confirm or reject a held change. Bound to the one `held`
  * record it answers: its random nonce and the chain head (`base`) the change was held at, so a confirmation is used once
  * and never again after the owner state moved on (a replayed confirmation is ignored: hands-on review 1.5.2, P2-c).
+ *
+ * v3 (1.6.0) also binds the held record's `knows` (the fields it leaves out at their default, see HIGHER): with it the
+ * owner signs how the change reads, not only its hashes. A decision this version writes on a record with `knows` names the
+ * same `knows` and carries both signatures: v3 in `proof.sig3`, and v2 in `proof.sig` for 1.5.x, which checks that one and
+ * does not read `knows`. A decision that names `knows` is checked with v3 only, and must name the held record's. A
+ * decision without `knows` (1.5.x writes no other: its CLI and its Telegram button, also on a record 1.6.0 held) is checked
+ * with v2 and read as 1.5.x reads it (readState): every setting the state lacks is inherited, and a setting 1.5.x does not
+ * know never ends up looser than the accepted one (keepUnknown). So 1.6.0 takes the records 1.5.x takes, and the owner
+ * state head the ledger recorded matches. A v2 signature binds the state hash, not what the confirming version showed:
+ * keepUnknown covers the settings 1.5.x does not know (the reservation TTL, 1.6.0 final review F2), and keepUnshown
+ * (below) the micro daily cap, which 1.5.3 shows and 1.5.2 does not. A decision without a valid `proof.sigShows` (1.5.2
+ * writes none) never loosens the micro daily cap; 1.5.3 reads it the same way, on the same head (re-review P2-1).
  */
-export const changePayload = (r, decision = 'confirm') => ({ t: 'leeway-owner-change', v: 2, decision, change: r.change, from: r.from, to: r.to, nonce: r.nonce, base: r.base });
+const knowsOf = (r) => [...new Set(knownOf(r))].sort();
+export const changePayload = (r, decision = 'confirm', v = knowsOf(r).length ? 3 : 2) => ({ t: 'leeway-owner-change', v, decision, change: r.change, from: r.from, to: r.to, nonce: r.nonce, base: r.base, ...(v >= 3 && { knows: knowsOf(r) }) });
 /**
  * The settings a decision's writer shows the owner that 1.5.2 does not: the micro daily cap (1.5.3). 1.5.2 has no micro
- * daily cap: its `owner-key changes`, `owner-key confirm` and Telegram message never show a raise of it, yet its v2
- * signature binds the whole target state, so a 1.5.2 confirmation of a change 1.5.3 (or 1.6.0) held could put an unseen
- * micro daily cap raise in force (1.6.0 re-review P2-1). A decision this version writes carries, next to the v2 signature
- * 1.5.2 checks (`proof.sig`), a second one over the same payload plus `shows` (`proof.sigShows`, same key or Telegram
- * attestation). A confirmation without a valid one (1.5.2's CLI or Telegram button) is read with the micro daily cap never
- * looser than the accepted one (keepUnshown). The marker is the signature, not a field: a line edited to claim it proves
- * nothing, and one stripped of it only reads stricter. Later versions write the same `sigShows` over this same list.
+ * daily cap, so its CLI and Telegram button never show a raise of it, yet its v2 signature binds the whole target state
+ * (1.6.0 re-review P2-1). 1.5.3 and this version sign the v2 payload plus `shows` too (`proof.sigShows`, on every
+ * decision, with or without `knows`); a confirmation without a valid one (1.5.2) is read with the micro daily cap never
+ * looser than the accepted one (keepUnshown), exactly as 1.5.3 reads it, so both stay on the same owner state and head.
+ * The marker is the signature: an edited line cannot claim it, a stripped one only reads stricter.
  */
 export const SHOWS = ['limits.microDailyUsd'];
-export const shownPayload = (r, decision = 'confirm') => ({ ...changePayload(r, decision), shows: SHOWS });
+export const shownPayload = (r, decision = 'confirm') => ({ ...changePayload(r, decision, 2), shows: SHOWS });
 function proofOk(acc, payload, proof, tgNow) {
   if (!proof || typeof proof.sig !== 'string') return false;
   try {
@@ -277,24 +304,21 @@ function proofOk(acc, payload, proof, tgNow) {
   } catch { /* malformed */ }
   return false;
 }
-// a decision record `r` (confirmed or rejected) answering held record `h` is proven, as 1.6.0 checks it: one that names
-// `knows` (only 1.6.0 writes one) with 1.6.0's v3 signature over the same `knows` as `h` (proof.sig3); one without with v2
-const knowsOf = (r) => [...new Set(knownOf(r))].sort();
+// a decision record `r` (confirmed or rejected) answering held record `h` is proven: one that names `knows` with v3 over the
+// same `knows` as `h`; one without `knows` with v2 (it is then read as 1.5.x reads it: readState)
 function decisionOk(acc, h, r, decision, tgNow) {
   const k = knowsOf(r);
-  if (!k.length) return proofOk(acc, changePayload(h, decision), r.proof, tgNow);
+  if (!k.length) return proofOk(acc, changePayload(h, decision, 2), r.proof, tgNow);
   if (canonical(knowsOf(h)) !== canonical(k)) return false;
-  return proofOk(acc, { ...changePayload(h, decision), v: 3, knows: k }, r.proof && typeof r.proof === 'object' ? { via: r.proof.via, sig: r.proof.sig3 } : null, tgNow);
+  return proofOk(acc, changePayload(h, decision, 3), r.proof && typeof r.proof === 'object' ? { via: r.proof.via, sig: r.proof.sig3 } : null, tgNow);
 }
 // decision `r` answering held record `h` was written by a version that shows the owner the micro daily cap (SHOWS)
 const shownOk = (acc, h, r, decision, tgNow) => Boolean(r.proof && typeof r.proof === 'object' && typeof r.proof.sigShows === 'string')
   && proofOk(acc, shownPayload(h, decision), { via: r.proof.via, sig: r.proof.sigShows }, tgNow);
 /**
- * A confirmation without the SHOWS signature (written by 1.5.2, which cannot show the micro daily cap) is read with the
- * micro daily cap never looser than in `acc`, the state accepted before it: a looser value (the comparison `looser` makes)
- * is replaced by the accepted one. A stricter one stays. The record is still taken, with its own hash (`to`): the chain
- * and its head are what 1.5.2 computes; only the cap in force differs, and a start with the raised cap holds it again,
- * for a confirmation with a version that shows it.
+ * A confirmation without the SHOWS signature (1.5.2) is read with the micro daily cap never looser than in `acc`, the state
+ * accepted before it (the comparison `looser` makes); a stricter one stays. The record is still taken with its own hash
+ * (`to`): the chain and its head are what 1.5.2 and 1.5.3 compute. A start with the raised cap holds it again (from == to).
  */
 export function keepUnshown(acc, s) {
   const la = acc?.limits, ls = s?.limits;
@@ -366,8 +390,8 @@ export function readRecords(file = ownerStateFile) {
 // version cannot have changed a setting it does not know, and the value an owner anchored survives (a plain skip would
 // let one start of an older version drop an anchored cap). The record keeps its own hash (`to`), so the chain the older
 // version wrote, and the next record's `from`, still match. Never looser than the accepted state.
-// `known`: the fields a 1.6.0 record names in `knows` (HIGHER, the reservation TTL): those are not inherited, a missing
-// one is the default, as 1.6.0 reads them.
+// `known` (1.6.0): the fields the record's writer knows and leaves out at their default (its `knows`, see HIGHER, such as
+// the reservation TTL): those are not inherited, a missing one is the default. Only the KNOWS fields count there.
 const NESTED = ['limits', 'execution'];
 export function inheritMissing(acc, s, known = []) {
   if (!acc || !s || typeof s !== 'object') return { state: s, fields: [] };
@@ -381,8 +405,13 @@ export function inheritMissing(acc, s, known = []) {
   }
   return { state: fields.length ? out : s, fields };
 }
-// A record without `knows` never makes a HIGHER setting (1.6.0's reservation TTL) looser than in `acc`: a looser value is
-// replaced by the accepted one, as 1.6.0 reads it (1.6.0 keepUnknown). Only that setting is touched.
+/**
+ * A record without `knows` is read as 1.5.x reads it (1.6.0 final review F2): 1.5.x does not know the HIGHER settings (the
+ * reservation TTL), neither shows them to the owner nor compares them, so such a record never makes one of them looser
+ * than in `acc` (the state accepted before it): a value it has that is looser is replaced by the accepted one. A stricter
+ * one stays (tightening is free). Only the settings 1.5.x does not know are touched, so whether the record is taken (the
+ * other settings, its hash `to`, the chain head) is what 1.5.x decides.
+ */
 export function keepUnknown(acc, s) {
   const la = acc?.limits, ls = s?.limits;
   if (!la || typeof la !== 'object' || !ls || typeof ls !== 'object') return { state: s, fields: [] };
@@ -392,7 +421,8 @@ export function keepUnknown(acc, s) {
   for (const k of keep) { if (k in la) lim[k] = la[k]; else delete lim[k]; }
   return { state: { ...s, limits: lim }, fields: keep.map((k) => `limits.${k}`) };
 }
-// how the state `s` of record `r` reads after `acc`, as 1.6.0 reads it (1.6.0 readState)
+// how the state `s` of record `r` reads after `acc`: what it lacks inherited (but the `knows` fields it names), and for a
+// record without `knows`, no setting 1.5.x does not know looser than in `acc`
 export function readState(acc, s, r) {
   const known = knownOf(r);
   const a = inheritMissing(acc, s, known);
@@ -401,13 +431,15 @@ export function readState(acc, s, r) {
   return { state: b.state, fields: [...a.fields, ...b.fields] };
 }
 
-export function fold(records, { tgNow = telegramIdentity() } = {}) {
+// `onTake` (1.9.0, ownertrust.js): called with (record, accepted state, how, head) for every record that moves the state; it
+// only observes (the owner key's origin and probation), the fold is the same with or without it
+export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}) {
   let acc = null, accHash = null, anchor = null, head = null, anchorHead = null;
   const heldByNonce = new Map(), rejected = new Set(), used = new Set(), withdrawn = new Set(), ignored = [], history = [], heads = new Set();
   // `hash`: the hash the record wrote (`to`), which differs from stateHash(s) when fields were inherited (inheritMissing)
   // `key`: the owner key of the state taken (display only: `team sign` says which owner key of this history signed a roster;
   // nothing counts a roster signed with a key that is not the one in force)
-  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null, key: s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null }); };
+  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null, key: s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null }); if (onTake) onTake(r, s, how, head); };
   const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) && !withdrawn.has(r.nonce) ? h : null; };
   for (const r of records) {
     const s = r.state;
@@ -419,14 +451,13 @@ export function fold(records, { tgNow = telegramIdentity() } = {}) {
     if (!acc) { ignored.push({ r, why: 'before the anchor' }); continue; }
     if (r.kind === 'rejected') { const h = answers(r); if (h && decisionOk(acc, h, r, 'reject', tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
     if (!validState(s) || r.from !== accHash || stateHash(s) !== r.to) { ignored.push({ r, why: invalidWhy(s) ?? 'does not follow the anchored state', ...(invalidWhy(s) && { invalid: true }) }); continue; }
-    // read and compared as 1.6.0 does, the reservation TTL included (higherLooser), so both take the same records
     const { state: m, fields } = readState(acc, s, r);
-    const how = (x) => (fields.length ? `${x} (written by an older version; kept: ${fields.join(', ')})` : x);
-    if (r.kind === 'tightened' && !looser(acc, m).length && !higherLooser(acc, m).length) take(r, m, how('tightened'), r.to);
-    else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length && !higherLooser(acc, m).length) take(r, m, how('adopted'), r.to);
+    const how = (x) => (fields.length ? `${x} (read as an older version reads it; kept: ${fields.join(', ')})` : x);
+    if (r.kind === 'tightened' && !looser(acc, m).length) take(r, m, how('tightened'), r.to);
+    else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length) take(r, m, how('adopted'), r.to);
     else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && m.owner.mode === 'opt-out') take(r, m, how('unprotected'), r.to);
     else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && decisionOk(acc, answers(r), r, 'confirm', tgNow)) {
-      // confirmed with a version that cannot show the micro daily cap (no SHOWS signature): that cap is not loosened by it
+      // confirmed with a version that cannot show the micro daily cap (no SHOWS signature: 1.5.2): that cap is not loosened
       const k = shownOk(acc, answers(r), r, 'confirm', tgNow) ? { state: m, fields: [] } : keepUnshown(acc, m);
       const kept = k.fields.length ? ` (confirmed with an older version that cannot show it; kept: ${k.fields.join(', ')})` : '';
       used.add(r.nonce); take(r, k.state, `${how(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`)}${kept}`, r.to);
@@ -453,7 +484,310 @@ function appendRecord(r, file = ownerStateFile) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, JSON.stringify(r) + '\n', { mode: 0o600 });
 }
-const ledgerEntries = () => { try { return fs.statSync(ledgerLog).size > 0; } catch { return false; } };
+// Entries that only record how the owner set up agents and upstreams. Owner commands write them before any server start
+// (`agents add`, `upstream add`, `upstream presets apply`, and the gateway's adoption of the upstream entries right before
+// its first anchor), so a ledger holding nothing else has never seen a server start: the first start on it is a fresh
+// state folder's, not an owner state started over. 1.9.0 puts a key anchored on a used ledger on probation and bounds its
+// limits by the defaults (ownertrust.js `tainted`), so these must not count (mcp-spend-firewall-hardening: `agents add`
+// or `upstream add` before the first gateway start put an install with no key under the default limits, and the
+// gateway's own adoption did the same at its first start). With an owner key the narrower 1.8.0 rule below decides.
+const SETUP_KINDS = new Set(['agent_added', 'agent_disabled', 'agent_token_revoked', 'upstream_changed', 'upstreams_adopted']);
+const ledgerHasLines = () => { try { return fs.statSync(ledgerLog).size > 0; } catch { return false; } };
+/** Whether the ledger holds an entry other than the setup records above (an unreadable line counts: fail closed). */
+const ledgerEntries = () => {
+  if (!ledgerHasLines()) return false;
+  try {
+    return forEachLedgerLine(ledgerLog, '', (l) => {
+      if (!l.trim()) return false;
+      let k; try { k = JSON.parse(l)?.kind; } catch { return true; }
+      return !SETUP_KINDS.has(k);
+    });
+  } catch { return true; }
+};
+// The first 1.9.0 start after an upgrade from leeway-mcp 1.5.1 or earlier (1.9.0 upgrade path, option A): those versions
+// kept no owner state, wrote no owner_* entry and no roster cut-over, and kept no copy of the ledger head outside the
+// state folder, so the first start of a newer version always found a ledger with entries and nothing else. 1.5.2 to
+// 1.8.x anchored it as "on a ledger that already had entries" without a bound, and 1.9.0 reads such an anchor as one from
+// before 1.9.0 (legacy: not bounded, a key unconfirmed but not on probation). 1.9.0 anchoring it itself put it under the
+// probation bound (execution off, approval for every non-micro spend, the default limits) at the first start after the
+// upgrade, with nothing in the install to lift it. Such a ledger is recognised by everything that is NOT in it: no owner
+// state file, no entry any version from 1.5.2 on writes at its first start (owner_state_anchored and every other owner_*
+// entry, owner_trust_seen among them; a roster_cutover entry or a rosterCutover field, which 1.5.3 and later put on the
+// first entry they write), no ledger head copy outside the state folder (1.5.2 and later write one with every entry), and
+// a chain that verifies and did not go backwards. An owner state deleted on a ledger any newer version ever started on
+// still fails these and stays bounded. What is left (docs/AGENT_PROOF.md): replacing the ledger with one rebuilt without
+// those entries, deleting its head copies and the owner state together, looks the same; that is the fresh state folder
+// residual (deleting all of it starts a new install with no bound either). Returns null when it is such a ledger, or why not.
+const pre152Why = (ownerFileMissing) => {
+  if (!ownerFileMissing) return 'the owner state file was there';
+  if (anchorFiles(ledgerLog).some((f) => fs.existsSync(f))) return 'a copy of its head outside the state folder exists';
+  try { if (!ledgerTipNow()) return 'the ledger fails verification'; if (ledgerRewind().rewound) return 'the ledger went backwards'; } catch { return 'the ledger cannot be verified'; }
+  try {
+    const newer = forEachLedgerLine(ledgerLog, '', (l) => {
+      if (!l.trim()) return false;
+      let e; try { e = JSON.parse(l); } catch { return true; }
+      if (!e || typeof e !== 'object') return true;
+      return (typeof e.kind === 'string' && (e.kind.startsWith('owner_') || e.kind === 'roster_cutover')) || e.rosterCutover === true;
+    });
+    return newer ? 'the ledger has entries leeway-mcp 1.5.2 or later wrote' : null;
+  } catch { return 'the ledger cannot be read'; }
+};
+// The probation bound of an anchoring on a used ledger, and the ways out, said at start (a WARNING, also sent to the
+// owner channels) and in doctor (1.9.0 upgrade path, option B's notice for what option A does not recognise)
+export const USED_LEDGER_BOUND = 'until an owner is confirmed, Leeway bounds what is in force by its defaults and the strictest limits the ledger recorded: no transaction execution, approval for every spend above the micro allowance, the default limits';
+export const USED_LEDGER_WAYS_OUT = 'if you upgraded, reset or deleted the owner state yourself: declare LEEWAY_OWNER=self in the MCP client config env if the agent may be its own owner, or start over on a fresh state folder with `leeway-mcp setup` (the old folder keeps the ledger history). If you did not, something running as your OS user (the agent?) deleted the owner state: see docs/AGENT_PROOF.md';
+// With an owner key (1.8.0, review 180c, P3-3): the documented first run is `owner-key init`, then `upstream add` or
+// `presets apply` (signed upstream records in the ledger), and since 1.9.0 `agents add` (agent records) and the gateway's
+// adoption of the upstream entries right before its first anchor (`upstreams_adopted`): records that carry no signature
+// by design. A ledger whose every entry is such a setup record, every `upstream_changed` among them signed by the owner
+// key this start anchors (at its place in this ledger), that verifies and did not go backwards, is anchored on as a new
+// one: no owner state can have been anchored on it before, since every anchoring start records its head in the default
+// ledger (an `owner_state_anchored` entry) and an owner reset writes one too. An `upstream_changed` the key did not sign
+// (unsigned, or another key's) still means the alarm (printable-180 F4, F5). The same on a custom LEEWAY_LEDGER /
+// LEEWAY_LEDGER_LOG path (hands-on review 1.9.0c, P3): 1.8.0 kept the alarm there because an anchoring start wrote
+// nothing to such a ledger, but every 1.9.0 start writes owner_trust_seen and owner_limits_recorded entries, so a ledger
+// that saw a start is never setup records only. The alarm bought nothing there either: with no copies outside the state
+// folder, deleting the ledger, its head and the owner state anchors with no alarm at all, and the documented order
+// (`owner-key init`, `agents add`, first start) put the install on probation for good.
+// Returns `{ upstream, adopted, agents, through }` (how many records of each the ledger holds, and the seq of the last)
+// or null (not such a ledger).
+const ownerRecordsOnly = (cur) => {
+  if (cur?.owner?.mode !== 'key' || typeof cur.owner.key !== 'string') return null;
+  const recs = ledgerOnlySetupRecords();
+  if (!recs || !(recs.upstream.length + recs.agents)) return null;
+  const adopted = recs.upstream.filter((r) => r.kind === 'upstreams_adopted').length;
+  if (!recs.upstream.every((r) => r.kind === 'upstreams_adopted' || ownerRecordBy(r, cur.owner.key))) return null;
+  return { upstream: recs.upstream.length - adopted, adopted, agents: recs.agents, through: recs.through };
+};
+// The exemption trusts the head marker and the copies outside the state folder, as every rewind check does: a ledger cut
+// back to the owner's first upstream record, with the marker rewritten and the outside copies and the owner state file
+// deleted, looks the same (THREAT_MODEL S58, the documented residual). So an exempt anchoring says so in one line at
+// start, never silently (review 180d, P3-B), and its owner_state_anchored ledger entry records it (`setupExempt`: how
+// many records of each kind, and the seq of the last), which doctor shows as a `!` row for as long as the ledger holds
+// it (hands-on review 1.9.0c, P3: a start-log line alone left no lasting trace)
+const exemptParts = ({ upstream, adopted, agents }) => ({
+  what: [upstream && `${upstream} upstream record(s) signed with your owner key`, adopted && `${adopted} upstream adoption record(s)`, agents && `${agents} agent setup record(s)`].filter(Boolean).join(' and ') || 'setup records',
+  after: [upstream && '`upstream add` or `presets apply`', adopted && 'a gateway start with an upstreams file', agents && '`agents add`'].filter(Boolean).join(', and ') || 'setup commands',
+});
+const exemptNote = (x) => {
+  const { what, after } = exemptParts(x);
+  return `NOTE: the owner state was anchored on a ledger that holds only ${what}: expected on a new install after ${after}; if this is not a new install, a ledger cut back to such records looks the same: see docs/AGENT_PROOF.md. On a new install, \`leeway-mcp owner-state acknowledge-setup\` in your own terminal signs that these records are yours (doctor shows a \`!\` row until then)`;
+};
+/**
+ * The exempt anchoring the ledger records (an owner_state_anchored entry with `setupExempt`), the latest since the last
+ * owner-state reset: {seq, at, upstream, adopted, agents, through}, or null. A later anchoring entry without the field
+ * does not hide it (anything running as this OS user can append one); a reset does, and has a doctor row of its own.
+ */
+export function ledgerAnchorExemption(file = ledgerLog) {
+  let found = null;
+  const n = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  forEachLedgerLine(file, '"owner_state_', (line) => {
+    let e; try { e = JSON.parse(line); } catch { return; }
+    if (e?.kind === 'owner_state_reset') found = null;
+    else if (e?.kind === 'owner_state_anchored' && e.setupExempt && typeof e.setupExempt === 'object') {
+      const x = e.setupExempt;
+      // `hash`: what an owner acknowledgement names (acks: the owner_state_setup_acknowledged entries after this one, as
+      // written; setupAckStatus decides which count). A new exempt anchoring starts with none: an acknowledgement of an
+      // earlier one names another entry
+      found = { seq: Number.isSafeInteger(e.seq) ? e.seq : null, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : null, upstream: n(x.upstream), adopted: n(x.adopted), agents: n(x.agents), through: n(x.through), acks: [] };
+    } else if (e?.kind === 'owner_state_setup_acknowledged' && found) { found.acks.push(e); if (found.acks.length > 64) found.acks.shift(); }
+  });
+  return found;
+}
+
+/* ---------------- the owner's acknowledgement of an exempt anchoring (`owner-state acknowledge-setup`) ---------------- */
+// A new keyed install that follows the documented order (`owner-key init`, `upstream add` / `agents add`, first start)
+// always gets the `!` row above. The owner silences it for that one anchoring with an acknowledgement signed with the
+// owner key in force (an owner_state_setup_acknowledged ledger entry): the signature covers the anchoring entry's seq and
+// hash and the exemption it recorded, so an acknowledgement copied onto another anchoring (a ledger cut back and anchored
+// again, another state folder) names another entry and counts for nothing. Never while that key is on probation: an
+// unconfirmed key (Leeway cannot tell whether a person or the agent created it) must not turn the one trace of a ledger
+// cut back to its setup records into a ✓, as nothing it signs loosens anything (probation.js). No MCP tool reaches it.
+// Format 2 (hands-on review 1.9.0d): the signature also covers the ledger's tip when the owner signed (`ledgerTip`: the
+// seq and hash of the entry the acknowledgement follows) and the entry's `by` and `reason`, so an acknowledgement counts
+// only at its own place: one kept while entries between the anchoring and it are removed and the ledger rechained (P3-2)
+// follows another entry and counts for nothing. With LEEWAY_OWNER_PUBKEY set only the pinned key counts (P3-1: on a custom
+// ledger path the key in force comes from the owner state file, which is not checked against the ledger); on a custom
+// path without the pin an acknowledgement is never shown as the owner's with a ✓. 1.9.0 is the first release with
+// acknowledgements, so format 1 never left a test and is not read.
+const ACK_FORMAT = 2;
+/** The `reason` an acknowledgement entry of anchoring `x` carries (signed with it). */
+export const setupAckReason = (x) => `setup records of the anchoring at ledger entry ${x?.seq ?? '?'} acknowledged by the owner`;
+const ackCounts = (x) => ({ upstream: x?.upstream ?? 0, adopted: x?.adopted ?? 0, agents: x?.agents ?? 0, through: x?.through ?? 0 });
+/**
+ * What the owner key signs to acknowledge exempt anchoring `x` (ledgerAnchorExemption), with key `keyB64` at `at`, as
+ * the entry that follows ledger entry `ledgerTip` ({seq, hash}), with its `by` and `reason`.
+ */
+export const setupAckPayload = (x, keyB64, at, { ledgerTip = null, by = 'cli', reason = setupAckReason(x) } = {}) => ({ t: 'leeway-setup-ack', v: ACK_FORMAT, anchoring: { seq: x?.seq ?? null, hash: x?.hash ?? null }, setupExempt: ackCounts(x), key: keyB64, at, ledgerTip: ledgerTip && typeof ledgerTip === 'object' ? { seq: ledgerTip.seq ?? null, hash: ledgerTip.hash ?? null } : null, by, reason });
+// an acknowledgement entry at the place it was signed for: right after the entry its ledgerTip names
+const ackPlaced = (e) => Boolean(e?.ledgerTip) && typeof e.ledgerTip === 'object' && Number.isSafeInteger(e.ledgerTip.seq) && e.ledgerTip.seq === e.seq - 1 && typeof e.ledgerTip.hash === 'string' && e.ledgerTip.hash === e.prev;
+/** The owner key LEEWAY_OWNER_PUBKEY pins (base64 SPKI as Leeway writes it), or null (not set, or not a valid key). */
+export function pinnedOwnerKey(e = env) {
+  const s = String(e.LEEWAY_OWNER_PUBKEY ?? '').trim();
+  if (!s) return null;
+  const k = parseOwnerPublicKey(s);
+  return k ? k.export({ format: 'der', type: 'spki' }).toString('base64') : null;
+}
+const customLedgerVars = (e = env) => ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG'].filter((k) => String(e[k] ?? '').trim());
+const sameCounts = (a, b) => { const p = ackCounts(a), q = ackCounts(b); return p.upstream === q.upstream && p.adopted === q.adopted && p.agents === q.agents && p.through === q.through; };
+/**
+ * Whether exempt anchoring `x` is acknowledged: {ack: {seq, at, fingerprint} | null, bad: [seq] (acknowledgement entries
+ * that do not count: unsigned, another key's, a bad signature, another anchoring), moved: [seq] (signed with the key in
+ * force, but no longer at the place they were signed for), notPinned: [{seq, fingerprint}] (signed with the key in force,
+ * which is not the pinned key), earlier, probation: boolean, key, pin, pinMismatch: boolean, unpinned: boolean}. `key`:
+ * the owner key in force (base64 SPKI) or null; `probation`: that key is on probation (ownertrust.js), and then nothing
+ * counts; `pin`: the key LEEWAY_OWNER_PUBKEY pins or null; while it differs from the key in force nothing counts;
+ * `custom`: a custom ledger path, where without a pin an acknowledgement is `unpinned` (never a ✓ row).
+ */
+export function setupAckStatus(x, { key = null, probation = false, earlierKeys = [], pin = null, custom = false } = {}) {
+  const pinMismatch = Boolean(pin && key && pin !== key);
+  const out = { ack: null, bad: [], moved: [], notPinned: [], earlier: [], probation: Boolean(probation), key, pin, pinMismatch, unpinned: false };
+  if (!x || !Number.isSafeInteger(x.seq) || typeof x.hash !== 'string') return out;
+  const signedBy = (e, k) => typeof k === 'string' && e.key === k && verifyOwnerSigBy(k, setupAckPayload(x, k, e.at, { ledgerTip: e.ledgerTip, by: e.by, reason: e.reason }), e.proof);
+  for (const e of x.acks ?? []) {
+    const names = e?.anchoring && e.anchoring.seq === x.seq && e.anchoring.hash === x.hash && sameCounts(e.setupExempt, x) && Number.isSafeInteger(e.seq) && e.seq > x.seq && typeof e.at === 'string';
+    const good = Boolean(key) && names && signedBy(e, key);
+    if (!good) {
+      // signed with an owner key this owner state held before the one in force (a rotation since): said apart, never counted
+      if (names && earlierKeys.some((k) => k !== key && signedBy(e, k))) out.earlier.push({ seq: e.seq, fingerprint: fp(e.key) });
+      else out.bad.push(Number.isSafeInteger(e?.seq) ? e.seq : null);
+      continue;
+    }
+    // signed for another place in the ledger (entries before it removed or rewritten, the ledger rechained): never counted
+    if (!ackPlaced(e)) { out.moved.push({ seq: e.seq, after: e.ledgerTip?.seq ?? null }); continue; }
+    // LEEWAY_OWNER_PUBKEY set: only the pinned key counts (on a custom ledger path the key in force is whatever the owner
+    // state file names, which nothing checks there)
+    if (pinMismatch) { out.notPinned.push({ seq: e.seq, fingerprint: fp(key) }); continue; }
+    if (!out.ack) out.ack = { seq: e.seq, at: e.at, fingerprint: fp(key) };
+  }
+  if (out.probation) out.ack = null;
+  if (out.ack && custom && !pin) out.unpinned = true;
+  return out;
+}
+/** The owner key in force for an evaluation (evaluateOwnerState), or null. */
+const keyInForce = (ev) => { const s = ev?.recorded?.accepted ?? ev?.accepted; return s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null; };
+/**
+ * The exempt anchoring this ledger holds and whether the owner acknowledged it: {x, status} (x null: none). For doctor and
+ * the CLI; `ev` is an evaluateOwnerState() result and `trust` the ownerTrust() of its records.
+ */
+export function setupAckView(ev, trust = ownerTrust({ records: ev.records }), e = env) {
+  const x = ledgerAnchorExemption();
+  const earlierKeys = [...new Set((ev.history ?? []).map((h) => h?.key).filter((k) => typeof k === 'string'))];
+  return { x, status: x ? setupAckStatus(x, { key: keyInForce(ev), probation: Boolean(trust?.probation), earlierKeys, pin: pinnedOwnerKey(e), custom: customLedgerVars(e).length > 0 }) : null };
+}
+/**
+ * LEEWAY_OWNER_PUBKEY set to another key than the owner key in force (hands-on review 1.9.0d, P3-1), for doctor's
+ * `owner key pin` row: {text, fix, pin, key} or null. On a custom ledger path the key in force comes from the owner state
+ * file, which is not checked against the ledger there, so anything running as this OS user can put its own key in it; on
+ * the default path the owner state matches the ledger and the difference is an owner change a start holds.
+ */
+export function pinnedKeyMismatch(ev, e = env) {
+  const pin = pinnedOwnerKey(e);
+  const key = keyInForce(ev);
+  if (!pin || !key || pin === key) return null;
+  const custom = customLedgerVars(e);
+  // the default path: a start recorded the pin as a held owner change, whose ✗ `owner change` row says what to do
+  if (!custom.length && (ev?.recordedHeld ?? []).some((h) => h?.state?.owner?.key === pin)) return null;
+  return {
+    pin, key,
+    text: `LEEWAY_OWNER_PUBKEY pins owner key ${fp(pin)}, but the owner key in force (the owner state, ${ownerStateFile}) is ${fp(key)}${custom.length ? `: on this custom ledger path (${custom.join(', ')}) the owner state file is not checked against the ledger, so if you did not rotate your owner key, something running as your OS user (the agent?) put its own key there` : ': a start holds the difference as an owner change until the owner key in force or the Telegram owner chat confirms it'}. Nothing signed with ${fp(key)} acknowledges the setup records while the pin differs`,
+    fix: custom.length
+      ? `if you did not rotate your owner key, stop the agent, compare the ledger with a backup, then run \`leeway-mcp owner-state reset\` in your own terminal so the next start anchors the pinned key; see docs/AGENT_PROOF.md. If you did, confirm the held change (\`leeway-mcp owner-key changes\`) or set LEEWAY_OWNER_PUBKEY back`
+      : 'if you rotated your owner key, confirm the held change (`leeway-mcp owner-key changes`, `leeway-mcp owner-key confirm <id>`); if you did not, set LEEWAY_OWNER_PUBKEY back to the anchored key in every MCP client config and see docs/AGENT_PROOF.md',
+  };
+}
+/** The ledger entries 1 to `through` (the setup records an exempt anchoring counted), as {seq, at, kind, what}. */
+export function setupRecordsOf(x, key = null, file = ledgerLog) {
+  const out = [];
+  if (!x?.through) return out;
+  forEachLedgerLine(file, '', (line) => {
+    let e; try { e = JSON.parse(line); } catch { return false; }
+    if (!Number.isSafeInteger(e?.seq) || e.seq > x.through) return true;
+    const what = e.kind === 'upstream_changed' ? `${e.removed === true ? 'removed' : 'set'} upstream ${String(e.name ?? '?')} (version ${e.version ?? '?'})${key && ownerRecordBy(e, key) ? `, signed with the owner key ${fp(key)}` : e.proof?.via === 'owner' ? ', signed with another owner key' : ', not signed'}`
+      : e.kind === 'upstreams_adopted' ? `upstream entries adopted by the gateway's first start${Array.isArray(e.entries) ? `: ${e.entries.slice(0, 8).map((u) => String(u?.name ?? '?')).join(', ')}` : ''}, not signed`
+      // agent records carry no owner signature (`agents add` writes them unsigned), so nothing in them shows who wrote them
+      : /^agent_/.test(String(e.kind)) ? `${`${String(e.kind).replace('agent_', 'agent ').replace('_', ' ')} ${String(e.agentId ?? '')}`.trim()}, unsigned (agent records are never signed)`
+      : String(e.kind ?? '?');
+    out.push({ seq: e.seq, at: typeof e.at === 'string' ? e.at : null, kind: String(e.kind ?? '?'), what: printableLine(what) });
+    return e.seq >= x.through;
+  });
+  return out;
+}
+const printableLine = (s) => printableText(String(s).replace(/\n/g, ' ')).slice(0, 200);
+/**
+ * The owner acknowledges the exempt anchoring the ledger records (`leeway-mcp owner-state acknowledge-setup`, a terminal,
+ * a typed confirmation and the owner passphrase): `signer` must be the private key of the owner key in force, which must
+ * not be on probation; the ledger records `owner_state_setup_acknowledged`. Checked here, not only in the CLI.
+ */
+export function acknowledgeSetupRecords({ signer = null, by = 'cli', now = Date.now() } = {}) {
+  return withLock(() => {
+    const ev = evaluateUnlocked();
+    if (ev.anchoredNow) throw new Error('nothing is anchored yet: start the server once first');
+    const trust = ownerTrust({ records: ev.records });
+    const { x, status } = setupAckView(ev, trust);
+    if (!x) throw new Error('the ledger records no owner state anchored on a ledger of setup records only (or an owner-state reset came after it): nothing to acknowledge');
+    if (!Number.isSafeInteger(x.seq) || typeof x.hash !== 'string') throw new Error('the anchoring ledger entry has no seq or hash: nothing an acknowledgement can name');
+    const key = keyInForce(ev);
+    if (!key) throw new Error('no owner key is in force: an acknowledgement is signed with the owner key');
+    if (trust.probation) throw new Error(`acknowledge-setup refused: ${PROBATION_WHY}, and an acknowledgement signed with it would hide the one trace of a ledger cut back to its setup records. ${PROBATION_HOW}`);
+    if (status.pinMismatch) throw new Error(`acknowledge-setup refused: LEEWAY_OWNER_PUBKEY pins owner key ${fp(status.pin)}, not the owner key in force (${fp(key)}); only the pinned key acknowledges the setup records (\`leeway-mcp doctor\` shows the \`owner key pin\` row)`);
+    if (status.ack) throw new Error(`the setup records of the anchoring at ledger entry ${x.seq} were acknowledged already (ledger entry ${status.ack.seq})`);
+    if (!signer || typeof signer !== 'object') throw new Error('acknowledging the setup records needs the owner key (its passphrase): run `leeway-mcp owner-state acknowledge-setup` in your own terminal');
+    let pub = null;
+    try { pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64'); } catch { pub = null; }
+    if (pub !== key) throw new Error(`this key (${pub ? fp(pub) : 'not a key'}) is not the owner key in force (${fp(key)})`);
+    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(String(by))) throw new Error('acknowledge-setup: `by` names the caller in lower case (cli)');
+    // the place the entry is written at (under the ledger lock, held here): the entry right after the ledger's last one
+    const ledgerTip = ledgerTipNow();
+    if (!ledgerTip) throw new Error('the ledger fails verification (`leeway-mcp ledger verify`): an acknowledgement is bound to its place in the ledger, so nothing was recorded');
+    const at = new Date(now).toISOString();
+    const reason = setupAckReason(x);
+    const payload = setupAckPayload(x, key, at, { ledgerTip, by, reason });
+    const proof = proofFor(signer, payload);
+    if (!verifyOwnerSigBy(key, payload, proof)) throw new Error('the owner key signature does not verify');
+    const entry = recordSetupAcknowledgement({ anchoring: { seq: x.seq, hash: x.hash }, setupExempt: ackCounts(x), key, proof, at, by, reason, ledgerTip });
+    return { seq: entry.seq, at, anchoring: { seq: x.seq, hash: x.hash }, exemption: x, fingerprint: fp(key) };
+  });
+}
+/** The doctor row for an exempt anchoring (ledgerAnchorExemption): {text, fix}. */
+export function anchorExemptionText(x) {
+  const { what, after } = exemptParts(x);
+  const at = String(x.at ?? '').slice(0, 16).replace('T', ' ');
+  return {
+    text: `anchored${at ? ` ${at} UTC` : ''} on a ledger that held only ${what}${x.through ? ` (entries 1 to ${x.through})` : ''}, so it counted as a new install's first start, not as an owner state started over${x.seq ? ` (ledger entry ${x.seq})` : ''}. Expected on a new install after ${after}; a ledger cut back to such records, with the owner state${HWM_ON ? ' and the head copies outside the state folder' : ''} deleted, looks the same`,
+    fix: 'if this was a new install (you ran `owner-key init`, then `upstream add` or `agents add`, then the first start), run `leeway-mcp owner-state acknowledge-setup` in your own terminal: it shows these records and signs an acknowledgement with your owner key. If it was not, compare the ledger with a backup (`leeway-mcp ledger verify`, `leeway-mcp ledger export`) and see docs/AGENT_PROOF.md',
+  };
+}
+/**
+ * The doctor row for exempt anchoring `x` with its acknowledgement status (setupAckStatus): {ok: true, text} when the
+ * owner acknowledged it, else {ok: false, text, fix} (the `!` row).
+ */
+export function setupAckRow(x, status) {
+  const at = String(x.at ?? '').slice(0, 16).replace('T', ' ');
+  const ackAt = (a) => String(a.at).slice(0, 16).replace('T', ' ');
+  // a custom ledger path without LEEWAY_OWNER_PUBKEY (hands-on review 1.9.0d, P3-1): the key in force is whatever the
+  // owner state file names, which nothing checks there, so a signature of it does not show the owner made it. A `!` row,
+  // like the ✗ `owner key pin` row next to it, not a ✓: anything running as this OS user can put its own key in that file
+  // and sign such an entry
+  if (status?.ack && status.unpinned) {
+    return { ok: false, text: `setup records acknowledged on ${ackAt(status.ack)} UTC (ledger entry ${status.ack.seq}) with owner key ${status.ack.fingerprint}, the key the owner state file names: on this custom ledger path that file is not checked against the ledger and LEEWAY_OWNER_PUBKEY is not set, so this does not show that the owner signed it. The anchoring${at ? ` ${at} UTC` : ''} on a ledger that held only ${exemptParts(x).what}${x.through ? ` (entries 1 to ${x.through})` : ''} counted as a new install's first start${x.seq ? ` (ledger entry ${x.seq})` : ''}`, fix: `compare ${status.ack.fingerprint} with the public key \`leeway-mcp owner-key init\` printed for you: if it is yours, set LEEWAY_OWNER_PUBKEY to it in the environment of every MCP client and service that uses this state folder (then only that key's acknowledgement counts and this row is ✓); if it is not, stop the agent and see docs/AGENT_PROOF.md` };
+  }
+  if (status?.ack) {
+    return { ok: true, text: `setup records acknowledged by the owner on ${ackAt(status.ack)} UTC (ledger entry ${status.ack.seq}, owner key ${status.ack.fingerprint}): the anchoring${at ? ` ${at} UTC` : ''} on a ledger that held only ${exemptParts(x).what}${x.through ? ` (entries 1 to ${x.through})` : ''} was this install's first start` };
+  }
+  const r = anchorExemptionText(x);
+  const moved = status?.moved ?? [];
+  const movedText = moved.length ? `. Ledger entr${moved.length > 1 ? 'ies' : 'y'} ${moved.map((m) => `${m.seq} (signed to follow entry ${m.after ?? '?'})`).join(', ')} acknowledge${moved.length > 1 ? '' : 's'} it with the owner key in force but ${moved.length > 1 ? 'are' : 'is'} no longer where ${moved.length > 1 ? 'they were' : 'it was'} signed: entries before ${moved.length > 1 ? 'them' : 'it'} were removed or rewritten and the ledger rebuilt, so ${moved.length > 1 ? 'they do' : 'it does'} not count` : '';
+  const notPinned = status?.notPinned ?? [];
+  const pinText = status?.pinMismatch ? `. LEEWAY_OWNER_PUBKEY pins owner key ${fp(status.pin)}, not the owner key in force (${fp(status.key)}): only an acknowledgement signed with the pinned key counts${notPinned.length ? ` (ledger entr${notPinned.length > 1 ? 'ies' : 'y'} ${notPinned.map((n) => n.seq).join(', ')}, signed with ${notPinned[0].fingerprint}, do${notPinned.length > 1 ? '' : 'es'} not)` : ''}` : '';
+  const bad = (status?.bad ?? []).filter((s) => s != null);
+  const badText = bad.length ? `. Ledger entr${bad.length > 1 ? 'ies' : 'y'} ${bad.join(', ')} claim${bad.length > 1 ? '' : 's'} to acknowledge it but ${bad.length > 1 ? 'do' : 'does'} not count (not signed with the owner key in force, or naming another anchoring)${status?.probation ? '' : ': if you did not write them, something running as your OS user did'}` : '';
+  const earlier = status?.earlier ?? [];
+  const earlierText = earlier.length ? `. Ledger entr${earlier.length > 1 ? 'ies' : 'y'} ${earlier.map((e) => `${e.seq} (owner key ${e.fingerprint})`).join(', ')} acknowledged it with an earlier owner key of this owner state; only the owner key in force counts` : '';
+  if (status?.pinMismatch) return { ok: false, text: `${r.text}${pinText}${movedText}${earlierText}${badText}`, fix: 'see the `owner key pin` or `owner change` row: once the owner key in force is the pinned key, run `leeway-mcp owner-state acknowledge-setup` in your own terminal' };
+  if (status?.probation) return { ok: false, text: `${r.text}${movedText}${earlierText}${badText}`, fix: `the owner key in force is on probation, so it cannot acknowledge these records (${PROBATION_HOW}). If this was not a new install, compare the ledger with a backup (\`leeway-mcp ledger verify\`, \`leeway-mcp ledger export\`) and see docs/AGENT_PROOF.md` };
+  return { ok: false, text: `${r.text}${movedText}${earlierText}${badText}`, fix: earlier.length ? `run \`leeway-mcp owner-state acknowledge-setup\` again in your own terminal: it signs with the owner key in force. ${r.fix.replace(/^if this was a new install[^.]*\. /, '')}` : r.fix };
+}
 
 // Corroboration (default ledger path, where the ledger's head is kept outside the state folder): the owner state heads the
 // ledger recorded since the last owner reset, in order. The first is the anchor's.
@@ -485,8 +819,9 @@ function mismatch(records, L) {
 // takes such a record and may have recorded a head on top of it
 const invalidRecords = (f) => f.ignored.filter((x) => x.invalid && !x.r.computedHere);
 const invalidList = (xs) => [...new Set(xs.map((x) => `${x.r.kind ?? 'record'} ${x.r.at ?? ''}: ${invalidSetting(x.r.state) ?? 'state'}`.replace(' :', ':')))].slice(0, 3).join('; ');
-// the older versions that may take a record this one ignores for a setting it never writes (invalidSetting): 1.6.0 applies
-// the same rule as this version, so only 1.5.2 does
+// the older version that may take a record this one ignores for a setting it never writes (invalidSetting): 1.5.2. The
+// released 1.5.3 checks the same settings with the same ranges as this version and sets such a record aside (1.5.3 review
+// r3, R3-1), so it is not named (1.5.3 review r4, R4-5)
 const OLDER_TAKES = '1.5.2';
 const invalidNote = (f) => { const xs = invalidRecords(f); return xs.length ? `; it also holds ${xs.length} record(s) with a setting out of range or of the wrong type (${invalidList(xs)}), which this version ignores and an older Leeway (${OLDER_TAKES}) may not` : ''; };
 const RESET_HOW = 'run `leeway-mcp owner-state reset` in your own terminal (it records the reset in the ledger and alerts the owner channels; the next server start anchors the settings it starts with)';
@@ -495,8 +830,8 @@ const RESET_HOW = 'run `leeway-mcp owner-state reset` in your own terminal (it r
 const ON_TOP_HOW = (name) => `an older Leeway (${OLDER_TAKES}) may take such a record and record its own changes on top of it, so a backup of ${name} lacks the missing change as well and is refused the same way. Stop running Leeway ${OLDER_TAKES} on this state folder, then ${RESET_HOW}`;
 // a ledger event that carries an owner state head (corroboration); best effort: a head missing from the ledger is not a
 // mismatch (only a head the ledger has and the file lacks is)
-function recordHead(kind, head, reason) {
-  if (CORROBORATE) recordEvent(kind, { target: head, reason: String(reason).slice(0, 160) });
+function recordHead(kind, head, reason, extra = {}) {
+  if (CORROBORATE) recordEvent(kind, { ...extra, target: head, reason: String(reason).slice(0, 160) });
 }
 
 /**
@@ -587,6 +922,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   const cur = configuredState();
   const curHash = stateHash(cur);
   let { records, bad, missing, lines } = readRecords(file);
+  const ownerFileMissing = missing;
   const notes = [], warnings = [];
   // warnings said at start but not sent to the owner channels again (an alert for the same held change went out in the
   // last 24 hours: ALERT_EVERY_MS)
@@ -653,30 +989,47 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
       } else warnings.push(`${what} are ignored, but could not be moved to ${aside} (${moved.error}). Leeway starts and keeps ignoring them; Leeway 1.5.2 still reads them from ${path.basename(file)}. Make ${path.basename(aside)} a plain file or move it away, make ${path.basename(file)} writable, and restart. ${why}`);
     } else warnings.push(`${what} are ignored. ${why}`);
   }
-  let anchoredNow = false;
+  let anchoredNow = false, exemptAlert = null;
   const newlyHeld = [];
   // a record this process only computed (it does not write: doctor, CLI commands, the firewall) is marked, so doctor can
   // tell what the server recorded from what its own settings would change
   const add = (r, w = record) => { if (w) appendRecord(r, file); records.push(w ? r : { ...r, computedHere: true }); };
   if (!f.accepted) {
-    const used = ledgerEntries();
+    // with an owner key, the 1.8.0 first-run exemption (owner-signed upstream records, agent records); without one, the
+    // 1.9.0 rule (setup records never make the ledger used)
+    const keyed = cur?.owner?.mode === 'key';
+    const exempt = keyed && ledgerHasLines() ? ownerRecordsOnly(cur) : null;
+    const used = keyed ? ledgerHasLines() && !exempt : ledgerEntries();
+    const notPre152 = used ? pre152Why(ownerFileMissing) : 'unused';
+    const upgraded = used && notPre152 == null;
     anchoredNow = true;
-    add({ v: 1, at, kind: 'anchor', state: cur, hash: curHash, ...(used && { onUsedLedger: true }) }, write);
+    add({ v: 1, at, kind: 'anchor', state: cur, hash: curHash, ...(used && { onUsedLedger: true }), ...(upgraded && { upgradedFromPre152: true }) }, write);
     f = fold(records);
     const others = otherAnchors();
     if (others.length) warnings.push(`a new owner state was anchored for ${ledgerLog}, but this OS user already has Leeway owner states anchored for ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` (+${others.length - 3})` : ''}. If you did not point Leeway at a new state folder (LEEWAY_LEDGER, HOME or USERPROFILE in the MCP client config), something running as your OS user (the agent?) did, possibly to leave the owner's settings behind`);
-    if (used) {
-      warnings.push(`the owner state was anchored now, on a ledger that already has entries: the first start of leeway-mcp 1.5.2 or later, an owner reset, or the owner state file was deleted (if you did not reset it, something running as your OS user did). Anchored: ${describe(cur)}`);
+    if (upgraded) {
+      warnings.push(`the owner state was anchored now, at what looks like the first start after an upgrade from leeway-mcp 1.5.1 or earlier: the ledger has entries, but none that leeway-mcp 1.5.2 or later writes, and no copy of its head outside the state folder. It is anchored as an upgraded install, like one that ran 1.5.2 to 1.8.x first: not bounded${keyed ? ', and the owner key is unconfirmed (it existed before this start) but not on probation' : ''}. If you did not upgrade from such a version, something running as your OS user (the agent?) replaced the ledger, its head copies and the owner state together: see docs/AGENT_PROOF.md. Anchored: ${describe(cur)}`);
+      const why = `anchored at the first start after an upgrade from leeway-mcp 1.5.1 or earlier: ${describe(cur)}`;
+      if (write) { if (CORROBORATE) recordHead('owner_state_anchored', f.head, why, { upgradedFromPre152: true }); else recordEvent('owner_state_anchored', { upgradedFromPre152: true, reason: why.slice(0, 160) }); }
+    } else if (used) {
+      const upgradeCase = notPre152 !== 'the ledger has entries leeway-mcp 1.5.2 or later wrote' && notPre152 !== 'the owner state file was there';
+      warnings.push(`the owner state was anchored now, on a ledger that already has entries: an owner reset, or the owner state file was deleted${upgradeCase ? `, or an upgrade from leeway-mcp 1.5.1 or earlier that Leeway could not tell apart from those (${notPre152})` : ''}. ${USED_LEDGER_BOUND}. Ways out: ${USED_LEDGER_WAYS_OUT}. Anchored: ${describe(cur)}`);
       if (write) { if (CORROBORATE) recordHead('owner_state_anchored', f.head, `anchored on a ledger with entries: ${describe(cur)}`); else recordEvent('owner_state_anchored', { reason: `anchored on a ledger with entries: ${describe(cur)}`.slice(0, 160) }); }
     } else {
       notes.push(`owner state anchored: ${describe(cur)}`);
-      if (write) recordHead('owner_state_anchored', f.head, `anchored: ${describe(cur)}`);
+      if (exempt) notes.push(exemptNote(exempt));
+      // an exempt anchoring is recorded on a custom ledger path too (with no head: nothing corroborates it there)
+      const setupExempt = exempt ? { upstream: exempt.upstream, adopted: exempt.adopted, agents: exempt.agents, through: exempt.through } : null;
+      if (write && CORROBORATE) recordHead('owner_state_anchored', f.head, `anchored: ${describe(cur)}`, setupExempt ? { setupExempt } : {});
+      else if (write && setupExempt) recordEvent('owner_state_anchored', { setupExempt, reason: `anchored: ${describe(cur)}`.slice(0, 160) });
+      if (write && exempt) exemptAlert = exemptNote(exempt);
     }
   }
   let acc = f.accepted;
-  // the accepted state differs from this process's: another hash, or the same hash with the micro daily cap kept by a
-  // confirmation made with 1.5.2 (keepUnshown): the change it confirmed is this process's state, and the raise of the cap
-  // it could not show is held again (from == to), for a confirmation with a version that shows it
+  // the accepted state differs from this process's: another hash, or (1.6.0) the same hash with a field the accepted
+  // state inherited from before an older version's record (inheritMissing) that this process has looser, e.g. a 1.5.3
+  // record of the default settings after the owner raised the reservation TTL: its hash is the one a 1.6.0 start with the
+  // default TTL computes, and going back to the default is still a held loosening
   const differs = () => f.acceptedHash !== curHash || looser(f.accepted, cur).length > 0;
   if (differs()) {
     let items = looser(acc, cur);
@@ -688,18 +1041,20 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
       const microMoves = microAtDefault(acc) && lc.microDailyDefault === true && lc.microDailyUsd != null
         && Math.min(lc.microDailyUsd, la.dailyLimitUsd ?? Infinity) !== la.microDailyUsd;
       if (microMoves) s.limits = { ...la, microDailyUsd: Math.min(lc.microDailyUsd, la.dailyLimitUsd ?? Infinity) };
-      add({ v: 1, at, kind: 'adopted', from: f.acceptedHash, to: stateHash(s), state: s });
-      warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it.${microMoves ? ` With it, the default micro daily cap (LEEWAY_MICRO_DAILY_USD) moves from $${la.microDailyUsd} to $${s.limits.microDailyUsd}.` : ''} If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md`);
+      // `probation` (1.9.0, ownertrust.js): adopted by a version that puts an unconfirmed owner key on probation; older
+      // versions ignore the field (the record's hash covers it as written, so the chain is the same for every version)
+      add({ v: 1, at, kind: 'adopted', from: f.acceptedHash, to: stateHash(s), state: s, knows: KNOWS, probation: true });
+      warnings.push(`the first owner key (${fp(cur.owner.key)}) was accepted without confirmation: this install had no owner key and no Telegram owner chat, so nothing can tell whether you or the agent created it.${microMoves ? ` With it, the default micro daily cap (LEEWAY_MICRO_DAILY_USD) moves from $${la.microDailyUsd} to $${s.limits.microDailyUsd}.` : ''} If you did not run \`leeway-mcp owner-key init\`, the agent is the owner now: see docs/AGENT_PROOF.md. From 1.9.0 the key is on probation: it approves and tightens, but nothing it loosens${microMoves ? ', this move included,' : ''} applies. Nothing that existed before it can confirm it, so it stays on probation until you run \`leeway-mcp setup\` yourself on a fresh state folder, or declare LEEWAY_OWNER=self (ownertrust.js)`);
       f = fold(records); acc = f.accepted; items = looser(acc, cur);
       if (record) { recordEvent('owner_key_anchored', { reason: `first owner key ${fp(cur.owner.key)} accepted (no owner key or Telegram owner chat to confirm it)` }); recordHead('owner_state_changed', f.head, `adopted the first owner key ${fp(cur.owner.key)}`); }
     }
     if (!items.length) {
       if (f.acceptedHash !== curHash) {
-        add({ v: 1, at, kind: 'tightened', from: f.acceptedHash, to: curHash, state: cur }); f = fold(records); acc = f.accepted;
+        add({ v: 1, at, kind: 'tightened', from: f.acceptedHash, to: curHash, state: cur, knows: KNOWS }); f = fold(records); acc = f.accepted;
         if (record) recordHead('owner_state_changed', f.head, `tightened: ${describe(cur)}`);
       }
     } else if (acc.owner.mode === 'opt-out' && cur.owner.mode === 'opt-out') {
-      add({ v: 1, at, kind: 'unprotected', from: f.acceptedHash, to: curHash, state: cur });
+      add({ v: 1, at, kind: 'unprotected', from: f.acceptedHash, to: curHash, state: cur, knows: KNOWS });
       warnings.push(`applied without confirmation because ${UNKEYED_ENV}=${UNKEYED_VALUE} is anchored (nothing is protected): ${items.join('; ')}`);
       f = fold(records); acc = f.accepted;
       if (record) recordHead('owner_state_changed', f.head, `unprotected (opt-out anchored): ${items.join('; ')}`);
@@ -709,7 +1064,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
         // held at this head with a fresh nonce: a change held again after the state moved on is a new held record (a new
         // ledger entry and alert, hands-on review P3-1), and only a confirmation of this record moves the state
         const quiet = record && alertedRecently(records, id, f.head, now);
-        const r = { v: 1, at, kind: 'held', change: id, nonce: crypto.randomBytes(8).toString('hex'), base: f.head, from, to: curHash, state: cur, items, ...(quiet && { alert: false }) };
+        const r = { v: 1, at, kind: 'held', change: id, nonce: crypto.randomBytes(8).toString('hex'), base: f.head, from, to: curHash, state: cur, knows: KNOWS, items, ...(quiet && { alert: false }) };
         add(r); if (record) newlyHeld.push(r); f = fold(records);
         if (record) recordEvent('owner_change_held', { target: id, reason: items.join('; ').slice(0, 160) });
       }
@@ -735,7 +1090,13 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   }
   // what the file holds (without the records this process only computed): the state a confirmation must answer
   const fRec = fold(records.filter((r) => !r.computedHere));
-  const view = (ff) => (r) => ({ change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(looser(ff.accepted, inheritMissing(ff.accepted, r.state).state), r, ff), from: r.from, to: r.to, state: r.state, rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) });
+  // 1.9.0 probation (ownertrust.js): a held loosening an unconfirmed owner key cannot confirm says so, and what works
+  let trustNow = null;
+  try { trustNow = ownerTrust({ records }); } catch { trustNow = null; }
+  const probationOf = (items) => (trustNow?.probation && !probationMayConfirm({ items }) ? (trustNow.telegramCounts && trustNow.telegramAnchored ? 'telegram' : 'bound') : null);
+  // the loosening items of a held record, read as its version reads it (readState, 1.5.3 parity)
+  const heldItems = (ff, r) => looser(ff.accepted, readState(ff.accepted, r.state, r).state);
+  const view = (ff) => (r) => { const items = heldItems(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
   const effective = held.length ? stricterOf(f.accepted, cur) : cur;
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
@@ -758,7 +1119,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
     if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)`);
   }
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow };
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -816,7 +1177,7 @@ const NO_CONFIRMER = (id) => `nothing on this install can confirm it (no owner k
 const HOW_TO_CONFIRM = (id) => `if you made this change, confirm it with \`leeway-mcp owner-key confirm ${id}\` (your owner passphrase) or the button in the Telegram owner chat, then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
 // a change an older version's confirmation kept in part (the micro daily cap: keepUnshown): confirmed again with this
 // version, named exactly, since a \`leeway-mcp\` that resolves to 1.5.2 would keep it again at the next start (review r2, F3-2)
-const HOW_TO_CONFIRM_KEPT = (id) => `if you made this change, confirm it with this version: \`${THIS_CLI} owner-key confirm ${id}\` (your owner passphrase; Leeway 1.5.2 cannot show the micro daily cap, so its confirmation keeps the cap again) or the button in the Telegram owner chat, then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
+const HOW_TO_CONFIRM_KEPT = (id) => `if you made this change, confirm it with this version: \`${THIS_CLI} owner-key confirm ${id}\` (your owner passphrase; an older version cannot show this setting, so its confirmation keeps it again) or the button in the Telegram owner chat, then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
 // a removed owner key is almost always a client or service started without the owner key settings: confirming it would
 // remove the owner key (hands-on re-review P2)
 // Since 1.5.3 it names the exact setting, and a removal is confirmed only with the anchored owner key in a terminal (N3)
@@ -824,16 +1185,12 @@ const KEY_REMOVED = (id, key) => `if a client or service runs without your owner
 const KEY_REMOVAL_TG = (id, key) => `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY (LEEWAY_OWNER_PUBKEY=${key}) and restart it: that withdraws ${id}. To remove the owner key on purpose, run \`leeway-mcp owner-key confirm ${id}\` in your own terminal with the anchored owner key`;
 const FOLLOW = 'this firewall runs with the anchored settings and records nothing: give firewall.env the same owner settings as leeway.env (owner key, Telegram owner chat, limits; docs/AGENT_PROOF.md)';
 /** What to do about a held change. */
-const UNSHOWN_ADVICE = 'Leeway keeps the anchored settings until the owner confirms the change with the version that recorded it (`leeway-mcp owner-key changes` there shows what it holds)';
-export const heldAdvice = (h) => (h.follow ? FOLLOW : h.unshown ? UNSHOWN_ADVICE : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.noConfirmer ? NO_CONFIRMER(h.change) : h.kept ? HOW_TO_CONFIRM_KEPT(h.change) : HOW_TO_CONFIRM(h.change));
-/**
- * Why this version does not confirm held change `h`: it holds a setting this version cannot show (a newer version recorded
- * it), so nothing it could sign would be what the owner saw. Said before a passphrase is asked (review r2, F3-1). There is
- * no \`owner-key reject\`: the anchored settings stay in force while the change is held.
- */
-export const unshownRefusal = (h) => `owner change ${h.change} holds a setting this version of Leeway cannot show, so it is not confirmed here and nothing was signed. To apply it, confirm it with the newer version of Leeway that recorded it (its \`owner-key changes\` shows what it holds). To keep the anchored settings, which stay in force meanwhile, set that setting back in the settings of the process that runs the newer version and restart it (a start with the anchored settings withdraws the change), or press Keep in the Telegram owner chat`;
+// 1.9.0 probation (hands-on review 1.9.0, P3): `owner-key confirm` refuses a loosening while the owner key is on probation,
+// so the advice names what works: the Telegram owner chat anchored before the key, or withdrawing the change
+const ON_PROBATION = (id, how) => `the owner key is on probation (unconfirmed), so \`leeway-mcp owner-key confirm\` cannot confirm this loosening${how === 'telegram' ? `: if you made this change, confirm it with the button in the Telegram owner chat (anchored before the key appeared), then restart your MCP client` : ''}; to undo it, set the old value back and restart (a start with the anchored settings withdraws it). ${how === 'telegram' ? 'To lift probation, press Confirm on the key message in that chat' : PROBATION_HOW}; if you did not make this change, something running as your OS user (the agent?) changed Leeway's settings (${id}): see docs/AGENT_PROOF.md`;
+export const heldAdvice = (h) => (h.follow ? FOLLOW : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.probation ? ON_PROBATION(h.change, h.probation) : h.noConfirmer ? NO_CONFIRMER(h.change) : h.kept ? HOW_TO_CONFIRM_KEPT(h.change) : HOW_TO_CONFIRM(h.change));
 /** The startup and doctor lines for held changes. */
-export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}${h.kept ? `; ${h.kept}` : ''}): ${h.items.join('; ')}. ${h.unshown ? '' : 'Leeway keeps the anchored settings; '}${heldAdvice(h)}`;
+export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}${h.kept ? `; ${h.kept}` : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${heldAdvice(h)}`;
 
 /**
  * Applies an evaluation: the anchored owner key is the one trusted; while a change of the owner key is held (a swapped
@@ -865,19 +1222,20 @@ export function applyOwnerState(ev, { limits = true } = {}) {
   setOwnerChain(ev.recorded?.heads?.length ? { head: ev.recorded.head, heads: ev.recorded.heads } : null);
   if (!limits) return;
   // the fold accepts no record with a value out of range (invalidSetting); should one reach here anyway, it fails closed
-  // (ANCHORED_RANGES failClosed: 0) and is never skipped for this process's own value (review r2, F2: Math.min("x", 50) is
-  // NaN, and NaN passes every limit check)
+  // (ANCHORED_RANGES failClosed: 0 for a limit, the longest TTL) and is never skipped for this process's own value (review
+  // r2, F2: Math.min("x", 50) is NaN, and NaN passes every limit check)
   for (const k of Object.keys(LOWER)) if (eff.limits[k] != null && k in policy) policy[k] = inAnchoredRange(k, eff.limits[k]) ? eff.limits[k] : ANCHORED_RANGES[k].failClosed;
   policy.requireApproval = eff.limits.requireApproval !== false;
-  // a budget that is not a finite number from 0 (a 1.5.2 record of one of hundreds of digits: null) is applied as $0, the
-  // strictest; 1.5.3 itself refuses such a setting (policy.js budgets)
   policy.counterpartyLimits = Object.assign(Object.create(null), Object.fromEntries(Object.entries(eff.limits.counterpartyLimits ?? {}).map(([n, v]) => [n, typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0])));
   // lists and modes of another type fail closed too: an allowlist that matches nothing, the configured denylist kept, deny
   const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   policy.allowlist = strings(eff.limits.allowlist) ? [...eff.limits.allowlist] : [NO_COUNTERPARTY];
   if (strings(eff.limits.denylist)) policy.denylist = [...eff.limits.denylist];
   policy.newRecipient = NEW_RECIPIENT_ORDER.includes(eff.limits.newRecipient) ? eff.limits.newRecipient : 'deny';
+  const ttl = eff.limits.reservationTtlSeconds;
+  setReservationTtlSeconds(ttl === undefined ? HIGHER.reservationTtlSeconds.def : ttl);
   execution.enabled = eff.execution.enabled === true;
+  execution.offBy = execution.configured && !execution.enabled ? 'LEEWAY_EXECUTION is on here, but the owner state in force keeps execution off (`leeway-mcp doctor` says why)' : null;
   execution.chains.splice(0, execution.chains.length, ...execution.chains.filter((c) => strings(eff.execution.chains) && eff.execution.chains.includes(c)));
 }
 /** When the owner state cannot be verified (a CLI command): no key-signed owner action counts; the server does not start. */
@@ -895,14 +1253,11 @@ export function heldChange(ev, id) {
   if (!h) throw new Error(all.length ? `no held owner change ${id}: held now ${all.map((x) => x.change).join(', ')}` : `no owner change is held (the settings in force are the anchored ones)`);
   return h;
 }
-// A held change this version finds nothing looser in: a newer version held a setting this one does not know (1.6.0 holds a
-// reservation TTL kept by an older confirmation, with from == to). Said in words, not as an empty list, and not confirmed
-// here: this version cannot show the owner what it would confirm. A change kept by a 1.5.2 confirmation (from == to) says why.
-const UNSHOWN_ITEM = 'a setting this version of Leeway cannot show (a newer version recorded this change: see it and confirm it with that version)';
-// the settings an older version's record kept as they were (keepUnshown), as the held items name them
-const KEPT_NAMES = [['microDailyUsd', /^LEEWAY_MICRO_DAILY_USD /, 'the micro daily cap']];
+// A held change from == to: the state it asks for is the one accepted, but a setting in it was kept as it was because an
+// older version that cannot show it confirmed (or recorded) that state: the reservation TTL (1.5.x, keepUnknown) or the
+// micro daily cap (1.5.2, keepUnshown). The WARNING says so, so the owner knows why it is held again
+const KEPT_NAMES = [['reservationTtlSeconds', /^LEEWAY_RESERVATION_TTL_SECONDS /, 'the TTL'], ['microDailyUsd', /^LEEWAY_MICRO_DAILY_USD /, 'the micro daily cap']];
 function itemsOf(items, r, ff) {
-  if (!items.length) return { items: [UNSHOWN_ITEM], unshown: true };
   const how = String(ff.history?.at(-1)?.how ?? '');
   const names = r.from === r.to ? KEPT_NAMES.filter(([k, re]) => how.includes(`limits.${k}`) && items.some((i) => re.test(i))).map((x) => x[2]) : [];
   return { items, ...(names.length && { kept: `${/^confirmed/.test(how) ? 'confirmed' : 'recorded'} with an older version that cannot show ${names.join(' or ')}` }) };
@@ -922,22 +1277,31 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     // only a change a server recorded (its held record and nonce are in the file) can be confirmed
     const h = cur.recordedHeld.find((x) => x.change === String(id).toUpperCase());
     if (!h) { heldChange(cur, id); throw new Error(`owner change ${id} was not recorded by a server yet: start the server with these settings first, then confirm the change it records`); }
+    // 1.9.0 probation, enforced here and not only in the CLI (hands-on review 1.9.0, P1-2): an owner key on probation, or a
+    // Telegram chat paired after it, confirms only a new Telegram owner chat or another key, never a loosening. The trust is
+    // computed from the owner state as it is now, whatever this process applied
+    if (decision === 'confirm') {
+      let tr = null;
+      try { tr = ownerTrust({ records: cur.records }); } catch (err) { throw new Error(`not confirmed: the owner trust cannot be read (${err.message})`); }
+      const bound = tr.probation && (signer !== 'telegram' || !tr.telegramCounts);
+      if (bound && !probationMayConfirm(h)) throw new Error(`not confirmed: ${PROBATION_WHY}${signer === 'telegram' ? ' (this Telegram owner chat was paired after the key appeared, so it decides like the key)' : ''}. A loosening is never confirmed on probation; the change stays held (set the old value back and restart to withdraw it). ${PROBATION_HOW}`);
+    }
     // removing the owner key (or setting the opt-out over it) is confirmed with the anchored owner key only (1.5.3, N3)
     if (signer === 'telegram' && decision === 'confirm' && keyDowngrade(acc, h.state)) throw new Error(KEY_REMOVAL_TG(h.change, acc.owner.key));
-    if (decision === 'confirm' && h.unshown) throw new Error(unshownRefusal(h));
-    // v2 (what 1.5.2 checks) and the same payload with SHOWS (what this version shows the owner; keepUnshown)
-    const payload = changePayload(h, decision), payloadShown = shownPayload(h, decision);
+    // v2 always (the one 1.5.x checks); v3, which binds `knows`, when the held record has it (changePayload)
+    // and the v2 payload with SHOWS (what this version shows the owner beyond 1.5.2: keepUnshown), on every decision
+    const payload = changePayload(h, decision, 2), payload3 = knowsOf(h).length ? changePayload(h, decision, 3) : null, payloadShown = shownPayload(h, decision);
     let proof = null;
-    if (signer === 'telegram') { const sig = tgAttest(payload), sigShows = tgAttest(payloadShown); proof = sig && sigShows && acc.telegram && acc.telegram === telegramIdentity() ? { via: 'telegram', sig, sigShows } : null; }
+    if (signer === 'telegram') { const sig = tgAttest(payload), sig3 = payload3 && tgAttest(payload3), sigShows = tgAttest(payloadShown); proof = sig && sigShows && acc.telegram && acc.telegram === telegramIdentity() ? { via: 'telegram', sig, ...(sig3 && { sig3 }), sigShows } : null; }
     else if (signer && typeof signer === 'object') {
       if (acc.owner.mode !== 'key') throw new Error('no owner key is anchored: this change can only be confirmed in the Telegram owner chat');
       const pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64');
       if (pub !== acc.owner.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(acc.owner.key)}): use --key-file with the anchored key's file`);
       const sign = (p) => crypto.sign(null, Buffer.from(canonical(p)), signer).toString('base64');
-      proof = { via: 'owner', sig: sign(payload), sigShows: sign(payloadShown) };
+      proof = { via: 'owner', sig: sign(payload), ...(payload3 && { sig3: sign(payload3) }), sigShows: sign(payloadShown) };
     }
     if (!proof) throw new Error(signer === 'telegram' ? 'this Telegram bot or chat is not the anchored owner chat' : 'a confirmation needs the anchored owner key or the anchored Telegram owner chat');
-    const r = { v: 1, at: new Date(now).toISOString(), kind: decision === 'confirm' ? 'confirmed' : 'rejected', change: h.change, nonce: h.nonce, from: h.from, to: h.to, ...(decision === 'confirm' && { state: h.state }), shows: SHOWS, via: proof.via, by: String(by).slice(0, 64), proof };
+    const r = { v: 1, at: new Date(now).toISOString(), kind: decision === 'confirm' ? 'confirmed' : 'rejected', change: h.change, nonce: h.nonce, from: h.from, to: h.to, ...(decision === 'confirm' && { state: h.state }), ...(h.knows?.length && { knows: h.knows }), shows: SHOWS, via: proof.via, by: String(by).slice(0, 64), proof };
     appendRecord(r, file);
     recordEvent(decision === 'confirm' ? 'owner_change_confirmed' : 'owner_change_rejected', { target: h.change, by, reason: h.items.join('; ').slice(0, 160) });
     if (decision === 'confirm') {
@@ -975,12 +1339,24 @@ export function resetOwnerState({ by = 'cli', now = Date.now(), file = ownerStat
  * the start stops warning, and the ledger records `owner_state_reset_accepted`. Not a boundary either (anything running as
  * this OS user can rewrite the copies); doctor keeps a row for every reset.
  */
-export function acceptOwnerReset({ by = 'cli' } = {}) {
+export function acceptOwnerReset({ by = 'cli', signer = null } = {}) {
   return withLock(() => {
     if (!CORROBORATE) throw new Error('with LEEWAY_LEDGER or LEEWAY_LEDGER_LOG set there are no copies outside the state folder: nothing to accept');
     const L = ledgerOwnerHeads();
     if (!L.resetSeq) throw new Error('the ledger records no owner-state reset: nothing to accept');
     if (readAnchors(ledgerLog).resetSeen >= L.resetSeq) throw new Error(`the owner-state reset at ledger entry ${L.resetSeq} was accepted already`);
+    // the owner signature, checked here and not only in the CLI (hands-on review 1.9.0, P1-3): with an owner key anchored,
+    // its private key must sign. Accepting stops the start warning only: a key anchored after a reset stays unconfirmed and
+    // on probation whoever accepts the reset (ownertrust.js)
+    const acc = evaluateUnlocked().recorded.accepted;
+    if (acc?.owner?.mode === 'key') {
+      if (!signer || typeof signer !== 'object') throw new Error('accepting the reset needs the anchored owner key (its passphrase): run `leeway-mcp owner-state accept-reset` in your own terminal');
+      let pub = null;
+      try { pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64'); } catch { pub = null; }
+      if (pub !== acc.owner.key) throw new Error(`this key (${pub ? fp(pub) : 'not a key'}) is not the anchored owner key (${fp(acc.owner.key)})`);
+      const msg = Buffer.from(`leeway-accept-reset:${L.resetSeq}:${crypto.randomBytes(16).toString('hex')}`);
+      if (!crypto.verify(null, msg, crypto.createPublicKey({ key: Buffer.from(acc.owner.key, 'base64'), format: 'der', type: 'spki' }), crypto.sign(null, msg, signer))) throw new Error('the owner key signature does not verify');
+    }
     const copies = acceptResetCopies(ledgerLog, L.resetSeq);
     if (!copies.length) throw new Error(`the copies outside the state folder (${anchorFiles(ledgerLog).join(', ')}) cannot be written`);
     recordEvent('owner_state_reset_accepted', { target: `entry-${L.resetSeq}`, by, reason: `owner-state reset at ledger entry ${L.resetSeq} accepted` });

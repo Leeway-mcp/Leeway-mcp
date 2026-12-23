@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { configErrors } from './config.js';
+import { probationSignatureProblem, onProbation, probationBinds, PROBATION_WHY } from './probation.js';
 
 const env = process.env;
 export const ownerKeyFile = env.LEEWAY_OWNER_KEY_FILE || path.join(os.homedir(), '.leeway-mcp', 'owner-key.json');
@@ -128,6 +129,8 @@ export const UNSIGNED_NO_KEY = 'made without an owner key: since 1.3.0 these cou
  * `proof` is the record's stored proof.
  */
 export function unsignedNoKeyWhy(proof) {
+  if (pub && proof?.via === 'telegram' && probationBinds(proof)) return `decided in a Telegram owner chat paired after the owner key appeared, which counts like the key itself while ${PROBATION_WHY.replace(/^the owner key is/, 'it is')}: only up to the per-transaction limit for a grant or session, not at all for an intent mandate`;
+  if (pub && proof?.via === 'owner' && onProbation()) return `signed with the owner key, which counts only up to the per-transaction limit for a grant or session (and not at all for an intent mandate) while ${PROBATION_WHY.replace(/^the owner key is/, 'it is')}; or its signature does not verify`;
   if (pub || unkeyedOptOut || proof?.via === 'telegram') return null;
   if (ownerKeyFileWaiting()) return proof?.via === 'owner' ? `signed with an owner key this server has not loaded: ${RESTART_FOR_OWNER_KEY}` : `made without an owner key: since 1.3.0 these count for nothing; ${RESTART_FOR_OWNER_KEY}, and start it again`;
   return UNSIGNED_NO_KEY;
@@ -270,17 +273,44 @@ export function proofFor(signer, payload) {
   return null;
 }
 
+/** True when `proof` is an owner signature of `payload` by the key `keyB64` (base64 SPKI), whichever key this process uses. */
+export function verifyOwnerSigBy(keyB64, payload, proof) {
+  if (proof?.via !== 'owner' || typeof proof.sig !== 'string') return false;
+  const k = parsePublic(keyB64);
+  try { return Boolean(k) && crypto.verify(null, Buffer.from(canonical(payload)), k, Buffer.from(proof.sig, 'base64')); } catch { return false; }
+}
+
 /** True when `proof` ({via, sig}) is a valid owner signature or Telegram attestation of `payload`. */
 export function verifyProof(payload, proof) {
   if (!proof || typeof proof.sig !== 'string') return false;
   try {
-    if (proof.via === 'owner') return Boolean(pub) && !keyRefused && crypto.verify(null, Buffer.from(canonical(payload)), pub, Buffer.from(proof.sig, 'base64'));
+    // 1.9.0 probation (probation.js): an unconfirmed owner key's signature does not count for a large grant or session, or
+    // for an intent mandate
+    if (proof.via === 'owner') return Boolean(pub) && !keyRefused && !probationSignatureProblem(payload, proof) && crypto.verify(null, Buffer.from(canonical(payload)), pub, Buffer.from(proof.sig, 'base64'));
     if (proof.via === 'telegram') {
+      // a Telegram owner chat paired after an owner key on probation appeared counts like that key (hands-on review 1.9.0, P1-1)
+      if (probationSignatureProblem(payload, proof)) return false;
       const want = attestTelegram(payload);
       return Boolean(want) && want.length === proof.sig.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(proof.sig));
     }
   } catch { /* malformed signature */ }
   return false;
+}
+
+/**
+ * Why a proof that does verify (a valid owner signature or Telegram attestation of `payload`) does not count while the
+ * owner key is on probation (probation.js probationSignatureProblem), or null: what `grants` and `session list` call
+ * "signed, not counted (probation)" instead of unsigned (hands-on review of the release head, P3-2).
+ */
+export function probationNotCounted(payload, proof) {
+  if (!proof || typeof proof.sig !== 'string') return null;
+  const why = probationSignatureProblem(payload, proof);
+  if (!why) return null;
+  try {
+    if (proof.via === 'owner') return pub && !keyRefused && crypto.verify(null, Buffer.from(canonical(payload)), pub, Buffer.from(proof.sig, 'base64')) ? why : null;
+    if (proof.via === 'telegram') { const want = attestTelegram(payload); return want && want.length === proof.sig.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(proof.sig)) ? why : null; }
+  } catch { /* malformed signature */ }
+  return null;
 }
 
 /**

@@ -1,7 +1,8 @@
 // Memory regression for the ledger cache and the passkey memo (1.5.0, red team round on memory: the cache kept every
 // verified entry and the text of the last chunk it read, about +50 MB at 60k forged lines; the passkey memo kept a full
 // record per passkey_revoked line). A child process run with --expose-gc builds a ledger of forged, well-chained lines
-// (mostly passkey revocations, plus decisions, denials and approval requests: none of them a spend), reads it through
+// (mostly passkey revocations, plus decisions, denials, approval requests and uses, some of the uses with a 64 KiB agent
+// or approval id: none of them a spend), reads it through
 // every path that keeps state (the cache's first full verification, verify_ledger, passkey state with and without a
 // credential filter, the first decisions, the live view and a re-read of its newest entries) and reports what stays on
 // the heap and off it after a full GC. Before this change that was about 45 MB for this ledger; now a few MB.
@@ -36,8 +37,9 @@ if (process.argv[2] === '--child') {
     return { heap: m.heapUsed, ext: m.external };
   };
   // the ledger: K forged lines, chained the way any process that can write the file can chain them
-  let prev = '0'.repeat(64), size = 0;
+  let prev = '0'.repeat(64), size = 0, used = 0;
   const ids = [];
+  const BIG = 160, usedId = (n) => n.toString(16).toUpperCase().padStart(16, '0');
   {
     const sig = Buffer.alloc(64, 9).toString('base64'), out = [];
     for (let i = 0; i < K; i++) {
@@ -45,7 +47,11 @@ if (process.argv[2] === '--child') {
       const body = r < 12 ? { kind: 'passkey_revoked', cred: randomBytes(16).toString('hex'), label: `l${i}`, anchor: { seq: 1, hash: 'x' }, proof: { via: 'owner', sig } }
         : r < 14 ? { kind: 'approval_decided', approval: `A${randomBytes(6).toString('hex').toUpperCase()}`, paramsHash: randomBytes(32).toString('hex'), decision: 'approve', by: 'owner', useBy: at, proof: { via: 'owner', sig }, counterparty: 'shop.example' }
           : r < 17 ? { kind: 'policy_denied', reasons: [`per-tx limit ${i}`, 'counterparty not on the allowlist'], counterparty: `shop${i % 40}.example`, usd: 12.5, tool: 'x402_pay' }
-            : { kind: 'approval_requested', approval: `R${i}`, counterparty: `shop${i % 40}.example`, usd: 8, summary: `Pay 8 USDC to shop${i % 40}.example (item ${i})` };
+            : r < 19 ? { kind: 'approval_requested', approval: `R${i}`, counterparty: `shop${i % 40}.example`, usd: 8, summary: `Pay 8 USDC to shop${i % 40}.example (item ${i})` }
+              // approval_used (hands-on review 1.5.1, P3-B): the first BIG of them carry a 64 KiB agent id or a 64 KiB approval
+              // id (alternately), which the cache must not keep; the rest are well-formed (16 hex characters, a short agent)
+              : (++used <= BIG ? (used % 2 ? { kind: 'approval_used', approval: usedId(used), paramsHash: 'ab'.repeat(32), agentId: 'x'.repeat(65536) } : { kind: 'approval_used', approval: 'F'.repeat(65536 + used), paramsHash: 'ab'.repeat(32), agentId: 'ops' })
+                : { kind: 'approval_used', approval: usedId(used), paramsHash: 'ab'.repeat(32), agentId: `agent-${used % 7}` });
       const e = { seq: i + 1, at, day: at.slice(0, 10), ...body, prev };
       e.hash = hashOf(e); prev = e.hash;
       if (body.kind === 'approval_decided' && ids.length < 50) ids.push(body.approval);
@@ -67,7 +73,12 @@ if (process.argv[2] === '--child') {
     const dec = P.ledgerDecisionsOf(ids);
     const live = P.ledgerLive();
     const tail = live.ok ? live.entriesFrom(live.n - 5) : [];
-    return { chainOk: first.chainOk && first.lines === K && v.ok, pk: pkAll?.revocations.length ?? -1, pkOnly: pkOnly?.revocations.length ?? -1, dec: dec.size, live: live.ok && live.n === K, tail: tail.length };
+    // approval_used in the cache: a well-formed one with its agent, an oversized agent id kept as "used, no agent", an
+    // oversized approval id not kept at all
+    const okUse = P.ledgerApprovalUse(usedId(BIG + 1)), bigAgent = P.ledgerApprovalUse(usedId(1));
+    const usedOk = okUse?.agentId === `agent-${(BIG + 1) % 7}` && !okUse.agentInvalid && bigAgent?.agentInvalid === true && bigAgent.agentId === null
+      && P.approvalUsedInLedger(usedId(1)) && !P.approvalUsedInLedger('F'.repeat(65536 + 2));
+    return { chainOk: first.chainOk && first.lines === K && v.ok, pk: pkAll?.revocations.length ?? -1, pkOnly: pkOnly?.revocations.length ?? -1, dec: dec.size, live: live.ok && live.n === K, tail: tail.length, usedOk };
   })();
   // a second read of everything (the memo and the cache in use, as on every decision page) must not grow it either
   P.ledgerPasskeys({ only: new Set() }); P.ledgerDecisionsOf(ids); P.ledgerLive().entriesFrom(K - 5);
@@ -98,6 +109,7 @@ check('the child ran (node --expose-gc)', !r.error, r.error);
 if (!r.error) {
   const kept = r.pk === K * 12 / 20 && r.pkOnly === 0 && r.dec === 50 && r.live && r.tail === 5;
   check(`control: ${K} forged lines (${r.file} MB) verify, and every read path answers from the compact state`, r.chainOk && kept, JSON.stringify(r));
+  check('approval_used: a well-formed entry keeps its agent; a 64 KiB agent id reads as used with no agent; a 64 KiB approval id is not kept (P3-B)', r.usedOk === true, JSON.stringify(r));
   check(`retained after the first full verification and every read path: ${r.heap} MB heap + ${r.ext} MB external, under ${BOUND_MB} MB (first load ${r.firstMs} ms)`, r.heap + r.ext < BOUND_MB, JSON.stringify(r));
   check('the cache does not keep the ledger\'s text (external memory under a quarter of the file)', r.ext < r.file / 4, JSON.stringify(r));
 }

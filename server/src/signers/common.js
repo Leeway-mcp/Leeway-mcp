@@ -88,6 +88,8 @@ export async function providerRequest(fetchImpl, url, { method = 'GET', headers 
     const code = [json?.errorType, json?.code, json?.error?.code].find((c) => typeof c === 'string' && /^[\w.-]{1,64}$/.test(c));
     const extra = code ? { providerCode: code } : {};
     if (res.status === 429) throw signerError(`${label} rate-limited the request (HTTP 429): ${why}. Nothing was signed; retry later with backoff`, 'not_sent', { kind: 'rate_limited', status: 429, ...extra });
+    // a redirect is never followed (redirect: 'error' above; an answer that still arrives as 3xx): it is not a refusal
+    if (res.status >= 300 && res.status < 400) throw signerError(`${label} answered HTTP ${res.status} (redirects are not followed)${why ? `: ${why}` : ''}`, 'not_sent', { kind: 'rejected', status: res.status, ...extra });
     throw signerError(`${label} refused the request (HTTP ${res.status}): ${why}`, res.status >= 500 ? 'maybe' : 'not_sent', { kind: 'rejected', status: res.status, ...extra });
   }
   return { status: res.status, json };

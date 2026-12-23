@@ -59,6 +59,11 @@ for (const k of ['log', 'error', 'warn', 'info']) { const orig = console[k].bind
 
 const realFetch = globalThis.fetch; // the decision endpoint is on loopback; the stub below blocks every other request
 await import('./fixtures/chain-stub.mjs');
+// the owner state is anchored before the first ledger entry, as a fresh state folder's first server start anchors it: the
+// entries the in-process checks write would otherwise make the spawned server's first start an anchor on a ledger that
+// already had entries, which 1.9.0 treats as an owner state started over and bounds by Leeway's defaults (execution off,
+// the default limits: docs/AGENT_PROOF.md)
+await (await import('../src/ownerstate.js')).evaluateOwnerState({ write: true });
 const elicit = await import('../src/elicit.js');
 const decisions = await import('../src/decisions.js');
 const owner = await import('../src/owner.js');

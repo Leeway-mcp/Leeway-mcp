@@ -46,6 +46,10 @@ await import('../src/agents.js');
 const O = await import('../src/owner.js');
 const OWNER_PASS = 'owner-passphrase-10';
 O.initOwnerKey(OWNER_PASS, ownerKeyFile); // pins the owner key: 0.9 entries are now unsigned, the roster will be owner-signed
+{ // with an owner key an agent registry entry counts only when the owner signed it: sign the two agents with the key just made
+  const k = O.unlockOwnerKey(OWNER_PASS, ownerKeyFile);
+  process.env.LEEWAY_AGENTS = JSON.stringify({ agents: JSON.parse(process.env.LEEWAY_AGENTS).agents.map((e) => ({ ...e, proof: O.proofFor(k, { t: 'leeway-agent', v: 1, ...e }) })) });
+}
 const T = await import('../src/team.js');
 const TL = await import('../src/teamlog.js');
 const P = await import('../src/policy.js');

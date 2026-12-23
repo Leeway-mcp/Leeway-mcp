@@ -45,7 +45,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { configErrors } from './config.js';
 import { TOKENS } from './onchain.js';
-import { X402_USDC } from './data.js';
+import { X402_USDC_ONLY } from './data.js';
 import * as core from './sanctions-core.js';
 
 export const BUNDLED_FILE = fileURLToPath(new URL('./sanctions-ofac-sdn.json', import.meta.url));
@@ -356,9 +356,9 @@ export const screenReasonsDetail = (addresses, s = sanctions) => core.screenReas
 export const screenReasons = (addresses, s = sanctions) => screenReasonsDetail(addresses, s).reasons;
 
 /* ---------------- calldata ---------------- */
-// known ERC-20 contracts (the curated token list and the pinned x402 USDC, every chain): approve(x, 0) on one of them
-// is a plain revoke
-const KNOWN_ERC20 = new Set([...Object.values(TOKENS).flatMap((t) => Object.values(t).map(([a]) => lc(a))), ...Object.values(X402_USDC).map((u) => lc(u.address))]);
+// known ERC-20 contracts (the curated token list and the pinned x402 USDC, every chain; not USDG, data.js X402_USDC_ONLY):
+// approve(x, 0) on one of them is a plain revoke
+const KNOWN_ERC20 = new Set([...Object.values(TOKENS).flatMap((t) => Object.values(t).map(([a]) => lc(a))), ...Object.values(X402_USDC_ONLY).map(lc)]);
 /** True for a curated ERC-20 token contract (any chain). */
 export const knownErc20 = (address) => KNOWN_ERC20.has(lc(address));
 

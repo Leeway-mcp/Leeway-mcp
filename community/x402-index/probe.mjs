@@ -13,9 +13,14 @@
 // and a bounded number of endpoints per run (--max). Endpoints already in the index are probed first, so their
 // history stays continuous; new ones fill the rest in the crawl's round-robin order.
 //
-// Usage: node community/x402-index/probe.mjs [--max 50] [--max-per-host 5] [--crawl work/crawl.json]
+// Merchant statements (method 2.2.0, merchant.mjs): then, once per origin that served readable x402 requirements, a GET
+// of /.well-known/leeway-merchant.json through the same guard (64 KB cap, robots.txt honoured), verified and compared
+// with the options each endpoint advertised. --no-statements skips it.
+//
+// Usage: node community/x402-index/probe.mjs [--max 50] [--max-per-host 5] [--no-statements] [--crawl work/crawl.json]
 //                                           [--index site/x402-index/index.json] [--out work/probe.json]
 import path from 'node:path';
+import { fetchStatement, endpointStatement, statementOrigins } from './merchant.mjs';
 import { isExcluded, loadExclude, args, guardedGet, pacer, robotsAllows, paymentRequired, normOptions, normTls, requirementTexts, patternFlags, endpointKey, urlProblem, readJson, writeJson, isMain, WORK_DIR, SITE_DIR, METHOD_VERSION, UA } from './lib.mjs';
 
 // hostBudgetMs: wall-clock time one host may take in a run (robots.txt and its probes); past it, its other endpoints wait
@@ -139,7 +144,7 @@ export async function probeOne(t, { fetchImpl = guardedGet, robots, pace, timeou
   };
 }
 
-export async function probe({ crawlDoc, prevIndex = null, exclude = loadExclude(), fetchImpl = guardedGet, max = DEFAULTS.max, maxPerHost = DEFAULTS.maxPerHost, intervalMs = DEFAULTS.intervalMs, perHostMs = DEFAULTS.perHostMs, timeoutMs = DEFAULTS.timeoutMs, hostBudgetMs = DEFAULTS.hostBudgetMs, wait, clock, now = () => new Date(), log = () => {} } = {}) {
+export async function probe({ crawlDoc, prevIndex = null, exclude = loadExclude(), fetchImpl = guardedGet, max = DEFAULTS.max, maxPerHost = DEFAULTS.maxPerHost, intervalMs = DEFAULTS.intervalMs, perHostMs = DEFAULTS.perHostMs, timeoutMs = DEFAULTS.timeoutMs, hostBudgetMs = DEFAULTS.hostBudgetMs, statements = false, wait, clock, now = () => new Date(), log = () => {} } = {}) {
   const targets = selectTargets(crawlDoc, prevIndex, { max, maxPerHost, exclude });
   const pace = pacer({ intervalMs, perHostMs, ...(wait && { wait }), ...(clock && { now: clock }) });
   const robots = robotsChecker({ fetchImpl, pace });
@@ -156,7 +161,24 @@ export async function probe({ crawlDoc, prevIndex = null, exclude = loadExclude(
     results.push(r);
     log(`${r.skipped ? 'skip' : r.reachable ? String(r.http_status) : 'down'} ${r.ms != null ? `${r.ms}ms` : ''} ${t.url}${r.error ? ` (${r.error})` : ''}${r.skipped ? ` (${r.skipped})` : ''}${r.flags?.length ? ` flags: ${r.flags.map((f) => f.id).join(',')}` : ''}`);
   }
-  return { method_version: METHOD_VERSION, user_agent: UA, started_at: started, finished_at: now().toISOString(), params: { max, max_per_host: maxPerHost, interval_ms: intervalMs, per_host_ms: perHostMs, timeout_ms: timeoutMs, max_body_bytes: DEFAULTS.maxBytes, host_budget_ms: hostBudgetMs }, results };
+  // merchant statements (method 2.2.0): one request per origin that served readable x402 requirements in this run
+  let merchants = null;
+  if (statements) {
+    merchants = {};
+    for (const origin of statementOrigins(results)) {
+      const rec = await fetchStatement(origin, { fetchImpl, robots, pace, timeoutMs, now });
+      merchants[origin] = rec;
+      log(`statement ${rec.status}${rec.error_code ? ` (${rec.error_code})` : ''} ${origin}`);
+    }
+    for (const r of results) {
+      if (r.skipped || !r.readable_402) continue;
+      const st = endpointStatement(merchants[`${new URL(r.url).protocol}//${new URL(r.url).host}`], r.url, r.accepts);
+      if (st) r.statement = st;
+    }
+  }
+  // the payload is this run's working copy of the document: only the served document is written
+  const merchantsOut = merchants && Object.fromEntries(Object.entries(merchants).map(([o, { payload, ...m }]) => [o, m]));
+  return { method_version: METHOD_VERSION, user_agent: UA, started_at: started, finished_at: now().toISOString(), params: { max, max_per_host: maxPerHost, interval_ms: intervalMs, per_host_ms: perHostMs, timeout_ms: timeoutMs, max_body_bytes: DEFAULTS.maxBytes, host_budget_ms: hostBudgetMs, statements: Boolean(statements) }, results, ...(merchantsOut && { merchants: merchantsOut }) };
 }
 
 /** Counts for a probe run (the live-trial summary). */
@@ -179,7 +201,7 @@ if (isMain(import.meta.url)) {
   if (!crawlDoc) { console.error('no crawl file: run crawl.mjs first (or pass --crawl <file>)'); process.exit(2); }
   const prevIndex = readJson(path.resolve(a.index ?? path.join(SITE_DIR, 'index.json')));
   const out = a.out ? path.resolve(a.out) : path.join(WORK_DIR, 'probe.json');
-  const res = await probe({ crawlDoc, prevIndex, max: Number(a.max ?? DEFAULTS.max), maxPerHost: Number(a['max-per-host'] ?? DEFAULTS.maxPerHost), log: (l) => console.log(l) });
+  const res = await probe({ crawlDoc, prevIndex, max: Number(a.max ?? DEFAULTS.max), maxPerHost: Number(a['max-per-host'] ?? DEFAULTS.maxPerHost), statements: !a['no-statements'], log: (l) => console.log(l) });
   writeJson(out, res);
   const s = summarise(res.results);
   console.log(`probed ${s.probed} (skipped ${s.skipped}): ${s.reachable} answered, ${s.unreachable} no answer, ${s.returned_402} returned 402 (${s.readable_402} with readable x402 requirements), ${s.flagged} flagged ${JSON.stringify(s.flags)} → ${path.relative(process.cwd(), out)}`);

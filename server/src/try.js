@@ -371,6 +371,6 @@ if (JSON_OUT) {
 } else {
   out.write('\n');
   say('demo', KEEP ? `State kept in ${dir} (ledger.jsonl, approvals.json, transcript.json)` : transcript.state.removed ? `Removed ${dir}` : `Could not remove ${dir}: delete it by hand`);
-  say('demo', `Nothing left this machine (${offline.refused.length} outside requests refused). Set Leeway up for your own agent: npx -y leeway-mcp init`);
+  say('demo', `Nothing left this machine (${offline.refused.length} outside requests refused). Set Leeway up for your own agent, owner key first: run npx -y leeway-mcp setup yourself, in your own terminal`);
 }
 process.exit(transcript.state.removed === false && !KEEP ? 1 : 0);

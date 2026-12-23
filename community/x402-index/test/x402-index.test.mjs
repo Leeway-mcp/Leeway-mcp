@@ -804,7 +804,7 @@ section('TLS facts (method 2.1.0)');
   check('probeOne records the TLS facts, validated', pt.tls?.protocol === 'TLSv1.3' && pt.tls.not_after === null && pt.tls.cert_sha256 === 'ab'.repeat(32), JSON.stringify(pt.tls));
   const pn = await probeOne({ key: 'https://tls.example/x', url: 'https://tls.example/x', listed: true }, { fetchImpl: async () => ({ status: 402, headers: {}, body: '{}', ms: 5 }) });
   check('no TLS facts: no tls field', !('tls' in pn));
-  check('method version 2.1.0', L.METHOD_VERSION === '2.1.0');
+  check('method version 2.2.0 (2.1.0 observations, then merchant statements)', L.METHOD_VERSION === '2.2.0');
 }
 
 section('the published index file');

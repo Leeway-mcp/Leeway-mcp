@@ -1,0 +1,79 @@
+{
+  "label": "PayPal MCP server (commerce: invoices, orders, refunds, subscriptions): mapping read from the source of PayPal's agent toolkit, checked 2026-12-15, not tried against the live server; anything not listed is held for the owner.",
+  "product": "PayPal MCP server (@paypal/mcp, PayPal agent toolkit)",
+  "category": "commerce",
+  "verification": {
+    "status": "source",
+    "checked": "2026-12-15",
+    "live_tested": false,
+    "sources": [
+      { "url": "https://github.com/paypal/agent-toolkit/blob/main/typescript/src/shared/tools.ts", "checked": "2026-12-15", "what": "tool names (main branch)" },
+      { "url": "https://github.com/paypal/agent-toolkit/blob/main/typescript/src/shared/parameters.ts", "checked": "2026-12-15", "what": "input fields: create_refund takes capture_id and an optional amount {value, currency_code}; pay_order takes only the order id" },
+      { "url": "https://developer.paypal.com/tools/mcp-server/", "checked": "2026-12-15", "what": "npx -y @paypal/mcp --tools=all, PAYPAL_ACCESS_TOKEN, PAYPAL_ENVIRONMENT, remote servers (page last updated 2026-06-30)" }
+    ],
+    "notes": [
+      "The toolkit acts for a merchant account: most money comes in. What leaves the account through these tools is a refund (create_refund, valued) and a conceded dispute (accept_dispute_claim, held).",
+      "A refund without an amount refunds the whole capture: the amount is then not in the arguments, so the call is held.",
+      "create_refund's payee is the capture id, not an address: the gateway cannot screen it, so every refund waits for the owner, then is valued and counted against the limits once approved.",
+      "PAYPAL_ENVIRONMENT defaults to SANDBOX in the toolkit. Keep it on SANDBOX until you have tried the mapping."
+    ]
+  },
+  "unverified": [],
+  "connect": {
+    "stdio": { "command": "npx", "args": ["-y", "@paypal/mcp", "--tools=all"], "env_from": ["PAYPAL_ACCESS_TOKEN", "PAYPAL_ENVIRONMENT"] }
+  },
+  "match": { "packages": ["@paypal/mcp", "@paypal/agent-toolkit"], "hosts": ["mcp.paypal.com", "mcp.sandbox.paypal.com"] },
+  "trust_read_only_hint": false,
+  "inputs": {
+    "create_refund": ["capture_id", "amount", "amount.value", "amount.currency_code", "invoice_id", "note_to_payer"]
+  },
+  "tools": {
+    "list_invoices": { "class": "read" },
+    "get_invoice": { "class": "read" },
+    "search_invoicing": { "class": "read" },
+    "get_recurring_series": { "class": "read" },
+    "generate_invoice_qr_code": { "class": "read" },
+    "list_products": { "class": "read" },
+    "show_product_details": { "class": "read" },
+    "list_subscription_plans": { "class": "read" },
+    "show_subscription_plan_details": { "class": "read" },
+    "show_subscription_details": { "class": "read" },
+    "get_shipment_tracking": { "class": "read" },
+    "get_order": { "class": "read" },
+    "list_disputes": { "class": "read" },
+    "get_dispute": { "class": "read" },
+    "list_transactions": { "class": "read" },
+    "get_refund": { "class": "read" },
+    "get_merchant_insights": { "class": "read" },
+    "create_refund": { "class": "spend", "amount": "amount.value", "unit": "decimal", "asset_path": "amount.currency_code", "payee": "capture_id", "note": "money back to a buyer, per capture; the capture id is not an address, so every refund waits for the owner; one without an amount (the whole capture) cannot be valued" },
+    "accept_dispute_claim": { "class": "hold", "note": "concedes a dispute: the buyer gets money back; the amount is not in the arguments" },
+    "pay_order": { "class": "hold", "note": "captures a buyer-approved order; the amount is not in the arguments" },
+    "record_payment_for_invoice": { "class": "hold", "note": "records a payment made outside PayPal: changes the books, moves nothing" },
+    "record_refund_for_invoice": { "class": "hold", "note": "records a refund made outside PayPal: changes the books, moves nothing" },
+    "create_invoice": { "class": "hold", "note": "moves no money; writes to the account" },
+    "send_invoice": { "class": "hold", "note": "reaches a customer" },
+    "send_invoice_reminder": { "class": "hold", "note": "reaches a customer" },
+    "cancel_sent_invoice": { "class": "hold" },
+    "delete_invoice": { "class": "hold" },
+    "update_invoicing": { "class": "hold" },
+    "generate_invoice_number": { "class": "hold", "note": "moves no money; writes to the account" },
+    "setup_invoice_auto_reminders": { "class": "hold" },
+    "update_invoice_auto_reminder": { "class": "hold" },
+    "cancel_invoice_auto_reminder": { "class": "hold" },
+    "create_conditional_rules_for_invoice": { "class": "hold" },
+    "create_recurring_series": { "class": "hold" },
+    "activate_recurring_series": { "class": "hold", "note": "starts billing a customer on a schedule" },
+    "cancel_recurring_series": { "class": "hold" },
+    "delete_recurring_series": { "class": "hold" },
+    "create_order": { "class": "hold", "note": "moves no money until the buyer approves and the order is captured" },
+    "create_product": { "class": "hold", "note": "moves no money; writes to the account" },
+    "update_product": { "class": "hold" },
+    "create_subscription_plan": { "class": "hold", "note": "sets what customers are charged" },
+    "update_plan": { "class": "hold", "note": "changes what customers are charged" },
+    "create_subscription": { "class": "hold" },
+    "update_subscription": { "class": "hold" },
+    "cancel_subscription": { "class": "hold" },
+    "create_shipment_tracking": { "class": "hold", "note": "reaches a buyer and can affect seller protection" },
+    "update_shipment_tracking": { "class": "hold" }
+  }
+}

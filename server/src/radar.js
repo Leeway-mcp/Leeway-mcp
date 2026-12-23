@@ -20,6 +20,7 @@ import { ledgerSnapshot, ledgerLive, firstAbove, policy, setRadarPause, radarPau
 import { configErrors } from './config.js';
 import { CHAINS } from './data.js';
 import { notifyOwner, ownerChannels } from './notify.js';
+import { ownerTrustNow } from './probation.js';
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -31,7 +32,7 @@ const short = (a) => { a = String(a || ''); return a.length > 24 ? `${a.slice(0,
 /* ---------------- configuration ---------------- */
 
 /** Rule names, as used in LEEWAY_RADAR_PAUSE_ON, alerts and docs/RADAR.md. */
-export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified', 'link_guessing', 'sanctioned_address', 're_signed_nonce'];
+export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified', 'link_guessing', 'sanctioned_address', 're_signed_nonce', 'reserved_at_risk'];
 // link_guessing: wrong passphrases or codes on decision links (ledger link_auth_failed), LINK_GUESS_COUNT within an hour
 const LINK_GUESS_COUNT = 5, LINK_GUESS_WINDOW_MS = 60 * 60_000;
 // [env name, default, min, max, minExclusive]. Direction of "stricter" is in configfile.js (RADAR_LOWER / RADAR_HIGHER).
@@ -51,6 +52,9 @@ const NUMS = {
   dedupMin: ['LEEWAY_RADAR_DEDUP_MIN', 60, 1, 10080],
   maxAlertsPerHour: ['LEEWAY_RADAR_MAX_ALERTS_PER_HOUR', 10, 1, 120],
   pauseMin: ['LEEWAY_RADAR_PAUSE_MIN', 60, 1, 1440],
+  // reserved_at_risk: open authorized-maximum reservations (x402 upto, MPP), by share of the daily limit or by count
+  reservedPct: ['LEEWAY_RADAR_RESERVED_PCT', 50, 1, 100],
+  reservedCount: ['LEEWAY_RADAR_RESERVED_COUNT', 5, 1, 10000],
 };
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
@@ -125,6 +129,35 @@ const isAction = (e) => isSpend(e) || e.kind === 'approval_requested' || e.kind 
 // how many events a radar entry stands for: itself plus the events the per-hour cap counted but did not write
 // (policy.js recordEvent); an aggregate entry stands only for those
 const eventCount = (e) => (e.aggregate ? 0 : 1) + (Number.isInteger(e.dropped) && e.dropped > 0 ? e.dropped : 0);
+// authorized-maximum reservations (policy.js openReservation): opened, released, and the spends that settle them
+const isReservationEntry = (e) => e.kind === 'reservation_opened' || e.kind === 'reservation_released' || (isSpend(e) && typeof e.reservation === 'string');
+// a price the agent agreed to for a paid URL: an action's amount, or a reservation's maximum (its settlement, which may be
+// less, says nothing about the price: an upto merchant settles what was used)
+const pricePoint = (e) => (e.kind === 'reservation_opened' || (isAction(e) && !(isSpend(e) && typeof e.reservation === 'string')));
+// No reservation lives longer than a day (policy.js appendReservation): one opened before this window is closed by `t`
+const RESERVATION_WINDOW_MS = 25 * HOUR;
+/** The reservations open at `t` from reservation entries in ledger order: [{e (the opened entry), atRiskUsd}]. */
+function openReservationsAt(list, t) {
+  const m = new Map();
+  for (const e of list) {
+    if (timeOf(e) > t) continue;
+    if (e.kind === 'reservation_opened') { if (!m.has(e.reservation) && typeof e.usd === 'number') m.set(e.reservation, { e, usd: e.usd, settled: 0, until: Date.parse(e.until), closed: false }); continue; }
+    const r = m.get(e.reservation);
+    if (!r) continue;
+    if (e.kind === 'reservation_released') r.closed = true;
+    else { r.settled += e.valueUsd; if (e.reservationFinal === true) r.closed = true; }
+  }
+  return [...m.values()].filter((r) => !r.closed && r.until > t && r.usd - r.settled > 0).map((r) => ({ e: r.e, atRiskUsd: r.usd - r.settled }));
+}
+/** reserved_at_risk at `t`: at least LEEWAY_RADAR_RESERVED_COUNT open, or LEEWAY_RADAR_RESERVED_PCT of the daily limit held. */
+function reservedAtRisk(list, t, recent, cfg, limits) {
+  const open = openReservationsAt(list, t);
+  if (!open.length || !open.some((r) => recent(r.e))) return null;
+  const atRisk = round2(open.reduce((a, r) => a + r.atRiskUsd, 0));
+  const share = limits.dailyLimitUsd > 0 ? (atRisk / limits.dailyLimitUsd) * 100 : 0;
+  if (open.length < cfg.reservedCount && !(limits.dailyLimitUsd > 0 && share >= cfg.reservedPct)) return null;
+  return A.reservedAtRisk(open, atRisk, share, cfg, limits);
+}
 
 function brokenLedger(snap) {
   return {
@@ -175,6 +208,19 @@ function approvalStats(all, from, now) {
     expiredUnused: expiredUnused.length,
     pending,
     expiredUnusedEntries: expiredUnused,
+  };
+}
+
+function reservationStats(all, period, t) {
+  const opened = period.filter((e) => e.kind === 'reservation_opened');
+  const released = period.filter((e) => e.kind === 'reservation_released');
+  const settles = period.filter((e) => isSpend(e) && typeof e.reservation === 'string');
+  const open = openReservationsAt(all.filter((e) => isReservationEntry(e) && timeOf(e) > t - RESERVATION_WINDOW_MS), t);
+  return {
+    opened: opened.length, reservedUsd: round2(opened.reduce((a, e) => a + (Number(e.usd) || 0), 0)),
+    settledUsd: round2(settles.reduce((a, e) => a + e.valueUsd, 0)), settlements: settles.length,
+    releasedUsd: round2(released.reduce((a, e) => a + (Number(e.usd) || 0), 0)), expired: released.filter((e) => e.reason === 'expired').length,
+    openNow: open.length, atRiskUsd: round2(open.reduce((a, r) => a + r.atRiskUsd, 0)),
   };
 }
 
@@ -236,6 +282,8 @@ export function analyze({ days = 7, now = Date.now(), snapshot = ledgerSnapshot(
     guard: guardSummary(guardRefusals),
     grants: { created: period.filter((e) => e.kind === 'grant_created').length, used: usage('grant') },
     sessions: { started: period.filter((e) => e.kind === 'session_started').length, ended: period.filter((e) => e.kind === 'session_ended').length, used: usage('session') },
+    // authorized maximums (x402 upto, MPP): what was reserved, settled and released in the period, and what is at risk now
+    reservations: reservationStats(all, period, t),
   };
 }
 
@@ -248,14 +296,14 @@ export function spendReport({ period = '7d', groupBy: by = 'day', now = Date.now
   const groups = key === 'day' ? a.byDay.map((d) => ({ key: d.day, spentUsd: d.spentUsd, count: d.count }))
     : key === 'hour' ? a.hours.map((h) => ({ key: `${String(h.hour).padStart(2, '0')}:00 UTC`, spentUsd: h.spentUsd, count: h.actions }))
     : a[{ counterparty: 'byCounterparty', chain: 'byChain', tool: 'byTool', asset: 'byAsset' }[key]];
-  return { ok: true, period: { name: period in { '1d': 1, '7d': 1, '30d': 1, '90d': 1 } ? period : '7d', ...a.period }, groupBy: key, groups, totals: a.totals, topMerchants: a.topMerchants, approvals: a.approvals, denials: a.denials, grants: a.grants, sessions: a.sessions, timeOfDay: a.hours.map((h) => h.actions), ledger: a.ledger };
+  return { ok: true, period: { name: period in { '1d': 1, '7d': 1, '30d': 1, '90d': 1 } ? period : '7d', ...a.period }, groupBy: key, groups, totals: a.totals, topMerchants: a.topMerchants, approvals: a.approvals, denials: a.denials, grants: a.grants, sessions: a.sessions, reservations: a.reservations, timeOfDay: a.hours.map((h) => h.actions), ledger: a.ledger };
 }
 
 /* ---------------- anomaly rules ---------------- */
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
-const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high', sanctioned_address: 'high', re_signed_nonce: 'warn' };
-const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links', sanctioned_address: 'action to a sanctioned address refused', re_signed_nonce: 'warn' };
+const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high', sanctioned_address: 'high', re_signed_nonce: 'warn', reserved_at_risk: 'warn' };
+const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links', sanctioned_address: 'action to a sanctioned address refused', re_signed_nonce: 'warn', reserved_at_risk: 'authorized maximums piling up' };
 // the largest of a list, by a loop: Math.max(...xs) throws RangeError past ~100k arguments (a ledger of that many entries)
 const maxOf = (xs, floor = -Infinity) => { let m = floor; for (const x of xs) if (x > m) m = x; return m; };
 function alert(rule, key, detail, evidence, extra = {}) {
@@ -289,6 +337,7 @@ const A = {
   unusualHours: (k, es, cfg) => alert('unusual_hours', `unusual_hours:${k}`, `${es.length} action(s) at ${k.slice(11)}:00 UTC on ${k.slice(0, 10)}, ${cfg.quietHours.size ? 'inside the quiet hours (LEEWAY_RADAR_QUIET_HOURS_UTC)' : `an hour with no activity in the previous 30 days (${cfg.unusualHourMinHistory}+ actions of history)`}.`, es, { subject: k }),
   reSignedNonce: (prev, e, k) => alert('re_signed_nonce', `re_signed_nonce:${e.seq}`, `${e.counterparty || 'merchant'}: the same MPP challenge (nonce ${e.nonce.slice(0, 10)}…) was signed again (${usd(e.valueUsd)}, first at entry ${prev.seq}); only one of these authorizations can settle, but each one was charged.`, [prev, e], { subject: k }),
   priceChange: (prev, e, p, pct, cfg) => alert('x402_price_change', `x402_price_change:${e.seq}`, `${e.counterparty || 'merchant'} changed the price of the same URL (key ${e.urlKey}) from ${usd(prev.p)} to ${usd(p)}${Number.isFinite(pct) ? ` (${p > prev.p ? '+' : '-'}${round2(pct)}%, threshold ${cfg.priceChangePct}%)` : ''}.`, [prev.e, e], { subject: e.urlKey }),
+  reservedAtRisk: (open, atRisk, share, cfg, limits) => alert('reserved_at_risk', 'reserved_at_risk', `${open.length} payment authorization(s) open with ${usd(atRisk)} at risk (authorized maximums not settled yet${limits.dailyLimitUsd > 0 ? `, ${round2(share)}% of the ${usd(limits.dailyLimitUsd)} daily limit` : ''}; threshold ${cfg.reservedCount} open or ${cfg.reservedPct}%). The limits already count them; they are released when the merchants settle or the reservations expire.`, open.map((r) => r.e), { count: open.length, atRiskUsd: atRisk }),
   approvalsExpired: (exp, cfg, hours) => alert('approvals_expired', 'approvals_expired', `${exp.length} approval requests expired unused in the last ${hours ?? cfg.lookbackHours}h (threshold ${cfg.expiredApprovals}): the agent may be asking for things nobody wants, or the owner is not seeing the requests.`, exp),
 };
 const sortAlerts = (out) => out.sort((a, b) => a.maxSeq - b.maxSeq || a.rule.localeCompare(b.rule));
@@ -422,7 +471,7 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
   // 7. x402 price change: the same paid URL (by its key) at a price LEEWAY_RADAR_PRICE_CHANGE_PCT away from the last one
   const lastPrice = new Map();
   for (const e of all) {
-    if (!e.urlKey || !isAction(e) || amountOf(e) == null) continue;
+    if (!e.urlKey || !pricePoint(e) || amountOf(e) == null) continue;
     const p = amountOf(e), prev = lastPrice.get(e.urlKey);
     lastPrice.set(e.urlKey, { p, e });
     if (!prev || !recent(e) || prev.p === p) continue;
@@ -433,6 +482,10 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
   // 8. approvals expiring unused: LEEWAY_RADAR_EXPIRED_APPROVALS requests in the window that ran out without being used
   const { expiredUnusedEntries: exp } = approvalStats(all, since, t);
   if (exp.length >= cfg.expiredApprovals) out.push(A.approvalsExpired(exp, cfg, hours));
+
+  // 9. authorized maximums piling up: open reservations at `now` (x402 upto, MPP), by count or share of the daily limit
+  const rs = reservedAtRisk(all.filter((e) => isReservationEntry(e) && timeOf(e) > t - RESERVATION_WINDOW_MS), t, recent, cfg, limits);
+  if (rs) out.push(rs);
   return sortAlerts(out);
 }
 
@@ -454,7 +507,7 @@ const newIndex = (gen) => ({
   guesses: newList(), denials: newList(), sanctioned: newList(),
   actions: newList(), uh: { counts: new Array(24).fill(0), lo: 0, hi: 0, total: 0 },
   methods: newList(), methodKeys: new Set(), nonces: newList(), byNonce: new Map(), prices: newList(), lastPrice: new Map(),
-  requests: newList(), decided: new Map(), used: new Set(),
+  requests: newList(), decided: new Map(), used: new Set(), reservations: newList(),
 });
 function indexAdd(ix, e) {
   const x = timeOf(e);
@@ -492,7 +545,8 @@ function indexAdd(ix, e) {
     const k = `${chainOf(e)}:${e.to}:${e.method}`;
     if (!ix.methodKeys.has(k)) { ix.methodKeys.add(k); listPush(ix.methods, e, x); }
   }
-  if (e.urlKey && isAction(e) && amountOf(e) != null) {
+  if (isReservationEntry(e)) listPush(ix.reservations, e, x);
+  if (e.urlKey && pricePoint(e) && amountOf(e) != null) {
     const p = amountOf(e), prev = ix.lastPrice.get(e.urlKey);
     ix.lastPrice.set(e.urlKey, { p, e });
     if (prev && prev.p !== p) listPush(ix.prices, e, x, { prev, p });
@@ -584,6 +638,10 @@ export function detectLive({ now = Date.now(), hours, cfg = radarConfig, limits 
     if (deadline && Date.parse(deadline) <= t) exp.push(r);
   }
   if (exp.length >= cfg.expiredApprovals) out.push(A.approvalsExpired(exp, cfg, hours));
+
+  const lo = t - RESERVATION_WINDOW_MS, rl = ix.reservations;
+  const rs = reservedAtRisk(rl.arr.slice(firstAbove(rl.pmax, lo)).filter((e) => timeOf(e) > lo), t, recent, cfg, limits);
+  if (rs) out.push(rs);
   return sortAlerts(out);
 }
 
@@ -664,6 +722,7 @@ export function digestMessage({ now = Date.now(), cfg = radarConfig, snapshot = 
   const sanctioned = new Map();
   for (const e of denied) for (const h of Array.isArray(e.sanctioned) ? e.sanctioned : []) { const k = `${e.agentId ?? '-'}:${h.address}`; sanctioned.set(k, (sanctioned.get(k) ?? 0) + eventCount(e)); }
   const sanctionedTotal = [...sanctioned.values()].reduce((a, b) => a + b, 0);
+  const owner = ownerTrustNow();
   const lines = [
     `<b>Leeway radar · daily digest · ${day}</b>`,
     `Spent ${usd(total)} in ${spends.length} action(s) · 7-day median ${usd(median(daily))}`,
@@ -673,9 +732,11 @@ export function digestMessage({ now = Date.now(), cfg = radarConfig, snapshot = 
     ...(sanctionedTotal ? [`Sanctioned addresses refused: ${sanctionedTotal} action(s) · ${sanctioned.size} agent/address pair(s): ${[...sanctioned].slice(0, 5).map(([k, n]) => `${esc(k.replace(/^-:/, ''))} x${n}`).join(', ')}${sanctioned.size > 5 ? ', …' : ''}`] : []),
     `Alerts (24h): ${alerts.length}${byRule.length ? ` · ${byRule.map(([r, n]) => `${r} x${n}`).join(', ')}` : ''}`,
     `Ledger: intact · ${snapshot.count} entries${snapshot.rewind?.rewound ? ' · WENT BACKWARDS (run leeway-mcp doctor)' : ''}`,
+    // who the owner is when the key is not confirmed (1.9.0, ownertrust.js): a line of the digest, every day it is so
+    ...(owner && owner.label !== 'confirmed' && owner.label !== 'none' ? [`Owner: ${owner.label === 'self-declared' ? 'self-declared (LEEWAY_OWNER=self): the agent may be its own owner' : `owner key unconfirmed${owner.probation ? ' (probation)' : ''}: confirm it in the Telegram owner chat, or see docs/AGENT_PROOF.md`}`] : []),
   ];
   const html = lines.join('\n');
-  return { html, text: plain(html), webhook: { type: 'radar_digest', day, spent_usd: total, actions: spends.length, top: top.map((g) => ({ counterparty: g.key, spent_usd: g.spentUsd })), approvals: { requested: ap.requested, approved: ap.approved, denied: ap.denied, expired_unused: ap.expiredUnused }, denied_by_policy: denied.length, ...(sanctionedTotal && { sanctioned_refusals: { actions: sanctionedTotal, by_agent_address: Object.fromEntries(sanctioned) } }), alerts: Object.fromEntries(byRule), ledger: { ok: true, entries: snapshot.count } } };
+  return { html, text: plain(html), webhook: { type: 'radar_digest', day, spent_usd: total, actions: spends.length, top: top.map((g) => ({ counterparty: g.key, spent_usd: g.spentUsd })), approvals: { requested: ap.requested, approved: ap.approved, denied: ap.denied, expired_unused: ap.expiredUnused }, denied_by_policy: denied.length, ...(sanctionedTotal && { sanctioned_refusals: { actions: sanctionedTotal, by_agent_address: Object.fromEntries(sanctioned) } }), alerts: Object.fromEntries(byRule), ledger: { ok: true, entries: snapshot.count }, ...(owner && owner.label !== 'none' && { owner: { label: owner.label, probation: Boolean(owner.probation) } }) } };
 }
 
 let running = null, again = false;

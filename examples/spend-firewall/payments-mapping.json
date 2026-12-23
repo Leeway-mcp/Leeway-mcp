@@ -1,0 +1,12 @@
+{
+  "trust_read_only_hint": false,
+  "tools": {
+    "get_balance": { "class": "read" },
+    "list_payments": { "class": "read" },
+    "create_invoice": { "class": "read", "note": "an invoice asks to be paid: it moves no funds" },
+    "pay_invoice": { "class": "spend", "amount": "amount", "unit": "decimal", "asset_path": "currency", "payee": "payee", "chain": "base-sepolia", "note": "amount in whole units of the currency" },
+    "send_usdc": { "class": "spend", "amount": "value", "unit": "atomic", "decimals": 6, "asset": "USDC", "payee": "to", "chain_path": "network", "note": "value in USDC base units (6 decimals)" },
+    "add_payment_method": { "class": "deny", "note": "changes where money can come from: refused" },
+    "export_api_key": { "class": "deny" }
+  }
+}

@@ -203,11 +203,12 @@ const elapsed = Date.now() - t0;
 check('no network call during the repository scan', attempts.net.length === 0, attempts.net.join(','));
 check('no write call during the repository scan (fs writes, mkdir, rename, open for writing)', attempts.write.length === 0, attempts.write.join(','));
 const realRepo = fs.realpathSync.native(repo);
+const PRESETS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'upstream-presets'); // shipped with leeway-mcp (1.8.0)
 const pathOf = (x) => x.slice(x.indexOf(' ') + 1);
 // the home folder and the folders above it are only stat-ed, to compare their device and file id with the repository's
 const homeChain = []; for (let p = path.resolve(isoHome); ; p = path.dirname(p)) { homeChain.push(p); if (path.dirname(p) === p) break; }
-const outsideTouches = attempts.paths.filter((x) => { const p = path.resolve(pathOf(x)); const n = (s) => (process.platform === 'win32' ? s.toLowerCase() : s); return !(n(p) === n(realRepo) || n(p).startsWith(n(realRepo + path.sep)) || n(p) === n(path.resolve(repo)) || n(p).startsWith(n(path.resolve(repo) + path.sep)) || n(p) === n(path.resolve(isoHome)) || (/^statSync /.test(x) && homeChain.some((h) => n(h) === n(p)))); });
-check('every path the scan touched is inside the repository (the home folder and its parents only stat-ed to compare, never read)', outsideTouches.length === 0, outsideTouches.slice(0, 5).join(' | '));
+const outsideTouches = attempts.paths.filter((x) => { const p = path.resolve(pathOf(x)); const n = (s) => (process.platform === 'win32' ? s.toLowerCase() : s); return !(n(p) === n(realRepo) || n(p).startsWith(n(realRepo + path.sep)) || n(p) === n(path.resolve(repo)) || n(p).startsWith(n(path.resolve(repo) + path.sep)) || n(p) === n(path.resolve(isoHome)) || (/^statSync /.test(x) && homeChain.some((h) => n(h) === n(p))) || n(p) === n(PRESETS) || n(p).startsWith(n(PRESETS + path.sep))); });
+check('every path the scan touched is inside the repository (the home folder and its parents only stat-ed to compare, never read; Leeway\'s own bundled gateway presets read to name a server\'s preset)', outsideTouches.length === 0, outsideTouches.slice(0, 5).join(' | '));
 check('the home folder\'s own files were never opened or listed', !attempts.paths.some((x) => /^(openSync|readFileSync|readdirSync|lstatSync|statSync) /.test(x) && path.resolve(pathOf(x)).toLowerCase().startsWith(path.resolve(isoHome).toLowerCase() + path.sep)));
 const opened = attempts.paths.filter((x) => x.startsWith('openSync ')).map((x) => path.relative(repo, pathOf(x)).replace(/\\/g, '/'));
 check('archives, node_modules, the deep folder and the hard link are never opened', !opened.some((p) => /\.zip$|\.tar\.gz$|node_modules|^d0\/|^hard\.env$|^linked/.test(p)), opened.filter((p) => /\.zip$|\.tar\.gz$|node_modules|^d0\/|^hard\.env$|^linked/.test(p)).join(','));

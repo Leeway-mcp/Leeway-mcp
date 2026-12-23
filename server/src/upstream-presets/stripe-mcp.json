@@ -1,0 +1,45 @@
+{
+  "label": "Stripe MCP server (payments and Treasury, mcp.stripe.com): mapping written from Stripe's public tool reference, checked 2026-12-15, not tried against the live server; the money tools are held because their inputs are not published.",
+  "product": "Stripe MCP server (remote, mcp.stripe.com)",
+  "category": "payments",
+  "verification": {
+    "status": "documented",
+    "checked": "2026-12-15",
+    "live_tested": false,
+    "sources": [
+      { "url": "https://docs.stripe.com/mcp", "checked": "2026-12-15", "what": "tool list, agent API keys as bearer tokens, which actions Stripe itself asks a human to confirm" },
+      { "url": "https://docs.stripe.com/treasury/agents", "checked": "2026-12-15", "what": "send_money, transfer_money, convert_currency, setup_recipient (public preview)" }
+    ],
+    "notes": [
+      "No input schema for send_money, transfer_money or convert_currency is published, so none of them is valued: each call waits for the owner and is recorded at $0. Once you have read the live schema (`upstream test stripe --json`), you can map them as spend in your own mapping file.",
+      "stripe_api_read is documented as running any Stripe GET method, with no published input schema: it is held, not read, until you have read the live schema (`upstream test stripe --json`) and mapped it read in your own mapping file.",
+      "stripe_api_write runs any Stripe POST, PATCH, PUT or DELETE method, refunds included: the method is an argument, so every call waits for the owner.",
+      "Stripe asks a human to confirm some actions itself (refunds, send_money, transfer_money, convert_currency). That confirmation is separate from Leeway's and still applies.",
+      "From 2027-01-11 the server accepts only agent API keys or OAuth (Stripe's docs). Use an agent API key with only the permissions the agent needs."
+    ]
+  },
+  "unverified": ["stripe_api_read", "send_money", "transfer_money", "convert_currency"],
+  "connect": {
+    "http": { "url": "https://mcp.stripe.com", "bearer_env": "STRIPE_AGENT_API_KEY" }
+  },
+  "match": { "packages": ["@stripe/mcp", "@stripe/agent-toolkit"], "hosts": ["mcp.stripe.com"] },
+  "trust_read_only_hint": false,
+  "tools": {
+    "stripe_api_search": { "class": "read" },
+    "stripe_api_details": { "class": "read" },
+    "stripe_api_read": { "class": "hold", "note": "unverified mapping: documented as any Stripe GET method, but no input schema is published, so Leeway cannot tell what its arguments can make it do" },
+    "get_stripe_account_info": { "class": "read" },
+    "stripe_analytics": { "class": "read" },
+    "stripe_directory_search": { "class": "read" },
+    "get_balance_summary": { "class": "read" },
+    "search_stripe_documentation": { "class": "read" },
+    "stripe_implementation_planner": { "class": "read" },
+    "stripe_api_write": { "class": "hold", "note": "any write method, refunds and payment links included: the method is an argument" },
+    "send_money": { "class": "hold", "note": "unverified mapping: moves money out of a Treasury account; inputs not published" },
+    "transfer_money": { "class": "hold", "note": "unverified mapping: moves money between balances; inputs not published" },
+    "convert_currency": { "class": "hold", "note": "unverified mapping: converts funds; inputs not published" },
+    "setup_recipient": { "class": "hold", "note": "adds a payee: whoever controls the payee list controls where money can go" },
+    "atlas_company_formation": { "class": "hold" },
+    "send_stripe_feedback": { "class": "hold", "note": "sends text to the vendor" }
+  }
+}

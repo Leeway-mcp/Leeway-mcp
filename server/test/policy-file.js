@@ -448,7 +448,7 @@ const cli = (args, env = {}) => spawnSync(process.execPath, ['src/index.js', 'po
   fs.copyFileSync(path.join(dir, 'bad.json'), path.join(empty, 'leeway.policy.json'));
   check('policy test: an invalid policy → exit 2', cli(['test', empty]).status === 2);
   check('policy test: missing directory argument → exit 2 (usage)', cli(['test']).status === 2);
-  for (const ex of ['conservative', 'x402-api-agent', 'trading-agent', 'team-treasury']) {
+  for (const ex of ['conservative', 'x402-api-agent', 'trading-agent', 'team-treasury', 'signed-merchants']) {
     const r = cli(['test', path.join(examples, 'tests', ex), '--policy', path.join(examples, `${ex}.json`)]);
     check(`example ${ex}: its fixture cases pass`, r.status === 0, r.stdout.split('\n').filter((l) => l.startsWith('✕')).join(' | ') + r.stderr);
   }

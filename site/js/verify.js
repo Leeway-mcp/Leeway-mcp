@@ -5,6 +5,8 @@
 // disclosed the permission) and, when you ask for it, one https fetch of the owner's key document without redirects.
 // Not a certification: the verdict is valid, valid with warnings or invalid, nothing stronger.
 import { verifyDocument, webCryptoAdapters, PUBLIC_RPC, SP_CHAIN_IDS, formatUnits, ATTESTATION_TYPE, KEYS_TYPE } from './verified-core.js';
+import { verifyMandate, MANDATE_TYPE, parseDocumentJson } from './mandate-core.js';
+import { ledgerReport } from './verify-ledger.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -148,14 +150,31 @@ function keysDetails(p) {
   return el('dl', { class: 'vf-kv' }, ...rows);
 }
 
-const KIND_LABEL = { statement: 'statement', attestation: 'attestation', keys: 'key document' };
+function mandateDetails(p) {
+  const rows = [];
+  const add = (k, v) => { if (v != null && v !== '') rows.push(el('dt', {}, k), el('dd', {}, v)); };
+  const B = p.budget;
+  add('Agent', `${p.agent.agent_id} (${p.agent.mode})`);
+  add('Mandate', `${p.id} (format v${p.version})`);
+  add('Valid', `${p.issued_at} → ${p.expires_at}`);
+  add('Owner key', mono(p.issuer.fingerprint));
+  add('Budget', `${usd(B.amount)} ${B.period === 'total' ? 'in total' : `per ${B.period} (UTC)`}, at most ${usd(B.max_per_payment)} per payment${B.asset === 'USDC' ? ', USDC only' : ''}`);
+  add('Payees', el('ul', { class: 'vf-facts' }, ...p.payees.map((x) => el('li', {}, mono(x)))));
+  add('Rails', p.rails.join(', '));
+  add('Chains', p.chains.join(', '));
+  add('Policy in force', el('span', {}, 'limits digest ', mono(p.policy.env_digest), p.policy.file_sha256 ? el('span', {}, ' · policy file ', mono(p.policy.file_sha256)) : ' · no policy file'));
+  if (p.purpose) add('Purpose', p.purpose);
+  return el('dl', { class: 'vf-kv' }, ...rows);
+}
+
+const KIND_LABEL = { statement: 'statement', attestation: 'attestation', keys: 'key document', mandate: 'mandate' };
 export function render(r) {
   const box = $('result');
   box.replaceChildren();
   const cls = r.verdict === 'valid' ? 'ok' : r.verdict === 'invalid' ? 'bad' : 'warn';
   const label = r.verdict === 'valid' ? 'VALID' : r.verdict === 'invalid' ? 'INVALID' : 'VALID, WITH WARNINGS';
   const kind = KIND_LABEL[r.kind] ?? 'document';
-  const details = r.kind === 'attestation' ? attestationDetails : r.kind === 'keys' ? keysDetails : statementDetails;
+  const details = r.kind === 'attestation' ? attestationDetails : r.kind === 'keys' ? keysDetails : r.kind === 'mandate' ? mandateDetails : statementDetails;
   const card = el('div', { class: 'vf-card', id: 'verdict' },
     el('div', { class: 'vf-verdict' }, el('span', { class: `vf-badge vf-badge--${cls}`, 'data-verdict': r.verdict }, label), el('span', { class: 'vf-id' }, `${kind} ${r.payload?.id ?? ''}`)),
     r.summary ? el('p', { class: 'vf-summary' }, r.summary) : null,
@@ -173,7 +192,10 @@ export function render(r) {
 export async function run() {
   status('Verifying…');
   let env;
-  try { env = JSON.parse($('stmt').value); } catch { status('That is not JSON: paste the whole statement, attestation or key document.', true); return null; }
+  // strict JSON (mandate-core.js parseDocumentJson): a duplicate key is refused, so what is shown is what is verified
+  const parsed = parseDocumentJson($('stmt').value);
+  if (parsed.error) { status(/duplicate key|nesting|after the end/.test(parsed.error) ? `Refused: ${parsed.error}. A document with a duplicate key can read differently in another parser.` : 'That is not JSON: paste the whole statement, attestation or key document.', true); return null; }
+  env = parsed.value;
   let adapters;
   try { adapters = webCryptoAdapters(); } catch (e) { status(e.message, true); return null; }
   let ledger = null, statement = null;
@@ -183,6 +205,14 @@ export async function run() {
   const oc = type === ATTESTATION_TYPE || type === KEYS_TYPE ? null : env?.payload?.onchain;
   const rpc = $('chain').checked && oc?.disclosed && PUBLIC_RPC[oc.chain_id] ? rpcFor(PUBLIC_RPC[oc.chain_id]) : null;
   try {
+    // an owner-signed mandate (leeway-mandate/v1): mandate-core.js, the same code as `leeway-mcp mandate verify`
+    if (type === MANDATE_TYPE) {
+      const r = await verifyMandate(env, { ...adapters, pinnedKey: $('pin').value.trim() || undefined, ledger });
+      if (r.digest) r.checks = [...r.checks, { id: 'digest', status: 'pass', detail: `sha256 of the signed bytes: ${r.digest}` }];
+      render(r);
+      status(r.ok ? '' : 'This mandate does not verify: see the checks in the result below.', !r.ok);
+      return r;
+    }
     const r = await verifyDocument(env, { ...adapters, pinnedKey: $('pin').value.trim() || undefined, keys, wallet: $('wallet').value.trim() || undefined, ledger, statement, rpc });
     render(r);
     status(r.ok ? '' : `This ${KIND_LABEL[r.kind] ?? 'document'} does not verify: see the checks in the result below.`, !r.ok);
@@ -190,3 +220,38 @@ export async function run() {
   } catch (e) { status(`Could not verify: ${e.message}`, true); return null; }
 }
 $('go').addEventListener('click', run);
+
+/* ---------------- ledger export: chain, mandates, anchors (verify-ledger.js; no network) ---------------- */
+const ledgerStatus = (msg, bad = false) => { const s = $('ledgerStatus'); s.textContent = msg; s.className = bad ? 'vf-status vf-status--bad' : 'vf-status'; };
+export function renderLedger(rep) {
+  const box = $('ledgerResult');
+  box.replaceChildren();
+  const li = (mark, ...kids) => el('li', {}, el('span', { class: mark === '✓' ? 'vf-s-pass' : mark === '✗' ? 'vf-s-fail' : 'vf-s-skip' }, mark), ...kids);
+  box.append(
+    el('p', { class: 'vf-summary', 'data-chain': rep.ok ? 'ok' : 'bad' }, rep.chainLine),
+    el('h2', {}, `Mandates referenced (${rep.mandates.length})`),
+    rep.mandates.length ? el('ul', { class: 'vf-checks' }, ...rep.mandates.map((m) => li(m.mark, el('span', { class: 'vf-detail' }, m.line, m.summary ? el('div', { class: 'vf-sub' }, m.summary) : null, m.digest ? el('div', {}, 'digest ', mono(m.digest)) : null, ...(m.problems ?? []).map((p) => el('div', { class: 'vf-s-fail' }, p)))))) : el('p', { class: 'vf-sub' }, 'No mandate is registered in this ledger.'),
+    el('h2', {}, `Ledger head anchors (${rep.anchors.length})`),
+    rep.anchors.length ? el('ul', { class: 'vf-checks' }, ...rep.anchors.map((a) => li(a.mark, el('span', { class: 'vf-detail' }, a.line, a.explorer ? el('div', {}, 'explorer (not opened, not fetched): ', mono(a.explorer)) : null, a.detail ? el('div', { class: 'vf-sub' }, a.detail) : null)))) : el('p', { class: 'vf-sub' }, 'No anchor record in this ledger.'),
+    rep.issues.length ? el('div', {}, el('h2', {}, 'Issues'), el('ul', { class: 'vf-facts' }, ...rep.issues.map((x) => el('li', {}, x)))) : null,
+    el('p', { class: 'vf-sub' }, `${rep.payments.total} payment(s), ${rep.payments.under_mandates} under a mandate. An anchor's transaction is not looked up here: open the explorer link yourself to compare the calldata with the anchored head.`),
+  );
+  box.hidden = false;
+}
+export async function runLedger() {
+  ledgerStatus('Checking…');
+  const text = $('ledgerText').value.trim();
+  if (!text) { ledgerStatus('Paste a ledger export (ledger.jsonl) or open the file.', true); return null; }
+  let adapters;
+  try { adapters = webCryptoAdapters(); } catch (e) { ledgerStatus(e.message, true); return null; }
+  try {
+    const rep = await ledgerReport(text, { ...adapters, pinnedKey: $('ledgerPin').value.trim() || null });
+    renderLedger(rep);
+    ledgerStatus(rep.ok ? '' : 'The ledger has problems: see below.', !rep.ok);
+    return rep;
+  } catch (e) { ledgerStatus(`Could not read the ledger: ${e.message}`, true); return null; }
+}
+$('ledgerOnlyFile').addEventListener('change', async () => {
+  try { const t = await readFile($('ledgerOnlyFile')); if (t != null) $('ledgerText').value = t; ledgerStatus(''); } catch (e) { ledgerStatus(e.message, true); }
+});
+$('checkLedger').addEventListener('click', runLedger);

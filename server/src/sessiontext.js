@@ -55,8 +55,9 @@ export const RECAP_LINE_MAX = 600;
  * What a budget session already bought, as one line every approval surface shows the same way (the recap policy.js
  * sessionsForHost attaches to a session): "Bought under S0123…: 10 payments, $2.50 in all ·
  * last 9, newest first (UTC): news.example $0.25 14:05 ×9; +1 more". Times are UTC (HH:MM, with MM-DD when an item is on
- * an earlier day than the newest one); consecutive items that read the same are written once with a count. Null when
- * there is nothing to show.
+ * an earlier day than the newest one); consecutive items that read the same are written once with a count. While
+ * payments under the session are held and not settled yet (`in_flight`), the head says so ("; $0.10 held for 1 payment
+ * not settled yet"), as the session's "left" already subtracts them. Null when there is nothing to show.
  *
  * Bounded without losing its meaning: while the line does not `fit` (default: at most RECAP_LINE_MAX characters), the
  * oldest listed item is dropped and counted in "+N more", so the count, the total and the "+N more" tail are always
@@ -65,14 +66,17 @@ export const RECAP_LINE_MAX = 600;
  */
 export function recapText(r, { fits = (t) => t.length <= RECAP_LINE_MAX } = {}) {
   if (!r || typeof r !== 'object') return null;
-  const n = Number(r.payments);
-  if (!Number.isSafeInteger(n) || n <= 0) return null;
+  const n0 = Number(r.payments), f0 = Number(r.in_flight);
+  const n = Number.isSafeInteger(n0) && n0 > 0 ? n0 : 0;
+  // payments held under the session and not recorded yet (policy.js sessionRecap: open reservations, claims)
+  const held = Number.isSafeInteger(f0) && f0 > 0 ? f0 : 0;
+  if (!n && !held) return null;
   const items = (Array.isArray(r.items) ? r.items : []).filter((x) => x && typeof x === 'object').slice(0, RECAP_LINE_ITEMS);
   const iso = (x) => (typeof x?.at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x.at) ? x.at : null);
   const day0 = iso(items[0])?.slice(0, 10) ?? null;
   const when = (x) => { const t = iso(x); return t ? ` ${t.slice(0, 10) === day0 ? '' : `${t.slice(5, 10)} `}${t.slice(11, 16)}` : ''; };
   const id = typeof r.session === 'string' && /^S[0-9A-F]{16}$/.test(r.session) ? r.session : 'this session';
-  const head = `Bought under ${id}: ${n} payment${n === 1 ? '' : 's'}, ${usdText(r.spent_usd)} in all`;
+  const head = `Bought under ${id}: ${n} payment${n === 1 ? '' : 's'}, ${usdText(r.spent_usd)} in all${held ? `; ${usdText(r.in_flight_usd)} held for ${held} payment${held === 1 ? '' : 's'} not settled yet` : ''}`;
   const texts = items.map((x) => `${recapLabel(x.merchant)} ${usdText(x.usd)}${when(x)}`);
   // the line with the newest k items: consecutive items that read the same (merchant, amount and minute) are written
   // once with a count ("news.example $0.25 14:05 ×9"); the rest are counted in "+N more"

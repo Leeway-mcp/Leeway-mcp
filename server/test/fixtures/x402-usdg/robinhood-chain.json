@@ -1,0 +1,119 @@
+{
+  "note": "Robinhood Chain mainnet, read-only, for test/x402-usdg-e2e.js (offline mode). reads: what the USDG contract returned to eth_call; code: eth_getCode of the proxy; implementation: its EIP-1967 slot; balances_slot: the index of the balances mapping (found by state override). settlement: a payment Leeway signed in the recording run with a throwaway key (never funded, discarded; the authorization expired 80 s after it was made) for the merchant's USDG option (test/fixtures/x402-usdg/merchant-402.json), and what the chain did with it: eth_call unfunded, eth_call with one unit more, and eth_simulateV1 with the payer's balance set to 100000 (0.10 USDG) by a state override. Nothing was broadcast. Rewrite with: node test/x402-usdg-e2e.js --live --record",
+  "captured_at": "2026-12-21T14:18:58Z",
+  "rpc": "https://rpc.mainnet.chain.robinhood.com",
+  "block": 143383306,
+  "chain_id": "0x1237",
+  "usdg": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+  "implementation": "0x68184C449E1a8f34fA18d289737129FD27B66f8F",
+  "code": "0x6080604052600a600c565b005b60186014601a565b6051565b565b6000604c7f360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc546001600160a01b031690565b905090565b3660008037600080366000845af43d6000803e808015606f573d6000f35b3d6000fdfea264697066735822122051da5b51f2e43cd956e2b3e18d302642bb371a72f196cc4a9776ab84ef5e725a64736f6c634300081d0033",
+  "balances_slot": 1,
+  "reads": {
+    "name()": {
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000d476c6f62616c20446f6c6c617200000000000000000000000000000000000000"
+    },
+    "symbol()": {
+      "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000045553444700000000000000000000000000000000000000000000000000000000"
+    },
+    "decimals()": {
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+    },
+    "DOMAIN_SEPARATOR()": {
+      "result": "0x7a3d7400b27830f4f91c2c16a082486d67c1befecaec2f53b33f1f35d5b62036"
+    },
+    "TRANSFER_WITH_AUTHORIZATION_TYPEHASH()": {
+      "result": "0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267"
+    },
+    "version()": {
+      "error": {
+        "code": 3,
+        "message": "execution reverted",
+        "data": "0x800ab12c"
+      }
+    },
+    "eip712Domain()": {
+      "error": {
+        "code": 3,
+        "message": "execution reverted",
+        "data": "0x800ab12c"
+      }
+    }
+  },
+  "settlement": {
+    "payer": "0xa26DEF01dF3363bf3d0E1CFB08F5aBE166E7Dc17",
+    "payment": {
+      "x402Version": 2,
+      "resource": {
+        "url": "https://merchant.example/v1/check",
+        "description": "A paid pre-trade check for a Robinhood Chain stock token (stand-in text).",
+        "mimeType": "application/json",
+        "serviceName": "Merchant",
+        "tags": [
+          "risk"
+        ],
+        "iconUrl": "https://merchant.example/icon-512.png"
+      },
+      "accepted": {
+        "scheme": "exact",
+        "network": "eip155:4663",
+        "amount": "8623",
+        "asset": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+        "payTo": "0x3c7022c492bAD845106430dB43D1A3fBFB88f3eB",
+        "maxTimeoutSeconds": 80,
+        "extra": {
+          "name": "Global Dollar",
+          "version": "1"
+        }
+      },
+      "payload": {
+        "signature": "0xd71485f1ae9b365e1d7ba61281e611bf2f62ace7fa225a07aa88520734720185482476a166972be9a7763540a535b50f01b99006b3b854d5b919acc7a355cc271b",
+        "authorization": {
+          "from": "0xa26DEF01dF3363bf3d0E1CFB08F5aBE166E7Dc17",
+          "to": "0x3c7022c492bAD845106430dB43D1A3fBFB88f3eB",
+          "value": "8623",
+          "validAfter": "1797862706",
+          "validBefore": "1797862816",
+          "nonce": "0x6158605a40685d9d38c2ec3e5ba1ad8aac47afb7f322569acfcd17301dcf64ae"
+        }
+      }
+    },
+    "chain": {
+      "calldata": "0xe3ee160e000000000000000000000000a26def01df3363bf3d0e1cfb08f5abe166e7dc170000000000000000000000003c7022c492bad845106430db43d1a3fbfb88f3eb00000000000000000000000000000000000000000000000000000000000021af000000000000000000000000000000000000000000000000000000006b293532000000000000000000000000000000000000000000000000000000006b2935a06158605a40685d9d38c2ec3e5ba1ad8aac47afb7f322569acfcd17301dcf64ae000000000000000000000000000000000000000000000000000000000000001bd71485f1ae9b365e1d7ba61281e611bf2f62ace7fa225a07aa88520734720185482476a166972be9a7763540a535b50f01b99006b3b854d5b919acc7a355cc27",
+      "unfunded_error": "0x356680b7",
+      "tampered_calldata": "0xe3ee160e000000000000000000000000a26def01df3363bf3d0e1cfb08f5abe166e7dc170000000000000000000000003c7022c492bad845106430db43d1a3fbfb88f3eb00000000000000000000000000000000000000000000000000000000000021b0000000000000000000000000000000000000000000000000000000006b293532000000000000000000000000000000000000000000000000000000006b2935a06158605a40685d9d38c2ec3e5ba1ad8aac47afb7f322569acfcd17301dcf64ae000000000000000000000000000000000000000000000000000000000000001bd71485f1ae9b365e1d7ba61281e611bf2f62ace7fa225a07aa88520734720185482476a166972be9a7763540a535b50f01b99006b3b854d5b919acc7a355cc27",
+      "tampered_funded_error": "0x8baa579f",
+      "simulation": {
+        "block": 143383297,
+        "funded": "100000",
+        "payer_before": "100000",
+        "pay_to_before": "5248384",
+        "payer_after": "91377",
+        "pay_to_after": "5257007",
+        "authorization_used": true,
+        "transfer": {
+          "status": "0x1",
+          "logs": [
+            {
+              "address": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+              "topics": [
+                "0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5",
+                "0x000000000000000000000000a26def01df3363bf3d0e1cfb08f5abe166e7dc17",
+                "0x6158605a40685d9d38c2ec3e5ba1ad8aac47afb7f322569acfcd17301dcf64ae"
+              ],
+              "data": "0x"
+            },
+            {
+              "address": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+              "topics": [
+                "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                "0x000000000000000000000000a26def01df3363bf3d0e1cfb08f5abe166e7dc17",
+                "0x0000000000000000000000003c7022c492bad845106430db43d1a3fbfb88f3eb"
+              ],
+              "data": "0x00000000000000000000000000000000000000000000000000000000000021af"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

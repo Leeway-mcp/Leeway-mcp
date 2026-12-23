@@ -39,8 +39,23 @@ check('a later release counts: a 1.4.1 label is stale once 1.5.0 is on npm', sta
 // 4. the version a label speaks of is its own, not one further away
 check('the version right after the label wins over an older one before it', staleIn('Works since 1.4.0. The pin is not on npm yet (1.5.0).', NPM_140).length === 0, JSON.stringify(npmLabels('Works since 1.4.0. The pin is not on npm yet (1.5.0).')));
 check('an IP address is not a version', npmLabels('Bind 127.0.0.1 (not on npm yet)')[0]?.version === null, JSON.stringify(npmLabels('Bind 127.0.0.1 (not on npm yet)')));
-check('Markdown: a version in another table cell is not the label\'s', staleNpmLabels('| 1.2.0 | not on npm yet: the list pin |', NPM_150).length === 0);
+check('Markdown: a version in another table cell is not the label\'s when the label\'s cell names its own', staleNpmLabels('| since 1.2.0 | the list pin (1.6.0, not on npm yet) |', NPM_150).length === 0);
 check('Markdown: a version on the line before is not the label\'s', staleNpmLabels('Since 1.2.0.\nNew feature, npm publish pending.', NPM_150).length === 0);
+// hands-on review 1.5.1, P3-C: a wrapped list item and a table cell with no version of its own
+const MD_STALE = [
+  ['a list item wrapped onto an indented line', '- OpenTelemetry (new in 1.5.0,\n  npm publish pending)'],
+  ['a list item wrapped onto a tab-indented line', '* The pin (1.5.0,\n\tnot on npm yet)'],
+  ['a numbered item wrapped (CRLF)', '1. Export manifest, new in 1.5.0,\r\n   not on npm yet.'],
+  ['a table cell with no version of its own: the row\'s version', '| 1.5.0 | not on npm yet |'],
+  ['a table cell: the version after the label in the row', '| not on npm yet | 1.5.0 |'],
+  ['a table row inside a table', '| Version | npm |\n|---|---|\n| 1.5.0 | npm publish pending |'],
+];
+for (const [what, md] of MD_STALE) {
+  check(`Markdown, stale with 1.5.0 on npm: ${what}`, staleNpmLabels(md, NPM_150).map((l) => l.version).join() === '1.5.0', JSON.stringify(npmLabels(md, { markdown: true })));
+  check(`Markdown, passes while npm has only 1.4.0: ${what}`, staleNpmLabels(md, NPM_140).length === 0);
+}
+check('Markdown: a nested list item is not joined to the item before it', staleNpmLabels('- Since 1.2.0\n  - the pin, not on npm yet', NPM_150).length === 0, JSON.stringify(npmLabels('- Since 1.2.0\n  - the pin, not on npm yet', { markdown: true })));
+check('Markdown: a row\'s version does not reach a label in the next row', staleNpmLabels('| 1.2.0 | shipped |\n| next | not on npm yet |', NPM_150).length === 0);
 check('Markdown: the README shape is caught', staleNpmLabels('**OpenTelemetry export (new in 1.2.0, npm publish pending, opt-in):** set', NPM_140).map((l) => l.version).join() === '1.2.0');
 
 // 5. the committed files: no stale label against npm as it is today (1.4.0), and docs.html's 1.5.0 labels are caught

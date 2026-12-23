@@ -61,7 +61,7 @@ export function renderSarif(report, { toolVersion = null } = {}) {
     const f = { ...raw, file: raw.file == null ? raw.file : R(raw.file), title: R(raw.title), what: R(raw.what), fix: R(raw.fix), server: raw.server == null ? raw.server : R(raw.server), skill: raw.skill == null ? raw.skill : R(raw.skill), name: raw.name == null ? raw.name : R(raw.name) };
     const r = RULE_BY_ID.get(f.ruleId);
     if (!r || f.severity === 'info' || !INDEX.has(r.id) || !f.file) {
-      if (['scan-incomplete', 'symlink-skipped', 'hardlink-skipped', 'too-large-skipped', 'unreadable', 'parse-error', 'skipped-folders'].includes(f.kind)) {
+      if (['scan-incomplete', 'symlink-skipped', 'hardlink-skipped', 'too-large-skipped', 'unreadable', 'parse-error', 'skipped-folders', 'path-not-checked'].includes(f.kind)) {
         notifications.push({ level: f.kind === 'scan-incomplete' ? 'warning' : 'note', message: { text: sarifText(`${f.title}${f.file ? ` (${f.file}${f.line ? `, line ${f.line}` : ''})` : ''}: ${f.what}`) } });
       }
       continue;

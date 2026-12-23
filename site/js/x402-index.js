@@ -49,6 +49,18 @@ function priceOf(o) {
   return { text: `${o.amount} units`, sort: null };
 }
 
+// merchant statement facts (method 2.2.0): a status word, never a verdict; unknown values stay a dash
+const STATEMENT = ['valid', 'mismatch', 'none', 'invalid', 'unavailable'];
+const yesNo = (v) => (v === true ? 'yes' : v === false ? 'no' : 'unknown');
+function statementTitle(st) {
+  if (!st) return '';
+  const lines = [`pay-to in statement: ${yesNo(st.pay_to_in_statement)}`, `price within statement: ${yesNo(st.price_within_statement)}`];
+  if (typeof st.reason === 'string') lines.push(st.reason);
+  if (st.checked_at) lines.push(`checked ${fmtTime(st.checked_at)}`);
+  lines.push('What the merchant signed, not that it is honest; not a certification.');
+  return lines.join('\n');
+}
+
 /* ---------- data -> rows ---------- */
 function rows(doc) {
   const t = Date.parse(doc.generated_at);
@@ -71,7 +83,8 @@ function rows(doc) {
       network: o ? (NETWORKS[lc(o.network)] || o.network) : null,
       uptime: e.uptime_7d ?? null, r402: e.returned_402_7d ?? null, probes: e.probes_7d ?? 0, ms: e.median_ms_7d ?? null,
       changes: e.price_changes_30d ?? null, nflags: flags.length, ageDays: age ? age.d : null, payers: p ? (p.payers_24h ?? null) : null,
-      text: lc([e.url, o?.network, NETWORKS[lc(o?.network)], ...flags.map((f) => f.id), ...(e.sources || [])].join(' ')),
+      statement: STATEMENT.includes(e.statement?.status) ? e.statement.status : null,
+      text: lc([e.url, o?.network, NETWORKS[lc(o?.network)], ...flags.map((f) => f.id), ...(e.sources || []), STATEMENT.includes(e.statement?.status) ? `statement ${e.statement.status}` : ''].join(' ')),
     };
   });
 }
@@ -80,7 +93,7 @@ function cell(tr, text, cls) { const td = el('td', cls); if (text == null || tex
 function render(list) {
   const body = $('#ixBody');
   body.replaceChildren();
-  if (!list.length) { const tr = el('tr'); const td = el('td', 'ix-empty', 'No endpoint matches.'); td.colSpan = 12; tr.append(td); body.append(tr); return; }
+  if (!list.length) { const tr = el('tr'); const td = el('td', 'ix-empty', 'No endpoint matches.'); td.colSpan = 13; tr.append(td); body.append(tr); return; }
   for (const r of list) {
     const tr = el('tr');
     const td = el('td', 'ix-url');
@@ -103,12 +116,14 @@ function render(list) {
     tr.append(ftd);
     cell(tr, r.age ? `${r.age.lower ? '≥ ' : ''}${r.age.d < 1 ? r.age.d.toFixed(1) : Math.floor(r.age.d)} d` : null);
     cell(tr, r.payers != null ? String(r.payers) : null);
+    const std = cell(tr, r.statement, r.statement === 'mismatch' || r.statement === 'invalid' ? 'ix-down' : '');
+    if (r.statement) std.title = statementTitle(r.e.statement);
     body.append(tr);
   }
 }
 
 /* ---------- sort + filter ---------- */
-const SORT_KEY = { url: 'url', status: 'status', price: (r) => r.price.sort, network: 'network', uptime: 'uptime', r402: 'r402', probes: 'probes', ms: 'ms', changes: 'changes', flags: 'nflags', age: 'ageDays', payers: 'payers' };
+const SORT_KEY = { url: 'url', status: 'status', price: (r) => r.price.sort, network: 'network', uptime: 'uptime', r402: 'r402', probes: 'probes', ms: 'ms', changes: 'changes', flags: 'nflags', age: 'ageDays', payers: 'payers', statement: 'statement' };
 let all = [], sort = { key: 'url', dir: 1 };
 function apply() {
   const q = lc($('#ixFilter').value).trim();

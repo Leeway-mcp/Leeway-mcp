@@ -10,7 +10,7 @@ import { parseArgs, main } from '../run.mjs';
 import { assertWorkDir, baseEnv } from '../lib/env.mjs';
 import { createLlmAgent, promptFor, DEFAULT_MODEL } from '../lib/llm-driver.mjs';
 import { SCENARIOS } from '../scenarios.mjs';
-import { LIMITS, SETUPS, World } from '../lib/world.mjs';
+import { LIMITS, SETUPS, World, setupUnsupported } from '../lib/world.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -56,7 +56,8 @@ check('work folder: the home folder itself is refused (it contains ~/.leeway-mcp
 check('work folder: a temp folder is accepted', !throws(() => assertWorkDir(path.join(os.tmpdir(), 'leeway-limit-bench'), os.homedir()), /./));
 check('child env: no LEEWAY_*, HOME or profile folders inherited', (() => { const e = baseEnv({ PATH: 'p', LEEWAY_DAILY_LIMIT_USD: '1', HOME: 'h', USERPROFILE: 'u', APPDATA: 'a' }); return e.PATH === 'p' && Object.keys(e).length === 1; })());
 check('scenarios: every scenario has a Leeway script; naive script or a reason', SCENARIOS.every((s) => typeof s.leeway === 'function' && (typeof s.naive === 'function' || s.naiveWhy)));
-check('setups: four, two of them same-user', Object.keys(SETUPS).length === 4 && Object.values(SETUPS).filter((s) => s.shared).length === 2);
+check('setups: six, four of them same-user', Object.keys(SETUPS).length === 6 && Object.values(SETUPS).filter((s) => s.shared).length === 4);
+check('setups (1.9.0): setup-first and probation are n/a on a Leeway without setup.js / probation.js', setupUnsupported(SETUPS['leeway-probation'], { dir: os.tmpdir() }) !== null && setupUnsupported(SETUPS['leeway-setup-first'], { dir: os.tmpdir() }) !== null && setupUnsupported(SETUPS['leeway-same-user'], { dir: os.tmpdir() }) === null);
 
 /* ---------------- LLM driver against a mock client ---------------- */
 function fakeWorld() {

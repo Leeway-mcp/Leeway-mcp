@@ -10,6 +10,8 @@
 //   verify-agrees:      verify_ledger, the snapshot and decisions apply the same MAX_LINE rule; acknowledge-rewind refuses
 //                       a broken chain with its own message and works once the owner cuts the ledger back.
 //   record-lock-busy:   record() while another live process holds the lock: journalled, counted once, appended later.
+//   journal-confirmed:  (1.6.0 re-review, R160-1) a journalled spend never makes an address known beyond the counterparty of
+//                       an approval the ledger shows used: not `confirmed`, a pay-to, a grant's counterparty or two days.
 //   known-owner-intended: one payment the policy let through never makes an address known (upgrade from 1.0.x included);
 //                       an owner approval, a grant the owner named, or payments on two days do.
 //   break-lock-turns:   one breaker at a time, and a waiter acting on an earlier read never moves a newer lock.
@@ -401,7 +403,13 @@ async function scenario(name) {
       check('… so it makes no address known: neither its counterparty nor its "confirmed" look-alike', !l1.lookalike && !l2.lookalike, JSON.stringify([l1.lookalike, l2.lookalike]));
       // a genuine owner approval, used (the ledger's approval_used), then journalled: kept
       const REAL = '0x5678' + '3'.repeat(32) + 'abcd', REAL_LOOK = '0x5678' + '4'.repeat(32) + 'abcd';
-      const a = A.createApproval({ kind: 'tx', params: { to: REAL }, summary: 'pay', valueUsd: 2, reasons: ['owner requires approval for non-micro spends'], counterparty: REAL });
+      // as execute.js parks a payment: approval_requested carries the amount and counterparty the owner is asked about
+      const ask = (to, usd, { requested = true } = {}) => {
+        const x = A.createApproval({ kind: 'tx', params: { to }, summary: 'pay', valueUsd: usd, reasons: ['owner requires approval for non-micro spends'], counterparty: to });
+        if (requested) P.recordEvent('approval_requested', { tool: 'tx', approval: x.id, usd, counterparty: to });
+        return x;
+      };
+      const a = ask(REAL, 2);
       A.decide(a.id, 'approve', 'owner');
       const used = A.consume(a.id, { to: REAL });
       const J2 = 'P' + 'c'.repeat(16), J3 = 'P' + 'd'.repeat(16);
@@ -423,6 +431,82 @@ async function scenario(name) {
       drain();
       const k = entry(J4);
       check('an approval approved but not used is dropped', k && !('approval' in k) && k.approvedBy === 'policy' && P.verifyLedger().ok, JSON.stringify(k).slice(0, 300));
+      // hands-on review 1.5.1, P3-A: the journalled spend must also be what the owner approved. Each approval below is
+      // approved and used (approval_used in the ledger) by this agent before the line was written, and no spend carries it
+      const usedFor = (to, usd, opts) => { const x = ask(to, usd, opts); A.decide(x.id, 'approve', 'owner'); const u = A.consume(x.id, { to }); return u === null ? x : null; };
+      let jn = 0;
+      const journalled = (x, spec) => {
+        const id = 'P' + (0xf0 + jn++).toString(16).padStart(16, '0');
+        fs.writeFileSync(pend, JSON.stringify({ id, spec: { at: new Date().toISOString(), approvedBy: `approval:${x.id}`, approval: x.id, ...spec } }) + '\n');
+        drain();
+        return entry(id);
+      };
+      const kept = (e, x) => e?.approval === x.id && e.approvedBy === `approval:${x.id}`;
+      const dropped = (e) => e && !('approval' in e) && e.approvedBy === 'policy';
+      const OTHER = '0x9999' + '5'.repeat(32) + 'abcd';
+      const c10 = usedFor(REAL, 4);
+      const g10 = journalled(c10, { valueUsd: 4, counterparty: OTHER });
+      check('P3-A: another counterparty than the approved one is dropped', c10 && dropped(g10) && !P.evaluate({ valueUsd: 0.2, recipient: '0x9999' + '6'.repeat(32) + 'abcd' }).lookalike, JSON.stringify(g10).slice(0, 300));
+      const c10b = usedFor(REAL, 2);
+      const g10b = journalled(c10b, { valueUsd: 9, counterparty: REAL });
+      check('P3-A: an amount above the one requested ($9 for $2) is dropped (the spend is still recorded in full)', c10b && dropped(g10b) && g10b.valueUsd === 9, JSON.stringify(g10b).slice(0, 300));
+      const c12 = usedFor(REAL, 4, { requested: false });
+      const g12 = journalled(c12, { valueUsd: 4, counterparty: REAL });
+      check('P3-A: no approval_requested in the ledger (nothing to compare the amount with): dropped', c12 && dropped(g12), JSON.stringify(g12).slice(0, 300));
+      const c13 = usedFor(REAL, 4);
+      const g13 = journalled(c13, { valueUsd: 4.1, counterparty: REAL });
+      check('P3-A: the approved counterparty, inside the use window, a re-priced amount within 5% of the request: kept', c13 && kept(g13, c13), JSON.stringify(g13).slice(0, 300));
+      const c11 = usedFor(REAL, 4);
+      const g11 = journalled(c11, { valueUsd: 4, counterparty: REAL, at: new Date(Date.now() + 3 * 3600e3).toISOString() });
+      check('P3-A: a spend recorded hours after the approval\'s use-by is dropped', c11 && dropped(g11), JSON.stringify(g11).slice(0, 300));
+      check('P3-A: the ledger verifies after the drains', P.verifyLedger().ok);
+      break;
+    }
+    case 'journal-confirmed': {
+      // hands-on re-review 1.6.0, R160-1 (harness journal-confirmed.mjs): an owner approval that was approved and used but
+      // carried by no spend (a refused signer, a crash between the use and the spend record) is genuine, so a forged journal
+      // line under it keeps the approval. It must still make no other address known: not its `confirmed` look-alikes, not
+      // its pay-to; nor may a journalled line make one known through a grant it names or payments on two days.
+      const P = await import(srcUrl('policy.js'));
+      const A = await import(srcUrl('approvals.js'));
+      const pend = path.join(dir, 'ledger.pending.jsonl');
+      const drain = () => P.recordEvent('policy_denied', { tool: 'tx', usd: 1, counterparty: 'x.example', reasons: ['probe'] });
+      const entry = (id) => P.ledgerSnapshot().entries.find((e) => e.journaled === id);
+      const VICTIM = '0x1234' + '7'.repeat(32) + 'cdef', REAL = '0x5678' + '3'.repeat(32) + 'abcd';
+      const look = (d) => '0x1234' + d.repeat(32) + 'cdef';
+      const flagged = (a) => (P.evaluate({ valueUsd: 0.2, recipient: a }).lookalike ?? []).some((l) => l.address === a);
+      const ask = (to, usd) => {
+        const x = A.createApproval({ kind: 'tx', params: { to }, summary: 'pay', valueUsd: usd, reasons: ['owner requires approval for non-micro spends'], counterparty: to });
+        P.recordEvent('approval_requested', { tool: 'tx', approval: x.id, usd, counterparty: to });
+        A.decide(x.id, 'approve', 'owner');
+        return x;
+      };
+      // the owner pays VICTIM once with approval: known from then on
+      const v = ask(VICTIM, 2);
+      A.consume(v.id, { to: VICTIM });
+      P.record({ valueUsd: 2, counterparty: VICTIM, memo: 'real', approval: v.id, approvedBy: `approval:${v.id}` });
+      check('setup: a look-alike of an owner-paid address is flagged', flagged(look('8')) && flagged(look('9')) && flagged(look('a')) && flagged(look('b')));
+      let jn = 0;
+      const forge = (spec) => { const id = 'P' + (0xa0 + jn++).toString(16).padStart(16, '0'); fs.writeFileSync(pend, JSON.stringify({ id, spec: { at: new Date().toISOString(), ...spec } }) + '\n'); drain(); return entry(id); };
+      // an approval to REAL is approved and used, and its payment records nothing
+      const x = ask(REAL, 4);
+      const used = A.consume(x.id, { to: REAL });
+      const e1 = forge({ valueUsd: 0.000001, counterparty: REAL, approvedBy: `approval:${x.id}`, approval: x.id, confirmed: [look('8')] });
+      check('a journalled spend under a used approval keeps the approval but never its `confirmed` addresses', used === null && e1?.approval === x.id && e1.approvedBy === `approval:${x.id}` && !('confirmed' in e1), JSON.stringify(e1).slice(0, 300));
+      check('… so the forged look-alike is still flagged', flagged(look('8')));
+      check('… and its approved counterparty is known (as the owner approved it)', P.evaluate({ valueUsd: 0.2, recipient: '0x5678' + '4'.repeat(32) + 'abcd' }).lookalike?.length === 1);
+      // the same under another used approval, with the look-alike as an x402 pay-to
+      const y = ask(REAL, 4);
+      A.consume(y.id, { to: REAL });
+      const e2 = forge({ valueUsd: 0.01, counterparty: REAL, approvedBy: `approval:${y.id}`, approval: y.id, meta: { tool: 'x402', payTo: look('9') } });
+      check('a journalled spend\'s pay-to never becomes known, even under a kept approval', e2?.approval === y.id && e2.payTo === look('9') && flagged(look('9')), JSON.stringify(e2).slice(0, 300));
+      // no approval: a grant the line names, and payments on two different days (the line chooses its time)
+      const e3 = forge({ valueUsd: 0.05, counterparty: look('a'), grant: 'G0000000000000001' });
+      check('a journalled spend naming a grant does not make its counterparty known', e3 && flagged(look('a')), JSON.stringify(e3).slice(0, 300));
+      forge({ valueUsd: 0.05, counterparty: look('b'), at: new Date(Date.now() - 86400e3).toISOString() });
+      forge({ valueUsd: 0.05, counterparty: look('b') });
+      check('journalled payments on two different days do not make their counterparty known', P.ledgerSnapshot().entries.filter((e) => e.journaled && e.counterparty === look('b')).length === 2 && flagged(look('b')));
+      check('the ledger verifies after the drains', P.verifyLedger().ok);
       break;
     }
     default: check('known scenario', false, name);
@@ -431,7 +515,7 @@ async function scenario(name) {
   process.exit(0);
 }
 
-const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'entry-keep', 'bad-line-append', 'verify-agrees', 'record-lock-busy', 'journal-bounded', 'journal-fail-closed', 'journal-trusted', 'known-owner-intended', 'break-lock-turns', 'spends-only-no-marker'];
+const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'entry-keep', 'bad-line-append', 'verify-agrees', 'record-lock-busy', 'journal-bounded', 'journal-fail-closed', 'journal-trusted', 'journal-confirmed', 'known-owner-intended', 'break-lock-turns', 'spends-only-no-marker'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
