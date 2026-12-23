@@ -99,19 +99,87 @@ export function typedDelegation(typed) {
  * for another key (the site's session account) to spend from your account. At least "Review carefully".
  */
 export function analyzePermissions({ request, chain }) {
-  const list = (Array.isArray(request) ? request : [request]).filter((x) => x && typeof x === 'object').slice(0, 10);
+  const entries = (Array.isArray(request) ? request : [request]).filter((x) => x && typeof x === 'object');
   const warnings = [{ severity: 'medium', message: 'a permission request (ERC-7715): another key could spend from your account later, without asking you again, within the permission' }];
   const details = [];
   let verdict = 'REVIEW';
-  for (const p of list) {
-    const type = String(p.permission?.type ?? p.permissions?.[0]?.type ?? 'unknown').slice(0, 60);
+  const summary = 'A standing permission: what it allows can be used later without another prompt. Read every limit before you grant it.';
+  const result = () => ({ verdict, kind: 'permissions', chain, method: 'wallet permission request (ERC-7715)', warnings, details, summary });
+  // every permission is judged; a request with more than Guard reads is refused as a whole, never judged in part
+  if (entries.length > MAX_PERMISSIONS) {
+    verdict = 'DO_NOT_SIGN';
+    warnings.push({ severity: 'high', message: `${entries.length} permission entries in one request, more than Guard checks (${MAX_PERMISSIONS}): no site needs that many` });
+    return result();
+  }
+  // the current shape has one `permission` per entry; the older wallet_grantPermissions shape lists `permissions` under
+  // one signer and one expiry: each of them is its own row and is judged on its own
+  const perms = entries.flatMap((p) => {
+    const list = p.permission && typeof p.permission === 'object' ? [p.permission] : Array.isArray(p.permissions) ? p.permissions.filter((x) => x && typeof x === 'object') : [];
+    return (list.length ? list : [null]).map((perm) => ({ p, perm }));
+  });
+  if (perms.length > MAX_PERMISSIONS) {
+    verdict = 'DO_NOT_SIGN';
+    warnings.push({ severity: 'high', message: `${perms.length} permissions in one request, more than Guard checks (${MAX_PERMISSIONS}): no site needs that many` });
+    return result();
+  }
+  for (const { p, perm } of perms) {
+    const type = String(perm?.type ?? 'unknown').slice(0, 60);
     const to = lc(p.to ?? p.signer?.data?.address ?? p.signer?.data?.id ?? '');
     const rules = Array.isArray(p.rules) ? p.rules : [];
-    const expiry = Number(rules.find((r) => r?.type === 'expiry')?.data?.timestamp ?? p.expiry ?? 0);
-    details.push(`${type} → ${ADDR.test(to) ? short(to) : 'unknown key'}${expiry ? ` · until ${new Date(expiry * 1000).toISOString().slice(0, 10)}` : ' · no expiry'}`);
-    if (!expiry) warnings.push({ severity: 'medium', message: `the ${type} permission names no expiry` });
+    const exp = expiryOf(rules.find((r) => r?.type === 'expiry')?.data?.timestamp ?? p.expiry);
+    const limits = permissionLimits(type, perm?.data);
+    const until = exp.at ? ` · until ${new Date(exp.at * 1000).toISOString().slice(0, 10)}` : exp.unreadable ? ' · unreadable expiry' : exp.forever ? ' · no end date' : ' · no expiry';
+    if (details.length < MAX_LISTED) details.push(`${type} → ${ADDR.test(to) ? short(to) : 'unknown key'}${limits.text ? ` · ${limits.text}` : ''}${until}`);
+    if (!exp.at) warnings.push({ severity: 'medium', message: `the ${type} permission ${exp.unreadable ? 'has an expiry Guard cannot read: count it as never ending' : exp.forever ? 'never ends (its expiry is past the year 9999)' : 'names no expiry'}` });
+    for (const w of limits.warnings) warnings.push({ severity: 'medium', message: `the ${type} permission ${w}` });
+    if (!perm) warnings.push({ severity: 'medium', message: 'a permission entry names no permission type Guard can read' });
     if (!ADDR.test(to)) { verdict = 'DO_NOT_SIGN'; warnings.push({ severity: 'high', message: 'the permission does not name the key that would hold it' }); }
   }
-  if (!list.length) { verdict = 'DO_NOT_SIGN'; warnings.push({ severity: 'high', message: 'the permission request could not be read' }); }
-  return { verdict, kind: 'permissions', chain, method: 'wallet permission request (ERC-7715)', warnings, details, summary: 'A standing permission: what it allows can be used later without another prompt. Read every limit before you grant it.' };
+  if (perms.length > MAX_LISTED) {
+    details.push(`${perms.length - MAX_LISTED} more permission(s) not listed: every one was checked`);
+    warnings.push({ severity: 'medium', message: `${perms.length} permissions in one request: Guard lists ${MAX_LISTED}, read the rest in your wallet` });
+  }
+  if (!perms.length) { verdict = 'DO_NOT_SIGN'; warnings.push({ severity: 'high', message: 'the permission request could not be read' }); }
+  return result();
 }
+
+const MAX_PERMISSIONS = 25; // judged one by one (the same bound as a wallet_sendCalls batch); more is refused
+const MAX_LISTED = 10;      // rows on the card
+const NO_END = 253_402_300_799; // 9999-12-31: anything later is "no end date"
+
+/** An expiry (seconds): { at } for a real date, { forever } past year 9999, { unreadable } for anything else that is set. */
+function expiryOf(v) {
+  if (v == null || v === '' || v === 0 || v === '0') return {};
+  let n;
+  try { n = typeof v === 'bigint' ? v : BigInt(typeof v === 'number' ? (Number.isSafeInteger(v) ? v : NaN) : String(v).trim()); } catch { return { unreadable: true }; }
+  if (n <= 0n) return { unreadable: true };
+  return n > BigInt(NO_END) ? { forever: true } : { at: Number(n) };
+}
+
+/**
+ * The limits of an ERC-7715 permission from its data, in words: the token, the amounts (per period, per second, the
+ * first amount and the cap) and the period. Amounts are raw units for a token (Guard does not read its decimals here)
+ * and ETH-style units for the native coin. Warnings for an amount Guard cannot read or one with no real limit.
+ */
+function permissionLimits(type, data) {
+  const d = data && typeof data === 'object' ? data : {};
+  const native = /^native/.test(type);
+  const token = [d.tokenAddress, d.token, d.address].map(lc).find((a) => ADDR.test(a));
+  const parts = [], warnings = [];
+  if (token) parts.push(`token ${short(token)}`);
+  const amount = (v) => { try { const n = BigInt(typeof v === 'number' && !Number.isSafeInteger(v) ? NaN : v); return n < 0n ? null : n; } catch { return null; } };
+  const words = (n) => (n >= 1n << 128n ? 'unlimited' : native ? `${ether(n)} ETH` : `${n} (raw units)`);
+  for (const [key, label] of [['periodAmount', 'per period'], ['amountPerSecond', 'per second'], ['initialAmount', 'at once'], ['maxAmount', 'at most'], ['allowance', 'allowance'], ['amount', 'amount']]) {
+    if (d[key] == null) continue;
+    const n = amount(d[key]);
+    if (n == null) { warnings.push(`has an amount Guard cannot read (${key})`); parts.push(`${label} unreadable`); continue; }
+    parts.push(`${label} ${words(n)}`);
+    if (n >= 1n << 128n) warnings.push(`sets no real limit (${key} is unlimited)`);
+  }
+  const period = Number(d.periodDuration);
+  if (d.periodDuration != null) parts.push(Number.isFinite(period) && period > 0 ? `period ${period % 86_400 === 0 ? `${period / 86_400} day(s)` : `${period} s`}` : 'period unreadable');
+  if (/stream/.test(type) && d.maxAmount == null) warnings.push('streams with no cap (no maxAmount)');
+  return { text: parts.join(', '), warnings };
+}
+// wei in ETH units with up to 6 decimals; below 0.000001 ETH in wei, so a tiny amount never reads as 0
+const ether = (wei) => { if (wei < 10n ** 12n) return `${wei} wei of`; const s = wei.toString().padStart(19, '0'); const i = s.slice(0, -18), f = s.slice(-18).slice(0, 6).replace(/0+$/, ''); return f ? `${i}.${f}` : i; };

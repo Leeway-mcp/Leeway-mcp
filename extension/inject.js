@@ -4,9 +4,10 @@
 // reference early are covered too. No page data leaves the browser except the request being checked.
 (() => {
   if (window.__leewayGuard) return;
-  // eth_signTransaction is checked like a send (the signed bytes can be broadcast by anyone); ERC-7715 permission requests
+  // eth_signTransaction is checked like a send (the signed bytes can be broadcast by anyone); every typed-data method
+  // (the unversioned eth_signTypedData and _v1 too: wallets map them to v1 or to v4); ERC-7715 permission requests
   // and any wallet method that signs an EIP-7702 authorization (non-standard names such as wallet_signAuthorization)
-  const WATCH_LIST = new Set(['eth_sendTransaction', 'eth_signTransaction', 'eth_signTypedData_v4', 'eth_signTypedData_v3', 'personal_sign', 'eth_sign', 'wallet_sendCalls', 'wallet_grantPermissions', 'wallet_requestExecutionPermissions']);
+  const WATCH_LIST = new Set(['eth_sendTransaction', 'eth_signTransaction', 'eth_signTypedData_v4', 'eth_signTypedData_v3', 'eth_signTypedData', 'eth_signTypedData_v1', 'personal_sign', 'eth_sign', 'wallet_sendCalls', 'wallet_grantPermissions', 'wallet_requestExecutionPermissions']);
   const AUTH_METHOD = /^(eth|wallet)_\w*authori[sz]ation/i;
   const WATCH = { has: (m) => typeof m === 'string' && (WATCH_LIST.has(m) || AUTH_METHOD.test(m)) };
   const TAG = Symbol.for('leeway.guard.wrapped');
@@ -110,6 +111,11 @@
     send({ type: 'check', id, payload });
   });
 
+  // the accounts this site is connected to (eth_accounts), and the sender a dApp named when it is not one of them: the
+  // background then checks the request as the connected account and says so (a wallet would refuse or replace it)
+  const connected = async (provider, original) => { try { const a = await original.call(provider, { method: 'eth_accounts' }); return Array.isArray(a) ? a.filter((x) => typeof x === 'string' && ADDR.test(x)) : []; } catch { return []; } };
+  const notConnected = (sender, accounts) => (typeof sender === 'string' && accounts.length && !accounts.some((a) => a.toLowerCase() === sender.toLowerCase()) ? { account: accounts[0] } : {});
+
   async function guard(provider, original, args) {
     const method = args?.method;
     const params = Array.isArray(args?.params) ? args.params : [];
@@ -125,19 +131,21 @@
       Object.assign(payload, { kind: 'permissions', request: params.length === 1 ? params[0] : params, from: null });
     } else if (method === 'eth_sendTransaction' || method === 'eth_signTransaction') {
       const tx = { ...(params[0] || {}) };
-      if (!tx.from) { try { [from] = await original.call(provider, { method: 'eth_accounts' }); tx.from = from; } catch { /* ignore */ } }
-      Object.assign(payload, { kind: 'tx', tx, from: tx.from });
+      const accounts = await connected(provider, original);
+      if (!tx.from) tx.from = accounts[0];
+      Object.assign(payload, { kind: 'tx', tx, from: tx.from }, notConnected(tx.from, accounts));
     } else if (method === 'wallet_sendCalls') {
       // EIP-5792: [{ version, chainId, from, calls: [{ to, data, value }], atomicRequired, capabilities }]
       const req = params[0] && typeof params[0] === 'object' ? params[0] : {};
       from = typeof req.from === 'string' ? req.from : null;
-      if (!from) { try { [from] = await original.call(provider, { method: 'eth_accounts' }); } catch { /* ignore */ } }
+      const accounts = await connected(provider, original);
+      if (!from) [from] = accounts;
       const calls = (Array.isArray(req.calls) ? req.calls : []).map((c) => ({ to: c?.to ?? null, data: c?.data ?? '0x', value: c?.value ?? '0x0' }));
       // atomicRequired as sent (false: the wallet may run the calls one by one); capability names only (paymasterService,
       // auxiliaryFunds, ...): Guard never uses what a capability says for its verdict
       const capNames = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o) : []);
       const capabilities = [...new Set([...capNames(req.capabilities), ...(Array.isArray(req.calls) ? req.calls.flatMap((c) => capNames(c?.capabilities)) : [])])].slice(0, 10);
-      Object.assign(payload, { kind: 'batch', chainId: req.chainId || chainId, calls, from, atomic: req.atomicRequired === true, atomicRequired: typeof req.atomicRequired === 'boolean' ? req.atomicRequired : null, capabilities });
+      Object.assign(payload, { kind: 'batch', chainId: req.chainId || chainId, calls, from, atomic: req.atomicRequired === true, atomicRequired: typeof req.atomicRequired === 'boolean' ? req.atomicRequired : null, capabilities }, notConnected(from, accounts));
     } else if (method === 'personal_sign') {
       // spec order is [message, address]; some dApps send [address, message]
       const [a, b] = params;

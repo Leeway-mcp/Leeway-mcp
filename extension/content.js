@@ -196,7 +196,7 @@
         if (finished) return picked;
         const [tone, title, sub] = VERDICT[r.verdict] || VERDICT.REVIEW;
         const bad = tone === 'bad';
-        const meta = [r.method, r.chain, r.gas?.cost_usd != null ? `gas ${money(r.gas.cost_usd)}` : ''].filter(Boolean).join(' · ');
+        const meta = [r.method, r.chain, r.sender ? `as ${short(r.sender)}` : '', r.gas?.cost_usd != null ? `gas ${money(r.gas.cost_usd)}` : ''].filter(Boolean).join(' · ');
         const warns = r.warnings || [];
         onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish('reject'); } };
         const reject = h('button', { class: `b ${bad ? 'b-primary' : 'b-ghost'}`, 'data-d': 'reject', onclick: () => finish('reject') }, 'Reject');
