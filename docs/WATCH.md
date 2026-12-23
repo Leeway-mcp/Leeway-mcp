@@ -96,7 +96,9 @@ leeway-mcp watch --json | jq -c 'select(.type=="decision" and .status=="parked")
   and monitors should use `leeway-mcp stop --status` (exit 0 / 3 / 4 / 5, [STOP.md](STOP.md#stop---status-exit-codes)).
 - It prints no calldata, no tool arguments and no keys: an MCP call shows only its upstream, tool and amount. Text from
   the ledger (merchant names, reasons) has control, zero-width and direction characters removed before it reaches the
-  terminal, so a crafted merchant name cannot move the cursor or recolour the screen.
+  terminal, so a crafted merchant name cannot move the cursor or recolour the screen. Rows are measured in terminal
+  columns (wide characters count two), every cell and reason is cut to fit, and a long stop reason goes on indented
+  lines of its own, so no string can make the terminal wrap a row and start a line that reads as a row of its own.
 
 ## Filming it next to the demo
 

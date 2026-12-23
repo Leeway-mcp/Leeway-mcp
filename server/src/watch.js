@@ -28,7 +28,9 @@ export function sinceOf(v, now = Date.now()) {
 
 // what reaches the terminal from the ledger: no control, C1, zero-width or bidi characters (a crafted memo or merchant
 // name must not move the cursor, recolour the screen or reorder the line)
-const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
+// (and red team 1.9.0 pass 3: no other invisible format character, and no blank-looking filler that is not white space,
+// such as U+3164 or U+2800, which would let a string carry its own column layout)
+const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]|\p{Cf}/gu, ' ').replace(/[\u115f\u1160\u2800\u3164\uffa0]/g, ' ').replace(/\s+/g, ' ').trim();
 const asciiJson = (o) => JSON.stringify(o).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const round2 = (n) => Math.round(n * 100) / 100;
 const usd = (n) => (n == null || !Number.isFinite(Number(n)) ? '' : `$${Number(n).toFixed(2)}`);
@@ -89,20 +91,50 @@ function painter(color) {
   const c = (code, s) => (color && s ? `\x1b[${code}m${s}\x1b[0m` : s);
   return { c, bold: (s) => c('1', s), dim: (s) => c('2', s), gold: (s) => c(GOLD, s) };
 }
-const width = (s) => [...s].length;
-const pad = (s, n) => { s = String(s); const w = width(s); return w > n ? `${[...s].slice(0, Math.max(0, n - 1)).join('')}…` : s + ' '.repeat(n - w); };
-const padL = (s, n) => { s = String(s); const w = width(s); return w >= n ? s : ' '.repeat(n - w) + s; };
+// Columns a character takes in a terminal (red team 1.9.0 pass 3): East Asian wide and fullwidth characters and most
+// emoji take two, combining marks none. Counting code points instead let a string of wide characters overflow its
+// column: the terminal wrapped the row, and the wrapped part, starting at column 0, read as a row of its own (a fake
+// "SPENDING STOPPED" line under a denial). Every cell and reason is cut by this width, so no row is wider than the layout.
+const WIDE = /[\u1100-\u115f\u231a\u231b\u2329\u232a\u23e9-\u23ec\u23f0\u23f3\u25fd\u25fe\u2614\u2615\u2648-\u2653\u267f\u2693\u26a1\u26aa\u26ab\u26bd\u26be\u26c4\u26c5\u26ce\u26d4\u26ea\u26f2\u26f3\u26f5\u26fa\u26fd\u2705\u270a\u270b\u2728\u274c\u274e\u2753-\u2755\u2757\u2795-\u2797\u27b0\u27bf\u2b1b\u2b1c\u2b50\u2b55\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{18cff}\u{1b000}-\u{1b2ff}\u{1f004}\u{1f0cf}\u{1f18e}\u{1f191}-\u{1f19a}\u{1f200}-\u{1f2ff}\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f7e0}-\u{1f7eb}\u{1f90c}-\u{1f9ff}\u{1fa70}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+const ZERO = /[\p{Mn}\p{Me}\u1160-\u11ff\u200b]/u;
+const cw = (c) => (ZERO.test(c) ? 0 : WIDE.test(c) ? 2 : 1);
+export const width = (s) => { let w = 0; for (const c of String(s)) w += cw(c); return w; };
+// the longest start of s that fits in n columns, with "…" when it was cut
+const fit = (s, n) => {
+  if (width(s) <= n) return s;
+  let out = '', w = 0;
+  for (const c of s) { const k = cw(c); if (w + k > n - 1) break; out += c; w += k; }
+  return `${out}…`;
+};
+const pad = (s, n) => { s = fit(String(s), n); return s + ' '.repeat(Math.max(0, n - width(s))); };
+const padL = (s, n) => { s = fit(String(s), n); const w = width(s); return w >= n ? s : ' '.repeat(n - w) + s; };
 
 /** The column layout for a terminal of `cols` columns. */
 export function layout(cols = 100) {
   if (cols >= 118) return { time: 8, status: 10, amount: 9, merchant: 22, via: 24, by: 18, left: 13, cols };
   if (cols >= 102) return { time: 8, status: 10, amount: 9, merchant: 15, via: 18, by: 16, left: 13, cols };
   if (cols >= 86) return { time: 8, status: 10, amount: 9, merchant: 18, via: 0, by: 16, left: 13, cols };
-  return { time: 8, status: 10, amount: 9, merchant: 13, via: 0, by: 14, left: 13, cols };
+  return { time: 8, status: 10, amount: 9, merchant: 11, via: 0, by: 10, left: 13, cols }; // 72 columns in all
 }
 // an id in the text view: its first 8 characters (the JSON lines carry it whole)
 const shortId = (s) => s.replace(/\b([A-Z][0-9A-F]{7}|[0-9A-F]{8})[0-9A-F]{4,}\b/g, '$1');
-const cut = (s, n) => (width(s) > n ? `${[...s].slice(0, Math.max(0, n - 1)).join('')}…` : s);
+const cut = (s, n) => fit(String(s), n);
+// s in pieces of at most n columns each, at most `max` pieces (the last one cut with "…" when more is left)
+function chunks(s, n, max) {
+  const out = [];
+  let cur = '', w = 0;
+  for (const c of String(s)) {
+    const k = cw(c);
+    if (w + k > n) { out.push(cur); cur = ''; w = 0; if (out.length === max) break; }
+    cur += c; w += k;
+  }
+  if (out.length < max) { if (cur) out.push(cur); } else {
+    const last = [...out[max - 1]];
+    while (last.length && width(last.join('')) > n - 1) last.pop();
+    out[max - 1] = `${last.join('')}…`;
+  }
+  return out;
+}
 
 export function headerLines({ file, color, cols, since }) {
   const p = painter(color), L = layout(cols);
@@ -122,8 +154,19 @@ export function rowOf(ev, { color, cols, left }) {
   const t = p.dim(pad(timeOf(ev.at), L.time));
   if (ev.status === 'stop') {
     // the reason is the stopper's own text (an agent can stop too): labelled as theirs (red team R2-9)
-    const text = ` ■ SPENDING STOPPED by ${ev.by}${ev.reason ? `, reason given by ${ev.by} (their words, not Leeway's): "${ev.reason}"` : ''}${ev.until ? `  (lifts itself at ${ev.until.slice(11, 16)} UTC)` : ''} `;
-    return [` ${t}  ${color ? p.c('1;97;41', text) : text.trim()}`];
+    const until = typeof ev.until === 'string' && ev.until.length >= 16 ? `  (lifts itself at ${clean(ev.until.slice(11, 16))} UTC)` : '';
+    const why = ev.reason ? `reason given by ${ev.by} (their words, not Leeway's): "${ev.reason}"` : '';
+    const one = ` ■ SPENDING STOPPED by ${ev.by}${why ? `, ${why}` : ''}${until} `;
+    const indent = 1 + L.time + 2;
+    if (indent + width(one) <= cols) return [` ${t}  ${color ? p.c('1;97;41', one) : one.trim()}`];
+    // too long for one terminal line: the banner, then the reason on indented lines of its own, never wrapped by the
+    // terminal to column 0 (where its text would read as a row; red team 1.9.0 pass 3)
+    const head = ` ■ SPENDING STOPPED by ${fit(ev.by, Math.max(10, cols - indent - 40))}${until} `;
+    const out = [` ${t}  ${color ? p.c('1;97;41', head) : head.trim()}`];
+    const room = Math.max(20, cols - indent - 3);
+    const parts = chunks(why, room, 4);
+    parts.forEach((x, i) => out.push(`${' '.repeat(indent)}${p.dim(`${i ? ' ' : '└'} ${x}`)}`));
+    return out;
   }
   if (ev.status === 'resume') {
     const text = ` ▶ RESUMED by ${ev.by}${ev.signed ? ` (signed: ${ev.signed} key)`.replace('telegram key', 'Telegram owner chat') : ''} `;

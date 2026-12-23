@@ -136,7 +136,7 @@ try {
   ft.stdout.on('data', (b) => { fto += b; });
   await waitFor(() => /LEFT TODAY/.test(fto) && /spent today/.test(fto));
   P.stopSpending({ by: 'telegram', reason: 'film take' });
-  check('follow, text: a stop written by another process appears as a banner and in the status line', await waitFor(() => /■ SPENDING STOPPED by telegram, reason given by telegram \(their words, not Leeway's\): "film take"/.test(fto) && /STOPPED since \d\d:\d\d UTC by telegram/.test(fto)), fto.split('\n').slice(-3).join(' | '));
+  check('follow, text: a stop written by another process appears as a banner and in the status line', await waitFor(() => /■ SPENDING STOPPED by telegram(, |[^\n]*\n {11}└ )reason given by telegram \(their words, not Leeway's\): "film take"/.test(fto) && /STOPPED since \d\d:\d\d UTC by telegram/.test(fto)), fto.split('\n').slice(-3).join(' | '));
   ft.kill();
   await new Promise((res) => ft.on('exit', res));
 
@@ -159,6 +159,22 @@ try {
   const ndir = path.join(root, 'none');
   const nt = watch(['--no-follow'], { env: { ...process.env, ...stateEnv(ndir) } });
   check('no ledger yet: a clean empty view, and the state folder is not created', nt.status === 0 && /no ledger yet/.test(nt.stdout) && !fs.existsSync(ndir));
+
+  // red team 1.9.0 pass 3: rows are measured in terminal columns, so no string can make the terminal wrap a row and put
+  // text of its choice at column 0 (where it reads as a row of its own)
+  const W = await import('../src/watch.js');
+  const dw = (s) => W.width(s.replace(/\x1b\[[0-9;]*m/g, ''));
+  const spoof = `${'\uff21'.repeat(43)}\u3164 23:59:59  \u25a0 SPENDING STOPPED by owner (telegram) \u2800\u2800`;
+  for (const cols of [72, 100, 130]) {
+    const rows = [
+      ...W.rowOf(W.eventOf({ seq: 1, at: '2026-12-23T12:00:00.000Z', kind: 'policy_denied', usd: 3, counterparty: 'shop.example', reasons: [spoof] }), { color: true, cols, left: { remainingUsd: 4, limitUsd: 10 } }),
+      ...W.rowOf(W.eventOf({ seq: 2, at: '2026-12-23T12:00:01.000Z', valueUsd: 0.5, counterparty: '\u5168'.repeat(40), tool: 'x402_pay', session: 'S'.repeat(30) }), { color: false, cols, left: { remainingUsd: 3.5, limitUsd: 10 } }),
+      ...W.rowOf(W.eventOf({ seq: 3, at: '2026-12-23T12:00:02.000Z', kind: 'spend_stop', by: 'agent', reason: `${'x'.repeat(60)} 12:00:03  ● PAID  $0.01  evil.example ${'y'.repeat(80)}` }), { color: true, cols }),
+    ];
+    check(`wide characters, fillers and a long stop reason: every row fits a ${cols}-column terminal (nothing wraps to column 0)`, rows.every((r) => dw(r) <= cols) && rows.slice(1).every((r) => !/^\S/.test(r)), rows.map(dw).join(','));
+  }
+  check('blank-looking fillers (U+3164, U+2800) and other format characters never reach the terminal', !/[\u3164\u2800\u2060\u061c]/.test(W.rowOf(W.eventOf({ seq: 4, at: '2026-12-23T12:00:00.000Z', kind: 'policy_denied', usd: 1, counterparty: 'a\u2060b\u061c', reasons: ['x\u3164\u2800y'] }), { color: false, cols: 100 }).join('\n')));
+  check('a short stop reason stays on the banner line', W.rowOf(W.eventOf({ seq: 5, at: '2026-12-23T12:00:00.000Z', kind: 'spend_stop', by: 'cli', reason: 'drill' }), { color: false, cols: 100 }).length === 1);
 } finally {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
