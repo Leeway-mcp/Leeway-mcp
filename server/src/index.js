@@ -531,7 +531,7 @@ async function teamGrantCli(subject, sub, server) {
 switch (cmd) {
   case 'init-wallet': {
     let w;
-    try { w = initWallet(); } catch (e) { console.error(`init-wallet: ${e.message}`); process.exitCode = 1; break; }
+    try { w = initWallet({ force: argv.includes('--force') }); } catch (e) { console.error(`init-wallet: ${e.message}`); process.exitCode = 1; break; }
     console.log(w.created ? 'Created a new agent wallet.' : 'An agent wallet already exists.');
     console.log(`  address   ${w.address}`);
     if (w.keyStore) console.log(`  key       in the OS keystore: ${w.keyStore} (no plain key file; \`leeway-mcp key status\`)`);

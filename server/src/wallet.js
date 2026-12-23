@@ -34,10 +34,27 @@ export const keyStore = keystoreSetting(env);
 configErrors.push(...keyStore.errors);
 /** The reference file that says where the keystore holds the key (no secret in it). */
 export const keystoreMetaFile = metaFileFor(keyFile);
+/**
+ * The agent key reference of the OS keystore (agent-key.keystore.json next to the key file) while this process reads the
+ * key from the file (LEEWAY_AGENT_KEY_STORE is not os): {file, address|null}, or null. A key moved into the keystore
+ * then looks like "no wallet" to a process started without the variable (a new terminal, a client config not updated
+ * yet), and `init-wallet` would make a second, empty plain wallet next to it (hands-on review 1.9.0 pre-final, P3-5).
+ */
+export function keystoreRefUnused() {
+  if (keyStore.mode === 'os') return null;
+  let text;
+  try { text = fs.readFileSync(keystoreMetaFile, 'utf8'); } catch { return null; }
+  let address = null;
+  try { const m = JSON.parse(text); if (typeof m?.address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(m.address)) address = m.address; } catch { /* not readable as a reference: still named */ }
+  return { file: keystoreMetaFile, address };
+}
+/** What to do when the agent key is in the OS keystore but this process does not read it (P3-5). */
+export const keystoreRefText = (r) => `the agent key is in the OS keystore (${r.address ?? 'address unknown'}, reference ${r.file}), but LEEWAY_AGENT_KEY_STORE=os is not set here, so this process reads no key`;
+export const KEYSTORE_SELECT = 'set LEEWAY_AGENT_KEY_STORE=os (in this shell, and in the env block of the MCP client config) to use it; do not run `init-wallet`, which would make a second, empty wallet';
 /** The "no wallet" message, for the key source in use. */
 export const NO_WALLET = keyStore.mode === 'os'
   ? 'no agent key in the OS keystore (LEEWAY_AGENT_KEY_STORE=os). Run `npx leeway-mcp key import --from-file <key file>` for a key you have, or `npx leeway-mcp init-wallet` for a new one, then fund the address with a small amount'
-  : 'no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount';
+  : (() => { const r = keystoreRefUnused(); return r ? `no agent wallet in this environment: ${keystoreRefText(r)}. The owner should ${KEYSTORE_SELECT}, then restart the client` : 'no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount'; })();
 // Pluggable signers (signers/): LEEWAY_SIGNER picks who signs after Leeway's checks. local and smart are this module's
 // two account modes; privy, turnkey, safe-allowance, safe-propose and safe-roles live in signers/. A signer setting that is not valid
 // is a configuration error (the server refuses to start).
@@ -100,7 +117,7 @@ export function loadAccount() {
   return cached;
 }
 
-export function initWallet() {
+export function initWallet({ force = false } = {}) {
   if (keyStore.mode === 'os') {
     // a new key goes straight into the keystore: no plain file is written
     const have = loadAccount();
@@ -113,6 +130,9 @@ export function initWallet() {
     return { created: true, address: r.address, keyFile: null, keyStore: r.label };
   }
   if (fs.existsSync(keyFile)) return { created: false, address: loadAccount()?.address, keyFile };
+  // the agent key is in the OS keystore already: a plain wallet next to it is a second, empty one (P3-5)
+  const ref = keystoreRefUnused();
+  if (ref && !force) throw new Error(`${keystoreRefText(ref)}. Nothing was created. To use that key, set LEEWAY_AGENT_KEY_STORE=os (in this shell, and in the env block of the MCP client config). To make a second, separate plain wallet anyway: \`leeway-mcp init-wallet --force\``);
   const pk = generatePrivateKey();
   fs.mkdirSync(path.dirname(keyFile), { recursive: true });
   fs.writeFileSync(keyFile, JSON.stringify({ privateKey: pk, createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });

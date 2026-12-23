@@ -14,7 +14,7 @@ import { listApprovals, approvalsFile } from './approvals.js';
 import { lockHolder } from './lockfile.js';
 const LOCK_ROW_MS = 10_000; // doctor shows a lock held by another live process for longer than this
 import { idempotencyHealth, idempotencyDir } from './idempotency.js';
-import { loadAccount, agentAddress, accountMode, execution, keyFile, keyStore, keystoreMetaFile } from './wallet.js';
+import { loadAccount, agentAddress, accountMode, execution, keyFile, keyStore, keystoreMetaFile, keystoreRefUnused, keystoreRefText, KEYSTORE_SELECT } from './wallet.js';
 import { createKeystore, KEYSTORE_ENV, KEYSTORE_DOCS } from './keystore.js';
 import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls, X402_USDC, pinSymbol } from './data.js';
@@ -514,7 +514,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // the startup banner says the same: execution needs a wallet to sign with
   // a remote signer (privy, turnkey, a Safe with such a key) signs without a key on this machine
   const hasWallet = (() => { try { return Boolean(loadAccount()) || (!['local', 'smart'].includes(activeSigner().name) && !signerProblem(activeSigner())); } catch { return false; } })();
-  const noWallet = hasWallet ? '' : ' · no wallet yet, so nothing can sign (`leeway-mcp init-wallet`)';
+  const noWallet = hasWallet ? '' : keystoreRefUnused() ? ' · no wallet in this environment (the agent key is in the OS keystore: see the wallet row), so nothing can sign' : ' · no wallet yet, so nothing can sign (`leeway-mcp init-wallet`)';
   // with LEEWAY_EXECUTION on, a server started with these settings may still have execution off: the owner state in force
   // (anchored with it off, or the probation bound of a state anchored after a reset or on a used ledger) keeps it off
   let execOff = null;
@@ -586,8 +586,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       try { ok('wallet', `smart ${await within(agentAddress(execution.chains[0] || 'base-sepolia'), 8000)} · owner ${account.address} · key from ${from}`); }
       catch (e) { warn('wallet', `smart · owner ${account.address} · smart account address unresolved (${e.message})`, 'check RPC reachability for the first execution chain'); }
     } else ok('wallet', `eoa ${account.address} · key from ${from}`);
+    // a plain key next to a keystore reference: two agent keys, and this process signs with the plain one (P3-5)
+    const ksRef = account.keySource === 'os' ? null : keystoreRefUnused();
+    if (ksRef) warn('wallet', `a second agent key is in the OS keystore (${ksRef.address ?? 'address unknown'}, reference ${ksRef.file}); this process signs with ${account.address} from ${from}`, `if the funded wallet is the keystore one, ${KEYSTORE_SELECT.replace('; do not run `init-wallet`, which would make a second, empty wallet', '')} and move the plain key file away`);
   } else if (!rows.some((r) => r[1] === 'wallet') && !rows.some((r) => r[1] === 'signer' && r[0] === '✓')) {
-    if (execution.enabled) warn('wallet', 'none: read-only mode', keyStore.mode === 'os' ? `no key in the OS keystore yet (${KEYSTORE_ENV}=os): run \`leeway-mcp key import --from-file <key file>\` or \`leeway-mcp init-wallet\`, then fund the address with a small amount` : 'run `leeway-mcp init-wallet`, then fund the address with a small amount');
+    // the agent key is in the OS keystore, but this process does not read it (P3-5): never "run init-wallet"
+    const ksRef = keystoreRefUnused();
+    if (ksRef) warn('wallet', `none in this environment: ${keystoreRefText(ksRef)}`, KEYSTORE_SELECT);
+    else if (execution.enabled) warn('wallet', 'none: read-only mode', keyStore.mode === 'os' ? `no key in the OS keystore yet (${KEYSTORE_ENV}=os): run \`leeway-mcp key import --from-file <key file>\` or \`leeway-mcp init-wallet\`, then fund the address with a small amount` : 'run `leeway-mcp init-wallet`, then fund the address with a small amount');
     else ok('wallet', 'none: read-only mode');
   }
   // where the agent key rests (keystore.js, docs/KEYSTORE.md): the OS keystore keeps it out of files that backups, sync
