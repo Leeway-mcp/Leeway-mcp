@@ -67,31 +67,31 @@ check('hold_if_present: a list of paths, never the amount', spec({ hold_if_prese
 
 // Oak swap: reading the documented arguments
 const ex = (tools, t, args) => U.extractSpend(tools[t], args);
-let r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA', amountIn: '3000000' });
+let r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '3000000' });
 check('Oak swap 3 USDG (3000000 base units) into TSLA: $3, a swap; `to` is the asset bought, not a destination', r.ok && r.usd === 3 && r.asset === 'USDG' && r.action === 'swap' && r.holds.length === 0 && r.assetOut === 'TSLA' && r.chain === 'robinhood', JSON.stringify(r));
-r = ex(oak, 'swap', { from: '0x5fC5360D0400a0Fd4F2aF552ADD042D716F1d168', to: 'ETH', amountIn: '2500000' });
+r = ex(oak, 'swap', { slippageBps: 50, from: '0x5fC5360D0400a0Fd4F2aF552ADD042D716F1d168', to: 'ETH', amountIn: '2500000' });
 check('Oak swap from the USDG contract address on Robinhood Chain: read as USDG, $2.50', r.ok && r.asset === 'USDG' && r.usd === 2.5, JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'ETH', to: 'USDG', amountIn: '1000000000000000000' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'ETH', to: 'USDG', amountIn: '1000000000000000000' });
 check('Oak swap from ETH (18 decimals): not read as 6-decimal units; held with its value unknown, the raw base units named', !r.ok && !r.refuse && r.amount === undefined && /1000000000000000000 base units of ETH/.test(r.reason) && r.usd === undefined, JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'DAI', to: 'USDG', amountIn: '5000000000000000000' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'DAI', to: 'USDG', amountIn: '5000000000000000000' });
 check('Oak swap from DAI (an 18-decimal stablecoin): not valued with 6 decimals (it would read $5 trillion); held, value unknown', !r.ok && !r.refuse && /base units of DAI/.test(r.reason) && r.usd === undefined, JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDC', to: 'TSLA', amountIn: '1250000' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDC', to: 'TSLA', amountIn: '1250000' });
 check('Oak swap from USDC (6 decimals): $1.25', r.ok && r.usd === 1.25, JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: 'q_1' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: 'q_1' });
 check('Oak swap with a quoteId: held (the quote may name another amount)', r.ok && r.holds.some((h) => /carries quoteId/.test(h)), JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA', quoteId: 'q_1' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', quoteId: 'q_1' });
 check('Oak swap with only a quoteId: no amount, held with its value unknown', !r.ok && !r.refuse && /carries no amount/.test(r.reason), JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA', amountIn: 'all' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: 'all' });
 check('Oak swap of "all": refused (not a plain base-unit number)', !r.ok && r.refuse === true, JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA', amountIn: '1.5' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '1.5' });
 check('Oak swap with a float amount: refused (base units are integers)', !r.ok && r.refuse === true, JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA', amountIn: '1000000', toAddress: '0x1111111111111111111111111111111111111111' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '1000000', toAddress: '0x1111111111111111111111111111111111111111' });
 check('Oak swap that names a destination address in another field: held, the address screened', r.ok && r.holds.some((h) => /names an address/.test(h)) && r.also?.includes('0x1111111111111111111111111111111111111111'), JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: { token: 'TSLA', recipient: '0x2222222222222222222222222222222222222222' }, amountIn: '1000000' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: { token: 'TSLA', recipient: '0x2222222222222222222222222222222222222222' }, amountIn: '1000000' });
 check('Oak swap whose `to` is an object (it could carry a recipient): refused, the address inside screened', !r.ok && r.refuse === true && /asset bought \(to\) is an object/.test(r.reason) && r.also?.includes('0x2222222222222222222222222222222222222222'), JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: 'TSLA then send to 0x2222222222222222222222222222222222222222', amountIn: '1000000' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: 'TSLA then send to 0x2222222222222222222222222222222222222222', amountIn: '1000000' });
 check('Oak swap whose `to` is neither a symbol nor one address: held, the address inside screened', r.ok && r.holds.some((h) => /neither a symbol nor one token address/.test(h)) && r.also?.includes('0x2222222222222222222222222222222222222222'), JSON.stringify(r));
-r = ex(oak, 'swap', { from: 'USDG', to: '0xDEAD00000000000000000000000000000000BEEF', amountIn: '1000000' });
+r = ex(oak, 'swap', { slippageBps: 50, from: 'USDG', to: '0xDEAD00000000000000000000000000000000BEEF', amountIn: '1000000' });
 check('Oak swap into a token by address: not a destination, but held (not on the owner\'s token list, red team R1 M2) and screened by the lists', r.ok && r.holds.length === 1 && /not on the owner's token list/.test(r.holds[0]) && r.also?.includes('0xdead00000000000000000000000000000000beef'), JSON.stringify(r));
 // Robinhood assumed schema
 const rha = assumed.tools;
@@ -204,37 +204,37 @@ c = await call('rhp__place_equity_order', { symbol: 'AAPL', side: 'buy', type: '
 check('the shipped Robinhood preset (no assumed schema): even a $1 order waits for the owner', c.j?.leeway === 'needs_approval' && /the owner's mapping says a human decides every call/.test(reasons(c)), c.text.slice(0, 300));
 
 // Oak: prepare under the limit, then execute
-c = await call('oak__swap', { from: 'USDG', to: 'TSLA', amountIn: '3000000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '3000000' });
 let prep = null; try { prep = JSON.parse(c.text); } catch { /* checked */ }
 e = ledger().at(-1);
 check('Oak swap of 3 USDG into TSLA: forwarded (prepared), recorded at $3 under upstream oak', prep?.prepared === true && e?.upstream === 'oak' && e?.mcpTool === 'swap' && e?.valueUsd === 3, c.text.slice(0, 300) + JSON.stringify(e));
 const L1 = ledger().length;
 c = await call('oak__oak_execute', { actionId: prep?.actionId });
 check('… oak_execute of that action ID is forwarded and signs it; nothing counted twice', /"executed":true/.test(c.text) && ledger().length === L1, c.text.slice(0, 200));
-c = await call('oak__swap', { from: 'USDG', to: 'TSLA', amountIn: '9000000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '9000000' });
 const idOak = c.j?.approval_id;
 check('Oak swap of 9 USDG (over $5 per trade): parked for the owner, nothing prepared', c.j?.leeway === 'needs_approval' && callsOf(OAK, 'swap').length === 1, c.text.slice(0, 300));
-c = await call('oak__swap', { from: 'ETH', to: 'USDG', amountIn: '1000000000000000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'ETH', to: 'USDG', amountIn: '1000000000000000' });
 check('Oak swap from ETH: waits for the owner with its value unknown (never shown as a wrong ETH amount)', c.j?.leeway === 'needs_approval' && /base units of ETH/.test(reasons(c) + JSON.stringify(c.j)) && callsOf(OAK, 'swap').length === 1, c.text.slice(0, 400));
-c = await call('oak__swap', { from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: 'q_9' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: 'q_9' });
 check('Oak swap with a quoteId: waits for the owner', c.j?.leeway === 'needs_approval' && /carries quoteId/.test(reasons(c)), c.text.slice(0, 300));
-c = await call('oak__swap', { from: 'USDG', to: '0xdead00000000000000000000000000000000beef', amountIn: '1000000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: '0xdead00000000000000000000000000000000beef', amountIn: '1000000' });
 check('Oak swap into a token address on the denylist: refused by name, nothing prepared', c.j?.leeway === 'blocked' && /0xdead00000000000000000000000000000000beef/i.test(c.text) && callsOf(OAK, 'swap').length === 1, c.text.slice(0, 300));
 c = await call('oak__send', { note: 'to 0x3333333333333333333333333333333333333333' });
 check('Oak send (hold): waits for the owner, nothing prepared', c.j?.leeway === 'needs_approval' && callsOf(OAK, 'send').length === 0, c.text.slice(0, 200));
 
 // one daily cap across Robinhood and Oak ($25): $3 + $9 + $3 spent
-c = await call('oak__swap', { from: 'USDG', to: 'NVDA', amountIn: '4500000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'NVDA', amountIn: '4500000' });
 const cr = await call('rh__place_crypto_order', { symbol: 'BTC', side: 'buy', type: 'market', dollar_amount: '4.5', ref_id: ref(6) });
 const spent = ledger().filter((x) => x.tool === 'mcp_upstream' && x.valueUsd).reduce((s, x) => s + x.valueUsd, 0);
 check('$4.50 more on Oak and $4.50 of crypto on Robinhood pass: $24 counted across both upstreams', !c.res.isError && cr.text === `${RH}/place_crypto_order ok` && spent === 24, `${spent} · ${c.text.slice(0, 80)} · ${cr.text.slice(0, 80)}`);
-c = await call('oak__swap', { from: 'USDG', to: 'TSLA', amountIn: '4000000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '4000000' });
 const cr2 = await call('rh__place_equity_order', { symbol: 'AAPL', side: 'buy', type: 'market', dollar_amount: '2', ref_id: ref(7) });
 check('the daily cap holds: $4 on Oak and $2 on Robinhood, each under the per-trade limit, both wait for the owner', c.j?.leeway === 'needs_approval' && /daily budget/i.test(reasons(c)) && cr2.j?.leeway === 'needs_approval' && /daily budget/i.test(reasons(cr2)) && callsOf(OAK, 'swap').length === 2 && callsOf(RH, 'place_equity_order').length === 2, `${reasons(c)} || ${reasons(cr2)}`);
 
 // the parked Oak swap: approved, prepared once, executed once
 o = cli(['approve', idOak]);
-c = await call('oak__swap', { from: 'USDG', to: 'TSLA', amountIn: '9000000' }, { 'leeway/approval_id': idOak });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '9000000' }, { 'leeway/approval_id': idOak });
 try { prep = JSON.parse(c.text); } catch { prep = null; }
 const cx = await call('oak__oak_execute', { actionId: prep?.actionId });
 const cx2 = await call('oak__oak_execute', { actionId: prep?.actionId });

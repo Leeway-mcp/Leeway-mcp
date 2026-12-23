@@ -3,7 +3,7 @@
     "Example mapping for `leeway-mcp upstream add robinhood --mapping <this file> ...`. It is the robinhood-trading-mcp preset with two tools mapped as spend.",
     "ASSUMED SCHEMA: Robinhood does not publish the input schemas of place_equity_order or place_crypto_order. This file assumes a dollar-based order carries its USD amount in `dollar_amount` and a share or coin order its size in `quantity`. Check the live schema first (`leeway-mcp upstream test robinhood --json`) and change the field names to match before you rely on it.",
     "A dollar-based order is valued at dollar_amount (USD 1:1) and decided against your limits. An order that carries quantity (shares or coins), with or without a dollar amount, waits for you: the mapping cannot value it. Sells are counted like buys (conservative).",
-    "If the live schema does not declare dollar_amount, quantity or symbol, `upstream add` prints an ERROR naming the field, exits with status 1 and does not pin that tool: every order waits for you until you rename the field here and add it again with --replace.",
+    "If the live schema does not declare dollar_amount, quantity or symbol, `upstream add` prints an ERROR naming the field, exits with status 1 and does not pin that tool: every order waits for you until you rename the field here and add it again with --replace. So does a size field the live schema declares and this mapping does not read (fractional_shares, notional, ...): add it to hold_if_present.",
     "The assumed schema also has account_number, which this mapping does not read: if Robinhood lets an order name another of your accounts than the agentic one, an agent could trade there (still within Leeway's limits)."
   ],
   "unmapped": "deny",

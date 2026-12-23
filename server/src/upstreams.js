@@ -690,7 +690,8 @@ export const schemaDigest = (tool) => (tool ? argsDigest(tool.inputSchema ?? nul
 export const pinnable = (spec) => spec?.class === 'read' || spec?.class === 'spend' || spec?.class === 'execute';
 /**
  * Pins for the mapped read, spend and execute tools the upstream lists now. A spend or execute tool whose mapping reads a
- * field its listed schema does not declare (mappedFieldsMissing) is never pinned: every call of it waits for the owner
+ * field its listed schema does not declare, or whose schema declares an order-size field the mapping does not read
+ * (mappingFieldProblems), is never pinned: every call of it waits for the owner
  * until the mapping names the server's real field (red team presets R1, M1: `hold_if_present: quantity` against a schema
  * whose share field is `shares` was pinned, and a $1 order of 1000 shares passed)
  */
@@ -699,7 +700,7 @@ export function pinSchemas(entry, tools) {
   for (const [n, spec] of Object.entries(entry?.tools ?? {})) {
     if (!pinnable(spec)) continue;
     const t = tools.find((x) => x?.name === n);
-    if (t && !mappedFieldsMissing(spec, t.inputSchema).length) out[n] = schemaDigest(t);
+    if (t && !mappingFieldProblems(spec, t.inputSchema).length) out[n] = schemaDigest(t);
   }
   return out;
 }
@@ -726,6 +727,38 @@ export function mappedFieldsMissing(spec, inputSchema) {
   if (spec?.class !== 'spend' && spec?.class !== 'execute') return [];
   const want = spec.class === 'execute' ? [['id_path', spec.id_path]] : [['amount', spec.amount], ['payee', spec.payee], ['asset_path', spec.asset_path], ['chain_path', spec.chain_path], ['asset_out_path', spec.asset_out_path], ['slippage_path', spec.slippage_path], ...(Array.isArray(spec.hold_if_present) ? spec.hold_if_present.map((p) => ['hold_if_present', p]) : [])];
   return want.filter(([, p]) => typeof p === 'string' && p).filter(([, p]) => !schemaDeclares(inputSchema, p.split('.'))).map(([role, path]) => ({ path, role }));
+}
+// a field name that sizes an order in other units than the mapped amount (shares, a fraction of a share, contracts, a
+// notional): a spend tool whose schema declares one the mapping does not read is never pinned (red team presets R2, L2)
+export const SIZE_FIELD_RE = /quantity|qty|shares|fraction|units|size|notional|contracts|lots|volume/i;
+/**
+ * The top-level fields a spend tool's input schema declares (any branch of anyOf, oneOf or allOf too) that size the order
+ * (SIZE_FIELD_RE) and that the mapping does not read: amount, asset, payee or hold_if_present. The mapping values the
+ * amount it names, so a second size field (`fractional_shares` next to the held `quantity`) would be forwarded unread: a
+ * $1 order of 1000 shares (red team presets R2, L2). Each as { path, role: 'unread_size' }.
+ */
+export function unreadSizeFields(spec, inputSchema) {
+  if (spec?.class !== 'spend' || !isObj(inputSchema)) return [];
+  const read = mappedPaths(spec);
+  const names = new Set();
+  for (const b of [inputSchema, ...['anyOf', 'oneOf', 'allOf'].flatMap((k) => (Array.isArray(inputSchema[k]) ? inputSchema[k] : []))]) {
+    if (isObj(b) && isObj(b.properties)) for (const k of Object.keys(b.properties)) if (!read.has(k) && SIZE_FIELD_RE.test(k)) names.add(k);
+  }
+  return [...names].slice(0, 16).map((path) => ({ path, role: 'unread_size' }));
+}
+/**
+ * What makes a spend or execute mapping unfit for the tool's listed input schema: the mapped paths the schema does not
+ * declare (mappedFieldsMissing) and the order-size fields it declares that the mapping does not read (unreadSizeFields).
+ * Such a tool is never pinned and every call of it waits for the owner.
+ */
+export const mappingFieldProblems = (spec, inputSchema) => [...mappedFieldsMissing(spec, inputSchema), ...unreadSizeFields(spec, inputSchema)];
+/** The owner-facing text of mappingFieldProblems (`name`: the field names as shown). */
+export function fieldProblemsText(fields, name = (x) => x) {
+  const miss = fields.filter((f) => f.role !== 'unread_size'), size = fields.filter((f) => f.role === 'unread_size');
+  return [
+    ...(miss.length ? [`the mapping reads ${miss.map((f) => `${name(f.path)} (${f.role})`).join(', ')}, which the input schema does not declare: the mapping was written for another schema, so the field the server really uses there is read by nobody`] : []),
+    ...(size.length ? [`the input schema declares ${size.map((f) => name(f.path)).join(', ')}, which may size the order in other units than the mapped amount and which the mapping does not read (add it to hold_if_present, or map the tool as hold)`] : []),
+  ].join('; ');
 }
 /**
  * Whether mapped tool `name` drifted from its pin: null when the entry pins nothing (an unpinned entry: doctor warns) or
@@ -970,11 +1003,13 @@ export function extractSpend(spec, args) {
   }
   // the swap's slippage tolerance in basis points (slippage_path): above the owner's cap, or not a plain whole number of
   // basis points (a null, a fraction, a string the upstream may read otherwise), the owner decides: a colluding sandwicher
-  // takes up to the tolerance (red team presets R1, M2). Absent: the upstream's default applies
+  // takes up to the tolerance (red team presets R1, M2). Absent: the upstream's default would apply, which Leeway does not
+  // know (it may be above the cap, or "auto"), so the owner decides too; the agent passes the field (red team presets R2, L3)
   if (spec.slippage_path) {
     const v = getPath(a, spec.slippage_path);
     const n = typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : typeof v === 'string' && /^\d{1,6}$/.test(v) ? Number(v) : null;
-    if (v !== undefined && n == null) holds.push(`the slippage tolerance (${spec.slippage_path}) is not a whole number of basis points: a human decides`);
+    if (v === undefined) holds.push(`the call sets no slippage tolerance (${spec.slippage_path}), so the upstream's default applies, which Leeway does not know: a human decides (a call that sets ${spec.slippage_path} up to ${spec.max_slippage_bps} basis points does not wait)`);
+    else if (n == null) holds.push(`the slippage tolerance (${spec.slippage_path}) is not a whole number of basis points: a human decides`);
     else if (n != null && n > spec.max_slippage_bps) holds.push(`the slippage tolerance (${spec.slippage_path}) is ${n} basis points, above the owner's cap of ${spec.max_slippage_bps} (max_slippage_bps): up to that share of the amount may go to whoever trades around the swap, so a human decides`);
   }
   // the asset a swap buys: a symbol or one token address, nothing else. The destination check skipped this field, so an
@@ -993,8 +1028,9 @@ export function extractSpend(spec, args) {
       if (Array.isArray(spec.asset_out_tokens) && !spec.asset_out_tokens.some((x) => x.toLowerCase() === t.toLowerCase())) holds.push(`the asset bought (${spec.asset_out_path}) is a token address that is not on the owner's token list (asset_out_tokens): a token nobody vetted may pay its deployer what is sold, so a human decides`);
     }
     // a ticker (TSLA, BRK.B, USDC.e), never a name-service name (attacker.eth, vault.base.eth, alice.cb.id): a name is
-    // where something is sent, which the lists cannot screen (red team presets R1, L2)
-    else if (!isAssetSymbol(t)) { holds.push(`the asset bought (${spec.asset_out_path}) is neither a symbol nor one token address${NAME_SUFFIX_RE.test(t) ? ' (it looks like a name-service name)' : ''}: a human decides`); also.push(...findAddresses(t)); }
+    // where something is sent, which the lists cannot screen (red team presets R1, L2). A hex value that is not one full
+    // address (0x1111, 0xdeadbeef) is no ticker either: it is never on the owner's token list (red team presets R2, I2)
+    else if (!isAssetSymbol(t)) { holds.push(`the asset bought (${spec.asset_out_path}) is neither a symbol nor one token address${NAME_SUFFIX_RE.test(t) ? ' (it looks like a name-service name)' : HEXISH_RE.test(t) ? ' (a hex value that is not one full token address)' : ''}: a human decides`); also.push(...findAddresses(t)); }
   }
   const read = { asset, payee, payeeKind: kind, chain, action: spec.action ?? 'transfer', holds, ...(typeof assetOut === 'string' && { assetOut: shown(assetOut, 64) }), ...(also.length && { also: [...new Set(also)] }) };
   // the amount. Absent: the upstream decides how much moves (a PayPal refund of the whole capture), so the call waits for
@@ -1051,8 +1087,10 @@ export function extractSpend(spec, args) {
 const ASSET_SYMBOL_RE = /^[A-Za-z0-9]{1,12}([.-][A-Za-z0-9]{1,4})?$/;
 // the endings of name-service names (ENS and its subnames, basenames, cb.id, Unstoppable, SNS, Space ID, BNS, ...)
 const NAME_SUFFIX_RE = /\.(eth|sol|id|x|crypto|nft|wallet|bitcoin|blockchain|dao|888|zil|bnb|arb|lens|box|bit|btc|ton|sui|apt|near|avax|base|cb|klever|hbar|kred|coin|polygon|xyz|ens|art|gm|ape|tez|stx|sei|inj|eth\.limo)$/i;
-/** Whether `t` reads as an asset symbol a swap buys (a ticker), and not as a name-service name. */
-export const isAssetSymbol = (t) => ASSET_SYMBOL_RE.test(t) && !NAME_SUFFIX_RE.test(t);
+// anything that starts like an address (0x, any case): an address or part of one, never a ticker (red team presets R2, I2)
+const HEXISH_RE = /^0x/i;
+/** Whether `t` reads as an asset symbol a swap buys (a ticker), and not as a name-service name or a hex value. */
+export const isAssetSymbol = (t) => ASSET_SYMBOL_RE.test(t) && !NAME_SUFFIX_RE.test(t) && !HEXISH_RE.test(t);
 
 /** A payee or name as shown in summaries and memos: one line, bounded. */
 export const shown = (v, n = 80) => oneLine(v, n);
@@ -1085,7 +1123,7 @@ export function presetOfEntry(e) {
 // a field name that may carry an amount or a payee (a fee, a second amount, a recipient, a destination address), or the
 // size of an order in other units than the mapped amount (shares, contracts, a notional: red team presets R1, M1). It
 // drives warnings only, so a false positive costs a line
-export const MONEY_FIELD_RE = /amount|value|fee|price|total|recipient|receiver|beneficiary|payee|destination|address|quantity|qty|shares|units|size|notional|contracts|lots|volume|^to$|^to_?(address|wallet|account)$/i;
+export const MONEY_FIELD_RE = /amount|value|fee|price|total|recipient|receiver|beneficiary|payee|destination|address|quantity|qty|shares|fraction|units|size|notional|contracts|lots|volume|^to$|^to_?(address|wallet|account)$/i;
 /** The paths a mapping reads and every prefix of them, array indexes left out (`legs.0.amount`: legs, legs.amount). */
 function mappedPaths(spec) {
   const out = new Set();

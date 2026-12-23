@@ -2992,6 +2992,41 @@ function radarLayer(r, { now = Date.now() } = {}) {
 }
 
 /**
+ * An action decided (and counted) before, signed now: the MCP gateway's `execute` tools sign what a prepare call the
+ * policy decided returned (red team presets R2, M1). The owner's brakes are read again, as a call of the decided
+ * counterparty that moves no new value: the agent registry (an agent disabled since: deny), the denylist and the
+ * screening lists, the policy file, the spend radar pause, a ledger that cannot be trusted (spending stops), and a day's
+ * spend above the daily limit as it is now (a limit lowered since; `daily` false skips it for an action the owner approved
+ * one by one, which may itself be what took the day over the limit). Two rules are not applied again, since the action
+ * was counted when it was decided: the allowlist's park of a call that moves no value, and the velocity limits.
+ * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[]}}
+ */
+export function recheckDecided({ counterparty = '', parties = [], action = null, agent = null, daily = true, now = Date.now() } = {}) {
+  const kinds = [];
+  const args = { valueUsd: 0, recipient: counterparty, parties: Array.isArray(parties) ? parties : [], action, agent, now, grants: false, sessions: false, kindsOut: kinds };
+  let r = evaluateEnv({ ...args, recipientStatus: docUsesRecipient(policyFile.doc) });
+  if (r.decision === 'needs_approval') {
+    const waived = new Set(kinds.filter((x) => x.kind === 'allowlist' || x.kind === 'velocity').map((x) => x.reason));
+    if (r.reasons.length && r.reasons.every((x) => waived.has(x))) r = { ...r, decision: 'allow', reasons: ['within all limits'] };
+  }
+  r = radarLayer(policyLayer(r, args), args);
+  if (r.decision !== 'allow') return { decision: r.decision, reasons: r.reasons };
+  const c = readLog();
+  const distrust = ledgerDistrust(c);
+  if (distrust) return { decision: 'deny', reasons: [distrust] };
+  if (!daily) return { decision: 'allow', reasons: r.reasons };
+  const claims = readClaims(now);
+  const g = stateSeen(c, now, claims);
+  if (!fitsBudget(g.spentUsd, 0, policy.dailyLimitUsd)) return { decision: 'needs_approval', reasons: [`today's spend ($${usdShown(g.spentUsd)}) is above the daily limit of $${policy.dailyLimitUsd}`] };
+  const ag = agent == null || agent === '' ? null : resolveAgent(String(agent));
+  if (ag?.limits) {
+    const la = stateSeen(c, now, claims, String(agent));
+    if (!fitsBudget(la.spentUsd, 0, ag.limits.dailyLimitUsd)) return { decision: 'needs_approval', reasons: [`agent ${agent}: today's spend ($${usdShown(la.spentUsd)}) is above its daily limit of $${ag.limits.dailyLimitUsd}`] };
+  }
+  return { decision: 'allow', reasons: r.reasons };
+}
+
+/**
  * The policy file as the final, restricting layer: matching rules can turn allow into needs_approval or deny, and
  * needs_approval into deny, never the other way. A tightened decision loses any grant or session coverage. Every
  * decision carries the action context (`action`, so reserveSpend re-evaluates the same action) and, with a policy file,

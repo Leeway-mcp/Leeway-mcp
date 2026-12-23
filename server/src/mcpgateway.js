@@ -30,7 +30,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ListToolsRequestSchema, CallToolRequestSchema, CallToolResultSchema, ToolListChangedNotificationSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { ownerTrustNow, ownerNoticeText, onProbation } from './probation.js';
-import { addressesIn, undocumentedArgs, classify, schemaDrift, pinSchemas, pinnable, schemaDigest, extractSpend, argsDigest, canonicalJson, exposedName, splitName, shown, TOOL_NAME_RE, STABLES, unreadFields, presetOfEntry, entryHash, mappedFieldsMissing, getPath, ACTION_ID_RE, EXECUTE_TTL_DEFAULT_SEC } from './upstreams.js';
+import { addressesIn, undocumentedArgs, classify, schemaDrift, pinSchemas, pinnable, schemaDigest, extractSpend, argsDigest, canonicalJson, exposedName, splitName, shown, TOOL_NAME_RE, STABLES, unreadFields, presetOfEntry, entryHash, mappedFieldsMissing, mappingFieldProblems, fieldProblemsText, getPath, ACTION_ID_RE, EXECUTE_TTL_DEFAULT_SEC } from './upstreams.js';
 import { printable } from './teamlog.js';
 
 export const META_APPROVAL = 'leeway/approval_id';
@@ -170,20 +170,30 @@ export class ActionIds {
     x.used = true;
     return { ok: true, decision: x };
   }
+  /** What take would answer now, without taking the ID: the brakes are read before an ID is used (red team presets R2, M1). */
+  peek(upstream, tool, id) {
+    const x = this.m.get(ActionIds.key(upstream, tool, id));
+    if (!x) return { ok: false, why: 'unknown' };
+    if (x.used) return { ok: false, why: 'used', decision: x };
+    if (x.expires <= this.now()) return { ok: false, why: 'expired', decision: x };
+    return { ok: true, decision: x };
+  }
   /** Gives back an ID whose execute call was never written to the upstream (not connected). */
   restore(upstream, tool, id) { const x = this.m.get(ActionIds.key(upstream, tool, id)); if (x) x.used = false; }
 }
 /**
- * The action ID a prepare answer names at `path` (its structuredContent, or a JSON object in a text block), or null when
- * none or more than one distinct ID is named there (an answer that names two is not one the gateway can bind).
+ * The action ID a prepare answer names at `path` (its structuredContent, or a JSON object as its first content block), or
+ * null when none or more than one distinct ID is named there (an answer that names two is not one the gateway can bind).
+ * Only the first block is read: a later block may echo text the agent wrote, or name another pending action (red team
+ * presets R2, I1)
  */
 export function resultActionId(result, path) {
   if (!result || typeof result !== 'object' || result.isError) return null;
   const objs = [];
   const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
   if (isObj(result.structuredContent)) objs.push(result.structuredContent);
-  for (const c of Array.isArray(result.content) ? result.content.slice(0, 16) : []) {
-    if (c?.type !== 'text' || typeof c.text !== 'string' || c.text.length > 65536) continue;
+  const c = Array.isArray(result.content) ? result.content[0] : null;
+  if (c?.type === 'text' && typeof c.text === 'string' && c.text.length <= 65536) {
     try { const j = JSON.parse(c.text); if (isObj(j)) objs.push(j); } catch { /* not JSON */ }
   }
   const ids = new Set();
@@ -198,6 +208,23 @@ export function executeArgsProblem(spec, args) {
   const other = keys.filter((x) => x !== spec.id_path);
   if (other.length) return `the call carries other arguments than ${spec.id_path} (${other.slice(0, 5).map((x) => shown(x, 40)).join(', ')}${other.length > 5 ? ', …' : ''}): what the upstream does with them is unknown`;
   return null;
+}
+/**
+ * Why execute tool `tool` of `entry`, as the upstream lists it now (`listed`), is not one the gateway may forward on its
+ * own, or null. Its schema must declare the mapped id_path; an entry with no pinned schemas (`--no-pin`) must list a schema
+ * that declares that field and no other, since nobody checked what the other fields (and their defaults) do. A server
+ * whose execute takes another field would get no ID and might sign whatever it picks (red team presets R2, L1).
+ */
+export function executeSchemaProblem(entry, tool, spec, listed) {
+  if (!listed) return `the upstream does not list ${shown(tool, 64)} now`;
+  if (mappedFieldsMissing(spec, listed.inputSchema).length) return `its input schema does not declare ${shown(spec.id_path, 60)} (id_path), so the action ID would not reach the upstream`;
+  if (entry?.schemas) return null; // pinned: the schema matches the one the owner pinned (classify: drift)
+  const sc = listed.inputSchema;
+  const props = sc && typeof sc === 'object' && sc.properties && typeof sc.properties === 'object' && !Array.isArray(sc.properties) ? Object.keys(sc.properties) : [];
+  const branches = ['anyOf', 'oneOf', 'allOf', 'patternProperties', 'dependentSchemas', 'if', '$ref'].filter((x) => sc && Object.hasOwn(sc, x));
+  if (props.length === 1 && props[0] === spec.id_path && !branches.length) return null;
+  const other = props.filter((x) => x !== spec.id_path);
+  return `the entry's input schemas are not pinned (--no-pin) and ${shown(tool, 64)} declares ${other.length ? `other fields than ${shown(spec.id_path, 60)} (${other.slice(0, 5).map((x) => shown(x, 40)).join(', ')}${other.length > 5 ? ', …' : ''})` : `its fields in a form Leeway does not read (${branches.join(', ')})`}: what the upstream does with them is unknown`;
 }
 
 /** The counterparty of a call with no payee in the mapping: a reserved name (RFC 2606) that can be listed, never a real host. */
@@ -311,6 +338,15 @@ export async function createGateway({ upstreams, agent = null, env = process.env
   const access = (entry) => agentAccess(agent, entry);
   const who = agent?.id ? `agent ${agent.id}` : 'this server';
   const actionIds = deps?.actionIds ?? new ActionIds();
+  // why an action decided before may not be signed without the owner now, or null: the policy decided again for its
+  // counterparty, moving no new value (policy.js recheckDecided; it was counted when decided)
+  const brakesNow = (d) => {
+    const q = { counterparty: d.counterparty ?? '', parties: Array.isArray(d.parties) ? d.parties : [], action: d.action ?? null };
+    const r = typeof P.recheckDecided === 'function' ? P.recheckDecided({ ...q, agent: agent?.bindId ?? null, daily: !d.approval }) : cx.evaluate({ valueUsd: 0, recipient: q.counterparty, parties: q.parties, grants: false });
+    if (r?.decision === 'allow') return null;
+    const why = (Array.isArray(r?.reasons) ? r.reasons : []).slice(0, 3).map((x) => shown(x, 240)).join('; ') || 'the policy does not allow it now';
+    return `the owner's brakes changed since ${d.tool ?? 'its prepare call'} was decided (${why})`;
+  };
 
   // tools/list: every connected upstream's tools, namespaced; an upstream that is down is tried again here. In
   // multi-agent mode (and with a read-only profile) only what this agent may call is offered
@@ -433,10 +469,16 @@ export async function createGateway({ upstreams, agent = null, env = process.env
     // the call's only argument: forwarded, once. Anything else is decided below like a hold, the reason named
     let execWhy = null;
     if (k.class === 'execute') {
-      const bad = k.drift ? `its input schema ${k.drift.current && !k.drift.pinned ? 'is not pinned' : 'changed since the owner pinned it'}` : executeArgsProblem(k.spec, args);
+      const bad = k.drift ? `its input schema ${k.drift.current && !k.drift.pinned ? 'is not pinned' : 'changed since the owner pinned it'}` : executeArgsProblem(k.spec, args) ?? executeSchemaProblem(conn.entry, tool, k.spec, listed);
+      const id = bad ? null : args[k.spec.id_path];
+      const seen = bad ? null : actionIds.peek(conn.name, tool, id);
+      // the owner's brakes as they are now (red team presets R2, M1): a radar pause, an agent disabled, a policy-file rule or
+      // a list entry added, a ledger that stops spending, since the prepare was decided. Read before the ID is taken (no
+      // await in between): a call that falls through to the decision below keeps its ID unused
+      const brakes = seen?.ok ? brakesNow(seen.decision) : null;
       if (bad) execWhy = bad;
+      else if (brakes) execWhy = brakes;
       else {
-        const id = args[k.spec.id_path];
         const t = actionIds.take(conn.name, tool, id);
         if (t.ok) {
           try {
@@ -524,8 +566,9 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       }
       // the mapping reads a field the listed schema does not declare: written for another schema, so the server's own field
       // for it (a share quantity, a slippage) is read by nobody (red team presets R1, M1)
-      const missing = mappedFieldsMissing(k.spec, listed?.inputSchema);
-      if (missing.length) forced.push(`${conn.name}/${tool}: the owner's mapping reads ${missing.map((m) => `${shown(m.path, 60)} (${m.role})`).join(', ')}, which the tool's input schema does not declare: the mapping was written for another schema, so the field the server really uses there is read by nobody; a human decides each call until the mapping is fixed`);
+      // the schema declares an order-size field the mapping does not read (red team presets R2, L2)
+      const missing = mappingFieldProblems(k.spec, listed?.inputSchema);
+      if (missing.length) forced.push(`${conn.name}/${tool}: ${fieldProblemsText(missing, (x) => shown(x, 60))}; a human decides each call until the mapping is fixed`);
       if (k.drift) forced.push(`${conn.name}/${tool}: ${k.drift.current && !k.drift.pinned ? 'its input schema is not pinned (it was not listed when the entry was pinned, or `presets apply` left it unpinned because it declares fields the preset does not document)' : `its input schema changed since the owner pinned it (${k.drift.current ? 'the upstream lists a different schema' : 'the upstream no longer lists this tool'})`}; a human decides each call until the owner re-pins it (leeway-mcp upstream test ${conn.name} --accept-schema)`);
       // arguments the (pinned) input schema does not declare: the mapping never read them, the upstream may act on them
       else {
@@ -642,7 +685,7 @@ export async function createGateway({ upstreams, agent = null, env = process.env
       for (const [et, es] of Object.entries(conn.entry.tools ?? {})) {
         if (es?.class !== 'execute' || !Array.isArray(es.issued_by) || !es.issued_by.includes(tool)) continue;
         const id = resultActionId(result, es.result_id_path);
-        if (id) { actionIds.issue(conn.name, et, id, { tool, argsSha256: digest, decidedBy: g.approvedBy ?? 'policy', approval: g.approval ?? null }, es.ttl_sec ?? EXECUTE_TTL_DEFAULT_SEC); log(`${tag}: its action may be signed once by ${et}`); }
+        if (id) { actionIds.issue(conn.name, et, id, { tool, argsSha256: digest, decidedBy: g.approvedBy ?? 'policy', approval: g.approval ?? null, counterparty, parties, action }, es.ttl_sec ?? EXECUTE_TTL_DEFAULT_SEC); log(`${tag}: its action may be signed once by ${et}`); }
         else log(`${tag}: its answer names no single action ID at ${es.result_id_path}: ${et} of it will wait for the owner`);
       }
     }
@@ -694,13 +737,19 @@ export async function testUpstream(entry, { env = process.env } = {}) {
       // owner); 'used' for a preset entry with no pinned schemas (--no-pin: a call that sets one of them waits, N3)
       if (fields.length) unread[n] = { fields, documented: Boolean(documented), held: !documented ? false : !entry.schemas ? 'used' : !Object.hasOwn(entry.schemas, n) ? 'all' : false };
     }
-    // spend and execute tools whose mapping reads a field the listed schema does not declare: never pinned, every call held
-    // (red team presets R1, M1)
+    // spend and execute tools whose mapping reads a field the listed schema does not declare, or whose schema declares an
+    // order-size field the mapping does not read: never pinned, every call held (red team presets R1, M1; R2, L2)
     const missingFields = {};
     for (const [n, sp] of Object.entries(entry.tools ?? {})) {
       const t = sp?.class === 'spend' || sp?.class === 'execute' ? c.tools.find((x) => x.name === n) : null;
-      const m = t ? mappedFieldsMissing(sp, t.inputSchema) : [];
+      const m = t ? mappingFieldProblems(sp, t.inputSchema) : [];
       if (m.length) missingFields[n] = { fields: m, declared: Object.keys(t.inputSchema?.properties ?? {}).slice(0, 24).map(toolNameShown) };
+      // a size field named in the ERROR is not named again in the note on unread fields
+      const sized = new Set(m.filter((f) => f.role === 'unread_size').map((f) => toolNameShown(f.path)));
+      if (sized.size && unread[n] && !unread[n].documented) {
+        unread[n].fields = unread[n].fields.filter((f) => !sized.has(f));
+        if (!unread[n].fields.length) delete unread[n];
+      }
     }
     return { ok: true, tools, missing, drifted, pinned: Boolean(entry.schemas), pins: pinSchemas(entry, c.tools), unread, missingFields, ...(preset && { preset: preset.name }), stderr: c.stderrTail };
   } catch (e) {

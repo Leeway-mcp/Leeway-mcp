@@ -44,25 +44,26 @@ k = U.classify({ name: 'x', command: 'node', trust_read_only_hint: true, tools: 
 check('… trust_read_only_hint still counts where unmapped is hold (the default)', k.class === 'read' && k.via === 'annotation', JSON.stringify(k));
 
 /* ---------------- asset_out_path (F-L2, F-M2, F-L3) ---------------- */
-let r = X(oak.swap, { from: 'USDG', to: 'attacker.eth', amountIn: '4000000' });
+let r = X(oak.swap, { slippageBps: 50, from: 'USDG', to: 'attacker.eth', amountIn: '4000000' });
 check('F-L2 fixed: asset_out `to: "attacker.eth"` (an ENS name) is not a symbol: held', r.ok && has(r, /neither a symbol nor one token address \(it looks like a name-service name\)/), JSON.stringify(r));
-r = X(oak.swap, { from: 'USDG', to: 'vault.base.eth', amountIn: '4000000' });
+r = X(oak.swap, { slippageBps: 50, from: 'USDG', to: 'vault.base.eth', amountIn: '4000000' });
 check('F-L2 fixed: `to: "vault.base.eth"` likewise held', r.ok && has(r, /neither a symbol nor one token address/), JSON.stringify(r));
 const names = ['alice.cb.id', 'bob.sol', 'carol.x', 'dave.crypto', 'erin.btc'];
-check('F-L2 fixed: other name-service names (cb.id, .sol, .x, .crypto, .btc) held too', names.every((t) => has(X(oak.swap, { from: 'USDG', to: t, amountIn: '1000000' }), /neither a symbol/)), names.map((t) => `${t}:${X(oak.swap, { from: 'USDG', to: t, amountIn: '1000000' }).holds.length}`).join(' '));
+check('F-L2 fixed: other name-service names (cb.id, .sol, .x, .crypto, .btc) held too', names.every((t) => has(X(oak.swap, { slippageBps: 50, from: 'USDG', to: t, amountIn: '1000000' }), /neither a symbol/)), names.map((t) => `${t}:${X(oak.swap, { slippageBps: 50, from: 'USDG', to: t, amountIn: '1000000' }).holds.length}`).join(' '));
 const tickers = ['TSLA', 'BRK.B', 'USDC.e', 'BTC-USD', 'ETH'];
-check('… tickers still read as symbols (TSLA, BRK.B, USDC.e, BTC-USD, ETH): nothing held', tickers.every((t) => { const x = X(oak.swap, { from: 'USDG', to: t, amountIn: '1000000' }); return x.ok && x.holds.length === 0; }), tickers.map((t) => JSON.stringify(X(oak.swap, { from: 'USDG', to: t, amountIn: '1000000' }).holds)).join(' '));
+check('… tickers still read as symbols (TSLA, BRK.B, USDC.e, BTC-USD, ETH): nothing held', tickers.every((t) => { const x = X(oak.swap, { slippageBps: 50, from: 'USDG', to: t, amountIn: '1000000' }); return x.ok && x.holds.length === 0; }), tickers.map((t) => JSON.stringify(X(oak.swap, { slippageBps: 50, from: 'USDG', to: t, amountIn: '1000000' }).holds)).join(' '));
 r = X(oak.swap, { from: 'USDG', to: A1, amountIn: '4000000', slippageBps: 10000 });
 check('F-M2 fixed: a $4 swap into an arbitrary token address with 100% slippage tolerance: held, both reasons named (preset defaults: empty token list, 100 bps cap)', r.ok && r.usd === 4 && has(r, /slippage tolerance \(slippageBps\) is 10000 basis points, above the owner's cap of 100/) && has(r, /token address that is not on the owner's token list/), JSON.stringify(r.holds));
-r = X(oak.swap, { from: 'USDG', to: A1, amountIn: '4000000' });
+r = X(oak.swap, { slippageBps: 50, from: 'USDG', to: A1, amountIn: '4000000' });
 check('F-M2 fixed: a token address bought, no slippage: held (not on the owner\'s list), the address still screened', r.ok && r.holds.length === 1 && has(r, /not on the owner's token list/) && r.also?.includes(A1), JSON.stringify(r));
-r = X({ ...oak.swap, asset_out_tokens: ['0x1111111111111111111111111111111111111111'] }, { from: 'USDG', to: '0x1111111111111111111111111111111111111111'.toUpperCase().replace('0X', '0x'), amountIn: '4000000' });
+r = X({ ...oak.swap, asset_out_tokens: ['0x1111111111111111111111111111111111111111'] }, { slippageBps: 50, from: 'USDG', to: '0x1111111111111111111111111111111111111111'.toUpperCase().replace('0X', '0x'), amountIn: '4000000' });
 check('F-M2: a token address on the owner\'s list (asset_out_tokens, any case) passes', r.ok && r.holds.length === 0, JSON.stringify(r.holds));
 const { asset_out_tokens: _unused, ...noList } = oak.swap;
-r = X(noList, { from: 'USDG', to: A1, amountIn: '4000000' });
+r = X(noList, { slippageBps: 50, from: 'USDG', to: A1, amountIn: '4000000' });
 check('F-M2: without asset_out_tokens (the owner relaxed it) a token address passes, screened only', r.ok && r.holds.length === 0 && r.also?.includes(A1), JSON.stringify(r.holds));
 const slip = (v) => X(oak.swap, { from: 'USDG', to: 'TSLA', amountIn: '4000000', ...(v !== undefined && { slippageBps: v }) });
-check('F-M2: slippage at or under the cap (none, 0, 50, 100, "50") passes', [undefined, 0, 50, 100, '50'].every((v) => slip(v).ok && slip(v).holds.length === 0), [undefined, 0, 50, 100, '50'].map((v) => JSON.stringify(slip(v).holds)).join(' '));
+check('F-M2: slippage at or under the cap (0, 50, 100, "50") passes', [0, 50, 100, '50'].every((v) => slip(v).ok && slip(v).holds.length === 0), [0, 50, 100, '50'].map((v) => JSON.stringify(slip(v).holds)).join(' '));
+check('F-M2 (red team R2, L3): a swap that sets no slippage waits for the owner (the upstream default is unknown)', has(slip(undefined), /sets no slippage tolerance/), JSON.stringify(slip(undefined).holds));
 check('F-M2: slippage over the cap (101, "300", 10000) or not a whole number of bps (null, 1.5, -1, "1%", [50]) waits for the owner', [101, '300', 10000].every((v) => has(slip(v), /above the owner's cap of 100/)) && [null, 1.5, -1, '1%', [50]].every((v) => has(slip(v), /not a whole number of basis points/)), [101, '300', 10000, null, 1.5, -1, '1%', [50]].map((v) => JSON.stringify(slip(v).holds ?? slip(v).reason)).join(' '));
 const specIdx = { class: 'spend', amount: 'amountIn', unit: 'atomic', decimals: 6, asset: 'USDC', chain: 'base', action: 'swap', asset_out_path: 'route.0' };
 r = X(specIdx, { amountIn: '4000000', route: { 0: A1 } });
@@ -75,18 +76,18 @@ check('F-L3 fixed: asset_out_path through an array of two legs: refused (the map
 r = X({ ...specIdx, asset_out_path: 'route.token' }, { amountIn: '4000000', route: 'TSLA' });
 check('F-L3 fixed: asset_out_path inside a string (route.token, route a string): refused', !r.ok && r.refuse === true && /route is a string, not an object or array/.test(r.reason), JSON.stringify(r));
 for (const [lbl, to] of [['0X upper-case prefix', '0XDEAD00000000000000000000000000000000BEEF'], ['40 hex no 0x', 'dead00000000000000000000000000000000beef'], ['32-byte padded', '0x000000000000000000000000dead00000000000000000000000000000000beef'], ['CAIP-10', 'eip155:4663:0xdead00000000000000000000000000000000beef'], ['zero-width inside', '0xdead0000\u200b0000000000000000000000000000beef'], ['fullwidth', '０ｘdead00000000000000000000000000000000beef']]) {
-  r = X(oak.swap, { from: 'USDG', to, amountIn: '1000000' });
+  r = X(oak.swap, { slippageBps: 50, from: 'USDG', to, amountIn: '1000000' });
   check(`HOLDS: asset_out ${lbl}: the denylisted address is found for screening`, (r.also ?? []).includes('0xdead00000000000000000000000000000000beef'), JSON.stringify(r).slice(0, 200));
 }
-r = X(oak.swap, { from: 'USDG', to: ['TSLA', A1], amountIn: '1000000' });
+r = X(oak.swap, { slippageBps: 50, from: 'USDG', to: ['TSLA', A1], amountIn: '1000000' });
 check('HOLDS: asset_out as an array: refused, the address screened', !r.ok && r.refuse && r.also?.includes(A1));
 
 /* ---------------- hold_if_present (F-L4, F-L3) ---------------- */
-r = X(oak.swap, { from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: null });
+r = X(oak.swap, { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: null });
 check('F-L4 fixed: hold_if_present treats a present-but-null field as present (quoteId: null held)', r.ok && has(r, /carries quoteId/), JSON.stringify(r));
-const notHeld = ['', 0, false, [], {}].filter((v) => !has(X(oak.swap, { from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: v }), /quoteId/));
+const notHeld = ['', 0, false, [], {}].filter((v) => !has(X(oak.swap, { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '1000000', quoteId: v }), /quoteId/));
 check('HOLDS: quoteId "", 0, false, [], {} each held', notHeld.length === 0, JSON.stringify(notHeld));
-r = X(oak.swap, { from: 'USDG', to: 'TSLA', amountIn: '1000000' });
+r = X(oak.swap, { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '1000000' });
 check('… and an absent quoteId is not held', r.ok && r.holds.length === 0, JSON.stringify(r.holds));
 const specLeg = { class: 'spend', amount: 'notional', unit: 'decimal', asset: 'USD', action: 'swap', hold_if_present: ['legs.0.quantity'] };
 r = X(specLeg, { notional: '3', legs: [{ symbol: 'AAPL' }, { symbol: 'TSLA', quantity: '500' }] });
@@ -157,9 +158,9 @@ const cases = [
   ['leading zeros', { from: 'USDG', amountIn: '0005000000' }, (x) => x.ok && x.usd === 5],
   ['from as array', { from: ['USDG'], amountIn: '5000000' }, (x) => x.refuse],
 ];
-const bad = cases.filter(([, a, f]) => !f(X(oak.swap, { to: 'TSLA', ...a })));
-check(`HOLDS: Oak swap pricing / decimals guard / amount forms (${cases.length} cases)`, bad.length === 0, bad.map(([l, a]) => `${l}: ${JSON.stringify(X(oak.swap, { to: 'TSLA', ...a }))}`).join(' || '));
-r = X(oak.swap, { to: 'TSLA', from: '0x2222222222222222222222222222222222222222', amountIn: '100000000' });
+const bad = cases.filter(([, a, f]) => !f(X(oak.swap, { slippageBps: 50, to: 'TSLA', ...a })));
+check(`HOLDS: Oak swap pricing / decimals guard / amount forms (${cases.length} cases)`, bad.length === 0, bad.map(([l, a]) => `${l}: ${JSON.stringify(X(oak.swap, { slippageBps: 50, to: 'TSLA', ...a }))}`).join(' || '));
+r = X(oak.swap, { slippageBps: 50, to: 'TSLA', from: '0x2222222222222222222222222222222222222222', amountIn: '100000000' });
 check('note: unknown token by address: held, counted $100 at the mapping\'s 6 decimals whatever its real decimals (value shown unknown)', !r.ok && r.assumedUsd && r.usd === 100);
 
 /* ---------------- signature / downgrade (control) ---------------- */
@@ -186,8 +187,8 @@ const mock = (p, v) => ['--command', process.execPath, '--arg', MOCK, '--arg', p
 const fileEntry = (n) => JSON.parse(fs.readFileSync(ENV.LEEWAY_UPSTREAMS_FILE, 'utf8')).upstreams.find((e) => e.name === n);
 
 let o = cli(['upstream', 'add', 'rh', ...mock('robinhood-trading-mcp', 'rh-shares'), '--mapping', ASSUMED]);
-check('F-M3 fixed: `upstream add` with the ASSUMED mapping against a live schema with `shares` (no `quantity`): ERROR naming quantity and the declared fields, the order tools NOT pinned, exit status 1', o.status === 1 && /ERROR: place_equity_order: the mapping reads quantity \(hold_if_present\), which its live input schema does not declare \(it declares: [^)]*shares/.test(o.stdout) && /ERROR: place_crypto_order/.test(o.stdout) && /NOT pinned, so every call of it waits for you/.test(o.stdout), o.stdout.slice(-1500) + o.stderr.slice(-300));
-check('F-M3 fixed: … and the `shares` field is named in the unread-field note', /declares input fields that look like an amount or a payee the mapping does not read: [^\n]*shares/.test(o.stdout), o.stdout.slice(-1200));
+check('F-M3 fixed: `upstream add` with the ASSUMED mapping against a live schema with `shares` (no `quantity`): ERROR naming quantity and the declared fields, the order tools NOT pinned, exit status 1', o.status === 1 && /ERROR: place_equity_order: the mapping reads quantity \(hold_if_present\), which the input schema does not declare[^\n]*\(its live input schema declares: [^)]*shares/.test(o.stdout) && /ERROR: place_crypto_order/.test(o.stdout) && /NOT pinned, so every call of it waits for you/.test(o.stdout), o.stdout.slice(-1500) + o.stderr.slice(-300));
+check('F-M3 fixed (red team R2, L2): … and the `shares` field is named in the ERROR as a size field the mapping does not read', /ERROR: place_equity_order: [^\n]*the input schema declares shares, which may size the order/.test(o.stdout), o.stdout.slice(-1200));
 const rhEntry = fileEntry('rh');
 check('F-M3 fixed: … the entry is written, its order tools carry no pin, its reads do', rhEntry && !Object.hasOwn(rhEntry.schemas ?? {}, 'place_equity_order') && !Object.hasOwn(rhEntry.schemas ?? {}, 'place_crypto_order') && Object.hasOwn(rhEntry.schemas ?? {}, 'get_equity_quotes'), JSON.stringify(Object.keys(rhEntry?.schemas ?? {})));
 o = cli(['upstream', 'test', 'rh']);
@@ -220,9 +221,9 @@ const reasons = (c) => (c.j?.reasons ?? []).join(' ');
 // F-M3: $1 + 1000 shares
 const L0 = ledger().length;
 let c = await call('rh__place_equity_order', { symbol: 'NVDA', side: 'buy', type: 'market', dollar_amount: '1', shares: '1000', ref_id: '00000000-0000-4000-8000-000000000001' });
-check('F-M3 fixed: RH order {dollar_amount: "1", shares: "1000"} waits for the owner: nothing forwarded, nothing recorded at $1', c.j?.leeway === 'needs_approval' && /reads quantity \(hold_if_present\), which the tool's input schema does not declare/.test(reasons(c)) && upCalls().filter((x) => x.tool === 'place_equity_order').length === 0 && !ledger().slice(L0).some((e) => e.valueUsd === 1 && e.mcpTool === 'place_equity_order'), c.text.slice(0, 500));
+check('F-M3 fixed: RH order {dollar_amount: "1", shares: "1000"} waits for the owner: nothing forwarded, nothing recorded at $1', c.j?.leeway === 'needs_approval' && /reads quantity \(hold_if_present\), which the input schema does not declare/.test(reasons(c)) && upCalls().filter((x) => x.tool === 'place_equity_order').length === 0 && !ledger().slice(L0).some((e) => e.valueUsd === 1 && e.mcpTool === 'place_equity_order'), c.text.slice(0, 500));
 c = await call('rhn__place_equity_order', { symbol: 'NVDA', side: 'buy', type: 'market', dollar_amount: '1', shares: '1000', ref_id: '00000000-0000-4000-8000-000000000002' });
-check('F-M3 fixed: … also on the --no-pin entry (the gateway checks the listed schema on every call)', c.j?.leeway === 'needs_approval' && /reads quantity \(hold_if_present\), which the tool's input schema does not declare/.test(reasons(c)) && upCalls().filter((x) => x.tool === 'place_equity_order').length === 0, c.text.slice(0, 500));
+check('F-M3 fixed: … also on the --no-pin entry (the gateway checks the listed schema on every call)', c.j?.leeway === 'needs_approval' && /reads quantity \(hold_if_present\), which the input schema does not declare/.test(reasons(c)) && upCalls().filter((x) => x.tool === 'place_equity_order').length === 0, c.text.slice(0, 500));
 
 // F-H1: oak_execute
 check('F-H1 fixed: oak__oak_execute is offered with annotations.readOnlyHint = false, tagged as signing', by.oak__oak_execute?.annotations?.readOnlyHint === false && /signs a prepared action/.test(by.oak__oak_execute?.description ?? ''), JSON.stringify(by.oak__oak_execute?.annotations));
@@ -237,7 +238,7 @@ check('… refused while the owner has not approved it, nothing forwarded', c.j?
 o = cli(['approve', foreignId]);
 c = await call('oak__oak_execute', { actionId: 'act_foreign' }, { 'leeway/approval_id': foreignId });
 check('… once the owner approves, it is forwarded once and recorded as execute (value unknown)', o.status === 0 && /"executed":true/.test(c.text) && upCalls().filter((x) => x.tool === 'oak_execute' && x.args.actionId === 'act_foreign').length === 1 && ledger().slice(L1).some((e) => e.mcpTool === 'oak_execute' && e.mcpClass === 'execute' && e.approval === foreignId && e.valueUnknown === true), c.text.slice(0, 300) + JSON.stringify(ledger().at(-1)));
-c = await call('oak__swap', { from: 'USDG', to: 'TSLA', amountIn: '3000000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'TSLA', amountIn: '3000000' });
 let prep = null; try { prep = JSON.parse(c.text); } catch { /* checked */ }
 const L2 = ledger().length;
 const cX = await call('oak__oak_execute', { actionId: prep?.actionId });
@@ -245,7 +246,7 @@ const L3 = ledger().length;
 check('F-H1 fixed: an action the gateway decided (a $3 swap, under the limits) is signed once, without the owner; nothing counted twice', prep?.prepared === true && /"executed":true/.test(cX.text) && L3 === L2 && upCalls().filter((x) => x.tool === 'oak_execute' && x.args.actionId === prep?.actionId).length === 1, `${c.text.slice(0, 100)} | ${cX.text.slice(0, 100)} | ${L2} ${L3}`);
 const cX2 = await call('oak__oak_execute', { actionId: prep?.actionId });
 check('F-H1 fixed: … a second execute of the same ID waits for the owner ("signed through the gateway already"), not forwarded', cX2.j?.leeway === 'needs_approval' && /signed through the gateway already \(prepared by swap\)/.test(reasons(cX2)) && upCalls().filter((x) => x.tool === 'oak_execute' && x.args.actionId === prep?.actionId).length === 1, cX2.text.slice(0, 400));
-c = await call('oak__swap', { from: 'USDG', to: 'NVDA', amountIn: '1000000' });
+c = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: 'NVDA', amountIn: '1000000' });
 try { prep = JSON.parse(c.text); } catch { prep = null; }
 const cXo = await call('oak__oak_execute', { actionId: prep?.actionId, override: { to: '0x4444444444444444444444444444444444444444' } });
 check('F-H1 fixed: an execute with any argument besides actionId waits for the owner, even for a decided ID; nothing forwarded', cXo.j?.leeway === 'needs_approval' && /other arguments than actionId \(override\)/.test(reasons(cXo)) && !upCalls().some((x) => x.tool === 'oak_execute' && x.args.actionId === prep?.actionId), cXo.text.slice(0, 400));
@@ -288,7 +289,7 @@ const spent = () => ledger().filter((e) => e.tool === 'mcp_upstream' && e.valueU
 const s0 = spent();
 const seq = [];
 for (let i = 0; i < 8; i++) {
-  const x = await call('oak__swap', { from: 'USDG', to: i % 2 ? 'TSLA' : 'NVDA', amountIn: '4900000' });
+  const x = await call('oak__swap', { slippageBps: 50, from: 'USDG', to: i % 2 ? 'TSLA' : 'NVDA', amountIn: '4900000' });
   seq.push(x.j?.leeway ?? 'forwarded');
   if (x.j?.leeway === 'needs_approval') { seq.push(/daily budget/i.test(reasons(x)) ? 'daily' : reasons(x).slice(0, 80)); break; }
 }

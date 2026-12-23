@@ -929,7 +929,7 @@ switch (cmd) {
           // a spend or execute tool whose mapping reads a field its live schema does not declare is never pinned (pinSchemas):
           // the mapping was written for another schema, so the server's real field is read by nobody (red team presets R1, M1)
           for (const [n, x] of Object.entries(t.missingFields ?? {})) {
-            extraNotes.push(`ERROR: ${n}: the mapping reads ${x.fields.map((f) => `${f.path} (${f.role})`).join(', ')}, which its live input schema does not declare (it declares: ${x.declared.join(', ') || 'no fields'}). The mapping was written for another schema: the field the server really uses there would be read by nobody (a share quantity next to a dollar amount, a slippage). ${n} is NOT pinned, so every call of it waits for you. Rename the field in the mapping to the one the server uses, then add it again with --replace`);
+            extraNotes.push(`ERROR: ${n}: ${U.fieldProblemsText(x.fields)} (its live input schema declares: ${x.declared.join(', ') || 'no fields'}). A share quantity next to a dollar amount, or a slippage, would go through unread. ${n} is NOT pinned, so every call of it waits for you. Fix the mapping (the field names the server uses, every size field in hold_if_present), then add it again with --replace`);
             process.exitCode = 1;
           }
           for (const [n, x] of extra) extraNotes.push(x.documented
@@ -1119,14 +1119,15 @@ switch (cmd) {
           if (!t.ok) throw new Error(`upstream ${name} is not reachable (${t.error}): nothing was re-pinned`);
           const before = e.schemas ?? {};
           const changed = [...new Set([...Object.keys(before), ...Object.keys(t.pins)])].filter((n) => before[n] !== t.pins[n]);
-          // a tool whose mapping reads fields its schema lacks is never pinned, whatever the owner accepts (red team presets R1, M1)
+          // a tool whose mapping does not fit its schema is never pinned, whatever the owner accepts (red team presets R1, M1):
+          // the command fails, also when that tool's pin changed below (red team presets R2, I4)
           for (const [n, x] of Object.entries(t.missingFields ?? {})) {
-            if (changed.includes(n)) continue;
-            printOut(`  ${n}: not pinned: the mapping reads ${x.fields.map((f) => `${f.path} (${f.role})`).join(', ')}, which its input schema does not declare (it declares: ${x.declared.join(', ') || 'no fields'}); every call waits for you until the mapping names the server's field (upstream add ${name} ... --replace)`);
             process.exitCode = 1;
+            if (changed.includes(n)) continue;
+            printOut(`  ${n}: not pinned: ${U.fieldProblemsText(x.fields)} (it declares: ${x.declared.join(', ') || 'no fields'}); every call waits for you until the mapping is fixed (upstream add ${name} ... --replace)`);
           }
           if (e.schemas && !changed.length) { printOut(`upstream ${name}: every pinned schema matches, nothing to re-pin`); break; }
-          for (const n of changed) printOut(`  ${n}: ${before[n] ? before[n].slice(0, 12) : '(no pin)'} -> ${t.pins[n] ? t.pins[n].slice(0, 12) : t.missingFields?.[n] ? `(not pinned: the mapping reads ${t.missingFields[n].fields.map((f) => f.path).join(', ')}, which its schema does not declare; fix the mapping. Calls held)` : '(not listed: no pin, calls held)'}${t.unread?.[n] ? `; you accept its fields ${t.unread[n].fields.join(', ')}, which the mapping does not read (forwarded unvalued and unscreened)` : ''}`);
+          for (const n of changed) printOut(`  ${n}: ${before[n] ? before[n].slice(0, 12) : '(no pin)'} -> ${t.pins[n] ? t.pins[n].slice(0, 12) : t.missingFields?.[n] ? `(not pinned: ${U.fieldProblemsText(t.missingFields[n].fields)}; fix the mapping. Calls held)` : '(not listed: no pin, calls held)'}${t.unread?.[n] ? `; you accept its fields ${t.unread[n].fields.join(', ')}, which the mapping does not read (forwarded unvalued and unscreened)` : ''}`);
           ownerGate('upstream test --accept-schema');
           const signer = await ownerSigner();
           const { proof, createdAt, updatedAt, ...rest } = e;
@@ -1142,7 +1143,7 @@ switch (cmd) {
             for (const t of r.tools) printOut(`  ${t.class.padEnd(9)} ${printable(t.name)}${t.schema_changed || t.via === 'schema_changed' ? '  (input schema changed since pinned: every call held for the owner)' : t.via === 'annotation' ? '  (upstream readOnlyHint, trusted for this upstream)' : t.class === 'unmapped' ? `  (held for the owner${t.readOnlyHint ? '; the upstream marks it readOnlyHint' : ''})` : t.class === 'deny' && t.via === 'default' ? '  (not in the mapping: refused, unmapped: deny)' : ''}`);
             if (r.missing.length) printOut(`  mapped but not listed by the upstream: ${r.missing.join(', ')}`);
             // spend tools with fields the mapping does not read (red team 1.8.0, P3-1)
-            for (const [n, x] of Object.entries(r.missingFields ?? {})) printOut(`  ${n}: ERROR: the mapping reads ${x.fields.map((f) => `${f.path} (${f.role})`).join(', ')}, which its input schema does not declare (it declares: ${x.declared.join(', ') || 'no fields'}): never pinned, every call waits for you; rename the field in the mapping to the one the server uses`);
+            for (const [n, x] of Object.entries(r.missingFields ?? {})) printOut(`  ${n}: ERROR: ${U.fieldProblemsText(x.fields)} (it declares: ${x.declared.join(', ') || 'no fields'}): never pinned, every call waits for you; fix the mapping (the field names the server uses, every size field in hold_if_present)`);
             for (const [n, x] of Object.entries(r.unread ?? {})) printOut(`  ${n}: declares ${x.documented ? `fields the preset ${r.preset}'s sources do not document` : 'fields that look like an amount or a payee'}, which the mapping does not read: ${x.fields.join(', ')} (${x.held === 'used' ? `input schemas are not pinned (--no-pin): a call that sets one of them waits for you` : `forwarded unvalued and unscreened${x.held === 'all' ? `; every call held until you check them and accept the schema: leeway-mcp upstream test ${r.name} --accept-schema` : x.documented ? '; you accepted this schema' : ''}`})`);
             if (r.ok) printOut(r.pinned ? (r.drifted.length ? `  schemas: CHANGED since pinned for ${r.drifted.join(', ')}; check the upstream, then: leeway-mcp upstream test ${r.name} --accept-schema` : '  schemas: pinned, unchanged') : `  schemas: not pinned (pin them: leeway-mcp upstream test ${r.name} --accept-schema)`);
             if (argv.includes('--stderr') && r.stderr) printOut(`  upstream stderr (last lines):\n${r.stderr.split(/\r?\n/).slice(-10).map((l) => `    ${l}`).join('\n')}`);
