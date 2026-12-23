@@ -43,7 +43,7 @@ line stays at the bottom. A terminal 102 columns or wider also gets a VIA column
 | `◐ PARKED` | `approval_requested` | waiting for you; BY is the request id; the reason is on the line below |
 | `✕ DENIED` | `policy_denied` | refused by the limits or the policy, with the reason |
 | `■ STOPPED` | `policy_denied` while stopped | refused by the stop switch ([STOP.md](STOP.md)) |
-| `■ SPENDING STOPPED` | `spend_stop` | someone pulled the stop switch: who, their reason (labelled as their words: an agent can stop too), and when it lifts itself if timed |
+| `■ SPENDING STOPPED` | `spend_stop` | someone pulled the stop switch: who, their reason (labelled as their words; an agent's as `[agent-written, not from Leeway]`; the circuit breaker's as `reason (from Leeway)`), and when it lifts itself if timed |
 | `▶ RESUMED` | `spend_resume` | the owner lifted it |
 | `✓ APPROVED` / `✕ REJECTED` | `approval_decided` | your decision on a parked request |
 | `◆ RADAR` | `radar_pause` | spend radar paused automatic spending |

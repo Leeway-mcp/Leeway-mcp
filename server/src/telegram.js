@@ -445,7 +445,7 @@ const when = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
 const keyed = () => ownerKeyConfigured() || ownerKeyFileWaiting();
 // how a stop is lifted with an owner key: on probation (1.9.0) the key lifts no stop until it is confirmed (red team 1.9.0 pass 1, RT1-1)
 const keyLift = () => (onProbation() ? 'The owner key is on probation, so it lifts no stop until it is confirmed (Confirm on Leeway\'s key message in a Telegram owner chat anchored before the key); a stop given with --for lifts itself. Then run <code>leeway-mcp resume</code> in your own terminal.' : 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key).');
-const stopLine = (s) => `since ${when(s.since)} by ${esc(s.by)}${s.until ? `; lifts itself at ${when(s.until)}` : '; until the owner resumes'}${!s.reason ? '' : s.agentWritten ? `\nReason: <code>${esc(printableText(s.reason))}</code>` : `\nReason given by ${esc(s.by)} (their words, not Leeway's): <i>${esc(printableText(s.reason))}</i>`}`;
+const stopLine = (s) => `since ${when(s.since)} by ${esc(s.by)}${s.until ? `; lifts itself at ${when(s.until)}` : '; until the owner resumes'}${!s.reason ? '' : s.agentWritten ? `\nReason: <code>${esc(printableText(s.reason))}</code>` : s.leewayWritten ? `\nReason (from Leeway): ${esc(printableText(s.reason))}` : `\nReason given by ${esc(s.by)} (their words, not Leeway's): <i>${esc(printableText(s.reason))}</i>`}`;
 export function handleStopCommand(message, { now = Date.now() } = {}) {
   if (!message || String(message.chat?.id) !== String(chatId)) return null;
   const m = STOP_CMD_RE.exec(String(message.text ?? '').trim());

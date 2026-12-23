@@ -12,7 +12,7 @@
 // direction characters before they reach the terminal, and --json output is ASCII.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ledgerLive, ledgerPaths, spendStop, agentBudget, policy } from './policy.js';
+import { ledgerLive, ledgerPaths, spendStop, agentBudget, policy, stopReasonLabel } from './policy.js';
 
 const USAGE = 'usage: leeway-mcp watch [--json] [--since <N>m|<N>h|<N>d|today|all] [--no-color] [--no-follow]';
 const POLL_MS = 500, DEBOUNCE_MS = 60;
@@ -65,7 +65,7 @@ export function eventOf(e) {
     case 'approval_decided':
       return { ...base, status: e.decision === 'approve' ? 'approved' : 'rejected', merchant, by: `owner (${clean(e.by ?? 'owner')})`, approval: clean(e.approval) };
     case 'spend_stop':
-      return { ...base, status: 'stop', by: clean(e.by ?? 'unknown'), reason: clean(e.reason ?? '') || null, ...(e.reason && { reasonBy: clean(e.by ?? 'unknown') }), ...(e.until && { until: e.until }) };
+      return { ...base, status: 'stop', by: clean(e.by ?? 'unknown'), reason: clean(e.reason ?? '') || null, ...(e.reason && { reasonBy: clean(e.by ?? 'unknown') }), ...(e.by === 'breaker' && e.breaker && typeof e.breaker === 'object' && { breaker: true }), ...(e.until && { until: e.until }) };
     case 'spend_resume':
       return { ...base, status: 'resume', by: clean(e.by ?? 'unknown'), upTo: e.upTo, signed: e.proof?.via ?? null };
     case 'radar_pause':
@@ -155,7 +155,9 @@ export function rowOf(ev, { color, cols, left }) {
   if (ev.status === 'stop') {
     // the reason is the stopper's own text (an agent can stop too): labelled as theirs (red team R2-9)
     const until = typeof ev.until === 'string' && ev.until.length >= 16 ? `  (lifts itself at ${clean(ev.until.slice(11, 16))} UTC)` : '';
-    const why = ev.reason ? `reason given by ${ev.by} (their words, not Leeway's): "${ev.reason}"` : '';
+    // one label per author, as stop --status and doctor show it (policy.js stopReasonLabel): the agent's (P4-2), the
+    // circuit breaker's own (Leeway's: P3-3), anyone else's words
+    const why = ev.reason ? stopReasonLabel({ by: ev.by, reason: ev.reason, breaker: ev.breaker === true }) : '';
     const one = ` ■ SPENDING STOPPED by ${ev.by}${why ? `, ${why}` : ''}${until} `;
     const indent = 1 + L.time + 2;
     if (indent + width(one) <= cols) return [` ${t}  ${color ? p.c('1;97;41', one) : one.trim()}`];

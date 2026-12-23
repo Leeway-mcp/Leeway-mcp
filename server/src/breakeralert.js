@@ -6,8 +6,17 @@
 import { onLedgerAppend } from './policy.js';
 import { breakerConfig } from './breaker.js';
 import { notifyOwner } from './notify.js';
+import { ownerKeyConfigured } from './owner.js';
+import { onProbation } from './probation.js';
 
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+// how this stop is lifted, for the channel the message goes to (Telegram among them)
+const resumeLine = () => (!ownerKeyConfigured()
+  ? '`leeway-mcp resume` in your own terminal, or /resume here (the Telegram owner chat).'
+  : onProbation()
+    ? 'the owner key is on probation, so it lifts no stop until it is confirmed (Confirm on Leeway\'s key message in a Telegram owner chat anchored before the key); then `leeway-mcp resume` in your own terminal. /resume here is refused while an owner key is set.'
+    : '`leeway-mcp resume` in your own terminal, signed with the owner key. /resume here is refused while an owner key is set.');
 
 /** The owner message for a breaker stop entry: { html, webhook }. */
 export function breakerMessage(e) {
@@ -19,7 +28,9 @@ export function breakerMessage(e) {
     esc(reason),
     `Signal: ${esc(signal)}${seqs.length ? ` · evidence: ledger seq ${esc(seqs.join(', '))}` : ''} · stop entry ${esc(e.seq)}`,
     'Every Leeway process on this ledger now refuses every spend (revokes still pass). Nothing resumes on its own.',
-    'When it is safe: `leeway-mcp resume` in your own terminal (owner key), or /resume here. Check first with `leeway-mcp radar` or `leeway-mcp doctor`.',
+    // with an owner key the Telegram owner chat only stops: /resume there is refused (RT1-3, as selfstop.js; hands-on
+    // review 1.9.0 pre-final, P3-4); a key on probation lifts no stop until it is confirmed (RT1-1)
+    `When it is safe: ${resumeLine()} Check first with \`leeway-mcp radar\` or \`leeway-mcp doctor\`.`,
   ];
   return { html: lines.join('\n'), webhook: { type: 'spend_stop', by: 'breaker', signal, seq: e.seq, evidence: seqs, alerts: [`Spending STOPPED by the circuit breaker: ${reason}`] } };
 }

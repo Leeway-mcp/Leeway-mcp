@@ -9,7 +9,7 @@ own, the same way `leeway-mcp stop` does, and tells you. Nothing resumes by itse
 ```bash
 LEEWAY_BREAKER=on        # in the MCP client config env (or leeway.env / config.env: a config file can only turn it on)
 leeway-mcp doctor        # "circuit breaker  on: stops spending at >50% of the daily limit in 15 min · ..."
-leeway-mcp stop --status # after a trip: STOPPED ... by breaker (circuit breaker: $5.50 paid in 15 min, above $5.00 ...)
+leeway-mcp stop --status # after a trip: STOPPED since ... by breaker ... reason (from Leeway): circuit breaker: $5.50 paid in 15 min, above $5.00 ...
 leeway-mcp resume        # owner only, as for every stop
 ```
 
@@ -49,12 +49,15 @@ Not chosen, and why:
    email, the approval webhook with `type: "spend_stop"`, `by: "breaker"`): the reason, the signal, the evidence
    seqs and how to resume.
 4. `leeway-mcp stop --status`, `doctor` (the ✗ stop switch row), Telegram `/status` and `my_budget.stopped` show it
-   as a stop by `breaker`. A restart changes nothing: the stop is in the ledger.
+   as a stop by `breaker`, its reason labelled `reason (from Leeway)`: the breaker is Leeway, so its words are not
+   labelled as someone else's (a reason the agent wrote is labelled `[agent-written, not from Leeway]`, one given with
+   `leeway-mcp stop` or `/stop` as "their words"). A restart changes nothing: the stop is in the ledger.
 
 ## Resuming
 
 Only the owner resumes, exactly as for any stop: `leeway-mcp resume` signed with the owner key, or `/resume` in the
-Telegram owner chat (see [STOP.md](STOP.md#who-can-resume)). The agent cannot: an unsigned or forged resume counts for
+Telegram owner chat (only on an install without an owner key: with one, the chat can stop, not resume; see
+[STOP.md](STOP.md#who-can-resume)). The breaker's message says which applies. The agent cannot: an unsigned or forged resume counts for
 nothing, and also does not reset the breaker. After your resume of a breaker stop, only what happens after it counts:
 the evidence you already saw in its message does not trip it again, new evidence does. A resume of another stop (one
 you or the agent pulled with `leeway-mcp stop` or `spend_stop`) forgets nothing: the breaker's message never showed you

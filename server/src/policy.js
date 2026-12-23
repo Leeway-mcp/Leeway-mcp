@@ -253,7 +253,19 @@ export const STOP_REASON_MAX = 160;
 export const AGENT_STOP_BY = 'agent';
 export const AGENT_REASON_LABEL = '[agent-written, not from Leeway]';
 const agentReasonShown = (r) => (r ? `${AGENT_REASON_LABEL} "${r}"` : `${AGENT_REASON_LABEL} no reason given`);
-const stopShown = (s) => (s.by === AGENT_STOP_BY ? { by: s.by, reason: agentReasonShown(s.reason), agentWritten: true } : { by: s.by, reason: s.reason });
+// the circuit breaker's stop (breaker.js; an entry with its signal and evidence): its reason is Leeway's own text, shown as
+// such, not as "their words" (hands-on review 1.9.0 pre-final, P3-3)
+const stopShown = (s) => (s.by === AGENT_STOP_BY ? { by: s.by, reason: agentReasonShown(s.reason), agentWritten: true } : s.by === BREAKER_STOP_BY && s.breaker === true ? { by: s.by, reason: s.reason, leewayWritten: true } : { by: s.by, reason: s.reason });
+/** The `by` of a stop the circuit breaker wrote. */
+export const BREAKER_STOP_BY = 'breaker';
+/** The label of a reason Leeway wrote itself (the circuit breaker's). */
+export const FROM_LEEWAY_LABEL = 'reason (from Leeway)';
+/**
+ * The label a stop's reason is shown with, for a ledger entry or a stop in force ({by, reason, breaker?, agentWritten?,
+ * leewayWritten?}): Leeway's own words for the breaker, the agent-written label for the agent, "their words" otherwise.
+ * Every surface uses it (stop --status, doctor, watch; Telegram has its own HTML form of the same three).
+ */
+export const stopReasonKind = (s) => (s?.agentWritten || s?.by === AGENT_STOP_BY ? 'agent' : s?.leewayWritten || (s?.by === BREAKER_STOP_BY && (s.breaker === true || (s.breaker && typeof s.breaker === 'object'))) ? 'leeway' : 'theirs');
 const round = (n) => Number(n.toFixed(6));
 // Budget sums compared exactly (1.6.x, Circle nanopayments): spends of a fraction of a cent add up with float error
 // (0.1 + 0.2 > 0.3), which refused spends that fit a budget exactly. When every term is a whole number of micro-dollars
@@ -829,7 +841,7 @@ function ingest(c, line, off = 0, end = 0) {
   // it names); a resume is kept with its proof, which spendStop checks against the owner key or Telegram chat in force
   if (e?.kind === 'spend_stop') {
     const until = typeof e.until === 'string' && Number.isFinite(Date.parse(e.until)) ? new Date(Date.parse(e.until)).toISOString() : null;
-    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...tgTag(e.tg), ...(e.notified === true && { notified: true }) });
+    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...(e.by === BREAKER_STOP_BY && e.breaker && typeof e.breaker === 'object' && { breaker: true }), ...tgTag(e.tg), ...(e.notified === true && { notified: true }) });
     c.valid++; c.last = e; return;
   }
   // a revoke that passed a stop without the owner (takeStopRevoke, red team R2-4): counted per stop, under the ledger lock
@@ -2110,7 +2122,13 @@ function rejectedWhy(r) {
 }
 /** The stop's reason as the owner's tools show it: text whoever stopped wrote, labelled as such (not from Leeway). */
 // an agent stop's reason (stop_spending) already carries AGENT_REASON_LABEL (stopShown): shown once, not labelled twice
-export const stopReasonLabel = (s) => (!s?.reason ? '' : s.agentWritten ? `reason: ${s.reason}` : `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"`);
+export const stopReasonLabel = (s) => {
+  if (!s?.reason) return '';
+  const kind = stopReasonKind(s);
+  if (kind === 'agent') return `reason: ${s.agentWritten ? s.reason : agentReasonShown(s.reason)}`;
+  if (kind === 'leeway') return `${FROM_LEEWAY_LABEL}: ${s.reason}`;
+  return `reason given by ${s.by} (their words, not Leeway's): "${s.reason}"`;
+};
 /** The one-line reason a stopped spend carries. */
 export const stopReason = (s) => `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (\`leeway-mcp resume\` in the owner's terminal${ownerKeyConfigured() ? ', signed with the owner key' : ', or /resume in the Telegram owner chat'})`; // with an owner key the Telegram chat only stops (red team 1.9.0 pass 1, RT1-3)
 /**

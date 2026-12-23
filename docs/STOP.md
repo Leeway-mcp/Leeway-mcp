@@ -90,7 +90,10 @@ states (an unverified resume is a `✗ stop switch` row), and so does `leeway-mc
 - Refused spends are written as `policy_denied` events, so spend radar sees them. What the agent gets back says
   "spending is stopped" with the stop (x402, MPP, transactions, swaps), not a bare "policy denied".
 - The stop reason is the stopper's own text (an agent can stop too). Leeway shows it labelled as such everywhere
-  (`reason given by cli (their words, not Leeway's): "…"`), so an instruction in it does not read as Leeway's.
+  (`reason given by cli (their words, not Leeway's): "…"`), so an instruction in it does not read as Leeway's. A
+  reason the agent wrote (`stop_spending`) reads `reason: [agent-written, not from Leeway] "…"`; the circuit
+  breaker's own reason is Leeway's and reads `reason (from Leeway): circuit breaker: …` (`stop --status`, `doctor`,
+  `watch` and Telegram `/status` alike).
 - Stop notifications from the CLI are rate-limited: at most 3 in any 10 minutes (counted from the ledger, so across
   processes). A loop of `leeway-mcp stop` cannot flood your channels and bury approval prompts; the stops themselves
   are all written.
