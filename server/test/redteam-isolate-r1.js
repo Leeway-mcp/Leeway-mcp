@@ -19,6 +19,15 @@ const ESC = '\u001b';
 const AGENT_PUB = `MCowBQYDK2VwAyEA${'A'.repeat(43)}=`;
 const OWNER_PUB = `MCowBQYDK2VwAyEA${'C'.repeat(43)}=`;
 
+// answers like Leeway: /health, and 401 to any token but the agent token isolate wrote to agent.env (isolate checks both
+// before it rewrites the client config)
+const tokenFetch = (home) => async (url, o = {}) => {
+  if (String(url).endsWith('/health')) return { ok: true, status: 200, json: async () => ({ name: 'leeway-mcp', version: I.VERSION }) };
+  let t = null;
+  try { t = (fs.readFileSync(path.join(isoDir(home), 'agent.env'), 'utf8').match(/^LEEWAY_HTTP_TOKEN=(\S+)$/m) ?? [])[1] ?? null; } catch { t = null; }
+  const good = Boolean(t) && o.headers?.Authorization === `Bearer ${t}`;
+  return { ok: good, status: good ? 200 : 401, json: async () => ({}) };
+};
 function ioFor(home, over = {}) {
   const out = [], runs = [];
   const bin = path.join(home, 'bin');
@@ -26,7 +35,7 @@ function ioFor(home, over = {}) {
     home, platform: 'win32', env: { PATH: bin, PATHEXT: '.EXE' }, uid: null, execPath: 'C:\\node\\node.exe',
     exists: (f) => f === path.join(bin, 'docker.exe') || fs.existsSync(f),
     run: (cmd, args, o) => { runs.push({ all: [cmd, ...args], input: o?.input ?? null }); return { status: 0, stdout: '', stderr: '' }; },
-    fetch: async () => ({ ok: true, json: async () => ({ name: 'leeway-mcp', version: I.VERSION }) }), confirm: async () => true, sleep: async () => {}, healthTries: 2,
+    fetch: tokenFetch(home), confirm: async () => true, sleep: async () => {}, healthTries: 2,
     ownerState: async () => null, writable: () => true, out: (s) => out.push(String(s)), err: (s) => out.push(String(s)), ...over,
   };
   return { io, out, runs, text: () => out.join('\n') };

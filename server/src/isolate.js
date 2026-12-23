@@ -635,7 +635,7 @@ export function planLines(p, { dryRun }) {
   L.push('', 'Commands it runs, in order:');
   let n = 0;
   for (const c of [...p.checks, ...p.steps]) L.push(`  ${String(++n).padStart(2)}. ${showCmd(c)}${c.input != null ? '   (input from memory)' : ''}${c.skipIf ? `   (unless \`${c.skipIf.cmd} ${c.skipIf.args.join(' ')}\` succeeds)` : ''}\n      ${c.why}`);
-  L.push(`  then it waits for ${new URL('/health', p.url)} to answer as leeway-mcp; nothing below happens if it does not.`);
+  L.push(`  then it waits for ${new URL('/health', p.url)} to answer as leeway-mcp, and checks that it takes the agent token and refuses a wrong one (as doctor does); nothing below happens if it does not.`);
   L.push('', 'Client config:');
   if (p.client) {
     const c = p.client;
@@ -763,6 +763,19 @@ export async function applyIsolate(p, io) {
     io.err(`isolate: the server did not answer at ${new URL('/health', p.url)}. The client config was not changed.`);
     io.err(p.mode === 'docker' ? `  See why: docker compose -p ${COMPOSE_PROJECT} logs leeway` : '  See why: journalctl -u leeway');
     io.err('  Then fix it and start it again, or undo: leeway-mcp isolate --undo');
+    cleanupSecrets(p, io, installedEnv);
+    return 1;
+  }
+  // what answers there takes the agent token and refuses a wrong one, as doctor checks it (isolateDoctorCheck), before
+  // the client config is rewritten (red-team 3 of 1.9.0, I-1): a /health answer alone is whatever holds the port, and the
+  // client would send it the agent token. The wrong token is derived from the right one and a fresh random value, so it
+  // is never the agent token
+  const right = await postStatus(io.fetch, p.url, p.httpToken, 3000);
+  const wrong = await postStatus(io.fetch, p.url, sha256(`not-the-agent-token\n${p.httpToken}\n${io.random(24).toString('hex')}`).slice(0, 48), 3000);
+  if (right == null || right === 401 || right >= 500 || wrong !== 401) {
+    io.err(`isolate: something answers /health as leeway-mcp at ${p.url}, but it does not check the agent token as Leeway does (the agent token: ${right ?? 'no answer'}, a wrong one: ${wrong ?? 'no answer'}; Leeway answers 401 to the wrong one). Another program may hold port ${p.port}. The client config was not changed.`);
+    io.err(p.mode === 'docker' ? `  See what runs: docker compose -p ${COMPOSE_PROJECT} ps, and what else listens on port ${p.port}` : `  See what runs: systemctl status leeway, and what else listens on port ${p.port}`);
+    io.err('  Then fix it and run this again, or undo: leeway-mcp isolate --undo');
     cleanupSecrets(p, io, installedEnv);
     return 1;
   }

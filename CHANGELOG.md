@@ -125,6 +125,7 @@ Docs: [docs/ISOLATE.md](docs/ISOLATE.md).
 **Added**
 - **`leeway-mcp isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--dry-run] ...`** runs the Leeway server in a hardened Docker container or as its own OS user, in HTTP mode with a generated agent token, and points your MCP client at it. It prints every file it will write, every command it will run and the client entry it will change, then asks; `--dry-run` stops after the plan, and without a terminal it does nothing unless `--yes` is given. `isolate --undo` goes back to stdio.
 - Nothing is isolated by default. `doctor`'s isolation row reads the isolate record and suggests the command when it sees no isolation.
+- Before it rewrites the client config, `isolate` checks that the server answering `/health` takes the agent token and answers 401 to a wrong one, as `doctor` does (red-team 3, I-1). A program that took the port first and answers `/health` as leeway-mcp no longer gets the client pointed at it, with the agent token: `isolate` stops with exit 1, removes the admin token file and leaves the client config as it was.
 
 #### `leeway-mcp try --gateway`
 

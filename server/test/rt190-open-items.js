@@ -149,6 +149,44 @@ if (section('F6')) {
   check('F6: setup prints the NOTE for @^1.5.3: a range that can start a version before 1.9.0', /NOTE: "leeway" runs leeway-mcp@\^1\.5\.3, a range that can start a version before 1\.9\.0/.test(lines.join('\n')), lines.join('\n').slice(0, 600));
 }
 
+/* ---------- I-1: isolate checks the agent token (right one taken, wrong one 401) before it rewrites the client ---------- */
+if (section('I-1')) {
+  const I = await import('../src/isolate.js');
+  const BYTES = [Buffer.alloc(24, 0xab), Buffer.alloc(24, 0xcd)];
+  const TOKEN = BYTES[0].toString('hex');
+  const run = (name, fetchImpl) => {
+    const h = path.join(ROOT, `i1-${name}`);
+    const bin = path.join(h, 'bin');
+    const f = path.join(h, '.cursor', 'mcp.json');
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const before = JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_DAILY_LIMIT_USD: '20' } } } }, null, 2);
+    fs.writeFileSync(f, before);
+    const out = [], posts = [];
+    let i = 0;
+    const io = {
+      home: h, platform: 'win32', env: { PATH: bin, PATHEXT: '.EXE' }, uid: null, execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      exists: (x) => x === path.join(bin, 'docker.exe') || fs.existsSync(x),
+      run: () => ({ status: 0, stdout: '', stderr: '' }),
+      fetch: async (url, o = {}) => { if (o.method === 'POST') posts.push(String(o.headers?.Authorization ?? '')); return fetchImpl(url, o); },
+      ownerState: async () => null, writable: () => true, confirm: async () => true,
+      sleep: async () => {}, healthTries: 2, random: () => BYTES[i++ % 2], now: () => new Date('2026-12-23T10:00:00Z'),
+      out: (x) => out.push(String(x)), err: (x) => out.push(String(x)),
+    };
+    return I.isolateMain(['--yes', '--client', 'cursor', '--image', 'leeway-mcp:test'], io).then((code) => ({ code, out: out.join('\n'), posts, cfg: fs.readFileSync(f, 'utf8'), before, dir: path.join(h, '.leeway-mcp', 'isolate') }));
+  };
+  const health = { ok: true, status: 200, json: async () => ({ ok: true, name: 'leeway-mcp', version: I.VERSION }) };
+  const answer = (status) => ({ ok: status < 400, status, json: async () => ({}) });
+  // a stand-in that took the port: answers /health as leeway-mcp and takes ANY token
+  const squat = await run('squat', async (url) => (String(url).endsWith('/health') ? health : answer(200)));
+  check('I-1: a server that answers /health as leeway-mcp but takes a wrong token: exit 1, the client config is NOT rewritten', squat.code === 1 && squat.cfg === squat.before && /does not check the agent token as Leeway does/.test(squat.out), squat.out.slice(-400));
+  check('I-1: ... the admin token file is removed, the agent token is never printed', !fs.existsSync(path.join(squat.dir, 'leeway.env')) && !squat.out.includes(TOKEN));
+  check('I-1: ... it was asked with the agent token and with another one', squat.posts.length === 2 && squat.posts[0] === `Bearer ${TOKEN}` && squat.posts[1] !== `Bearer ${TOKEN}` && /^Bearer [0-9a-f]{48}$/.test(squat.posts[1]), squat.posts.join(' | '));
+  const refuses = await run('refuses', async (url) => (String(url).endsWith('/health') ? health : answer(401)));
+  check('I-1: a server that refuses the agent token too (401): not rewritten either', refuses.code === 1 && refuses.cfg === refuses.before);
+  const leeway = await run('leeway', async (url, o) => (String(url).endsWith('/health') ? health : answer(o.headers?.Authorization === `Bearer ${TOKEN}` ? 200 : 401)));
+  check('I-1: Leeway itself (agent token taken, a wrong one 401): exit 0 and the client points at it', leeway.code === 0 && JSON.parse(leeway.cfg).mcpServers.leeway.headers?.Authorization === `Bearer ${TOKEN}`, leeway.out.slice(-400));
+}
+
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

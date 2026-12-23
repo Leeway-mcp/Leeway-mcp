@@ -35,7 +35,8 @@ function makeIo(home, over = {}) {
     home, platform: 'win32', env: { PATH: bin, PATHEXT: '.EXE' }, uid: null, execPath: 'C:\\Program Files\\nodejs\\node.exe',
     exists: (f) => f === path.join(bin, 'docker.exe') || fs.existsSync(f),
     run: (cmd, args, o) => { calls.push({ cmd, args, capture: !!o?.capture, input: o?.input ?? null }); return { status: 0, stdout: '', stderr: '' }; },
-    fetch: async () => ({ ok: true, json: async () => ({ ok: true, name: 'leeway-mcp', version: I.VERSION }) }),
+    // answers like Leeway: /health, and 401 to any token but the one isolate generates (it checks both before the rewrite)
+    fetch: leewayFetch(TOKEN),
     ownerState: async () => null, writable: () => true,
     confirm: async () => { throw new Error('confirm must not be asked with --yes'); },
     sleep: async () => {}, healthTries: 3, random: fakeRandom(), now: () => new Date('2026-12-23T10:00:00Z'),

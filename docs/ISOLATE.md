@@ -63,8 +63,10 @@ agent can write.
 3. `docker compose -p leeway-isolate -f - up -d leeway`: the compose file is piped from memory, with the settings in the
    file itself, so a copy changed in the folder after the plan changes nothing. No `${...}` is used, so nothing is
    interpolated from your shell or a `.env` file.
-4. Waits for `http://127.0.0.1:<port>/health` to answer as `leeway-mcp`. If it does not, it stops here: the client config
-   is not touched, and `leeway.env` (the admin token) is deleted.
+4. Waits for `http://127.0.0.1:<port>/health` to answer as `leeway-mcp`, then checks that the server takes the agent
+   token and answers 401 to a wrong one, as `doctor` does: a program that took the port first and answers `/health` is
+   not what the client gets pointed at. If either check fails, it stops here: the client config is not touched, and
+   `leeway.env` (the admin token) is deleted.
 5. Backs up the client config to `<dir>/backups/`, then replaces the one entry with the HTTP URL and an
    `Authorization: Bearer <agent token>` header. No other entry or key in the file changes.
 6. Writes the record `~/.leeway-mcp/isolate.json` (no token in it; the backup's sha256), which `doctor` and `--undo` read.
@@ -88,8 +90,8 @@ systemctl enable --now leeway
 
 None of these files is ever written to your home folder, so nothing can be swapped while `npm install` runs, and the
 admin token exists only in `/etc/leeway/leeway.env`. If a file does not read back with the planned sha256, isolate stops
-before the service starts. If any later step fails or `/health` never answers, it removes `/etc/leeway/leeway.env` again
-and says so. Then the same health wait and client change as above. The owner CLI is `leeway-owner <command>`.
+before the service starts. If any later step fails, `/health` never answers or the token check fails, it removes
+`/etc/leeway/leeway.env` again and says so. Then the same health wait, token check and client change as above. The owner CLI is `leeway-owner <command>`.
 
 Node.js must be installed system-wide (`/usr/bin/node`): a Node.js inside your home folder (nvm) can be replaced by the
 agent and cannot be read by the `leeway` user, so isolate refuses it and asks for `--node`.
