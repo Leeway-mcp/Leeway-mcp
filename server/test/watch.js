@@ -127,7 +127,13 @@ try {
   check('follow: a resume and a payment another process writes show up, in order', await waitFor(() => fl().some((l) => l.type === 'decision' && l.seq === e1.seq)) && fl().filter((l) => l.type === 'decision').slice(-2).map((l) => l.status).join(',') === 'resume,paid', fl().filter((l) => l.type === 'decision').slice(-2).map((l) => l.status).join(','));
   check('follow: the resume names the stop it lifts; the status says live again', r.resumed && fl().find((l) => l.status === 'resume')?.upTo === st.seq && await waitFor(() => fl().filter((l) => l.type === 'status').at(-1)?.stopped === false));
   const e2 = spend(0.75, A, mcp('coinbase', 'send'));
-  check('follow: the paid line carries the day budget after it', await waitFor(() => fl().some((l) => l.seq === e2.seq)) && fl().find((l) => l.seq === e2.seq).budget.spentUsd === spentToday + 2);
+  // the day budget is per UTC day: when 00:00 UTC passes during the test (the Windows run of f7aab19c), the paid line is
+  // the first day's after the spends of the new day only
+  const sawE2 = await waitFor(() => fl().some((l) => l.seq === e2.seq));
+  const b2 = fl().find((l) => l.seq === e2.seq)?.budget ?? {};
+  const e1Day = fl().find((l) => l.seq === e1.seq)?.at?.slice(0, 10);
+  const want = b2.day === today ? spentToday + 2 : e1Day === b2.day ? 2 : 0.75;
+  check('follow: the paid line carries the day budget after it', sawE2 && b2.spentUsd === want, `${JSON.stringify(b2)} (want ${want}, e1 on ${e1Day}, test day ${today})`);
   f.kill();
   await new Promise((res) => f.on('exit', res));
 

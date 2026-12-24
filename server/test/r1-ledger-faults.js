@@ -69,7 +69,10 @@ record({ valueUsd: 0, counterparty: 'shop.example', memo: 'any write converts it
 const conv = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').find((l) => l.includes('recorded from its reservation C00000000beef')) ?? 'null');
 check('a planted sent reservation becomes a spend, without the fields record() never writes', conv && conv.valueUsd === 0.25 && !('journaled' in conv) && !('safeTx' in conv), JSON.stringify(conv));
 check('... and without an owner approval the ledger never saw used', conv && !conv.approval && conv.approvedBy === 'policy' && !conv.confirmed, JSON.stringify(conv));
-check('report still adds up', report({}).spentUsd === 4.75, String(report({}).spentUsd));
+// the converted spend keeps the time it was sent (11 minutes ago), so it is in today's report only when that was today
+// (UTC): within 11 minutes after 00:00 UTC it is yesterday's (the Linux run of f7aab19c failed here at 00:0x UTC)
+const sentToday = new Date(longAgo).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10);
+check('report still adds up (the converted spend counts on the day it was sent)', conv?.at === planted.at && report({}).spentUsd === (sentToday ? 4.75 : 4.5), `${report({}).spentUsd} (sent ${planted.at}, sent today: ${sentToday})`);
 // a mandate spend that granted pinned allowances (round 1, report 32): the converted spend keeps its allowanceUsd, so
 // the mandate stays charged for them when the paying process never recorded the outcome (both fixes together, 1.5.4)
 const plantedM = { ...planted, mandate: 'I0000000000aa', allowanceUsd: 4, approval: undefined, approvedBy: 'mandate:I0000000000aa', confirmed: undefined, claim: 'C00000000cafe' };
