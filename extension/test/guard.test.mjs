@@ -126,6 +126,9 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'}
 /** Fires a wallet request, waits for the verdict to be recorded, optionally screenshots, then answers with a key. */
 async function scenario(args, key, shot) {
   const before = (await history()).stats?.checked ?? 0;
+  // past ARM_MS (600 ms, content.js) since the last card closed: a card shown sooner focuses Reject and keeps Continue
+  // disabled for ARM_MS (0.4.3), so an Enter pressed for Continue would reject it
+  await page.waitForTimeout(800);
   await page.bringToFront(); // background tabs pause animations
   await page.evaluate((a) => { window.__res = undefined; window.__calls.length = 0; window.run(a).then((r) => { window.__res = r; }); }, args);
   const t0 = Date.now();
