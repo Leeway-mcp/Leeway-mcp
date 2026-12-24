@@ -98,7 +98,7 @@ try { appReg = G.createRegistry(S.SCREENS); } catch (e) { appReg = null; console
 check('app: the real registry accepts every screen', Boolean(appReg));
 appReg ||= G.createRegistry([]);
 check('app: the default screen and every alias target are registered', appReg.has(S.DEFAULT_SCREEN) && [...S.ALIASES.values()].every((id) => appReg.has(id)));
-check('app: the tab bar is Console, Check, Crew, Play, More', appReg.tabs().map((s) => s.meta.id).join(',') === 'console,check,crew,play,more');
+check('app: the tab bar is Console, Guard, Check, Crew, Play, More', appReg.tabs().map((s) => s.meta.id).join(',') === 'console,allowances,check,crew,play,more');
 check('app: More holds Burns, Receipts, About', appReg.children('more').map((s) => s.meta.id).join(',') === 'burns,receipts,about');
 check('app: every screen with css !== false ships screens/<id>/<id>.css', metas.every((x) => x.meta.css === false || fs.existsSync(path.join(appDir, 'screens', x.id, `${x.id}.css`))));
 check('app: every screen css is scoped under .scr-<id>', metas.filter((x) => x.meta.css !== false).every((x) => {

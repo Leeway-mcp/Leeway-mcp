@@ -1,6 +1,7 @@
 // The screen registry: one import per screen. Agents add or replace exactly one line here for their screen.
 import * as consoleScreen from './console/index.js';
 import * as checkScreen from './check/index.js';
+import * as allowancesScreen from './allowances/index.js';
 import * as crewModule from './crew/index.js';
 import * as playScreen from './play/index.js';
 import * as moreScreen from './more/index.js';
@@ -35,7 +36,7 @@ export function asShellTab(mod, { order, title } = {}) {
 
 const crewScreen = asShellTab(crewModule, { order: 30, title: 'Crew' });
 
-export const SCREENS = [consoleScreen, checkScreen, crewScreen, playScreen, moreScreen, burnsScreen, receiptsScreen, aboutScreen];
+export const SCREENS = [consoleScreen, allowancesScreen, checkScreen, crewScreen, playScreen, moreScreen, burnsScreen, receiptsScreen, aboutScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'console';
