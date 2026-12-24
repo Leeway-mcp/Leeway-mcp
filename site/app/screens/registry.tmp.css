@@ -1,0 +1,18 @@
+/* TEMPORARY (site/miniapp-next): layout for the screens of screens/registry.tmp.js in the existing app, until the
+   shell (site/miniapp-shell) brings the real frame. Removed with registry.tmp.js. */
+.tabs__rail { grid-template-columns: repeat(var(--tab-n, 4), 1fr); }
+.tabs__ind { width: calc((100% - 12px) / var(--tab-n, 4)); }
+.tabs { padding-left: calc(8px + var(--sal)); padding-right: calc(8px + var(--sar)); }
+.tab span { font-size: 10px; letter-spacing: 0; }
+.tab__ico { width: 21px; height: 21px; }
+/* sections that host a screen in a child: the child scrolls (scroll) or the screen scrolls itself (fill) */
+.screen.tmp-host { padding: 0; overflow: hidden; }
+.tmp-host > .tmp-root { position: absolute; inset: 0; }
+.tmp-host--scroll > .tmp-root { overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  padding: calc(var(--sat) + 18px) calc(var(--pad) + var(--sar)) calc(var(--sab) + var(--tabs-h) + 34px) calc(var(--pad) + var(--sal)); }
+.tmp-host--scroll > .tmp-root::-webkit-scrollbar { display: none; }
+.tmp-demo-tag { position: fixed; z-index: 60; left: 50%; top: calc(var(--sat, 0px) + 6px); transform: translateX(-50%); margin: 0; padding: 4px 10px; border-radius: 99px;
+  font: 600 9.5px/1 var(--mono, ui-monospace, monospace); letter-spacing: .12em; text-transform: uppercase; color: #1a1205; background: #e7b94f; opacity: .92; pointer-events: none; white-space: nowrap; }
+.tmp-fail { margin: 40vh 24px 0; text-align: center; color: var(--mute); }
+.tmp-root[data-loading]::before { content: ""; position: absolute; left: 50%; top: 40%; width: 26px; height: 26px; margin-left: -13px; border-radius: 50%; border: 2px solid rgba(231, 185, 79, .25); border-top-color: #e7b94f; animation: tmp-spin .8s linear infinite; }
+@keyframes tmp-spin { to { transform: rotate(360deg); } }

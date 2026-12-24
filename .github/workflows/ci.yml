@@ -59,11 +59,17 @@ jobs:
         run: node server/test/receipts-page.js
       - name: "No points for holding, no holder rewards: site and season claims test (offline)"
         run: node server/test/no-hold-points-claims.js
-      - name: "Telegram Mini App (site/app/): game lines vs server/src, data layer vs burns.json, Telegram bridge, claims (offline)"
+      - name: "Telegram Mini App (site/app/): game lines vs server/src, data layer vs burns.json, Telegram bridge, screens, claims (offline)"
         run: |
           node site/app/core/test/game.test.mjs
           node site/app/core/test/data.test.mjs
           node site/app/core/test/tg.test.mjs
+          node site/app/screens/crew/test/view.test.mjs
+          node site/app/screens/check/test/model.test.mjs
+          node site/app/screens/check/test/saved.test.mjs
+          for f in site/app/screens/*.js site/app/screens/*/*.js; do
+            cp "$f" /tmp/screen.mjs && node --check /tmp/screen.mjs || { echo "syntax error in $f"; exit 1; }
+          done
           node server/scripts/miniapp-claims.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |

@@ -1,0 +1,178 @@
+// TEMPORARY (site/miniapp-next): the integrated app at phone size (390x844) with every screen of screens/registry.tmp.js
+// in its tab bar. Removed with registry.tmp.js when the shell lands. Static server shaped like leeway.icu; /app-api/*
+// answers 503 auth_off (the crew service is not here). Two runs: ?demo=1 on 127.0.0.1 (sample data, every tab works),
+// and a plain browser (the screens show their sign-in / outside-Telegram states). Checks: no uncaught error, no CSP
+// violation, no request off the origin, the engine bundle loads only when Play or Daily opens.
+// Run: LEEWAY_CHROME=<chrome or chrome-headless-shell> node site/app/screens/test/registry.smoke.mjs [--shots <dir>]
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const siteDir = path.resolve(here, '../../..');
+const chrome = process.env.LEEWAY_CHROME;
+const shotsAt = process.argv.indexOf('--shots');
+const shots = shotsAt > 0 ? path.resolve(process.argv[shotsAt + 1]) : null;
+if (!chrome || !fs.existsSync(chrome)) { console.error('set LEEWAY_CHROME to a Chromium/Chrome binary'); process.exit(2); }
+if (typeof WebSocket !== 'function') { console.error('needs Node 22+ (global WebSocket)'); process.exit(2); }
+if (shots) fs.mkdirSync(shots, { recursive: true });
+let failed = 0, passed = 0;
+const check = (name, ok, extra = '') => { if (ok) passed++; else failed++; console.log(`${ok ? '✓' : '✕'} ${name}${!ok && extra ? `  · ${String(extra).slice(0, 400)}` : ''}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.txt': 'text/plain' };
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  if (u.pathname.startsWith('/app-api/')) { req.resume(); res.writeHead(503, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'auth_off', message: 'Sign-in is not available right now.' })); return; }
+  let p = decodeURIComponent(u.pathname);
+  if (p.endsWith('/')) p += 'index.html';
+  const file = path.join(siteDir, p);
+  if (!file.startsWith(siteDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const profile = fs.mkdtempSync(path.join(process.env.LEEWAY_TEST_TMP || os.tmpdir(), 'leeway-next-chrome-'));
+const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+  '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--metrics-recording-only', '--no-sandbox', 'about:blank'], { stdio: 'ignore' });
+const cleanup = () => { try { proc.kill(); } catch { /* gone */ } server.close(); setTimeout(() => { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* locked */ } }, 600); };
+let wsUrl = null;
+for (let i = 0; i < 300 && !wsUrl; i++) { await sleep(100); try { const [port, p] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n'); wsUrl = `ws://127.0.0.1:${port}${p}`; } catch { /* not yet */ } }
+if (!wsUrl) { console.error('Chromium did not start'); cleanup(); process.exit(2); }
+const ws = new WebSocket(wsUrl);
+await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+let seq = 0;
+const pending = new Map(), listeners = [];
+ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.id && pending.has(msg.id)) { const { ok, no } = pending.get(msg.id); pending.delete(msg.id); msg.error ? no(new Error(msg.error.message)) : ok(msg.result); } else if (msg.method) for (const l of listeners) l(msg); };
+const send = (method, params = {}, sessionId) => new Promise((ok, no) => { const id = ++seq; pending.set(id, { ok, no }); ws.send(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) })); });
+const HOOKS = `window.__errs = []; window.__csp = []; window.__opened = [];
+  addEventListener('error', (e) => window.__errs.push(String(e.message || e)));
+  addEventListener('unhandledrejection', (e) => window.__errs.push('unhandled: ' + String(e.reason && e.reason.message || e.reason)));
+  document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
+  window.open = (u) => { window.__opened.push(String(u)); return null; };`;
+
+async function openPage() {
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  const s = (m, p) => send(m, p, sessionId);
+  const requests = [], exceptions = [];
+  listeners.push((msg) => {
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === 'Network.requestWillBeSent') requests.push(msg.params.request.url);
+    if (msg.method === 'Runtime.exceptionThrown') exceptions.push(msg.params.exceptionDetails?.exception?.description || msg.params.exceptionDetails?.text);
+  });
+  await s('Network.enable'); await s('Runtime.enable'); await s('Page.enable');
+  await s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await s('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await s('Page.addScriptToEvaluateOnNewDocument', { source: HOOKS });
+  const ev = async (expr) => { const r = await s('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
+  const until = async (expr, ms = 10000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await ev(expr)) return true; } catch { /* navigating */ } await sleep(80); } return false; };
+  const go = async (url) => { await s('Page.navigate', { url }); await until('document.readyState === "complete"'); };
+  const shot = async (name) => { if (!shots) return; await sleep(500); const { data } = await s('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64')); };
+  const close = () => send('Target.closeTarget', { targetId });
+  return { ev, until, go, shot, close, requests, exceptions };
+}
+const errorsOf = async (p) => [...p.exceptions, ...(await p.ev('window.__errs')), ...(await p.ev('window.__csp')).map((c) => `CSP ${c}`)];
+const foreign = (p) => p.requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:'));
+const engineLoaded = (p) => p.requests.some((u) => u.includes('/app/engine/leeway-engine.js'));
+const tab = (id) => `document.querySelector('.tab[data-tab="${id}"]').click()`;
+const SCR = (id) => `document.querySelector('.screen[data-screen="${id}"]')`;
+const visible = (id) => `(() => { const s = ${SCR(id)}; return s && !s.hidden && document.body.dataset.screen === '${id}'; })()`;
+
+try {
+  // ---- 1. demo mode: every tab with sample data -------------------------------------------------------------------
+  {
+    const p = await openPage();
+    await p.go(`${origin}/app/?demo=1#/home`);
+    check('demo: Home opens (no intro on a #/ link)', await p.until(visible('home')));
+    await p.until('document.fonts.status === "loaded"');
+    const tabs = await p.ev(`[...document.querySelectorAll('.tab')].map((b) => b.dataset.tab).join(',')`);
+    check('the tab bar: Home, Play, Daily, Console, Check, Crew', tabs === 'home,play,daily,console,check,crew', tabs);
+    check('demo: the "Demo · sample data" tag shows', await p.ev(`document.querySelector('.tmp-demo-tag')?.textContent.startsWith('Demo')`));
+    check('the engine bundle is not loaded at start', !engineLoaded(p));
+    await p.shot('01-home');
+
+    await p.ev(tab('play'));
+    check('Play opens and loads the engine (lazily)', await p.until(`${visible('play')} && ${SCR('play')}.dataset.engine === 'on'`, 15000), await p.ev(`${SCR('play')}.dataset.engine || 'none'`));
+    await p.until(`document.querySelectorAll('.screen[data-screen="play"] .move').length > 0`);
+    await p.ev(`document.querySelector('.screen[data-screen="play"] .move').click()`);
+    check('Play: a move gets a receipt from the engine', await p.until(`document.querySelectorAll('.rcpt').length > 0`, 8000));
+    await p.shot('02-play');
+
+    await p.ev(tab('daily'));
+    check('Daily Break opens and deals today\'s scenario', await p.until(`${visible('daily')} && ${SCR('daily')}.querySelector('.dy-move')`, 20000), await p.ev(`${SCR('daily')}.textContent.slice(0, 160)`));
+    await p.shot('03-daily');
+    await p.ev(`${SCR('daily')}.querySelector('.dy-move').click()`);
+    await sleep(700);
+    await p.shot('03b-daily-move');
+
+    await p.ev(tab('console'));
+    check('Owner Console opens in its demo', await p.until(`${visible('console')} && /Demo/.test(${SCR('console')}.textContent) && ${SCR('console')}.querySelector('.scr-console')`, 15000), await p.ev(`${SCR('console')}.textContent.slice(0, 200)`));
+    await sleep(1500);
+    await p.shot('04-console');
+
+    await p.ev(tab('check'));
+    check('Check opens (input, examples)', await p.until(`${visible('check')} && ${SCR('check')}.querySelector('.ck-go') && ${SCR('check')}.querySelectorAll('.ck-ex .ck-chip').length === 3`));
+    await p.shot('05-check');
+    await p.ev(`${SCR('check')}.querySelector('.ck-ex .ck-chip').click()`);
+    check('Check: the OFAC example gets the real engine\'s "stop" (demo sample)', await p.until(`${SCR('check')}.querySelector('.ck-card.ck-card--stop.is-in')`, 8000), await p.ev(`${SCR('check')}.querySelector('.ck-out')?.textContent.slice(0, 160)`));
+    await p.ev(`${SCR('check')}.scrollTop = 0`);
+    await p.shot('05b-check-stop');
+    const saveBtn = `${SCR('check')}.querySelector('[data-save]')`;
+    if (await p.ev(`!!${saveBtn}`)) { await p.ev(`${saveBtn}.click()`); }
+    check('Check: a saved address is kept in the tab outside Telegram (not on the server)', await p.until(`/Kept in this browser tab only/.test(${SCR('check')}.querySelector('.ck-hist')?.textContent || '')`, 3000));
+
+    await p.ev(tab('crew'));
+    check('Crew Pass opens with the sample pass', await p.until(`${visible('crew')} && ${SCR('crew')}.querySelector('.scr-crew') && /Crew Pass/.test(${SCR('crew')}.textContent) && !${SCR('crew')}.querySelector('[data-loading]')`, 10000));
+    await sleep(1200);
+    await p.shot('06-crew');
+    const subs = await p.ev(`[...${SCR('crew')}.querySelectorAll('.cw-seg__btn')].map((b) => b.dataset.sub)`);
+    if (subs.includes('watch')) { await p.ev(`${SCR('crew')}.querySelector('.cw-seg__btn[data-sub="watch"]').click()`); await sleep(900); await p.shot('06b-crew-watch'); }
+    check('Crew: its sub-page goes in the hash (#/crew/watch)', (await p.ev('location.hash')) === '#/crew/watch', await p.ev('location.hash'));
+
+    await p.ev(tab('home'));
+    await p.until(visible('home'));
+    await p.ev(`document.querySelector('.card--burns').click()`);
+    check('Burns (from Home\'s card) still opens; no tab is marked', await p.until(`${visible('burns')} && !document.querySelector('.tab[aria-current]')`));
+    await sleep(900); await p.shot('07-burns');
+    await p.ev(`location.hash = '#/about'`);
+    check('About still opens', await p.until(visible('about')));
+    await sleep(700); await p.shot('08-about');
+
+    const errs = await errorsOf(p);
+    check('demo: no uncaught error, no CSP violation', errs.length === 0, errs.join(' | '));
+    check('demo: no request off the origin', foreign(p).length === 0, foreign(p).join(' '));
+    await p.close();
+  }
+
+  // ---- 2. a plain browser: no demo, the API is not here ------------------------------------------------------------
+  {
+    const p = await openPage();
+    await p.go(`${origin}/app/#/check`);
+    check('plain browser: #/check deep link opens Check', await p.until(visible('check')));
+    await p.ev(`${SCR('check')}.querySelector('.ck-ex .ck-chip').click()`);
+    check('plain browser: Check says to open it from the bot (no sign-in outside Telegram)', await p.until(`/LeewayProBot/.test(${SCR('check')}.querySelector('.ck-err')?.textContent || '')`, 6000), await p.ev(`${SCR('check')}.querySelector('.ck-out')?.textContent`));
+    await p.shot('09-check-outside-telegram');
+    await p.ev(tab('crew'));
+    check('plain browser: Crew shows its error state, not a crash', await p.until(`${visible('crew')} && ${SCR('crew')}.querySelector('.scr-crew') && !${SCR('crew')}.querySelector('[data-loading]')`, 8000));
+    await sleep(900); await p.shot('10-crew-outside-telegram');
+    await p.ev(tab('console'));
+    check('plain browser: Console opens on its welcome', await p.until(`${visible('console')} && ${SCR('console')}.querySelector('.scr-console')`, 8000));
+    await sleep(900); await p.shot('11-console-welcome');
+    check('plain browser: no Demo tag', !(await p.ev(`!!document.querySelector('.tmp-demo-tag')`)));
+    check('plain browser: the engine bundle never loaded (Play and Daily not opened)', !engineLoaded(p));
+    const errs = await errorsOf(p);
+    check('plain browser: no uncaught error, no CSP violation', errs.length === 0, errs.join(' | '));
+    check('plain browser: no request off the origin', foreign(p).length === 0, foreign(p).join(' '));
+    await p.close();
+  }
+} catch (e) { check('the run finished', false, e.stack); }
+finally { cleanup(); }
+console.log(`\nregistry smoke: ${passed} passed, ${failed} failed`);
+setTimeout(() => process.exit(failed ? 1 : 0), 700);

@@ -195,7 +195,8 @@ async function playRun(p, pick, stop = 10) {
   await p.ev('document.querySelector(".blist li a").click()');
   check('phone: a burn row opens its transaction (window.open outside Telegram), the page stays', (await p.ev('window.__opened')).at(-1) === `https://robinhoodchain.blockscout.com/tx/${last.tx}` && (await p.ev('document.body.dataset.screen')) === 'burns');
   await sleep(1200); await p.shot('phone-05-burns');
-  await p.ev('document.querySelector(".tab[data-tab=about]").click()');
+  // site/miniapp-next's temporary registry: About is reached from Home's card (no tab of its own until the shell lands)
+  await p.ev('(document.querySelector(".tab[data-tab=about]") || document.querySelector(".card--about")).click()');
   check('phone: About shows the contract of burns.json', await p.until(`document.querySelector('[data-contract]').dataset.full === '${burnsDoc.token.toLowerCase()}'`));
   await sleep(1200); await p.shot('phone-06-about');
   await p.ev('document.querySelector(".screen[data-screen=about] .back").click()');

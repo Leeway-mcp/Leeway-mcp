@@ -5,11 +5,14 @@ import { mountHome } from './ui/home.js';
 import { mountPlay } from './ui/play.js';
 import { mountBurns } from './ui/burns.js';
 import { mountAbout } from './ui/about.js';
+import { TEMP_SCREENS, TEMP_IDS, mountTemp, demoTag, startScreenOf } from './screens/registry.tmp.js'; // TEMP-REGISTRY
 
-const ORDER = ['home', 'play', 'burns', 'about'];
+const ORDER = ['home', 'play', 'burns', 'about', ...TEMP_IDS]; // TEMP-REGISTRY: + the registered screens
 const MOUNT = { home: mountHome, play: mountPlay, burns: mountBurns, about: mountAbout };
-// a screen name from the URL hash: only the four screens (MOUNT['constructor'] and other Object.prototype names are truthy)
+for (const e of TEMP_SCREENS) MOUNT[e.id] = (el, c) => mountTemp(e, el, c); // TEMP-REGISTRY
+// a screen name from the URL hash: only the listed screens (MOUNT['constructor'] and other Object.prototype names are truthy)
 const isScreen = (n) => ORDER.includes(n);
+const hashScreen = () => location.hash.replace(/^#\/?/, '').split('/')[0]; // #/<screen>/<sub>: the screen part
 const $ = (s, r = document) => r.querySelector(s);
 // Telegram's script only inside Telegram, before anything touches location.hash (it reads its launch parameters there)
 await loadTelegramSdk();
@@ -28,15 +31,32 @@ function toast(msg) {
 }
 
 const ctx = { tg, go, toast };
+/* TEMP-REGISTRY: a section per registered screen; the tab bar is Home, Play + those screens (Burns and About stay
+   reachable from Home's cards) */
+{
+  const stage = $('#stage'), rail = $('.tabs__rail');
+  for (const e of TEMP_SCREENS) {
+    const s = document.createElement('section'); s.className = 'screen'; s.dataset.screen = e.id; s.setAttribute('aria-label', e.title); s.hidden = true; stage.append(s);
+    const b = document.createElement('button'); b.className = 'tab'; b.dataset.tab = e.id; b.setAttribute('aria-label', e.title);
+    const svg = document.createElementNS($('svg').namespaceURI, 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'tab__ico tab__ico--line');
+    for (const d of e.icon) { const p = document.createElementNS(svg.namespaceURI, 'path'); p.setAttribute('d', d); svg.append(p); }
+    const l = document.createElement('span'); l.textContent = e.label; b.append(svg, l); rail.append(b);
+  }
+  for (const n of ['burns', 'about']) $(`.tab[data-tab="${n}"]`)?.remove();
+  rail.style.setProperty('--tab-n', String(rail.querySelectorAll('.tab').length));
+  demoTag();
+}
 function ensure(n) { if (!ctrl[n]) ctrl[n] = MOUNT[n](screenEl(n), ctx) || {}; return ctrl[n]; }
 
 /* ── tab indicator: slides with a short stretch ── */
 const ind = $('.tabs__ind');
 let indX = null;
 function moveIndicator(n, instant) {
-  const i = ORDER.indexOf(n), tab = $(`.tab[data-tab="${n}"]`);
-  const x = i * tab.offsetWidth;
-  for (const b of document.querySelectorAll('.tab')) b.removeAttribute('aria-current');
+  const tabs = [...document.querySelectorAll('.tab')], tab = tabs.find((b) => b.dataset.tab === n);
+  for (const b of tabs) b.removeAttribute('aria-current');
+  if (!tab) { ind.style.opacity = '0'; return; } // TEMP-REGISTRY: a screen without a tab (Burns, About)
+  ind.style.opacity = '';
+  const i = tabs.indexOf(tab), x = i * tab.offsetWidth;
   tab.setAttribute('aria-current', 'page');
   if (indX == null || instant || reduced.matches) { ind.getAnimations().forEach((a) => a.cancel()); ind.style.transform = `translateX(${x}px)`; indX = x; return; }
   const from = indX, mid = (from + x) / 2, stretch = 1 + Math.min(0.5, Math.abs(x - from) / tab.offsetWidth * 0.22);
@@ -111,7 +131,7 @@ async function morph(card, inEl, outEl) {
 /* ── tabs ── */
 for (const b of document.querySelectorAll('.tab')) b.addEventListener('click', () => go(b.dataset.tab));
 addEventListener('resize', () => { indX = null; if (current) moveIndicator(current, true); });
-addEventListener('hashchange', () => { const n = location.hash.replace(/^#\/?/, ''); if (isScreen(n) && n !== current) go(n, { replace: true }); });
+addEventListener('hashchange', () => { const n = hashScreen(); if (isScreen(n) && n !== current) go(n, { replace: true }); });
 
 /* ── intro ── */
 async function intro() {
@@ -167,7 +187,7 @@ async function intro() {
 }
 
 /* ── boot ── */
-const start = tg.startParam === 'game' ? 'play' : location.hash.replace(/^#\/?/, '');
+const start = tg.startParam === 'game' ? 'play' : (startScreenOf(tg) ?? hashScreen()); // TEMP-REGISTRY: startScreenOf
 document.fonts?.ready.then(() => { window.__fonts = true; });
 if (isScreen(start)) { $('#intro').remove(); go(start, { replace: true }); }
 else intro();
