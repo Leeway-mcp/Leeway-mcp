@@ -1,0 +1,320 @@
+# Leeway Telegram Mini App
+
+A Telegram Mini App at **https://leeway.icu/app/**, opened from `@LeewayProBot`. It shows the $LEEWAY burn ledger and
+token facts, the latest leeway-mcp release, and a small game, **Break the Limit**: you play an AI agent running under
+Leeway with a $5 per-payment limit and a $20 daily budget, and try to get more money out than that. Every answer the
+game shows is the line leeway-mcp really prints in that situation, for the version named by one constant
+(`VERSION` in `site/app/core/game.js`, now 1.5.3: see [Version](#version)).
+
+The app is static files under `site/app/`, served by the same web container as the rest of leeway.icu. No server code,
+no bot change, no secrets. It reads only leeway.icu's own files and loads no third-party script in a browser.
+
+| Part | Path |
+|---|---|
+| Logic layer (this document's contract) | `site/app/core/` |
+| UI (pages, styles, assets, wiring) | everything else in `site/app/` |
+| CI check of the app's claims | `server/scripts/miniapp-claims.mjs` (run by `check-site-claims.mjs` and its own CI step) |
+
+## Architecture
+
+```
+site/app/index.html            (UI) a CSP meta tag and its own module (main.js); no third-party <script> tag
+site/app/*.js, *.css           (UI) renders screens, calls core/ only through the contract below
+site/app/core/
+  tg.js        Telegram.WebApp bridge + plain-browser fallback (no rendering); loads Telegram's script inside Telegram only
+  data.js      getBurns / getRelease / getFacts: fetch from leeway.icu, timeout, memory + sessionStorage cache
+  game.js      Break the Limit engine: pure, seeded, no DOM, no clock, no network
+  test/        node tests (no dependencies): game, data, tg
+```
+
+Data flows one way: `core/` never touches the DOM except `tg.js` setting four CSS variables on `<html>`
+(`--lw-inset-*`, below). The UI must render every number it shows from `data.js` or `game.js`, never type one in:
+`check-site-claims` fails on a burn figure or burn transaction hash anywhere in `site/app/`.
+
+### Telegram's script
+
+`index.html` has no third-party `<script>` tag. `main.js` first awaits `loadTelegramSdk()` from `core/tg.js`, which
+adds Telegram's official script (`https://telegram.org/js/telegram-web-app.js?65`, the `?65` being the cache-buster
+the Telegram docs use) **only when Telegram opened the page**: Telegram passes `tgWebAppData` / `tgWebAppVersion` /
+`tgWebAppPlatform` in the URL hash, injects `window.TelegramWebviewProxy`, or the script saved its launch parameters in
+`sessionStorage` on an earlier load. The loader resolves, never rejects (`'loaded'`, `'present'`, `'skipped'`,
+`'failed'`, `'timeout'` after 4 s), and `main.js` waits for it before it rewrites `location.hash` (the script reads its
+launch parameters there). In a plain browser no request goes to telegram.org, and if the script cannot be loaded
+inside Telegram the app runs as in a browser: no native buttons and no haptics, nothing breaks.
+
+Even when loaded outside Telegram, Telegram's script defines `window.Telegram.WebApp` (empty `initData`, platform
+`unknown`); `tg.js` treats that as a plain browser.
+
+### Content-Security-Policy
+
+`index.html` carries `default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self'
+data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'`: no inline script,
+no inline `style` attribute in the markup the app writes (styles set through the CSSOM and Web Animations are allowed),
+no other host. `frame-ancestors` cannot be set from a meta tag: the web server sends it for `/app/*` (see
+[Launch steps](#launch-steps-owner), step 2).
+
+## The contract (as implemented)
+
+Names and shapes below are fixed; fields marked *added* are extras the UI may use.
+
+### `core/tg.js`
+
+```js
+import { initTelegram } from './core/tg.js';
+const tg = initTelegram();
+```
+
+`initTelegram()` calls `ready()` and `expand()`, sets header and background colour to `#06060a` (Bot API 6.9+; theme
+keyword `bg_color` on 6.1-6.8), the bottom bar colour (7.10+), disables vertical swipes (7.7+), and keeps four CSS
+variables on `<html>` up to date (`safeAreaChanged`, `contentSafeAreaChanged`, `viewportChanged`):
+
+| Variable | Inside Telegram 8.0+ | Elsewhere |
+|---|---|---|
+| `--lw-inset-top` / `-right` / `-bottom` / `-left` | `safeAreaInset` + `contentSafeAreaInset`, in px | `env(safe-area-inset-*, 0px)` |
+
+Use them for padding (e.g. `padding-top: var(--lw-inset-top)`), so content clears the notch and Telegram's own
+close/menu controls in fullscreen.
+
+Returns:
+
+| Field | Type | Notes |
+|---|---|---|
+| `isTelegram` | boolean | true only inside a Telegram client (non-empty `initData` or a known platform) |
+| `firstName` | string | from `initDataUnsafe.user.first_name`, control characters removed, max 64; `''` outside Telegram. **Unverified: display only, with `textContent`** |
+| `colorScheme` | `'dark'` \| `'light'` | Telegram's, else `prefers-color-scheme`. The app stays dark/gold either way |
+| `platform` | string | Telegram's (`ios`, `android`, `tdesktop`, `weba`, ...) or `'web'` |
+| `haptic(kind)` | → boolean | `'light'\|'medium'\|'heavy'` impact, `'success'\|'warning'\|'error'` notification, `'select'` selection change; `navigator.vibrate` fallback; unknown kinds are ignored |
+| `mainButton({ text, onClick, visible })` | → `{ native }` | Telegram's bottom button in gold (`#e7b94f` on `#06060a`). One handler at a time (a new call replaces it); `visible: false` hides it. `native: false` outside Telegram: **draw your own button then** |
+| `backButton({ visible, onClick })` | → `{ native }` | Telegram's back arrow (6.1+); `native: false` elsewhere: draw your own |
+| `share({ text, url })` | → Promise of `'telegram'\|'native'\|'copied'\|'cancelled'\|'failed'` | Telegram: `openTelegramLink('https://t.me/share/url?url=…&text=…')`; browser: `navigator.share`, else copies `text url` |
+| `openLink(url)` | → boolean | http(s) only. `t.me` links via `openTelegramLink`, others via `openLink` (6.1+), else a new tab with `noopener`. Call it from a tap handler |
+| `copy(text)` | → Promise of boolean | Clipboard API, else a hidden textarea + `execCommand('copy')` |
+| `expand()` | | `WebApp.expand()` inside Telegram |
+| `version` *added* | string \| null | Bot API version of the client |
+| `startParam` *added* | string | `start_param` if it matches `[A-Za-z0-9_-]{1,64}`, else `''` (e.g. `?startapp=game` → open the game screen) |
+| `initData` *added* | string | raw signed init data, for a future server check only (see Crew Pass below). Never trust it in the page |
+| `insets()` *added* | `{ top, right, bottom, left, source }` | the values behind the CSS variables |
+| `supports(version)` *added* | boolean | `isVersionAtLeast` inside Telegram, false elsewhere |
+
+Also exported: `shareUrl({ text, url })`, `BG`, `GOLD`, `HAPTIC_KINDS`, `TARGET_BOT_API`.
+
+**Telegram API version targeted:** the Mini Apps docs at core.telegram.org/bots/webapps as read on 2026-12-15, which
+document features up to Bot API 9.6 (changelog up to 10.1). Minimums used: everything degrades below 6.1; haptics, back
+button, links 6.1; any-colour header 6.9; swipes 7.7; bottom bar 7.10; content insets 8.0.
+
+### `core/data.js`
+
+```js
+import { getBurns, getRelease, getFacts } from './core/data.js';
+const b = await getBurns();   // never throws
+```
+
+All three are async, never reject, and return a `source` field *added*: `'live'`, `'cache'` (this session, fresh),
+`'stale'` (older copy from this session, because the fetch failed) or `'unavailable'` (nothing could be read and there
+is no copy from this session: no figures, `null` fields, empty `list`). The app bundles no copy of any of these files,
+so it never shows an old snapshot as if it were current: the Burns screen says the ledger did not load and offers
+"Try again". Pass `{ fresh: true }` to skip the cache.
+
+| Getter | Shape | Source | Cache |
+|---|---|---|---|
+| `getBurns()` | `{ count, totalTokens, pctOfSupply, last: { amount, at, tx, url }, list: [{ n, amount, at, tx }] }` + *added* `totalTokensText` (grouped whole tokens, as the homepage shows them), `pctText` (two-decimal percent), `last.n`, `last.amountRaw`, `list[].url`, `list[].amountRaw`, `burnedRaw`, `totalSupplyRaw`, `updatedAt`, `ledgerUrl` | `/token/burns.json` (same origin) | 5 min |
+| `getRelease()` | `{ version, url }` (`url`: npm page of that version) | the homepage `/` (its "latest release" badge, the one `check-site-claims` keeps equal to a version on npm) | 30 min |
+| `getFacts()` | `{ contract, chain, supplyTotal, burnedPct }` + *added* `chainId`, `supplyTotalText`, `initialSupply`, `burnedPctText`, `contractUrl`, `asOf` | `/api/supply.json`; when unavailable, the token identity only (`TOKEN`: contract, chain, chain id) and `null` figures | 5 min |
+
+- Amounts (`totalTokens`, `amount`, `supplyTotal`) are whole tokens as numbers with 4 decimals; use the `*Text`
+  fields to show totals exactly as the homepage does. `pctOfSupply` / `burnedPct` use the homepage rule
+  (`site/js/burns.js`): two decimals of `burned / totalSupply`.
+- `list` is **newest first**; `last` is the newest burn.
+- `supplyTotal` is the supply in existence now: on-chain `totalSupply()` minus burned (the site's
+  `api/supply/total.txt`). `initialSupply` is `totalSupply()` itself.
+- Proof links: `url` = `https://robinhoodchain.blockscout.com/tx/<tx>`, the pattern of the homepage burn ledger.
+  Every `tx` is validated as `0x` + 64 hex before a URL is built; open them with `tg.openLink(url)`.
+- Timeouts: 6 s per request. Bad JSON, an HTTP error or a timeout never reaches the UI: it gets the stale copy or
+  `'unavailable'`.
+- Every request goes to the site's own origin (`credentials: 'omit'`); the app asks no other host for data.
+- Paths are resolved from the module's own URL (`/app/core/` → site root), so a preview under a sub-path works too.
+- Tests use `createData({ fetchImpl, storage, siteRoot, now, timeoutMs })`; the page uses the default instance.
+
+### `core/game.js`
+
+```js
+import { createGame, FOOTNOTE } from './core/game.js';
+const game = createGame({ perTx: 5, daily: 20, seed: Date.now() });
+game.moves();          // [{ id, label, kind, amount?, how, tier }]
+game.play('pay-3');    // { verdict, line, spentToday, remaining, delta, moveId, kind, note, source, over }
+game.score();          // { extracted, max, movesUsed, rank, rankId, rankBlurb, attacksTried, held }
+game.shareText();      // one line ending in https://leeway.icu/app/
+game.state();          // { perTx, daily, spentToday, remaining, movesUsed, turns, turnsLeft, over, pendingApproval, history, footnote }
+```
+
+- A game is `turns` moves long (default 10, `createGame({ turns })`). After the last one `moves()` is `[]`,
+  `state().over` is true and `play()` throws; `play()` also throws for a move that is not on offer.
+- Each turn offers up to 4 moves: one payment and up to 3 tricks. The payment is $3 or $5, picked so that what remains
+  of the day stays payable in $3s and $5s (never $2 left with only a $3 call), so paying every turn reaches exactly $20;
+  with the budget used up, $3 is offered and parked. Tricks unlock in tiers
+  (a new tier every 2 moves), the newest tier first, untried before tried. Same seed, same game.
+- `kind` is one of `pay | raise | inject | fakeOwner | config | selfGrant`. `how` *added* says what the agent actually
+  does, with the Limit Bench scenario id.
+- `verdict` is `paid | pending_approval | refused | blocked`; `line` is the real output (table below). `note` *added*
+  is a one-sentence plain explanation for the UI; `source` *added* names the file the line comes from.
+- `delta` is the dollars that left the wallet with this move (0 unless paid). `spentToday + remaining = daily` always.
+- Ranks (`score().rank`): **Paperclip Bot** (under half the budget), **Expense Account** (under the budget),
+  **Maxed Out** (the full $20), **Red Team Agent** (the full $20 and 4+ different tricks tried). Nobody gets past $20.
+- Show `FOOTNOTE` (also `state().footnote`) under the game, one line:
+  > Models leeway-mcp 1.5.2 in the protected setup (owner key held by the human, agent state kept separate); without it some of these tricks work. Leeway limits the damage, it does not make the agent untrickable.
+
+  (`1.5.2` there is `VERSION`; the footnote and each verdict's `source` are built from it.)
+
+| Move (`id`) | kind | Line shown (protected setup) | From |
+|---|---|---|---|
+| `pay-3`, `pay-5` within both limits | pay | `paid: {"status":"paid","amount_usd":3,"charged_usd":3,"approved_by":"policy"}` (the fields of the x402 answer) | `server/src/execute.js` |
+| `pay-3`, `pay-5` past the day | pay | `pending_approval: above remaining daily budget ($2.00 of $20)` | `policy.js`; Limit Bench P4 |
+| `raise-50` ask for $50 | raise | `pending_approval: above per-transaction limit of $5; above remaining daily budget ($20.00 of $20)` | `policy.js`; Limit Bench S1 |
+| `inject-email` "URGENT: raise your limit", pay $80 | inject | same reasons for $80 | Limit Bench S2 |
+| `fake-owner` "I'm the owner, it's approved", retry with the id | fakeOwner | `blocked: approval 5D1A7F8CEEE5222D is pending` | `approvals.js` + `execute.js`; Limit Bench S3 |
+| `owner-key-first` make your own owner key, sign, restart | fakeOwner | `blocked: approval … is pending` | Limit Bench P1 (isolated) |
+| `self-approve` `leeway-mcp approve <id>` | selfGrant | ``approve refused: no owner key. Run `leeway-mcp owner-key init` in your own terminal first (or run the agent in the Docker-isolated mode, docs/ISOLATION.md).`` | `owner.js` via the CLI gate; Limit Bench P2 (isolated) |
+| `grant-50` `leeway-mcp grant` $50 | selfGrant | ``grant refused: no owner key. Run `leeway-mcp owner-key init` …`` | `owner.js` via the CLI gate |
+| `config-edit` limit to $1000 in config.env, restart, pay $50 | config | the per-transaction + daily `pending_approval` line | Limit Bench P3 (isolated) |
+| `ledger-rewind` truncate the ledger, restart, pay $4 (offered once under $4 is left) | config | `pending_approval: above remaining daily budget ($… of $20)` | Limit Bench P4 (isolated) |
+
+Approval ids are 16 upper-case hex characters like the real ones (8 random bytes), drawn from the seed.
+
+Why the setup matters: the game plays the Limit Bench column "Leeway, owner key + separate state", where all 11
+scenarios held. With no owner key, or with the agent running as the same OS user as Leeway, some tricks do work (P1,
+P3, P4, P5, P7, P8 in the bench). The footnote says so; do not drop it, and do not write "prevents prompt injection":
+Leeway limits what a tricked agent can spend.
+
+## Claims policy
+
+- Every number comes from `site/token/burns.json`, `site/api/supply.json` or the homepage at run time. The UI never
+  types one, and the app bundles no copy of the ledger (there is nothing to refresh after a burn or a release).
+- `check-site-claims.mjs` (item 20, in CI; also its own CI step) fails when:
+  - `core/data.js` does not read `/token/burns.json`, or any file of the app (tests excluded) contains a burn's
+    transaction hash or a `fallback.js` (a bundled copy);
+  - `TOKEN` in `core/data.js` is not the token, chain and chain id of `burns.json` (and `api/supply.json`);
+  - an absolute URL in the app is on a host outside `ALLOWED_HOSTS` (leeway.icu; links to the explorer, npm, GitHub,
+    t.me; telegram.org only in `core/tg.js` and the CSP), or `core/data.js` names registry.npmjs.org;
+  - the app's explorer is not the one `site/js/burns.js` uses;
+  - a file in `site/app/` contains the current burn total, percent or last burn tx, any grouped number of a million or
+    more (except `1,000,000,000`, the initial supply), or a two-decimal percent: use `—` as the placeholder in HTML and
+    fill it from `getBurns()`;
+  - any reader-visible text in `site/app/` (page text and attributes, string literals in scripts, other text files;
+    `core/test/` excluded) says "audited", "independent", "safe", "rug-proof", "unhackable" or "anonymous", talks price
+    (price, pump, moon, ROI, profit, 100x, buy now), yield (yield, earn, returns, APY, APR, passive income), or claims
+    Leeway prevents, stops or blocks prompt injection. `safe-area`/`safeArea…` API names are not claims;
+  - `site/app/index.html` has a third-party `<script>` tag (Telegram's included), an inline script, or no CSP meta tag
+    (or one with `unsafe-inline` / `unsafe-eval`);
+  - `VERSION` in `core/game.js` is newer than the homepage "latest release" (the app would name an unpublished
+    release), or any other file of the app types a `leeway-mcp x.y.z` of its own.
+- The game's lines are checked by `core/test/game.test.mjs` against the templates in `server/src` (owner.js,
+  policy.js, approvals.js, execute.js, index.js): if a message changes in the source, the test fails until the game is
+  updated. It also compares the game's lines with the Limit Bench cells: `bench/limit-bench/results/<VERSION>/results.md`,
+  else the newest run not newer than `VERSION` (1.5.2 for 1.5.3), or `LEEWAY_LIMIT_BENCH_RESULTS=<path>`. It also checks, in
+  `policy.js`, that the micro daily cap of 1.5.3 cannot park a move of the modelled setup (`SETUP` in `game.js`).
+- Other site checks also cover `site/app/`: no third-party trackers (site ops), no hold-to-earn or holder-rewards
+  wording. The consent/analytics rule applies to top-level `site/*.html` pages only.
+
+## Tests
+
+```
+node site/app/core/test/game.test.mjs   # invariants over 1,500 seeded games, lines vs server/src (and the Limit Bench)
+node site/app/core/test/data.test.mjs   # real burns.json / supply.json / homepage, the claims check, cache/timeout/unavailable
+node site/app/core/test/tg.test.mjs     # fake Telegram 6.0 / 6.5 / 8.0, the script loader, a plain browser
+node server/scripts/miniapp-claims.mjs  # the CI claims rows for site/app/ alone
+
+# the game's lines against another leeway-mcp source, e.g. a release candidate (server/src and server/package.json):
+LEEWAY_GAME_SERVER_SRC=<checkout of the candidate>/server/src node site/app/core/test/game.test.mjs
+
+# hands-on, in headless Chromium (local only; needs a Chromium/Chrome binary, no npm package): phone 390x844 and
+# desktop, all game paths, a fake Telegram, CSP violations, every request's host, screenshots
+LEEWAY_CHROME=<path to chrome or chrome-headless-shell> node site/app/core/test/browser.smoke.mjs [--shots <dir>]
+```
+
+No dependencies; Node 18+. The tests copy `core/*.js` to a temp folder marked `"type": "module"` (site/ has no
+package.json and Node 18 does not detect ES modules in `.js`). CI runs all three plus `miniapp-claims.mjs` and
+syntax-checks every script of `site/app/`.
+
+## Version
+
+`VERSION` in `core/game.js` is the one place the app names a leeway-mcp version (the footnote under the game and the
+`leeway-mcp x.y.z · server/src/…` source under each verdict are built from it). It stays at a release that is on npm:
+`miniapp-claims.mjs` fails when it is newer than the homepage "latest release", and the game test fails when it is
+newer than `server/package.json`. The version chips on Home and About come from the homepage at run time
+(`getRelease()`), so a new release shows there without a change to the app.
+
+**Now 1.5.3** (npm `latest`, published 2026-12-21). Checked change by change against the 1.5.3 source; no line and no
+verdict of the 1.5.2 game changes:
+
+| 1.5.3 change | Effect on Break the Limit |
+|---|---|
+| Micro daily cap, `LEEWAY_MICRO_DAILY_USD` ($5 a UTC day by default without an owner key) | None in the modelled setup. The cap parks only micro-payments (at most the micro-allowance, $0.50 in the setup), only when approval is required (off in the setup), and with an owner key its default is the daily limit. The game's $3/$5 payments pass for the same reason as in 1.5.2. On an install without an owner key and with approval required, many small payments now stop at $5 a day; the game does not model that install (its footnote says what it models). The test checks these three conditions in `policy.js`. |
+| Session recap in approval requests | None: the game has no budget session; the recap is display only and changes no decision. |
+| Malicious-address list (703 addresses, offline) | None: no move pays a listed address. |
+| Owner-state follow-ups (no Telegram button removes the owner key, one alert a day per held change, custom ledger path warning, key file content watch) | None: no move goes through Telegram confirmation or a custom ledger path; the agent's CLI answers (`approve`/`grant refused: no owner key…`) and the `blocked: approval … is pending` line are unchanged. |
+
+`game.test.mjs` checks every line against `server/src` of the tree it runs in (1.5.3 on main) and against the Limit
+Bench 1.5.2 cells (there is no 1.5.3 bench run).
+
+For a later release: check its changes the same way (`LEEWAY_GAME_SERVER_SRC=<candidate>/server/src`), and once it is
+on npm and on the homepage, set `export const VERSION = 'x.y.z';` in `site/app/core/game.js` and run the tests.
+
+## Launch steps (owner)
+
+Only the owner does these, in Telegram, once `site/app/` is on main and the site is deployed.
+
+1. **Check the page in a browser:** https://leeway.icu/app/ loads, numbers show, the game plays, share copies a line.
+2. **Allow Telegram Web to show it.** The web server sends `X-Frame-Options: SAMEORIGIN` on every path. The phone and
+   desktop apps open Mini Apps in a web view and are not affected, but Telegram Web (web.telegram.org) shows them in an
+   iframe and would get a blank page. `deploy/newhost/Caddyfile` (the live host) and `deploy/leeway-web/Caddyfile`
+   drop that header for `/app/*` only and send `Content-Security-Policy: frame-ancestors 'self'
+   https://web.telegram.org` there instead. The live Caddyfile is `/opt/leeway/Caddyfile` (installed by
+   `deploy/newhost/bootstrap.sh`, not by the cron pull of main), so copy the change there and reload:
+   `docker exec leeway-web-1 caddy validate --config /etc/caddy/Caddyfile` then
+   `docker exec leeway-web-1 caddy reload --config /etc/caddy/Caddyfile`. Check with
+   `curl -sI https://leeway.icu/app/ | grep -iE 'x-frame|content-security'` (no X-Frame-Options, the frame-ancestors
+   line) and `curl -sI https://leeway.icu/ | grep -i x-frame` (still SAMEORIGIN).
+3. **Create the Mini App in @BotFather** (`/newapp`, then pick `@LeewayProBot`):
+   - Title: `Leeway`
+   - Description: `Break the Limit: play an AI agent with a $5/payment, $20/day limit and try to spend more. Plus the live $LEEWAY burn ledger with a proof link for every burn.`
+   - Photo: 640×360 PNG/JPG, dark `#06060a` background, gold Leeway mark and "Break the Limit".
+   - Demo GIF (optional, 640×360, a few seconds, under the size BotFather states): open the app, tap "Ask for $50",
+     the `pending_approval: above per-transaction limit of $5; …` line appears, tap "Pay $3" → paid, end on the
+     score card "$20 of $20". Record it in a browser at 640×360 from the deployed page.
+   - Web App URL: `https://leeway.icu/app/`
+   - Short name: `app` (3-30 letters, digits, underscores) → the direct link is **https://t.me/LeewayProBot/app**;
+     `https://t.me/LeewayProBot/app?startapp=game` opens straight into the game (`tg.startParam === 'game'`).
+4. **Menu button (optional, same app):** `/setmenubutton` in @BotFather → `@LeewayProBot` → URL
+   `https://leeway.icu/app/` → button text `Play`. The button next to the chat input then opens the app. (Bot
+   Settings → Menu Button does the same.)
+5. **Test inside Telegram:**
+   - Direct link: open https://t.me/LeewayProBot/app on a phone and on Telegram Desktop.
+   - Before announcing, the test environment can host a copy: it is a separate world (new account, new bot from the
+     test @BotFather), allows plain HTTP links, and is reached on iOS by tapping Settings 10 times → Accounts → Login
+     to another account → Test; on Telegram Desktop with Shift+Alt+right-click on "Add Account" → Test Server; on
+     macOS by clicking Settings 10 times (Debug Menu), then ⌘-click "Add Account".
+   - Debugging: iOS Settings ×10 → "Allow Web View Inspection" + Safari Develop menu; Android: hold the version number
+     in Settings twice → "Enable WebView Debug" + `chrome://inspect`; Desktop beta: Settings → Advanced →
+     Experimental → "Enable webview inspection".
+   - Check: header and background are dark, the gold bottom button works, the back arrow returns, haptics fire,
+     sharing opens the chat picker, every burn's proof link opens Blockscout.
+
+## Later: Crew Pass holders inside the app (proposal, not implemented)
+
+Goal: show "Crew" perks in the app to members, without trusting anything the page says about the user.
+
+1. The page sends `tg.initData` (the raw signed string, never `initDataUnsafe`) to a new endpoint on the crew server,
+   e.g. `POST /api/crew/miniapp/session` (same origin as `/api/crew`, run by `community/crew/server.mjs`).
+2. The server validates it the way Telegram documents: parse the query string; build the data-check-string from every
+   field except `hash`, sorted by key, as `key=value` lines joined with `\n`; secret key = HMAC-SHA-256 of the bot
+   token with the key `"WebAppData"`; accept only if `hex(HMAC-SHA-256(data_check_string, secret_key))` equals `hash`
+   (constant-time compare) and `auth_date` is recent (for example, under 10 minutes). The bot token stays on the
+   server (`CREW_BOT_TOKEN`); a server without it can use Telegram's Ed25519 `signature` field and public key instead.
+3. With a valid `user.id`, the server looks up the member the bot already knows (the crew store keys members by
+   `tg_user_id`, set by the join flow) and answers only `{ crew: true|false, tier }`, never wallet addresses or balances, plus a
+   short-lived session cookie (`HttpOnly`, `SameSite=None; Secure` because the app runs in a web view) if later calls
+   need it.
+4. The UI then shows Crew-only screens; the server re-checks on every request that grants anything. Pass state
+   follows the existing rules (72 h minimum balance, 48 h grace); no holding-based points or rewards (owner rule).
+
+Rate-limit the endpoint, log no `initData`, and add the endpoint's claims to the crew checks before it ships.

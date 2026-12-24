@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<!-- CSP: own files only; Telegram's script (loaded by core/tg.js only when Telegram opened the page) is the one exception.
+     frame-ancestors (who may embed the page: web.telegram.org) cannot be set here: it is a header, see deploy/*/Caddyfile. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="theme-color" content="#06060a">
+<meta name="color-scheme" content="dark">
+<title>Leeway</title>
+<meta name="description" content="Leeway enforces spend limits for AI agents, outside the model. Play Break the Limit, watch the team buy-and-burn.">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/instrument-serif-latin-italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<link rel="modulepreload" href="main.js">
+</head>
+<body>
+<svg class="svg-defs" width="0" height="0" aria-hidden="true">
+  <defs>
+    <linearGradient id="gGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient>
+    <linearGradient id="gFire" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe7b8"/><stop offset=".4" stop-color="#ffb14f"/><stop offset=".75" stop-color="#e8742a"/><stop offset="1" stop-color="#8a2c0c"/></linearGradient>
+    <symbol id="sail" viewBox="0 0 40 40"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></symbol>
+  </defs>
+</svg>
+
+<div class="ambient" aria-hidden="true"><i class="ambient__glow"></i><i class="ambient__grain"></i></div>
+
+<div id="app" class="app">
+  <main id="stage" class="stage">
+    <section class="screen" data-screen="home" aria-label="Home" hidden></section>
+    <section class="screen" data-screen="play" aria-label="Break the Limit" hidden></section>
+    <section class="screen" data-screen="burns" aria-label="Burns" hidden></section>
+    <section class="screen" data-screen="about" aria-label="What is Leeway" hidden></section>
+  </main>
+
+  <nav class="tabs" aria-label="Sections">
+    <div class="tabs__rail">
+      <i class="tabs__ind" aria-hidden="true"></i>
+      <button class="tab" data-tab="home" aria-label="Home"><svg viewBox="0 0 40 40" class="tab__ico"><use href="#sail"/></svg><span>Home</span></button>
+      <button class="tab" data-tab="play" aria-label="Play"><svg viewBox="0 0 24 24" class="tab__ico tab__ico--line"><path d="M4 15.5a8 8 0 0 1 16 0"/><path d="M12 15.5 16 10"/><path d="M3 19h18"/></svg><span>Play</span></button>
+      <button class="tab" data-tab="burns" aria-label="Burns"><svg viewBox="0 0 24 24" class="tab__ico tab__ico--line"><path d="M12 21c-3.9 0-6.5-2.6-6.5-6.1 0-3.3 2.4-5 3.6-7.6.4 1.6 1.2 2.6 2.3 3.2C11.2 7 12.6 4.6 15 3c-.3 3 1 4.8 2.2 6.4 1 1.4 1.3 2.6 1.3 4.6 0 4-2.7 7-6.5 7Z"/></svg><span>Burns</span></button>
+      <button class="tab" data-tab="about" aria-label="What is Leeway"><svg viewBox="0 0 24 24" class="tab__ico tab__ico--line"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.6v.1"/></svg><span>Leeway</span></button>
+    </div>
+  </nav>
+
+  <section id="intro" class="intro" aria-label="Leeway" hidden>
+    <div class="intro__mark">
+      <svg class="intro__sail" viewBox="0 0 40 40" aria-hidden="true">
+        <defs><clipPath id="sailClip"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></clipPath>
+          <linearGradient id="gSheen" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+        <g class="intro__fill" fill="url(#gGold)"><use href="#sail"/></g>
+        <g class="intro__stroke" fill="none" stroke="url(#gGold)" stroke-width=".55" stroke-linejoin="round" transform="translate(0 -1.2)">
+          <g transform="rotate(8 20 20)"><path pathLength="1" d="M10 4V30.5H25Z"/><path pathLength="1" d="M14.6 8.4 28.4 30.5H33Z"/></g>
+          <path pathLength="1" d="M5 34.2h30l-2.6 3H7.6Z"/>
+        </g>
+        <g clip-path="url(#sailClip)"><rect class="intro__sheen" x="-14" y="-4" width="12" height="48" fill="url(#gSheen)" transform="skewX(-18)"/></g>
+      </svg>
+      <div class="intro__word mono">Leeway</div>
+    </div>
+    <h1 class="intro__hook">
+      <span class="ln"><span class="w">Your</span> <span class="w">agent</span> <span class="w">wants</span> <span class="w serif gold">$50.</span></span>
+      <span class="ln"><span class="w">Leeway</span> <span class="w">says</span> <span class="w serif gold">no.</span></span>
+    </h1>
+    <button class="intro__tap mono" type="button">Tap to start</button>
+  </section>
+
+  <div class="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>

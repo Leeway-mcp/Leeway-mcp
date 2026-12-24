@@ -59,6 +59,9 @@
 //      of index.html, hreflang alternates and language switchers on every homepage, and none of the Chinese or Korean
 //      wording the English page would never use (offline, i18n-claims.mjs; see docs/i18n.md).
 //  19. the homepages' JSON-LD gives Leeway Guard the version in extension/manifest.json (the store build; offline).
+//  20. Telegram Mini App (site/app/): reads burns from site/token/burns.json at run time and bundles no copy of it, no
+//      burn figure hardcoded, only leeway.icu's own data and allowed link hosts, no third-party <script> tag, a CSP,
+//      no banned wording, the modelled version not ahead of the homepage release (offline, miniapp-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -75,6 +78,7 @@ import { checkCrew, readCrewFiles } from './crew-claims.mjs';
 import { staleNpmLabels, npmLabelFiles } from './npm-label-claims.mjs';
 import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
 import { checkNoHoldPoints, readNoHoldFiles, checkNoHolderRewards, readNoHolderRewardsFiles } from './no-hold-points-claims.mjs';
+import { checkMiniApp, readMiniAppFiles } from './miniapp-claims.mjs';
 import { checkMerchantClaims, readMerchantFiles } from './merchant-claims.mjs';
 import { checkLabClaims, readLabPages, labPublished } from './lab-claims.mjs';
 import { catalogue } from '../src/profiles.js';
@@ -212,6 +216,9 @@ for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(ro
 
 // Merchant statements: facts about what a seller signed, labelled as a preview, never an endorsement.
 for (const [name, ok, extra] of checkMerchantClaims(readMerchantFiles(root))) check(name, ok, ok ? '' : extra);
+
+// Telegram Mini App (site/app/): live data from the site's own files, no bundled ledger copy, no third-party scripts.
+for (const [name, ok, extra] of checkMiniApp(readMiniAppFiles(root))) check(name, ok, ok ? '' : extra);
 
 // Translated homepages: same structure, figures and labels as index.html, hreflang on all, no bigger claims.
 for (const [name, ok, extra] of checkI18n(readI18nFiles(root))) check(name, ok, ok ? '' : extra);

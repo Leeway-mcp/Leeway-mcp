@@ -32,7 +32,7 @@ jobs:
           for f in server/src/*.js server/scripts/*.mjs server/test/*.js extension/scripts/*.mjs actions/policy-check/src/*.mjs actions/policy-check/test/*.mjs actions/leeway-scan/src/*.mjs actions/leeway-scan/test/*.mjs scripts/*.mjs; do
             node --check "$f" || exit 1
           done
-          for f in extension/*.js extension/lib/*.js site/js/*.js; do
+          for f in extension/*.js extension/lib/*.js site/js/*.js site/app/*.js site/app/core/*.js site/app/ui/*.js; do
             cp "$f" /tmp/check.mjs && node --check /tmp/check.mjs || { echo "syntax error in $f"; exit 1; }
           done
       - name: Shared core is in sync (site playground + extension)
@@ -59,6 +59,12 @@ jobs:
         run: node server/test/receipts-page.js
       - name: "No points for holding, no holder rewards: site and season claims test (offline)"
         run: node server/test/no-hold-points-claims.js
+      - name: "Telegram Mini App (site/app/): game lines vs server/src, data layer vs burns.json, Telegram bridge, claims (offline)"
+        run: |
+          node site/app/core/test/game.test.mjs
+          node site/app/core/test/data.test.mjs
+          node site/app/core/test/tg.test.mjs
+          node server/scripts/miniapp-claims.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
