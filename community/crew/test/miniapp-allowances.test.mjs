@@ -157,7 +157,7 @@ let ethReport;
   const dir = path.join(ROOT, 'site/app/screens/allowances/test/fixtures');
   const want = { 'ethereum.json': JSON.stringify(ethReport, null, 1), 'base.json': JSON.stringify(rb, null, 1) };
   if (process.env.UPDATE_SCREEN_FIXTURES === '1') for (const [f, v] of Object.entries(want)) fs.writeFileSync(path.join(dir, f), v);
-  check('site/app/screens/allowances/test/fixtures are what this engine answers for the recorded chains (UPDATE_SCREEN_FIXTURES=1 rewrites)', Object.entries(want).every(([f, v]) => fs.existsSync(path.join(dir, f)) && fs.readFileSync(path.join(dir, f), 'utf8') === v));
+  check('site/app/screens/allowances/test/fixtures are what this engine answers for the recorded chains (UPDATE_SCREEN_FIXTURES=1 rewrites)', Object.entries(want).every(([f, v]) => fs.existsSync(path.join(dir, f)) && fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') === v));
 }
 
 /* ================= partial and failed coverage ================= */

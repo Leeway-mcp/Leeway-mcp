@@ -52,7 +52,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const want = build(fs.readFileSync(SRC, 'utf8'));
   if (process.argv.includes('--check')) {
     const have = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : '';
-    if (have !== want) { console.error(`${path.relative(ROOT, OUT)} is out of date: run node community/crew/scripts/sync-miniapp-allowances.mjs`); process.exit(1); }
+    // a Windows checkout may carry CRLF in both files: compare the text, not the line endings
+    if (have.replace(/\r\n/g, '\n') !== want.replace(/\r\n/g, '\n')) { console.error(`${path.relative(ROOT, OUT)} is out of date: run node community/crew/scripts/sync-miniapp-allowances.mjs`); process.exit(1); }
     console.log(`${path.relative(ROOT, OUT)} matches server/src/allowancewatch.js`);
   } else {
     fs.writeFileSync(OUT, want);

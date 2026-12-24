@@ -7,7 +7,9 @@
 //   - the token identity the app bundles (core/data.js TOKEN) is the token of site/token/burns.json and
 //     site/api/supply.json, and its proof links use the explorer the site's burn ledger uses (site/js/burns.js);
 //   - every absolute URL in the app is on an allowed host (ALLOWED_HOSTS: leeway.icu, links to the explorer, npm,
-//     GitHub and t.me, and Telegram's own script); the app asks no other host for data (no registry.npmjs.org);
+//     GitHub and t.me, and Telegram's own script); the wallet apps' documented deep-link hosts (WALLET_LINK_HOSTS)
+//     only in the one file that builds Allowance Guard's "open in your wallet" links; the app asks no other host for
+//     data (no registry.npmjs.org);
 //   - site/app/index.html has no third-party <script> tag and a Content-Security-Policy without 'unsafe-inline' or
 //     'unsafe-eval'; Telegram's script (TG_SDK) is named only in core/tg.js, which loads it only inside Telegram;
 //   - no file in site/app says "audited", "independent", "safe", "rug-proof", "unhackable", "anonymous", talks price or
@@ -26,6 +28,9 @@ export const TG_SDK_HOST = 'telegram.org';
 export const TG_SDK_FILE = 'site/app/core/tg.js';
 // hosts an absolute URL in site/app may name: the site itself, link targets, and Telegram's script (core/tg.js only)
 export const ALLOWED_HOSTS = ['leeway.icu', 'robinhoodchain.blockscout.com', 'www.npmjs.com', 'github.com', 't.me', 'telegram.org'];
+// Links that open a page inside a wallet app's own browser (no data is fetched from them), named in one file only.
+export const WALLET_LINK_HOSTS = ['metamask.app.link', 'link.trustwallet.com', 'go.cb-w.com'];
+export const WALLET_LINK_FILE = 'site/app/screens/allowances/calldata.js';
 export const BANNED_WORDS = /\b(audited|independent|safe|rug-proof|unhackable|anonymous)\b/i;
 export const PRICE_WORDS = /\b(price[sd]?|pump(?:s|ed|ing)?|moon(?:ing)?|ROI|profit\w*|100x|1000x|to the moon|buy now)\b/i;
 // who burns and why is not the app's to say: the ledger counts every transfer to 0x…dEaD, whoever sent it, and the token
@@ -134,7 +139,8 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
   for (const f of shipped) {
     for (const m of f.body.matchAll(/\bhttps?:\/\/([a-z0-9.-]+)/gi)) {
       const h = m[1].toLowerCase();
-      if (!ALLOWED_HOSTS.includes(h)) hosts.push(`${f.rel}: ${h}`);
+      if (WALLET_LINK_HOSTS.includes(h)) { if (f.rel !== WALLET_LINK_FILE) hosts.push(`${f.rel}: ${h} (wallet links belong in ${WALLET_LINK_FILE})`); }
+      else if (!ALLOWED_HOSTS.includes(h)) hosts.push(`${f.rel}: ${h}`);
       // Telegram's script: loaded by core/tg.js, allowed by index.html's CSP; nowhere else
       else if (h === TG_SDK_HOST && f.rel !== TG_SDK_FILE && f.rel !== 'site/app/index.html') hosts.push(`${f.rel}: ${h} (Telegram's script belongs in ${TG_SDK_FILE})`);
     }

@@ -75,6 +75,11 @@ jobs:
           node site/app/shell/test/router.test.mjs
           node site/app/shell/test/ctx.test.mjs
           node site/app/shell/test/tgx.test.mjs
+      - name: "Mini App Allowance Guard screen: revoke calldata decode-back and the screen model (offline)"
+        run: |
+          cp site/app/screens/allowances/wallet/wallet.js /tmp/check-wallet.mjs && node --check /tmp/check-wallet.mjs
+          node site/app/screens/allowances/test/calldata.test.mjs
+          node site/app/screens/allowances/test/model.test.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
@@ -262,6 +267,12 @@ jobs:
           npm run test:crew-watch
           npm run test:crew-m45
           npm run test:ops
+      - name: "Mini App Allowance Guard API tests (offline: recorded-format RPC fixtures, parity with server/src/allowancewatch.js)"
+        working-directory: community
+        # the parity checks import server/src/allowancewatch.js and allowancescli.js, which need the server's viem
+        run: |
+          (cd ../server && npm ci --ignore-scripts)
+          npm run test:crew-allowances
       - name: "Burn snapshot, burn payment and Radar bot tests (offline: the homepage burn figures, fake Robinhood Chain RPC and Bot API)"
         working-directory: community
         run: |
