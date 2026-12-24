@@ -104,6 +104,7 @@ export function memberView(store, cfg, member, now) {
  * @param {Function} o.evaluate     (memberId, reason) -> evaluateMember result (link: immediate pass check)
  * @param {Function} [o.notify]     (chatId, html) -> Promise: Telegram notices (the bot); optional
  * @param {object} [o.alerts]       agent alerts (lib/alerts.mjs): POST /api/crew/hook/<feed id>; null = 404
+ * @param {object} [o.miniappCheck] Mini App "Check before you pay" (lib/miniapp/check.mjs createCheckRoute): POST /app-api/check
  */
 export function createCrewApi(o) {
   const { store, cfg, linker } = o;
@@ -174,6 +175,8 @@ export function createCrewApi(o) {
     const origin = req.headers.origin || '';
     const cors = corsHeaders(origin);
     try {
+      // Mini App "Check before you pay" (lib/miniapp/check.mjs): its own auth, limits and answers
+      if (o.miniappCheck && url.pathname === o.miniappCheck.path) return o.miniappCheck.handle(req, res, { clientIp: ipOf.clientIp, allowedOrigin });
       if (!url.pathname.startsWith('/api/crew/')) return send(res, 404, { error: 'not_found', message: 'Not found.' });
       if (req.method === 'OPTIONS') {
         if (!allowedOrigin(origin)) return send(res, 403, null, { vary: 'Origin' });
@@ -400,7 +403,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const notify = bot ? bot.notify : null;
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, notify: reason === 'link' ? null : notify, log });
   const { allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies } = env;
-  const api = createCrewApi({ store, cfg, linker, evaluate, notify, log, allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, alerts });
+  // Mini App "Check before you pay": answers 503 until the Mini App sign-in (lib/miniapp/auth.mjs, agent miniapp-crew)
+  // is wired in as requireSession; linked Crew Pass wallets are compared for look-alikes only, never returned
+  const { createCheckRoute } = await import('./lib/miniapp/check.mjs');
+  const miniappCheck = createCheckRoute({ requireSession: null, walletsFor: (sub) => { const m = store.getMemberByTg(sub); return m ? store.walletsOf(m.id).map((w) => w.address) : []; }, log: (m) => log(`check: ${m}`) });
+  const api = createCrewApi({ store, cfg, linker, evaluate, notify, log, allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, alerts, miniappCheck });
   if (env.trustProxy && !env.proxySecret && !env.trustedProxies.length) console.warn('[crew] CREW_TRUST_PROXY=1 without CREW_PROXY_SECRET or CREW_TRUSTED_PROXIES: X-Forwarded-For is believed only from 127.0.0.1 and ::1');
   const server = http.createServer((req, res) => { api.handle(req, res); });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
