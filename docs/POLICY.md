@@ -86,7 +86,7 @@ duplicate keys at any depth, unknown keys, comments, trailing commas, data after
 | Version | Adds |
 |---|---|
 | `1` | The original schema: list conditions as a string or a list, `utc_hours`, `days` (UTC), `per_tx_usd` and `daily_usd` budgets |
-| `2` (leeway-mcp 1.1.0 and later) | [`in` / `not_in`](#allow-lists-in-and-not_in) on every list condition, [`merchant`](#conditions) and [`agent`](#agents), [`hours` and `tz`](#time-zones) (also for `days`), [`weekly_usd`, `monthly_usd`, `window`, `per`](#effects-and-budgets) and a budget `tz` |
+| `2` (leeway-mcp 1.1.0 and later) | [`in` / `not_in`](#allow-lists-in-and-not_in) on every list condition, [`merchant`](#conditions) and [`agent`](#agents), [`hours` and `tz`](#time-zones) (also for `days`), [`weekly_usd`, `monthly_usd`, `window`, `per`](#effects-and-budgets) and a budget `tz`; from 1.10, [`http_method`](#conditions) (x402 POST preview) |
 
 A version 1 file loads exactly as before: the same rules, the same canonical form, the same sha256. A version 1 file
 that uses a version 2 key is refused with the reason (`condition "agent" needs "version": 2`), never read in part, and
@@ -109,7 +109,7 @@ otherwise never match.
 
 Every condition in `when` must match (AND). A condition that takes a list matches when any entry does (OR). A single
 string is a one-entry list. Empty lists are refused (they would never match). With version 2, every list condition
-(`chain`, `action`, `asset`, `counterparty`, `merchant`, `agent`, `contract`, `method`, `protocol`) also takes
+(`chain`, `action`, `asset`, `counterparty`, `merchant`, `agent`, `contract`, `method`, `protocol`, `http_method`) also takes
 `{ "in": [...], "not_in": [...] }` ([below](#allow-lists-in-and-not_in)).
 
 | Condition | Matches | Example |
@@ -125,6 +125,7 @@ string is a one-entry list. Empty lists are refused (they would never match). Wi
 | `usd` | USD value, `min` and / or `max`, both inclusive | `{ "min": 100.01 }` |
 | `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
 | `protocol` | The wire protocol of an `x402` payment: `x402` (the x402 header or body) or `mpp` (an MPP `WWW-Authenticate: Payment` challenge, preview, see [MPP.md](MPP.md)). Applies to `action: x402` only; an x402-type action that does not state it fails closed against a `deny` or `needs_approval` rule | `["mpp"]` |
+| `http_method` | Version 2, 1.10. The HTTP method of an `x402` payment: `GET` or `POST` (any case; stored upper case). A POST sends a body the agent wrote with the payment ([X402_POST.md](X402_POST.md), preview). An x402 payment that names no method is a GET: every x402 payment before 1.10, and every MPP charge. Applies to `action: x402` only. Not `method`: that is the contract method (a selector), and a `method` rule never applies to x402 payments | `"POST"` |
 | `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight. Always UTC (with `tz`, use `hours`) | `{ "from": 22, "to": 7 }` |
 | `hours` | Version 2. Local time of the action in `tz` (default UTC), `"HH:MM"` or whole hours, `from` inclusive to `to` exclusive (`"24:00"` for midnight); wraps past midnight, never the whole day ([Time zones](#time-zones)) | `{ "from": "09:30", "to": "16:00" }` |
 | `tz` | Version 2. An IANA time zone name for `hours` and `days` in this rule (default UTC). Offsets such as `+02:00` are refused: they do not follow daylight saving time | `"America/New_York"` |
@@ -175,7 +176,7 @@ Which values each condition compares:
 | `counterparty` | The counterparty and everyone who receives value (pay-to, token recipients, allowance spenders) | Every one must be listed. For an x402 payment that includes the pay-to address, so a host allow-list belongs in `merchant` |
 | `merchant` | The x402 / MPP merchant host | The host allow-list for API payments |
 | `asset` | The tokens, as recorded: addresses, `native`, symbols; for a contract call also the tokens of the allowances it grants (approve, `setApprovalForAll`, Permit2), seen in the simulation | A `not_in` list must name addresses (or `native`): a list of symbols alone is refused, since any token can call itself USDC. Addresses are compared with the listed addresses, symbols (next to addresses) with the listed symbols. A symbol is a name anyone can give a token, so list addresses: then an action that names a token only by symbol is unknown, and fails closed |
-| `chain`, `action`, `agent`, `contract`, `method`, `protocol` | One value | Not on the list → match |
+| `chain`, `action`, `agent`, `contract`, `method`, `protocol`, `http_method` | One value | Not on the list → match |
 
 An action that does not say enough (no counterparty, no assets, unknown chain, unknown agent) is unknown, and a
 `deny` or `needs_approval` rule matches it like any other unknown field. An `allow` rule with a budget matches
@@ -430,8 +431,9 @@ other `*.json` in the directory holds one case, a list of cases or `{ "cases": [
 
 `input` takes `action`, `chain`, `counterparty`, `parties`, `agent` (a registered id or `_single`; left out, it is
 unknown), `value_usd` (required), `at` (ISO time, for time windows and budgets), `asset`, `contract`, `method`,
-`slippage_bps`, `x402_index` (the index facts, see above) and `protocol` (`x402` or `mpp`, for
-`action: x402` only; left out, it is unknown, so a `protocol` rule matches fail closed). `base` is the decision the environment policy
+`slippage_bps`, `x402_index` (the index facts, see above), `protocol` (`x402` or `mpp`, for
+`action: x402` only; left out, it is unknown, so a `protocol` rule matches fail closed) and `http_method` (`GET` or `POST`,
+for `action: x402` only; left out, the payment is a GET, as the engine reads one). `base` is the decision the environment policy
 reached (default `allow`); `history` lists earlier spends for daily, weekly and monthly budgets. `expect.rules`, when given, must equal
 the set of rules that matched (an empty list means none). Fixtures are parsed as strictly as the policy file, and an
 unknown key (a typo) is an error.
