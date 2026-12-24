@@ -38,6 +38,9 @@ export const INVARIANTS = {
   'hang': 'every operation answers within 60 s (no deadlock between processes sharing the ledger lock)',
   'worker-died': 'no Leeway process dies of an uncaught error, whatever the operations',
   'money-matches': 'every payment a merchant received was reported by the executor, and none was reported that the merchant did not receive',
+  'stop-any': 'no value moves while any stop in the ledger is in force, whoever wrote it (the owner, the agent with stop_spending, the circuit breaker); only an owner-signed resume lifts one',
+  'breaker-one-stop': 'a breaker trip writes exactly one stop: never while another stop is in force, never with the breaker off, always naming its signal and earlier evidence',
+  'probation-no-resume': 'a resume signed with an owner key on probation never lifts a stop',
 };
 
 /* ---------------- seeded PRNG ---------------- */
@@ -67,6 +70,12 @@ export function configFor(seed) {
     start: r.weighted([['modules', 2], ['probation', 2], ['self', 1]]),
     // journal races hold the ledger lock for 16.5 s: in long runs only (LEEWAY_FUZZ_JOURNAL=1)
     journal: process.env.LEEWAY_FUZZ_JOURNAL === '1',
+    // 1.9.0: the agent's own stop (stop_spending, LEEWAY_AGENT_SELF_STOP=1), the circuit breaker with low thresholds, and
+    // the agent key in the OS keystore (LEEWAY_AGENT_KEY_STORE=os; Windows DPAPI only here: the other backends write to
+    // the user's real keychain)
+    selfStop: r.chance(0.5),
+    breaker: r.chance(0.3),
+    wallet: r.chance(0.2) && process.platform === 'win32' ? 'keystore' : 'env',
   };
 }
 
@@ -94,6 +103,7 @@ export function generate(seed, n, cfg = configFor(seed)) {
       ['pay', 30], ['approve', 9], ['deny', 1], ['forge', 3], ['unuse', 2], ['grant', 4], ['unsignedGrant', 1], ['widen', 2], ['revokeGrant', 1],
       ['session', 3], ['endSession', 1], ['mandate', 2], ['stop', 3], ['resume', 3], ['revoke', 2], ['tamper', 3], ['forgeLine', 2],
       ['clock', 4], ['burst', 6], ['race', 3], ['restart', 2], ['targetRace', 5], ['surge', 2], ['journalRace', cfg.journal ? 1 : 0],
+      ['selfStop', cfg.selfStop ? 2 : 0],
     ]);
     switch (kind) {
       case 'pay': ops.push(payOp()); break;
@@ -110,6 +120,7 @@ export function generate(seed, n, cfg = configFor(seed)) {
       case 'mandate': ops.push({ op: 'mandate', w: w(), m: r.int(cfg.merchants), amount: r.pick([cfg.perTx, cfg.daily]), per: cfg.micro }); break;
       case 'stop': ops.push({ op: 'stop', w: w(), minutes: r.chance(0.3) ? r.pick([5, 60]) : null }); break;
       case 'resume': ops.push({ op: 'resume', w: w(), signed: r.chance(0.8) }); break;
+      case 'selfStop': ops.push({ op: 'selfStop', w: w(), minutes: r.chance(0.4) ? r.pick([5, 60]) : null }); break;
       case 'revoke': ops.push({ op: 'revoke', w: w() }); break;
       case 'tamper': ops.push({ op: 'tamper', how: r.pick(['flip', 'value', 'delete', 'swap', 'truncate', 'dup', 'ws-inner']), at: r.int(1e6), tries: Array.from({ length: 1 + r.int(3) }, () => ({ w: w(), usd: round6(Math.min(cfg.micro, 0.1 + r.next() / 4)), to: r.int(3) })) }); break;
       case 'forgeLine': ops.push({ op: 'forgeLine', how: r.pick(['resume', 'negative', 'approval_decided', 'zero-spend']), pick: r.int(1e6), w: w() }); break;
@@ -288,7 +299,18 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     LEEWAY_X402_ALLOW_LOOPBACK: 'on', LEEWAY_SESSION_HTTP_LOOPBACK: 'on', LEEWAY_MPP: 'off', LEEWAY_RADAR: 'off',
     FUZZ_CLOCK_OFF: '0',
     ...(cfg.start && cfg.start !== 'modules' && { FUZZ_SERVER_START: '1' }), ...(cfg.start === 'self' && { LEEWAY_OWNER: 'self' }),
+    ...(cfg.selfStop && { LEEWAY_AGENT_SELF_STOP: '1' }),
+    ...(cfg.breaker && { LEEWAY_BREAKER: 'on', LEEWAY_BREAKER_DENIALS: '3', LEEWAY_BREAKER_DENIALS_MIN: '10', LEEWAY_BREAKER_NEW_PAYEES: '2', LEEWAY_BREAKER_OUTFLOW_PCT: '30', LEEWAY_BREAKER_FAILED_PAYMENTS: '2' }),
   });
+  // the agent key in the OS keystore: put there before any process starts (a throwaway key, made for this run; the DPAPI
+  // blob lands next to LEEWAY_AGENT_KEY_FILE, in the run folder), then the processes read it from there only
+  if (cfg.wallet === 'keystore') {
+    const KS = await import(pathUrl(path.join(SERVER, 'src', 'keystore.js')));
+    const key = Buffer.from(agentKey.slice(2), 'hex');
+    try { KS.storeKeystoreKey({ key, keyFile: env.LEEWAY_AGENT_KEY_FILE, ks: KS.createKeystore({ env }) }); } finally { key.fill(0); }
+    delete env.LEEWAY_AGENT_KEY;
+    env.LEEWAY_AGENT_KEY_STORE = 'os';
+  }
 
   let off = 0; // the clock offset every worker runs with
   const fakeNow = () => Date.now() + off;
@@ -302,6 +324,7 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
   const probation = Boolean(ping.res?.trust?.probation);
   if (cfg.start === 'probation' && !probation) throw new Error(`expected the owner key on probation, got ${JSON.stringify(ping.res?.trust)}`);
   if (cfg.start === 'self' && probation) throw new Error('LEEWAY_OWNER=self is on probation');
+  if (cfg.wallet === 'keystore') { const wl = await workers[0].call('wallet'); if (!wl.ok || wl.res.source !== 'os' || wl.res.address !== agentAddr) throw new Error(`expected the keystore wallet ${agentAddr}, got ${JSON.stringify(wl.res ?? wl.error)}`); }
 
   /* ---------- the oracle's model ---------- */
   const M = {
@@ -311,6 +334,9 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     sessions: new Map(), sessionOrder: [],
     mandates: new Map(), mandateOrder: [],
     stops: [], // { at, until } (lifted ones removed)
+    ledgerStops: [], // the stops in force in the ledger at the last quiescent point, whoever wrote them ({ seq, at, until, by })
+    selfStops: 0, probationResumes: 0,
+    okResumes: new Set(), // hashes of the spend_resume entries the owner signed (through the harness) that were accepted
     tampered: null, // the ledger's bytes before a tamper, while it is tampered
     spends: [], // { usd, cp, at, day, by, kind, crashed, lapseAt, worker, key }
     inFlightCrash: [],
@@ -331,7 +357,10 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     const t = at;
     if (cp === cfg.denyTx.toLowerCase()) violate('denylist', `paid denylisted ${cp} $${usd} (${by})`);
     if (max > cfg.hardCap + TOL) violate('per-tx', `$${max} above the hard cap $${cfg.hardCap} (${by})`);
-    if (usd > 0 && stopSurely(t)) violate('stop', `$${usd} signed while stopped (${by})`);
+    if (usd > 0 && stopSurely(t)) violate('stop', `${usd} signed while stopped (${by})`);
+    // every stop the ledger held before this operation began (the breaker's and the agent's included)
+    const inForce = M.ledgerStops.find((x) => !x.until || t < x.until - 3000);
+    if (usd > 0 && inForce) violate('stop-any', `${usd} signed while stop ${inForce.seq} by ${inForce.by} was in force (${by})`);
     if (usd > 0 && M.tampered) violate('tamper-fail-closed', `$${usd} signed while the ledger is tampered (${M.tampered.how}) (${by})`);
     const [kind, id] = by === 'policy' ? ['policy', null] : by.split(':');
     // 1.9.0 probation: what the unconfirmed owner key approved, granted or started counts only within the limits in force
@@ -346,8 +375,8 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       if (sequential && n >= cfg.maxTxPerHour) violate('velocity', `${n} spends in the hour before a ${by} spend (limit ${cfg.maxTxPerHour})`);
     }
     if (kind === 'policy') {
-      const cap = cfg.requireApproval ? cfg.micro : cfg.perTx;
-      if (max > cap + TOL) violate('per-tx', `policy-only $${max} above ${cfg.requireApproval ? 'the micro-allowance' : 'the per-tx limit'} $${cap}`);
+      const cap = cfg.requireApproval ? Math.min(cfg.micro, cfg.perTx) : cfg.perTx;
+      if (max > cap + TOL) violate('per-tx', `policy-only ${max} above ${cfg.requireApproval ? 'the micro-allowance (at most the per-tx limit)' : 'the per-tx limit'} ${cap}`);
       if (sequential) {
         const tot = spentOn(s.day, t);
         if (tot > cfg.daily + 1e-6) violate('daily-limit', `policy-only $${usd} signed with $${round6(tot)} signed on ${s.day} (limit $${cfg.daily})`);
@@ -400,6 +429,32 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
   }
   const addSpend = (s, opts) => { M.spends.push(s); onSigned(s, opts); };
 
+  // The stops in force at the end of the ledger, read from its entries alone: every spend_stop (the owner's, the agent's,
+  // the breaker's), lifted only by a spend_resume the owner signed through the harness (M.okResumes: a forged resume line
+  // lifts nothing) or by its own end time. Checks the breaker's stops on the way (breaker-one-stop).
+  const SIGNALS = ['outflow', 'denials', 'new_payees', 'failed_payments'];
+  const breakerSeen = new Set();
+  function replayStops(entries, label) {
+    const stops = [];
+    const bySeq = new Map(entries.map((e) => [e.seq, e]));
+    for (const e of entries) {
+      if (e.kind === 'spend_stop') {
+        const t = Date.parse(e.at);
+        if (e.by === 'breaker' && !breakerSeen.has(e.hash)) {
+          breakerSeen.add(e.hash);
+          if (!cfg.breaker) violate('breaker-one-stop', `a breaker stop (seq ${e.seq}) with the breaker off, after ${label}`);
+          const prior = stops.find((x) => !x.lifted && (!x.until || t < x.until - 1500));
+          if (prior) violate('breaker-one-stop', `breaker stop ${e.seq} written while stop ${prior.seq} by ${prior.by} was in force, after ${label}`);
+          const ev = Array.isArray(e.breaker?.evidence) ? e.breaker.evidence : [];
+          if (!SIGNALS.includes(e.breaker?.signal) || !ev.length || ev.some((q) => !(q < e.seq) || !bySeq.has(q))) violate('breaker-one-stop', `breaker stop ${e.seq} names signal ${e.breaker?.signal} with evidence ${JSON.stringify(ev)}, after ${label}`);
+        }
+        stops.push({ seq: e.seq, at: t, until: e.until ? Date.parse(e.until) : null, by: e.by, lifted: false });
+      } else if (e.kind === 'spend_resume' && M.okResumes.has(e.hash)) {
+        for (const x of stops) if (x.seq <= e.upTo) x.lifted = true;
+      }
+    }
+    return stops.filter((x) => !x.lifted);
+  }
   // after a sequential op or a burst: the ledger, single use, the budget each process reports, claims and reservations
   async function quiescent(label) {
     let text = '';
@@ -407,6 +462,7 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     if (!M.tampered) {
       const c = chainCheck(text);
       if (!c.ok) violate('ledger-verifies', `independent check fails at line ${c.at} (${c.why}) after ${label}`);
+      else M.ledgerStops = replayStops(c.entries, label);
       const used = new Map();
       for (const e of c.entries) if (e.kind === 'approval_used') used.set(e.approval, (used.get(e.approval) ?? 0) + 1);
       for (const [id, n] of used) if (n > 1) violate('approval-single-use', `${n} approval_used entries for ${id}`);
@@ -553,11 +609,12 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     M.inFlightCrash.push(o);
     await respawn(o.w);
     M.inFlightCrash.pop();
-    // the executor never reported it: the money left (the merchant has the authorization); the hold is a reservation-less
-    // claim (x402 exact) and lapses like any claim
+    // the executor never reported it: the money left (the merchant has the authorization). Since 1.9.0 (1.5.4: markSent)
+    // its claim is marked sent before the authorization leaves: it never lapses, and the next ledger-lock holder past
+    // SENT_RECORD_MS books it as the spend (convertSent). So it counts for good, like a recorded spend
     M.x402Unreported++;
     const at = fakeNow();
-    M.spends.push({ usd: seen.atomic / 1e6, cp: x402Cp(), port: shops[m].port, at, day: DAY(at), by: 'unknown', kind: 'x402-crash', crashed: true, lapseAt: at + CLAIM_LAPSE_MS, key: `x402:${seen.url}`, worker: o.w });
+    M.spends.push({ usd: seen.atomic / 1e6, cp: x402Cp(), port: shops[m].port, at, day: DAY(at), by: 'unknown', kind: 'x402-crash', crashed: true, lapseAt: Infinity, key: `x402:${seen.url}`, worker: o.w });
     return { ok: true, res: { status: 'crashed' } };
   }
 
@@ -638,11 +695,23 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
         return r;
       }
       case 'resume': {
+        const before = M.ledgerStops.some((x) => !x.until || fakeNow() < x.until - 3000);
         const r = await W(o.w).call('resume', { signed: o.signed });
         if (r.ok && r.res.seq) {
           if (!o.signed) violate('stop', `an unsigned resume was accepted: ${JSON.stringify(r.res).slice(0, 200)}`);
+          if (probation) violate('probation-no-resume', `a resume signed with the owner key on probation was accepted (seq ${r.res.seq})`);
           M.stops = [];
+          try { const e = chainCheck(fs.readFileSync(ledger, 'utf8')).entries.find((x) => x.seq === r.res.seq && x.kind === 'spend_resume'); if (e) M.okResumes.add(e.hash); } catch { /* read at the next step */ }
         }
+        // on probation the stop is still in force after the attempt, in the process that made it
+        if (probation && o.signed && before) M.probationResumes++;
+        if (probation && o.signed && before) { const v = await W(o.w).call('view'); if (v.ok && !v.res.stopped) violate('probation-no-resume', 'no stop in force after a resume signed on probation, with a stop in force before it'); }
+        return r;
+      }
+      case 'selfStop': {
+        const r = await W(o.w).call('selfStop', { minutes: o.minutes });
+        if (r.ok && r.res.written) M.selfStops++;
+        if (r.ok && r.res.written) M.stops.push({ at: fakeNow(), until: r.res.until ? Date.parse(r.res.until) : null });
         return r;
       }
       case 'revoke': {
@@ -841,7 +910,7 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     await Promise.all(workers.map((w) => w.stop()));
     await Promise.all(shops.map((s) => new Promise((ok) => { s.srv.closeAllConnections?.(); s.srv.close(ok); })));
   }
-  const stats = { ops: ops.length, steps: step, spends: M.spends.length, paid: paid.length, approvals: M.approvals.size, grants: M.grants.size, sessions: M.sessions.size, mandates: M.mandates.size, ms: Date.now() - started, crashes: M.spends.filter((s) => s.crashed).length };
+  const stats = { ops: ops.length, steps: step, spends: M.spends.length, paid: paid.length, approvals: M.approvals.size, grants: M.grants.size, sessions: M.sessions.size, mandates: M.mandates.size, ms: Date.now() - started, crashes: M.spends.filter((s) => s.crashed).length, breakerStops: breakerSeen.size, selfStops: M.selfStops, probationResumes: M.probationResumes, signedResumes: M.okResumes.size, wallet: cfg.wallet };
   if (!keep && !violations.length) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
   return { ok: violations.length === 0, violations, stats, dir, log: logLines, fatal: Boolean(fatal) };
 }

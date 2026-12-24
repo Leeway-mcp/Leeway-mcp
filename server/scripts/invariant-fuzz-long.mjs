@@ -39,7 +39,7 @@ const res = await Promise.all(lanes);
 const sum = (k) => res.reduce((a, x) => a + (x.r?.[k] ?? 0), 0);
 const found = res.flatMap((x) => x.r?.found ?? []);
 for (const [i, f] of found.entries()) fs.writeFileSync(path.join(outDir, `failure-${i + 1}-${f.inv}-seed${f.seed}.json`), JSON.stringify({ cfg: f.cfg, ops: f.minimal ?? f.ops, inv: f.inv, detail: f.detail }, null, 2));
-const summary = { minutes: Math.round((Date.now() - started) / 600) / 100, parallel, ops: nOps, runs: sum('runs'), steps: sum('steps'), spends: sum('spends'), paid: sum('paid'), crashes: sum('crashes'), failures: found.map((f) => ({ seed: f.seed, inv: f.inv, step: f.step, detail: f.detail, minimalOps: (f.minimal ?? f.ops).length })) };
+const summary = { minutes: Math.round((Date.now() - started) / 600) / 100, parallel, ops: nOps, runs: sum('runs'), steps: sum('steps'), spends: sum('spends'), paid: sum('paid'), crashes: sum('crashes'), seen: Object.fromEntries(['breakerStops', 'selfStops', 'probationResumes', 'keystoreRuns'].map((k) => [k, res.reduce((t, x) => t + (x.r?.seen?.[k] ?? 0), 0)])), failures: found.map((f) => ({ seed: f.seed, inv: f.inv, step: f.step, detail: f.detail, minimalOps: (f.minimal ?? f.ops).length })) };
 fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
 console.log(JSON.stringify(summary, null, 2));
 console.log(`results in ${outDir}`);

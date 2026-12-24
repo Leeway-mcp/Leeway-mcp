@@ -99,6 +99,8 @@ const writeJson = (f, v) => fs.writeFileSync(f, JSON.stringify(v, null, 2));
 
 const ops = {
   ping: () => ({ pid: process.pid, trust: trust && { label: trust.label, probation: Boolean(trust.probation) } }),
+  // the agent wallet this process signs with (LEEWAY_AGENT_KEY, or the OS keystore with LEEWAY_AGENT_KEY_STORE=os)
+  wallet: async () => { const Wl = await import('../../src/wallet.js'); const a = Wl.loadAccount(); return { mode: Wl.keyStore.mode, address: a?.address?.toLowerCase() ?? null, source: a?.keySource ?? null }; },
   clock: ({ off }) => { globalThis.__fuzzClock.set(off); return { now: now() }; },
   tx: (a, id) => tx(id, a),
   revoke,
@@ -154,6 +156,12 @@ const ops = {
   hog: ({ ms }) => { const t0 = performance.now(); P.withLock(() => { while (performance.now() - t0 < ms) { /* held */ } }); return { held: Math.round(performance.now() - t0) }; },
   stop: ({ minutes = null }) => P.stopSpending({ by: 'cli', reason: 'fuzz', minutes }),
   resume: ({ signed }) => P.resumeSpending({ signer: signed ? ownerKey : null, by: 'cli' }),
+  // the agent's own stop (MCP tool stop_spending, LEEWAY_AGENT_SELF_STOP=1): the tool's own code, the owner notifier mocked
+  selfStop: async ({ minutes = null }) => {
+    const S = await import('../../src/selfstop.js');
+    const r = await S.agentStopSpending({ reason: 'fuzz', for: minutes ? `${minutes}m` : null }, { notify: async () => [] });
+    return { status: r.status, written: r.written, seq: r.seq ?? null, since: r.stopped?.since ?? null, until: r.stopped?.until ?? null };
+  },
   view: () => {
     const v = P.verifyLedger();
     const e = P.evaluate({ valueUsd: 0, recipient: '0x' + 'ab'.repeat(20) });

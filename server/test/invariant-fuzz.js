@@ -33,12 +33,15 @@ const doShrink = flag('--shrink');
 const out = arg('--out', null);
 
 let failures = 0, runs = 0, steps = 0, spends = 0, paid = 0, crashes = 0;
+// the 1.9.0 paths a run went through: breaker stops written, agent stops written, resumes signed on probation, keystore runs
+const seen = { breakerStops: 0, selfStops: 0, probationResumes: 0, keystoreRuns: 0 };
 const started = Date.now();
 const found = [];
 
 async function one(cfg, ops, label) {
   const r = await runCase(cfg, ops, { root, trace });
   runs++; steps += r.stats.steps; spends += r.stats.spends; paid += r.stats.paid; crashes += r.stats.crashes;
+  seen.breakerStops += r.stats.breakerStops ?? 0; seen.selfStops += r.stats.selfStops ?? 0; seen.probationResumes += r.stats.probationResumes ?? 0; if (r.stats.wallet === 'keystore') seen.keystoreRuns++;
   if (r.ok) { if (!trace) process.stdout.write('.'); return r; }
   failures++;
   const v = r.violations[0];
@@ -66,8 +69,9 @@ if (replay) {
     await one(cfg, generate(seed, nOps, cfg), `seed ${seed}`);
   }
 }
-if (out) fs.writeFileSync(out, JSON.stringify({ runs, steps, spends, paid, crashes, failures, found, ms: Date.now() - started }, null, 2));
+if (out) fs.writeFileSync(out, JSON.stringify({ runs, steps, spends, paid, crashes, seen, failures, found, ms: Date.now() - started }, null, 2));
 try { if (!failures) fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
 console.log(`\n${runs} run(s), ${steps} steps, ${spends} signed spends (${paid} x402 payments received, ${crashes} crashes) in ${Math.round((Date.now() - started) / 1000)} s`);
+console.log(`1.9.0 paths: ${seen.breakerStops} breaker stop(s), ${seen.selfStops} agent stop(s), ${seen.probationResumes} resume(s) signed on probation, ${seen.keystoreRuns} keystore run(s)`);
 console.log(failures ? `${failures} run(s) violated an invariant` : `all ${Object.keys(INVARIANTS).length} invariants held`);
 process.exit(failures ? 1 : 0);
