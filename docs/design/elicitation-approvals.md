@@ -1,6 +1,6 @@
 # Approvals opened from the chat client (MCP URL elicitation, preview)
 
-Status: preview in 1.3.0 (merged into `next/1.3.0`, npm publish pending), off by default, `LEEWAY_ELICIT=preview` (environment only). One internal red team (AI, fixed; residual risks below). With passkey approvals also on, a chat-client link never offers or takes a passkey. Research date: 2026-12-08.
+Status: preview since 1.3.0 (on npm since 1.4.0), off by default, `LEEWAY_ELICIT=preview` (environment only). One internal red team (AI, fixed; residual risks below). With passkey approvals also on, a chat-client link never offers or takes a passkey. Research date: 2026-12-08.
 
 **It ships as a preview only after an internal red team (AI).** The rule this design is held to is the same one as the MCP Apps card: **nothing the model or the MCP client can do approves a spend, and approving stays bound to the owner (owner key) or the team quorum.**
 

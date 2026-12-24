@@ -1,6 +1,6 @@
 # Design note: look-alike recipients on the server (address poisoning)
 
-_Status: new in 1.1.0 (npm publish pending). Server side of threat model rows S42 and
+_Status: new in 1.1.0 (on npm since 1.4.0). Server side of threat model rows S42 and
 F11; Leeway Guard has had the browser side since 0.2 (G2). Revised after an internal red-team review (AD-1 to AD-4,
 below)._
 
