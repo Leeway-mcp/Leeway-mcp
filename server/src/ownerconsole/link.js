@@ -14,7 +14,11 @@ import { ownerKeyConfigured, signAsOwner } from '../owner.js';
 
 const PAIR_TTL_MS = 10 * 60_000;
 const RESPONSE_MAX = 2 * 1024 * 1024; // the most of a relay response read (a state of ours is at most 256 KiB)
-const ITEMS_MAX = 50; // commands handled per poll
+const ITEMS_MAX = 50; // commands other than stops handled per poll
+const STOPS_MAX = 50; // stops handled per poll (all of them come first)
+// the shortest time one round of the link (or of the pairing wait) takes: a relay that answers the long-poll at once,
+// with nothing or with replays, cannot make it spin and load the MCP server's process and disk (red team RT-C2)
+export const MIN_CYCLE_MS = 1000;
 const LABEL_RE = /^[\p{L}\p{N} ._'()-]{1,40}$/u;
 
 /** A JSON request to the relay with a timeout and a cap on what is read back. Throws on network errors and non-2xx. */
@@ -78,12 +82,15 @@ export async function awaitHello({ relay = relaySetting(), fetchImpl, now = () =
   if (!p || !m || p.machine !== m.id) throw new Error('no pairing is open: run `leeway-mcp console pair` again');
   let after = null;
   while (now() < p.exp) {
+    const cycleAt = Date.now();
+    const pace = async () => { const left = MIN_CYCLE_MS - (Date.now() - cycleAt); if (left > 0) await new Promise((ok) => setTimeout(ok, left)); };
     let r;
     try { r = await relayCall(relay.url, 'GET', `/m/${p.mbox}/inbox?wait=${waitS}${after ? `&after=${encodeURIComponent(after)}` : ''}`, { token: p.tok, timeoutMs: (waitS + 10) * 1000, fetchImpl }); } catch (e) { if (e.status === 404 || e.status === 403) throw new Error(`the relay refused this pairing (HTTP ${e.status})`); await new Promise((ok) => setTimeout(ok, 2000)); continue; }
     if (typeof r?.cursor === 'string') after = r.cursor;
     for (const it of Array.isArray(r?.items) ? r.items.slice(0, ITEMS_MAX) : []) {
       try { return { ...readHello(it.env, p, m), machine: m }; } catch { /* not ours: keep waiting */ }
     }
+    await pace();
   }
   throw new Error('the pairing expired before the phone answered: run `leeway-mcp console pair` again');
 }
@@ -130,12 +137,15 @@ export async function completePairing(hello, { code, signer, approve = approveSe
 export async function runLink({ relay = relaySetting(), log = () => {}, signal = null, fetchImpl = globalThis.fetch, waitS = 20, refreshMs = 30_000, onStop = null, leaseOwner = `${process.pid}:${crypto.randomBytes(4).toString('hex')}` } = {}) {
   if (!consolePreview() || relay.error) return { started: false, why: relay.error ?? 'LEEWAY_CONSOLE is not preview' };
   const cursors = new Map(), lastState = new Map();
+  // stops already handled by this link (a stop re-delivered after a truncated poll is not answered twice)
+  const doneStops = new Set();
   const said = new Map();
   const say = (k, line) => { const t = Date.now(); if ((said.get(k) ?? 0) + 60_000 > t) return; said.set(k, t); log(line); };
   let backoff = 1000;
   const sleep = (ms) => new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); signal?.addEventListener?.('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
   try {
     while (!signal?.aborted) {
+      const cycleAt = Date.now();
       if (!takeLease(leaseOwner)) { await sleep(10_000); continue; }
       const devs = listDevices().filter((x) => !x.problem);
       const entries = storedDevices();
@@ -150,14 +160,22 @@ export async function runLink({ relay = relaySetting(), log = () => {}, signal =
           const wait = devs.length > 1 ? 0 : waitS;
           const after = cursors.get(mbox);
           const r = await relayCall(relay.url, 'GET', `/m/${mbox}/inbox?wait=${wait}${after ? `&after=${encodeURIComponent(after)}` : ''}`, { token: tok, timeoutMs: (wait + 10) * 1000, fetchImpl, signal });
-          if (typeof r?.cursor === 'string' && r.cursor.length <= 200) cursors.set(mbox, r.cursor);
-          const items = (Array.isArray(r?.items) ? r.items : []).slice(0, ITEMS_MAX).map((it) => it?.env).filter((e) => e && typeof e === 'object');
-          // a stop goes first, whatever order the relay chose
-          items.sort((x, y) => (y.kind === 'stop') - (x.kind === 'stop'));
+          const all = (Array.isArray(r?.items) ? r.items : []).filter((it) => it && typeof it === 'object' && it.env && typeof it.env === 'object' && !Array.isArray(it.env));
+          // every stop in the answer goes first, whatever order the relay chose and however many other commands came with it;
+          // then other commands up to ITEMS_MAX, and the cursor moves only past what was handled, so nothing queued behind a
+          // long batch is skipped for good (red team RT-C3)
+          const stops = all.filter((it) => it.env.kind === 'stop').slice(0, STOPS_MAX);
+          const rest = all.filter((it) => it.env.kind !== 'stop');
+          const handled = rest.slice(0, ITEMS_MAX);
+          const lastCursor = handled.at(-1)?.cursor;
+          const next = rest.length > ITEMS_MAX && typeof lastCursor === 'string' ? lastCursor : r?.cursor;
+          if (typeof next === 'string' && next.length <= 200) cursors.set(mbox, next);
+          const items = [...stops.map((it) => it.env).filter((e) => !doneStops.has(`${e.from}:${e.n}`)), ...handled.map((it) => it.env)];
           let acted = false;
           for (const env of items) {
             const out = handleEnvelope(env, { mbox, hooks: { onStop } });
             if (out.drop) { say(`drop:${out.drop}`, `owner console: ignored an envelope (${out.drop})`); continue; }
+            if (env.kind === 'stop' && out.reply?.ok) { doneStops.add(`${env.from}:${env.n}`); if (doneStops.size > 1000) doneStops.delete(doneStops.values().next().value); }
             acted = true;
             const sealed = sealedReply(out.dev, out.reply);
             if (sealed) await relayCall(relay.url, 'POST', `/m/${mbox}/outbox`, { token: tok, body: { env: sealed }, fetchImpl, signal }).catch((e) => say('outbox', `owner console: an answer could not be sent (${e.message})`));
@@ -176,7 +194,7 @@ export async function runLink({ relay = relaySetting(), log = () => {}, signal =
           say(`err:${mbox}`, `owner console: the relay is not reachable (${e.message}); local approvals, Telegram and the CLI are not affected`);
         }
       }
-      if (ok) { backoff = 1000; if (devs.length > 1) await sleep(2000); } else { await sleep(backoff); backoff = Math.min(backoff * 2, 60_000); }
+      if (ok) { backoff = 1000; await sleep(devs.length > 1 ? 2000 : Math.max(0, MIN_CYCLE_MS - (Date.now() - cycleAt))); } else { await sleep(backoff); backoff = Math.min(backoff * 2, 60_000); }
     }
   } finally { dropLease(leaseOwner); }
   return { started: true };
