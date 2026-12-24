@@ -58,7 +58,9 @@ const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache
 const B64U = /^[A-Za-z0-9_-]+$/;
 const ID16 = /^[A-Za-z0-9_-]{22}$/; // 16 bytes, base64url without padding
 const HEX64 = /^[0-9a-f]{64}$/;
-const KINDS = { claim: ['pair-hello'], send: ['decision', 'stop', 'ping'], state: ['state'], outbox: ['result'] };
+// pairing v2 (PROTOCOL changelog 2026-12-24, red team RT-C9): the phone's commitment comes with the claim, its reveal
+// through send; the machine's nonce goes out through the outbox. A v1 hello is refused (400), so an old Mini App fails closed
+const KINDS = { claim: ['pair-commit'], send: ['pair-reveal', 'decision', 'stop', 'ping'], state: ['state'], outbox: ['pair-nonce', 'result'] };
 
 export class RelayError extends Error { constructor(status, code, msg, retryMs = 0) { super(msg); this.status = status; this.code = code; this.retryMs = retryMs; } }
 const bad = (code, msg) => new RelayError(400, code, msg);

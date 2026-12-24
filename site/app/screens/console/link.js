@@ -11,7 +11,10 @@ const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
  * @param {object} o
  * @param {Function} o.api        ctx.api
  * @param {object} o.rec          the keystore record ({mbox, machine, device, lastStateSeq})
- * @param {Function} o.onEnv      ({kind, seq, body}) => void   verified, decrypted
+ * @param {Function} o.onEnv      ({kind, seq, body, online}) => void   verified, decrypted; `online`: what the relay said
+ *                                about Leeway when it handed this state over (states only; the relay's word, for the clock)
+ * @param {Function} o.onPairNonce (env) => void   a pairing nonce (pairing v2), checked by the caller (protocol.js openNonce)
+ * @param {Function} o.now        () => ms   the clock for expiry checks (local time + the offset to Leeway's clock)
  * @param {Function} o.onStatus   ({relay: 'ok'|'down'|'auth', online, stateAt, error}) => void
  * @param {Function} o.onRefused  ({code, message}) => void   an envelope that failed the checks (shown, never used)
  * @param {Function} o.onGone     () => void   the relay no longer has this pairing (revoked or forgotten)
@@ -25,16 +28,17 @@ export function createRelayLink(o) {
   const pairing = { machine: rec.machine, device: rec.device };
   const status = (s) => o.onStatus?.(s);
 
-  async function take(env) {
+  async function take(env, extra = {}) {
+    if (env?.kind === 'pair-nonce') { if (o.onPairNonce) await o.onPairNonce(env); return; }
     try {
-      const m = await openFromMachine(pairing, env, { lastStateSeq: rec.lastStateSeq || 0 });
+      const m = await openFromMachine(pairing, env, { lastStateSeq: rec.lastStateSeq || 0, now: o.now?.() });
       if (m.kind === 'state') { if (m.seq > (rec.lastStateSeq || 0)) { rec.lastStateSeq = m.seq; await o.saveSeq?.(m.seq); } }
-      o.onEnv?.(m);
+      o.onEnv?.(m.kind === 'state' ? { ...m, online: extra.online } : m);
     } catch (e) { o.onRefused?.({ code: e.code || 'refused', message: e.message }); }
   }
   async function fetchState() {
     const r = await api(`${base}/state`);
-    if (r?.env) await take(r.env);
+    if (r?.env) await take(r.env, { online: r?.online === true });
     stateAt = Number(r?.received_at) || stateAt;
     return r;
   }

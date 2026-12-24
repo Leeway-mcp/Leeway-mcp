@@ -1,9 +1,9 @@
 // Owner Console screen (Mini App "next", agent console-ui). The owner's phone as a remote for his own Leeway:
 // pending approvals with the full summary, approve (hold + PIN, signed on this phone) or deny, the big STOP, today's
 // spend against the limits, sessions, ledger status, history and this phone's pairings.
-// Protocol: owner-console/PROTOCOL.md v1 (protocol.js). Relay: /app-api/console/* (link.js). Demo: demo.js.
+// Protocol: owner-console/PROTOCOL.md v1 with pairing v2 (protocol.js). Relay: /app-api/console/* (link.js). Demo: demo.js.
 // Leeway decides: this screen shows a decision as done only after Leeway's signed `ok` result (PROTOCOL 4.4).
-import { support, parsePairing, pairingInText, newKeys, makeHello, makeDecision, makeStop, makePing, STALE_MS, CMD_TTL_MS, PIN_MIN, PIN_MAX, validPin, cleanLabel } from './protocol.js';
+import { support, parsePairing, isOldPairing, newKeys, makeCommit, openNonce, makeReveal, noteClock, makeDecision, makeStop, makePing, STALE_MS, CMD_TTL_MS, PIN_MIN, PIN_MAX, validPin, cleanLabel } from './protocol.js';
 import { openKeystore, memoryKeystore, nextSeq } from './keystore.js';
 import { createRelayLink } from './link.js';
 import { createDemo, DEMO_PIN } from './demo.js';
@@ -14,6 +14,7 @@ export const meta = { id: 'console', title: 'Console', icon: 'console', order: 1
 // Home (screens/home/feed.js readConsoleSummary) reads { pending, at } from here and trusts it for 10 minutes
 export const SUMMARY_KEY = 'lw:console:summary';
 const STOP_FALLBACK = ['`leeway-mcp stop` in a terminal on that machine', '/stop in your Telegram owner chat'];
+const OLD_PAIRING = 'This pairing string comes from an older leeway-mcp (pairing v1), which this console no longer accepts. Update leeway-mcp, then run `leeway-mcp console pair` again.';
 const RESULT_TEXT = {
   ok: 'Done.', 'bad-signature': 'Your Leeway did not accept the signature.', 'unknown-device': 'Your Leeway does not know this phone. Pair it again.',
   revoked: 'This phone was revoked on your Leeway. Pair it again from your terminal.', expired: 'The request expired before your decision arrived.',
@@ -26,7 +27,8 @@ const KIND_LABEL = { x402: 'x402 payment', tx: 'Transfer', swap: 'Swap', proxy_s
 
 /** The pairing string from Telegram's start_param (initData is the raw signed string; the shell's startParam stops at 64). */
 export function startParamOf(initData) {
-  try { const v = new URLSearchParams(String(initData || '')).get('start_param'); return v && /^lc1_[A-Za-z0-9_-]{218}$/.test(v) ? v : ''; } catch { return ''; }
+  // pairing v2 (lc2_, 200 characters); an old lc1_ string is passed on too, so the screen can say to update leeway-mcp
+  try { const v = new URLSearchParams(String(initData || '')).get('start_param'); return v && (/^lc2_[A-Za-z0-9_-]{196}$/.test(v) || /^lc1_[A-Za-z0-9_-]{218}$/.test(v)) ? v : ''; } catch { return ''; }
 }
 
 export function mount(root, ctx) {
@@ -44,6 +46,7 @@ export function mount(root, ctx) {
     ks: null, rec: null, link: null, demo: null,
     state: null, stateAt: 0, status: { relay: 'unknown', online: null }, offline: globalThis.navigator?.onLine === false,
     cmds: new Map(), log: [], refused: null, stopCmd: null,
+    clock: null, // offset to Leeway's clock, from signed states (protocol.js noteClock); commands use it for iat
     stack: [{ v: 'home' }], pair: null, relays: null, missing: [],
   };
   let alive = true, tick = null, toastT = 0;
@@ -101,7 +104,7 @@ export function mount(root, ctx) {
       api: ctx.api, rec, cursor: store.get(`cursor-${rec.machineId}`, ''),
       saveCursor: (c) => store.set(`cursor-${rec.machineId}`, c),
       saveSeq: async () => { try { await S.ks.put(rec); } catch { /* the in-memory copy still refuses rollback */ } },
-      onEnv, onStatus, onRefused,
+      onEnv, onStatus, onRefused, now: () => nowL(),
       onGone: () => { S.mode = 'gone'; render(); },
     });
     S.link.start();
@@ -139,6 +142,8 @@ export function mount(root, ctx) {
       S.state = m.body; S.stateAt = Date.now();
       // the count only (no request, amount or payee) for Home's console card, this tab only; never from the demo
       if (S.mode === 'live') publishSummary((m.body?.pending || []).length);
+      // only a state that came while the relay saw Leeway online is fresh enough to measure the clock offset with
+      if (m.online === true) S.clock = noteClock(S.clock, m.body?.generated_at, S.stateAt);
       const fresh = (m.body?.pending || []).filter((a) => !before.has(a.id));
       if (before.size && fresh.length) { haptic('warning'); toast(fresh.length > 1 ? `${fresh.length} new requests are waiting` : 'A new request is waiting for you', 'gold'); }
       render(); return;
@@ -147,8 +152,11 @@ export function mount(root, ctx) {
   }
   function onResult(r) {
     const c = S.cmds.get(r?.ref);
-    // a copy the relay handed over twice: Leeway answers `replay` for it; the first answer stands
-    if (c && c.status === 'ok' && !r?.ok && r?.code === 'replay') return;
+    // the first `ok` for a command stands: a copy the relay handed over twice gets `replay` from Leeway, and the same ok
+    // result delivered again changes nothing (red team UI note)
+    if (c && c.status === 'ok') return;
+    // `replay` before any answer: Leeway has this command already (a re-sent STOP); its first answer is still to come
+    if (c && !r?.ok && r?.code === 'replay') { c.status = 'sent'; c.message = 'Your Leeway already has this command; waiting for its answer.'; render(); return; }
     const text = r?.message || RESULT_TEXT[r?.code] || (r?.ok ? 'Done.' : 'Refused.');
     S.log.unshift({ at: Date.now(), kind: r?.kind, ok: Boolean(r?.ok), code: r?.code, message: text, approval: r?.approval || null, cmd: c || null });
     if (c) { c.status = r.ok ? 'ok' : 'failed'; c.code = r.code; c.message = text; }
@@ -163,7 +171,9 @@ export function mount(root, ctx) {
   /* ───────── commands ───────── */
   async function sendCmd(build, meta) {
     const seq = S.demo ? ++S.rec.seq : await nextSeq(S.ks, S.rec);
-    const { env, n } = await build(seq);
+    // iat on Leeway's clock (offset from its signed states), so a phone clock that is minutes off does not make every
+    // command arrive "expired" or "issued in the future"
+    const { env, n } = await build(seq, nowL());
     const c = { n, at: Date.now(), status: 'sending', ...meta };
     S.cmds.set(n, c);
     render();
@@ -173,6 +183,7 @@ export function mount(root, ctx) {
     return c;
   }
   const pairingOf = () => ({ machine: S.rec.machine, device: S.rec.device });
+  const nowL = () => Date.now() + (S.demo ? 0 : S.clock ?? 0);
   const cmdFor = (id) => [...S.cmds.values()].reverse().find((c) => c.id === id && (c.status === 'sending' || c.status === 'sent'));
 
   function approveFlow(a) {
@@ -186,7 +197,7 @@ export function mount(root, ctx) {
       title: 'Enter your device PIN', sub: S.demo ? `Demo PIN: ${DEMO_PIN}` : 'Your Leeway checks it. Five wrong PINs revoke this phone.', min: PIN_MIN, max: PIN_MAX, haptic,
       submit: async (pin) => {
         try {
-          await sendCmd((seq) => makeDecision(pairingOf(), { a, decision: 'approve', pin, useMin: Number(S.state?.console?.use_min) || 15, seq }), { kind: 'decision', id: a.id, decision: 'approve' });
+          await sendCmd((seq, iat) => makeDecision(pairingOf(), { a, decision: 'approve', pin, useMin: Number(S.state?.console?.use_min) || 15, seq, iat }), { kind: 'decision', id: a.id, decision: 'approve' });
           s.close(); toast('Signed and sent. Waiting for your Leeway…', 'gold');
         } catch (e) { pad.error(e?.message || 'Could not sign.'); }
       },
@@ -198,7 +209,7 @@ export function mount(root, ctx) {
     const s = openSheet(h('div.cn-confirm', null,
       h('h3', { text: 'Deny it?' }), h('p', { text: `${valueText(a)} · ${shown(a.summary, 120)}` }),
       h('p.cn-mute', { text: 'Your agent is told no. A deny needs no PIN: it only takes permission away.' }), btn), { label: 'Deny' });
-    btn.addEventListener('click', async () => { btn.disabled = true; haptic('medium'); try { await sendCmd((seq) => makeDecision(pairingOf(), { a, decision: 'deny', seq }), { kind: 'decision', id: a.id, decision: 'deny' }); toast('Sent. Waiting for your Leeway…', 'gold'); } catch (e) { toast(e?.message || 'Could not sign.', 'no'); } s.close(); });
+    btn.addEventListener('click', async () => { btn.disabled = true; haptic('medium'); try { await sendCmd((seq, iat) => makeDecision(pairingOf(), { a, decision: 'deny', seq, iat }), { kind: 'decision', id: a.id, decision: 'deny' }); toast('Sent. Waiting for your Leeway…', 'gold'); } catch (e) { toast(e?.message || 'Could not sign.', 'no'); } s.close(); });
   }
   function stopFlow() {
     const hold = h('button.cn-hold.cn-hold--stop', { type: 'button', 'aria-label': 'Hold to stop all spending' }, h('i.cn-hold__fill'), h('span.cn-hold__txt', null, icon('stop'), h('b', { text: 'Hold to stop' })));
@@ -212,7 +223,7 @@ export function mount(root, ctx) {
       ms: 1200, haptic,
       onDone: async () => {
         try {
-          const c = await sendCmd((seq) => makeStop(pairingOf(), { reason: 'from the Owner Console', seq }), { kind: 'stop' });
+          const c = await sendCmd((seq, iat) => makeStop(pairingOf(), { reason: 'from the Owner Console', seq, iat }), { kind: 'stop' });
           S.stopCmd = { n: c.n, at: c.at, status: c.status === 'unsent' ? 'unsent' : 'sent', message: c.message };
         } catch (e) { S.stopCmd = { status: 'unsent', message: e?.message || 'Could not sign.' }; }
         s.close(); render({ top: true });
@@ -224,29 +235,16 @@ export function mount(root, ctx) {
   async function beginPair(text) {
     const parsed = text ? await parsePairing(text) : null;
     S.mode = 'pair'; S.stack = [{ v: 'home' }];
-    S.pair = { step: parsed ? 'pin' : 'code', parsed, err: text && !parsed ? 'That is not a Leeway pairing string. Run `leeway-mcp console pair` and copy the whole line that starts with lc1_.' : '', label: defaultLabel() };
+    S.pair = { step: parsed ? 'pin' : 'code', parsed, err: text && !parsed ? pairErr(text) : '', label: defaultLabel() };
     render({ top: true });
   }
+  const pairErr = (text) => (isOldPairing(text) ? OLD_PAIRING : 'That is not a Leeway pairing string. Run `leeway-mcp console pair` and copy the whole line that starts with lc2_.');
   const defaultLabel = () => { const p = String(tg.platform || ''); return p === 'ios' ? 'iPhone' : p === 'android' || p === 'android_x' ? 'Android phone' : p ? 'Telegram' : 'This phone'; };
-  /** Telegram's QR scanner (6.4+), only inside Telegram; a browser pastes instead. */
-  function canScanQr() {
-    const W = globalThis.Telegram?.WebApp;
-    const inTg = tg.inTelegram ?? Boolean(W?.initData);
-    try { return Boolean(inTg && typeof W?.showScanQrPopup === 'function' && W.isVersionAtLeast?.('6.4')); } catch { return false; }
-  }
-  /** Scans until a code holds an lc1_ pairing string (pairingInText, the same rule as a pasted one), then closes and
-   * hands over the string alone; parsePairing() then checks it like a pasted code. Other codes keep the scanner open. */
   function scanQr(onText) {
     const W = globalThis.Telegram?.WebApp;
-    if (!canScanQr()) return false;
+    if (!W?.showScanQrPopup || !(W.isVersionAtLeast?.('6.4'))) return false;
     try {
-      W.showScanQrPopup({ text: 'Scan the QR code that leeway-mcp console pair shows' }, (t) => {
-        const found = pairingInText(t);
-        if (!found) { haptic('warning'); return false; }
-        try { W.closeScanQrPopup?.(); } catch { /* closed by the return value */ }
-        onText(found); return true;
-      });
-      haptic('light');
+      W.showScanQrPopup({ text: 'Scan the QR code that `leeway-mcp console pair` shows' }, (t) => { if (/lc[12]_/.test(String(t))) { onText(String(t)); return true; } return false; });
       return true;
     } catch { return false; }
   }
@@ -254,25 +252,42 @@ export function mount(root, ctx) {
     const p = S.pair;
     p.step = 'sending'; render();
     try {
+      // pairing v2: commit to this phone's keys first; the code exists only after Leeway's nonce for that commitment
       const device = await newKeys({ extractable: false });
-      const hello = await makeHello(device, p.parsed, { label: p.label, pin });
-      const r = await ctx.api('/console/pair/claim', { method: 'POST', body: { pair: p.parsed.pair, env: hello.env } });
+      const { env, pending } = await makeCommit(device, p.parsed, { label: p.label, pin });
+      const r = await ctx.api('/console/pair/claim', { method: 'POST', body: { pair: p.parsed.pair, env } });
       if (!r || typeof r.mbox !== 'string') throw new Error('The relay did not open a mailbox.');
-      const rec = { machineId: p.parsed.machine.id, machine: p.parsed.machine, device, mbox: r.mbox, seq: 1, lastStateSeq: 0, label: hello.label, machineLabel: '', pairedAt: Date.now(), code: hello.code };
-      await S.ks.put(rec);
-      p.step = 'confirm'; p.code = hello.code; p.rec = rec;
-      haptic('success');
+      const rec = { machineId: p.parsed.machine.id, machine: p.parsed.machine, device, mbox: r.mbox, seq: 1, lastStateSeq: 0, label: pending.label, machineLabel: '', pairedAt: Date.now() };
+      p.step = 'nonce'; p.rec = rec;
       render();
-      startPairWait(rec);
+      startPairWait(rec, { parsed: p.parsed, pending });
     } catch (e) {
       p.step = 'error'; p.err = e?.code === 'pair_unknown' || e?.code === 'pair_claimed' ? e.message : e?.message || 'Pairing failed.';
       haptic('error'); render();
     }
   }
-  function startPairWait(rec) {
-    // Leeway answers with result {kind: pair, ok} and the first state once the owner typed the code in the terminal
+  function startPairWait(rec, { parsed, pending } = {}) {
+    // pairing v2: Leeway first answers the commitment with its nonce (pair-nonce, for this commitment only); then this
+    // phone reveals and shows the code. Leeway answers with result {kind: pair, ok} and the first state once the owner
+    // typed the code in the terminal
+    let revealed = false;
     S.link = createRelayLink({
       api: ctx.api, rec, saveSeq: async () => { try { await S.ks.put(rec); } catch { /* memory */ } },
+      onPairNonce: async (env) => {
+        if (revealed || !pending || !S.pair) return;
+        let nm;
+        try { nm = await openNonce(parsed, rec.device, env, pending); } catch (e) { onRefused({ code: e.code || 'pair', message: e.message }); return; }
+        revealed = true;
+        try {
+          const rv = await makeReveal(rec.device, parsed, pending, nm);
+          await S.link.send(rv.env);
+          rec.seq = 2; rec.code = rv.code;
+          await S.ks.put(rec);
+          S.pair.step = 'confirm'; S.pair.code = rv.code;
+          haptic('success');
+        } catch (e) { S.pair.step = 'error'; S.pair.err = e?.message || 'Pairing failed.'; haptic('error'); }
+        render();
+      },
       onStatus: () => {}, onRefused,
       onGone: () => { if (S.pair) { S.pair.step = 'error'; S.pair.err = 'The pairing was cancelled on your Leeway (or the code did not match). Run `leeway-mcp console pair` again.'; render(); } },
       onEnv: (m) => {
@@ -394,12 +409,20 @@ export function mount(root, ctx) {
       tile('budget', 'Budgets', s ? `${sess} ${sess === 1 ? 'session' : 'sessions'}` : '…', 'budgets'),
       tile('ledger', 'Ledger', !s ? '…' : s.ledger?.ok ? `Verified · ${Number(s.ledger.entries || 0).toLocaleString('en-US')}` : 'Does not verify', 'ledger', s && s.ledger && !s.ledger.ok ? 'no' : ''),
       tile('history', 'History', s ? `${(s.recent || []).length} recent` : '…', 'history'),
-      tile('devices', 'This phone', S.rec?.label ? shown(S.rec.label, 24) : 'Pairing', 'devices'));
+      tile('devices', 'This phone', S.rec?.label ? shown(S.rec.label, 24) : 'Pairing', 'devices'),
+      insightsTile());
+  }
+  // the Insights screen (#/insights) reads the same paired record; the state carries `insights` only when the owner set
+  // LEEWAY_CONSOLE_INSIGHTS=on on his Leeway, so the line says what the phone will find there
+  function insightsTile() {
+    const ins = S.state?.insights, paid = ins?.totals?.paid;
+    const sub = !S.state ? '…' : paid ? `${Number(ins.days_window || 14)} days · ${Number(paid.count || 0)} paid · ${usd(paid.usd)}` : S.demo ? 'The last 14 days' : 'Off: set LEEWAY_CONSOLE_INSIGHTS=on on your Leeway';
+    return h('button.cn-tile.cn-tile--wide', { type: 'button', on: { click: () => { haptic('select'); location.hash = '#/insights'; } } }, icon('insights'), h('b', { text: 'Insights' }), h('span', { text: sub }));
   }
   function home() {
     const s = S.state;
     return [top(), ...banners(),
-      s?.console?.mode === 'deny-only' ? h('div.cn-banner.cn-banner--info', null, icon('shield'), h('div', null, h('b', { text: 'Deny and stop only' }), h('p', { text: 'This Leeway does not take approvals from the phone (LEEWAY_CONSOLE_APPROVE=deny-only).' }))) : null,
+      s?.console?.mode === 'deny-only' ? h('div.cn-banner.cn-banner--info', null, icon('shield'), h('div', null, h('b', { text: 'Deny and stop only' }), h('p', { text: 'This phone views, denies and stops; it does not approve. New pairings are deny-only. To approve from the phone, pair it again in your terminal with console pair --approve full.' }))) : null,
       s?.trust && s.trust.label !== 'confirmed' ? h('div.cn-banner.cn-banner--warn', null, icon('key'), h('div', null, h('b', { text: `Owner key: ${shown(s.trust.label, 30)}${s.trust.probation ? ' (probation)' : ''}` }), h('p', { text: 'Approvals from this phone count only within the limits in force.' }))) : null,
       stopBlock(), inbox(), s ? gauge(s.today) : h('div.cn-skel.cn-skel--tall'), tiles()];
   }
@@ -515,7 +538,7 @@ export function mount(root, ctx) {
         row('Confirmation code', r?.code ? h('code', { text: r.code }) : '—'),
         relayInfo ? row('Relay', `${relayInfo.online ? 'Leeway connected' : 'Leeway not connected'}${relayInfo.last_state_at ? ` · last state ${ago(Date.now() - relayInfo.last_state_at)}` : ''}`) : null),
       h('p.cn-foot', null, 'To revoke this phone on your Leeway (its signatures stop counting at once): ', h('button.cn-code', { type: 'button', text: `leeway-mcp console revoke ${String(r?.device?.id || '').slice(0, 8)}`, on: { click: () => copyText(`leeway-mcp console revoke ${String(r?.device?.id || '').slice(0, 8)}`) } })),
-      h('button.cn-btn', { type: 'button', on: { click: async () => { try { await sendCmd((seq) => makePing(pairingOf(), { seq }), { kind: 'ping' }); toast('Ping sent…'); } catch (e) { toast(e?.message || 'Could not send', 'no'); } } } }, icon('wifi'), h('span', { text: 'Check the connection' })),
+      h('button.cn-btn', { type: 'button', on: { click: async () => { try { await sendCmd((seq, iat) => makePing(pairingOf(), { seq, iat }), { kind: 'ping' }); toast('Ping sent…'); } catch (e) { toast(e?.message || 'Could not send', 'no'); } } } }, icon('wifi'), h('span', { text: 'Check the connection' })),
       S.mode !== 'demo' ? h('button.cn-btn', { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair another Leeway' })) : null,
       forget];
   }
@@ -566,24 +589,24 @@ export function mount(root, ctx) {
   }
   function pairView() {
     const p = S.pair;
-    const steps = ['code', 'pin', 'pin2', 'sending', 'confirm'];
+    const steps = ['code', 'pin', 'pin2', 'sending', 'nonce', 'confirm'];
     const at = Math.max(0, steps.indexOf(p.step === 'error' ? 'code' : p.step));
     const head = h('div.cn-pagehead', null, h('span.cn-kicker', { text: 'Pair with your Leeway' }), h('div.cn-steps', { 'aria-hidden': 'true' }, [0, 1, 2, 3].map((i) => h(`i${i <= Math.min(3, at === 2 ? 1 : at > 2 ? at - 1 : at) ? '.is-on' : ''}`))));
     if (p.step === 'code' || p.step === 'error') {
-      const ta = h('textarea.cn-input', { rows: '4', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', placeholder: 'lc1_…', 'aria-label': 'Pairing string' });
-      const goOn = async () => { const parsed = await parsePairing(ta.value); if (!parsed) { p.err = 'That is not a Leeway pairing string. Copy the whole line that starts with lc1_.'; p.step = 'error'; haptic('error'); render(); return; } p.parsed = parsed; p.err = ''; p.step = 'pin'; haptic('success'); render({ top: true }); };
-      const canScan = canScanQr(); // no startapp link here: inside Telegram offer the scanner first, in a browser paste
+      const ta = h('textarea.cn-input', { rows: '4', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', placeholder: 'lc2_…', 'aria-label': 'Pairing string' });
+      const goOn = async () => { const parsed = await parsePairing(ta.value); if (!parsed) { p.err = pairErr(ta.value); p.step = 'error'; haptic('error'); render(); return; } p.parsed = parsed; p.err = ''; p.step = 'pin'; haptic('success'); render({ top: true }); };
+      const canScan = Boolean(globalThis.Telegram?.WebApp?.showScanQrPopup);
       return [head,
         h('h2.cn-h2', null, 'Bring the code ', h('span.serif.gold', { text: 'from your terminal' })),
         h('ol.cn-howto', null,
           h('li', null, 'On your machine run ', h('code', { text: 'LEEWAY_CONSOLE=preview leeway-mcp console pair' })),
-          h('li', { text: 'Open the link it prints in Telegram, scan its QR code, or paste the lc1_ line here.' })),
+          h('li', { text: 'Open the link it prints in Telegram, scan its QR code, or paste the lc2_ line here.' })),
         p.err ? h('div.cn-banner.cn-banner--no', null, icon('x'), h('div', null, h('b', { text: 'Pairing did not work' }), h('p', { text: p.err }))) : null,
         ta,
         h('div.cn-cta', null,
-          canScan ? h('button.cn-btn.cn-btn--gold', { type: 'button', dataset: { scan: '' }, on: { click: () => scanQr((t) => { ta.value = t; goOn(); }) } }, icon('scan'), h('span', { text: 'Scan QR code' })) : null,
-          h(`button.cn-btn${canScan ? '' : '.cn-btn--gold'}`, { type: 'button', on: { click: goOn } }, h('span', { text: canScan ? 'Continue with the pasted code' : 'Continue' }))),
-        h('p.cn-foot', { text: 'The string carries your Leeway\'s public keys. At the end you type a code from this screen into the terminal, so a relay in the middle cannot pair itself.' })];
+          h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: goOn } }, h('span', { text: 'Continue' })),
+          canScan ? h('button.cn-btn', { type: 'button', on: { click: () => scanQr((t) => { ta.value = t; goOn(); }) } }, icon('scan'), h('span', { text: 'Scan QR' })) : null),
+        h('p.cn-foot', { text: 'The string carries only your Leeway\'s public keys, nothing secret. At the end you type a code from this screen into the terminal: it comes from random numbers both sides fix in turn, so a relay in the middle cannot pair itself.' })];
     }
     if (p.step === 'pin' || p.step === 'pin2') {
       const first = p.step === 'pin';
@@ -602,7 +625,8 @@ export function mount(root, ctx) {
         first ? h('label.cn-field', null, h('span', { text: 'Name this phone' }), label) : null,
         pad.el];
     }
-    if (p.step === 'sending') return [head, h('div.cn-empty', null, h('i.cn-spin.cn-spin--big'), h('b', { text: 'Making this phone\'s key…' }), h('p', { text: 'The key is created inside the browser engine and never leaves it. Then the sealed hello goes to your Leeway.' }))];
+    if (p.step === 'sending') return [head, h('div.cn-empty', null, h('i.cn-spin.cn-spin--big'), h('b', { text: 'Making this phone\'s key…' }), h('p', { text: 'The key is created inside the browser engine and never leaves it. Then this phone commits to it with your Leeway.' }))];
+    if (p.step === 'nonce') return [head, h('div.cn-empty', null, h('i.cn-spin.cn-spin--big'), h('b', { text: 'Waiting for your Leeway…' }), h('p', { text: 'Your terminal answers within a few seconds. Keep `leeway-mcp console pair` running.' }))];
     if (p.step === 'confirm') {
       return [head,
         h('h2.cn-h2', null, 'Type this code ', h('span.serif.gold', { text: 'in your terminal' })),

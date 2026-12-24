@@ -2,7 +2,8 @@
 // server.mjs withConsoleRelay in front of createCrewApi, over real HTTP) <-> the phone's own code (site/app/screens/console/protocol.js + link.js,
 // WebCrypto only). The mock Leeway is built on console-core's wire.js (server/src/ownerconsole/wire.js) when it is in
 // this checkout, or at LEEWAY_CONSOLE_WIRE; else on the phone file's machine-side helpers (the run says which).
-// Covers: pairing (string, hello, the confirmation code both sides compute, result + first state), a decision with the
+// Covers: pairing v2 (string without a secret, commit, the machine nonce, reveal, the confirmation code both sides
+// compute, result + first state; a relay that claims first with its own key), a decision with the
 // PIN, a wrong PIN, a replayed decision, a changed request, STOP past a full inbox, and a hostile relay: a state from
 // another key, an older state (rollback), swapped machine keys in the pairing string (code mismatch).
 // Run: node crew/test/console-e2e.test.mjs
@@ -77,7 +78,8 @@ async function mockLeeway(label = 'Laptop') {
     sealTo = async (dev, kind, body, seq) => W.seal({ kind, from: me.id, to: dev.id, seq, body, signPriv: sign.privateKey, toBoxPub: dev.boxPub, ttlMs: kind === 'state' ? W.NOTE_MAX_MS : 3_600_000 });
     openFrom = async (env, dev) => {
       const bad = W.shapeProblem(env); if (bad) throw new Error(`shape: ${bad}`);
-      if (env.kind === 'pair-hello') { const body = W.openBody(env, box.privateKey); if (W.idOf(body.signPub) !== env.from || !W.envelopeSigned(env, W.publicFromB64u(body.signPub))) throw new Error('bad hello'); return body; }
+      if (env.kind === 'pair-commit') { const body = W.openBody(env, box.privateKey); if (body.pv !== 2 || W.idOf(body.signPub) !== env.from || !W.envelopeSigned(env, W.publicFromB64u(body.signPub))) throw new Error('bad commitment'); return body; }
+      if (env.kind === 'pair-reveal') { if (!dev || env.from !== dev.id || !W.envelopeSigned(env, W.publicFromB64u(dev.signPub))) throw new Error('not the committed device'); const body = W.openBody(env, box.privateKey); if (body.commit !== dev.commit || W.pairCommit({ pair: pairing.pair, device: dev, nd: body.nd }) !== dev.commit) throw new Error('the reveal does not open the commitment'); return body; }
       if (!W.envelopeSigned(env, W.publicFromB64u(dev.signPub))) throw new Error('bad-signature');
       if (W.freshnessProblem(env)) throw new Error('expired');
       return W.openBody(env, box.privateKey);
@@ -94,13 +96,13 @@ async function mockLeeway(label = 'Laptop') {
     const k = await P.newKeys({ extractable: true });
     me = { id: k.id, signPub: k.signPub, boxPub: k.boxPub, label };
     sealTo = (dev, kind, body, seq) => P.seal(k, dev, kind, body, { seq, exp: Date.now() + (kind === 'state' ? 86_400_000 : 3_600_000) });
-    openFrom = async (env, dev) => (await P.machineOpen(k, env, { devices: dev ? new Map([[env.from, dev]]) : new Map(), pair: env.kind === 'pair-hello' ? pairing.pair : null })).body;
+    openFrom = async (env, dev) => (await P.machineOpen(k, env, { devices: dev ? new Map([[dev.id, dev]]) : new Map(), pair: env.kind.startsWith('pair-') ? pairing.pair : null })).body;
     verifyDecision = (dev, env, body) => P.machineCheckDecision(dev, env, body);
     verifyStop = (dev, env, body) => P.machineCheckStop(dev, env, body);
   }
-  const pairing = { pair: b64(16), secret: crypto.randomBytes(16), mbox: b64(16), tok: b64(32) };
+  const pairing = { pair: b64(16), mbox: b64(16), tok: b64(32) };
   await relayCall('POST', '/pair/open', { body: { pair: pairing.pair, mbox: pairing.mbox, tokenHash: crypto.createHash('sha256').update(pairing.tok, 'utf8').digest('hex'), exp: Date.now() + 9 * 60_000 } });
-  const string = W ? W.pairingString({ pair: pairing.pair, secret: W.b64u(pairing.secret), signPub: me.signPub, boxPub: me.boxPub }) : P.pairingString({ pair: pairing.pair, P: new Uint8Array(pairing.secret), machine: me });
+  const string = W ? W.pairingString({ pair: pairing.pair, signPub: me.signPub, boxPub: me.boxPub }) : P.pairingString({ pair: pairing.pair, machine: me });
   let seq = 0, cursor = null, dev = null;
   const seen = new Set();
   const approvals = new Map([['A1B2C3D4E5F60718', { id: 'A1B2C3D4E5F60718', kind: 'x402', chain: 'base', summary: 'Pay 12.00 USDC to data.example', value_usd: 12, counterparty: 'data.example', reasons: ['above the per-payment limit'], details: null, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), params_hash: 'ab'.repeat(32), c: 'cd'.repeat(16), can_approve: true, why_not: null, status: 'pending' }]]);
@@ -113,19 +115,28 @@ async function mockLeeway(label = 'Laptop') {
     me, string, pairing, approvals,
     get dev() { return dev; }, get stop() { return stop; },
     sealTo, pushState, inbox, reply, seq: () => seq, setSeq: (s) => { seq = s; },
-    /** awaits the hello; -> {hello, code it expects} */
+    /** pairing v2, the machine side: the first commitment, then the nonce for it, then the reveal that opens it -> {env (the reveal), device, pinKey, code} */
     async hello() {
-      for (let i = 0; i < 20; i++) {
+      let c = null, nm = null;
+      for (let i = 0; i < 40; i++) {
         for (const env of await inbox(1)) {
-          if (env.kind !== 'pair-hello') continue;
-          const body = await openFrom(env);
-          if (body.pair !== pairing.pair) continue;
-          const device = { id: env.from, signPub: body.signPub, boxPub: body.boxPub, label: body.label };
-          const code = W ? W.pairCode({ secret: W.b64u(pairing.secret), pair: pairing.pair, machine: me, device }) : await P.confirmationCode({ pair: pairing.pair, P: new Uint8Array(pairing.secret), machine: me }, device);
-          return { env, device, pinKey: body.pinKey, code };
+          if (!c && env.kind === 'pair-commit') {
+            let body; try { body = await openFrom(env); } catch { continue; }
+            if (body.pair !== pairing.pair) continue;
+            c = { id: env.from, signPub: body.signPub, boxPub: body.boxPub, label: body.label, commit: body.commit };
+            nm = b64(32);
+            await relayCall('POST', `/m/${pairing.mbox}/outbox`, { token: pairing.tok, body: { env: await sealTo(c, 'pair-nonce', { pv: 2, pair: pairing.pair, commit: c.commit, nm }, ++seq) } });
+            continue;
+          }
+          if (c && env.kind === 'pair-reveal') {
+            let body; try { body = await openFrom(env, c); } catch { continue; }
+            const device = { id: c.id, signPub: c.signPub, boxPub: c.boxPub, label: c.label };
+            const code = W ? W.pairCode({ pair: pairing.pair, machine: me, device, commit: c.commit, nm, nd: body.nd }) : await P.confirmationCode({ pair: pairing.pair, machine: me }, device, { commit: c.commit, nm, nd: body.nd });
+            return { env, device, pinKey: body.pinKey, code };
+          }
         }
       }
-      throw new Error('no hello');
+      throw new Error('no commitment and reveal');
     },
     async enroll(h) { dev = { ...h.device, pinKey: h.pinKey }; await reply({ ref: h.env.n, kind: 'pair', ok: true, code: 'ok', message: `paired with ${label}` }); await pushState(); },
     /** handles every command waiting; -> the replies sent */
@@ -160,30 +171,59 @@ async function mockLeeway(label = 'Laptop') {
 
 // ---- pairing ------------------------------------------------------------------------------------------------------
 const L = await mockLeeway('Studio laptop');
-check('the pairing string is lc1_ and 222 characters', L.string.startsWith('lc1_') && L.string.length === 222);
+check('the pairing string is lc2_ and 200 characters (no secret in it)', L.string.startsWith('lc2_') && L.string.length === 200);
 const parsed = await P.parsePairing(`https://t.me/LeewayProBot/app?startapp=${L.string}`);
 check('the phone parses it (also out of a t.me link) and learns the machine id', parsed && parsed.machine.id === L.me.id && parsed.pair === L.pairing.pair);
 const device = await P.newKeys({ extractable: false });
 const PIN = '482913';
-const hello = await P.makeHello(device, parsed, { label: 'Ada’s phone 📱', pin: PIN });
-const claim = await phoneApi('1001')('/console/pair/claim', { method: 'POST', body: { pair: parsed.pair, env: hello.env } });
-check('claim returns the mailbox the machine opened', claim.mbox === L.pairing.mbox);
-const h = await L.hello();
-check('the machine reads the hello (decrypt, id = hash of key, signed by it)', h.device.id === device.id && h.device.label === "Ada's phone");
-check('both sides compute the same confirmation code (what the owner types)', h.code === hello.code, `${h.code} vs ${hello.code}`);
+const machineSide = L.hello();
+machineSide.catch(() => {});
+const cm = await P.makeCommit(device, parsed, { label: 'Ada’s phone 📱', pin: PIN });
+const claim = await phoneApi('1001')('/console/pair/claim', { method: 'POST', body: { pair: parsed.pair, env: cm.env } });
+check('claim (with the commitment) returns the mailbox the machine opened', claim.mbox === L.pairing.mbox);
+let nm = null;
+for (let i = 0; i < 100 && !nm; i++) {
+  const ob = await phoneApi('1001')(`/console/m/${claim.mbox}/outbox`);
+  for (const it of ob.items) { if (it.env.kind === 'pair-nonce') { try { nm = await P.openNonce(parsed, device, it.env, cm.pending); } catch { /* not ours */ } } }
+  if (!nm) await sleep(50);
+}
+check('the machine answers the commitment with its nonce, signed and for this commitment', typeof nm === 'string');
+const reveal = await P.makeReveal(device, parsed, cm.pending, nm);
+await phoneApi('1001')(`/console/m/${claim.mbox}/send`, { method: 'POST', body: { env: reveal.env } });
+const h = await machineSide;
+check('the machine reads the reveal (it opens the commitment of the device id = hash of its key)', h.device.id === device.id && h.device.label === "Ada's phone");
+check('both sides compute the same confirmation code (what the owner types)', h.code === reveal.code, `${h.code} vs ${reveal.code}`);
 check('the PIN key arrived (32 bytes) and is not the PIN', Buffer.from(h.pinKey, 'base64url').length === 32 && !h.pinKey.includes(PIN));
+const hello = { label: cm.pending.label };
 
-// MITM: a relay (or Telegram) that swaps the machine keys in the pairing string makes the phone show another code
+// MITM: a relay (or Telegram) that swaps the machine keys in the pairing string plays the machine to the phone and the
+// phone to the machine; the nonces are fixed in turn, so the two codes differ (the owner sees it)
 {
   const evil = await P.newKeys({ extractable: true });
-  const swapped = await P.parsePairing(P.pairingString({ pair: parsed.pair, P: parsed.P, machine: evil }));
+  const swapped = await P.parsePairing(P.pairingString({ pair: parsed.pair, machine: evil }));
   const d2 = await P.newKeys();
-  const h2 = await P.makeHello(d2, swapped, { label: 'x', pin: '111111' });
-  const machineSees = await P.confirmationCode({ pair: parsed.pair, P: parsed.P, machine: L.me }, { id: d2.id, signPub: d2.signPub, boxPub: d2.boxPub, label: 'x' });
-  check('swapped machine keys in the pairing string: the codes differ (the owner sees it)', h2.code !== machineSees);
+  const c2 = await P.makeCommit(d2, swapped, { label: 'x', pin: '111111' });
+  const nmE = P.randomB64u(32);
+  const phoneCode = (await P.makeReveal(d2, swapped, c2.pending, nmE)).code;
+  const evilDev = await P.newKeys({ extractable: true });
+  const ce = await P.makeCommit(evilDev, parsed, { label: 'x', pin: '111111' });
+  const machineSees = await P.confirmationCode(parsed, { id: evilDev.id, signPub: evilDev.signPub, boxPub: evilDev.boxPub, label: 'x' }, { commit: ce.pending.commit, nm: P.randomB64u(32), nd: ce.pending.nd });
+  check('swapped machine keys in the pairing string: the codes differ (the owner sees it)', phoneCode !== machineSees);
+}
+// a relay that saw the startapp link claims first with its own key: the owner's phone cannot claim (and would get no nonce)
+{
+  const L2 = await mockLeeway('Other laptop');
+  const p2 = await P.parsePairing(L2.string);
+  const attacker = await P.newKeys();
+  const first = await phoneApi('3003')('/console/pair/claim', { method: 'POST', body: { pair: p2.pair, env: (await P.makeCommit(attacker, p2, { label: 'phone', pin: '111111' })).env } });
+  let late = null; try { await phoneApi('1001')('/console/pair/claim', { method: 'POST', body: { pair: p2.pair, env: (await P.makeCommit(await P.newKeys(), p2, { label: 'phone', pin: '111111' })).env } }); } catch (e) { late = e.code; }
+  // the relay forgets a pairing once claimed, so the late phone hears pair_unknown ("unknown or expired: pair again")
+  check('a pairing claimed first by someone who saw the link: the owner\'s phone cannot claim it (told to pair again)', first.mbox === L2.pairing.mbox && (late === 'pair_unknown' || late === 'pair_claimed'), String(late));
+  let v1 = null; try { await phoneApi('1001')('/console/pair/claim', { method: 'POST', body: { pair: (await P.parsePairing((await mockLeeway('v1')).string)).pair, env: { ...cm.env, kind: 'pair-hello' } } }); } catch (e) { v1 = e.status; }
+  check('a v1 pair-hello (old Mini App) is refused by the relay (400): old clients fail closed', v1 === 400, String(v1));
 }
 
-const rec = { machineId: parsed.machine.id, machine: parsed.machine, device, mbox: claim.mbox, seq: 1, lastStateSeq: 0, label: hello.label };
+const rec = { machineId: parsed.machine.id, machine: parsed.machine, device, mbox: claim.mbox, seq: 2, lastStateSeq: 0, label: hello.label };
 await L.enroll(h);
 
 // ---- the phone's link ---------------------------------------------------------------------------------------------
@@ -199,7 +239,7 @@ const a = st.pending[0];
 
 // ---- decisions ----------------------------------------------------------------------------------------------------
 const pairing = { machine: rec.machine, device };
-let seq = 1;
+let seq = 2;
 {
   const wrong = await P.makeDecision(pairing, { a, decision: 'approve', pin: '000000', useMin: st.console.use_min, seq: ++seq });
   await link.send(wrong.env);

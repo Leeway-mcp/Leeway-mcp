@@ -101,19 +101,20 @@ async function openPair({ net } = {}) {
 let A;
 {
   A = await openPair();
-  // the machine waits for the hello: a long-poll that the claim wakes
+  // the machine waits for the phone's commitment (pairing v2): a long-poll that the claim wakes
   const t0 = Date.now();
   const waiting = call('GET', `${M}/m/${A.mbox}/inbox?wait=5`, { token: A.tok });
   await sleep(150);
-  const hello = env('pair-hello');
+  const hello = env('pair-commit');
   const c = await call('POST', `${D}/pair/claim`, { user: '1001', origin: ORIGIN, body: { pair: A.pair, env: hello } });
   check('claim: returns the mailbox', c.status === 200 && c.json.mbox === A.mbox, JSON.stringify(c.json));
   const w = await waiting;
   check('machine inbox long-poll is woken by the claim', w.status === 200 && w.json.items.length === 1 && Date.now() - t0 < 3000);
-  check('the hello arrives byte-equal', JSON.stringify(w.json.items[0].env) === JSON.stringify(hello));
+  check('the commitment arrives byte-equal', JSON.stringify(w.json.items[0].env) === JSON.stringify(hello));
   check('the inbox cursor is opaque and given', typeof w.json.cursor === 'string' && w.json.cursor === w.json.items[0].cursor);
-  check('claim twice: 409 (single use)', (await call('POST', `${D}/pair/claim`, { user: '1001', body: { pair: A.pair, env: env('pair-hello') } })).status === 404);
-  check('claim with a non-hello kind: 400', (await call('POST', `${D}/pair/claim`, { user: '1001', body: { pair: (await openPair()).pair, env: env('decision') } })).status === 400);
+  check('claim twice: 409 (single use)', (await call('POST', `${D}/pair/claim`, { user: '1001', body: { pair: A.pair, env: env('pair-commit') } })).status === 404);
+  check('claim with a v1 pair-hello (old Mini App): 400, fails closed', (await call('POST', `${D}/pair/claim`, { user: '1001', body: { pair: (await openPair()).pair, env: env('pair-hello') } })).status === 400);
+  check('claim with a non-commit kind: 400', (await call('POST', `${D}/pair/claim`, { user: '1001', body: { pair: (await openPair()).pair, env: env('decision') } })).status === 400);
   // cursor acknowledges
   const again = await call('GET', `${M}/m/${A.mbox}/inbox?after=${w.json.cursor}`, { token: A.tok });
   check('after=<cursor> acknowledges: nothing again', again.status === 200 && again.json.items.length === 0);
@@ -156,7 +157,11 @@ let A;
   const mi = await call('GET', `${M}/m/${A.mbox}/inbox?after=${w.json.cursor}`, { token: A.tok });
   check('machine gets the decision', mi.json.items.length === 1 && mi.json.items[0].env.n === dcmd.n);
   check('device send of a state kind: 400', (await call('POST', `${D}/m/${A.mbox}/send`, { user: '1001', body: { env: env('state') } })).status === 400);
-  check('device send of a pair-hello: 400', (await call('POST', `${D}/m/${A.mbox}/send`, { user: '1001', body: { env: env('pair-hello') } })).status === 400);
+  check('device send of a pair-commit (only the claim carries it) or a v1 pair-hello: 400', (await call('POST', `${D}/m/${A.mbox}/send`, { user: '1001', body: { env: env('pair-commit') } })).status === 400 && (await call('POST', `${D}/m/${A.mbox}/send`, { user: '1001', body: { env: env('pair-hello') } })).status === 400);
+  const rv = env('pair-reveal');
+  check('device send of a pair-reveal: taken, and the machine gets it', (await call('POST', `${D}/m/${A.mbox}/send`, { user: '1001', body: { env: rv } })).status === 200 && (await call('GET', `${M}/m/${A.mbox}/inbox?after=${mi.json.items[0].cursor}`, { token: A.tok })).json.items.some((x) => x.env.n === rv.n));
+  const nz = env('pair-nonce');
+  check('machine outbox of a pair-nonce: taken, the device reads it', (await call('POST', `${M}/m/${A.mbox}/outbox`, { token: A.tok, body: { env: nz } })).status === 200 && (await call('GET', `${D}/m/${A.mbox}/outbox`, { user: '1001' })).json.items.some((x) => x.env.n === nz.n));
   // another Telegram user
   check('another user: the mailbox does not exist for them (404)', (await call('GET', `${D}/m/${A.mbox}/state`, { user: '2002' })).status === 404);
   check('another user cannot send into it', (await call('POST', `${D}/m/${A.mbox}/send`, { user: '2002', body: { env: env('stop') } })).status === 404);
@@ -183,7 +188,7 @@ let A;
 // ---- full inbox, STOP still goes through ---------------------------------------------------------------------------
 {
   const B = await openPair();
-  await call('POST', `${D}/pair/claim`, { user: '3003', body: { pair: B.pair, env: env('pair-hello') } });
+  await call('POST', `${D}/pair/claim`, { user: '3003', body: { pair: B.pair, env: env('pair-commit') } });
   let st = 200;
   for (let i = 0; i < CONSOLE_LIMITS.inboxItems + 2 && st === 200; i++) st = (await call('POST', `${D}/m/${B.mbox}/send`, { user: '3003', body: { env: env('ping') } })).status;
   check('a full inbox refuses more pings (429 mailbox_full)', st === 429);
@@ -208,17 +213,17 @@ let A;
   const C = await openPair();
   clock += 10 * 60_000;
   relay.gc();
-  check('an unclaimed pairing expires (claim 404)', (await call('POST', `${D}/pair/claim`, { user: '4004', body: { pair: C.pair, env: env('pair-hello') } })).status === 404);
+  check('an unclaimed pairing expires (claim 404)', (await call('POST', `${D}/pair/claim`, { user: '4004', body: { pair: C.pair, env: env('pair-commit') } })).status === 404);
   check('…and its mailbox is gone', (await call('GET', `${M}/m/${C.mbox}/inbox`, { token: C.tok })).status === 401);
   clock -= 10 * 60_000;
   const E = await openPair();
-  await call('POST', `${D}/pair/claim`, { user: '4004', body: { pair: E.pair, env: env('pair-hello') } });
+  await call('POST', `${D}/pair/claim`, { user: '4004', body: { pair: E.pair, env: env('pair-commit') } });
   check('machine DELETE (console revoke) drops it', (await call('DELETE', `${M}/m/${E.mbox}`, { token: E.tok })).status === 200);
   const gone = await call('GET', `${D}/m/${E.mbox}/outbox`, { user: '4004' });
   check('…the phone gets 404 pairing_gone', gone.status === 404 && gone.json.error === 'pairing_gone');
   let last = null;
   const c0 = clock;
-  for (let i = 0; i < CONSOLE_LIMITS.mailboxesPerUser + 1; i++) { clock += CONSOLE_LIMITS.claimWindowMs / 4; const x = await openPair(); last = await call('POST', `${D}/pair/claim`, { user: '5005', body: { pair: x.pair, env: env('pair-hello') } }); }
+  for (let i = 0; i < CONSOLE_LIMITS.mailboxesPerUser + 1; i++) { clock += CONSOLE_LIMITS.claimWindowMs / 4; const x = await openPair(); last = await call('POST', `${D}/pair/claim`, { user: '5005', body: { pair: x.pair, env: env('pair-commit') } }); }
   clock = c0;
   check(`at most ${CONSOLE_LIMITS.mailboxesPerUser} pairings per Telegram user`, last.status === 409 && last.json.error === 'too_many');
 }
@@ -226,14 +231,14 @@ let A;
 // ---- claim rate limit ---------------------------------------------------------------------------------------------
 {
   let st = 0;
-  for (let i = 0; i < CONSOLE_LIMITS.claimsPerUserWindow + 1; i++) st = (await call('POST', `${D}/pair/claim`, { user: '6006', body: { pair: b64(16), env: env('pair-hello') } })).status;
+  for (let i = 0; i < CONSOLE_LIMITS.claimsPerUserWindow + 1; i++) st = (await call('POST', `${D}/pair/claim`, { user: '6006', body: { pair: b64(16), env: env('pair-commit') } })).status;
   check('claims are rate limited per user (guessing pairing ids)', st === 429);
 }
 
 // ---- poll caps ----------------------------------------------------------------------------------------------------
 {
   const F = await openPair();
-  await call('POST', `${D}/pair/claim`, { user: '7007', body: { pair: F.pair, env: env('pair-hello') } });
+  await call('POST', `${D}/pair/claim`, { user: '7007', body: { pair: F.pair, env: env('pair-commit') } });
   await call('GET', `${M}/m/${F.mbox}/inbox?after=x`, { token: F.tok }); // read the hello
   const t0 = Date.now();
   const p1 = call('GET', `${M}/m/${F.mbox}/inbox?wait=2&after=${'0'.repeat(8)}.1`, { token: F.tok });
@@ -249,7 +254,7 @@ let A;
 // ---- restart: bindings survive, queues and cursors do not ---------------------------------------------------------
 {
   const G = await openPair();
-  await call('POST', `${D}/pair/claim`, { user: '8008', body: { pair: G.pair, env: env('pair-hello') } });
+  await call('POST', `${D}/pair/claim`, { user: '8008', body: { pair: G.pair, env: env('pair-commit') } });
   const first = await call('GET', `${M}/m/${G.mbox}/inbox`, { token: G.tok });
   const oldEpoch = relay.epoch;
   relay.close();

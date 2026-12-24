@@ -3,7 +3,7 @@
 // real relay (community/crew/lib/miniapp/console-relay.mjs) at /app-api/console with a test session rule
 // ("Bearer dev-<id>"); a mock Leeway in this process (the phone's protocol.js machine helpers) pairs with the page.
 // Checks and screenshots: welcome, the demo (inbox, detail, hold + PIN approve, swipe deny, STOP, budgets, ledger,
-// history, this phone), live pairing (paste, PIN twice, the confirmation code), live inbox, approve sent then
+// history, this phone), live pairing v2 (paste, PIN twice, commit, Leeway's nonce, reveal, the confirmation code), live inbox, approve sent then
 // confirmed, relay down, Leeway offline, a WebView without WebCrypto. No CSP violation, no uncaught error, no request
 // off this origin.
 // Run: LEEWAY_CHROME=<chrome> node site/app/screens/console/test/browser.shots.mjs [--shots <dir>]
@@ -180,31 +180,11 @@ try {
 
   // ---- live: pairing with a mock Leeway through the relay ---------------------------------------------------------
   const machine = await P.newKeys({ extractable: true });
-  const pair = P.randomB64u(16), secret = P.random(16), mbox = P.randomB64u(16), tok = P.randomB64u(32);
+  const pair = P.randomB64u(16), mbox = P.randomB64u(16), tok = P.randomB64u(32);
   const tokenHash = (await import('node:crypto')).createHash('sha256').update(tok, 'utf8').digest('hex');
   const rc = async (method, p, body) => { const r = await fetch(`${origin}/app-api/console/v1${p}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` }, ...(body && { body: JSON.stringify(body) }) }); return r.json(); };
   await rc('POST', '/pair/open', { pair, mbox, tokenHash, exp: Date.now() + 9 * 60_000 });
-  const str = P.pairingString({ pair, P: secret, machine });
-  // ---- pairing by QR inside Telegram (no startapp link): the scanner is offered first, other codes keep it open ----
-  {
-    const FAKE_TG = `window.Telegram = { WebApp: { initData: 'query_id=x&hash=y', platform: 'ios', version: '8.0', isVersionAtLeast: (v) => Number(v) <= 8,
-      showScanQrPopup: (p, cb) => { window.__scan = { text: p.text, cb }; }, closeScanQrPopup: () => { window.__scanClosed = true; },
-      HapticFeedback: { impactOccurred() {}, notificationOccurred() {}, selectionChanged() {} } } };`;
-    const tgp = await openPage({ extra: FAKE_TG });
-    await tgp.go(`${DEV}?api=1&user=1002`);
-    await tgp.clickText('Pair with my Leeway');
-    check('pair in Telegram: "Scan QR code" is offered first', await tgp.until('document.querySelector(".cn-cta .cn-btn")?.dataset.scan === ""'));
-    await tgp.ev('document.querySelector("[data-scan]").click()');
-    check('pair in Telegram: the button opens Telegram\'s scanner', await tgp.until('!!window.__scan'));
-    check('pair in Telegram: a QR without a pairing string keeps the scanner open', (await tgp.ev('window.__scan.cb("https://leeway.icu/")')) === false && (await tgp.ev('window.__scan.cb("lc1_short")')) === false);
-    check('pair in Telegram: a scanned lc1_ string closes the scanner and is checked like a pasted one (PIN step)', (await tgp.ev(`window.__scan.cb(${JSON.stringify(`https://t.me/LeewayProBot/app?startapp=${str}`)})`)) === true && await tgp.until('!!document.querySelector(".cn-pin") && document.querySelector(".cn-pairm code")'));
-    await tgp.close();
-    const brw = await openPage();
-    await brw.go(`${DEV}?api=1&user=1003`);
-    await brw.clickText('Pair with my Leeway');
-    check('pair in a browser: no scanner, paste only', await brw.until('!!document.querySelector("textarea.cn-input")') && !(await brw.ev('!!document.querySelector("[data-scan]")')));
-    await brw.close();
-  }
+  const str = P.pairingString({ pair, machine }); // pairing v2: no secret in the string
   const live = await openPage();
   await live.go(`${DEV}?api=1&user=1001`);
   await live.clickText('Pair with my Leeway');
@@ -218,15 +198,25 @@ try {
   await live.type('13'); await live.ev('document.querySelector(".cn-pin__ok").click()');
   check('pair: PIN typed again', await live.until('document.querySelector(".cn-pin__title")?.textContent === "Type it again"'));
   await live.type('482913'); await live.ev('document.querySelector(".cn-pin__ok").click()');
+  // pairing v2: the phone commits with the claim, the mock Leeway answers with its nonce, the phone reveals
+  let cursor = null;
+  const nextOf = async (kind) => { for (let i = 0; i < 30; i++) { const r = await rc('GET', `/m/${mbox}/inbox?wait=1${cursor ? `&after=${cursor}` : ''}`); cursor = r.cursor || cursor; const e = r.items.map((x) => x.env).find((x) => x.kind === kind); if (e) return e; } return null; };
+  const commitEnv = await nextOf('pair-commit');
+  check('pair: the phone claims with a commitment (pair-commit), not a hello', !!commitEnv);
+  check('pair: the phone waits for Leeway after the PIN', await live.until('document.body.textContent.includes("Waiting for your Leeway")', 8000));
+  await live.shot('17a-pair-wait-nonce');
+  const c = await P.machineOpen(machine, commitEnv, { pair });
+  const committed = { id: commitEnv.from, signPub: c.body.signPub, boxPub: c.body.boxPub, label: c.body.label, commit: c.body.commit };
+  const nm = P.randomB64u(32);
+  await rc('POST', `/m/${mbox}/outbox`, { env: await P.seal(machine, committed, 'pair-nonce', { pv: P.PAIR_V, pair, commit: committed.commit, nm }, { seq: 1, exp: Date.now() + 600_000 }) });
   check('pair: the confirmation code shows', await live.until('!!document.querySelector(".cn-bigcode")', 15000));
   const code = await live.ev('document.querySelector(".cn-bigcode").textContent');
   await live.shot('17-pair-code');
-  // the mock Leeway reads the hello, checks the code the owner "types", answers
-  let hello = null, cursor = null;
-  for (let i = 0; i < 20 && !hello; i++) { const r = await rc('GET', `/m/${mbox}/inbox?wait=1${cursor ? `&after=${cursor}` : ''}`); cursor = r.cursor || cursor; hello = r.items.map((x) => x.env).find((e) => e.kind === 'pair-hello') || null; }
-  const h = await P.machineOpen(machine, hello, { pair });
-  const dev = { id: hello.from, signPub: h.body.signPub, boxPub: h.body.boxPub, pinKey: h.body.pinKey, label: h.body.label };
-  const want = await P.confirmationCode({ pair, P: secret, machine }, dev);
+  // the mock Leeway reads the reveal, checks the code the owner "types", answers
+  const hello = await nextOf('pair-reveal');
+  const h = await P.machineOpen(machine, hello, { pair, devices: new Map([[committed.id, committed]]) });
+  const dev = { id: committed.id, signPub: committed.signPub, boxPub: committed.boxPub, pinKey: h.body.pinKey, label: committed.label };
+  const want = await P.confirmationCode(await P.parsePairing(str), dev, { commit: committed.commit, nm, nd: h.body.nd });
   check('pair: the terminal computes the same code as the phone shows', want === code, `${want} vs ${code}`);
   let seq = 0;
   const now = Date.now();

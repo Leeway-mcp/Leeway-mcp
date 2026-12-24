@@ -1,4 +1,4 @@
-// Owner Console wire protocol v1, the phone's half (plus the machine-side helpers the demo and the tests use).
+// Owner Console wire protocol v1 with pairing v2, the phone's half (plus the machine-side helpers the demo and the tests use).
 // Isomorphic: WebCrypto only (globalThis.crypto.subtle), so the Mini App and Node 20+ run this same file.
 // Authority: owner-console/PROTOCOL.md v1 (console-core) and its reference server/src/ownerconsole/wire.js; where this
 // file and those disagree, they win. Section numbers below are PROTOCOL.md's.
@@ -9,9 +9,13 @@
 // 1.1  envelope {t, v, kind, from, to, seq, iat, exp, n, epk, iv, ct, sig}; key = HKDF(ECDH(eph, receiver box),
 //      salt = bytes(n), info = "leeway-console-v1/box\0<kind>\0<from>\0<to>"); AAD = canon(header);
 //      sig = ECDSA("leeway-console-v1/env\n" + canon(envelope without sig)). Verify before decrypt.
-// 2.2  pairing string lc1_<b64u(0x01 | pair 16 | P 16 | machine sign pub 65 | machine box pub 65)>; pinKey =
-//      PBKDF2(PIN, "leeway-console-pin\0" + deviceId); pair-hello body {pair, signPub, boxPub, label, pinKey};
-//      confirmation code = base32*(HMAC(P, "leeway-console-pair-v1\0" + canon({pair, machine, device})))[0..10].
+// 2.2  pairing v2 (2026-12-24, red team RT-C9): pairing string lc2_<b64u(0x02 | pair 16 | machine sign pub 65 |
+//      machine box pub 65)>, no secret (Telegram and the relay may see all of it). Commit, then reveal:
+//      1 pair-commit {pv 2, pair, signPub, boxPub, label, commit}, commit = b64u(SHA-256("leeway-console-pair-v2/commit\0"
+//        + canon({pair, device: {id, signPub, boxPub, label}, nd}))), nd = 32 random bytes, sent with the claim;
+//      2 pair-nonce {pv 2, pair, commit, nm} from the machine (signed with the key from the pairing string, for OUR commit);
+//      3 pair-reveal {pv 2, pair, commit, nd, pinKey}, sent only after 2; pinKey = PBKDF2(PIN, "leeway-console-pin\0" + id);
+//      code = base32*(SHA-256("leeway-console-pair-v2/code\0" + canon({pair, machine, device, commit, nm, nd})))[0..10].
 // 4.2  decision payload + "leeway-console-v1/decision\n" signature + PIN tag "leeway-console-v1/pin\n" (approve only).
 // 5    stop payload + "leeway-console-v1/stop\n" signature, no PIN.
 // All text inside a state was written by an agent or a merchant: the UI renders it with textContent only.
@@ -121,29 +125,25 @@ export async function openFromMachine(pairing, env, { lastStateSeq = 0, now = Da
   return { kind: env.kind, seq: env.seq, body: await decrypt(pairing.device, env) };
 }
 
-/* ---------------- pairing (2.2) ---------------- */
-export const PAIR_PREFIX = 'lc1_';
-/** The pairing string -> {pair, P (bytes), machine: {id, signPub, boxPub}} or null. */
-/** The lc1_ pairing string inside a pasted or scanned text (the bare string, a t.me link with ?startapp=lc1_…, or a
- * wrapped line), or ''. Exactly 218 characters after lc1_ (163 bytes): words after it stay out. Synchronous, so the QR
- * scanner's callback can decide at once whether to keep scanning; parsePairing() then checks the bytes. */
-export function pairingInText(text) {
-  const s = String(text ?? '').trim().replace(/\s+/g, '');
-  const m = /lc1_[A-Za-z0-9_-]{218}/.exec(s);
-  return m ? m[0] : '';
-}
+/* ---------------- pairing (2.2, pairing v2: commit, then reveal) ---------------- */
+export const PAIR_PREFIX = 'lc2_';
+export const PAIR_V = 2;
+const PAIR_RE = /lc2_[A-Za-z0-9_-]{196}/; // 147 bytes: words pasted after it (spaces are dropped for wrapped lines) stay out
+/** The pairing string -> {pair, machine: {id, signPub, boxPub}} or null. Takes the bare string or a t.me ?startapp= link. */
 export async function parsePairing(text) {
-  const p = pairingInText(text);
-  if (!p) return null;
-  let raw; try { raw = unb64u(p.slice(4)); } catch { return null; }
-  if (raw.length !== 163 || raw[0] !== 1) return null;
-  const signPub = b64u(raw.slice(33, 98)), boxPub = b64u(raw.slice(98, 163));
-  if (raw[33] !== 4 || raw[98] !== 4) return null;
-  return { pair: b64u(raw.slice(1, 17)), P: raw.slice(17, 33), machine: { id: await idOf(signPub), signPub, boxPub } };
+  const s = String(text ?? '').trim().replace(/\s+/g, '');
+  const m = PAIR_RE.exec(s);
+  if (!m) return null;
+  let raw; try { raw = unb64u(m[0].slice(4)); } catch { return null; }
+  if (raw.length !== 147 || raw[0] !== PAIR_V || raw[17] !== 4 || raw[82] !== 4) return null;
+  const signPub = b64u(raw.slice(17, 82)), boxPub = b64u(raw.slice(82, 147));
+  return { pair: b64u(raw.slice(1, 17)), machine: { id: await idOf(signPub), signPub, boxPub } };
 }
+/** True when the text holds a pairing string of the old v1 protocol (an older leeway-mcp): the screen says to update. */
+export const isOldPairing = (text) => /lc1_[A-Za-z0-9_-]{218}/.test(String(text ?? '').replace(/\s+/g, ''));
 /** Machine side (tests, demo): the pairing string for these keys. */
-export function pairingString({ pair, P, machine }) {
-  const out = new Uint8Array(163); out[0] = 1; out.set(unb64u(pair), 1); out.set(P, 17); out.set(unb64u(machine.signPub), 33); out.set(unb64u(machine.boxPub), 98);
+export function pairingString({ pair, machine }) {
+  const out = new Uint8Array(147); out[0] = PAIR_V; out.set(unb64u(pair), 1); out.set(unb64u(machine.signPub), 17); out.set(unb64u(machine.boxPub), 82);
   return PAIR_PREFIX + b64u(out);
 }
 export async function pinKeyOf(pin, deviceId) {
@@ -151,27 +151,70 @@ export async function pinKeyOf(pin, deviceId) {
   return new Uint8Array(await S().deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: utf8(`leeway-console-pin\0${deviceId}`), iterations: PBKDF2_ITER }, k, 256));
 }
 export const validPin = (pin) => new RegExp(`^\\d{${PIN_MIN},${PIN_MAX}}$`).test(String(pin));
-// the label Leeway accepts (link.js LABEL_RE: letters, digits, spaces, ._'()-, 1-40); anything else would make Leeway
-// fall back to "phone" and the two sides would compute different confirmation codes
+// the label Leeway accepts (link.js LABEL_RE: letters, digits, spaces, ._'()-, 1-40). It is part of the commitment: Leeway
+// refuses a commitment whose label it would not accept
 export const LABEL_RE = /^[\p{L}\p{N} ._'()-]{1,40}$/u;
 export const cleanLabel = (s) => String(s ?? '').normalize('NFC').replace(/[\u2018\u2019]/g, "'").replace(/[^\p{L}\p{N} ._'()-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40).trim() || 'Phone';
 
-/** Device side: the pair-hello envelope (seq 1) for /pair/claim, and the confirmation code to show. */
-export async function makeHello(device, parsed, { label, pin }) {
+const sha256 = async (text) => new Uint8Array(await S().digest('SHA-256', utf8(text)));
+const devView = (d) => ({ id: d.id, signPub: d.signPub, boxPub: d.boxPub, label: d.label });
+/** The commitment to (pair, device keys, label, nd). */
+export async function pairCommit({ pair, device, nd }) { return b64u(await sha256(`leeway-console-pair-v2/commit\0${canon({ pair, device: devView(device), nd })}`)); }
+
+/**
+ * Device side, step 1: the pair-commit envelope (seq 1) for /pair/claim. -> {env, pending}; keep `pending` in memory
+ * only (it holds nd and the PIN key until the reveal; the PIN itself is not kept).
+ */
+export async function makeCommit(device, parsed, { label, pin }) {
   if (!validPin(pin)) throw new ConsoleError('pin', `The PIN is ${PIN_MIN} to ${PIN_MAX} digits.`);
   const lbl = cleanLabel(label);
-  const body = { pair: parsed.pair, signPub: device.signPub, boxPub: device.boxPub, label: lbl, pinKey: b64u(await pinKeyOf(pin, device.id)) };
+  const nd = randomB64u(32);
+  const dv = { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: lbl };
+  const commit = await pairCommit({ pair: parsed.pair, device: dv, nd });
   const iat = Date.now();
-  const env = await seal(device, parsed.machine, 'pair-hello', body, { seq: 1, iat, exp: iat + CMD_TTL_MS });
-  return { env, code: await confirmationCode(parsed, { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: lbl }), label: lbl };
+  const env = await seal(device, parsed.machine, 'pair-commit', { pv: PAIR_V, pair: parsed.pair, signPub: device.signPub, boxPub: device.boxPub, label: lbl, commit }, { seq: 1, iat, exp: iat + CMD_TTL_MS });
+  return { env, pending: { nd, commit, label: lbl, pinKey: b64u(await pinKeyOf(pin, device.id)) } };
 }
-/** 2.2 step 5: XXXXX-XXXXX over both sides' keys as this side saw them. */
-export async function confirmationCode({ pair, P, machine }, device) {
-  const key = await S().importKey('raw', P, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const msg = `leeway-console-pair-v1\0${canon({ pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub }, device: { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: device.label } })}`;
-  const mac = new Uint8Array(await S().sign('HMAC', key, utf8(msg)));
-  const s = [...mac.slice(0, 10)].map((b) => CODE_ALPHABET[b % 32]).join('');
+/**
+ * Device side, step 2: the machine's nonce. Signed by the machine key from the pairing string, addressed to this device,
+ * and for OUR commitment; anything else throws (the screen keeps waiting). -> nm
+ */
+export async function openNonce(parsed, device, env, pending) {
+  if (!isEnv(env) || env.kind !== 'pair-nonce') throw new ConsoleError('shape', 'not a pairing nonce');
+  if (env.from !== parsed.machine.id || env.to !== device.id) throw new ConsoleError('route', 'A pairing message for another device or from another machine was refused.');
+  if (!(await verifyEnv(parsed.machine.signPub, env))) throw new ConsoleError('signature', 'A pairing message without a valid signature of your Leeway was refused.');
+  const body = await decrypt(device, env);
+  if (!body || body.pv !== PAIR_V || body.pair !== parsed.pair || body.commit !== pending.commit || typeof body.nm !== 'string' || unb64u(body.nm).length !== 32) throw new ConsoleError('pair', 'A pairing nonce for another commitment was refused.');
+  return body.nm;
+}
+/** Device side, step 3 (only after openNonce): the pair-reveal envelope (seq 2) and the code to show. */
+export async function makeReveal(device, parsed, pending, nm) {
+  if (typeof nm !== 'string' || !nm) throw new ConsoleError('pair', 'No pairing nonce from your Leeway yet: nothing is revealed before it.');
+  const iat = Date.now();
+  const env = await seal(device, parsed.machine, 'pair-reveal', { pv: PAIR_V, pair: parsed.pair, commit: pending.commit, nd: pending.nd, pinKey: pending.pinKey }, { seq: 2, iat, exp: iat + CMD_TTL_MS });
+  const code = await confirmationCode(parsed, { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: pending.label }, { commit: pending.commit, nm, nd: pending.nd });
+  return { env, code };
+}
+/** 2.2: XXXXX-XXXXX over both sides' keys as this side saw them and both nonces. */
+export async function confirmationCode({ pair, machine }, device, { commit, nm, nd }) {
+  const h = await sha256(`leeway-console-pair-v2/code\0${canon({ pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub }, device: devView(device), commit, nm, nd })}`);
+  const s = [...h.slice(0, 10)].map((b) => CODE_ALPHABET[b % 32]).join('');
   return `${s.slice(0, 5)}-${s.slice(5)}`;
+}
+
+/**
+ * The clock offset to Leeway (red team UI note): Leeway signs `generated_at` into every state; on a state that came while
+ * the relay saw Leeway online, generated_at - (local time it arrived) is the offset minus a delay of a few seconds. The
+ * largest such value is the best estimate (a delay only makes it smaller; a replayed old state cannot raise it, and the
+ * relay cannot forge generated_at). Commands then use local time + offset for iat, so a phone whose clock is minutes off
+ * does not get every STOP refused as expired. -> the new estimate (null: none yet)
+ */
+export function noteClock(prev, generatedAt, arrivedAt = Date.now()) {
+  const g = Number(generatedAt);
+  if (!Number.isSafeInteger(g) || g <= 0) return prev ?? null;
+  const o = g - arrivedAt;
+  if (Math.abs(o) > 7 * 86_400_000) return prev ?? null;
+  return prev == null ? o : Math.max(prev, o);
 }
 
 /* ---------------- commands (4.2, 5) ---------------- */
@@ -210,12 +253,19 @@ export async function makePing(pairing, { seq, iat = Date.now() }) {
 }
 
 /* ---------------- machine side (demo + tests only; the real one is leeway-mcp's wire.js) ---------------- */
-/** Open a phone's envelope: signature first (the hello is the exception, 2.3). devices: id -> {signPub, pinKey}. */
+/** Open a phone's envelope: signature first (the commitment is the exception, 2.3). devices: id -> {signPub, pinKey}. */
 export async function machineOpen(machine, env, { devices = new Map(), pair = null } = {}) {
   if (!isEnv(env) || env.to !== machine.id) throw new ConsoleError('shape', 'not for this machine');
-  if (env.kind === 'pair-hello') {
+  if (env.kind === 'pair-commit') {
     const body = await decrypt(machine, env);
-    if ((await idOf(body.signPub)) !== env.from || body.pair !== pair || !(await verifyEnv(body.signPub, env))) throw new ConsoleError('hello', 'bad hello');
+    if (body?.pv !== PAIR_V || (await idOf(body.signPub)) !== env.from || body.pair !== pair || !(await verifyEnv(body.signPub, env))) throw new ConsoleError('hello', 'bad commitment');
+    return { kind: env.kind, body };
+  }
+  if (env.kind === 'pair-reveal') {
+    const c = devices.get(env.from); // the committed device: {id, signPub, boxPub, label, commit}
+    if (!c || !(await verifyEnv(c.signPub, env))) throw new ConsoleError('hello', 'not the committed device');
+    const body = await decrypt(machine, env);
+    if (body?.pv !== PAIR_V || body.pair !== pair || body.commit !== c.commit || (await pairCommit({ pair, device: c, nd: body.nd })) !== c.commit) throw new ConsoleError('hello', 'the reveal does not open the commitment');
     return { kind: env.kind, body };
   }
   const dev = devices.get(env.from);

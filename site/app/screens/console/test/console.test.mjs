@@ -31,32 +31,55 @@ const machine = await P.newKeys({ extractable: true });
 const device = await P.newKeys({ extractable: false });
 check('ids: 22 base64url characters of SHA-256(raw signing key)', /^[A-Za-z0-9_-]{22}$/.test(device.id) && device.id === await P.idOf(device.signPub));
 
-/* ---------- pairing ---------- */
-const pair = P.randomB64u(16), Pk = P.random(16);
-const parsedM = { pair, P: Pk, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub } };
+/* ---------- pairing (v2: commit, then reveal) ---------- */
+const pair = P.randomB64u(16);
+const parsedM = { pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub } };
 const str = P.pairingString(parsedM);
-check('pairing string: lc1_ and 222 characters', str.startsWith('lc1_') && str.length === 222, String(str.length));
+check('pairing string: lc2_ and 200 characters, no secret (version, pair id, machine public keys)', str.startsWith('lc2_') && str.length === 200 && P.unb64u(str.slice(4))[0] === 2, String(str.length));
 const parsed = await P.parsePairing(`Open https://t.me/LeewayProBot/app?startapp=${str} on your phone`);
-check('parsePairing finds the string inside a pasted t.me link', parsed && parsed.pair === pair && parsed.machine.id === machine.id && P.b64u(parsed.P) === P.b64u(Pk));
-// a scanned QR code (the scanner's callback): the same rule as a pasted code, synchronous, the string alone
-check('pairingInText: a QR holding the bare string or the t.me link gives the string alone', P.pairingInText(str) === str && P.pairingInText(`https://t.me/LeewayProBot/app?startapp=${str}`) === str && P.pairingInText(`${str.slice(0, 100)}\n${str.slice(100)}`) === str);
-check('pairingInText: other QR codes (a URL, a wallet address, a short lc1_) keep the scanner open', P.pairingInText('https://leeway.icu/') === '' && P.pairingInText('0x' + 'ab'.repeat(20)) === '' && P.pairingInText(str.slice(0, 200)) === '' && P.pairingInText(null) === '');
-check('a scanned string parses like a pasted one', (await P.parsePairing(P.pairingInText(`scan: ${str}`)))?.machine.id === machine.id);
+check('parsePairing finds the string inside a pasted t.me link', parsed && parsed.pair === pair && parsed.machine.id === machine.id && !('P' in parsed));
 const broken = str.slice(0, 40) + (str[40] === 'A' ? 'B' : 'A') + str.slice(41);
-check('parsePairing refuses junk and a wrong version byte', (await P.parsePairing('hello')) === null && (await P.parsePairing('lc1_' + P.b64u(new Uint8Array(163)))) === null);
+check('parsePairing refuses junk and a wrong version byte', (await P.parsePairing('hello')) === null && (await P.parsePairing('lc2_' + P.b64u(new Uint8Array(147)))) === null);
+const v1str = 'lc1_' + P.b64u(Uint8Array.from({ length: 163 }, (_, i) => (i === 0 ? 1 : i === 33 || i === 98 ? 4 : i)));
+check('a v1 pairing string (older leeway-mcp) is not parsed, and isOldPairing says so (the screen says to update)', (await P.parsePairing(v1str)) === null && P.isOldPairing(v1str) && !P.isOldPairing(str));
 const brokenParsed = await P.parsePairing(broken);
-check('a changed character in the keys gives another machine id (so another code)', !brokenParsed || brokenParsed.machine.id !== machine.id || brokenParsed.pair !== pair || P.b64u(brokenParsed.P) !== P.b64u(Pk));
+check('a changed character in the keys gives another machine id (so another code)', !brokenParsed || brokenParsed.machine.id !== machine.id || brokenParsed.pair !== pair);
 
-const hello = await P.makeHello(device, parsed, { label: 'Arthur’s iPhone 15 🚀', pin: '246810' });
-check('hello: label cleaned to what Leeway accepts', P.LABEL_RE.test(hello.label) && hello.label === "Arthur's iPhone 15", hello.label);
-const opened = await P.machineOpen(machine, hello.env, { pair });
-check('hello: the machine opens it (signed by the new device key, sealed to the machine)', opened.body.pair === pair && opened.body.signPub === device.signPub && opened.body.label === hello.label);
-const codeM = await P.confirmationCode(parsedM, { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: hello.label });
-check('confirmation code: XXXXX-XXXXX from the unambiguous alphabet', /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/.test(hello.code), hello.code);
-check('confirmation code: the machine side computes the same code', codeM === hello.code, `${codeM} vs ${hello.code}`);
+const cm = await P.makeCommit(device, parsed, { label: 'Arthur’s iPhone 15 🚀', pin: '246810' });
+check('commit: label cleaned to what Leeway accepts', P.LABEL_RE.test(cm.pending.label) && cm.pending.label === "Arthur's iPhone 15", cm.pending.label);
+const opened = await P.machineOpen(machine, cm.env, { pair });
+check('commit: the machine opens it (signed by the new device key, sealed to the machine); no PIN key and no nd in it', opened.body.pv === 2 && opened.body.pair === pair && opened.body.signPub === device.signPub && opened.body.label === cm.pending.label && opened.body.commit === cm.pending.commit && !('pinKey' in opened.body) && !('nd' in opened.body));
+const nm = P.randomB64u(32);
+const nonceEnv = await P.seal(machine, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 2, pair, commit: cm.pending.commit, nm }, { seq: 1, exp: Date.now() + 600_000 });
+check('nonce: the phone takes the machine nonce for its own commitment', (await P.openNonce(parsed, device, nonceEnv, cm.pending)) === nm);
+const otherNonce = await P.seal(machine, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 2, pair, commit: P.randomB64u(32), nm }, { seq: 1, exp: Date.now() + 600_000 });
+check('nonce: one bound to another commitment is refused (a relay that committed its own key first)', await throwsCode(() => P.openNonce(parsed, device, otherNonce, cm.pending), 'pair'));
 const evil = await P.newKeys();
-const evilHello = await P.makeHello(evil, parsed, { label: 'phone', pin: '246810' });
-check('a swapped device key gives another code (the owner would not see it)', evilHello.code !== hello.code);
+const evilNonce = await P.seal(evil, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 2, pair, commit: cm.pending.commit, nm }, { seq: 1, exp: Date.now() + 600_000 });
+check('nonce: one not signed by the machine key from the pairing string is refused', await throwsCode(() => P.openNonce(parsed, device, { ...evilNonce, from: machine.id }, cm.pending), 'signature'));
+check('reveal: refused before a nonce (nothing is revealed early)', await throwsCode(() => P.makeReveal(device, parsed, cm.pending, null), 'pair'));
+const rv = await P.makeReveal(device, parsed, cm.pending, nm);
+const committed = { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: cm.pending.label, commit: cm.pending.commit };
+const ro = await P.machineOpen(machine, rv.env, { pair, devices: new Map([[device.id, committed]]) });
+check('reveal: the machine opens it and nd opens the commitment', ro.body.nd === cm.pending.nd && ro.body.commit === cm.pending.commit);
+const codeM = await P.confirmationCode(parsedM, { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: cm.pending.label }, { commit: cm.pending.commit, nm, nd: ro.body.nd });
+check('confirmation code: XXXXX-XXXXX from the unambiguous alphabet', /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/.test(rv.code), rv.code);
+check('confirmation code: the machine side computes the same code', codeM === rv.code, `${codeM} vs ${rv.code}`);
+const evilCm = await P.makeCommit(evil, parsed, { label: 'phone', pin: '246810' });
+const evilRv = await P.makeReveal(evil, parsed, evilCm.pending, nm);
+check('a swapped device key gives another code (the owner would not see it)', evilRv.code !== rv.code);
+const forgedNd = { ...cm.pending, nd: P.randomB64u(32) };
+check('reveal with another nd: the machine refuses it (it does not open the commitment)', await P.machineOpen(machine, (await P.makeReveal(device, parsed, forgedNd, nm)).env, { pair, devices: new Map([[device.id, committed]]) }).then(() => false, () => true));
+
+/* ---------- clock offset (red team UI note) ---------- */
+check('noteClock: the largest offset wins (a delayed or replayed state cannot pull it back), junk is ignored', P.noteClock(null, 10_000, 4_000) === 6_000 && P.noteClock(6_000, 10_000, 9_000) === 6_000 && P.noteClock(6_000, 20_000, 10_000) === 10_000 && P.noteClock(5, 'x', 1) === 5 && P.noteClock(null, -1, 1) === null);
+{
+  // a phone 9 minutes behind Leeway: with the offset, a STOP's iat is on Leeway's clock (within 2 min skew, not expired)
+  const lag = 9 * 60_000, now = Date.now();
+  const off = P.noteClock(null, now, now - lag);
+  const st = await P.makeStop({ machine: parsedM.machine, device }, { seq: 9, iat: Date.now() - lag + off });
+  check('a STOP made with the offset carries Leeway\'s time (a phone 9 min behind is no longer refused as expired)', Math.abs(st.env.iat - Date.now()) < 5_000 && st.env.exp > Date.now());
+}
 
 /* ---------- PIN ---------- */
 check('validPin: 6 to 12 digits', P.validPin('246810') && P.validPin('123456789012') && !P.validPin('12345') && !P.validPin('1234567890123') && !P.validPin('12a456'));
@@ -64,7 +87,7 @@ const kA = P.b64u(await P.pinKeyOf('246810', device.id));
 const kW = P.b64u(await P.pinKeyOf('２４６８１０', device.id)); // fullwidth digits from some keyboards
 check('PIN key: NFKC, so fullwidth digits give the same key', kA === kW);
 check('PIN key: bound to the device id', kA !== P.b64u(await P.pinKeyOf('246810', evil.id)));
-check('PIN key: the one in the hello', opened.body.pinKey === kA);
+check('PIN key: the one in the reveal (not in the commitment)', ro.body.pinKey === kA);
 
 /* ---------- envelopes from the machine ---------- */
 const pairing = { machine: parsedM.machine, device };
@@ -84,7 +107,7 @@ check('result: a few seconds past exp is still read (phone clocks drift)', (awai
 check('only state and result are read from the machine', await throwsCode(async () => P.openFromMachine(pairing, await P.seal(machine, toDev, 'decision', {}, { seq: 8 })), 'shape'));
 
 /* ---------- commands the machine verifies ---------- */
-const devRec = { signPub: device.signPub, pinKey: kA, label: hello.label };
+const devRec = { signPub: device.signPub, pinKey: kA, label: cm.pending.label };
 const devices = new Map([[device.id, devRec]]);
 const a = { id: 'A1B2C3D4E5F60718', params_hash: 'ph-1', c: 'c-1' };
 const appr = await P.makeDecision(pairing, { a, decision: 'approve', pin: '246810', seq: 2 });
@@ -113,14 +136,20 @@ if (wirePath) {
   check('wire.js: the phone\'s envelope passes its shape and freshness checks', !W.shapeProblem(appr.env) && !W.freshnessProblem(appr.env), String(W.shapeProblem(appr.env) ?? W.freshnessProblem(appr.env) ?? ''));
   check('wire.js: the phone\'s envelope signature verifies, a changed one does not', W.envelopeSigned(appr.env, W.publicFromB64u(device.signPub)) === true && W.envelopeSigned({ ...appr.env, seq: 77 }, W.publicFromB64u(device.signPub)) === false);
   const wp = W.parsePairing(str);
-  check('wire.js: reads the phone-side pairing string the same way', wp.pair === pair && wp.secret === P.b64u(Pk) && wp.machine === machine.id);
-  check('wire.js: the pairing string it writes is the same', W.pairingString({ pair, secret: P.b64u(Pk), signPub: machine.signPub, boxPub: machine.boxPub }) === str);
-  check('wire.js: the same confirmation code', W.pairCode({ secret: P.b64u(Pk), pair, machine: parsedM.machine, device: { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: hello.label } }) === hello.code);
+  check('wire.js: reads the phone-side pairing string the same way (v2, no secret)', wp.pair === pair && !('secret' in wp) && wp.machine === machine.id);
+  check('wire.js: the pairing string it writes is the same', W.pairingString({ pair, signPub: machine.signPub, boxPub: machine.boxPub }) === str);
+  const dv = { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: cm.pending.label };
+  check('wire.js: the same commitment', W.pairCommit({ pair, device: dv, nd: cm.pending.nd }) === cm.pending.commit);
+  check('wire.js: the same confirmation code', W.pairCode({ pair, machine: parsedM.machine, device: dv, commit: cm.pending.commit, nm, nd: cm.pending.nd }) === rv.code);
+  check('wire.js: the phone\'s pair-commit and pair-reveal pass its shape check', !W.shapeProblem(cm.env) && !W.shapeProblem(rv.env));
+  let v1 = ''; try { W.parsePairing(v1str); } catch (e) { v1 = e.message; }
+  check('wire.js: refuses a v1 string with the update words', /older Leeway/.test(v1));
   check('wire.js: the same PIN key (NFKC too)', W.b64u(W.pinKeyOf('２４６８１０', device.id)) === kA);
 } else console.log('(wire.js not in this checkout and LEEWAY_CONSOLE_WIRE unset: the cross-check with console-core runs in community/crew/test/console-e2e.test.mjs when it is)');
 
 /* ---------- start_param and labels ---------- */
-check('startParamOf: the full lc1_ string from raw initData (the shell stops at 64 chars)', startParamOf(`query_id=x&start_param=${str}&auth_date=1&hash=y`) === str);
+check('startParamOf: the full lc2_ string from raw initData (the shell stops at 64 chars)', startParamOf(`query_id=x&start_param=${str}&auth_date=1&hash=y`) === str);
+check('startParamOf: an old lc1_ string is passed on (so the screen can say to update)', startParamOf(`start_param=${v1str}`) === v1str);
 check('startParamOf: anything else is ignored', startParamOf('start_param=hello') === '' && startParamOf('') === '' && startParamOf(null) === '');
 check('cleanLabel: never empty, never over 40, only what Leeway accepts', P.cleanLabel('🙂🙂') === 'Phone' && P.cleanLabel('x'.repeat(90)).length === 40 && P.LABEL_RE.test(P.cleanLabel('<b>Pixel 8</b>; rm -rf /')));
 

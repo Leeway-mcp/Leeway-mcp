@@ -45,6 +45,7 @@ export const ICON = {
   scan: ['M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3', 'M7 12h10'],
   wifi: ['M2.5 8.5a14 14 0 0 1 19 0', 'M5.8 12a9.5 9.5 0 0 1 12.4 0', 'M9 15.5a5 5 0 0 1 6 0', 'M12 19h.01'],
   bolt: ['M13 2.5 5 13.5h6l-1 8 8-11h-6Z'],
+  insights: ['M4 20h16', 'M7 16.5v-4', 'M12 16.5V7', 'M17 16.5v-6.5'],
   agent: ['M12 3v2.5', 'M7 7.5h10a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9.5a2 2 0 0 1 2-2Z', 'M9.5 12.5h.01M14.5 12.5h.01'],
 };
 export const icon = (name, cls) => svg('0 0 24 24', ICON[name] || ICON.shield, cls ? `cn-ico ${cls}` : 'cn-ico');

@@ -3,7 +3,7 @@
 // every state and result to this device's key and checks every decision's signature and PIN tag (protocol.js), so the
 // demo exercises the same code the live console runs. Nothing leaves the page: no relay, no network.
 // Every name and figure below is sample data for the demo (example.* hosts), not a real merchant or a statistic.
-import { newKeys, seal, machineOpen, machineCheckDecision, machineCheckStop, openFromMachine, makeHello, randomB64u, random } from './protocol.js';
+import { newKeys, seal, machineOpen, machineCheckDecision, machineCheckStop, openFromMachine, makeCommit, openNonce, makeReveal, randomB64u, PAIR_V } from './protocol.js';
 
 export const DEMO_PIN = '246810';
 const MIN = 60_000;
@@ -43,12 +43,18 @@ const LATER = (now) => ({
 export async function createDemo({ onEnv, onStatus, onRefused, label = 'This phone', now = () => Date.now(), latency = [450, 900] } = {}) {
   const machine = await newKeys({ extractable: false });
   const device = await newKeys({ extractable: false });
-  const pair = randomB64u(16), P = random(16);
-  const parsed = { pair, P, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub } };
-  const hello = await makeHello(device, parsed, { label, pin: DEMO_PIN });
-  const h = await machineOpen(machine, hello.env, { pair });
-  const devices = new Map([[device.id, { signPub: h.body.signPub, pinKey: h.body.pinKey, label: h.body.label, tries: 5 }]]);
-  const rec = { machineId: machine.id, machine: parsed.machine, device, mbox: 'demo', seq: 1, lastStateSeq: 0, label: 'Demo Leeway', pairedAt: now(), demo: true, code: hello.code };
+  const pair = randomB64u(16);
+  const parsed = { pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub } };
+  // pairing v2 in the page: the phone commits, the demo machine answers with its nonce for that commitment, the phone reveals
+  const { env: commitEnv, pending } = await makeCommit(device, parsed, { label, pin: DEMO_PIN });
+  const c = await machineOpen(machine, commitEnv, { pair });
+  const committed = { id: commitEnv.from, signPub: c.body.signPub, boxPub: c.body.boxPub, label: c.body.label, commit: c.body.commit };
+  const nonceEnv = await seal(machine, { id: device.id, boxPub: c.body.boxPub }, 'pair-nonce', { pv: PAIR_V, pair, commit: c.body.commit, nm: randomB64u(32) }, { seq: 1, exp: now() + 600_000 });
+  const nm = await openNonce(parsed, device, nonceEnv, pending);
+  const reveal = await makeReveal(device, parsed, pending, nm);
+  const h = await machineOpen(machine, reveal.env, { pair, devices: new Map([[device.id, committed]]) });
+  const devices = new Map([[device.id, { signPub: committed.signPub, pinKey: h.body.pinKey, label: committed.label, tries: 5 }]]);
+  const rec = { machineId: machine.id, machine: parsed.machine, device, mbox: 'demo', seq: 2, lastStateSeq: 0, label: 'Demo Leeway', pairedAt: now(), demo: true, code: reveal.code };
   const pairing = { machine: rec.machine, device };
 
   let t0 = now();
