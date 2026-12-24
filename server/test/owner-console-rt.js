@@ -160,13 +160,16 @@ const rec = await pair(phone);
 /* ---------- RT-C3: a STOP behind more than 50 queued commands is skipped for good ---------- */
 {
   resume();
+  const before = relay.outbox(phone.mbox).length;
   for (let i = 0; i < 55; i++) relay.inject(phone.mbox, await phone.seal('ping', {}, {}));
   const sEnv = await phone.stop('behind a queue');
   relay.inject(phone.mbox, sEnv);
   const ac = new AbortController();
   const run = link.runLink({ waitS: 1, signal: ac.signal, refreshMs: 60_000 });
   for (let i = 0; i < 50 && !policy.spendStop(); i++) await sleep(100);
-  await sleep(1500);
+  // the second batch (pings 51-55) comes one link round later: wait for its answers (up to 15 s on a loaded machine)
+  for (let i = 0; i < 150 && relay.outbox(phone.mbox).length < before + 56; i++) await sleep(100);
+  await sleep(300);
   ac.abort();
   await run;
   check('RT-C3: a STOP queued behind 55 pings is handled (stops first across the whole batch, nothing skipped)', Boolean(policy.spendStop()) && /^console:/.test(policy.spendStop()?.by ?? ''));

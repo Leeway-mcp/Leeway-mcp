@@ -405,7 +405,7 @@ const A1 = mk(12);
   const pairNoTty = run(['console', 'pair']);
   check('CLI: console pair needs a terminal', pairNoTty.status === 1 && /terminal/.test(pairNoTty.stderr));
   const help = run(['help'], { LEEWAY_CONSOLE: '' });
-  check('CLI: the console command is not listed with the flag off', help.status === 0 && !/console pair/.test(help.stdout));
+  check('CLI: the console command is not listed with the flag off', help.status === 0 && !/console pair/.test(help.stdout), `status ${help.status} ${help.error?.code ?? ''} ${String(help.stderr ?? '').slice(0, 160)}`);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

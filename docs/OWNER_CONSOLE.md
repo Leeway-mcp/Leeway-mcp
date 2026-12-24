@@ -27,6 +27,12 @@ Leeway refuses these whatever the phone, the relay or the Mini App sends. There 
 
 An approval from the console is an approval of one exact action, used once, like any other Leeway approval.
 
+**In team mode** (team approvals, docs/TEAM_APPROVALS.md) the phone shows the console as deny-only: each held request
+says it cannot be approved there and why, an approve sent anyway is refused with the code `team` (nothing is decided and
+no PIN try is used), a deny denies the request (recorded as a decision, never as an approver's vote), and STOP works as
+always. A console approval given before team mode was turned on is not usable once it is on (it has no recorded
+quorum), like any approval decided outside team mode.
+
 ## Setting it up
 
 You need an **owner key** (`leeway-mcp owner-key init`): the phone's key is enrolled with your owner signature.
@@ -40,12 +46,30 @@ LEEWAY_CONSOLE_APP_LINK=https://t.me/<bot>/<app>    # optional: prints a link th
 leeway-mcp console pair --label "my phone"          # in your own terminal
 ```
 
-`console pair` prints a pairing string (and the link). Open it in the Leeway Mini App on your phone, choose a **device
-PIN** (6 to 12 digits; it is never stored on the phone), and the phone shows a code like `K7QPM-2ZD4W`. Type that code in
-the terminal, then your owner passphrase. Then restart your MCP client: the stdio and HTTP servers start the console link
-when a device is paired. Or run `leeway-mcp console run` in a terminal.
+`console pair` prints a **QR code**, the pairing string and, with `LEEWAY_CONSOLE_APP_LINK` set, the link. Scan the QR
+code with your phone camera (with the app link it opens the Mini App with the pairing in it; without it, scan it from
+the Owner Console screen of the Mini App), or open the link, or paste the string. Choose a **device PIN** (6 to 12
+digits; it is never stored on the phone), and the phone shows a code like `K7QPM-2ZD4W`. Type that code in the
+terminal, then your owner passphrase. `--no-qr` leaves the QR code out (for a terminal that cannot draw it).
 
-Other commands: `leeway-mcp console list`, `leeway-mcp console status`, `leeway-mcp console revoke <id or label>`.
+**No restart needed.** A Leeway server (stdio or HTTP) that runs with `LEEWAY_CONSOLE=preview` and `LEEWAY_CONSOLE_RELAY`
+in its environment starts the console link by itself within a few seconds of the pairing: it watches the console
+folder for a new device (a file check only, no connection until a device can act). A device counts only with your owner
+signature and its ledger entry, the same check as when the server starts, so nothing else can start the link that way.
+After the pairing the terminal tells you which of these happened:
+
+- the console link started in the running server (process N): open the Owner Console on the phone;
+- the running server already runs the link and picks the phone up within about 30 seconds;
+- no running server has started the link: restart your MCP client once (a server started before this version, or
+  without the two settings in its environment, does not watch), or run `leeway-mcp console run` in a terminal.
+
+Other commands: `leeway-mcp console list`, `leeway-mcp console status` (settings, devices and the last link activity),
+`leeway-mcp console revoke <id or label>`.
+
+**`leeway-mcp doctor`** shows Owner Console rows while `LEEWAY_CONSOLE` is set: the flag, the relay host and whether it
+answers (`--health` does not ask it), the paired devices and why one cannot act, what the phone may approve (with the
+PIN, the cap, deny-only, team mode), and the last link activity (which process, last relay answer, last state sent,
+last answer to the phone, failing since when). It never prints a mailbox token, a mailbox id, a PIN key or a key.
 
 Settings (environment only):
 
@@ -111,7 +135,8 @@ When the relay is down, nothing else changes: the terminal, Telegram, decision l
 
 `~/.leeway-mcp/console/`: `machine.json` (the machine's private keys, mode 600), `devices.json` (enrolled devices: public
 keys, the owner's signature, the mailbox token and the PIN check key), `seen.json` (nonces already used), `seq.json`,
-`pair.json` (an open pairing, for 10 minutes), `link.lease` (which process runs the link). The ledger records
+`pair.json` (an open pairing, for 10 minutes), `link.lease` (which process runs the link), `link-status.json` (what the
+link last did: times, process id, relay host, a short error; display data for doctor and `console status`, never a token). The ledger records
 `console_enrolled` and `console_revoked`; a revocation counts whatever devices.json says.
 
 Protocol for implementers of the Mini App and the relay: the reference phone client is
