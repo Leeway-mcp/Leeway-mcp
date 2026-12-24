@@ -29,7 +29,8 @@ import path from 'node:path';
 
 export const ROTATED_KIND = 'ledger_rotated';
 const MAX_FIRST_LINE = 1 << 20; // policy.js MAX_LINE
-const MAX_SEGMENTS = 1_000_000;
+// the highest segment number a reader follows (rotationLink); rotateLedger never writes a higher one (red team rt-ledger F3)
+export const MAX_SEGMENTS = 1_000_000;
 const stem = (log) => path.basename(log, path.extname(log));
 /** The folder sealed segments of ledger file `log` live in. */
 export const segmentsDirOf = (log) => path.join(path.dirname(log), `${stem(log)}.segments`);

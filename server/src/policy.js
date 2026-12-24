@@ -28,7 +28,7 @@ import { readAnchors, writeHwm, anchorFiles, writeStopCopies, readStopCopies, st
 import { forEachLedgerLine } from './ledgerscan.js';
 import { entryHash, badAmount, canonicalLine, MAX_LINE, overlong } from './ledgerhash.js';
 import { createVerifier, PARALLEL_MIN_BYTES } from './ledgerverify.js';
-import { ledgerSegments, ROTATED_KIND, segmentName, segmentPath, segmentsDirOf } from './ledgersegments.js';
+import { ledgerSegments, ROTATED_KIND, segmentName, segmentPath, segmentsDirOf, MAX_SEGMENTS } from './ledgersegments.js';
 import { onProbation, probationBinds, probationTeamProblem, PROBATION_RESUME, PROBATION_HOW } from './probation.js';
 import { breakerConfig, newBreakerState, breakerFold, breakerTrip } from './breaker.js';
 import { isSolanaAddress } from './hosts-core.js';
@@ -1524,6 +1524,9 @@ export function rotateLedger({ by = 'cli', now = Date.now(), swapTries = 300 } =
     // nothing since the last rotation: the active file holds only the entry that records it
     if (firstSeq > lastSeq || (c.base > 0 && firstSeq === lastSeq)) return null;
     const n = (c.segs.at(-1)?.n ?? 0) + 1, name = segmentName(logFile, n), file = segmentPath(logFile, n), tmp = `${file}.${process.pid}.tmp`;
+    // a reader follows rotation entries up to segment MAX_SEGMENTS only (ledgersegments.js rotationLink): a rotation past it
+    // would leave a ledger that no longer verifies from entry 1 (spending stopped for good). Refused, nothing moved
+    if (n > MAX_SEGMENTS) throw new Error(`the ledger has reached the last segment number (${MAX_SEGMENTS}): it is not rotated again. Appends go on in ${path.basename(logFile)}; raise LEEWAY_LEDGER_ROTATE_MB or unset it to stop rotating`);
     fs.mkdirSync(segmentsDirOf(logFile), { recursive: true });
     // a byte copy of exactly what was ingested from the active file: it must hash to what the cache verified
     const h = createHash('sha256');

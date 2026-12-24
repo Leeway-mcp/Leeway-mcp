@@ -28,6 +28,8 @@
 //     a file it has not listed.
 //   - a line nested deeper than the stack allows (under the line cap; no entry Leeway writes) is a broken line at its own
 //     entry: verify_ledger names it, and decisions deny for that reason (the hash and canonical checks never throw).
+//   - a rotation past the last segment number a reader follows (MAX_SEGMENTS) is refused and changes nothing; it used to
+//     succeed and leave a ledger that no longer verifies.
 // Offline; every scenario runs in its own process with its own HOME, APPDATA, LOCALAPPDATA and TEMP under a temp folder.
 // (LEEWAY_UNKEYED_OWNER, the opt-out npm test sets, survives this suite's LEEWAY_* scrubbing, as in incremental-ledger.js.)
 import { spawn, spawnSync } from 'node:child_process';
@@ -114,7 +116,7 @@ async function main() {
   check('hash: on a value that is not an entry it throws (or not) exactly as the original, with the same hash', differ.length === 0, JSON.stringify(differ));
 
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-ledger-scale-'));
-  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line'];
+  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line', 'segment-limit'];
   const only = process.env.LEDGER_SCALE_ONLY ? new Set(process.env.LEDGER_SCALE_ONLY.split(',')) : null;
   const run = (name) => new Promise((res) => {
     const home = path.join(ROOT, name);
@@ -710,6 +712,31 @@ async function scenario(name) {
       check('verifyLedger() on a line nested beyond the stack: no exception, it fails at that entry (4) as a hash mismatch', r.v && !r.v.threw && r.v.ok === false && r.v.firstBadSeq === 4 && /hash does not match/.test(String(r.v.error)), S(r.v ?? r));
       check('verify_ledger (verifyLedgerFull) names the same entry', r.f && !r.f.threw && r.f.ok === false && r.f.firstBadSeq === 4, S(r.f ?? r));
       check('a decision denies, for that entry (the cache is not left half-updated: "expected seq 5, found 1")', r.d && !r.d.threw && r.d.decision === 'deny' && /entry 4\b/.test(r.d.reasons) && !/found 1\b/.test(r.d.reasons), S(r.d ?? r));
+      break;
+    }
+    case 'segment-limit': {
+      // the walk (ledgersegments.js) follows a rotation entry only up to segment MAX_SEGMENTS (1,000,000); a rotation that
+      // names a higher one leaves a ledger whose active file reads as its first file (entry 1 missing: spending stops for
+      // good). rotateLedger must refuse it and change nothing. The numbers need not be contiguous, so a ledger whose first
+      // rotation names segment 999,999 reaches the limit in two more rotations
+      fs.mkdirSync(SEG, { recursive: true });
+      const at = new Date().toISOString();
+      const [l1] = chain([{ at, day: at.slice(0, 10), kind: 'policy_denied', action: 'x402', counterparty: 'a.example', reasons: ['segment-limit'], rosterCutover: true }]);
+      const e1 = JSON.parse(l1), segText = l1 + '\n', nm = 'ledger.999999.jsonl';
+      fs.writeFileSync(path.join(SEG, nm), segText);
+      const [r2] = chain([{ at, day: at.slice(0, 10), kind: 'ledger_rotated', segment: { n: 999_999, name: nm, firstSeq: 1, lastSeq: 1, bytes: Buffer.byteLength(segText), sha256: createHash('sha256').update(segText).digest('hex'), lastHash: e1.hash }, by: 'test' }], e1.hash, 1);
+      fs.writeFileSync(LOG, r2 + '\n');
+      fs.writeFileSync(HEAD, JSON.stringify({ seq: 2, hash: JSON.parse(r2).hash, at }));
+      const ROT = "P.recordEvent('policy_denied', { action: 'x402', counterparty: 'a.example', reasons: ['before a rotation'] }); let r = null, err = null; try { r = P.rotateLedger({ by: 'test' })?.segment?.n ?? null; } catch (e) { err = e.message; } const v = P.verifyLedgerFull(); return { r, err, ok: v.ok, entries: v.entries, segments: v.segments ?? 0, decision: P.evaluate({ valueUsd: 0.5, merchant: 'm1.example' }).decision };";
+      const a = fresh(ROT);
+      check('control: segment 1,000,000 (the last one followed) is written, and the ledger verifies', a.r === 1_000_000 && a.ok && a.segments === 2 && a.decision === 'allow', S(a));
+      // (segment names past 999,999 have seven digits: segFiles() and logicalBytes() above take six)
+      const allSegs = () => fs.readdirSync(SEG).filter((f) => /^ledger\.\d+\.jsonl$/.test(f)).sort((x, y) => Number(x.split('.')[1]) - Number(y.split('.')[1]));
+      const logical = () => Buffer.concat([...allSegs().map((f) => fs.readFileSync(path.join(SEG, f))), fs.readFileSync(LOG)]);
+      const before = logical(), segsBefore = allSegs();
+      const b = fresh(ROT);
+      check('a rotation past it is refused with a reason, and the ledger still verifies and allows spending', b.r === null && /segment/i.test(String(b.err)) && b.ok && b.segments === 2 && b.decision === 'allow', S(b));
+      check('the refused rotation changed nothing but the denial appended before it (no segment 1,000,001)', JSON.stringify(allSegs()) === JSON.stringify(segsBefore) && segsBefore.length === 2 && logical().subarray(0, before.length).equals(before) && linesOf(logical()).length === linesOf(before).length + 1, S(segsBefore, allSegs()));
       break;
     }
     default: throw new Error(`unknown scenario ${name}`);
