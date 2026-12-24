@@ -65,6 +65,8 @@ export const HAPTIC_KINDS = Object.freeze(['light', 'medium', 'heavy', 'success'
 
 const isHttpUrl = (u) => { try { const p = new URL(String(u)); return p.protocol === 'https:' || p.protocol === 'http:'; } catch { return false; } };
 const isTmeUrl = (u) => { try { const p = new URL(String(u)); return p.protocol === 'https:' && (p.hostname === 't.me' || p.hostname === 'telegram.me'); } catch { return false; } };
+// the greeting name (review F5): letters of any script, digits, space and . ' - only, at most 24 characters
+const NAME_OK = /^[\p{L}\p{N} .'-]{1,24}$/u;
 const clean = (s, max) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '');
 
 /** The t.me share link Telegram documents for sharing a URL with text: https://t.me/share/url?url=…&text=… */
@@ -123,7 +125,13 @@ export function initTelegram(win = globalThis.window ?? globalThis) {
 
   // ---- identity and look (display only) ------------------------------------------------------------------------
   const user = isTelegram ? W.initDataUnsafe?.user : null;
-  const firstName = clean(user?.first_name, 64);
+  // The greeting name (display only, never trusted): only with initData and a real platform, and only letters, digits,
+  // space and . ' - of at most 24 characters, else no greeting at all (never a trimmed or escaped variant). A crafted
+  // #tgWebAppData link opened in a browser can still set such a name, but with no URL, handle or $ amount in it (no / : @
+  // $ _), and at most 24 characters long (review F5).
+  const greetable = isTelegram && typeof W.initData === 'string' && W.initData.length > 0 && typeof W.platform === 'string' && W.platform !== '' && W.platform !== 'unknown';
+  const nameRaw = greetable ? clean(user?.first_name, 64) : '';
+  const firstName = NAME_OK.test(nameRaw) ? nameRaw : '';
   const startRaw = isTelegram ? W.initDataUnsafe?.start_param : null;
   const startParam = typeof startRaw === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(startRaw) ? startRaw : '';
   let colorScheme = 'dark';

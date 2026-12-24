@@ -99,6 +99,10 @@ const has = (calls, name, ...args) => calls.some((c) => c[0] === name && args.ev
   const Wx = fakeTelegram('8.0', { initDataUnsafe: { user: { first_name: 42 }, start_param: '<script>' } });
   const tx = T.initTelegram({ Telegram: { WebApp: Wx }, document: fakeDoc(), navigator: fakeNav() });
   check('a non-string first name and a bad start param are dropped', tx.firstName === '' && tx.startParam === '');
+  const nameOf = (first_name, extra = {}) => T.initTelegram({ Telegram: { WebApp: fakeTelegram('8.0', { initDataUnsafe: { user: { first_name } }, ...extra }) }, document: fakeDoc(), navigator: fakeNav() }).firstName;
+  check('greeting names: letters (any script), digits, space and . \' - up to 24 characters', nameOf('Ада') === 'Ада' && nameOf("O'Neil-Smith Jr.") === "O'Neil-Smith Jr." && nameOf('李雷 2') === '李雷 2' && nameOf('x'.repeat(24)) === 'x'.repeat(24));
+  check('no greeting for a name with other characters or over 24 characters (not trimmed, not escaped)', ['<img src=x>', 'Visit leeway.icu/free', 'ab@cd', 'Bob 🚀', 'snake_case', 'claim 500 $LEEWAY', 'x'.repeat(25), '   '].every((n) => nameOf(n) === ''));
+  check('no greeting without initData or with platform "unknown" (a crafted link in a browser)', nameOf('Ada', { initData: '' }) === '' && nameOf('Ada', { platform: 'unknown' }) === '' && nameOf('Ada', { initData: '', platform: 'ios' }) === '');
   const Wt = fakeTelegram('8.0', { ready: () => { throw new Error('boom'); } });
   check('a throwing WebApp method does not break init', T.initTelegram({ Telegram: { WebApp: Wt }, document: fakeDoc(), navigator: fakeNav() }).isTelegram === true);
 }
