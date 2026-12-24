@@ -192,8 +192,9 @@ One commit, "Release 1.9.0". It sets the date and drops the "not on npm yet" wor
   `check-listings`, `tutorials`, `claude-plugin`, `mcp-apps-cards`, `examples-160`, `try-gateway`, and the scan action
   test. If the publish slips to another day, change the dates before the fresh clone, commit, rerun: that commit is
   then the release commit.
-- [ ] `git grep -n -e 2026-12-XX -e "December XX" -e "12 月 XX" -e "12월 XX" -e YYYY-MM-DD -e "(unreleased)" -e "DRAFT, unreleased" -- CHANGELOG.md docs/ROADMAP.md docs/releases/v1.9.0.md site/index.html site/zh/index.html site/ko/index.html`
-  prints nothing.
+- [ ] `git grep -n -e 2026-12-XX -e "December XX" -e "12 月 XX" -e "12월 XX" -e "[^|]YYYY-MM-DD" -e "(unreleased)" -e "DRAFT, unreleased" -- CHANGELOG.md docs/ROADMAP.md docs/releases/v1.9.0.md site/index.html site/zh/index.html site/ko/index.html`
+  prints nothing (`[^|]` skips `--since 7d|YYYY-MM-DD|ISO`, the `ledger export` usage in the 1.4.0 section: CLI syntax,
+  not a date placeholder).
 
 ## 3. Publish to npm from a fresh clone (not a worktree)
 

@@ -162,7 +162,7 @@ Approval ids, times and hashes differ on every run.
 
 ## One budget across two wallets: `try --gateway`
 
-> **New in 1.9.0** (not on npm yet). From a clone: `cd server && node src/index.js try --gateway`.
+> **New in 1.9.0**: `npx -y leeway-mcp try --gateway` (from a clone: `cd server && node src/index.js try --gateway`).
 
 ```
 leeway-mcp try --gateway [--fast] [--json] [--keep]

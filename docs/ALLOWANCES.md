@@ -1,6 +1,6 @@
 # Allowance watchdog: which token allowances are still open, and which to revoke
 
-> **New in 1.9.0** (not on npm yet).
+> **New in 1.9.0**.
 
 An allowance outlives the trade it was granted for. An unlimited `approve` to a router you used once, or a Permit2
 allowance to a contract you no longer recognise, can drain the wallet months later. `leeway-mcp allowances` reads the
@@ -175,7 +175,7 @@ same call from the wallet that owns the allowance.
 
 ## Alerts (`LEEWAY_ALLOWANCE_ALERTS=on`)
 
-> **New in 1.9.0** (not on npm yet). **Off by default**: `LEEWAY_ALLOWANCE_ALERTS=on` turns it on.
+> **New in 1.9.0**. **Off by default**: `LEEWAY_ALLOWANCE_ALERTS=on` turns it on.
 
 With alerts on, a Leeway server (stdio, HTTP or the MCP gateway) runs the same reads as `leeway-mcp allowances` for the
 agent wallet on every execution chain, and tells you when a **new risky allowance** appears: a card in the Telegram owner

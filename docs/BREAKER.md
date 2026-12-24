@@ -1,6 +1,6 @@
 # Circuit breaker: Leeway pulls the stop switch by itself
 
-> **New in 1.9.0** (not on npm yet), built on the stop switch ([STOP.md](STOP.md)).
+> **New in 1.9.0**, built on the stop switch ([STOP.md](STOP.md)).
 > Off by default (`LEEWAY_BREAKER=on` turns it on); the thresholds below are the defaults.
 
 If money leaves faster than you expect, or the agent keeps failing or being refused, Leeway stops every spend on its

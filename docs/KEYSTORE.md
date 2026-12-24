@@ -1,6 +1,6 @@
 # The agent key in the OS keystore
 
-> **New in 1.9.0** (not on npm yet). Off by default: `LEEWAY_AGENT_KEY_STORE=os` turns it on.
+> **New in 1.9.0**. Off by default: `LEEWAY_AGENT_KEY_STORE=os` turns it on.
 
 Leeway signs with its own agent key (the small hot wallet the agent spends from, through Leeway's limits and approvals).
 By default that key is a plain JSON file, `~/.leeway-mcp/agent-key.json` (or `LEEWAY_AGENT_KEY` in the client config).

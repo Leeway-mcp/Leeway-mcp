@@ -1,6 +1,6 @@
 # Watch: every decision, live, in your terminal
 
-> **New in 1.9.0** (not on npm yet).
+> **New in 1.9.0**.
 
 `leeway-mcp watch` shows what Leeway decides about your agent's spending as it happens: what was paid, what is waiting
 for you, what was refused, and what the stop switch blocked. Next to each payment it shows what is left of today's
