@@ -75,6 +75,11 @@ jobs:
           node site/app/shell/test/router.test.mjs
           node site/app/shell/test/ctx.test.mjs
           node site/app/shell/test/tgx.test.mjs
+      - name: "Telegram Mini App Setup and Health (site/app/screens/setup, health): every answer and snippet vs the real setup wizard, doctor parser on real doctor output, scorecard, QR encoder copy (offline)"
+        run: |
+          node site/app/screens/setup/test/model.test.mjs
+          node site/app/screens/setup/test/qr.test.mjs
+          node site/app/screens/health/test/doctor.test.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs

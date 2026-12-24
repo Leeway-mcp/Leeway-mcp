@@ -7,6 +7,8 @@ import * as moreScreen from './more/index.js';
 import * as burnsScreen from './burns/index.js';
 import * as receiptsScreen from './receipts/index.js';
 import * as aboutScreen from './about/index.js';
+import * as setupScreen from './setup/index.js';
+import * as healthScreen from './health/index.js';
 
 /**
  * The Crew Pass screen (feat/miniapp-crew) was written against CONTRACT.md alone: no `tab` in its meta, the
@@ -35,7 +37,7 @@ export function asShellTab(mod, { order, title } = {}) {
 
 const crewScreen = asShellTab(crewModule, { order: 30, title: 'Crew' });
 
-export const SCREENS = [consoleScreen, checkScreen, crewScreen, playScreen, moreScreen, burnsScreen, receiptsScreen, aboutScreen];
+export const SCREENS = [consoleScreen, checkScreen, crewScreen, playScreen, moreScreen, burnsScreen, receiptsScreen, aboutScreen, setupScreen, healthScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'console';
