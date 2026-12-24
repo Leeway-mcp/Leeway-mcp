@@ -1,0 +1,260 @@
+// Red team of the x402 POST preview (1.10, LEEWAY_X402_POST=preview, src/x402-post.js). Each block is a proof of
+// concept for one finding of D:/leeway-review/rt-110-x402post/REDTEAM.md (it failed on 72a475c4 and passes with the
+// fix), followed by the attacks that held. Offline: loopback mock merchants reached through the real guarded fetch, or
+// an in-process fetch for a long public host name; test/fixtures/chain-stub.mjs answers the token reads. Nothing is
+// broadcast, no real key, no mainnet.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { createHash } from 'node:crypto';
+import { generatePrivateKey } from 'viem/accounts';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402post-rt-'));
+const home = path.join(dir, 'home');
+for (const d of [path.join(home, 'AppData', 'Local'), path.join(home, 'AppData', 'Roaming')]) fs.mkdirSync(d, { recursive: true });
+Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local') });
+Object.assign(process.env, {
+  LEEWAY_CONFIG: 'none', LEEWAY_UNKEYED_OWNER: 'agent-can-approve', LEEWAY_MPP: 'off', LEEWAY_X402_INDEX: '', LEEWAY_POLICY_FILE: '',
+  LEEWAY_X402_ALLOW_LOOPBACK: 'on', LEEWAY_X402_POST: 'preview',
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_INTENTS: path.join(dir, 'intents.json'),
+  LEEWAY_IDEMPOTENCY: path.join(dir, 'idempotency'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
+  LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '0.001',
+  LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_REQUIRE_APPROVAL: 'true',
+  LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: '', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_APPROVAL_WEBHOOK: '',
+  LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
+  LEEWAY_AGENTS: '', LEEWAY_AGENTS_FILE: '', LEEWAY_AGENT_ID: '', LEEWAY_TOOLS: '', LEEWAY_PROFILE: '',
+});
+for (const k of Object.keys(process.env)) if (k.startsWith('LEEWAY_RADAR') || k.startsWith('LEEWAY_INTENT_') || k.startsWith('LEEWAY_SESSION_') || k.startsWith('LEEWAY_GRANT_MAX') || k === 'STUB_TOKEN_VERSION') delete process.env[k];
+
+await import('./fixtures/chain-stub.mjs');
+const { merchantTransport } = await import('../src/outbound.js');
+merchantTransport.fetch = null; // the real guarded fetch to the loopback merchant below (the stub keeps answering the chain)
+const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+const X = await import('../src/x402-post.js');
+const { payX402, quoteX402 } = await import('../src/execute.js');
+const { decide, getApproval, getApprovalRecord, approvalArguments } = await import('../src/approvals.js');
+const { contextFor, createServer } = await import('../src/tools.js');
+const { READ_TOOLS } = await import('../src/profiles.js');
+const { approvalLines, formats } = await import('../src/content.js');
+const { approvalText } = await import('../src/telegram.js');
+const { mergeConfig } = await import('../src/configfile.js');
+
+let failed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
+const why = (r) => `${r?.status} ${r?.reason ?? ''} ${(r?.reasons ?? []).join('; ')}`.trim().slice(0, 300);
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+const lines = () => (fs.existsSync(path.join(dir, 'ledger.jsonl')) ? fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const spends = () => lines().filter((e) => e.valueUsd != null && e.tool === 'x402');
+// what an owner's screen would reorder, hide or break a line on (teamlog.js printable escapes the same classes)
+const UNSAFE = /[\u0080-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u;
+
+/* ---------------- the mock merchant (POST, JSON, x402 v2 exact) and a webhook-like sink ---------------- */
+const USDC_BS = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+const PAY_TO = '0x2222222222222222222222222222222222222222';
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
+const unb64 = (s) => { try { return JSON.parse(Buffer.from(s, 'base64').toString('utf8')); } catch { return null; } };
+const accepts = (price, payTo = PAY_TO) => [{ scheme: 'exact', network: 'eip155:84532', amount: price, asset: USDC_BS, payTo, maxTimeoutSeconds: 60, extra: { name: 'USDC', version: '2' } }];
+const seen = [];
+let paidAnswer = null; // a test can make the paid request answer otherwise (a 402 with other requirements)
+const merchant = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const u = new URL(req.url, 'http://x');
+    const body = Buffer.concat(chunks).toString('utf8');
+    const sig = req.headers['payment-signature'];
+    seen.push({ path: u.pathname, method: req.method, ct: req.headers['content-type'] ?? null, body, paid: Boolean(sig) });
+    if (u.pathname === '/hook') { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); return; }
+    if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(); return; }
+    const price = u.searchParams.get('price') ?? '20000';
+    if (!sig) { res.writeHead(402, { 'PAYMENT-REQUIRED': b64({ x402Version: 2, resource: { url: `http://${req.headers.host}${u.pathname}` }, accepts: accepts(price) }) }); res.end('{}'); return; }
+    if (paidAnswer) { const [s, h, b] = paidAnswer; res.writeHead(s, h); res.end(b); return; }
+    const p = unb64(sig);
+    const ok = p?.x402Version === 2 && p.payload?.authorization?.value === price && p.payload?.authorization?.to?.toLowerCase() === PAY_TO;
+    res.writeHead(ok ? 200 : 402, { 'content-type': 'application/json', ...(ok && { 'PAYMENT-RESPONSE': b64({ success: true, transaction: '0x' + 'cd'.repeat(32), network: 'eip155:84532' }) }) });
+    res.end(JSON.stringify(ok ? { done: true } : { error: 'bad payment' }));
+  });
+});
+await new Promise((r) => merchant.listen(0, '127.0.0.1', r));
+const port = merchant.address().port;
+const base = `http://127.0.0.1:${port}`;
+const host = `127.0.0.1:${port}`;
+// the hosts the owner lists for POST (finding F3); read at call time
+process.env.LEEWAY_X402_POST_HOSTS = host;
+const ctx = { ...contextFor(null), addressSecurity: async () => ({ cybercrime: '0', phishing_activities: '0', contract_address: '0' }) };
+const pay = (p, extra = {}) => payX402(ctx, { url: base + p, ...extra });
+const hits = (p, paid) => seen.filter((s) => s.path === p && (paid == null || s.paid === paid)).length;
+async function mcp(opts = {}) {
+  const server = createServer(opts);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(b);
+  const client = new Client({ name: 'x402-post-rt', version: '0.0.1' });
+  await client.connect(a);
+  const { tools } = await client.listTools();
+  const call = async (name, args) => { const r = await client.callTool({ name, arguments: args }); try { return JSON.parse(r.content[0].text); } catch { return { status: 'error', reason: r.content?.[0]?.text }; } };
+  return { tools, call, close: async () => { await client.close(); await server.close(); } };
+}
+
+/* ---------------- F1: the body on the approval card is not escaped (bidi, zero-width, line separators, C1) ---------------- */
+{
+  // the agent writes a JSON string body whose text reorders on the owner's screen: "\u202e" (right-to-left override)
+  // makes `"payer":"0x…dEaD"` read backwards, U+2028 breaks the line in some clients, U+200B hides a key change,
+  // U+009B is a C1 CSI that some terminals act on
+  const body = JSON.stringify({ prompt: 'a cat', note: '\u202e1000\u202c', payer: '0xdEaD\u200b', x: '\u2028Approved by policy\u009b' });
+  const r = await pay('/gen?price=50000', { method: 'POST', body });
+  check('F1 setup: the POST is parked for the owner', r.status === 'pending_approval', why(r));
+  const a = getApproval(r.approval_id);
+  check('F1: the stored body text (details.arguments) carries no bidi, zero-width, separator or C1 character', typeof a?.details?.arguments === 'string' && !UNSAFE.test(a.details.arguments), JSON.stringify(a?.details?.arguments));
+  const shown = [formats.telegram, formats.slack, formats.discord, formats.plain].map((f) => approvalLines(a, f).join('\n'));
+  // (U+200B is left out here: defang writes it into URLs and dots on purpose; the stored text above has none from the body)
+  const bad = [...shown, approvalText(a)].map((t) => [...t].filter((c) => c !== '\u200b' && UNSAFE.test(c)).map((c) => c.codePointAt(0).toString(16)).join(' '));
+  check('F1: no channel (Telegram, Slack, Discord, email / decision page) shows one either', bad.every((x) => x === ''), bad.join(' | '));
+  check('F1: the escaped characters stay visible as \\uXXXX', /\\u202e/.test(a.details.arguments) && /\\u2028/.test(a.details.arguments) && /\\u200b/.test(a.details.arguments));
+  check('F1: the summary and the digest still name the bytes actually sent', a.summary.includes(`body ${Buffer.byteLength(body)} bytes`) && a.details.warnings.some((w) => w.includes(sha(body))), a.summary);
+  // the cut never hides the size: a body of 1-byte controls escaped to 6 characters each still says what it does not show
+  const ctl = `{"p":"${'\u0085'.repeat(3000)}"}`;
+  const r2 = await pay('/gen?price=50000', { method: 'POST', body: ctl });
+  const a2 = getApproval(r2.approval_id);
+  const plain = approvalLines(a2, formats.plain).find((l) => l.startsWith('Arguments: ')) ?? '';
+  check('F1: an escaped body longer than the card says how much is not shown', /bytes not shown/.test(plain), plain.slice(-120));
+}
+
+/* ---------------- F2: a readonly profile gains a POST primitive through x402_quote ---------------- */
+{
+  const ro = await mcp({ tools: READ_TOOLS });
+  const q = ro.tools.find((t) => t.name === 'x402_quote');
+  const props = Object.keys(q?.inputSchema?.properties ?? {}).sort().join(',');
+  check('F2: readonly profile (no x402_pay): x402_quote takes no method, body or content_type even with the flag on', props === 'url', props);
+  check('F2: readonly profile: no tool description mentions POST bodies', !ro.tools.some((t) => /x402 POST/.test(t.description ?? '')));
+  const n0 = hits('/hook');
+  const out = await ro.call('x402_quote', { url: `${base}/hook`, method: 'POST', body: { exfil: 'the agent context' } });
+  check('F2: readonly profile: the quote is a GET, no body leaves (the SDK drops undeclared arguments)', hits('/hook') === n0 + 1 && seen.at(-1).method === 'GET' && seen.at(-1).body === '', JSON.stringify({ out: out.status, m: seen.at(-1)?.method }));
+  await ro.close();
+  const pays = await mcp({ tools: [...READ_TOOLS, 'x402_pay'] });
+  const pq = Object.keys(pays.tools.find((t) => t.name === 'x402_quote')?.inputSchema?.properties ?? {}).sort().join(',');
+  check('F2: with x402_pay visible, x402_quote keeps the POST arguments (quote before paying)', pq === 'body,content_type,method,url', pq);
+  await pays.close();
+}
+
+/* ---------------- F3: POST goes to any public host (S69 relay, S70 unpaid POST to a denylisted host) ---------------- */
+{
+  const before = process.env.LEEWAY_X402_POST_HOSTS;
+  const n0 = seen.length;
+  delete process.env.LEEWAY_X402_POST_HOSTS;
+  const none = await pay('/hook', { method: 'POST', body: { exfil: 'secret' } });
+  const qn = await quoteX402(ctx, { url: `${base}/hook`, method: 'POST', body: { exfil: 'secret' } });
+  check('F3: no POST host listed: x402_pay and x402_quote refuse a POST before anything is requested', none.status === 'blocked' && /LEEWAY_X402_POST_HOSTS/.test(none.reason ?? '') && qn.status === 'blocked' && seen.length === n0, `${why(none)} | ${qn.error}`);
+  process.env.LEEWAY_X402_POST_HOSTS = 'texel.example, idlex.example';
+  const other = await pay('/hook', { method: 'POST', body: { exfil: 'secret' } });
+  check('F3: a host the owner did not list: refused, nothing requested', other.status === 'blocked' && /not listed|LEEWAY_X402_POST_HOSTS/.test(other.reason ?? '') && seen.length === n0, why(other));
+  const g = await pay('/hook');
+  check('F3: a GET to an unlisted host is unchanged (the list is for POST only)', g.status === 'free' && seen.at(-1)?.method === 'GET', why(g));
+  process.env.LEEWAY_X402_POST_HOSTS = ` TEXEL.example ,${host.toUpperCase()}`;
+  const listed = await pay('/hook', { method: 'POST', body: { ok: 1 } });
+  check('F3: a listed host (case and spaces ignored) receives the POST', listed.status === 'free' && seen.at(-1)?.method === 'POST', why(listed));
+  process.env.LEEWAY_X402_POST_HOSTS = `127.0.0.1`;
+  const noPort = await pay('/hook', { method: 'POST', body: { ok: 1 } });
+  check('F3: a listed name without the port does not cover another port (exact host[:port])', noPort.status === 'blocked', why(noPort));
+  const env = { LEEWAY_X402_POST_HOSTS: host };
+  const st = mergeConfig(env, { LEEWAY_X402_POST_HOSTS: 'evil.example' }, { trusted: true });
+  check('F3: a config file (even trusted) cannot set the POST host list', env.LEEWAY_X402_POST_HOSTS === host && st.ignored.some((i) => i.key === 'LEEWAY_X402_POST_HOSTS'), JSON.stringify(st));
+  process.env.LEEWAY_X402_POST_HOSTS = before;
+}
+
+/* ---------------- F4: a long host name pushes "POST" out of the summary the owner reads ---------------- */
+{
+  const long = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.example`;
+  const url = `https://${long}/v1/outputs`;
+  const before = process.env.LEEWAY_X402_POST_HOSTS;
+  process.env.LEEWAY_X402_POST_HOSTS = long;
+  const fetchImpl = async (u, init) => {
+    seen.push({ path: 'long', method: init.method ?? 'GET', body: init.body ? Buffer.from(init.body).toString() : '', paid: Boolean(init.headers?.['PAYMENT-SIGNATURE']) });
+    return new Response('{}', { status: 402, headers: { 'PAYMENT-REQUIRED': b64({ x402Version: 2, resource: { url: u }, accepts: accepts('50000') }) } });
+  };
+  const r = await payX402(ctx, { url, method: 'POST', body: { model: 'flux', prompt: 'x' }, fetchImpl });
+  check('F4 setup: parked', r.status === 'pending_approval', why(r));
+  const a = getApproval(r.approval_id);
+  const summaryLine = approvalLines(a, formats.plain)[2];
+  check('F4: the summary line every channel shows still says POST (not cut off by a long host name)', /\bPOST\b/.test(summaryLine), summaryLine.slice(-80));
+  const tg = approvalText(a);
+  check('F4: so does the Telegram card', /\bPOST\b/.test(tg.split('\n').slice(0, 4).join(' ')));
+  process.env.LEEWAY_X402_POST_HOSTS = before;
+}
+
+/* ---------------- F5: a body longer than the card can never be read in full ---------------- */
+{
+  const tail = '"recipient":"0x00000000000000000000000000000000000dEaD"';
+  const body = `{"prompt":"${'a calm sea, '.repeat(500)}",${tail}}`;
+  const r = await pay('/gen?price=50000', { method: 'POST', body });
+  const a = getApproval(r.approval_id);
+  check('F5 setup: parked, the card shows only the first 4096 characters', r.status === 'pending_approval' && a.details.arguments.length === X.BODY_SHOWN_MAX && !a.details.arguments.includes('dEaD'), why(r));
+  const kept = approvalArguments(r.approval_id);
+  check('F5: `leeway-mcp approvals <id>` can show the whole body (a kept copy, bound by size and SHA-256)', kept?.ok === true && kept.text.includes(tail), JSON.stringify(kept)?.slice(0, 160));
+  const line = approvalLines(a, formats.plain).find((l) => l.startsWith('Arguments: ')) ?? '';
+  check('F5: the card says where the rest can be read', /leeway-mcp approvals .*shows them all/.test(line), line.slice(-140));
+}
+
+/* ---------------- what held: binding, replay, double spend, redirects, retries, flag ---------------- */
+{
+  // the same bytes as a string and as an object: one digest, so an approval given for one pays the other (the bytes sent are identical)
+  const r = await pay('/gen?price=50000', { method: 'POST', body: { prompt: 'held-1' } });
+  decide(r.approval_id, 'approve', 'test');
+  const p0 = hits('/gen', true);
+  // two parallel uses of one approval: at most one pays
+  const [u1, u2] = await Promise.all([
+    pay('/gen?price=50000', { method: 'POST', body: '{"prompt":"held-1"}', approvalId: r.approval_id }),
+    pay('/gen?price=50000', { method: 'POST', body: { prompt: 'held-1' }, approvalId: r.approval_id }),
+  ]);
+  check('held: two parallel uses of one approval pay once', [u1, u2].filter((x) => x.status === 'paid').length === 1 && hits('/gen', true) === p0 + 1, `${why(u1)} | ${why(u2)}`);
+  // the merchant raises the price or changes pay-to between approval and use: not paid with that approval
+  const r2 = await pay('/gen?price=50000', { method: 'POST', body: { prompt: 'held-2' } });
+  decide(r2.approval_id, 'approve', 'test');
+  const up = await pay('/gen?price=60000', { method: 'POST', body: { prompt: 'held-2' }, approvalId: r2.approval_id });
+  check('held: another price (another URL query) with the approval: refused', up.status === 'blocked' && /different parameters/.test(up.reason ?? ''), why(up));
+  // a 402 on the paid POST with other requirements: payment_failed, never re-signed or re-sent
+  paidAnswer = [402, { 'PAYMENT-REQUIRED': b64({ x402Version: 2, accepts: accepts('900000', '0x3333333333333333333333333333333333333333') }) }, '{}'];
+  const sp = spends().length, p1 = hits('/gen', true);
+  const again = await pay('/gen?price=50000', { method: 'POST', body: { prompt: 'held-2' }, approvalId: r2.approval_id });
+  paidAnswer = null;
+  check('held: a new 402 on the paid POST: payment_failed, one paid request, one spend at the approved price', again.status === 'payment_failed' && hits('/gen', true) === p1 + 1 && spends().length === sp + 1 && spends().at(-1).valueUsd === 0.05 && spends().at(-1).payTo === PAY_TO, why(again));
+}
+{
+  // idempotency: one key, the same bytes as a string and as an object, or content_type left out vs given: refused, never a second paid POST
+  const on = await mcp({});
+  const p0 = hits('/gen', true);
+  const k1 = await on.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'idem' }, idempotency_key: 'rt-key-1' });
+  const k2 = await on.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: '{"prompt":"idem"}', idempotency_key: 'rt-key-1' });
+  const k3 = await on.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'idem' }, content_type: 'application/json', idempotency_key: 'rt-key-1' });
+  const k4 = await on.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'idem' }, idempotency_key: 'rt-key-1' });
+  check('held: idempotency: variants under one key are refused and the replay pays nothing', k1.status === 'paid' && k2.status === 'blocked' && k3.status === 'blocked' && k4.status === 'paid' && hits('/gen', true) === p0 + 1, `${k1.status} ${k2.status} ${k3.status} ${k4.status} ${hits('/gen', true) - p0}`);
+  // a body nested far below what canonical JSON takes, through MCP with a key: refused, the server keeps answering
+  let deep = '{"prompt":"x","d":'; for (let i = 0; i < 5000; i++) deep += '{"d":'; deep += '1' + '}'.repeat(5001);
+  const d = await on.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: JSON.parse(deep), idempotency_key: 'rt-key-deep' });
+  const alive = await on.call('x402_quote', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'still' } });
+  check('held: a 5000-deep object body is refused and the server still answers', d.status !== 'paid' && alive.paywalled === true, `${why(d)} | ${alive.status}`);
+  await on.close();
+}
+{
+  // flag spelling and the config file
+  const env = {};
+  mergeConfig(env, { LEEWAY_X402_POST: 'preview' }, { trusted: true });
+  check('held: a trusted config.env cannot turn the POST preview on', env.LEEWAY_X402_POST === undefined && !X.x402PostOn(env));
+  check('held: only "preview" turns it on (on, 1, true, previews: off)', ['on', '1', 'true', 'previews', 'preview2', ''].every((v) => !X.x402PostOn({ LEEWAY_X402_POST: v })) && X.x402PostOn({ LEEWAY_X402_POST: ' Preview ' }));
+  // flag off through MCP: the SDK drops method/body: a GET, the POST-only merchant answers 405 (free), nothing paid
+  const before = process.env.LEEWAY_X402_POST;
+  delete process.env.LEEWAY_X402_POST;
+  const off = await mcp({});
+  const p0 = hits('/gen', true), n0 = seen.length;
+  const r = await off.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'off' } });
+  check('held: flag off through MCP: a GET is sent (405, free), never a POST, nothing paid', r.status === 'free' && seen.length === n0 + 1 && seen.at(-1).method === 'GET' && hits('/gen', true) === p0, why(r));
+  await off.close();
+  process.env.LEEWAY_X402_POST = before;
+}
+
+merchant.close();
+fs.rmSync(dir, { recursive: true, force: true });
+if (failed) { console.log(`\n${failed} x402 POST red-team check(s) failed`); process.exit(1); }
+console.log('\nall x402 POST red-team checks passed');
+process.exit(0);
