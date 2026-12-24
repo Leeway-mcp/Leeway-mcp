@@ -406,6 +406,31 @@ One process, one store object: `/delete` ends with a `VACUUM`, which another con
 Also available: `listWatches(memberId)` (each with `active` and `pausedBy`), `allowanceOf(member)`, `isCrew(member)`, `stats()`, `memberLang(memberId)` and `setMemberLang(memberId, lang)` (never makes a member row; English is stored as NULL).
 Token names and symbols in alert text are attacker-controlled: escape them (`escapeHtml` in `lib/config.mjs`).
 
+## Mini App API (`/app-api/*`, `lib/miniapp/`)
+
+The Telegram Mini App (`leeway.icu/app/`, screen `site/app/screens/crew/`) talks to this service on the same origin.
+`server.mjs` routes every path under `/app-api/` to `lib/miniapp/index.mjs`; everything else stays as before.
+Off (503 `auth_off`) until both `CREW_BOT_TOKEN` and `CREW_MINIAPP_SESSION_SECRET` (32+ random characters) are set.
+
+| Route | What it does |
+|---|---|
+| `POST /app-api/auth {initData}` | Validates Telegram's `initData` exactly as the Mini App spec says (data-check-string of every field but `hash`, sorted; secret = HMAC-SHA-256 of the bot token keyed with `WebAppData`; constant-time compare), refuses `auth_date` older than 24 h or 5 min in the future, a missing/bot user, duplicate fields and input over 4,096 characters, and allows one `initData` to be exchanged at most 20 times (reloads of one launch). Answers a 1-hour token `lw1.<payload>.<HMAC>` signed with the session secret |
+| `GET /app-api/session` | Is my token still good |
+| `GET /app-api/crew/me` | Pass state (`passView`), countdown, threshold progress (window minimum and now, in % of the threshold), masked linked wallets, wallet moves, the Wallet Watch allowance, the Free vs Crew values from `config.json` and the profile limit |
+| `POST /app-api/crew/join` | The one-time join link `/crew` gives (same code, same 10 minutes, bound to the signed-in account and its @username); the app opens it in the browser, where the wallet signs on `crew/join.html` |
+| `GET/POST /app-api/crew/watches`, `DELETE /app-api/crew/watches/<id>` | Wallet Watch through `store.addWatch` / `removeWatch` (the same free and crew limits and messages as the bot; `chain: "all"` with the crew allowance) |
+| `GET /app-api/crew/alerts` | The member's Wallet Watch alerts of the last 7 days (what the store keeps) and whether agent alerts are connected (never the webhook secret) |
+| `GET /app-api/crew/profiles` | The member's "Guarded by Leeway" profiles and their status |
+| `POST /app-api/crew/claim {code}` | Owner claim codes: uses `lib/grants.mjs` and `store.claimPassCode` once `feat/crew-pass-grant` is merged; until then 501 `claim_unavailable` (`lib/miniapp/grant.mjs`) |
+
+The session travels only in `Authorization: Bearer` (no cookie, no query string); a foreign `Origin` is refused and no
+CORS header is sent. The Telegram id comes from the session, never from a request body. The launch switch works as in
+the bot: while `launched` is false only the owner and accounts already in the crew get past "launching soon". Limits:
+30 sign-ins a minute per network, 120 calls a minute per account, 20 watch edits, 3 join links and 5 claims a minute
+per account; bodies up to 8 KB. Nothing logs `initData`, a token, a hash or a Telegram id. Tests:
+`node crew/test/miniapp.test.mjs` (part of `npm run test:crew`; fake bot token). The edge Caddy needs a route for
+`/app-api/*` to `leeway-crew:8791`, like `/api/crew/*`.
+
 ## Privacy and security
 
 - Stored: the Telegram user id (= the private chat id), linked wallets (address, kind, time), the pass status from
