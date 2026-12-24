@@ -206,7 +206,9 @@ export function takeLease(owner, now = Date.now()) {
   try {
     return locked('link.lease', () => {
       const l = readJson(f('link.lease'));
-      if (l && l.owner !== owner && Number(l.until) > now) return false;
+      // a lease dated further ahead than a holder ever writes is not one (red team RT-C6: one dated years ahead kept the
+      // link, and so the phone's STOP, off for good)
+      if (l && l.owner !== owner && Number(l.until) > now && Number(l.until) <= now + 2 * LEASE_MS) return false;
       writeJson(f('link.lease'), { owner, pid: process.pid, until: now + LEASE_MS });
       return true;
     });
