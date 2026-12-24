@@ -279,7 +279,8 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
   let onHang = null;
   const armed = new Set();
   const surge = [];
-  const shops = await merchants(cfg.merchants, PAY_TO, (p) => { paid.push(p); if (armed.has(p.tag) && onHang) onHang(p); }, armed, surge);
+  // `at`: when the merchant got the payment, on the workers' clock (the day a crashed payment is booked on)
+  const shops = await merchants(cfg.merchants, PAY_TO, (p) => { p.at = fakeNow(); paid.push(p); if (armed.has(p.tag) && onHang) onHang(p); }, armed, surge);
 
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_') && k !== 'FUZZ_OWNER_PEM'));
   Object.assign(env, {
@@ -612,8 +613,10 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     // the executor never reported it: the money left (the merchant has the authorization). Since 1.9.0 (1.5.4: markSent)
     // its claim is marked sent before the authorization leaves: it never lapses, and the next ledger-lock holder past
     // SENT_RECORD_MS books it as the spend (convertSent). So it counts for good, like a recorded spend
+    // It is booked at its own time, when the authorization was sent (a spend sent before UTC midnight counts on that day),
+    // which is when the merchant got it here, give or take the few ms between markSent and the request
     M.x402Unreported++;
-    const at = fakeNow();
+    const at = seen.at ?? fakeNow();
     M.spends.push({ usd: seen.atomic / 1e6, cp: x402Cp(), port: shops[m].port, at, day: DAY(at), by: 'unknown', kind: 'x402-crash', crashed: true, lapseAt: Infinity, key: `x402:${seen.url}`, worker: o.w });
     return { ok: true, res: { status: 'crashed' } };
   }
