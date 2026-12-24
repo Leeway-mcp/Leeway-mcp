@@ -228,7 +228,7 @@ reputation = () => ({ phishing_activities: '0' });
 const doctor = (chains) => spawnSync(process.execPath, [path.join(HERE, '..', 'src', 'index.js'), 'doctor'], { cwd: path.join(HERE, '..'), encoding: 'utf8', timeout: 60000, env: { ...process.env, LEEWAY_EXECUTION_CHAINS: chains } });
 const d1 = doctor('base-sepolia,avalanche');
 const avaxLine = d1.stdout.split('\n').find((l) => /avalanche/i.test(l) && /simulateV1/.test(l));
-check('F-5: doctor warns when avalanche is in LEEWAY_EXECUTION_CHAINS', Boolean(avaxLine) && /^\s*!/.test(avaxLine) && /no public RPC supports eth_simulateV1; contract calls will always need a human/.test(avaxLine), avaxLine?.trim() ?? d1.stdout.slice(0, 300));
+check('F-5: doctor warns when avalanche is in LEEWAY_EXECUTION_CHAINS', Boolean(avaxLine) && /^\s*!/.test(avaxLine) && /no public RPC supports eth_simulateV1; every transaction will need a human, plain AVAX transfers too/.test(avaxLine) && !/only plain AVAX/.test(d1.stdout), avaxLine?.trim() ?? d1.stdout.slice(0, 300));
 const d2 = doctor('base-sepolia');
 check('F-5: ...and not otherwise', !/no public RPC supports eth_simulateV1/.test(d2.stdout));
 

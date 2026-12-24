@@ -671,8 +671,8 @@ throwaway unfunded wallet. Nothing was signed or broadcast.
   - `send_transaction` to the agent's own account: `status: blocked`, `the call targets the agent's own account`.
   - The firewall refuses a signed EIP-7702 transaction and `eth_sendTransaction` with `from == to` with
     `-32041`, and `wallet_signAuthorization` with `-32042` (THREAT_MODEL F10).
-- If an RPC stops answering `eth_simulateV1`, curated-token transfers also wait for a human; only plain native transfers
-  pass.
+- If an RPC stops answering `eth_simulateV1`, every transaction waits for a human, plain native transfers included:
+  nothing leaving can be traced, and the executor parks the REVIEW verdict.
 
 ## Check your setup
 

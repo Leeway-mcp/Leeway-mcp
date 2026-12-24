@@ -534,9 +534,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (mains.length) warn('execution', `${execution.chains.join(', ')} · MAINNET enabled: ${mains.join(', ')}${noWallet}`, 'real funds move on mainnet; keep LEEWAY_EXECUTION_CHAINS=base-sepolia until your limits are proven');
     else ok('execution', `${execution.chains.join(', ')} (testnet only)${noWallet}`);
   }
-  // no public Avalanche RPC answers eth_simulateV1 with state overrides: balances cannot be measured, so every
-  // transaction with calldata parks (fail closed); only plain native transfers can pass without the owner
-  if (execution.chains.includes('avalanche')) warn('avalanche', 'no public RPC supports eth_simulateV1; contract calls will always need a human', 'expected: only plain AVAX transfers can pass without you; token transfers, swaps and other contract calls on avalanche always ask you first');
+  // no public Avalanche RPC answers eth_simulateV1 with state overrides: nothing leaving can be traced, the simulation's
+  // verdict is REVIEW, and the executor parks every REVIEW for a human, so every transaction asks the owner, plain AVAX
+  // transfers included (fail closed; the same gap as HyperEVM's public RPC)
+  if (execution.chains.includes('avalanche') && !CHAINS.avalanche.rpcOverride) warn('avalanche', 'no public RPC supports eth_simulateV1; every transaction will need a human, plain AVAX transfers too', 'expected: on the public RPC every transaction on avalanche asks you first; use a keyed RPC that supports simulation (LEEWAY_RPC_AVALANCHE) for automatic decisions');
+  else if (execution.chains.includes('avalanche')) ok('avalanche', 'LEEWAY_RPC_AVALANCHE is set: transactions are decided automatically only if that node answers eth_simulateV1 (otherwise every transaction needs a human)');
   // x402: the networks x402_pay can sign on with these chains, and the asset each one pays (Robinhood Chain: USDG, not USDC)
   if (execution.enabled) {
     const x402 = execution.chains.filter((c) => X402_USDC[c]);

@@ -16,8 +16,8 @@ export const CHAINS = {
   robinhood: { id: 4663, rpc: 'https://rpc.mainnet.chain.robinhood.com', symbol: 'ETH', cg: 'ethereum' },
   // Gnosis Chain (gas in xDAI), Celo (gas in CELO) and Mode (OP Stack, gas in ETH): the chains' own public RPCs. Read
   // tools by default; execution needs LEEWAY_EXECUTION_CHAINS like every mainnet. Added so Leeway can run where agent
-  // benchmarks fork (docs/ONCHAINBENCH.md); public RPCs may not support eth_simulateV1, in which case contract calls
-  // need a human (LEEWAY_RPC_<CHAIN> points a chain at a node, or a fork, that does).
+  // benchmarks fork (docs/ONCHAINBENCH.md); public RPCs may not support eth_simulateV1, in which case every transaction
+  // needs a human, plain native transfers included (LEEWAY_RPC_<CHAIN> points a chain at a node, or a fork, that does).
   gnosis: { id: 100, rpc: 'https://rpc.gnosischain.com', symbol: 'xDAI', cg: 'xdai' },
   celo: { id: 42220, rpc: 'https://forno.celo.org', symbol: 'CELO', cg: 'celo' },
   mode: { id: 34443, rpc: 'https://mainnet.mode.network', symbol: 'ETH', cg: 'ethereum' },
