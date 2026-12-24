@@ -1,0 +1,219 @@
+// Check before you pay: paste an address, a payment link or a paid (x402) URL and get Leeway's own checks before paying.
+// Every verdict comes from the API (/app-api/check, community/crew/lib/miniapp/check.mjs), which runs leeway-mcp's checks;
+// this screen only shows them. Everything from the API or the user is set as textContent, never as HTML.
+import { hintOf, verdictWords, shareText, summarize, levelIcon, short, HISTORY_MAX, SAVED_MAX } from './model.js';
+import { drawShareCard } from './share.js';
+
+export const meta = { id: 'check', title: 'Check', icon: 'shield', order: 3, needs: ['auth'] };
+
+const SVG = {
+  shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6Z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  paste: '<rect x="7" y="4" width="10" height="4" rx="1.5"/><path d="M9 6H6.5A1.5 1.5 0 0 0 5 7.5v12A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-12A1.5 1.5 0 0 0 17.5 6H15"/>',
+  scan: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M4 12h16"/>',
+  share: '<path d="M12 3v12"/><path d="m7.5 7.5 4.5-4.5 4.5 4.5"/><path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13"/>',
+  save: '<path d="M6 4h12v16l-6-4-6 4Z"/>',
+  back: '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
+  clear: '<path d="m6 6 12 12M18 6 6 18"/>',
+};
+// static markup only (SVG below): a <template> parses <svg> into the SVG namespace, no namespace URL needed
+const svgOf = (box, inner, cls = '') => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="${box}" aria-hidden="true">${inner}</svg>`; const s = t.content.firstElementChild; if (cls) s.setAttribute('class', cls); return s; };
+const icon = (name, cls = '') => svgOf('0 0 24 24', SVG[name], cls);
+/** h('div.cls', {attr}, ...children): elements with text children only (strings become text nodes). */
+function h(tag, attrs, ...kids) {
+  const [name, ...cls] = tag.split('.');
+  const el = document.createElement(name || 'div');
+  if (cls.length) el.className = cls.join(' ');
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'on') for (const [ev, fn] of Object.entries(v)) el.addEventListener(ev, fn);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+
+const EXAMPLES = [
+  { label: 'OFAC-listed address', input: '0x7f367cc41522ce07553e823bf3be79a889debe1b' },
+  { label: 'USDC on Base', input: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' },
+  { label: 'Payment link', input: 'ethereum:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913@8453/transfer?address=0x7f367cc41522ce07553e823bf3be79a889debe1b&uint256=1000000' },
+];
+
+export function mount(root, ctx) {
+  const store = ctx.store;
+  const tg = ctx.tg || {};
+  const read = (k, d) => { try { const v = store?.get?.(k); return v == null ? d : (typeof v === 'string' ? JSON.parse(v) : v); } catch { return d; } };
+  const write = (k, v) => { try { store?.set?.(k, JSON.stringify(v)); } catch { /* storage full or off */ } };
+  let history = read('history', []);
+  let saved = read('saved', []);
+  let busy = false, last = null, alive = true;
+
+  root.classList.add('scr-check');
+  root.textContent = '';
+  const input = h('textarea.ck-in__field', { rows: 3, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', placeholder: '0x…, ethereum:… or https://…', 'aria-label': 'Address, payment link or paid URL', maxlength: 2048 });
+  const hint = h('span.ck-hint.mono', { 'aria-live': 'polite' });
+  const clearBtn = h('button.ck-iconbtn', { type: 'button', 'aria-label': 'Clear', hidden: true, on: { click: () => { input.value = ''; onInput(); input.focus(); } } }, icon('clear'));
+  const pasteBtn = h('button.ck-tool', { type: 'button', on: { click: paste } }, icon('paste'), h('span', {}, 'Paste'));
+  const scanBtn = h('button.ck-tool', { type: 'button', on: { click: scan } }, icon('scan'), h('span', {}, 'Scan QR'));
+  const go = h('button.btn.btn--gold.btn--block.ck-go', { type: 'button', on: { click: () => run(input.value) } }, icon('shield'), h('span', {}, 'Check'));
+  const examples = h('div.ck-ex', {}, h('span.ck-ex__k.mono', {}, 'Try'), EXAMPLES.map((x) => h('button.ck-chip', { type: 'button', on: { click: () => { input.value = x.input; onInput(); run(x.input); } } }, x.label)));
+  const form = h('section.ck-form', {},
+    h('header.bar', {}, h('div.brand', {}, svgSail(), h('span.mono', {}, 'Leeway')), h('span.chip.mono', {}, h('i'), h('span', {}, 'Free'))),
+    h('p.eyebrow.mono', {}, 'Free check · no wallet needed'),
+    h('h1.h-screen', {}, 'Check before you ', h('span.serif.gold', {}, 'pay.')),
+    h('p.lede', {}, 'Paste an address, a payment link or a paid URL. Leeway runs the checks it runs before its agents pay.'),
+    h('div.ck-in', {}, h('div.ck-in__top', {}, hint, clearBtn), input, h('div.ck-in__tools', {}, pasteBtn, scanBtn)),
+    go, examples);
+  const out = h('section.ck-out', { 'aria-live': 'polite' });
+  const hist = h('section.ck-hist');
+  root.append(form, out, hist);
+
+  function onInput() {
+    const k = hintOf(input.value);
+    hint.textContent = k.label;
+    hint.dataset.kind = k.kind;
+    clearBtn.hidden = !input.value;
+    go.disabled = k.kind === 'empty';
+  }
+  input.addEventListener('input', onInput);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(input.value); } });
+  onInput();
+
+  async function paste() {
+    tg.haptic?.('light');
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { text = ''; }
+    if (!text && window.Telegram?.WebApp?.readTextFromClipboard) text = await new Promise((ok) => { try { window.Telegram.WebApp.readTextFromClipboard((t) => ok(t || '')); } catch { ok(''); } });
+    if (text) { input.value = text.trim().slice(0, 2048); onInput(); run(input.value); } else input.focus();
+  }
+  const W = () => window.Telegram?.WebApp;
+  const canScan = () => typeof W()?.showScanQrPopup === 'function' && (!W().isVersionAtLeast || W().isVersionAtLeast('6.4'));
+  scanBtn.hidden = !canScan();
+  function scan() {
+    if (!canScan()) return;
+    tg.haptic?.('light');
+    try {
+      W().showScanQrPopup({ text: 'Scan an address, payment link or URL' }, (text) => {
+        const t = String(text ?? '').trim();
+        if (!hintOf(t).ok) return false; // keep scanning: not something we check
+        try { W().closeScanQrPopup(); } catch { /* closed */ }
+        input.value = t.slice(0, 2048); onInput(); run(input.value);
+        return true;
+      });
+    } catch { /* not available */ }
+  }
+
+  async function run(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text || busy) return;
+    const k = hintOf(text);
+    if (!k.ok) { showError({ message: 'Paste an address (0x…), a payment link (ethereum:…) or a paid URL (https://…).' }); return; }
+    busy = true; go.disabled = true; root.dataset.state = 'loading';
+    showLoading(k);
+    tg.haptic?.('medium');
+    try {
+      const r = await ctx.api('/app-api/check', { method: 'POST', body: { input: text, known: saved.map((s) => s.address).slice(0, SAVED_MAX) } });
+      if (!alive) return;
+      if (!r || r.ok === false) throw { code: r?.code ?? 'bad', message: r?.message ?? 'Something went wrong.' };
+      last = { input: text, r };
+      showResult(text, r);
+      history = [{ input: text, verdict: r.verdict, title: short(summarize(r).subject), at: Date.now() }, ...history.filter((x) => x.input !== text)].slice(0, HISTORY_MAX);
+      write('history', history); drawHistory();
+      tg.haptic?.(r.verdict === 'ok' ? 'success' : r.verdict === 'careful' ? 'warning' : 'error');
+    } catch (e) {
+      if (!alive) return;
+      showError(e);
+      tg.haptic?.('error');
+    } finally { busy = false; go.disabled = false; root.dataset.state = 'idle'; }
+  }
+
+  function showLoading(k) {
+    out.textContent = '';
+    const steps = k.kind === 'url' ? ['Asking the URL what it wants', 'Reading the payment options', 'Screening who gets paid', 'Applying default limits'] : ['Sanctions and malicious lists', 'Reputation (GoPlus Security)', 'Look-alike addresses', 'Wallet or contract, on 8 chains'];
+    out.append(h('div.ck-load', {}, h('div.ck-load__ring'), h('ul.ck-load__list', {}, steps.map((s, i) => { const li = h('li', {}, s); li.style.setProperty('--i', String(i)); return li; }))));
+    out.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }
+  function showError(e) {
+    out.textContent = '';
+    const msg = e?.status === 429 || e?.code === 'rate_limited' ? 'Too many checks. Please wait a moment.' : e?.code === 'auth_off' || e?.code === 'no_session' || e?.status === 401 ? 'Sign-in is not available right now. Open the app from @LeewayProBot and try again.' : String(e?.message || 'Something went wrong. Please try again.');
+    out.append(h('div.ck-err', { role: 'alert' }, h('b', {}, 'Could not check'), h('span', {}, msg)));
+  }
+
+  function showResult(text, r) {
+    out.textContent = '';
+    const s = summarize(r);
+    const w = verdictWords(r.verdict);
+    const card = h(`article.ck-card.ck-card--${r.verdict}`, {},
+      h('div.ck-card__glow'),
+      h('div.ck-card__head', {},
+        h('span.ck-stamp.mono', {}, w.stamp),
+        h('span.ck-card__kind.mono', {}, s.kindLabel)),
+      h('h2.ck-card__title', {}, w.headline),
+      h('p.ck-card__subject.mono', { title: s.full }, s.subject),
+      s.chips.length ? h('div.ck-card__chips', {}, s.chips.map((c) => h('span.ck-chip.ck-chip--static', {}, c))) : null,
+      h('ul.ck-reasons', {}, r.reasons.map(reasonRow)),
+      r.kind === 'x402' && r.x402?.options?.length ? optionsTable(r.x402) : null,
+      h('div.ck-card__actions', {},
+        h('button.btn.btn--ghost.ck-act', { type: 'button', on: { click: () => share(text, r) } }, icon('share'), h('span', {}, 'Share')),
+        s.saveable ? h('button.btn.btn--ghost.ck-act', { type: 'button', dataset: { save: '' }, on: { click: (ev) => save(s.saveable, ev.currentTarget) } }, icon('save'), h('span', {}, isSaved(s.saveable) ? 'Saved' : 'Save')) : null),
+      h('footer.ck-card__how', {}, howChecked(r)));
+    out.append(card);
+    requestAnimationFrame(() => card.classList.add('is-in'));
+    card.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }
+  function reasonRow(x) {
+    const li = h(`li.ck-r.ck-r--${x.level}`, {}, h('span.ck-r__ico', { 'aria-hidden': 'true' }, levelIcon(x.level)), h('div.ck-r__body', {}, h('b.ck-r__t', {}, x.title), h('span.ck-r__d', {}, x.detail),
+      Array.isArray(x.pair) && x.pair.length === 2 ? h('div.ck-r__pair', {}, h('code', {}, x.pair[0]), h('span.mono', {}, 'vs'), h('code', {}, x.pair[1])) : null,
+      x.engine?.length ? h('details.ck-r__engine', {}, h('summary.mono', {}, 'Leeway\'s words'), h('code', {}, x.engine.join('; '))) : null,
+      h('span.ck-r__src.mono', {}, x.source)));
+    return li;
+  }
+  function optionsTable(x) {
+    return h('div.ck-opts', {}, h('p.ck-opts__k.mono', {}, `What the 402 asks${x.x402Version ? ` · x402 v${x.x402Version}` : ''}`),
+      x.options.slice(0, 6).map((o, i) => h(`div.ck-opt${x.settles?.index === i ? '.is-paid' : ''}${o.payable ? '' : '.is-no'}`, {},
+        h('div.ck-opt__row', {}, h('b', {}, o.amountUsd != null ? `$${fmtAmount(o.amountUsd)} ${o.assetSymbol ?? ''}`.trim() : o.amountAtomic ? `${o.amountAtomic} units` : 'no amount'), h('span.mono', {}, [o.scheme, o.chain ?? o.network].filter(Boolean).join(' · '))),
+        h('div.ck-opt__row.ck-opt__to', {}, h('span', {}, 'to'), h('code', {}, o.payTo ?? '—')),
+        o.problem ? h('p.ck-opt__why', {}, o.problem) : x.settles?.index === i ? h('p.ck-opt__why.ck-opt__why--ok', {}, 'The option Leeway would pay') : null)));
+  }
+  function howChecked(r) {
+    const l = r.screening?.lists?.[0];
+    const parts = [l ? `${l.list} list dated ${l.date} (${l.count} addresses)` : 'Sanctions list unavailable', r.screening?.malicious ? `malicious-address list dated ${r.screening.malicious.date}` : null, 'GoPlus Security', 'leeway-mcp look-alike rule (4 + 4 hex characters)'];
+    return [h('span.mono', {}, 'How Leeway checked'), h('span', {}, `${parts.filter(Boolean).join(' · ')}. Checked ${new Date(r.checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.`)];
+  }
+  const isSaved = (a) => saved.some((x) => x.address === a);
+  function save(address, btn) {
+    if (isSaved(address)) { saved = saved.filter((x) => x.address !== address); btn.lastChild.textContent = 'Save'; }
+    else { saved = [{ address, at: Date.now() }, ...saved].slice(0, SAVED_MAX); btn.lastChild.textContent = 'Saved'; ctx.toast?.('Saved. Look-alikes of it will be flagged.'); }
+    write('saved', saved); tg.haptic?.('select'); drawHistory();
+  }
+  async function share(text, r) {
+    tg.haptic?.('light');
+    const msg = shareText(r);
+    const url = 'https://leeway.icu/app/';
+    try {
+      const png = await drawShareCard(r, { ...summarize(r), subject: short(summarize(r).subject) }, verdictWords(r.verdict));
+      const file = png && typeof File === 'function' ? new File([png], 'leeway-check.png', { type: 'image/png' }) : null;
+      if (file && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], text: `${msg} ${url}` }); return; }
+    } catch (e) { if (e?.name === 'AbortError') return; }
+    if (tg.share) { await tg.share({ text: msg, url }); return; }
+    if (W()?.openTelegramLink) { W().openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(msg)}`); return; }
+    try { await navigator.clipboard.writeText(`${msg} ${url}`); ctx.toast?.('Copied'); } catch { /* nothing */ }
+  }
+
+  function drawHistory() {
+    hist.textContent = '';
+    if (saved.length) {
+      hist.append(h('p.ck-hist__k.mono', {}, `Saved addresses · ${saved.length}`), h('p.ck-hist__note', {}, 'Leeway flags any address that starts and ends like one of these.'),
+        h('div.ck-saved', {}, saved.slice(0, 8).map((s) => h('button.ck-chip', { type: 'button', on: { click: () => { input.value = s.address; onInput(); run(s.address); } } }, short(s.address)))));
+    }
+    if (!history.length) return;
+    hist.append(h('p.ck-hist__k.mono', {}, 'Recent checks'), h('ul.ck-hist__list', {}, history.map((x) => h('li', {}, h('button.ck-hrow', { type: 'button', on: { click: () => { input.value = x.input; onInput(); run(x.input); } } },
+      h(`span.ck-dot.ck-dot--${x.verdict}`), h('span.ck-hrow__t', {}, x.title), h('span.ck-hrow__v.mono', {}, verdictWords(x.verdict).stamp))))));
+  }
+  drawHistory();
+
+  return { unmount() { alive = false; root.textContent = ''; root.classList.remove('scr-check'); }, run, enter() { input.focus({ preventScroll: true }); } };
+}
+
+const fmtAmount = (n) => (n >= 1 ? n.toFixed(2).replace(/\.00$/, '') : String(Number(n.toFixed(6))));
+function svgSail() { return svgOf('0 0 40 40', '<use href="#sail"/>'); }
