@@ -53,6 +53,7 @@ import { RETENTION_EVERY_MS, openStore } from './lib/store.mjs';
 import { createWatchEngine } from './lib/watch/engine.mjs';
 import { createMiniAppApi, isMiniAppPath } from './lib/miniapp/index.mjs';
 import { createCheckModule } from './lib/miniapp/check.mjs';
+import { createDailyRoutes } from './lib/miniapp/daily.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 import { tr } from '../probot/i18n.mjs';
 import { RELAY_PREFIX as CONSOLE_PREFIX, createConsoleRelay } from './lib/miniapp/console-relay.mjs';
@@ -415,9 +416,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // Mini App API (/app-api/*, lib/miniapp): off (503) until CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are both set
   // Mini App "Check before you pay" (lib/miniapp/check.mjs) is a module behind the same sign-in, origin and body checks;
   // linked Crew Pass wallets are compared for look-alikes only, never returned
+  // Daily Break leaderboard: replays each run through site/app/screens/daily/model.js from this checkout (503 daily_off without it)
+  const daily = createDailyRoutes({ file: path.join(env.dataDir, 'daily.json'), secret: process.env.CREW_MINIAPP_SESSION_SECRET || '', log: (m) => log(`daily: ${m}`) });
   const walletsFor = (sub) => { const m = store.getMemberByTg(sub); return m ? store.walletsOf(m.id).map((w) => w.address) : []; };
   const miniapp = createMiniAppApi({ store, cfg, linker, botToken: env.botToken, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', launched, ownerId: env.ownerId, watch, alertsOn: !!alerts, publicUrl: env.publicUrl, log: (m) => log(`app-api: ${m}`), allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies,
-    modules: { check: createCheckModule({ walletsFor, log: (m) => log(`check: ${m}`) }) } });
+    modules: {
+      check: createCheckModule({ walletsFor, log: (m) => log(`check: ${m}`) }),
+      daily,
+    } });
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
   // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:
   // CREW_BOT_TOKEN + CREW_MINIAPP_SESSION_SECRET); without it the relay stays off (fail closed, 404).
@@ -492,6 +498,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
   }
-  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); miniapp.close(); consoleRelay?.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); miniapp.close(); try { daily.flush(); } catch { /* best effort */ } consoleRelay?.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

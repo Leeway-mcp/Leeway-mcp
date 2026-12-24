@@ -96,13 +96,18 @@ export const TEAM_WALLET_FILE = 'community/probot/buys.mjs';
 export const teamWalletOf = (js) => String(js ?? '').match(/export const DEPLOYER = '(0x[0-9a-fA-F]{40})'/)?.[1]?.toLowerCase() ?? null;
 export const TEAM_CLAIM = /\bteam(?:'s)? wallet\b/i;
 
+/** Server code bundled for the browser by site/app/engine/build.mjs, and the script itself (owner-approved 2026-12-24). */
+export const ENGINE_GENERATED = Object.freeze(['site/app/engine/leeway-engine.js', 'site/app/engine/build.mjs']);
+
 /** Rows [name, ok, extra]. */
 export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, siteBurnsJs, dataJs, gameJs = null, teamWallet = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), ok ? '' : extra]);
   if (!files.length) { add('mini app: site/app/ not present (nothing to check)', true); return rows; }
-  // tests (core/test/, screens/<name>/test/) are not app text: they name fake hosts and test-only words
-  const shipped = files.filter((f) => !/^site\/app\/(?:[^/]+\/)*test\//.test(f.rel));
+  // tests (core/test/, screens/<name>/test/) are not app text: they name fake hosts and test-only words. The generated
+  // engine bundle (server/src verbatim) and its Node build script are not app text either: `build.mjs --check` and the
+  // parity test guard them instead (ENGINE_GENERATED)
+  const shipped = files.filter((f) => !/^site\/app\/(?:[^/]+\/)*test\//.test(f.rel) && !ENGINE_GENERATED.includes(f.rel));
 
   // the ledger is read, never copied
   const reads = /site\('token\/burns\.json'\)/.test(dataJs ?? '');
