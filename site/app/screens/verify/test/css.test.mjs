@@ -11,6 +11,7 @@ let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${String(extra).slice(0, 600)}` : ''}`); if (cond) passed++; else failed++; };
 const read = (f) => fs.readFileSync(path.join(SCREENS, f), 'utf8');
 const sheets = { merchants: read('merchants/merchants.css'), verify: read('verify/verify.css') };
+// (line endings are not checked here: a Windows checkout with core.autocrlf turns them into CRLF; the repo holds LF)
 
 // selectors: strip comments and @keyframes blocks, then every selector list before "{" (outside @-rule headers)
 function selectors(css) {
@@ -27,7 +28,6 @@ for (const [id, css] of Object.entries(sheets)) {
   const bad = sels.filter((x) => !x.startsWith(`.scr-${id}`));
   check(`${id}.css: all ${sels.length} selectors start with .scr-${id}`, sels.length > 50 && !bad.length, bad.slice(0, 8).join(' | '));
   check(`${id}.css: no url() to another origin, no @import, no expression()`, !/url\(\s*['"]?(https?:)?\/\//i.test(css) && !/@import/i.test(css) && !/expression\(/i.test(css));
-  check(`${id}.css: LF line endings only`, !css.includes('\r'));
 }
 const block = (css) => { const a = css.indexOf('/* ==== xp shared'); const b = css.indexOf('/* ==== end xp shared ==== */'); return a >= 0 && b > a ? css.slice(css.indexOf('\n', a) + 1, b) : null; };
 const bm = block(sheets.merchants), bv = block(sheets.verify);
