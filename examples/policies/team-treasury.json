@@ -4,7 +4,7 @@
   "rules": [
     {
       "name": "stablecoins-only",
-      "description": "Treasury payments move USDC or USDT; native coins and volatile tokens are refused",
+      "description": "Treasury payments move stablecoins: the native coin, ETH, WETH, WBTC and cbBTC are refused by name. Any other token is not: add it here, or use a version 2 file with asset not_in the addresses of the stablecoins you pay with",
       "when": { "action": "transfer", "asset": ["native", "eth", "weth", "wbtc", "cbbtc"] },
       "effect": "deny"
     },

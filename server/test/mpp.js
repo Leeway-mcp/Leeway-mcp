@@ -466,6 +466,17 @@ check('merchant withholds settlement: the first signing is paid content, settlem
 before = seen.length;
 r = await payX402(ctx, { url: 'https://keep.example/x', fetchImpl: keepFetch });
 check('the same unsettled challenge is not signed again while its authorization is valid (re-sign guard), nothing charged', r.status === 'blocked' && /already signed at .* and the merchant has not settled it/.test(r.reason) && seen.length === before && spentBy('keep.example') === spentKeep + 0.25, why(r));
+// the same challenge id re-issued by the same merchant with another request (a usdc nonce binds the request, so the nonce
+// changes): still the same challenge, not signed again while the first authorization can settle (Round 1 report 09)
+const reissueFetch = (amount) => async (input, init = {}) => new Response('{}', { status: 402, headers: [['WWW-Authenticate', challenge({ amount, id: 'reissued-id-1' })]] });
+r = await payX402(ctx, { url: 'https://reissue.example/x', fetchImpl: reissueFetch('50000') });
+check('re-issued challenge id: the first signing is recorded (the merchant answers 402 and withholds settlement)', r.status === 'payment_failed' && lastEntry().challengeId === 'reissued-id-1' && lastEntry().settlement === 'unconfirmed', why(r));
+before = seen.length;
+const spentReissue = spentBy('reissue.example');
+r = await payX402(ctx, { url: 'https://reissue.example/x', fetchImpl: reissueFetch('50001') });
+check('the same challenge id with a changed request is not signed again while the first authorization is valid, nothing charged', r.status === 'blocked' && /already signed at .* and the merchant has not settled it/.test(r.reason) && spentBy('reissue.example') === spentReissue, why(r));
+for (const [i, n] of ['cd', 'ef'].entries()) record({ valueUsd: 0.05 + i / 100, counterparty: 'reid.example', memo: 'mpp usdc reid.example test', meta: { tool: 'mpp', chain: 'polygon-amoy', asset: 'USDC', method: 'usdc', challengeId: 'same-id', nonce: '0x' + n.repeat(32), validUntil: 1, settlement: 'unconfirmed' } });
+check('radar: re_signed_nonce fires on two spends with the same (chain, merchant, challenge id) and different nonces', detect({ hours: 1 }).some((a) => a.rule === 're_signed_nonce' && /reid\.example/.test(a.detail) && a.evidenceCount === 2), JSON.stringify(detect({ hours: 1 }).map((a) => a.rule)));
 const dupNonce = '0x' + 'ab'.repeat(32);
 for (let i = 0; i < 2; i++) record({ valueUsd: 0.05, counterparty: 'dup.example', memo: 'mpp usdc dup.example test', meta: { tool: 'mpp', chain: 'polygon-amoy', asset: 'USDC', method: 'usdc', nonce: dupNonce, validUntil: 1, settlement: 'unconfirmed' } });
 check('radar: re_signed_nonce fires on two spends with the same (chain, nonce)', detect({ hours: 1 }).some((a) => a.rule === 're_signed_nonce' && a.severity === 'warn' && /dup\.example/.test(a.detail) && a.evidenceCount === 2), JSON.stringify(detect({ hours: 1 }).map((a) => a.rule)));

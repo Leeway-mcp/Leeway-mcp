@@ -221,7 +221,7 @@ leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver rev
   grants are off on that server" and exits 1. Without a team server they act on this machine's own store and need
   `LEEWAY_TEAM_GRANTS=preview` here: otherwise they refuse with "distributed-team grants are off on this machine
   (LEEWAY_TEAM_GRANTS=preview)" and write nothing. `leeway-mcp --help` and `grant --help` list them only with the flag
-  set. A reverse proxy in front of the server must pass the `Host` header through (the signature covers it).
+  set. A reverse proxy in front of the server must pass the `Host` header through (the signature covers it). Set `LEEWAY_TEAM_HOST` in the server's environment to the host (or `host:port`) approvers use, the one in their `team join --server` (since 1.9.1): the server then also refuses a request signed for any other host, and `doctor` shows a `! team host` row while it is unset on a listener that is not this machine.
 - **Notifications.** With a channel configured on the server ([APPROVAL_CHANNELS.md](APPROVAL_CHANNELS.md):
   Telegram chat, Slack, Discord, email, webhook), the team hears when a grant or session is proposed, created (quorum
   met), withdrawn, denied, and revoked or ended, once per event: who proposed, the exact terms (amount, counterparty or

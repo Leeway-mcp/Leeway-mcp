@@ -2,6 +2,21 @@
 
 ## Server
 
+### 1.9.1 (unreleased)
+
+Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports still open after 1.9.0. Each has a private GitHub security advisory; the details are published there after the release. Credits are GitHub handles.
+
+- Fixed an issue in how MPP challenges are matched before signing again (GHSA-f94x-36vh-49ch, namilaze-gif).
+- Fixed an issue in how the Leeway Verified verifier reads document fields (GHSA-83p3-m7rh-58fw, Radz91).
+- Fixed an issue in how the Leeway Verified verifier checks and prints key fingerprints (GHSA-m6m4-26vc-w8v3, Radz91).
+- Fixed an issue in how Leeway Guard's badge check handles pages that link more than one agent profile (GHSA-gpfr-qcwx-pqfv, Radz91).
+- Fixed an issue in how paid MCP servers are identified for pay-to and price pins (preview; GHSA-c5gq-6q8c-p2f9, Radenlingga).
+- Clarified what the stablecoins-only rule of the team-treasury example policy refuses (GHSA-jfrx-43hh-pp6x, Radz91).
+- Fixed an issue in how the approver CLI talks to team servers older than 1.0.2; such a server is now refused with a request to update it (GHSA-cxh3-g943-3443, Radenlingga).
+- Deprecated: team servers still accept version 1 approver request signatures in this release, log a warning for each approver that uses one and show it in `doctor`; from 1.10 they are refused (update leeway-mcp on every approver's machine; GHSA-cxh3-g943-3443, Radenlingga).
+- Added `LEEWAY_TEAM_HOST` (team server environment only): the host approvers use; when set, the server checks approver request signatures against it, and `doctor` warns while it is unset on a listener that is not this machine (GHSA-59vv-2cfp-vv5h, Radenlingga).
+- Added the example policy `examples/policies/team-treasury-stablecoins.json` (version 2): the team treasury that moves only the listed USDC and USDT contracts, on Base or Ethereum (GHSA-jfrx-43hh-pp6x, Radz91).
+
 ### 1.9.0 · The owner is a person (2026-12-24)
 
 Release notes: [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md). 1.9.0 is the first npm release after 1.5.x: it carries the work prepared as 1.6.0, 1.7.0 and 1.8.0 (never published on their own) and adds the owner-first setup, the stop switch, watch, agent self-stop, the circuit breaker, the allowance watchdog and alerts, the OS keystore, `isolate`, `try --gateway` and the on-chain receipts page (sections below). New settings default to off; the default tool list is unchanged (36 tools). Leeway still cannot tell a person from an agent with a shell: the owner key belongs to whoever creates and pins it first. This release makes going first one command and limits a key that appears later with nothing to confirm it.

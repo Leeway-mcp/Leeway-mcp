@@ -85,7 +85,8 @@ const enc = (s) => new TextEncoder().encode(s);
 export const signingBytes = (payload) => enc(signingContext(payload?.type, payload?.version) + canonicalize(payload));
 
 export function b64decode(s) {
-  const str = String(s ?? '');
+  if (typeof s !== 'string') throw new Error('not canonical base64');
+  const str = s;
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(str) || str.length % 4 !== 0) throw new Error('not canonical base64');
   const bin = atob(str);
   const out = new Uint8Array(bin.length);
@@ -95,7 +96,7 @@ export function b64decode(s) {
 const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 /** SHA-256 of the SPKI DER as colon-separated upper-case hex (the format of `leeway-mcp owner-key show`). */
 export const fingerprintFromHex = (hex) => hex.toUpperCase().match(/../g).join(':');
-const normFingerprint = (s) => String(s ?? '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+const normFingerprint = (s) => (typeof s === 'string' ? s : '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
 
 /**
  * verifyEd25519 and sha256Hex over WebCrypto (browsers; Node has it too, test/verified.js runs the verifier on it).
@@ -129,6 +130,9 @@ const isAddr = (s) => isHex(s, 40);
 const isHexBytes = (s) => typeof s === 'string' && s.length % 2 === 0 && /^0x[0-9a-fA-F]*$/.test(s);
 const isDec = (s) => typeof s === 'string' && /^(0|[1-9]\d{0,77})$/.test(s);
 const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
+// a document field read as text: anything but a string reads as '' (String() of an object whose toString is not a
+// function throws, and the verifier never throws for a bad document)
+const strOf = (x) => (typeof x === 'string' ? x : '');
 const isShort = (s, n = 64) => typeof s === 'string' && s.length > 0 && s.length <= n && !/[\u0000-\u001f]/.test(s);
 // Bounds on untrusted strings and lists (spec section 7): nothing a document carries can make a report or a page large.
 export const MAX_AGENT_ID = 32, MAX_PUBLIC_KEY_B64 = 60, MAX_FINGERPRINT = 95, MAX_SIGNATURE_B64 = 88, MAX_LIST = 256, MAX_LIST_ITEM = 200, MAX_SUMMARY_LINES = 1024;
@@ -152,7 +156,10 @@ function envelopeErrors(env, what) {
   return { e, stop: false };
 }
 /** Every key block ({alg, public_key, fingerprint}) is bounded: an Ed25519 SPKI DER is 44 bytes = 60 base64 characters, a fingerprint 95. */
-const keyBlockErrors = (k, what) => (!isObj(k) || k.alg !== 'Ed25519' || typeof k.public_key !== 'string' || k.public_key.length > MAX_PUBLIC_KEY_B64 || typeof k.fingerprint !== 'string' || k.fingerprint.length > MAX_FINGERPRINT ? [`${what} must be {alg: "Ed25519", public_key (at most ${MAX_PUBLIC_KEY_B64} characters), fingerprint (at most ${MAX_FINGERPRINT})}`] : []);
+// a fingerprint as Leeway writes it (hex pairs and colons): normFingerprint drops every other character before comparing,
+// and a fingerprint is printed in the verifier's report, so nothing else is accepted
+const isFingerprint = (s) => typeof s === 'string' && s.length > 0 && s.length <= MAX_FINGERPRINT && /^[0-9A-Fa-f:]+$/.test(s);
+const keyBlockErrors = (k, what) => (!isObj(k) || k.alg !== 'Ed25519' || typeof k.public_key !== 'string' || k.public_key.length > MAX_PUBLIC_KEY_B64 || !isFingerprint(k.fingerprint) ? [`${what} must be {alg: "Ed25519", public_key (at most ${MAX_PUBLIC_KEY_B64} characters), fingerprint (hex and colons, at most ${MAX_FINGERPRINT})}`] : []);
 const isShortList = (xs, n = MAX_LIST, len = MAX_LIST_ITEM) => Array.isArray(xs) && xs.length <= n && xs.every((x) => typeof x === 'string' && x.length <= len);
 const issuerErrors = (iss, roles = null) => {
   const bad = keyBlockErrors(iss, 'issuer');
@@ -185,7 +192,7 @@ export function shapeErrors(env) {
   e.push(...issuerErrors(p.issuer, p.version >= 1 ? ['owner'] : null));
   if (!isObj(p.subject) || !isAgentId(p.subject.agent_id) || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push(`subject must have agent_id (at most ${MAX_AGENT_ID} characters: letters, digits, _ . -) and mode (single-agent | multi-agent)`);
   else {
-    if (p.subject.wallet_commitments != null && (!Array.isArray(p.subject.wallet_commitments) || p.subject.wallet_commitments.length > MAX_LIST || p.subject.wallet_commitments.some((c) => !/^sha256:[0-9a-f]{64}$/.test(String(c))))) e.push(`subject.wallet_commitments must be at most ${MAX_LIST} sha256:<hex> strings`);
+    if (p.subject.wallet_commitments != null && (!Array.isArray(p.subject.wallet_commitments) || p.subject.wallet_commitments.length > MAX_LIST || p.subject.wallet_commitments.some((c) => !/^sha256:[0-9a-f]{64}$/.test(strOf(c))))) e.push(`subject.wallet_commitments must be at most ${MAX_LIST} sha256:<hex> strings`);
     if (p.subject.wallets != null && (!Array.isArray(p.subject.wallets) || p.subject.wallets.length > MAX_LIST || p.subject.wallets.some((w) => !isAddr(w)))) e.push(`subject.wallets must be at most ${MAX_LIST} 0x addresses`);
     if (p.subject.shared_wallet != null && typeof p.subject.shared_wallet !== 'boolean') e.push('subject.shared_wallet must be true or false');
   }
@@ -207,9 +214,9 @@ export function shapeErrors(env) {
     const b = p.lists.counterparty_budgets_usd;
     if (b != null && (!isObj(b) || Object.keys(b).length > MAX_LIST || Object.entries(b).some(([k, v]) => k.length > MAX_LIST_ITEM || !isUsd(v)))) e.push(`lists.counterparty_budgets_usd must map at most ${MAX_LIST} short names to USD amounts`);
   }
-  if (p.policy_file != null && (!isObj(p.policy_file) || !/^[0-9a-f]{64}$/.test(String(p.policy_file.sha256)) || !isInt(p.policy_file.rules))) e.push('policy_file must be null or {sha256, rules, ...}');
+  if (p.policy_file != null && (!isObj(p.policy_file) || !isHex64(p.policy_file.sha256) || !isInt(p.policy_file.rules))) e.push('policy_file must be null or {sha256, rules, ...}');
   else if (p.policy_file?.summary != null && !isShortList(p.policy_file.summary, MAX_SUMMARY_LINES)) e.push(`policy_file.summary must be at most ${MAX_SUMMARY_LINES} lines of at most ${MAX_LIST_ITEM} characters`);
-  if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !/^[0-9a-f]{64}$/.test(String(p.ledger.head))) e.push('ledger must be {seq, head}');
+  if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !isHex64(p.ledger.head)) e.push('ledger must be {seq, head}');
   if (p.onchain != null) e.push(...onchainShapeErrors(p.onchain));
   if (!Array.isArray(p.disclosed) || p.disclosed.some((d) => !DISCLOSE_OPTIONS.includes(d))) e.push(`disclosed must list only ${DISCLOSE_OPTIONS.join(', ')}`);
   if (env.disclosures != null && !isObj(env.disclosures)) e.push('disclosures must be an object');
@@ -300,7 +307,7 @@ export async function verifyLedgerExport(input, { seq, head }, sha256Hex, statem
   if (entries.length < seq) return { ok: false, detail: `the export has ${entries.length} entries; the statement names entry ${seq}`, entries: entries.length };
   if (entries.length > seq && statement) {
     const r = entries[seq];
-    if (r?.kind !== 'verified_issued' || r.statement !== statement.id || r.statementHash !== statement.hash) return { ok: false, detail: `entry ${seq + 1} is not this statement's verified_issued record (${r?.kind ?? 'a spend'}${r?.statement ? ` of ${String(r.statement).slice(0, 24)}` : ''}): the export continues another history after the attested head`, entries: entries.length };
+    if (r?.kind !== 'verified_issued' || r.statement !== statement.id || r.statementHash !== statement.hash) return { ok: false, detail: `entry ${seq + 1} is not this statement's verified_issued record (${r?.kind ?? 'a spend'}${r?.statement ? ` of ${strOf(r.statement).slice(0, 24)}` : ''}): the export continues another history after the attested head`, entries: entries.length };
   }
   const tail = entries.length > seq ? ` (entry ${seq + 1} records this statement; ${entries.length - seq} later entries chain correctly)` : '';
   return { ok: true, detail: seq === 0 && entries.length === 0 ? 'the statement was issued on an empty ledger' : `hash chain intact; entry ${seq} matches the statement${tail}`, entries: entries.length };
@@ -340,7 +347,7 @@ export function keysShapeErrors(env) {
   for (const k of Object.keys(p)) if (!known.includes(k)) e.push(`unknown payload field "${k}" (not in key documents v${KEYS_VERSION})`);
   if (p.type !== KEYS_TYPE) e.push(`type must be "${KEYS_TYPE}"`);
   if (p.version !== KEYS_VERSION) e.push(`version must be ${KEYS_VERSION}`);
-  if (p.id != null && !/^lk_[0-9a-f]{16}$/.test(String(p.id))) e.push('id must be lk_ followed by 16 hex characters');
+  if (p.id != null && !/^lk_[0-9a-f]{16}$/.test(strOf(p.id))) e.push('id must be lk_ followed by 16 hex characters');
   if (!isIso(p.issued_at)) e.push('issued_at must be an ISO 8601 UTC time');
   e.push(...keyBlockErrors(p.owner, 'owner'));
   if (!Array.isArray(p.keys) || !p.keys.length || p.keys.length > 32) e.push('keys must list 1 to 32 keys');
@@ -351,7 +358,7 @@ export function keysShapeErrors(env) {
     const seen = new Set();
     for (const k of p.keys) { if (isObj(k) && typeof k.public_key === 'string') { if (seen.has(k.public_key)) e.push('keys lists one public key twice'); seen.add(k.public_key); } }
   }
-  if (!Array.isArray(p.revoked) || p.revoked.length > 64 || p.revoked.some((r) => !isObj(r) || typeof r.fingerprint !== 'string' || normFingerprint(r.fingerprint).length !== 64 || !isIso(r.revoked_at) || (r.reason != null && !isShort(r.reason, 160)))) e.push('revoked must be a list (at most 64) of {fingerprint (a SHA-256 fingerprint, 64 hex), revoked_at, reason?}');
+  if (!Array.isArray(p.revoked) || p.revoked.length > 64 || p.revoked.some((r) => !isObj(r) || !isFingerprint(r.fingerprint) || normFingerprint(r.fingerprint).length !== 64 || !isIso(r.revoked_at) || (r.reason != null && !isShort(r.reason, 160)))) e.push('revoked must be a list (at most 64) of {fingerprint (a SHA-256 fingerprint, 64 hex), revoked_at, reason?}');
   if (p.publish != null && !isHttps(p.publish)) e.push('publish must be the https URL the document is published at');
   if (env.disclosures != null) e.push('a key document has no disclosures');
   return e;
@@ -550,7 +557,7 @@ export function attestationShapeErrors(env) {
   else {
     if (P.file != null && (!isObj(P.file) || typeof P.file.sha256 !== 'string' || !/^[0-9a-f]{16}([0-9a-f]{48})?$/.test(P.file.sha256) || !Array.isArray(P.file.matched) || P.file.matched.length > 32 || P.file.matched.some((r) => !isShort(r, 120)))) e.push('policy.file must be null or {sha256 (16 or 64 hex), matched: [rule names]}');
     if (P.env_digest != null && !isHex64(P.env_digest)) e.push('policy.env_digest must be null or a sha256 hex');
-    if (P.statement != null && (!isObj(P.statement) || !/^lv_[0-9a-f]{16}$/.test(String(P.statement.id)) || !isHex64(P.statement.hash) || !isInt(P.statement.seq))) e.push('policy.statement must be null or {id, hash, seq}');
+    if (P.statement != null && (!isObj(P.statement) || !/^lv_[0-9a-f]{16}$/.test(strOf(P.statement.id)) || !isHex64(P.statement.hash) || !isInt(P.statement.seq))) e.push('policy.statement must be null or {id, hash, seq}');
   }
   const D = p.decision;
   if (!isObj(D) || !DECISION_PATHS.includes(D.path)) e.push(`decision.path must be one of ${DECISION_PATHS.join(', ')}`);
@@ -562,14 +569,14 @@ export function attestationShapeErrors(env) {
       else if (A.team != null) {
         const T = A.team;
         if (!isObj(T) || !Array.isArray(T.quorum) || T.quorum.length > 32 || T.quorum.some((q) => !isShort(q, 120)) || !isInt(T.required) || !isInt(T.approved) || !Array.isArray(T.votes) || T.votes.length > 32
-          || T.votes.some((v) => !isObj(v) || !isShort(v.approver, 32) || (v.fingerprint != null && !isShort(v.fingerprint, 95)) || !['key', 'telegram'].includes(v.via) || !['approve', 'deny'].includes(v.decision))) e.push('decision.approval.team must be {quorum, required, approved, votes: [{approver, fingerprint, via, decision}]}');
+          || T.votes.some((v) => !isObj(v) || !isShort(v.approver, 32) || (v.fingerprint != null && !isFingerprint(v.fingerprint)) || !['key', 'telegram'].includes(v.via) || !['approve', 'deny'].includes(v.decision))) e.push('decision.approval.team must be {quorum, required, approved, votes: [{approver, fingerprint, via, decision}]}');
       }
     }
     if (D.path === 'approval' && !isObj(D.approval)) e.push('decision.path approval needs decision.approval');
     for (const k of ['grant', 'session', 'mandate']) if (D.path === k && !D[k]) e.push(`decision.path ${k} needs decision.${k}`);
   }
   if (p.simulation != null && (!isObj(p.simulation) || !isHex64(p.simulation.sha256) || !isShort(p.simulation.verdict, 32))) e.push('simulation must be null or {sha256, verdict}');
-  if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !isHex64(String(p.ledger.head))) e.push('ledger must be {seq, head}');
+  if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !isHex64(p.ledger.head)) e.push('ledger must be {seq, head}');
   if (!Array.isArray(p.disclosed) || p.disclosed.some((d) => !ATTEST_DISCLOSE_OPTIONS.includes(d))) e.push(`disclosed must list only ${ATTEST_DISCLOSE_OPTIONS.join(', ')}`);
   if (env.disclosures != null) e.push('an attestation has no disclosures');
   return e;
@@ -577,7 +584,7 @@ export function attestationShapeErrors(env) {
 
 /** The decision channel category, from the ledger's `by` of an approval_decided entry (never a username or chat id). */
 export function channelOf(by) {
-  const s = String(by ?? '');
+  const s = strOf(by);
   if (!s) return 'unrecorded';
   if (s === 'cli') return 'owner-cli';
   if (s.startsWith('cli:')) return 'approver-key-cli';
@@ -615,7 +622,7 @@ export function approvalEvidenceDiffs(before, approvalId, A) {
   if (votes.length !== T.votes.length) d.push(`the export holds ${votes.length} vote(s) for ${approvalId}, the attestation lists ${T.votes.length}`);
   else for (const [i, v] of votes.entries()) {
     const w = T.votes[i];
-    if (String(v.approver) !== w.approver || (v.via === 'telegram' ? 'telegram' : 'key') !== w.via || (v.decision === 'approve' ? 'approve' : 'deny') !== w.decision) d.push(`vote ${i + 1} differs from the approval_vote record (${v.approver} ${v.decision} via ${v.via})`);
+    if (strOf(v.approver) !== w.approver || (v.via === 'telegram' ? 'telegram' : 'key') !== w.via || (v.decision === 'approve' ? 'approve' : 'deny') !== w.decision) d.push(`vote ${i + 1} differs from the approval_vote record (${v.approver} ${v.decision} via ${v.via})`);
   }
   if (!d.length && votes.filter((v) => v.decision === 'approve').length !== T.approved) d.push('team.approved differs from the approving votes in the export');
   return d;
@@ -693,7 +700,7 @@ export async function verifyAttestation(env, o = {}) {
       const diffs = [];
       if (!le) diffs.push(`the export has no entry #${E.seq}`);
       else {
-        if (le.hash !== E.hash) diffs.push(`entry #${E.seq} has hash ${String(le.hash).slice(0, 12)}…, the attestation says ${E.hash.slice(0, 12)}…`);
+        if (le.hash !== E.hash) diffs.push(`entry #${E.seq} has hash ${strOf(le.hash).slice(0, 12)}…, the attestation says ${E.hash.slice(0, 12)}…`);
         if (typeof le.valueUsd !== 'number' || (le.kind && le.kind !== 'mandate_used')) diffs.push(`entry #${E.seq} is not a spend (${le.kind ?? 'no kind'})`);
         else {
           if (Math.abs(le.valueUsd - E.value_usd) > 1e-9) diffs.push('value_usd differs from the entry');
@@ -758,6 +765,12 @@ export async function verifyAttestation(env, o = {}) {
 
 /** Verifies any Leeway Verified document by its payload.type. */
 export async function verifyDocument(env, o = {}) {
+  try { return await verifyByType(env, o); } catch (e) {
+    // a check that throws is a bug, never a verdict: the document is reported invalid, not "valid", and the caller gets no exception
+    return { ok: false, verdict: 'invalid', checks: [{ id: 'format', status: 'fail', detail: `could not check this document (${e instanceof Error ? e.name : 'error'}): treated as invalid` }], summary: null, payload: null, signed: false, kind: 'unknown' };
+  }
+}
+async function verifyByType(env, o) {
   const t = env?.payload?.type;
   if (t === ATTESTATION_TYPE) return verifyAttestation(env, o);
   if (t === KEYS_TYPE) return verifyKeyDocument(env, o);
@@ -839,8 +852,8 @@ export async function verifyStatement(env, o = {}) {
     const w = String(o.wallet).toLowerCase();
     if (p.subject.wallets?.some((x) => x.toLowerCase() === w)) add('wallet', 'pass', `${o.wallet} is a disclosed wallet of this agent`);
     else {
-      const salt = o.walletSalt ?? env.disclosures?.wallets?.find((d) => String(d?.address).toLowerCase() === w)?.salt;
-      const c = salt ? await walletCommitment(w, salt, o.sha256Hex) : null;
+      const salt = o.walletSalt ?? env.disclosures?.wallets?.find((d) => strOf(d?.address).toLowerCase() === w)?.salt;
+      const c = typeof salt === 'string' && salt ? await walletCommitment(w, salt, o.sha256Hex) : null;
       if (c && p.subject.wallet_commitments?.includes(c)) add('wallet', 'pass', `${o.wallet} opens one of the signed wallet commitments`);
       else add('wallet', 'fail', `${o.wallet} is not bound to this statement${salt ? '' : ' (no disclosure for it)'}: the statement may belong to another agent`);
     }

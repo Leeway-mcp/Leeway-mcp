@@ -228,8 +228,10 @@ function writePins(p) {
   fs.writeFileSync(tmp, JSON.stringify(p), { mode: 0o600, flag: 'wx' }); // exclusive: never through a planted file
   try { fs.renameSync(tmp, f); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* gone */ } throw e; }
 }
-// one server = host:port as the WHATWG parser writes it (lower case, punycode, default port dropped), whatever the path
-const serverKey = (scope, serverUrl) => `${scope}|${new URL(serverUrl).host}`;
+// one server = host:port as the WHATWG parser writes it (lower case, punycode, default port dropped), whatever the path,
+// without a trailing dot: "host." is the same DNS name as "host" (as normCounterparty has it), so it shares the pins and the lock
+const hostKey = (serverUrl) => { const u = new URL(serverUrl), h = u.hostname.replace(/\.+$/, ''); return u.port ? `${h}:${u.port}` : h; };
+const serverKey = (scope, serverUrl) => `${scope}|${hostKey(serverUrl)}`;
 const priceKey = (scope, serverUrl, tool, chain, asset) => `${serverKey(scope, serverUrl)}|${tool}|${chain}|${lc(asset)}`;
 const when = (at) => String(at ?? '').slice(0, 16).replace('T', ' ');
 /**

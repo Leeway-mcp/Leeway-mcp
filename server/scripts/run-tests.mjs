@@ -247,6 +247,7 @@ export const STEPS = [
   "node scripts/mandate-vectors.mjs --check",
   "node scripts/merchant-vectors.mjs --check",
   "node test/verified-10.js",
+  "node test/r1-verified-shape.js",
   "node test/mpp.js",
   "node test/circle.js",
   "node test/circle-170.js",

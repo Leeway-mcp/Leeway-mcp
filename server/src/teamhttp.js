@@ -87,6 +87,26 @@ function nonceProblem(nonce, ts, now) {
 }
 
 /**
+ * LEEWAY_TEAM_HOST (1.9.1, env only): the host approvers reach this team server at, as a URL parser writes it (lower
+ * case, host or host:port, no default port). When set, a version 2 request is checked against it, not only against the
+ * Host header it arrives with. { host } (null when unset) or { host: null, error } for a value that is not such a host.
+ */
+export function teamHostSetting(e = process.env) {
+  const raw = String(e.LEEWAY_TEAM_HOST ?? '').trim();
+  if (!raw) return { host: null };
+  let host = null;
+  try { const u = new URL(`https://${raw}`); if (u.host === raw.toLowerCase() && u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password) host = u.host; } catch { host = null; }
+  return host ? { host } : { host: null, error: `LEEWAY_TEAM_HOST must be the host approvers use, written as host or host:port (for example team.example.com or team.example.com:8443), not "${raw.replace(/[^\x21-\x7e]/g, '?').slice(0, 80)}"` };
+}
+// version 1 headers (deprecated in 1.9.1, refused from 1.10): one warning per approver and hour on stderr
+const V1_WARN_MS = 3600_000;
+const v1Warned = new Map();
+function warnV1(id, now) {
+  if (now - (v1Warned.get(id) ?? -Infinity) < V1_WARN_MS) return;
+  v1Warned.set(id, now);
+  try { process.stderr.write(`leeway-mcp: approver ${id} signed a team request with a version 1 header. Version 1 is deprecated and refused from 1.10: update leeway-mcp on that approver's machine (1.0.2 or later signs version 2)\n`); } catch { /* no stderr */ }
+}
+/**
  * The active approver a request authenticates as ({ok, approver, version, nonce} or {ok: false, error}). `body`: the raw
  * request body (version 2 binds its sha256). `legacy`: whether this route still accepts version 1 headers.
  */
@@ -97,6 +117,11 @@ export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0),
   if (!m2 && !(m1 && legacy)) return { ok: false, error: m1 ? 'this route needs a version 2 approver signature (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>): update leeway-mcp on your machine' : 'approver signature required (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>)' };
   const id = (m2 ?? m1)[1], ts = (m2 ?? m1)[2];
   if (Math.abs(now - Number(ts)) > AUTH_SKEW_MS) return { ok: false, error: 'the request signature is too old or too far ahead: check the clocks' };
+  if (m2) {
+    const th = teamHostSetting();
+    if (th.error) return { ok: false, error: `${th.error}: this team server refuses version 2 approver requests until it is fixed` };
+    if (th.host && hostOf(req) !== th.host) return { ok: false, error: `the request names host ${hostOf(req).replace(/[^\x21-\x7e]/g, '?').slice(0, 100) || '(none)'}, but this team server is ${th.host} (LEEWAY_TEAM_HOST): refused. Use ${th.host} as the server, and let a reverse proxy pass the Host header through` };
+  }
   const ap = getApprover(id);
   if (!ap) return { ok: false, error: notApproverMessage(id) };
   const payload = m2 ? authPayloadV2({ approver: id, method: req.method, path, host: hostOf(req), body: sha256hex(body), nonce: m2[3], ts }) : authPayload({ approver: id, method: req.method, path, ts });
@@ -104,6 +129,7 @@ export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0),
   try { good = crypto.verify(null, Buffer.from(canonical(payload)), ap.key, Buffer.from(m2 ? m2[4] : m1[3], 'base64')); } catch { good = false; }
   if (!good) return { ok: false, error: `the request signature does not verify for this approver${m2 ? ' (signed for another server, path or body?)' : ''}` };
   if (m2) { const why = nonceProblem(m2[3], Number(ts), now); if (why) return { ok: false, error: why }; }
+  else warnV1(id, now);
   return { ok: true, approver: ap, version: m2 ? 2 : 1, nonce: m2?.[3] ?? null };
 }
 /** The request body as bytes (at most 1 MB). */
@@ -412,8 +438,10 @@ async function call(server, signer, method, path, payload, { nonce } = {}) {
   const read = async (r) => { const res = (await r.text()).slice(0, 1_000_000); try { return JSON.parse(res); } catch { return null; } };
   let r = await send(signAuthV2(signer, { method, path, host: new URL(base).host, body: text, ...(nonce && { nonce }) }));
   let d = await read(r);
-  // a team server before 1.0.2 knows version 1 only: the team approval routes (never /team/grants) retry once with it
-  if (r.status === 401 && d?.error === V1_ONLY_ERROR && !path.startsWith('/team/grants')) { r = await send(signAuth(signer, method, path)); d = await read(r); }
+  // a team server before 1.0.2 knows version 1 only. The CLI does not fall back to it: a version 1 header binds no host,
+  // body or nonce, and any server can give this answer, so it would hand out a header that works for another body on
+  // every server that knows this approver (for two minutes)
+  if (r.status === 401 && d?.error === V1_ONLY_ERROR && !path.startsWith('/team/grants')) throw new Error(`${base}: the team server answers like a version before 1.0.2, which takes only version 1 request signatures (they bind no server, body or nonce). This CLI does not send them: update leeway-mcp on the team server`);
   // the grant routes on a server with the preview off answer like any unknown route (404): the CLI runs them without
   // its own flag, so it says what that means (a server before 1.0.2 has no grant routes and refuses the version 2 header)
   if (path.startsWith('/team/grants') && ((r.status === 404 && (d?.error === 'not found' || d?.error === TEAM_OFF_ERROR)) || (r.status === 401 && d?.error === V1_ONLY_ERROR))) {
