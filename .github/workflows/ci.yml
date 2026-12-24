@@ -252,6 +252,10 @@ jobs:
           npm run test:crew-watch
           npm run test:crew-m45
           npm run test:ops
+      - name: "Owner Console tests (offline: the relay, the phone's protocol code and demo, a mock Leeway end to end through the relay)"
+        run: |
+          node site/app/screens/console/test/console.test.mjs
+          cd community && npm run test:crew-console
       - name: "Burn snapshot, burn payment and Radar bot tests (offline: the homepage burn figures, fake Robinhood Chain RPC and Bot API)"
         working-directory: community
         run: |

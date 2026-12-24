@@ -1,0 +1,135 @@
+// Owner Console demo: a simulated Leeway that lives in this page, so people without Leeway can see the console.
+// It is labelled "Demo" everywhere it shows. It runs the real protocol: the simulated machine has its own keys, seals
+// every state and result to this device's key and checks every decision's signature and PIN tag (protocol.js), so the
+// demo exercises the same code the live console runs. Nothing leaves the page: no relay, no network.
+// Every name and figure below is sample data for the demo (example.* hosts), not a real merchant or a statistic.
+import { newKeys, seal, machineOpen, machineCheckDecision, machineCheckStop, openFromMachine, makeHello, randomB64u, random } from './protocol.js';
+
+export const DEMO_PIN = '246810';
+const MIN = 60_000;
+const iso = (t) => new Date(t).toISOString();
+
+function samples(now) {
+  return [
+    {
+      id: 'D3M0A1B2C3D4E5F6', kind: 'x402', chain: 'base', summary: 'Pay 12.00 USDC to data.example for "export: 90 days of orders (CSV)"',
+      value_usd: 12, counterparty: 'data.example', reasons: ['$12.00 is above the per-payment limit of $10.00'],
+      details: { out: [{ amount: '12.00', symbol: 'USDC', value_usd: 12 }], warnings: [], risk: null },
+      agent_id: 'research', agent_name: 'Research agent', session_host: 'data.example',
+      sessions: [{ id: 'S-demo-1', left_usd: 1.6, budget_usd: 5, payments_left: 4, per_payment_usd: 0.5, expires_at: iso(now + 95 * MIN) }],
+      created_at: iso(now - 2 * MIN), expires_at: iso(now + 11 * MIN), params_hash: 'demo', c: 'demo', can_approve: true, why_not: null,
+    },
+    {
+      id: 'D3M0F6E5D4C3B2A1', kind: 'tx', chain: 'base', summary: 'Send 25 USDC to 0x8f3C…a91E (first payment to this address)',
+      value_usd: 25, counterparty: '0x8f3C5bD0c4e2A9f1b7D6e3c2A1f0e9D8c7B6a91E', reasons: ['$25.00 is above the per-payment limit of $10.00', 'a recipient this agent has never paid'],
+      details: { out: [{ amount: '25', symbol: 'USDC', value_usd: 25 }], warnings: ['new recipient'], risk: 'new recipient: no earlier payment from this install' },
+      agent_id: 'ops', agent_name: 'Ops agent', session_host: null, sessions: [],
+      created_at: iso(now - 30_000), expires_at: iso(now + 14 * MIN), params_hash: 'demo', c: 'demo', can_approve: true, why_not: null,
+    },
+  ];
+}
+const LATER = (now) => ({
+  id: 'D3M09A8B7C6D5E4F', kind: 'proxy_mcp', chain: 'base', summary: 'Tool call "buy_credits" on mcp.tools.example: 120 credits',
+  value_usd: 120, counterparty: 'mcp.tools.example', reasons: ['$120.00 is above the daily limit left ($37.60)'],
+  details: { arguments: '{"credits":120,"plan":"pro"}', warnings: ['spends more than what is left today'], risk: null },
+  agent_id: 'ops', agent_name: 'Ops agent', session_host: null, sessions: [],
+  created_at: iso(now), expires_at: iso(now + 15 * MIN), params_hash: 'demo', c: 'demo', can_approve: false, why_not: 'above the console approval cap of $50.00 (LEEWAY_CONSOLE_APPROVE_MAX_USD): approve it in your terminal',
+});
+
+/**
+ * A demo pairing: the device keys (non-extractable, in memory), the simulated machine and a link with the relay link's
+ * interface. -> {rec, link, machine}
+ */
+export async function createDemo({ onEnv, onStatus, onRefused, label = 'This phone', now = () => Date.now(), latency = [450, 900] } = {}) {
+  const machine = await newKeys({ extractable: false });
+  const device = await newKeys({ extractable: false });
+  const pair = randomB64u(16), P = random(16);
+  const parsed = { pair, P, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub } };
+  const hello = await makeHello(device, parsed, { label, pin: DEMO_PIN });
+  const h = await machineOpen(machine, hello.env, { pair });
+  const devices = new Map([[device.id, { signPub: h.body.signPub, pinKey: h.body.pinKey, label: h.body.label, tries: 5 }]]);
+  const rec = { machineId: machine.id, machine: parsed.machine, device, mbox: 'demo', seq: 1, lastStateSeq: 0, label: 'Demo Leeway', pairedAt: now(), demo: true, code: hello.code };
+  const pairing = { machine: rec.machine, device };
+
+  let t0 = now();
+  const st = {
+    pending: samples(t0), recent: [
+      { id: 'D3M0112233445566', status: 'used', decided_by: 'telegram', summary: 'Pay 0.40 USDC to api.weather.example (session)', value_usd: 0.4 },
+      { id: 'D3M0665544332211', status: 'denied', decided_by: 'cli', summary: 'Swap 300 USDC for an unknown token on a new pool', value_usd: 300 },
+      { id: 'D3M0778899AABBCC', status: 'expired', decided_by: null, summary: 'Pay 15.00 USDC to files.example', value_usd: 15 },
+    ],
+    stop: null, spent: 12.4, count: 6, later: false,
+  };
+  let seq = 0, stopped = false, timer = null;
+  const wait = () => new Promise((r) => setTimeout(r, latency[0] + Math.random() * (latency[1] - latency[0])));
+  const stateBody = () => {
+    const t = now();
+    st.pending = st.pending.filter((a) => Date.parse(a.expires_at) > t || (st.recent.unshift({ id: a.id, status: 'expired', decided_by: null, summary: a.summary, value_usd: a.value_usd }), false));
+    return {
+      kind: 'state', generated_at: t, machine: { id: machine.id, label: 'Demo Leeway', version: 'demo' },
+      console: { mode: 'full', approve_max_usd: 50, use_min: 15, device: { id: device.id, label }, pin_tries_left: devices.get(device.id).tries },
+      stop: st.stop, ledger: { ok: true, entries: 1284 + st.count, error: null }, trust: { label: 'confirmed', probation: false },
+      today: { spent_usd: st.spent, daily_limit_usd: 50, per_tx_limit_usd: 10, left_usd: Math.max(0, 50 - st.spent), count: st.count },
+      sessions: [{ id: 'S-demo-1', merchants: ['api.weather.example', 'data.example'], budget_usd: 5, left_usd: 1.6, per_payment_usd: 0.5, payments_left: 4, expires_at: iso(t0 + 95 * MIN), agent_id: 'research' }],
+      pending: st.pending, recent: st.recent.slice(0, 20),
+    };
+  };
+  async function deliver(kind, body) {
+    const env = await seal(machine, { id: device.id, boxPub: device.boxPub }, kind, body, { seq: ++seq, exp: now() + (kind === 'state' ? 86_400_000 : 3_600_000) });
+    try { const m = await openFromMachine(pairing, env, { lastStateSeq: rec.lastStateSeq }); if (m.kind === 'state') rec.lastStateSeq = m.seq; onEnv?.(m); } catch (e) { onRefused?.({ code: e.code, message: e.message }); }
+  }
+  const pushState = () => deliver('state', stateBody());
+  const result = (ref, kind, ok, code, message, extra = {}) => deliver('result', { ref, kind, ok, code, message, ...extra });
+
+  async function handle(env) {
+    await wait();
+    let m;
+    try { m = await machineOpen(machine, env, { devices }); } catch (e) { return result(env.n, env.kind, false, e.code || 'bad-signature', 'Refused by the demo Leeway.'); }
+    const dev = m.dev;
+    if (env.kind === 'stop') {
+      const ok = await machineCheckStop(dev, env, m.body);
+      if (ok !== 'ok') return result(env.n, 'stop', false, ok, 'The stop signature did not verify.');
+      st.stop = { since: iso(now()), by: `console:${device.id.slice(0, 8)}`, reason: m.body.d.reason || '', until: null, count: (st.stop?.count || 0) + 1 };
+      await result(env.n, 'stop', true, 'ok', 'Spending is stopped. Resume only from your terminal.', { stop: { seq: 1300 + st.count, since: st.stop.since } });
+      return pushState();
+    }
+    if (env.kind !== 'decision') return result(env.n, env.kind, false, 'kind', 'Unknown command.');
+    const d = m.body.d;
+    const a = st.pending.find((x) => x.id === d.approval);
+    if (!a) return result(env.n, 'decision', false, 'not-pending', 'This request is no longer pending.');
+    if (d.decision === 'approve' && !a.can_approve) return result(env.n, 'decision', false, 'cap', a.why_not);
+    if (d.decision === 'approve' && st.stop) return result(env.n, 'decision', false, 'refused', 'Spending is stopped: nothing can be approved until you resume in your terminal.');
+    const check = await machineCheckDecision(dev, env, m.body);
+    if (check === 'pin') {
+      dev.tries -= 1;
+      if (dev.tries <= 0) { dev.tries = 5; await result(env.n, 'decision', false, 'revoked', 'Five wrong PINs: on a real Leeway this device would now be revoked. (Demo: tries reset.)'); return pushState(); }
+      await result(env.n, 'decision', false, 'pin', `Wrong PIN. ${dev.tries} ${dev.tries === 1 ? 'try' : 'tries'} left before this device is revoked.`);
+      return pushState();
+    }
+    if (check !== 'ok') return result(env.n, 'decision', false, check, 'The decision signature did not verify.');
+    dev.tries = 5;
+    st.pending = st.pending.filter((x) => x !== a);
+    st.recent.unshift({ id: a.id, status: d.decision === 'approve' ? 'approved' : 'denied', decided_by: `console:${device.id.slice(0, 8)}`, summary: a.summary, value_usd: a.value_usd });
+    if (d.decision === 'approve' && a.value_usd <= 50) { st.spent = Math.round((st.spent + a.value_usd) * 100) / 100; st.count += 1; }
+    await result(env.n, 'decision', true, 'ok', d.decision === 'approve' ? 'Approved. Your agent can run it once, within 15 minutes.' : 'Denied. Your agent was told no.', { approval: { id: a.id, status: d.decision === 'approve' ? 'approved' : 'denied' } });
+    return pushState();
+  }
+
+  const link = {
+    demo: true,
+    start() {
+      stopped = false;
+      onStatus?.({ relay: 'ok', online: true, stateAt: now() });
+      setTimeout(() => { if (!stopped) pushState(); }, 350);
+      // a third request arrives a little later, so the inbox moves on its own
+      timer = setTimeout(async () => { if (stopped || st.later) return; st.later = true; st.pending.push(LATER(now())); await pushState(); onStatus?.({ relay: 'ok', online: true, stateAt: now(), arrived: true }); }, 9000);
+    },
+    stop() { stopped = true; clearTimeout(timer); },
+    poke() {},
+    async send(env) { if (stopped) throw new Error('demo stopped'); handle(env); return { cursor: 'demo', online: true }; },
+    async forget() { this.stop(); },
+    async refresh() { await pushState(); },
+    reset() { t0 = now(); st.pending = samples(t0); st.stop = null; st.later = false; return pushState(); },
+  };
+  return { rec, link, machine };
+}
