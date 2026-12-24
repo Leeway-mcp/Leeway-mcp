@@ -125,6 +125,15 @@ jobs:
           node test/release-workflow.js
           node test/workflow-id-token.js
           node test/templates-workflow.js
+      - name: "Mini App engine and Daily Break (offline: the browser bundle is current with server/src, gives server/src's decisions, every daily is winnable only within the rules)"
+        run: |
+          node site/app/engine/build.mjs --check
+          node site/app/engine/test/runtime.test.mjs
+          node site/app/engine/test/parity.test.mjs
+          node site/app/engine/test/game-adapter.test.mjs
+          node site/app/screens/daily/test/model.test.mjs
+          node site/app/screens/daily/test/view.test.mjs
+          node site/app/screens/daily/test/solvable.test.mjs
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
   policy-check-pinned-engine:
@@ -256,6 +265,9 @@ jobs:
         run: |
           node site/app/screens/console/test/console.test.mjs
           cd community && npm run test:crew-console
+      - name: "Mini App Daily Break API tests (offline: the server replays each run through the bundled engine)"
+        working-directory: community
+        run: node crew/test/daily.test.mjs
       - name: "Burn snapshot, burn payment and Radar bot tests (offline: the homepage burn figures, fake Robinhood Chain RPC and Bot API)"
         working-directory: community
         run: |
