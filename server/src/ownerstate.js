@@ -202,14 +202,17 @@ export function looser(a, b) {
  * 72). Not part of looser(): the fold still takes a "tightened" record that has one (as older versions wrote them), so
  * every version reads the same records; this version holds such a change (evaluateOwnerState) instead of recording it.
  */
+// what confirming a knownGained change does (1.9.1; red team rt-110 E-1): an entry counts as known only from the
+// environment or a trusted config file (policy.js configKnownNames), never from a file Leeway does not trust
+const KNOWN_IF = 'once this change is confirmed, an entry set in the environment (the MCP client config) or in a config file Leeway trusts counts as known to the owner, with no new-recipient or look-alike check; one from a config file it does not trust (every config file on Windows) never does, confirmed or not';
 export function knownGained(a, b) {
   const la = a?.limits ?? {}, lb = b?.limits ?? {}, out = [];
   const list = (v) => (Array.isArray(v) ? v : []);
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   const newBudgets = Object.keys(obj(lb.counterpartyLimits)).filter((n) => !Object.hasOwn(obj(la.counterpartyLimits), n));
-  if (newBudgets.length) out.push(`LEEWAY_COUNTERPARTY_LIMITS gained ${newBudgets.slice(0, 3).join(', ')}${newBudgets.length > 3 ? ` (+${newBudgets.length - 3})` : ''} (a budgeted counterparty counts as known to the owner: no new-recipient or look-alike check for it)`);
+  if (newBudgets.length) out.push(`LEEWAY_COUNTERPARTY_LIMITS gained ${newBudgets.slice(0, 3).join(', ')}${newBudgets.length > 3 ? ` (+${newBudgets.length - 3})` : ''} (the budget applies now; ${KNOWN_IF})`);
   const al = list(la.allowlist), bl = list(lb.allowlist);
-  if (!al.length && bl.length) out.push(`LEEWAY_ALLOWLIST set (it was empty) to ${bl.slice(0, 3).join(', ')}${bl.length > 3 ? ` (+${bl.length - 3})` : ''} (the allowlist applies now; its entries count as known to the owner, with no new-recipient or look-alike check, only once confirmed)`);
+  if (!al.length && bl.length) out.push(`LEEWAY_ALLOWLIST set (it was empty) to ${bl.slice(0, 3).join(', ')}${bl.length > 3 ? ` (+${bl.length - 3})` : ''} (the allowlist applies now; ${KNOWN_IF})`);
   return out;
 }
 /** What a change from `a` to `b` needs the owner for: looser() and knownGained(). */

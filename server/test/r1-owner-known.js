@@ -41,6 +41,9 @@ for (const [label, extra] of [['allowlist added to an empty anchored allowlist',
   check(`72 (${label}): anchor start, $0.50 to a new recipient is denied`, a.decision === 'deny', JSON.stringify(a));
   const b = start(home, extra);
   check(`72 (${label}): the addition is held (a held change: doctor ✗, a start line, a ledger entry), not applied silently`, b.held > 0 && b.items.some((i) => /counts as known|count as known/.test(i)), JSON.stringify(b.items));
+  // 1.9.1 (red team rt-110 E-1): the held item no longer promises that confirming makes any entry known; it names where
+  // an entry must come from (the environment or a trusted config file; a file Leeway does not trust, every one on Windows, never)
+  check(`72 (${label}): the held item says what confirming does, and that an untrusted config file never makes an entry known`, b.items.some((i) => /once this change is confirmed, an entry set in the environment \(the MCP client config\) or in a config file Leeway trusts counts as known/.test(i) && /one from a config file it does not trust \(every config file on Windows\) never does, confirmed or not/.test(i)) && !b.items.some((i) => /only once confirmed\)$/.test(i)), JSON.stringify(b.items));
   check(`72 (${label}): while it is held the address is not known, so $0.50 to it is still denied (new recipient)`, b.decision === 'deny' && !b.known.includes(TO), JSON.stringify(b));
   if (label.includes('allowlist')) check('72: the allowlist itself is in force while held (it only restricts): another recipient is refused', b.allowlist.includes(TO) && b.other === 'deny', JSON.stringify(b));
   else check('72: the budget itself is in force while held (it only restricts)', b.budget === 3, JSON.stringify(b));
