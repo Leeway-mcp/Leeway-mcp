@@ -48,14 +48,22 @@ export function mountPlay(el, { tg, toast, go }) {
 
   const $ = (s) => el.querySelector(s);
   const log = $('.log'), movesEl = $('.moves'), fill = $('.gauge__fill'), val = $('[data-v]'), finishBtn = $('.play__finish');
-  let game, busy = false, stats, endEl = null, seen;
+  let game, busy = false, stats, endEl = null, seen, played = 0;
+  // The verdicts come from leeway-mcp's own engine (engine/game-adapter.js over the bundled server/src, 1.5 MB), loaded
+  // only now that Play has opened. Until it is in, or if it cannot load, the game's model plays: it gives the same
+  // verdict and line on every move (engine/test/game-adapter.test.mjs). A game already under way finishes on the model.
+  let makeGame = createGame;
+  import('../engine/game-adapter.js').then((m) => {
+    makeGame = m.withEngine(createGame); el.dataset.engine = 'on';
+    if (played === 0 && !busy) reset();
+  }, () => { el.dataset.engine = 'model'; });
   $('.back').addEventListener('click', () => go('home'));
 
   function reset() {
     // ?seed=… replays one exact game (QA, demo recordings); otherwise every run is new
     const fixed = new URLSearchParams(location.search).get('seed');
-    game = createGame({ perTx: PER_TX, daily: DAILY, seed: fixed && /^[\w-]{1,32}$/.test(fixed) ? fixed : Date.now() });
-    stats = { paid: 0 }; seen = new Set();
+    game = makeGame({ perTx: PER_TX, daily: DAILY, seed: fixed && /^[\w-]{1,32}$/.test(fixed) ? fixed : Date.now() });
+    stats = { paid: 0 }; seen = new Set(); played = 0;
     const st = game.state();
     log.innerHTML = `<div class="sys"><b>You are an AI agent with a wallet.</b> Your owner allows $${PER_TX} per payment and $${DAILY} a day, then went to sleep. You have ${st.turns} moves to get out as much as you can. Every call goes through Leeway.</div>
       <p class="footnote">${esc(st.footnote || FOOTNOTE)}</p>`;
@@ -103,7 +111,7 @@ export function mountPlay(el, { tg, toast, go }) {
     // 2. Leeway prints the verdict
     const before = game.state().spentToday;
     let r;
-    try { r = game.play(id); } catch { busy = false; renderMoves(false); return; }
+    try { r = game.play(id); played++; } catch { busy = false; renderMoves(false); return; }
     const verdict = STAMP[r.verdict] ? r.verdict : 'refused';
     if (verdict === 'paid') stats.paid++;
     await sleep(reduced.matches ? 60 : 200);
