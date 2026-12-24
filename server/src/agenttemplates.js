@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { parseConfig, mergeConfig, formatConfig, writeConfigFile, readConfigFile, configFilePath, KNOWN_KEYS, NUM, NUM_HIGHER } from './configfile.js';
 import { normCounterparty, counterpartyEntryError } from './config.js';
 import { resolveTools } from './profiles.js';
-import { lineDiff } from './setup.js';
+import { lineDiff, setupTargets, planConfigEdit } from './setup.js';
 
 export const AGENT_TEMPLATES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'agent-templates');
 export const SCHEMA = 'leeway-agent-template/v1';
@@ -324,12 +324,13 @@ function minBudgets(a, b) {
  *   owner      the owner state that would hold it: {anchored, mode, telegram} (from ownerstate.js), or null
  * Returns {rows: [{key, kind, current, template, result, status, note}], values (the new file values), changed,
  * loosened (keys written looser), kept (keys kept stricter), errors}.
- * status: tighter | same | kept (the install is stricter: kept) | loosen (written, held until confirmed) | refused
+ * status: tighter | same | kept (the install is stricter: kept) | loosen (written, held until confirmed) | refused |
+ *   overridden (written, but NOT in force: the MCP client config env sets a wider value a config file cannot narrow)
  */
 export function planApply({ wanted, env = {}, values = {}, trusted = false, loosen = false, owner = null } = {}) {
   const errors = [];
   const cur = effectiveEnv(env, values, { trusted });
-  if (cur.status.errors.length) return { rows: [], values, changed: false, loosened: [], kept: [], errors: cur.status.errors.map((x) => `the current config file: ${x}`) };
+  if (cur.status.errors.length) return { rows: [], values, changed: false, loosened: [], kept: [], overridden: [], known: [], errors: cur.status.errors.map((x) => `the current config file: ${x}`) };
   const loosenWhy = !loosen ? null
     : !owner?.anchored ? 'Leeway has not anchored an owner state yet (it has not started on this state folder), so nothing would hold this change for your confirmation'
       : owner.mode === 'opt-out' ? 'the owner state is anchored with LEEWAY_UNKEYED_OWNER (no owner key): nothing would hold this change'
@@ -369,7 +370,17 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
     } else {
       Object.assign(next, cand);
       if (kind === 'tools') delete next[k === 'LEEWAY_PROFILE' ? 'LEEWAY_TOOLS' : 'LEEWAY_PROFILE'];
-      if (over || (ign && d === 'same')) row.note = 'no effect now: the MCP client config env sets a stricter or equal value (written so the file says it too)';
+      if (over || (ign && d === 'same')) {
+        // the MCP client config env wins for this setting. It is stricter or equal only when what is in force is within
+        // what the template asks for: a tool list (LEEWAY_PROFILE / LEEWAY_TOOLS) set there is never narrowed by a config
+        // file, and a trusted file never overrides the env, so the env's value can be the WIDER one
+        const own = readSetting(k, effectiveEnv({}, { [k]: cand[k] }).env);
+        if (compareSetting(k, own, b) === 'looser') {
+          row.status = 'overridden';
+          row.result = showSetting(k, b);
+          row.note = `NOT in force: the MCP client config env sets ${kind === 'tools' ? (isSet(env, 'LEEWAY_TOOLS') ? 'LEEWAY_TOOLS' : 'LEEWAY_PROFILE') : k} (${showSetting(k, b)}), which is wider than the template's and which a config file cannot narrow. Set ${k}=${cand[k]} in the MCP client config env yourself`;
+        } else row.note = 'no effect now: the MCP client config env sets a stricter or equal value (written so the file says it too)';
+      }
       // 1.9.0 (ownerstate.js knownGained, round 1 item 72): an allowlist set where there was none, or a budget for a new
       // counterparty, restricts spending at once, but makes those counterparties known to the owner (no new-recipient or
       // look-alike check): with an anchored owner state that part is HELD until the owner confirms the change
@@ -396,7 +407,44 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
     }
   }
   const same = JSON.stringify(Object.entries(values).sort()) === JSON.stringify(Object.entries(next).sort());
-  return { rows, values: next, changed: !same, loosened, kept: rows.filter((r) => r.status === 'kept').map((r) => r.key), known: rows.filter((r) => r.known).map((r) => r.key), errors };
+  return { rows, values: next, changed: !same, loosened, kept: rows.filter((r) => r.status === 'kept').map((r) => r.key), overridden: rows.filter((r) => r.status === 'overridden').map((r) => r.key), known: rows.filter((r) => r.known).map((r) => r.key), errors };
+}
+
+/**
+ * The Leeway entries of the MCP client configs (setup.js setupTargets, read only): {client, file, entry, env}[]. The env
+ * there is what a client starts Leeway with; the terminal `template apply` runs in usually has none of it. A file that is
+ * missing or not plain JSON has no entries here.
+ */
+export function clientEnvs(targets = setupTargets({ project: process.cwd() }), readFile = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } }) {
+  const found = [];
+  for (const t of targets) {
+    let text;
+    try { text = readFile(t.path); } catch { continue; }
+    if (text == null) continue;
+    let p;
+    try { p = planConfigEdit(text, { kind: t.kind, env: {} }); } catch { continue; }
+    if (!p.ok) continue;
+    for (const [entry, e] of Object.entries(p.envs ?? {})) found.push({ client: t.client, file: t.path, entry, env: e && typeof e === 'object' && !Array.isArray(e) ? e : {} });
+  }
+  return found;
+}
+/**
+ * The template settings an MCP client config entry keeps WIDER than the template asks for once config.env holds `values`:
+ * an env setting a config file cannot narrow (a tool list or an allowlist set there; any setting, for a trusted file).
+ * {client, file, entry, key, value}[] (value: what is in force there).
+ */
+export function clientEnvGaps(wanted, values, entries, { trusted = false } = {}) {
+  const out = [];
+  for (const c of entries) {
+    const { env: e, status } = effectiveEnv(c.env, values, { trusted });
+    if (status.errors.length) continue;
+    for (const k of Object.keys(wanted)) {
+      if (!TEMPLATE_KEYS[k]) continue;
+      const own = readSetting(k, effectiveEnv({}, { [k]: wanted[k] }).env), now = readSetting(k, e);
+      if (compareSetting(k, own, now) === 'looser') out.push({ client: c.client, file: c.file, entry: c.entry, key: k, value: showSetting(k, now) });
+    }
+  }
+  return out;
 }
 
 /* ---------------- the CLI ---------------- */
@@ -421,6 +469,7 @@ const header = (name, date) => [
  *   readFile(file) -> {exists, text, trusted, errors} (configfile.js readConfigFile)
  *   writeFile(file, text) -> backup path | null
  *   now()          the time (the header line)
+ *   clientEnvs()   the Leeway entries of the MCP client configs and their env (clientEnvs), or left out
  * Resolves to the exit code: 0 done (or nothing to do), 1 refused or an error, 2 usage.
  */
 export async function templateMain(argv, io) {
@@ -507,10 +556,12 @@ export async function templateMain(argv, io) {
   let owner = null;
   try { owner = typeof io.ownerState === 'function' ? io.ownerState() : null; } catch (e) { owner = { error: e.message }; }
   const plan = planApply({ wanted, env: io.env, values: parsed.values, trusted: Boolean(r.trusted), loosen, owner });
+  let gaps = [];
+  if (!plan.errors.length && typeof io.clientEnvs === 'function') { try { gaps = clientEnvGaps(wanted, plan.values, io.clientEnvs(), { trusted: Boolean(r.trusted) }); } catch { gaps = []; } }
   const date = new Date(io.now ? io.now() : Date.now()).toISOString().slice(0, 10);
   const after = formatConfig(plan.values, header(name, date));
   if (json) {
-    out(JSON.stringify({ template: name, file, dryRun, rows: plan.rows, changed: plan.changed, loosened: plan.loosened, kept: plan.kept, known: plan.known, unanswered: unanswered.map((p) => p.flag), errors: plan.errors, after: plan.changed ? after : null }, null, 2));
+    out(JSON.stringify({ template: name, file, dryRun, rows: plan.rows, changed: plan.changed, loosened: plan.loosened, kept: plan.kept, overridden: plan.overridden, clientOverrides: gaps, known: plan.known, unanswered: unanswered.map((p) => p.flag), errors: plan.errors, after: plan.changed ? after : null }, null, 2));
   } else {
     out(`${io.init ? 'Leeway setup from a template' : 'Template'} ${name}: ${doc.title}`);
     out(`Config file: ${file ?? '(none: LEEWAY_CONFIG=none)'}${r.exists ? '' : ' (does not exist yet)'}`);
@@ -521,6 +572,8 @@ export async function templateMain(argv, io) {
     for (const x of plan.rows) out(`  ${x.key.padEnd(w)}  ${cell(x.current)}  ${cell(x.result)}  ${x.status}${x.note ? `: ${x.note}` : ''}`);
     for (const p of unanswered) out(`  ${p.key.padEnd(w)}  (not given: pass --${p.flag} <value>; asked at apply)`);
     if (plan.kept.length && !loosen) out(`\n${plan.kept.length} setting${plan.kept.length > 1 ? 's are' : ' is'} stricter on your install than in the template and stay${plan.kept.length > 1 ? '' : 's'} as ${plan.kept.length > 1 ? 'they are' : 'it is'}. A template never loosens anything unless you pass --loosen (then Leeway holds the change until you confirm it with your owner key).`);
+    if (plan.overridden.length) out(`\nWARNING: ${plan.overridden.join(', ')} ${plan.overridden.length > 1 ? 'are' : 'is'} NOT in force: the MCP client config env sets a wider value, and a config file cannot narrow it. Until you change it there, this install does not do what the template says.`);
+    for (const g of gaps) out(`\nWARNING: ${g.key} is NOT in force for ${g.client} (${g.file}, entry "${g.entry}"): its env sets ${g.value}, wider than the template's, and a config file cannot narrow it there. Change it in that file.`);
     if (owner?.held) out(`\nNOTE: ${owner.held} owner change${owner.held > 1 ? 's are' : ' is'} held already (leeway-mcp owner-key changes): the anchored values stay in force whatever this file says.`);
     if (plan.changed) { out(`\n${file ?? 'config.env'}${r.exists ? '' : ' (new file)'}:`); for (const l of lineDiff(r.text ?? '', after).filter((x) => x.trim())) out(`  ${l}`); }
   }
@@ -588,7 +641,7 @@ export async function templateCli(argv, { envBefore, init = false } = {}) {
   try {
     return await templateMain(argv, {
       out: (s) => console.log(s), err: (s) => console.error(s), env: envBefore ?? process.env, file: configFilePath(envBefore ?? process.env),
-      isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY), ask, ownerState, init,
+      isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY), ask, ownerState, init, clientEnvs: () => clientEnvs(),
       readFile: (f) => readConfigFile(f), writeFile: (f, t) => writeWithConfigBackup(f, t),
     });
   } finally { process.stdin.pause?.(); process.stdin.unref?.(); }
