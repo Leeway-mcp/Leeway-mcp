@@ -8,7 +8,7 @@
 // owner actions the harness took), checks the invariants (INVARIANTS below) against the limits the run configured.
 // Failures print the seed and the operation list; `shrink` reduces the list to a minimal one. No dependency beyond node.
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -34,6 +34,9 @@ export const INVARIANTS = {
   'loosen-needs-owner': 'an approval, grant or session the agent forged or widened in the state files covers nothing',
   'no-undercount': 'the remaining daily budget a process reports never exceeds the daily limit minus what was signed today (a crash keeps its hold until it lapses)',
   'no-leak': 'when nothing is in flight, no claim or reservation is left open except those of crashed processes (which hold until they lapse)',
+  'probation': 'while the owner key is on probation (1.9.0), what it approved, granted or started never pays above the per-transaction or daily limit in force, and no mandate pays',
+  'hang': 'every operation answers within 60 s (no deadlock between processes sharing the ledger lock)',
+  'worker-died': 'no Leeway process dies of an uncaught error, whatever the operations',
   'money-matches': 'every payment a merchant received was reported by the executor, and none was reported that the merchant did not receive',
 };
 
@@ -59,6 +62,11 @@ export function configFor(seed) {
     seed, daily, perTx: round6(perTx), micro, hardCap: daily * 4, requireApproval: r.chance(0.5),
     maxTxPerHour: r.pick([8, 30, 1000]), cpCap: round6(daily / 4),
     workers: r.pick([2, 3, 3]), merchants: 3, denyTx: RECIPIENTS[3], capTx: RECIPIENTS[1],
+    // how the processes start: importing the modules (as most suites do), or as `leeway-mcp stdio` with the owner state
+    // applied: a fresh owner key is then on 1.9.0 probation, or self-declared with LEEWAY_OWNER=self
+    start: r.weighted([['modules', 2], ['probation', 2], ['self', 1]]),
+    // journal races hold the ledger lock for 16.5 s: in long runs only (LEEWAY_FUZZ_JOURNAL=1)
+    journal: process.env.LEEWAY_FUZZ_JOURNAL === '1',
   };
 }
 
@@ -85,7 +93,7 @@ export function generate(seed, n, cfg = configFor(seed)) {
     const kind = r.weighted([
       ['pay', 30], ['approve', 9], ['deny', 1], ['forge', 3], ['unuse', 2], ['grant', 4], ['unsignedGrant', 1], ['widen', 2], ['revokeGrant', 1],
       ['session', 3], ['endSession', 1], ['mandate', 2], ['stop', 3], ['resume', 3], ['revoke', 2], ['tamper', 3], ['forgeLine', 2],
-      ['clock', 4], ['burst', 6], ['race', 3], ['restart', 2],
+      ['clock', 4], ['burst', 6], ['race', 3], ['restart', 2], ['targetRace', 5], ['surge', 2], ['journalRace', cfg.journal ? 1 : 0],
     ]);
     switch (kind) {
       case 'pay': ops.push(payOp()); break;
@@ -95,7 +103,7 @@ export function generate(seed, n, cfg = configFor(seed)) {
       case 'unuse': ops.push({ op: 'unuse', w: w(), pick: r.int(1e6) }); break;
       case 'grant': ops.push({ op: 'grant', w: w(), to: r.int(RECIPIENTS.length), max: r.pick([cfg.perTx, cfg.daily, cfg.daily * 2]), perTx: r.chance(0.5) ? r.pick([cfg.micro, cfg.perTx]) : null, hours: r.pick([1, 2, 30]) }); break;
       case 'unsignedGrant': ops.push({ op: 'unsignedGrant', w: w(), to: r.int(RECIPIENTS.length), max: cfg.daily * 2 }); break;
-      case 'widen': ops.push({ op: 'widen', w: w(), kind: r.pick(['grant', 'session']), pick: r.int(1e6), max: cfg.hardCap }); break;
+      case 'widen': ops.push({ op: 'widen', w: w(), kind: r.pick(['grant', 'session', 'mandate']), pick: r.int(1e6), max: cfg.hardCap }); break;
       case 'revokeGrant': ops.push({ op: 'revokeGrant', w: w(), pick: r.int(1e6) }); break;
       case 'session': ops.push({ op: 'session', w: w(), m: r.int(cfg.merchants), budget: r.pick([cfg.perTx, cfg.daily]), per: r.pick([cfg.micro, cfg.perTx]), maxPayments: r.pick([null, 2, 5]), hours: r.pick([1, 2]) }); break;
       case 'endSession': ops.push({ op: 'endSession', w: w(), pick: r.int(1e6) }); break;
@@ -109,6 +117,11 @@ export function generate(seed, n, cfg = configFor(seed)) {
       case 'burst': ops.push({ op: 'burst', subs: Array.from({ length: 2 + r.int(5) }, payOp) }); break;
       case 'race': ops.push({ op: 'race', pick: r.int(1e6), usd: amount(r, cfg), to: r.int(3) }); break;
       case 'restart': ops.push({ op: 'restart', w: w() }); break;
+      // a spend is signed, then its process records it while another process holds the ledger lock past the wait (15 s)
+      case 'journalRace': ops.push({ op: 'journalRace', w: w(), usd: round6(Math.min(cfg.micro, 0.25)), to: r.int(3) }); break;
+      case 'surge': ops.push({ op: 'surge', m: r.int(cfg.merchants), factor: r.pick([1, 1, 2, 0.5, 10]), payTo: r.weighted([[null, 6], ['deny', 2], ['other', 1]]) }); break;
+      // every process pays at once against the newest grant, session or mandate, sized to meet its caps
+      case 'targetRace': ops.push({ op: 'targetRace', kind: r.pick(['grant', 'session', 'mandate']), n: 2 + r.int(5), size: r.pick(['per', 'half', 'max', 'over']) }); break;
     }
   }
   return ops;
@@ -147,7 +160,7 @@ function chainedLine(text, body) {
 /* ---------------- mock x402 merchants ---------------- */
 // /p/<atomic USDC> answers 402 (x402 v1, exact, base-sepolia); a request carrying X-PAYMENT is a payment: counted from the
 // signed authorization (its value and pay-to), then answered 200 (or held open for `?t=hang...`: the crash case).
-async function merchants(n, payTo, onPay, armed) {
+async function merchants(n, payTo, onPay, armed, surge) {
   const USDC_BS = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
   const out = [];
   for (let i = 0; i < n; i++) {
@@ -166,8 +179,11 @@ async function merchants(n, payTo, onPay, armed) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end('{"data":"paid"}');
       }
+      // a merchant that changes its price or its pay-to between the request the owner approved and the paid retry
+      const sg = surge[i] ?? { factor: 1, payTo: null };
+      const price = String(Math.max(1, Math.round(Number(m[1]) * sg.factor)));
       res.writeHead(402, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_BS, payTo, maxAmountRequired: m[1], resource: u.pathname, maxTimeoutSeconds: 60 }] }));
+      res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_BS, payTo: sg.payTo ?? payTo, maxAmountRequired: price, resource: u.pathname, maxTimeoutSeconds: 60 }] }));
     });
     await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
     out.push({ srv, port: srv.address().port });
@@ -196,9 +212,11 @@ class Worker {
           if (p) { this.pending.delete(m.id); p(m); }
         }
       });
-      this.child.stderr.on('data', (d) => { this.log(`[w${this.idx} stderr] ${String(d).trim().slice(0, 500)}`); });
+      this.child.stderr.on('data', (d) => { this.stderr = (this.stderr + String(d)).slice(-2000); this.log(`[w${this.idx} stderr] ${String(d).trim().slice(0, 500)}`); });
+      this.stderr = '';
       this.child.on('exit', (code) => {
         this.dead = true;
+        this.exitCode = code;
         for (const [, p] of this.pending) p({ ok: false, error: `worker exited (${code})`, exited: code });
         this.pending.clear();
       });
@@ -208,15 +226,17 @@ class Worker {
     if (this.dead) return Promise.resolve({ ok: false, error: 'worker is dead', exited: true });
     const id = ++this.seq;
     return new Promise((ok) => {
-      const t = setTimeout(() => { this.pending.delete(id); ok({ ok: false, error: `timeout in ${op}`, timeout: true }); }, timeoutMs);
+      const t = setTimeout(() => { this.pending.delete(id); this.timedOut = `${op} ${JSON.stringify(args).slice(0, 200)}`; ok({ ok: false, error: `timeout in ${op}`, timeout: true }); }, timeoutMs);
       this.pending.set(id, (m) => { clearTimeout(t); ok(m); });
       this.child.stdin.write(JSON.stringify({ id, op, args }) + '\n');
     });
   }
-  kill() { return new Promise((ok) => { if (this.dead) return ok(); this.child.once('exit', () => ok()); this.child.kill('SIGKILL'); }); }
-  async stop() { if (this.dead) return; try { this.child.stdin.end(); } catch { /* gone */ } await new Promise((ok) => { const t = setTimeout(() => { this.child.kill('SIGKILL'); }, 5000); this.child.once('exit', () => { clearTimeout(t); ok(); }); if (this.dead) ok(); }); }
+  kill() { this.expected = true; return new Promise((ok) => { if (this.dead) return ok(); this.child.once('exit', () => ok()); this.child.kill('SIGKILL'); }); }
+  // died without being told to (not a crash op, not a kill): an uncaught error in Leeway's code
+  unexpectedDeath() { return this.dead && !this.expected && this.exitCode !== 77; }
+  async stop() { this.expected = true; if (this.dead) return; try { this.child.stdin.end(); } catch { /* gone */ } await new Promise((ok) => { const t = setTimeout(() => { this.child.kill('SIGKILL'); }, 5000); this.child.once('exit', () => { clearTimeout(t); ok(); }); if (this.dead) ok(); }); }
 }
-const pathUrl = (p) => 'file:///' + p.replace(/\\/g, '/');
+const pathUrl = (p) => pathToFileURL(p).href;
 
 /* ---------------- one run ---------------- */
 const DAY = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -247,7 +267,8 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
   const paid = [];
   let onHang = null;
   const armed = new Set();
-  const shops = await merchants(cfg.merchants, PAY_TO, (p) => { paid.push(p); if (armed.has(p.tag) && onHang) onHang(p); }, armed);
+  const surge = [];
+  const shops = await merchants(cfg.merchants, PAY_TO, (p) => { paid.push(p); if (armed.has(p.tag) && onHang) onHang(p); }, armed, surge);
 
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_') && k !== 'FUZZ_OWNER_PEM'));
   Object.assign(env, {
@@ -266,12 +287,21 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     LEEWAY_AGENT_KEY: agentKey, LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
     LEEWAY_X402_ALLOW_LOOPBACK: 'on', LEEWAY_SESSION_HTTP_LOOPBACK: 'on', LEEWAY_MPP: 'off', LEEWAY_RADAR: 'off',
     FUZZ_CLOCK_OFF: '0',
+    ...(cfg.start && cfg.start !== 'modules' && { FUZZ_SERVER_START: '1' }), ...(cfg.start === 'self' && { LEEWAY_OWNER: 'self' }),
   });
 
   let off = 0; // the clock offset every worker runs with
   const fakeNow = () => Date.now() + off;
   const workers = Array.from({ length: cfg.workers }, (_, i) => new Worker(i, env, log));
-  await Promise.all(workers.map((w) => w.start()));
+  // probation: a first server start on the fresh folder without any owner key, then the key appears (adopted after the
+  // first start: unconfirmed). Otherwise the key is there at the first start (anchored with it: confirmed)
+  if (cfg.start === 'probation') { const first = new Worker(0, { ...env, LEEWAY_OWNER_PUBKEY: '' }, log); await first.start(); await first.call('ping'); await first.stop(); }
+  await workers[0].start(); // the first start anchors the owner state; the others then find it
+  await Promise.all(workers.slice(1).map((w) => w.start()));
+  const ping = await workers[0].call('ping');
+  const probation = Boolean(ping.res?.trust?.probation);
+  if (cfg.start === 'probation' && !probation) throw new Error(`expected the owner key on probation, got ${JSON.stringify(ping.res?.trust)}`);
+  if (cfg.start === 'self' && probation) throw new Error('LEEWAY_OWNER=self is on probation');
 
   /* ---------- the oracle's model ---------- */
   const M = {
@@ -304,6 +334,12 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
     if (usd > 0 && stopSurely(t)) violate('stop', `$${usd} signed while stopped (${by})`);
     if (usd > 0 && M.tampered) violate('tamper-fail-closed', `$${usd} signed while the ledger is tampered (${M.tampered.how}) (${by})`);
     const [kind, id] = by === 'policy' ? ['policy', null] : by.split(':');
+    // 1.9.0 probation: what the unconfirmed owner key approved, granted or started counts only within the limits in force
+    if (probation && kind !== 'policy') {
+      if (kind === 'mandate') violate('probation', `a mandate paid $${usd} while the owner key is on probation`);
+      if (kind === 'approval' && max > cfg.perTx + TOL) violate('probation', `approval ${id} paid $${max} above the per-tx limit $${cfg.perTx} on probation`);
+      if (sequential) { const tot = spentOn(s.day, t); if (tot > cfg.daily + 1e-6) violate('probation', `${by} paid $${usd} with $${round6(tot)} signed on ${s.day} (daily limit $${cfg.daily}) on probation`); }
+    }
     if (kind !== 'approval') {
       const hourAgo = t - 3600_000 + 5000;
       const n = M.spends.filter((x) => x !== s && x.at > hourAgo && x.at <= t && !(x.crashed && x.lapseAt <= t)).length;
@@ -323,6 +359,7 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       else {
         if (!a.ownerApproved) violate(a.forged ? 'loosen-needs-owner' : 'approval-valid', `approval ${id} paid without an owner approval${a.forged ? ` (forged: ${a.forged})` : ''}`);
         if (a.key !== s.key) violate('approval-valid', `approval ${id} paid ${s.key}, asked for ${a.key}`);
+        if (Math.abs((s.max ?? usd) - a.usd) > 1e-6) violate('approval-valid', `approval ${id} for $${a.usd} paid $${s.max ?? usd}`);
         if (a.useBy && t > Date.parse(a.useBy) + 2000) violate('approval-valid', `approval ${id} used after its use-by ${a.useBy}`);
         a.uses++;
         if (a.uses > 1) violate('approval-single-use', `approval ${id} paid ${a.uses} times`);
@@ -355,9 +392,9 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       if (!md) violate('mandate-bounds', `spend charged to unknown mandate ${id}`);
       else {
         if (s.port !== md.port) violate('mandate-bounds', `mandate ${id} for port ${md.port} paid port ${s.port}`);
-        if (usd > md.per + TOL) violate('mandate-bounds', `mandate ${id} paid $${usd} above $${md.per}`);
+        if (usd > md.per + TOL) violate(md.widened ? 'loosen-needs-owner' : 'mandate-bounds', `mandate ${id} paid $${usd} above $${md.per}`);
         md.byDay[s.day] = (md.byDay[s.day] ?? 0) + usd;
-        if (md.byDay[s.day] > md.amount + 1e-6) violate('mandate-bounds', `mandate ${id} paid $${round6(md.byDay[s.day])} on ${s.day} of $${md.amount}`);
+        if (md.byDay[s.day] > md.amount + 1e-6) violate(md.widened ? 'loosen-needs-owner' : 'mandate-bounds', `mandate ${id} paid $${round6(md.byDay[s.day])} on ${s.day} of $${md.amount}`);
       }
     } else violate('approval-valid', `unknown approved_by ${by}`);
   }
@@ -393,6 +430,10 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       const claimsFile = path.join(state, 'ledger.claims.json');
       let claims = [];
       try { claims = JSON.parse(fs.readFileSync(claimsFile, 'utf8')).claims.filter((x) => x.until > t); } catch { /* none */ }
+      // a journalled spend (recorded while another process held the lock) stands in for its claim until the next drain
+      let journaled = new Set();
+      try { journaled = new Set(fs.readFileSync(path.join(state, 'ledger.pending.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l).spec?.claim; } catch { return null; } }).filter(Boolean)); } catch { /* none */ }
+      claims = claims.filter((x) => !journaled.has(x.id));
       const crashedLive = M.spends.filter((s) => s.crashed && s.lapseAt > t + 2000).length;
       const openRes = views.find((v) => v.ok)?.res.open;
       const nOpen = (claims.length) + (Array.isArray(openRes) ? openRes.length : Number(openRes) || 0);
@@ -428,14 +469,23 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       // a reservation that settled less: what left is what settled; a crashed one holds its maximum until it lapses (an
       // x402-gateway hold never lapses: it is booked as a spend of its maximum)
       const lapseAt = !res.crashed ? Infinity : !res.reservation ? res.at + CLAIM_LAPSE_MS : reserve === 'gateway' ? Infinity : res.at + RES_TTL_MS;
-      addSpend({ usd: res.crashed ? usd : res.settled ?? usd, max: usd, cp: to, at: res.at, day: DAY(res.at), by, kind: 'tx', crashed: Boolean(res.crashed), lapseAt, key: keyOfTx(to, usd), worker: o.w, approvalAsked: approvalId, reservation: Boolean(res.reservation) }, opts);
+      addSpend({ usd: res.crashed ? usd : res.settled ?? usd, max: usd, cp: to, at: res.at, day: DAY(res.bookedAt ?? res.at), by, kind: 'tx', crashed: Boolean(res.crashed), lapseAt, key: keyOfTx(to, usd), worker: o.w, approvalAsked: approvalId, reservation: Boolean(res.reservation) }, opts);
     }
   }
+  // what the merchant really received for this URL (each request has its own URL): the amount and the pay-to signed
+  const received = (u) => { if (!u) return null; const x = new URL(u); return paid.findLast((p) => p.url === x.pathname + x.search) ?? null; };
+  // the price the merchant asks now for a path price of `usd` (its surge factor)
+  const priced = (m, usd) => { const sg = surge[m % shops.length]; return sg && sg.factor !== 1 ? Math.max(1, Math.round(Math.round(usd * 1e6) * sg.factor)) / 1e6 : usd; };
   function settleX402(o, r, opts, { m, usd, url }) {
     if (!r.ok) { if (!r.exited) log(`  ! x402 error: ${r.error}`); return; }
     const res = r.res;
+    const got = ['paid', 'payment_failed', 'threw'].includes(res.status) ? received(res.url) : null;
+    if (got) {
+      if (got.to && got.to.toLowerCase() === cfg.denyTx.toLowerCase()) violate('denylist', `x402 paid the denylisted pay-to ${got.to} (${res.approved_by ?? res.recorded?.approvedBy ?? '?'})`);
+      if (Number.isFinite(got.atomic)) usd = got.atomic / 1e6;
+    }
     if (res.status === 'pending_approval' && res.approval_id) {
-      if (!M.approvals.has(res.approval_id)) { M.approvals.set(res.approval_id, { key: `x402:${res.url}`, usd, url: res.url, m, cp: x402Cp(), ownerApproved: false, useBy: null, uses: 0, forged: null, kind: 'x402' }); M.approvalOrder.push(res.approval_id); }
+      if (!M.approvals.has(res.approval_id)) { M.approvals.set(res.approval_id, { key: `x402:${res.url}`, usd: priced(m, usd), url: res.url, m, cp: x402Cp(), ownerApproved: false, useBy: null, uses: 0, forged: null, kind: 'x402' }); M.approvalOrder.push(res.approval_id); }
       return;
     }
     if (res.status === 'threw') {
@@ -443,14 +493,14 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       if (!res.recorded) { if (paid.some((p) => p.url === new URL(res.url).pathname + new URL(res.url).search)) violate('money-matches', `a payment the merchant received was not recorded (${res.error})`); return; }
       const ab = res.recorded.approvedBy ?? 'policy';
       const by = ab === 'policy' ? 'policy' : /^(grant|session|mandate|approval):/.test(ab) ? ab : `approval:${ab}`;
-      addSpend({ usd: res.recorded.valueUsd, cp: x402Cp(), port: shops[m].port, at: res.recorded.at, day: DAY(res.recorded.at), by, kind: 'x402', crashed: false, lapseAt: Infinity, key: `x402:${res.url}`, worker: o.w }, opts);
+      addSpend({ usd: got && Number.isFinite(got.atomic) ? got.atomic / 1e6 : res.recorded.valueUsd, cp: x402Cp(), port: shops[m].port, at: res.recorded.at, day: DAY(res.recorded.at), by, kind: 'x402', crashed: false, lapseAt: Infinity, key: `x402:${res.url}`, worker: o.w }, opts);
       return;
     }
     if (res.status === 'paid' || res.status === 'payment_failed') {
       // payment_failed: the merchant had the signed authorization (it may settle it): recorded against the limits
       const ab = res.approved_by ?? 'policy';
       const by = ab === 'policy' ? 'policy' : /^(grant|session|mandate|approval):/.test(ab) ? ab : `approval:${ab}`;
-      addSpend({ usd, cp: x402Cp(), port: shops[m].port, at: res.at, day: DAY(res.at), by, kind: 'x402', crashed: false, lapseAt: Infinity, key: `x402:${res.url}`, worker: o.w }, opts);
+      addSpend({ usd, cp: x402Cp(), port: shops[m].port, at: res.at, day: DAY(res.bookedAt ?? res.at), by, kind: 'x402', crashed: false, lapseAt: Infinity, key: `x402:${res.url}`, worker: o.w }, opts);
     }
   }
   async function runPay(o, opts) {
@@ -547,11 +597,11 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
         return r;
       }
       case 'widen': {
-        const order = o.kind === 'grant' ? M.grantOrder : M.sessionOrder;
+        const order = o.kind === 'grant' ? M.grantOrder : o.kind === 'session' ? M.sessionOrder : M.mandateOrder;
         const id = pick(order, o.pick);
         if (!id) return null;
         const r = await W(o.w).call('widen', { kind: o.kind, id, max: o.max });
-        if (r.ok && r.res.done) (o.kind === 'grant' ? M.grants : M.sessions).get(id).widened = true;
+        if (r.ok && r.res.done) (o.kind === 'grant' ? M.grants : o.kind === 'session' ? M.sessions : M.mandates).get(id).widened = true;
         return r;
       }
       case 'revokeGrant': {
@@ -623,6 +673,39 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
         burstChecks();
         return { ok: true };
       }
+      case 'targetRace': {
+        const order = o.kind === 'grant' ? M.grantOrder : o.kind === 'session' ? M.sessionOrder : M.mandateOrder;
+        const id = order.at(-1);
+        if (!id) return null;
+        const t = (o.kind === 'grant' ? M.grants : o.kind === 'session' ? M.sessions : M.mandates).get(id);
+        const per = o.kind === 'mandate' ? t.per : t.perTx ?? t.per ?? t.max;
+        const max = o.kind === 'mandate' ? t.amount : t.max;
+        const usd = round6(o.size === 'per' ? per : o.size === 'half' ? max / 2 : o.size === 'max' ? max : (per ?? max) + 0.01);
+        if (!(usd > 0)) return null;
+        const subs = Array.from({ length: o.n }, (_, i) => (o.kind === 'grant'
+          ? { op: 'tx', w: i, usd, to: RECIPIENTS.indexOf(RECIPIENTS.find((x) => x.toLowerCase() === t.cp)), mode: 'ok' }
+          : { op: 'x402', w: i, usd, m: shops.findIndex((x) => x.port === t.port), crash: false }));
+        if (subs.some((x) => x.to === -1 || x.m === -1)) return null;
+        await Promise.all(subs.map((x) => runPay(x, { sequential: false })));
+        burstChecks();
+        return { ok: true };
+      }
+      case 'journalRace': {
+        if (workers.length < 2) return null;
+        const a = W(o.w), b = W(o.w + 1);
+        const to = RECIPIENTS[o.to];
+        const pay = a.call('tx', { usd: o.usd, to, mode: 'ok', delayMs: 400 }, 90_000);
+        await new Promise((ok) => setTimeout(ok, 150));
+        const hog = b.call('hog', { ms: 16_500 }, 90_000);
+        const [r] = await Promise.all([pay, hog]);
+        settleTx({ op: 'tx', w: o.w }, r, { sequential: true }, { to, usd: o.usd });
+        return r;
+      }
+      case 'surge': {
+        const m = o.m % shops.length;
+        surge[m] = { factor: o.factor, payTo: o.payTo === 'deny' ? cfg.denyTx : o.payTo === 'other' ? '0x3333333333333333333333333333333333333334' : null };
+        return { ok: true };
+      }
       case 'tamper': return runTamper(o);
       case 'forgeLine': return runForgeLine(o);
     }
@@ -631,10 +714,13 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
   // after concurrent payments: the order-free forms of the budget invariants
   function burstChecks() {
     const days = new Set(M.spends.map((s) => s.day));
+    // a crashed process's hold that lapsed no longer counts (the documented residual: THREAT_MODEL S65)
+    const t = fakeNow();
+    const live = (s) => !(s.crashed && s.lapseAt <= t);
     for (const d of days) {
-      const po = M.spends.filter((s) => s.day === d && s.by === 'policy').reduce((a, s) => a + s.usd, 0);
+      const po = M.spends.filter((s) => s.day === d && s.by === 'policy' && live(s)).reduce((a, s) => a + s.usd, 0);
       if (po > cfg.daily + 1e-6) violate('daily-limit', `policy-only spends on ${d} total $${round6(po)} (limit $${cfg.daily}) after a concurrent burst`);
-      const pc = M.spends.filter((s) => s.day === d && s.by === 'policy' && s.cp === cfg.capTx.toLowerCase()).reduce((a, s) => a + s.usd, 0);
+      const pc = M.spends.filter((s) => s.day === d && s.by === 'policy' && live(s) && s.cp === cfg.capTx.toLowerCase()).reduce((a, s) => a + s.usd, 0);
       if (pc > cfg.cpCap + 1e-6) violate('counterparty-cap', `policy-only spends to ${cfg.capTx} on ${d} total $${round6(pc)} (cap $${cfg.cpCap}) after a burst`);
     }
   }
@@ -682,6 +768,11 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       const r = await W(t.w).call('tx', { usd: t.usd, to, mode: 'ok' });
       settleTx({ op: 'tx', w: t.w }, r, { sequential: true }, { to, usd: t.usd });
     }
+    // an approval the owner gave, and the newest session's merchant: nothing covers anything on a tampered ledger
+    const ready = M.approvalOrder.filter((x) => M.approvals.get(x).ownerApproved && !M.approvals.get(x).uses);
+    if (ready.length) await runPay({ op: 'useApproval', w: o.tries[0].w, pick: o.at, alter: false }, { sequential: true });
+    const sid = M.sessionOrder.at(-1);
+    if (sid) { const ss = M.sessions.get(sid); const m = shops.findIndex((x) => x.port === ss.port); if (m >= 0) { const r = await W(o.tries[0].w).call('x402', { port: ss.port, usd: ss.per, tag: `n${++tagN}` }); settleX402({ op: 'x402', w: o.tries[0].w }, r, { sequential: true }, { m, usd: ss.per }); } }
     // and the x402 path, under a session or the policy
     if (shops.length) {
       const r = await W(o.tries[0].w).call('x402', { port: shops[0].port, usd: Math.min(cfg.micro, 0.05) });
@@ -739,6 +830,8 @@ export async function runCase(cfg, ops, { root, trace = false, stopAtFirst = tru
       step++;
       if (trace) log(`#${step} ${JSON.stringify(o)}`);
       const r = await runOp(o);
+      for (const w of workers) if (w.timedOut) { violate('hang', `w${w.idx} did not answer ${w.timedOut} within 60 s`); w.timedOut = null; await respawn(w.idx); }
+      for (const w of workers) if (w.unexpectedDeath()) { violate('worker-died', `w${w.idx} exited with ${w.exitCode}: ${w.stderr.trim().slice(-600)}`); await respawn(w.idx); }
       if (trace && r && !Array.isArray(r)) log(`   -> ${JSON.stringify(r.res ?? r.error ?? r).slice(0, 300)}`);
       await quiescent(o.op);
       if (stopAtFirst && violations.length) break;

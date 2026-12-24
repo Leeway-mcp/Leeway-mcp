@@ -1,6 +1,6 @@
 // Invariant fuzzer for the money-critical core (test/fuzz/harness.mjs has the generator, the oracle and the invariants).
 // Seeded and replayable: every failure prints its seed, the invariant, the step and a replay command.
-//   node test/invariant-fuzz.js                      CI mode: seeds from a fixed base, as many as fit in ~45 s (npm test)
+//   node test/invariant-fuzz.js                      CI mode: seeds from a fixed base, as many as start within 40 s (npm test)
 //   node test/invariant-fuzz.js --seed 123 --trace   replay one seed, printing every step
 //   node test/invariant-fuzz.js --seeds 200 --ops 120 --budget 0 --shrink   longer runs (scripts/invariant-fuzz-long.mjs)
 //   node test/invariant-fuzz.js --replay ops.json    a saved (shrunk) operation list: { cfg, ops }
@@ -20,7 +20,7 @@ fs.mkdirSync(root, { recursive: true });
 
 const trace = flag('--trace');
 const nOps = Number(arg('--ops', 60));
-const budgetMs = Number(arg('--budget', 45_000));
+const budgetMs = Number(arg('--budget', 40_000)); // CI mode: no new seed starts after 40 s (a run takes ~5-10 s)
 const base = Number(arg('--base', 0x1EE7));
 const single = arg('--seed', null);
 const seeds = single != null ? [Number(single)] : Array.from({ length: Number(arg('--seeds', 1000)) }, (_, i) => base + i);
