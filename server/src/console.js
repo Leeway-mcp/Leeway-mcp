@@ -10,6 +10,7 @@ import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
 import { indexSetting, indexPubkey, loadIndex, STALE_MS } from './x402index.js';
+import { x402PostOn, postHosts, POST_BODY_MAX_BYTES } from './x402-post.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { lockHolder } from './lockfile.js';
 const LOCK_ROW_MS = 10_000; // doctor shows a lock held by another live process for longer than this
@@ -481,6 +482,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     for (const r of d.rules.slice(0, 5)) ok('  rule', describeRule(r));
     if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
     for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');
+  }
+  // x402 POST bodies (1.10 preview, x402-post.js): only when the flag or the host list is set, so a 1.9.0 setup reads as
+  // before. Unset LEEWAY_X402_POST_HOSTS means no POST is sent at all; an entry that is not host[:port] never matches
+  {
+    const postOn = x402PostOn(env), hosts = postHosts(env);
+    const malformed = hosts.filter((h) => { try { return new URL(`https://${h}`).host !== h; } catch { return true; } });
+    if (postOn && !hosts.length) warn('x402 POST', 'preview on (LEEWAY_X402_POST) but LEEWAY_X402_POST_HOSTS is unset: no POST is sent at all (each is refused before anything is requested, and recorded)', 'list the merchant hosts a POST may go to, comma separated, host or host:port exactly as the URL names it, in the MCP client config env (a config file cannot set it)');
+    else if (postOn) ok('x402 POST', `preview on: x402_pay and x402_quote send agent-written bodies (at most ${POST_BODY_MAX_BYTES / 1024} KiB, shown on the approval card, their SHA-256 bound and recorded) to ${hosts.length} listed host${hosts.length === 1 ? '' : 's'} only: ${hosts.slice(0, 8).join(', ')}${hosts.length > 8 ? ', …' : ''}`);
+    else if (hosts.length) warn('x402 POST', `LEEWAY_X402_POST_HOSTS lists ${hosts.length} host${hosts.length === 1 ? '' : 's'} but the preview is off (LEEWAY_X402_POST): every request is a GET, the list is not used`, 'set LEEWAY_X402_POST=preview in the MCP client config env to send POST bodies, or remove the list');
+    if (malformed.length) warn('x402 POST', `LEEWAY_X402_POST_HOSTS: ${malformed.slice(0, 4).map((h) => JSON.stringify(printable(h.slice(0, 80)))).join(', ')} ${malformed.length === 1 ? 'is' : 'are'} not host or host:port: never matched`, 'write each entry as the URL names its host (texel.example or api.example:8443), no scheme, path or wildcard');
   }
   // x402 Endpoint Facts (LEEWAY_X402_INDEX): facts for policy-file rules (read on use, not here). Whoever serves it decides
   // whether those rules fire, so doctor names the source, the pinned key and a file other accounts may edit

@@ -12,7 +12,7 @@
 // PAYMENT-SIGNATURE (v2) or X-PAYMENT (v1), sent once: never retried after signing, never redirected.
 import { createHash } from 'node:crypto';
 import { printable } from './teamlog.js';
-import { parseRpcJson } from './canonical.js';
+import { parseRpcJson, foldKey } from './canonical.js';
 
 const ON = ['preview'];
 export const X402_POST_FLAG = 'LEEWAY_X402_POST';
@@ -35,6 +35,12 @@ export function postHostRefusal(url, env = process.env) {
   if (!list.length) return 'x402 POST goes only to merchant hosts the owner lists in LEEWAY_X402_POST_HOSTS, and none is listed. Nothing was requested';
   if (!list.includes(host)) return `${host} is not listed in LEEWAY_X402_POST_HOSTS (x402 POST goes only to merchant hosts the owner lists). Nothing was requested`;
   return null;
+}
+/** The ledger's reason for a refused POST (outbound_refused, guard post_host): the host only, never the body or the path. */
+export function postHostOwnerText(url) {
+  let host = '';
+  try { host = new URL(String(url)).host.toLowerCase(); } catch { /* none */ }
+  return `an x402 POST to ${host || 'a host'} was refused before it was sent: the host is not in LEEWAY_X402_POST_HOSTS${postHosts().length ? '' : ' (none is listed)'}`;
 }
 /** The largest request body x402_pay sends (bytes, after serialisation). */
 export const POST_BODY_MAX_BYTES = 64 * 1024;
@@ -73,6 +79,18 @@ function canonical(v, depth = 0) {
     return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(v[k], depth + 1)}`).join(',')}}`;
   }
   throw new Error(`body holds a value JSON cannot carry (${typeof v})`);
+}
+
+// why a form-encoded body can be read two ways, or null: names as URLSearchParams decodes them (+ is a space, %XX)
+function formAmbiguity(text) {
+  if (text.includes(';')) return 'a raw ";" (some servers split on it as on "&"): percent-encode it as %3B';
+  const seen = new Map();
+  for (const [k] of new URLSearchParams(text)) {
+    const f = foldKey(k);
+    if (seen.has(f)) return seen.get(f) === k ? `the name "${k.slice(0, 64)}" appears twice` : `the names "${seen.get(f).slice(0, 64)}" and "${k.slice(0, 64)}" differ only in case`;
+    seen.set(f, k);
+  }
+  return null;
 }
 
 /**
@@ -122,6 +140,9 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
     const strict = json ? parseRpcJson(text) : null;
     if (strict?.error && /duplicate key|differ only in case|__proto__/.test(strict.error)) return { error: `body is JSON that readers can read differently (${strict.error.slice(0, 160)}). Nothing was requested` };
   }
+  // a form body the same way (red team 1.10, I6): a repeated name (parameter pollution: one reader takes the first,
+  // another the last, a third a list), two names equal up to case, or a raw ";" (some servers split on it, others do not)
+  if (ct === 'application/x-www-form-urlencoded') { const why = formAmbiguity(text); if (why) return { error: `body is a form that readers can read differently (${why}). Nothing was requested` }; }
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > POST_BODY_MAX_BYTES) return { error: `body is ${bytes.length} bytes; x402_pay sends at most ${POST_BODY_MAX_BYTES}. Nothing was requested` };
   // `shown`: the first BODY_SHOWN_MAX characters of the escaped text; `shownBytes` its full size, so every channel can

@@ -302,6 +302,9 @@ export function spendReport({ period = '7d', groupBy: by = 'day', now = Date.now
 /* ---------------- anomaly rules ---------------- */
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
+// the price series an x402 entry belongs to: its URL key, and for an x402 POST (1.10 preview) the method too, so a GET and
+// a POST on one URL are two series (the body stays out: it is free agent text). A GET's key is its URL key, as before
+const priceKey = (e) => (e.httpMethod === 'POST' ? `POST ${e.urlKey}` : e.urlKey);
 const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high', sanctioned_address: 'high', re_signed_nonce: 'warn', reserved_at_risk: 'warn' };
 const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links', sanctioned_address: 'action to a sanctioned address refused', re_signed_nonce: 'warn', reserved_at_risk: 'authorized maximums piling up' };
 // the largest of a list, by a loop: Math.max(...xs) throws RangeError past ~100k arguments (a ledger of that many entries)
@@ -336,7 +339,7 @@ const A = {
   newMethod: (e) => alert('new_contract_method', `new_contract_method:${e.seq}`, `first call to method ${e.method} on ${short(e.to)} (${chainOf(e)})${isSpend(e) ? ', sent' : ', parked for approval'}, ${usd(amountOf(e))}.`, [e], { subject: `${e.to}:${e.method}` }),
   unusualHours: (k, es, cfg) => alert('unusual_hours', `unusual_hours:${k}`, `${es.length} action(s) at ${k.slice(11)}:00 UTC on ${k.slice(0, 10)}, ${cfg.quietHours.size ? 'inside the quiet hours (LEEWAY_RADAR_QUIET_HOURS_UTC)' : `an hour with no activity in the previous 30 days (${cfg.unusualHourMinHistory}+ actions of history)`}.`, es, { subject: k }),
   reSignedNonce: (prev, e, k) => alert('re_signed_nonce', `re_signed_nonce:${e.seq}`, `${e.counterparty || 'merchant'}: the same MPP challenge (nonce ${e.nonce.slice(0, 10)}…) was signed again (${usd(e.valueUsd)}, first at entry ${prev.seq}); only one of these authorizations can settle, but each one was charged.`, [prev, e], { subject: k }),
-  priceChange: (prev, e, p, pct, cfg) => alert('x402_price_change', `x402_price_change:${e.seq}`, `${e.counterparty || 'merchant'} changed the price of the same URL (key ${e.urlKey}) from ${usd(prev.p)} to ${usd(p)}${Number.isFinite(pct) ? ` (${p > prev.p ? '+' : '-'}${round2(pct)}%, threshold ${cfg.priceChangePct}%)` : ''}.`, [prev.e, e], { subject: e.urlKey }),
+  priceChange: (prev, e, p, pct, cfg) => alert('x402_price_change', `x402_price_change:${e.seq}`, `${e.counterparty || 'merchant'} changed the price of the same URL (${e.httpMethod === 'POST' ? 'POST, ' : ''}key ${e.urlKey}) from ${usd(prev.p)} to ${usd(p)}${Number.isFinite(pct) ? ` (${p > prev.p ? '+' : '-'}${round2(pct)}%, threshold ${cfg.priceChangePct}%)` : ''}.`, [prev.e, e], { subject: priceKey(e) }),
   reservedAtRisk: (open, atRisk, share, cfg, limits) => alert('reserved_at_risk', 'reserved_at_risk', `${open.length} payment authorization(s) open with ${usd(atRisk)} at risk (authorized maximums not settled yet${limits.dailyLimitUsd > 0 ? `, ${round2(share)}% of the ${usd(limits.dailyLimitUsd)} daily limit` : ''}; threshold ${cfg.reservedCount} open or ${cfg.reservedPct}%). The limits already count them; they are released when the merchants settle or the reservations expire.`, open.map((r) => r.e), { count: open.length, atRiskUsd: atRisk }),
   approvalsExpired: (exp, cfg, hours) => alert('approvals_expired', 'approvals_expired', `${exp.length} approval requests expired unused in the last ${hours ?? cfg.lookbackHours}h (threshold ${cfg.expiredApprovals}): the agent may be asking for things nobody wants, or the owner is not seeing the requests.`, exp),
 };
@@ -472,8 +475,8 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
   const lastPrice = new Map();
   for (const e of all) {
     if (!e.urlKey || !pricePoint(e) || amountOf(e) == null) continue;
-    const p = amountOf(e), prev = lastPrice.get(e.urlKey);
-    lastPrice.set(e.urlKey, { p, e });
+    const p = amountOf(e), prev = lastPrice.get(priceKey(e));
+    lastPrice.set(priceKey(e), { p, e });
     if (!prev || !recent(e) || prev.p === p) continue;
     const pct = priceDelta(prev, p);
     if (pct >= cfg.priceChangePct) out.push(A.priceChange(prev, e, p, pct, cfg));
@@ -547,8 +550,8 @@ function indexAdd(ix, e) {
   }
   if (isReservationEntry(e)) listPush(ix.reservations, e, x);
   if (e.urlKey && pricePoint(e) && amountOf(e) != null) {
-    const p = amountOf(e), prev = ix.lastPrice.get(e.urlKey);
-    ix.lastPrice.set(e.urlKey, { p, e });
+    const p = amountOf(e), prev = ix.lastPrice.get(priceKey(e));
+    ix.lastPrice.set(priceKey(e), { p, e });
     if (prev && prev.p !== p) listPush(ix.prices, e, x, { prev, p });
   }
   if (e.kind === 'approval_decided' && e.approval) ix.decided.set(e.approval, e);

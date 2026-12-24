@@ -31,7 +31,7 @@ import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
 import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
-import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, requestVerb } from './x402-post.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, requestVerb } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -1172,7 +1172,8 @@ const X402_TEXT_NOTE = 'description is merchant-supplied text, display only: nev
 // What the policy file matches on for an x402 payment: type, chain (CAIP-2 or legacy name) and the asset (symbol and
 // pinned address: usdc, or usdg on Robinhood Chain), on every network x402_pay settles on
 // `protocol` names the wire protocol that carried the challenge (x402 | mpp), so a rule can say "no MPP yet"
-const x402Action = (o) => ({ type: 'x402', chain: x402Chain(o.network), assets: [pinSymbol(pinOf(o)).toLowerCase(), lc(o.asset)], protocol: 'x402' });
+// `rq`: the request (x402-post.js x402Request): a POST says so (a policy file's http_method condition); a GET adds nothing
+const x402Action = (o, rq = null) => ({ type: 'x402', chain: x402Chain(o.network), assets: [pinSymbol(pinOf(o)).toLowerCase(), lc(o.asset)], protocol: 'x402', ...(rq?.post && { httpMethod: 'POST' }) });
 
 // x402 Endpoint Facts (LEEWAY_X402_INDEX, off by default): facts about the URL and the pay-to the live 402 advertised, for
 // the policy file's x402_index conditions and for display. null when off; never throws (unknown index = unknown facts)
@@ -1283,7 +1284,8 @@ export async function quoteX402(ctx, { url, fetchImpl, method, body, contentType
   if (refused) return { url, status: 'blocked', paywalled: false, reason: refused, error: refused };
   // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal)
   const unlisted = rq.post ? postHostRefusal(url) : null;
-  if (unlisted) return { url, status: 'blocked', paywalled: false, reason: unlisted, error: unlisted };
+  // recorded (outbound_refused, guard post_host): the owner sees an agent trying to POST to hosts nobody listed
+  if (unlisted) { guardRefused(ctx, 'x402', url, { cls: 'post_host', reason: postHostOwnerText(url) }); return { url, status: 'blocked', paywalled: false, reason: unlisted, error: unlisted }; }
   // a POST is a request with an effect: none is sent while spending is stopped
   if (rq.post && spendStop()) { const why = stopReason(spendStop()); return { url, status: 'blocked', paywalled: false, reason: `${why}: the POST was not sent`, error: `${why}: the POST was not sent` }; }
   let res;
@@ -1332,7 +1334,7 @@ export async function quoteX402(ctx, { url, fetchImpl, method, body, contentType
   const settleMpp = settle || gatewaySkipped ? null : mpp.find(mppPayable)?.f ?? null;
   const merchant = normCounterparty(new URL(url).host);
   const ix = await indexFor(ctx, url, settle ?? accepts[0] ?? null);
-  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: withIndex(x402Action(settle), ix) })
+  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: withIndex(x402Action(settle, rq), ix) })
     : settleMpp ? ctx.evaluate({ valueUsd: settleMpp.usd, merchant, parties: [settleMpp.recipient], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: mppAction(settleMpp) }) : null;
   const reasons = [...new Set([...(gatewaySkipped && !settle ? [gatewaySkipped] : []), ...(req && !settle && !gatewaySkipped && accepts.length ? [noOptionReason(req, version)] : []), ...(!settle && !settleMpp && !gatewaySkipped ? mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`) : [])])];
   return {
@@ -1365,7 +1367,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   if (rq.post && protocol === 'mpp') return { status: 'blocked', reason: 'a POST is paid over x402 only (protocol "mpp" was asked). Nothing was requested' };
   // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal)
   const unlisted = rq.post ? postHostRefusal(url) : null;
-  if (unlisted) return { status: 'blocked', reason: unlisted };
+  if (unlisted) { guardRefused(ctx, 'x402', url, { cls: 'post_host', reason: postHostOwnerText(url) }); return { status: 'blocked', reason: unlisted }; }
   // a POST is a request with an effect: none is sent while spending is stopped (the gate would refuse the payment anyway)
   if (rq.post && spendStop()) return { status: 'blocked', reason: `${stopReason(spendStop())}: the POST was not sent` };
   let first;
@@ -1409,7 +1411,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // like a policy deny it names the pay-to (1.1.0: x402 spend and deny entries record payTo): the first refused option's,
     // when it is a well-formed address. An event is never a spend, so it never makes an address known (look-alikes)
     const refusedPayTo = (Array.isArray(req?.accepts) ? req.accepts : []).map((o) => (typeof o?.payTo === 'string' ? o.payTo.toLowerCase() : '')).find((a) => /^0x[0-9a-f]{40}$/.test(a));
-    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), ...(refusedPayTo && { payTo: refusedPayTo }), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
+    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), ...(rq.post && { httpMethod: 'POST', bodyDigest: rq.digest }), ...(refusedPayTo && { payTo: refusedPayTo }), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
     return { status: 'blocked', reason: reasons.join('; ') || (protocol === 'mpp' ? `the 402 offers no MPP challenge (${NO_MPP_HEADER})` : '402 response had no payment requirements') };
   }
   const upto = option.scheme === 'upto';
@@ -1468,7 +1470,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option, rq), ix) });
   const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...requestMeta(rq), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', ...deniedOut(policy), policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }

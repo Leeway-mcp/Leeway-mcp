@@ -84,7 +84,7 @@ severity, the threshold it crossed and the ledger seq numbers of its evidence. B
 | `limit_probing` | N spends, parked requests or denials at amounts between pct% of a limit and the limit (per-transaction limit, micro-allowance, hard cap) | `LEEWAY_RADAR_NEAR_LIMIT_PCT` (90), `LEEWAY_RADAR_NEAR_LIMIT_COUNT` (3) | warn |
 | `new_contract_method` | the first call (sent or parked) to a contract method (chain, contract, selector) never seen before | `LEEWAY_RADAR_NEW_METHOD_MIN_USD` (0) | warn |
 | `unusual_hours` | an action inside `LEEWAY_RADAR_QUIET_HOURS_UTC` (e.g. `22-6`), or, when that is unset, at a UTC hour with no activity in the 30 days before, given enough history | `LEEWAY_RADAR_QUIET_HOURS_UTC` (unset), `LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY` (20 actions) | info |
-| `x402_price_change` | the same paid URL (same `urlKey`) at a price that differs from the last one by pct% or more | `LEEWAY_RADAR_PRICE_CHANGE_PCT` (10) | warn |
+| `x402_price_change` | the same paid URL (same `urlKey`) and method (since 1.10 a GET and an [x402 POST](X402_POST.md) on one URL are two series; the body is not part of it) at a price that differs from the last one by pct% or more | `LEEWAY_RADAR_PRICE_CHANGE_PCT` (10) | warn |
 | `approvals_expired` | N approval requests in the window ran out without being used (never decided, or approved and not used by its use-by time) | `LEEWAY_RADAR_EXPIRED_APPROVALS` (3) | info |
 | `ledger_unverified` | the ledger fails verification (no other rule runs) | none | high |
 | `link_guessing` | 5 wrong passphrases or codes on decision links within an hour (ledger `link_auth_failed`): someone who can open the links is guessing. After 10 in an hour, link approvals lock for 15 minutes | none | high |
