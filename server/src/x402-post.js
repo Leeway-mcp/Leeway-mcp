@@ -12,6 +12,7 @@
 // PAYMENT-SIGNATURE (v2) or X-PAYMENT (v1), sent once: never retried after signing, never redirected.
 import { createHash } from 'node:crypto';
 import { printable } from './teamlog.js';
+import { parseRpcJson } from './canonical.js';
 
 const ON = ['preview'];
 export const X402_POST_FLAG = 'LEEWAY_X402_POST';
@@ -111,6 +112,16 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
     if (ct !== 'application/json') return { error: 'an object body is sent as JSON: content_type must be application/json (or send a string). Nothing was requested' };
     try { text = canonical(body); } catch (e) { return { error: `${e.message}. Nothing was requested` }; }
   } else return { error: 'body must be a JSON object or a string. Nothing was requested' };
+  // a JSON body must read the same to every reader (red team 1.10, F6): no duplicate key and no two keys equal up to
+  // Unicode case folding, at any depth (canonical.js parseRpcJson, the firewall's rule), else the owner reads one key
+  // and a last-wins or Go encoding/json merchant acts on the other. Checked for a body declared JSON and for a
+  // text/plain body that is JSON (merchants that read JSON whatever the content type)
+  if (ct !== 'application/x-www-form-urlencoded') {
+    let json = ct === 'application/json';
+    if (!json) { try { JSON.parse(text); json = true; } catch { /* plain text */ } }
+    const strict = json ? parseRpcJson(text) : null;
+    if (strict?.error && /duplicate key|differ only in case|__proto__/.test(strict.error)) return { error: `body is JSON that readers can read differently (${strict.error.slice(0, 160)}). Nothing was requested` };
+  }
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > POST_BODY_MAX_BYTES) return { error: `body is ${bytes.length} bytes; x402_pay sends at most ${POST_BODY_MAX_BYTES}. Nothing was requested` };
   // `shown`: the first BODY_SHOWN_MAX characters of the escaped text; `shownBytes` its full size, so every channel can
