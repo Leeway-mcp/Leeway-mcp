@@ -3,6 +3,7 @@
 // this screen only shows them. Everything from the API or the user is set as textContent, never as HTML.
 import { hintOf, verdictWords, shareText, summarize, levelIcon, short, HISTORY_MAX, SAVED_MAX } from './model.js';
 import { drawShareCard } from './share.js';
+import { createSavedStore, cloudStorageOf } from './saved.js';
 
 export const meta = { id: 'check', title: 'Check', icon: 'shield', order: 3, needs: ['auth'] };
 
@@ -45,8 +46,12 @@ export function mount(root, ctx) {
   const read = (k, d) => { try { const v = store?.get?.(k); return v == null ? d : (typeof v === 'string' ? JSON.parse(v) : v); } catch { return d; } };
   const write = (k, v) => { try { store?.set?.(k, JSON.stringify(v)); } catch { /* storage full or off */ } };
   let history = read('history', []);
-  let saved = read('saved', []);
+  // saved addresses: Telegram CloudStorage inside Telegram, this tab's sessionStorage in a browser (saved.js); never our server
+  const cloud = ctx.tg?.cloudStorage && typeof ctx.tg.cloudStorage.getItems === 'function' ? ctx.tg.cloudStorage : cloudStorageOf(window);
+  const savedStore = createSavedStore({ cloud, local: { get: () => read('saved', []), set: (v) => write('saved', v) }, max: SAVED_MAX });
+  let saved = [];
   let busy = false, last = null, alive = true;
+  const savedReady = savedStore.load().then((v) => { if (alive) { saved = v; drawHistory(); } }, () => {});
 
   root.classList.add('scr-check');
   root.textContent = '';
@@ -112,6 +117,7 @@ export function mount(root, ctx) {
     showLoading(k);
     tg.haptic?.('medium');
     try {
+      await savedReady; // the saved list (bounded by CLOUD_TIMEOUT_MS inside Telegram)
       const r = await ctx.api('/app-api/check', { method: 'POST', body: { input: text, known: saved.map((s) => s.address).slice(0, SAVED_MAX) } });
       if (!alive) return;
       if (!r || r.ok === false) throw { code: r?.code ?? 'bad', message: r?.message ?? 'Something went wrong.' };
@@ -184,7 +190,7 @@ export function mount(root, ctx) {
   function save(address, btn) {
     if (isSaved(address)) { saved = saved.filter((x) => x.address !== address); btn.lastChild.textContent = 'Save'; }
     else { saved = [{ address, at: Date.now() }, ...saved].slice(0, SAVED_MAX); btn.lastChild.textContent = 'Saved'; ctx.toast?.('Saved. Look-alikes of it will be flagged.'); }
-    write('saved', saved); tg.haptic?.('select'); drawHistory();
+    savedStore.save(saved); tg.haptic?.('select'); drawHistory();
   }
   async function share(text, r) {
     tg.haptic?.('light');
@@ -203,7 +209,7 @@ export function mount(root, ctx) {
   function drawHistory() {
     hist.textContent = '';
     if (saved.length) {
-      hist.append(h('p.ck-hist__k.mono', {}, `Saved addresses · ${saved.length}`), h('p.ck-hist__note', {}, 'Leeway flags any address that starts and ends like one of these.'),
+      hist.append(h('p.ck-hist__k.mono', {}, `Saved addresses · ${saved.length}`), h('p.ck-hist__note', {}, `Leeway flags any address that starts and ends like one of these. ${savedStore.kind() === 'cloud' ? 'Kept in your Telegram cloud storage for this bot, not on Leeway\'s servers.' : 'Kept in this browser tab only, not on Leeway\'s servers.'}`),
         h('div.ck-saved', {}, saved.slice(0, 8).map((s) => h('button.ck-chip', { type: 'button', on: { click: () => { input.value = s.address; onInput(); run(s.address); } } }, short(s.address)))));
     }
     if (!history.length) return;
