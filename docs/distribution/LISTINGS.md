@@ -1,16 +1,16 @@
 # Leeway 1.5.x: ready-to-paste directory entries
 
-Checked on **2026-12-21** against `leeway-mcp@1.5.3`, the npm `latest` (published 2026-12-21, tag `v1.5.3`). The tool counts (36 / 26 / 32), chains and defaults below were re-checked on that version; the texts were last reworded on 2026-12-10. On the next release, replace the version in the fields below; nothing else here changes with it: `server/package.json`, `server/server.json`, `server/src/tools.js` and `server/src/profiles.js`. Owner steps per directory are in [README.md](README.md). The live state of every directory is in [Status](#status-on-2026-12-21) below.
+Checked on **2026-12-21** against `leeway-mcp@1.5.3`. The npm `latest` is now **1.5.4** (published 2026-12-23, tag `v1.5.4`, a security patch); its `server/server.json` lists the same tool counts (36 / 26 / 32) and 24 environment variables. The tool counts (36 / 26 / 32), chains and defaults below were re-checked on 1.5.3; the texts were last reworded on 2026-12-10. On the next release, replace the version in the fields below; nothing else here changes with it: `server/package.json`, `server/server.json`, `server/src/tools.js` and `server/src/profiles.js`. Owner steps per directory are in [README.md](README.md). The live state of every directory is in [Status](#status-on-2026-12-21) below.
 
 **Ground rules**
-- Version **1.5.3** today (`npm view leeway-mcp version`). Claim only what the published package does.
+- Version **1.5.4** today (`npm view leeway-mcp version`). Claim only what the published package does.
 - Developer listings never mention the project's token. Neither the MCP server nor Leeway Guard requires it, and no listing may suggest otherwise. No prices, no yield, earn or APY language, never "audited".
 - Write "limits enforced in the server's code". Never write "on-chain limits": the 0.8 Coinbase Spend Permission support is opt-in (`LEEWAY_ONCHAIN_LIMITS`), and its end-to-end run is still pending (docs/ROADMAP.md).
 - Lead with the job: **spending limits, approvals and a verifiable ledger for agents that pay, in front of the wallet you already use.** "In front of the wallet you already use" means Leeway Firewall (shipped in 0.9, in every package since). Risk scans, swaps, tokenized stocks and the rest are what the agent can do under that gate; list them second.
 - **Previews**, off by default: pluggable signers (Privy, Turnkey, Safe, Zodiac Roles), MPP payments, grants for a distributed team, approval cards in MCP Apps hosts (tested against the MCP SDK only, not yet run in a real client: never write that they work in Claude or ChatGPT). Write "(preview)" next to each one, or leave it out. Never list a preview as a way to keep your wallet without the word. Leeway Verified and the team version left preview in 1.0.0. The Coinbase CDP signer is not in the README's signer list: leave it out.
 - Never call our own red-team rounds or reviews "independent". Where it matters, say "internal red-team rounds and hands-on reviews".
 - Not available today, so do not list: the Python `leeway-guard` package on PyPI (not there on 2026-12-21), a listing in Anthropic's directory.
-- Since 1.5.x, the GitHub Release carries the Claude Desktop bundle (`leeway-mcp.mcpb`, `v1.5.3` checked 2026-12-21), so a listing may link the README's Claude Desktop section. The GHCR image `ghcr.io/leeway-mcp/leeway-mcp:1.5.3` answered an anonymous pull check on 2026-12-21, but the maintainers have not verified its build attestation: listings still give `npx -y leeway-mcp` as the install and `docker build -t leeway-mcp server/` for Docker.
+- Since 1.5.x, the GitHub Release carries the Claude Desktop bundle (`leeway-mcp.mcpb`, `v1.5.4` checked 2026-12-24), so a listing may link the README's Claude Desktop section. The GHCR image `ghcr.io/leeway-mcp/leeway-mcp:1.5.3` answered an anonymous pull check on 2026-12-21, but the maintainers have not verified its build attestation: listings still give `npx -y leeway-mcp` as the install and `docker build -t leeway-mcp server/` for Docker.
 
 **Name.** Four unrelated servers in the official registry use the word Leeway (`io.github.leeway-run/leeway` and `to.leeway/drive` are titled exactly "Leeway"; also `tech.leeway/financial-data` and `com.leewaystudio/code-synapse`; checked 2026-12-05). Never use a bare "Leeway" as a title:
 - Title (up to 100 chars): **`Leeway: spending limits and approvals for AI agents that pay`** (60). This is the `title` in `server/server.json` on this branch.
@@ -25,7 +25,7 @@ Every directory and list we track, checked on 2026-12-21 against `leeway-mcp@1.5
 
 | Where | How you get in | Leeway there? | State on 2026-12-21 |
 |---|---|---|---|
-| Official MCP Registry | `publish-mcp-registry` job in the release workflow (GitHub OIDC) on each plain `vX.Y.Z` tag | **Yes** | `io.github.Leeway-mcp/leeway-mcp` lists 1.4.0, 1.5.1, 1.5.2 and **1.5.3** (latest, `active`, published about 7 minutes after npm). Nothing to do ([§ 1](#1-official-mcp-registry)) |
+| Official MCP Registry | `publish-mcp-registry` job in the release workflow (GitHub OIDC) on each plain `vX.Y.Z` tag | **Yes** | `io.github.Leeway-mcp/leeway-mcp` lists 1.4.0, 1.5.1, 1.5.2 and 1.5.3; on 2026-12-24 also **1.5.4** (latest, `active`, published by the release workflow on the `v1.5.4` tag). Nothing to do ([§ 1](#1-official-mcp-registry)) |
 | Glama | GitHub import (done) | **Yes, unclaimed** | The page shows a **Claim** button and says "This server does not currently have a deployable release on Glama". Automated score badge: B. Claim and build spec in [§ 2](#2-glama-glamaaimcpservers--add-mcp-server) |
 | punkpeye/awesome-mcp-servers | Pull request with a Glama backlink | No | Active; merges in batches, long open-PR queue ([§ 6](#6-awesome-mcp-servers-punkpeyeawesome-mcp-servers-pull-request)) |
 | mcpservers.org (the list wong2/awesome-mcp-servers points to) | Web form at mcpservers.org/submit; wong2 takes no PRs | No | Free plan, review within 2 weeks; the paid Premium is optional and not needed. Fields: name `Leeway (leeway-mcp)`, category Finance, description L160, repository URL, registry name, remote connections **no** (local stdio) |
@@ -58,7 +58,7 @@ Sources (2026-12-21): `node server/scripts/check-listings.mjs --version 1.5.3` (
 | Title | `Leeway: spending limits and approvals for AI agents that pay` |
 | Short name | `Leeway Wallet (leeway-mcp)` |
 | Registry name | `io.github.Leeway-mcp/leeway-mcp` (the `mcpName` in the npm package) |
-| npm | `leeway-mcp` 1.5.3 · https://www.npmjs.com/package/leeway-mcp |
+| npm | `leeway-mcp` 1.5.4 · https://www.npmjs.com/package/leeway-mcp |
 | Install | `npx -y leeway-mcp` |
 | Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` |
 | Claude Code (plugin) | `/plugin marketplace add Leeway-mcp/Leeway-mcp` then `/plugin install leeway@leeway-mcp` (since 1.0.0 on `main`) |
@@ -165,7 +165,7 @@ Caveats: `agent-chat.jpg` has an old "9 tools" label in its sidebar, and `policy
 
 ## 1. Official MCP Registry
 
-**Automatic:** the `publish-mcp-registry` job in the release workflow publishes every plain `vX.Y.Z` tag (1.5.3 went out on 2026-12-21, about 7 minutes after npm); the manual CLI publish (browser login as `Leeway-mcp`, no token) is only a fallback. No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/leeway-mcp`, title as above, description L100, version 1.5.3, icons, `repository.subfolder: server`, 24 documented environment variables). Steps: [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio-manual-publish) and [§ 1a](../REGISTRY.md#1a-automatic-publish-from-the-release-workflow-publish-mcp-registry).
+**Automatic:** the `publish-mcp-registry` job in the release workflow publishes every plain `vX.Y.Z` tag (1.5.4 went out on 2026-12-24, about 1 minute after the `v1.5.4` tag was pushed); the manual CLI publish (browser login as `Leeway-mcp`, no token) is only a fallback. No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/leeway-mcp`, title as above, description L100, version 1.5.4, icons, `repository.subfolder: server`, 24 documented environment variables). Steps: [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio-manual-publish) and [§ 1a](../REGISTRY.md#1a-automatic-publish-from-the-release-workflow-publish-mcp-registry).
 
 ## 2. Glama (glama.ai/mcp/servers → **Add MCP Server**)
 
@@ -263,7 +263,7 @@ Subject: Listing request: Leeway (npm leeway-mcp, io.github.Leeway-mcp/leeway-mc
 
 Hi,
 
-Leeway: spending limits and approvals for AI agents that pay (npm: leeway-mcp 1.5.3, MIT, https://github.com/Leeway-mcp/Leeway-mcp). Local stdio server, run with npx -y leeway-mcp, no API keys. Spending limits, owner approvals (Telegram, Slack, Discord or email) and a verifiable hash-chained ledger for agents that pay, with every spend simulated first; Leeway Firewall puts the same checks in front of a wallet you already use. Official MCP Registry name: io.github.Leeway-mcp/leeway-mcp.
+Leeway: spending limits and approvals for AI agents that pay (npm: leeway-mcp 1.5.4, MIT, https://github.com/Leeway-mcp/Leeway-mcp). Local stdio server, run with npx -y leeway-mcp, no API keys. Spending limits, owner approvals (Telegram, Slack, Discord or email) and a verifiable hash-chained ledger for agents that pay, with every spend simulated first; Leeway Firewall puts the same checks in front of a wallet you already use. Official MCP Registry name: io.github.Leeway-mcp/leeway-mcp.
 
 Could it be considered for the Smithery directory?
 
@@ -295,7 +295,7 @@ Adds [Leeway](https://github.com/Leeway-mcp/Leeway-mcp) (npm: leeway-mcp) to Fin
 
 Leeway is an open-source (MIT, JavaScript) MCP server for agents that pay: spending limits, owner approvals and a verifiable hash-chained ledger, in front of the wallet you already use (Leeway Firewall) or with its own agent key. Every spend is simulated, checked against limits enforced in the server's code (per-tx, daily, hard cap, per-counterparty, velocity) and sent to the owner when it needs approval; calls to contracts that are not allowlisted always need a human. The agent can also scan tokens and addresses, swap and pay x402 resources under the same gate. Signing is testnet-only until the owner opts in.
 
-- npm: `npx -y leeway-mcp` (1.5.3)
+- npm: `npx -y leeway-mcp` (1.5.4)
 - Official MCP Registry: `io.github.Leeway-mcp/leeway-mcp`
 - Glama listing backlink: badge in the project README: <link to the README line with the badge>
 ```
