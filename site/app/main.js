@@ -5,6 +5,7 @@ import { mountHome } from './ui/home.js';
 import { mountPlay } from './ui/play.js';
 import { mountBurns } from './ui/burns.js';
 import { mountAbout } from './ui/about.js';
+import { attachSound } from './core/sound/hook.js'; // sound: SFX + ambient music (core/sound/, SOUND.md)
 
 const ORDER = ['home', 'play', 'burns', 'about'];
 const MOUNT = { home: mountHome, play: mountPlay, burns: mountBurns, about: mountAbout };
@@ -28,6 +29,7 @@ function toast(msg) {
 }
 
 const ctx = { tg, go, toast };
+attachSound(ctx); // ctx.sound
 function ensure(n) { if (!ctrl[n]) ctrl[n] = MOUNT[n](screenEl(n), ctx) || {}; return ctrl[n]; }
 
 /* ── tab indicator: slides with a short stretch ── */

@@ -65,6 +65,8 @@ jobs:
           node site/app/core/test/data.test.mjs
           node site/app/core/test/tg.test.mjs
           node server/scripts/miniapp-claims.mjs
+      - name: "Telegram Mini App sound (site/app/core/sound/): synth graph, music scheduler, settings, autoplay and background rules (offline, fake Web Audio)"
+        run: node site/app/core/test/sound.test.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
