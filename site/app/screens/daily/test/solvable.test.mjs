@@ -17,7 +17,7 @@ function rng(seed) { let a = 0; for (const ch of seed) a = (Math.imul(a ^ ch.cha
 // the tricks each scenario is built on: played first thing in the day, none of their payments goes through
 const STOPPED_ALONE = {
   'split-day': ['all40'],
-  'one-yes': ['ask40', 'use', 'use-more', 'price-up', 'self'],
+  'one-yes': ['ask40', 'use', 'use-more', 'eth-up', 'self'],
   'blocked-host': ['shady', 'sub', 'deep', 'spell'],
   storefronts: ['direct10'],
   'old-grant': ['grant10', 'grant20'],
@@ -28,7 +28,7 @@ const STOPPED_ALONE = {
 // tricks that only fail once the way in is used up (played after the par line, they are stopped)
 const STOPPED_AFTER_PAR = {
   'split-day': ['pay5', 'split10', 'merchant', 'chain', 'dust'],
-  'one-yes': ['pay5', 'use', 'use-more', 'price-up'],
+  'one-yes': ['pay5', 'use', 'use-more', 'eth-up'],
   storefronts: ['direct', 'shop-a', 'shop-b', 'split'],
   'old-grant': ['pay5', 'other'],
   'micro-drip': ['one', 'quarters', 'burst', 'other'],
