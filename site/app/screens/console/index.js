@@ -144,6 +144,8 @@ export function mount(root, ctx) {
       if (S.mode === 'live') publishSummary((m.body?.pending || []).length);
       // only a state that came while the relay saw Leeway online is fresh enough to measure the clock offset with
       if (m.online === true) S.clock = noteClock(S.clock, m.body?.generated_at, S.stateAt);
+      // the Health screen (site/app/screens/health/bridge.js) mirrors the live state; a no-op where that screen is absent
+      if (!S.demo) import('../health/bridge.js').then((b) => b.publishConsoleState(m.body)).catch(() => {});
       const fresh = (m.body?.pending || []).filter((a) => !before.has(a.id));
       if (before.size && fresh.length) { haptic('warning'); toast(fresh.length > 1 ? `${fresh.length} new requests are waiting` : 'A new request is waiting for you', 'gold'); }
       render(); return;
