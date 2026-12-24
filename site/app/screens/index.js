@@ -9,6 +9,7 @@ import * as moreScreen from './more/index.js';
 import * as burnsScreen from './burns/index.js';
 import * as receiptsScreen from './receipts/index.js';
 import * as aboutScreen from './about/index.js';
+import * as insightsScreen from './insights/index.js';
 
 /**
  * The Crew Pass screen (feat/miniapp-crew) was written against CONTRACT.md alone: no `tab` in its meta, the
@@ -91,7 +92,7 @@ export const LAZY = Object.freeze([
 ].map((e) => Object.freeze(e)));
 const lazy = Object.fromEntries(LAZY.map((e) => [e.meta.id, lazyScreen(e.meta, e.load, e.adapt)]));
 
-export const SCREENS = [lazy.console, lazy.check, lazy.daily, lazy.crew, playScreen, moreScreen, lazy.policy, lazy.merchants, lazy.verify, burnsScreen, receiptsScreen, aboutScreen];
+export const SCREENS = [lazy.console, lazy.check, lazy.daily, lazy.crew, playScreen, moreScreen, lazy.policy, lazy.merchants, lazy.verify, burnsScreen, receiptsScreen, aboutScreen, insightsScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'console';

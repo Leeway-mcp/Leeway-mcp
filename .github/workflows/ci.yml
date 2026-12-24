@@ -82,6 +82,10 @@ jobs:
           node site/app/shell/test/router.test.mjs
           node site/app/shell/test/ctx.test.mjs
           node site/app/shell/test/tgx.test.mjs
+      - name: "Telegram Mini App Insights (site/app/screens/insights): chain check and figures vs server/src ledger export, console state section (offline)"
+        run: |
+          node site/app/screens/insights/test/model.test.mjs
+          node site/app/screens/insights/test/live.test.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs

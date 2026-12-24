@@ -126,7 +126,7 @@ check('app: the default screen and every alias target are registered', appReg.ha
   check('app: the lazy screens are the registered ones', S2.LAZY.every((e) => S2.SCREENS.find((x) => x.meta.id === e.meta.id)?.meta === e.meta));
 }
 check('app: the tab bar is Console, Check, Daily, Crew, Play, More', appReg.tabs().map((s) => s.meta.id).join(',') === 'console,check,daily,crew,play,more');
-check('app: More holds Burns, Policy, Receipts, About, Merchants, Verify', appReg.children('more').map((s) => s.meta.id).join(',') === 'burns,policy,receipts,about,merchants,verify', appReg.children('more').map((s) => s.meta.id).join(','));
+check('app: More holds Insights, Burns, Policy, Receipts, About, Merchants, Verify', appReg.children('more').map((s) => s.meta.id).join(',') === 'insights,burns,policy,receipts,about,merchants,verify', appReg.children('more').map((s) => s.meta.id).join(','));
 check('app: every screen with css !== false ships screens/<id>/<id>.css', metas.every((x) => x.meta.css === false || fs.existsSync(path.join(appDir, 'screens', x.id, `${x.id}.css`))));
 check('app: every screen css is scoped under .scr-<id>', metas.filter((x) => x.meta.css !== false).every((x) => {
   const css = fs.readFileSync(path.join(appDir, 'screens', x.id, `${x.id}.css`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@keyframes[^{]+\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, '');

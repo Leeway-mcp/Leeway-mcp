@@ -16,6 +16,7 @@ export function mount(root, ctx) {
     row({ icon: 'check', title: 'Verify', sub: SUB.verify, nav: '#/verify' }),
   ];
   const rows = [
+    row({ icon: 'console', title: 'Insights', sub: 'What your agents spent, and what Leeway held or refused', nav: '#/insights' }),
     row({ icon: 'burns', title: 'Burns', sub: SUB.burns, nav: '#/burns', value: burnsVal }),
     row({ icon: 'receipts', title: 'Receipts', sub: SUB.receipts, nav: '#/receipts', value: badge(ctx.t('state.coming'), 'gold') }),
     row({ icon: 'about', title: 'What is Leeway', sub: SUB.about, nav: '#/about' }),
