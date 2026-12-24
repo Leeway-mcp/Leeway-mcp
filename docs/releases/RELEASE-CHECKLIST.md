@@ -257,6 +257,9 @@ An `E404` or `ENEEDAUTH` means the login has expired: log in again. When it is d
 The `v1.9.0` tag must contain `INTEGRITY['1.9.0']`; without it `actions/leeway-scan@v1.9.0` refuses its own default
 version (it fails closed).
 
+- [ ] **The worktree you commit in is the release branch at the release commit:** in it, `git symbolic-ref --short HEAD`
+  prints `release/1.9.0-main` and `git rev-parse HEAD` prints `$REL`. A detached HEAD, or one at another commit, would
+  put the `INTEGRITY` commit off the release branch (`git worktree list` shows what each worktree has checked out).
 - [ ] On `release/1.9.0-main`, add the entry after `'1.5.4'` in `INTEGRITY` in `actions/leeway-scan/src/main.mjs`:
   `'1.9.0': '<$INT, exactly as npm printed it>',`. There is no `'1.6.0'`, `'1.7.0'` or `'1.8.0'` entry: those versions
   are not on npm. Run `node --test actions/leeway-scan/test/action.test.mjs`: the todo "the default leeway-version has a
