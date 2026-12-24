@@ -55,6 +55,7 @@ export const STEPS = [
   "node test/reservation-claims-copy.js",
   "node test/hold-day-boundary.js",
   "node test/fuzz-regressions.js",
+  "node test/invariant-fuzz.js",
   "node test/round1-grant-caps.js",
   "node test/x402.js",
   "node test/x402-ssrf.js",
