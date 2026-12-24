@@ -261,6 +261,19 @@ await pair(phone2);
   big.closeAllConnections?.(); big.close();
 }
 
+/* ---------- RT-C8: pairing a phone key that was revoked enrolls a device that can never act, and says "Paired" ---------- */
+{
+  // the first phone (revoked in RT-C4) says hello again with the same keys (a Mini App that kept its keys)
+  const o = await link.openPairing({ label: null });
+  await phone.takePairing(o.pairing);
+  const hello = await phone.hello();
+  await fetch(`${relay.url}/dev/pair/claim`, { method: 'POST', body: JSON.stringify({ pair: phone.m.pair, env: hello }), headers: { 'content-type': 'application/json', connection: 'close' } });
+  const h = await link.awaitHello({ waitS: 1 });
+  let threw = '';
+  try { await link.completePairing(h, { code: await phone.code(), signer }); } catch (e) { threw = e.message; }
+  check('RT-C8: pairing a revoked phone key is refused with a clear message (not a silent dead device)', /revoked/.test(threw), threw || 'enrolled');
+}
+
 /* ---------- RT-C7: a STOP from the phone while the ledger fails verification ---------- */
 {
   resume();
