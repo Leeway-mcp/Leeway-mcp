@@ -96,12 +96,21 @@ export const TEAM_WALLET_FILE = 'community/probot/buys.mjs';
 export const teamWalletOf = (js) => String(js ?? '').match(/export const DEPLOYER = '(0x[0-9a-fA-F]{40})'/)?.[1]?.toLowerCase() ?? null;
 export const TEAM_CLAIM = /\bteam(?:'s)? wallet\b/i;
 
+/**
+ * Not shipped copy, so not checked for wording or hosts: the tests of the core and the shell (site/app/core/test/,
+ * site/app/shell/test/), and a screen's tests, dev page and fixtures (site/app/screens/<id>/test/, dev/, fixture(s)/,
+ * dev.html, *.fixture.*). The shared living style page site/app/dev/ stays checked.
+ */
+export const isTestFile = (rel) => /^site\/app\/(?:core|shell)\/test\//.test(rel)
+  || /^site\/app\/screens\/[^/]+\/(?:(?:[^/]+\/)*(?:test|tests|dev|fixtures?)\/|dev\.html$|(?:[^/]+\/)*[^/]+\.fixtures?\.[a-z]+$)/.test(rel);
+
 /** Rows [name, ok, extra]. */
 export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, siteBurnsJs, dataJs, gameJs = null, teamWallet = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), ok ? '' : extra]);
   if (!files.length) { add('mini app: site/app/ not present (nothing to check)', true); return rows; }
-  const shipped = files.filter((f) => !f.rel.startsWith('site/app/core/test/'));
+  // tests, dev pages and fixtures (isTestFile) quote hosts and banned words to test them
+  const shipped = files.filter((f) => !isTestFile(f.rel));
 
   // the ledger is read, never copied
   const reads = /site\('token\/burns\.json'\)/.test(dataJs ?? '');
@@ -153,7 +162,7 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
 
   // wording, in every file of the app (tests excluded: they quote the banned words to test them)
   const words = [];
-  for (const f of files.filter((x) => !x.rel.startsWith('site/app/core/test/'))) {
+  for (const f of files.filter((x) => !isTestFile(x.rel))) {
     const t = stripApiNames(readerText(f.rel, f.body));
     for (const [label, re] of [['banned word', BANNED_WORDS], ['price talk', PRICE_WORDS], ['yield talk', YIELD_WORDS], ['prompt-injection overclaim', OVERCLAIM], ['burn source claim', BURN_SOURCE]]) {
       const m = t.match(re);
