@@ -1668,6 +1668,10 @@ function cleanMeta(m) {
   if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.sessionHost === 'string' && m.sessionHost.length <= 300 && /^[a-z0-9.-]+(:\d{1,5})?$/.test(m.sessionHost)) out.sessionHost = m.sessionHost;
   // an x402 spend made for a paid MCP tool call (x402_mcp_pay): paidmcp.js reads it to tell a missing pins file from none yet
   if (out.tool === 'x402' && m.via === 'mcp') out.via = 'mcp';
+  // x402 POST (1.10 preview, x402-post.js): the method and the SHA-256 of the exact body sent (what the approval bound),
+  // never the body itself. A GET has neither, so 1.9.0 entries and GET entries read as before
+  if (out.tool === 'x402' && m.httpMethod === 'POST') out.httpMethod = 'POST';
+  if (out.tool === 'x402' && m.httpMethod === 'POST' && typeof m.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(m.bodyDigest)) out.bodyDigest = m.bodyDigest;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
   // since 1.0.4: the raw amount that left, in the token's base units (wei, USDC's 6-decimal units), and which token

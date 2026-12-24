@@ -1,0 +1,102 @@
+// x402 POST bodies (1.10 preview, LEEWAY_X402_POST=preview; design: D:/leeway-review/x402-post/DESIGN.md, to move to
+// docs/design/x402-post.md if the owner takes it). Some merchants sell x402 only on POST routes with a JSON body (an
+// image model, a transcription job). With the flag on, x402_quote and x402_pay take `method` (GET or POST), `body` and
+// `content_type`; with it off (the default) the tool list is byte-identical to 1.9.0 and every request is a GET.
+//
+// What is sent is what is bound: x402Request() turns the agent's arguments into the exact bytes that go to the
+// merchant (an object as canonical JSON, keys sorted; a string as it is, UTF-8), at most POST_BODY_MAX_BYTES, with a
+// content type from a fixed list. Its SHA-256 (`digest`) is part of the approval's parameters (paramsHash), the
+// approval card shows the method, the digest, the size and the body itself (agent-supplied text, cleaned and cut), and
+// the ledger entry records the method and the digest (never the body). An approved POST used with another body, method
+// or content type is refused (the parameters differ). The paid request is the same method, bytes and content type plus
+// PAYMENT-SIGNATURE (v2) or X-PAYMENT (v1), sent once: never retried after signing, never redirected.
+import { createHash } from 'node:crypto';
+
+const ON = ['preview'];
+export const X402_POST_FLAG = 'LEEWAY_X402_POST';
+/** LEEWAY_X402_POST=preview: x402_quote and x402_pay take method, body and content_type. Environment only (configfile.js). */
+export const x402PostOn = (env = process.env) => ON.includes(String(env.LEEWAY_X402_POST ?? '').trim().toLowerCase());
+/** The largest request body x402_pay sends (bytes, after serialisation). */
+export const POST_BODY_MAX_BYTES = 64 * 1024;
+/** The content types a POST body may have (sent as written here). Multipart and everything else are refused. */
+export const POST_CONTENT_TYPES = Object.freeze(['application/json', 'text/plain', 'application/x-www-form-urlencoded']);
+/** How much of the body the approval card shows (characters; every channel cuts it further and says how much it hides). */
+export const BODY_SHOWN_MAX = 4096;
+const MAX_DEPTH = 32;
+export const POST_DISABLED = 'method, body and content_type are not available: x402 POST payments are disabled on this server (see the docs). Nothing was requested';
+
+/** The SHA-256 of the bytes x402_pay sends (hex). */
+export const bodyDigest = (bytes) => createHash('sha256').update(bytes ?? Buffer.alloc(0)).digest('hex');
+
+// canonical JSON of a JSON value: object keys sorted (code unit order), no whitespace, bounded nesting. Refuses what
+// JSON cannot carry exactly (a non-finite number, a bigint, a function, undefined inside an array)
+function canonical(v, depth = 0) {
+  if (depth > MAX_DEPTH) throw new Error(`body nests deeper than ${MAX_DEPTH} levels`);
+  if (v === null || typeof v === 'boolean' || typeof v === 'string') return JSON.stringify(v);
+  if (typeof v === 'number') { if (!Number.isFinite(v)) throw new Error('body holds a number JSON cannot carry'); return JSON.stringify(v); }
+  if (Array.isArray(v)) return `[${v.map((x) => canonical(x, depth + 1)).join(',')}]`;
+  const proto = typeof v === 'object' ? Object.getPrototypeOf(v) : undefined;
+  if (proto === Object.prototype || proto === null) {
+    const keys = Object.keys(v).filter((k) => v[k] !== undefined).sort();
+    if (keys.includes('__proto__')) throw new Error('body has a "__proto__" key');
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(v[k], depth + 1)}`).join(',')}}`;
+  }
+  throw new Error(`body holds a value JSON cannot carry (${typeof v})`);
+}
+
+/**
+ * The request x402_quote / x402_pay send, from the agent's `method`, `body` and `content_type`:
+ *   { post: false, method: 'GET' }                                  no method, body or content type (1.9.0, unchanged)
+ *   { post: true, method: 'POST', bytes, contentType, digest, size, shown }
+ *   { error }                                                       refused before anything is requested
+ * `bytes` is the Buffer sent both times (the unpaid request and the paid one); `digest` its SHA-256 (hex); `shown` the
+ * body as the owner's card shows it (the text, at most BODY_SHOWN_MAX characters; `size` is the full byte count).
+ * `enabled`: whether the preview is on (off: any of the three arguments is refused, so a POST never silently becomes
+ * a GET when a caller passes them directly).
+ */
+export function x402Request({ method, body, contentType } = {}, { enabled = x402PostOn() } = {}) {
+  const given = method !== undefined || body !== undefined || contentType !== undefined;
+  if (!given) return { post: false, method: 'GET' };
+  if (!enabled) return { error: POST_DISABLED };
+  const m = method === undefined ? null : method;
+  if (m !== null && m !== 'GET' && m !== 'POST') return { error: `method must be GET or POST (got ${JSON.stringify(String(m)).slice(0, 20)}). Nothing was requested` };
+  if (m === null) return { error: 'body and content_type need method "POST". Nothing was requested' };
+  if (m === 'GET') {
+    if (body !== undefined || contentType !== undefined) return { error: 'a GET request carries no body or content_type: use method "POST". Nothing was requested' };
+    return { post: false, method: 'GET' };
+  }
+  if (contentType !== undefined && !POST_CONTENT_TYPES.includes(contentType)) return { error: `content_type must be one of ${POST_CONTENT_TYPES.join(', ')}. Nothing was requested` };
+  if (body === undefined) {
+    if (contentType !== undefined) return { error: 'content_type without a body: give the body, or leave content_type out. Nothing was requested' };
+    const bytes = Buffer.alloc(0);
+    return { post: true, method: 'POST', bytes, contentType: null, digest: bodyDigest(bytes), size: 0, shown: '' };
+  }
+  const ct = contentType ?? 'application/json';
+  let text;
+  if (typeof body === 'string') {
+    if (ct === 'application/json') { try { JSON.parse(body); } catch { return { error: 'body is a string that is not JSON, and content_type is application/json: send it as an object, or set content_type text/plain. Nothing was requested' }; } }
+    if (/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(body)) return { error: 'body holds a lone surrogate (not valid UTF-8 text). Nothing was requested' };
+    text = body;
+  } else if (body && typeof body === 'object' && !Array.isArray(body)) {
+    if (ct !== 'application/json') return { error: 'an object body is sent as JSON: content_type must be application/json (or send a string). Nothing was requested' };
+    try { text = canonical(body); } catch (e) { return { error: `${e.message}. Nothing was requested` }; }
+  } else return { error: 'body must be a JSON object or a string. Nothing was requested' };
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length > POST_BODY_MAX_BYTES) return { error: `body is ${bytes.length} bytes; x402_pay sends at most ${POST_BODY_MAX_BYTES}. Nothing was requested` };
+  return { post: true, method: 'POST', bytes, contentType: ct, digest: bodyDigest(bytes), size: bytes.length, shown: text.length > BODY_SHOWN_MAX ? text.slice(0, /[\ud800-\udbff]/.test(text[BODY_SHOWN_MAX - 1]) ? BODY_SHOWN_MAX - 1 : BODY_SHOWN_MAX) : text };
+}
+
+/** fetch init for the request (unpaid or paid): GET exactly as 1.9.0 sent it; POST with its method, bytes and content type. */
+export function requestInit(r, extraHeaders = {}) {
+  if (!r?.post) return { headers: { Accept: 'application/json', ...extraHeaders } };
+  return { method: 'POST', headers: { Accept: 'application/json', ...(r.contentType && { 'Content-Type': r.contentType }), ...extraHeaders }, body: r.bytes };
+}
+
+/** The approval parameters a POST adds (bound by paramsHash). Nothing for a GET, so 1.9.0 approvals hash as before. */
+export const requestParams = (r) => (r?.post ? { method: 'POST', bodySha256: r.digest, contentType: r.contentType } : {});
+/** The ledger fields a POST adds (policy.js cleanMeta keeps them for tool x402). */
+export const requestMeta = (r) => (r?.post ? { httpMethod: 'POST', bodyDigest: r.digest } : {});
+/** How the approval summary names the request: "POST <url> (body 123 bytes, sha256 0123abcd…89ef)". */
+export const requestLabel = (r) => (r?.post ? ` (POST, body ${r.size} bytes${r.contentType ? ` ${r.contentType}` : ''}, sha256 ${r.digest.slice(0, 12)}…${r.digest.slice(-4)})` : '');
+/** The card details a POST adds: the body as the agent wrote it, for every channel's "Arguments" line (approvals.js boundedDetails). */
+export const requestDetails = (r) => (r?.post ? { arguments: r.shown, arguments_bytes: r.size } : {});

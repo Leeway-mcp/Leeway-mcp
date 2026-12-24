@@ -281,7 +281,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
   'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
   'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
-  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_ELICIT', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_X402_ALLOW_LOOPBACK', 'LEEWAY_TEAM_SERVER', 'LEEWAY_TEAM_GRANTS', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
+  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_ELICIT', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_X402_ALLOW_LOOPBACK', 'LEEWAY_X402_POST', 'LEEWAY_TEAM_SERVER', 'LEEWAY_TEAM_GRANTS', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
   // approval channels and decision links (notify.js, decisions.js, outbound.js): env-only (CHANNEL_ENV_ONLY), the link lifetime only lowers
   'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_SLACK_API_URL', 'LEEWAY_DISCORD_WEBHOOK_URL',
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
@@ -431,6 +431,13 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       // the MPP preview is enabled from the client's environment only (THREAT_MODEL S38); a file, trusted or not, can only turn it off
       if (fv.toLowerCase() === 'off') set(k, 'off', how);
       else ignore(k, 'the MPP preview is enabled from the client config env only: a config file can only set LEEWAY_MPP=off');
+      continue;
+    }
+    if (k === 'LEEWAY_X402_POST') {
+      // x402 POST bodies (1.10 preview, x402-post.js) are enabled from the client's environment only, like the MPP
+      // preview; a file, trusted or not, can only turn them off
+      if (fv.toLowerCase() === 'off') set(k, 'off', how);
+      else ignore(k, 'the x402 POST preview is enabled from the client config env only: a config file can only set LEEWAY_X402_POST=off');
       continue;
     }
     if (k === 'LEEWAY_CIRCLE') {
