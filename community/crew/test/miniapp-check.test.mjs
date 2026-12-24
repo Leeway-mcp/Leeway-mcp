@@ -25,7 +25,8 @@ import { createCheckEngine, createCheckRoute, createCheckModule, CHECK_FIELDS, a
 import { defaultDecision, DEFAULT_LIMITS } from '../lib/miniapp/limits.mjs';
 import { classify } from '../lib/miniapp/check-input.mjs';
 import { FIXTURES, OTHER, URL_OF, PAY_TO, fixtureFetch } from './miniapp-x402-fixtures.mjs';
-import { createCrewApi } from '../server.mjs';
+import { createMiniAppApi } from '../lib/miniapp/index.mjs';
+import { AuthError } from '../lib/miniapp/auth.mjs';
 
 let failed = 0; let passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
@@ -299,12 +300,14 @@ globalThis.fetch = realFetch;
 {
   let t = 1_000_000;
   const now = () => t;
-  const fakeSession = (req) => { const m = /^Bearer (\d+)$/.exec(String(req.headers.authorization ?? '')); if (!m) throw Object.assign(new Error('Please sign in again.'), { status: 401, code: 'no_session' }); return { sub: m[1] }; };
+  const fakeSession = (req) => { const m = /^Bearer (\d+)$/.exec(String(req.headers.authorization ?? '')); if (!m) throw new AuthError(401, 'no_session', 'Please sign in again.'); return { sub: m[1] }; };
+  // index.mjs answers its own refusals as { error: <code>, message }, the check module as { ok:false, error, code, message }
+  const codeOf = (b) => b?.code ?? b?.error;
   let runs = 0;
   const engine = { run: async ({ input, known, linked }) => { runs++; return { ok: true, verdict: 'ok', reasons: [], input, known, linked }; } };
-  const route = createCheckRoute({ engine, requireSession: fakeSession, now, walletsFor: (sub) => (sub === '77' ? ['0x' + '77'.repeat(20)] : []) });
-  const off = createCheckRoute({ engine, now });
-  const api = createCrewApi({ store: {}, cfg: {}, linker: {}, now, allowedOrigins: ['https://leeway.icu'], miniappCheck: route });
+  // integrated (site/miniapp-next): the check is a module of the Mini App API (lib/miniapp/index.mjs), as server.mjs wires it
+  const mod = createCheckModule({ engine, now, walletsFor: (sub) => (sub === '77' ? ['0x' + '77'.repeat(20)] : []), log: () => {} });
+  const api = createMiniAppApi({ store: {}, cfg: {}, linker: {}, now, allowedOrigins: ['https://leeway.icu'], auth: { requireSession: fakeSession, exchange: () => { throw new Error('not used'); } }, modules: { check: mod }, log: () => {} });
   let which = api.handle;
   const srv = http.createServer((req, res) => which(req, res));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -314,10 +317,10 @@ globalThis.fetch = realFetch;
     return { status: res.status, body: await res.json().catch(() => null), headers: res.headers };
   };
   let r = await call({ input: '0x' + '11'.repeat(20) });
-  check('server.mjs routes POST /app-api/check to the check route: 200', r.status === 200 && r.body.ok && runs === 1);
+  check('createMiniAppApi routes POST /app-api/check to the check module: 200', r.status === 200 && r.body.ok && runs === 1);
   check('answers are no-store JSON with nosniff', r.headers.get('cache-control') === 'no-store' && r.headers.get('x-content-type-options') === 'nosniff');
   r = await call({ input: 'x' }, { auth: null });
-  check('no session: 401', r.status === 401 && r.body.code === 'no_session');
+  check('no session: 401', r.status === 401 && codeOf(r.body) === 'no_session');
   r = await call({ input: 'x' }, { origin: 'https://evil.example' });
   check('a foreign Origin: 403', r.status === 403);
   r = await call(null, { method: 'GET' });
@@ -325,11 +328,11 @@ globalThis.fetch = realFetch;
   r = await call('input=x', { type: 'application/x-www-form-urlencoded' });
   check('a form post: 415', r.status === 415);
   r = await call('{', {});
-  check('bad JSON: 400', r.status === 400 && r.body.code === 'bad_json');
+  check('bad JSON: 400', r.status === 400 && codeOf(r.body) === 'bad_json');
   r = await call({ input: 'x', extra: 1 });
-  check('an unknown field: 400', r.status === 400 && r.body.code === 'bad_field');
+  check('an unknown field: 400', r.status === 400 && codeOf(r.body) === 'bad_field');
   r = await call({ input: 'x', known: ['nope'] });
-  check('saved addresses must be 0x addresses: 400', r.status === 400 && r.body.code === 'bad_known');
+  check('saved addresses must be 0x addresses: 400', r.status === 400 && codeOf(r.body) === 'bad_known');
   r = await call({ input: 'x'.repeat(9000) });
   check('a body over 8 KB: 413', r.status === 413);
   r = await call({ input: '0x' + '22'.repeat(20) }, { auth: 'Bearer 77' });
@@ -340,17 +343,23 @@ globalThis.fetch = realFetch;
   check(`per user: ${CHECK_LIMITS.perUserMinute} checks a minute, then 429 with Retry-After`, last.status === 429 && Number(last.headers.get('retry-after')) > 0);
   r = await call({ input: '0x' + '33'.repeat(20) }, { auth: 'Bearer 1002' });
   check('another user on the same network is not limited by the first', r.status === 200);
-  // per network: 30 a minute across users
+  // per network: 30 a minute across users. Only the standalone route (dev pages, the screen's smoke) limits networks;
+  // behind index.mjs the network limit is the sign-in limit (30 a minute), so this part runs against the standalone route
+  const route = createCheckRoute({ engine, requireSession: fakeSession, now, walletsFor: () => [] });
+  const off = createCheckRoute({ engine, now });
+  which = (req, res) => route.handle(req, res);
   t += 120_000; let netHit = null;
   for (let i = 0; i < CHECK_LIMITS.perNetworkMinute + 1; i++) netHit = await call({ input: '0x' + '33'.repeat(20) }, { auth: `Bearer ${2000 + i}` });
   check(`per network: ${CHECK_LIMITS.perNetworkMinute} checks a minute across users, then 429`, netHit.status === 429);
   t += 120_000;
   which = (req, res) => off.handle(req, res);
   r = await call({ input: 'x' });
-  check('without the Mini App sign-in wired: 503 auth_off', r.status === 503 && r.body.code === 'auth_off');
+  check('standalone route without a sign-in wired: 503 auth_off', r.status === 503 && r.body.code === 'auth_off');
   which = api.handle;
-  r = await call(null, { method: 'GET', path: '/api/crew/health' });
-  check('the rest of the crew API is unchanged (/api/crew/health still answers)', r.status === 200 && r.body.ok === true);
+  r = await call(null, { method: 'GET', path: '/app-api/session' });
+  check('the rest of the Mini App API is unchanged (/app-api/session still answers)', r.status === 200 && r.body.ok === true);
+  r = await call({ input: 'x' }, { path: '/app-api/check/deeper' });
+  check('only /app-api/check itself is the check (a sub-path: 404)', r.status === 404);
   await new Promise((res) => srv.close(res));
 }
 

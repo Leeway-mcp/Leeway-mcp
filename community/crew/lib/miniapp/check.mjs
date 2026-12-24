@@ -391,7 +391,7 @@ export function createCheckModule(o = {}) {
   return { route, fields: { '': [...CHECK_FIELDS] }, engine: core.engine };
 }
 
-/** The standalone route (until index.mjs is on this branch): the same check behind its own origin, session and body checks. */
+/** The standalone route (dev pages and the screen's browser smoke; production uses createCheckModule through index.mjs): the same check behind its own origin, session and body checks. */
 export function createCheckRoute(o = {}) {
   const core = checkCore(o);
   const send = (res, r) => { res.writeHead(r.status, { ...JSON_HEADERS, ...r.headers }); res.end(JSON.stringify(r.body)); };
