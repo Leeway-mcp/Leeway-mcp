@@ -41,6 +41,22 @@ check('a sub segment that is not [A-Za-z0-9_-] rejects the whole route', P('#/cr
 check('an over-long hash is cut at 512 characters before parsing', R.splitHash('#/' + 'a/'.repeat(400)) === null || R.splitHash('#/' + 'a/'.repeat(400)).length <= 256);
 check('sub paths are capped at 6 segments', P('#/crew/1/2/3/4/5/6/7/8')?.sub.length === 6);
 
+// ---- link arguments: a tail for a screen that asks for one, and ?key=value pairs ------------------------------------------
+{
+  const regT = G.createRegistry([...['console', 'crew', 'check'].map((id) => ({ meta: { id, title: id, tab: true }, mount() {} })),
+    { meta: { id: 'policy', title: 'Policy', parent: 'console', tail: true }, mount() {} }]);
+  const T = (h) => R.parseRoute(h, regT);
+  const tok = 'p1.' + 'Ab9_-'.repeat(8);
+  check('a tail opens a screen whose meta asks for it, outside the path', T(`#/policy/${tok}`)?.id === 'policy' && T(`#/policy/${tok}`).tail === tok && T(`#/policy/${tok}`).path === '#/policy');
+  check('a tail survives Telegram launch params after it', T(`#/policy/${tok}&tgWebAppVersion=8.0`)?.tail === tok);
+  check('a tail on a screen without meta.tail rejects the route', T(`#/crew/${tok}`) === null);
+  check('an odd dotted segment is never a tail', T('#/policy/P1.abc') === null && T('#/policy/p1.abc.x') === null && T('#/policy/p1.') === null && T('#/policy/.abc') === null && T('#/policy/p1.e30')?.tail === 'p1.e30');
+  const q = T('#/check?url=https%3A%2F%2Fshop.example%2Fpay&tgWebAppData=x%3D1&__proto__=1&a+b=2');
+  check('a query reaches the route; Telegram params, odd keys and __proto__ are dropped', q?.id === 'check' && q.path === '#/check' && q.query.url === 'https://shop.example/pay' && Object.keys(q.query).join(',') === 'url' && Object.getPrototypeOf(q.query) === null && Object.isFrozen(q.query));
+  check('a route without args has an empty tail and query', T('#/crew')?.tail === '' && Object.keys(T('#/crew').query).length === 0);
+  check('the query keeps at most 8 keys and drops long values', Object.keys(T('#/check?' + Array.from({ length: 12 }, (_, i) => `k${i}=v`).join('&')).query).length === 8 && T('#/check?url=' + 'x'.repeat(2049)).query.url === undefined);
+}
+
 // ---- formatting and normalising ------------------------------------------------------------------------------------------
 check('formatRoute builds #/id/sub', R.formatRoute('crew', ['pass']) === '#/crew/pass');
 let threw = false; try { R.formatRoute('crew', ['../x']); } catch { threw = true; }
@@ -101,17 +117,16 @@ check('app: the default screen and every alias target are registered', appReg.ha
 {
   // the lazy tabs declare their meta up front: it must equal what the module itself registers (through asShellTab)
   const S2 = await import(new URL('../../screens/index.js', import.meta.url).href);
-  const own = async (dir, adapt) => { const m = await import(new URL(`../../screens/${dir}/index.js`, import.meta.url).href); return (adapt ? S2.asShellTab(m, adapt) : m).meta; };
   const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
-  const pairs = [['console', S2.CONSOLE_META, null], ['check', S2.CHECK_META, { order: 20, title: 'Check' }], ['crew', S2.CREW_META, { order: 30, title: 'Crew' }], ['daily', S2.DAILY_META, { order: 25, title: 'Daily' }]];
-  for (const [dir, lazy, adapt] of pairs) {
-    const m = await own(dir, adapt);
-    check(`app: the lazy ${dir} tab repeats ${dir}/index.js meta`, same(lazy, m), JSON.stringify(lazy) + ' vs ' + JSON.stringify(m));
+  for (const e of S2.LAZY) {
+    const m = await e.load();
+    const own = (e.adapt ? e.adapt(m) : m).meta;
+    check(`app: the lazy ${e.meta.id} screen repeats ${e.meta.id}/index.js meta (adapted)`, same(e.meta, own), JSON.stringify(e.meta) + ' vs ' + JSON.stringify(own));
   }
-  check('app: the lazy tabs are the registered ones', ['console', 'check', 'crew', 'daily'].every((id) => S2.SCREENS.find((x) => x.meta.id === id)?.meta === S2[`${id.toUpperCase()}_META`]));
+  check('app: the lazy screens are the registered ones', S2.LAZY.every((e) => S2.SCREENS.find((x) => x.meta.id === e.meta.id)?.meta === e.meta));
 }
 check('app: the tab bar is Console, Check, Daily, Crew, Play, More', appReg.tabs().map((s) => s.meta.id).join(',') === 'console,check,daily,crew,play,more');
-check('app: More holds Burns, Receipts, About', appReg.children('more').map((s) => s.meta.id).join(',') === 'burns,receipts,about');
+check('app: More holds Burns, Policy, Receipts, About', appReg.children('more').map((s) => s.meta.id).join(',') === 'burns,policy,receipts,about', appReg.children('more').map((s) => s.meta.id).join(','));
 check('app: every screen with css !== false ships screens/<id>/<id>.css', metas.every((x) => x.meta.css === false || fs.existsSync(path.join(appDir, 'screens', x.id, `${x.id}.css`))));
 check('app: every screen css is scoped under .scr-<id>', metas.filter((x) => x.meta.css !== false).every((x) => {
   const css = fs.readFileSync(path.join(appDir, 'screens', x.id, `${x.id}.css`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@keyframes[^{]+\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, '');

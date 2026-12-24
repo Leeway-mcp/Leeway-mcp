@@ -6,10 +6,13 @@ import { BOT_URL } from '../../shell/copy.js';
 
 export const meta = { id: 'more', title: 'More', icon: 'more', order: 50, needs: [], tab: true };
 
-const SUB = { burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
+const SUB = { policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
 
 export function mount(root, ctx) {
   const burnsVal = h('span.lw-mono.scr-more__v');
+  const tools = [
+    row({ icon: 'console', title: 'Policy Builder', sub: SUB.policy, nav: '#/policy' }),
+  ];
   const rows = [
     row({ icon: 'burns', title: 'Burns', sub: SUB.burns, nav: '#/burns', value: burnsVal }),
     row({ icon: 'receipts', title: 'Receipts', sub: SUB.receipts, nav: '#/receipts', value: badge(ctx.t('state.coming'), 'gold') }),
@@ -21,7 +24,7 @@ export function mount(root, ctx) {
   ];
   const intro = row({ icon: 'spark', title: 'Replay the intro', sub: 'The opening, once more', onClick: () => document.dispatchEvent(new CustomEvent('lw:intro')) });
   const head = header({ kicker: 'More', title: 'Everything', accent: 'else.' });
-  const body = h('div.lw-stack', null, list(...rows), section('Elsewhere'), list(...out), section('App'), list(intro),
+  const body = h('div.lw-stack', null, section('Tools'), list(...tools), section('Leeway'), list(...rows), section('Elsewhere'), list(...out), section('App'), list(intro),
     h('p.lw-foot', null, h('span.lw-serif', { text: 'Prompts are suggestions.' }), h('span.lw-mono', { text: 'Leeway is enforcement' })));
   root.append(head, body);
   [head, ...body.children].forEach((n, i) => anim(n, [{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 30 + i * 50 }));

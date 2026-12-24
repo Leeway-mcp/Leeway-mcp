@@ -49,7 +49,7 @@ export function createRegistry(mods = []) {
       const meta = Object.freeze({
         id: m.id, title: m.title.trim(), icon: typeof m.icon === 'string' ? m.icon : 'dot', iconPaths: m.iconPaths ? Object.freeze([...m.iconPaths]) : null, order: Number.isFinite(m.order) ? m.order : 100,
         needs: Object.freeze([...(m.needs || [])]), tab: Boolean(m.tab), parent: m.parent || null, keep: Boolean(m.keep), css: m.css !== false,
-        kicker: typeof m.kicker === 'string' ? m.kicker : '',
+        kicker: typeof m.kicker === 'string' ? m.kicker : '', tail: Boolean(m.tail),
       });
       byId.set(m.id, Object.freeze({ meta, mount: mod.mount, copy: mod.copy && typeof mod.copy === 'object' ? mod.copy : null }));
       return reg;

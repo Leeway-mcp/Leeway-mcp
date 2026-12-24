@@ -141,6 +141,13 @@ try {
     await p.ev(`location.hash = '#/about'`);
     check('About opens', await p.until(visible('about')));
     await sleep(700); await p.shot('08-about');
+    // Policy Builder (More > Tools): a shared setup link (#/policy/p1.<token>, here the Team preset) opens it with that setup
+    await p.ev(`location.hash = '#/more'`);
+    check('More lists the Policy Builder under Tools', await p.until(`${visible('more')} && [...${SCR('more')}.querySelectorAll('[data-nav="#/policy"]')].length === 1`));
+    await p.ev(`location.hash = '#/policy/p1.eyJwIjoidGVhbSJ9'`);
+    check('Policy Builder opens from a share link with its setup (Team)', await p.until(`${visible('policy')} && ${SCR('policy')}.querySelector('.pb-preset.is-on')?.dataset.preset === 'team'`, 15000), await p.ev(`${SCR('policy')}?.textContent.slice(0, 160)`));
+    check('Policy Builder: the address bar keeps the path, not the token', await p.ev(`location.hash === '#/policy'`), await p.ev('location.hash'));
+    await sleep(900); await p.shot('11-policy-team');
 
     const errs = await errorsOf(p);
     check('demo: no uncaught error, no CSP violation', errs.length === 0, errs.join(' | '));

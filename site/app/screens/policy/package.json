@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Marks these browser modules as ES modules for Node (Node 18 does not detect module syntax in .js; site/ has no package.json). Not loaded by the app."
+}

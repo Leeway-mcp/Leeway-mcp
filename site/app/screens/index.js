@@ -1,7 +1,8 @@
 // The screen registry: one import per screen. Agents add or replace exactly one line here for their screen.
-// Console, Check, Crew and Daily load on first open (lazyTab below), so the first paint waits only for the shell.
+// Console, Check, Crew, Daily and Policy load on first open (lazyScreen below), so the first paint waits only for the shell.
 import { ICONS as DAILY_ICONS } from './daily/dom.js';
 import { ICONS as CREW_ICONS } from './crew/dom.js';
+import { ICONS as POLICY_ICONS } from './policy/dom.js';
 import * as playScreen from './play/index.js';
 import * as moreScreen from './more/index.js';
 import * as burnsScreen from './burns/index.js';
@@ -34,37 +35,59 @@ export function asShellTab(mod, { order, title } = {}) {
 }
 
 /**
- * A tab whose module is imported on its first mount. The meta is declared here so the tab bar and the router work
- * before the module loads; router.test.mjs checks that each one equals what the module itself would register.
- * adapt: asShellTab options for a CONTRACT.md-only module, or null for one that already speaks the shell's lifecycle.
+ * A screen that is not a tab, written against CONTRACT.md alone (meta without tab or parent, mount(root, ctx) ->
+ * { unmount }): listed under `parent` (More). tail: the screen takes a `#/<id>/<tag>.<payload>` link (router.js
+ * routeArgs); routeAsHash: the module reads its link from ctx.route as a hash string, so it gets `#/<id>/<tail>`.
  */
-export function lazyTab(meta, load, adapt = null) {
+export function asChild(mod, { parent = 'more', order, title, tail = false, routeAsHash = false } = {}) {
+  if (!mod || !mod.meta || mod.meta.tab || mod.meta.parent) return mod;
+  const meta = Object.freeze({ ...mod.meta, parent, ...(order != null ? { order } : {}), ...(title ? { title } : {}), ...(tail ? { tail: true } : {}) });
+  return Object.freeze({
+    meta,
+    mount(root, ctx) {
+      const c = routeAsHash ? Object.freeze({ ...ctx, route: ctx?.route?.tail ? `#/${meta.id}/${ctx.route.tail}` : '' }) : ctx;
+      const inst = mod.mount(root, c);
+      return { unmount: typeof inst === 'function' ? inst : () => inst?.unmount?.() };
+    },
+  });
+}
+
+/**
+ * A screen whose module is imported on its first mount, so the first paint waits only for the shell. The meta is
+ * declared here so the tab bar, More and the router work before the module loads; router.test.mjs checks, for every
+ * entry of LAZY, that it equals what the module itself registers once adapted.
+ * adapt: (module) => shell screen (asShellTab or asChild), or null for a module that speaks the shell's lifecycle.
+ */
+export function lazyScreen(meta, load, adapt = null) {
   let mod = null;
   return Object.freeze({
     meta,
     async mount(root, ctx) {
-      mod ||= await load().then((m) => (adapt ? asShellTab(m, adapt) : m));
+      mod ||= await load().then((m) => (adapt ? adapt(m) : m));
       return mod.mount(root, ctx);
     },
   });
 }
 
 const freeze = (o) => Object.freeze({ ...o, needs: Object.freeze([...(o.needs || [])]) });
-// the Owner Console (feat/miniapp-console) already declares itself a tab
-export const CONSOLE_META = freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' });
-// Check (feat/miniapp-check), Crew Pass (feat/miniapp-crew) and Daily Break (feat/miniapp-daily): CONTRACT.md modules,
-// mapped by asShellTab; the meta is the one asShellTab gives with the short tab-bar title
-export const CHECK_META = freeze({ id: 'check', title: 'Check', icon: 'shield', order: 20, needs: ['auth'], tab: true });
-export const CREW_META = freeze({ id: 'crew', title: 'Crew', icon: 'shield', iconPaths: CREW_ICONS.shield, order: 30, needs: ['auth'], tab: true });
-// Daily's model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
-export const DAILY_META = freeze({ id: 'daily', title: 'Daily', icon: 'bolt', iconPaths: DAILY_ICONS.bolt, order: 25, needs: [], tab: true });
+const tab = (opts) => (m) => asShellTab(m, opts);
+const child = (opts) => (m) => asChild(m, opts);
 
-const consoleScreen = lazyTab(CONSOLE_META, () => import('./console/index.js'));
-const checkScreen = lazyTab(CHECK_META, () => import('./check/index.js'), { order: 20, title: 'Check' });
-const crewScreen = lazyTab(CREW_META, () => import('./crew/index.js'), { order: 30, title: 'Crew' });
-const dailyScreen = lazyTab(DAILY_META, () => import('./daily/index.js'), { order: 25, title: 'Daily' });
+// The lazy screens: meta (as the module registers it once adapted), loader, adapter.
+//  console  feat/miniapp-console, already a tab
+//  check, crew, daily  CONTRACT.md modules (feat/miniapp-check, -crew, -daily) made tabs with the short tab-bar title;
+//    Daily's model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
+//  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
+export const LAZY = Object.freeze([
+  { meta: freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' }), load: () => import('./console/index.js'), adapt: null },
+  { meta: freeze({ id: 'check', title: 'Check', icon: 'shield', order: 20, needs: ['auth'], tab: true }), load: () => import('./check/index.js'), adapt: tab({ order: 20, title: 'Check' }) },
+  { meta: freeze({ id: 'daily', title: 'Daily', icon: 'bolt', iconPaths: DAILY_ICONS.bolt, order: 25, needs: [], tab: true }), load: () => import('./daily/index.js'), adapt: tab({ order: 25, title: 'Daily' }) },
+  { meta: freeze({ id: 'crew', title: 'Crew', icon: 'shield', iconPaths: CREW_ICONS.shield, order: 30, needs: ['auth'], tab: true }), load: () => import('./crew/index.js'), adapt: tab({ order: 30, title: 'Crew' }) },
+  { meta: freeze({ id: 'policy', title: 'Policy Builder', icon: 'logo', iconPaths: POLICY_ICONS.logo, order: 15, needs: [], parent: 'more', tail: true }), load: () => import('./policy/index.js'), adapt: child({ parent: 'more', tail: true, routeAsHash: true }) },
+].map((e) => Object.freeze(e)));
+const lazy = Object.fromEntries(LAZY.map((e) => [e.meta.id, lazyScreen(e.meta, e.load, e.adapt)]));
 
-export const SCREENS = [consoleScreen, checkScreen, dailyScreen, crewScreen, playScreen, moreScreen, burnsScreen, receiptsScreen, aboutScreen];
+export const SCREENS = [lazy.console, lazy.check, lazy.daily, lazy.crew, playScreen, moreScreen, lazy.policy, burnsScreen, receiptsScreen, aboutScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'console';
