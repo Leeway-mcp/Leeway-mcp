@@ -1,0 +1,58 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "trading-bot",
+  "title": "Trading bot: guarded swaps only, capped trades and a daily stop",
+  "for": "An agent that trades tokens through Leeway's guarded swap (execute_swap) and does nothing else with money: no transfers, no x402 payments, no arbitrary contract calls.",
+  "settings": {
+    "LEEWAY_TOOLS": {
+      "value": "get_price,trending_tokens,get_gas,get_balance,scan_token,swap_quote,simulate_tx,check_address,policy_check,policy_explain,x402_quote,spending_report,my_budget,list_sessions,list_intents,intent_status,verify_ledger,ledger_export,spend_report,radar_alerts,verified_statement,verified_attest,get_equity_quote,parity_check,market_hours,equity_policy_check,wallet_info,execute_swap,list_allowances,revoke_allowance,approval_status,list_approvals,list_grants,propose_intent",
+      "why": "The read-only tools plus execute_swap, revoke_allowance, propose_intent and the wallet and approval status tools. No send_transaction (no transfers or arbitrary contract calls) and no x402_pay: the bot can swap, and nothing else moves money."
+    },
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "20",
+      "why": "A trade above $20 asks you; an intent mandate or grant you give can cover it."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "50",
+      "why": "The daily stop: once $50 of trades (the USD value sold) went through in a UTC day, every further trade asks you, unless a grant or intent mandate you gave covers it; each grant is capped by LEEWAY_GRANT_MAX_USD and all mandates together by LEEWAY_INTENT_DAILY_CAP_USD a day, and both follow this limit. Leeway has no profit-and-loss stop."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "200",
+      "why": "A single trade above $200 is refused outright, even with an approval."
+    },
+    "LEEWAY_MAX_TX_PER_HOUR": {
+      "value": "12",
+      "why": "More than 12 trades in an hour surface to you instead of going through: a runaway loop stops early."
+    },
+    "LEEWAY_NEW_RECIPIENT": {
+      "value": "approve",
+      "why": "No new payees without your approval: a first transfer or payment to a counterparty you never dealt with is parked, whatever its size (with this tool list the bot cannot transfer at all; this holds if the list is widened later). The guarded swap names no recipient and is not affected."
+    },
+    "LEEWAY_RADAR_PAUSE_ON": {
+      "value": "spend_spike,denial_burst,limit_probing",
+      "why": "When the spend radar sees a spike, a burst of refusals or the bot probing its limits, every trade that would pass asks you for the pause period instead."
+    },
+    "LEEWAY_RADAR_PAUSE_MIN": {
+      "value": "120",
+      "why": "That pause lasts two hours (the default is one)."
+    }
+  },
+  "prompts": [],
+  "companions": [
+    {
+      "kind": "policy-template",
+      "name": "dex-trader",
+      "why": "The slippage caps: a policy file that refuses slippage above 1% (asks between 0.5% and 1%), refuses a swap that does not state its slippage, allows only listed tokens on Base and adds per-trade and daily swap budgets. Leeway enforces slippage only through a policy file."
+    },
+    {
+      "kind": "gateway-preset",
+      "name": "example-trading-mcp",
+      "why": "If the bot also trades through another MCP server (an exchange's), put Leeway's MCP spend firewall in front of it with this preset: orders go through the same limits, withdrawals and margin are refused."
+    }
+  ],
+  "not_covered": [
+    "A stop based on profit and loss: Leeway counts what is spent or sold, not what a position is worth.",
+    "Signing on a mainnet: a config file can only narrow LEEWAY_EXECUTION_CHAINS (base-sepolia by default). Add the chain to the MCP client config env yourself; once Leeway has started, that change is held until you confirm it with your owner key.",
+    "Slippage and token lists without the dex-trader policy file: the guarded swap's own default is 0.5% and the agent may ask for up to 3%."
+  ]
+}
