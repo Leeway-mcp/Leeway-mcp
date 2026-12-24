@@ -4,6 +4,7 @@
 // and one small DOM, enough for content.js (closed shadow roots, buttons, keydown, MutationObserver). Page scripts are
 // added afterwards with listen() / run(). No browser, no network, no dependencies; background.js is a stub.
 if (!globalThis.crypto?.subtle) { const { webcrypto } = await import('node:crypto'); Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true }); }
+if (typeof globalThis.CustomEvent !== 'function') { class CustomEvent extends Event { #detail; constructor(type, init = {}) { super(type, init); this.#detail = init?.detail ?? null; } get detail() { return this.#detail; } } Object.defineProperty(globalThis, 'CustomEvent', { value: CustomEvent, writable: true, configurable: true }); } // Node 18 has no global CustomEvent (Node 19+ has)
 import fs from 'node:fs';
 import vm from 'node:vm';
 

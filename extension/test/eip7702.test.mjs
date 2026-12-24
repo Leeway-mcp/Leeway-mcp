@@ -11,6 +11,7 @@
 // Usage: node test/eip7702.test.mjs
 // Node 18 has no global WebCrypto (the browser has): give the test the same API from node:crypto
 if (!globalThis.crypto?.subtle) { const { webcrypto } = await import("node:crypto"); Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true }); }
+if (typeof globalThis.CustomEvent !== 'function') { class CustomEvent extends Event { #detail; constructor(type, init = {}) { super(type, init); this.#detail = init?.detail ?? null; } get detail() { return this.#detail; } } Object.defineProperty(globalThis, 'CustomEvent', { value: CustomEvent, writable: true, configurable: true }); } // Node 18 has no global CustomEvent (Node 19+ has)
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { SANCTIONS } from '../lib/sanctions-list.js';
