@@ -253,6 +253,10 @@ async function mcp(opts = {}) {
   const d = await on.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: JSON.parse(deep), idempotency_key: 'rt-key-deep' });
   const alive = await on.call('x402_quote', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'still' } });
   check('held: a 5000-deep object body is refused and the server still answers', d.status !== 'paid' && alive.paywalled === true, `${why(d)} | ${alive.status}`);
+  // the ledger with POST entries (httpMethod, bodyDigest) still verifies, and only x402 POST entries carry them
+  const v = await on.call('verify_ledger', {});
+  const posts = lines().filter((e) => e.httpMethod != null || e.bodyDigest != null);
+  check('held: verify_ledger passes with POST entries; only x402 entries carry httpMethod / bodyDigest, well formed', /ok|valid|verified|intact/i.test(JSON.stringify(v).slice(0, 400)) && !/broken|mismatch|tamper/i.test(JSON.stringify(v).slice(0, 400)) && posts.length > 0 && posts.every((e) => e.tool === 'x402' && e.httpMethod === 'POST' && /^[0-9a-f]{64}$/.test(e.bodyDigest ?? '')), JSON.stringify(v).slice(0, 200));
   await on.close();
 }
 {
