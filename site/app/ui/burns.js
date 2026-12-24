@@ -1,4 +1,6 @@
-// Burns: team buy-and-burn, counted from the chain. No price, no chart, no predictions.
+// Burns: every transfer of $LEEWAY to the burn address, counted from the chain (any sender: snapshot.mjs reads all
+// Transfer logs to 0x…dEaD). No price, no chart, no predictions. "so far all from the team wallet" is checked by
+// miniapp-claims.mjs against every burns[].from (the token deployer, community/probot/buys.mjs DEPLOYER).
 import { getBurns, getFacts, EXPLORER } from '../core/data.js';
 import { anim, countUp, embers, esc, fmt, EASE, ICON } from './fx.js';
 
@@ -25,7 +27,7 @@ export function mountBurns(el, { tg, toast, go }) {
         <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true" class="ico-fire"><use href="#sail"/></svg><span class="mono">Burns</span></div>
         <span class="chip mono chip--fire" data-src><i></i><span>Live</span></span>
       </header>
-      <p class="eyebrow mono">Team buy-and-burn</p>
+      <p class="eyebrow mono">Sent to the burn address</p>
       <div class="burn-total fire num" aria-live="polite"><span data-total>—</span></div>
       <p class="burn-unit">$LEEWAY burned for good</p>
       <div class="supply">
@@ -44,7 +46,7 @@ export function mountBurns(el, { tg, toast, go }) {
     <ul class="blist" data-in></ul>
     <div class="unavail" data-unavail hidden><p>The burn ledger did not load. Every figure here is read live from <code>leeway.icu/token/burns.json</code>, so nothing is shown until it loads.</p><button class="btn btn--ghost" data-retry>Try again</button></div>
     <button class="blist__more" hidden>Show all burns</button>
-    <p class="fine" data-in>The team buys $LEEWAY and sends it to <code>0x…dEaD</code>, an address no one holds a key for. Each row links to its transaction on the Robinhood Chain explorer.</p>
+    <p class="fine" data-in>Every $LEEWAY sent to <code>0x…dEaD</code>, an address no one holds a key for, read from the chain (so far all from the team wallet). Each row links to its transaction on the Robinhood Chain explorer.</p>
     <button class="copyline" data-copy><span class="mono">Contract</span><code data-contract>…</code></button>`;
 
   const $ = (s) => el.querySelector(s);

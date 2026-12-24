@@ -11,7 +11,9 @@
 //   - site/app/index.html has no third-party <script> tag and a Content-Security-Policy without 'unsafe-inline' or
 //     'unsafe-eval'; Telegram's script (TG_SDK) is named only in core/tg.js, which loads it only inside Telegram;
 //   - no file in site/app says "audited", "independent", "safe", "rug-proof", "unhackable", "anonymous", talks price or
-//     yield, or claims Leeway prevents or stops prompt injection (it limits the damage);
+//     yield, claims Leeway prevents or stops prompt injection (it limits the damage), or says who burns and why
+//     (buy-and-burn, "the team buys", buybacks); it says the burns so far all came from the team wallet only while
+//     every burns.json row is from it (community/probot/buys.mjs DEPLOYER);
 //   - the leeway-mcp version the game models (core/game.js VERSION) is not newer than the homepage "latest release" (the
 //     app never names an unpublished release), and no other file of the app names a leeway-mcp version of its own.
 import fs from 'node:fs';
@@ -25,6 +27,9 @@ export const TG_SDK_FILE = 'site/app/core/tg.js';
 export const ALLOWED_HOSTS = ['leeway.icu', 'robinhoodchain.blockscout.com', 'www.npmjs.com', 'github.com', 't.me', 'telegram.org'];
 export const BANNED_WORDS = /\b(audited|independent|safe|rug-proof|unhackable|anonymous)\b/i;
 export const PRICE_WORDS = /\b(price[sd]?|pump(?:s|ed|ing)?|moon(?:ing)?|ROI|profit\w*|100x|1000x|to the moon|buy now)\b/i;
+// who burns and why is not the app's to say: the ledger counts every transfer to 0x…dEaD, whoever sent it, and the token
+// page says there are no buybacks (site/token.html)
+export const BURN_SOURCE = /\b(buy[- ]?and[- ]?burns?|buys? (?:it|\$?LEEWAY|tokens?) and (?:sends?|burns?)|buy[- ]?backs?|team buys)\b/i;
 export const OVERCLAIM = /\b(prevents?|stops?|blocks?|immune to|solves?)\s+(?:all\s+)?prompt[- ]injections?\b/i;
 // "safe" inside CSS/Telegram API names (safe-area, safeAreaInset, contentSafeAreaChanged) is not a claim
 const stripApiNames = (s) => s.replace(/safe[-_]?area|SafeArea|safeArea/g, 'inset');
@@ -76,11 +81,19 @@ export function readMiniAppFiles(root) {
     siteBurnsJs: read(path.join(root, 'site', 'js', 'burns.js')),
     dataJs: read(path.join(root, 'site', 'app', 'core', 'data.js')),
     gameJs: read(path.join(root, 'site', 'app', 'core', 'game.js')),
+    teamWallet: teamWalletOf(read(path.join(root, ...TEAM_WALLET_FILE.split('/')))),
   };
 }
 
+// The team wallet: the token deployer, the wallet the team's burns come from (community/probot/buys.mjs DEPLOYER, which
+// the buy bot uses to tell team buys apart). The app may say the burns so far all came from it only while every row of
+// burns.json says so: the ledger counts every transfer to 0x…dEaD, whoever sent it (community/burns/snapshot.mjs).
+export const TEAM_WALLET_FILE = 'community/probot/buys.mjs';
+export const teamWalletOf = (js) => String(js ?? '').match(/export const DEPLOYER = '(0x[0-9a-fA-F]{40})'/)?.[1]?.toLowerCase() ?? null;
+export const TEAM_CLAIM = /\bteam(?:'s)? wallet\b/i;
+
 /** Rows [name, ok, extra]. */
-export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, siteBurnsJs, dataJs, gameJs = null }) {
+export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, siteBurnsJs, dataJs, gameJs = null, teamWallet = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), ok ? '' : extra]);
   if (!files.length) { add('mini app: site/app/ not present (nothing to check)', true); return rows; }
@@ -136,12 +149,21 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
   const words = [];
   for (const f of files.filter((x) => !x.rel.startsWith('site/app/core/test/'))) {
     const t = stripApiNames(readerText(f.rel, f.body));
-    for (const [label, re] of [['banned word', BANNED_WORDS], ['price talk', PRICE_WORDS], ['yield talk', YIELD_WORDS], ['prompt-injection overclaim', OVERCLAIM]]) {
+    for (const [label, re] of [['banned word', BANNED_WORDS], ['price talk', PRICE_WORDS], ['yield talk', YIELD_WORDS], ['prompt-injection overclaim', OVERCLAIM], ['burn source claim', BURN_SOURCE]]) {
       const m = t.match(re);
       if (m) words.push(`${f.rel}: ${label} "${m[0]}"`);
     }
   }
-  add('mini app: no "audited/independent/safe/rug-proof/unhackable/anonymous", price, yield or prompt-injection overclaims', words.length === 0, words.slice(0, 6).join('; '));
+  add('mini app: no "audited/independent/safe/rug-proof/unhackable/anonymous", price, yield, prompt-injection overclaims or buy-and-burn claims', words.length === 0, words.slice(0, 6).join('; '));
+
+  // "so far all from the team wallet": true only while every burn in the ledger was sent by the team wallet
+  const teamSays = shipped.filter((f) => TEAM_CLAIM.test(readerText(f.rel, f.body))).map((f) => f.rel);
+  if (teamSays.length) {
+    const others = (burnsDoc.burns || []).filter((b) => !teamWallet || String(b.from ?? '').toLowerCase() !== teamWallet);
+    add(`mini app: the burns are said to come from the team wallet (${teamSays.join(', ')}), and every burns.json row is from it (${TEAM_WALLET_FILE} DEPLOYER)`,
+      Boolean(teamWallet) && others.length === 0,
+      !teamWallet ? `no DEPLOYER address in ${TEAM_WALLET_FILE}` : !others.length ? '' : `${others.length} burn(s) from another sender, e.g. #${others[0].n} from ${others[0].from}: change the copy (e.g. "whoever sent it")`);
+  }
 
   // the modelled version: one constant (core/game.js VERSION), never ahead of the release the homepage names
   if (gameJs !== null) {

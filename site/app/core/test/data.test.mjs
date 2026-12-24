@@ -63,6 +63,17 @@ check('miniapp-claims fails when Telegram\'s script is named outside core/tg.js'
 check('miniapp-claims fails when the TOKEN constant is not the burns.json token', checkMiniApp({ ...files, dataJs: files.dataJs.replace(/contract: '0x[0-9a-f]{40}'/, `contract: '0x${'1'.repeat(40)}'`) }).some(([n, ok]) => !ok && /TOKEN/.test(n)));
 check('miniapp-claims fails on a burn figure hardcoded in the UI', checkMiniApp({ ...files, files: [...files.files.filter((f) => f.rel !== 'site/app/index.html'), { rel: 'site/app/index.html', body: `<meta http-equiv="Content-Security-Policy" content="script-src 'self'"><p>${b.pctText} burned</p>` }] }).some(([n, ok]) => !ok && /hardcoded/.test(n)));
 check('miniapp-claims fails on banned wording, price talk and overclaims', ['A safe wallet', 'audited', 'price target', 'Leeway prevents prompt injection', 'earn yield'].every((t) => checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/x.html', body: `<p>${t}</p>` }] }).some(([n, ok]) => !ok && /wording|audited/.test(n))));
+check('miniapp-claims fails on a claim about who burns (buy-and-burn, team buys, buybacks)', ['Team buy-and-burn', 'The team buys $LEEWAY and sends it to 0xdEaD', 'weekly buybacks'].every((t) => checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/b.html', body: `<p>${t}</p>` }] }).some(([n, ok]) => !ok && /buy-and-burn/.test(n))));
+{
+  // "so far all from the team wallet" (ui/burns.js) holds only while every burn in burns.json is from the team wallet
+  const team = (rows) => rows.find(([n]) => /team wallet/.test(n));
+  check('the Burns screen says the burns so far are from the team wallet, and the claims row checks it against burns.json', files.teamWallet === '0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3' && team(checkMiniApp(files))?.[1] === true, JSON.stringify(team(checkMiniApp(files))));
+  const stranger = { ...files.burnsDoc, burns: [...files.burnsDoc.burns, { ...files.burnsDoc.burns[0], n: 999, from: `0x${'4'.repeat(40)}` }] };
+  check('miniapp-claims fails on "team wallet" copy once a burn comes from another sender', team(checkMiniApp({ ...files, burnsDoc: stranger }))?.[1] === false);
+  check('miniapp-claims fails on "team wallet" copy when the team wallet cannot be read', team(checkMiniApp({ ...files, teamWallet: null }))?.[1] === false);
+  const neutral = files.files.map((x) => ({ ...x, body: x.body.replace(/so far all from the team wallet/g, 'whoever sent it') }));
+  check('without "team wallet" copy a burn from any sender is fine', !team(checkMiniApp({ ...files, files: neutral, burnsDoc: stranger })) && checkMiniApp({ ...files, files: neutral, burnsDoc: stranger }).every(([, ok]) => ok));
+}
 check('miniapp-claims allows safe-area CSS and Telegram API names', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/x.css', body: 'padding: env(safe-area-inset-top)' }, { rel: 'site/app/y.js', body: "on('contentSafeAreaChanged'); const t = 'safe-area';" }] }).every(([, ok]) => ok));
 check('miniapp-claims ignores JS keywords (return is not "returns")', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/z.js', body: 'function f() { return 1; }' }] }).every(([, ok]) => ok));
 {

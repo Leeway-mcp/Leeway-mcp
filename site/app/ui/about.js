@@ -50,7 +50,7 @@ export function mountAbout(el, { tg, go, toast }) {
 
     <div class="sec-h" data-in><h2>$LEEWAY</h2><span class="mono">Token</span></div>
     <div class="tokenbox" data-in>
-      <p>The project token on <b>Robinhood Chain</b>. The team buys it and burns it, and every burn is on-chain.</p>
+      <p>The project token on <b>Robinhood Chain</b>. Tokens sent to the burn address are gone for good, and every burn is on-chain.</p>
       <button class="copyline" data-copy><span class="mono">Contract</span><code data-contract>…</code></button>
       <button class="btn btn--ghost btn--block" data-burns>See the burns</button>
     </div>

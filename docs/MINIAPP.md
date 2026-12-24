@@ -202,7 +202,13 @@ Leeway limits what a tricked agent can spend.
   - any reader-visible text in `site/app/` (page text and attributes, string literals in scripts, other text files;
     `core/test/` excluded) says "audited", "independent", "safe", "rug-proof", "unhackable" or "anonymous", talks price
     (price, pump, moon, ROI, profit, 100x, buy now), yield (yield, earn, returns, APY, APR, passive income), or claims
-    Leeway prevents, stops or blocks prompt injection. `safe-area`/`safeArea…` API names are not claims;
+    Leeway prevents, stops or blocks prompt injection, or says who burns and why (buy-and-burn, "the team buys",
+    buybacks: the ledger counts every transfer to 0x…dEaD whoever sent it, and token.html says there are no buybacks).
+    `safe-area`/`safeArea…` API names are not claims;
+  - the app says the burns so far all came from the team wallet (the Burns screen does) while a row of `burns.json`
+    has another sender, or the team wallet (`DEPLOYER` in `community/probot/buys.mjs`, the token deployer) cannot be
+    read. The ledger counts every transfer to 0x…dEaD whoever sent it: at the first burn by anyone else this fails, and
+    the copy changes to "whoever sent it";
   - `site/app/index.html` has a third-party `<script>` tag (Telegram's included), an inline script, or no CSP meta tag
     (or one with `unsafe-inline` / `unsafe-eval`);
   - `VERSION` in `core/game.js` is newer than the homepage "latest release" (the app would name an unpublished
