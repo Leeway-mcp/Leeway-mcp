@@ -87,22 +87,44 @@ check('access: telegram-only needs no session', G.access({ needs: ['telegram'] }
 // ---- the real registry of the app --------------------------------------------------------------------------------------
 import fs from 'node:fs';
 import path from 'node:path';
-import { appDir } from './_load.mjs';
-const idx = fs.readFileSync(path.join(appDir, 'screens', 'index.js'), 'utf8');
-const ids = [...idx.matchAll(/from '\.\/([a-z][a-z0-9-]*)\/index\.js'/g)].map((x) => x[1]);
-const metas = ids.map((id) => {
-  const src = fs.readFileSync(path.join(appDir, 'screens', id, 'index.js'), 'utf8');
-  const mm = src.match(/export const meta = (\{[^\n]*\});/);
-  return { id, src, meta: mm ? Function(`return ${mm[1]}`)() : null };
-});
-check('app: every screen in screens/index.js has a one-line meta whose id is its folder', metas.every((x) => x.meta && x.meta.id === x.id), metas.filter((x) => !x.meta || x.meta.id !== x.id).map((x) => x.id).join(','));
-const appReg = G.createRegistry(metas.map((x) => ({ meta: x.meta, mount })));
+import { appDir, loadApp } from './_load.mjs';
+// the real modules, as main.js registers them (adapters included), not a parse of their source
+const S = await loadApp('screens/index.js');
+const metas = S.SCREENS.map((mod) => ({ id: mod.meta.id, meta: mod.meta, mod }));
+const folders = fs.readdirSync(path.join(appDir, 'screens'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+check('app: every screen in screens/index.js lives in screens/<its id>/', metas.every((x) => folders.includes(x.id) && fs.existsSync(path.join(appDir, 'screens', x.id, 'index.js'))), metas.map((x) => x.id).join(','));
+let appReg = null;
+try { appReg = G.createRegistry(S.SCREENS); } catch (e) { appReg = null; console.log(String(e)); }
+check('app: the real registry accepts every screen', Boolean(appReg));
+appReg ||= G.createRegistry([]);
+check('app: the default screen and every alias target are registered', appReg.has(S.DEFAULT_SCREEN) && [...S.ALIASES.values()].every((id) => appReg.has(id)));
 check('app: the tab bar is Console, Check, Crew, Play, More', appReg.tabs().map((s) => s.meta.id).join(',') === 'console,check,crew,play,more');
 check('app: More holds Burns, Receipts, About', appReg.children('more').map((s) => s.meta.id).join(',') === 'burns,receipts,about');
 check('app: every screen with css !== false ships screens/<id>/<id>.css', metas.every((x) => x.meta.css === false || fs.existsSync(path.join(appDir, 'screens', x.id, `${x.id}.css`))));
 check('app: every screen css is scoped under .scr-<id>', metas.filter((x) => x.meta.css !== false).every((x) => {
   const css = fs.readFileSync(path.join(appDir, 'screens', x.id, `${x.id}.css`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@keyframes[^{]+\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, '');
   const sels = [...css.matchAll(/(^|\})\s*([^{}@]+)\{/g)].map((s) => s[2].trim()).filter(Boolean);
-  return sels.every((s) => s.split(',').every((one) => one.trim().startsWith(`.scr-${x.id}`)));
+  // split a selector list on top-level commas only (not inside :where(a, b) or :is(...))
+  const parts = (sel) => { const out = []; let depth = 0, cur = ''; for (const c of sel) { if (c === '(') depth++; if (c === ')') depth--; if (c === ',' && !depth) { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; };
+  return sels.every((s) => parts(s).every((one) => one.trim().startsWith(`.scr-${x.id}`)));
 }));
+// screens/index.js asShellTab: a CONTRACT.md-only module (no tab, show(sub)) mapped onto the shell's lifecycle
+{
+  const seen = [];
+  const plain = { meta: Object.freeze({ id: 'crew', title: 'Crew Pass', icon: 'shield', order: 40, needs: Object.freeze(['auth']) }),
+    mount: (root, ctx) => { seen.push(['mount', ctx.sub]); return { show: (sub) => seen.push(['show', sub]), unmount: () => seen.push(['unmount']) }; } };
+  check('asShellTab: keeps the title when none is given', S.asShellTab(plain).meta.title === 'Crew Pass');
+  const t = S.asShellTab(plain, { order: 30, title: 'Crew' });
+  check('asShellTab: makes it a tab, keeps its meta, sets the order and the short title', t.meta.tab === true && t.meta.title === 'Crew' && t.meta.icon === 'shield' && t.meta.order === 30 && t.meta.needs[0] === 'auth' && Object.isFrozen(t.meta));
+  check('asShellTab: the adapted module registers', (() => { try { return G.createRegistry([t]).tabs().length === 1; } catch { return false; } })());
+  const inst = t.mount({}, { sub: 'watch' });
+  check('asShellTab: no bare show() (it would reset the first page), onRoute passes the sub', inst.show === undefined && typeof inst.onRoute === 'function');
+  inst.onRoute({ id: 'crew', sub: ['alerts'], path: '#/crew/alerts' }); inst.onRoute({ id: 'crew', sub: [], path: '#/crew' }); inst.unmount();
+  check('asShellTab: mount sees ctx.sub, onRoute calls show(sub), unmount passes through', JSON.stringify(seen) === JSON.stringify([['mount', 'watch'], ['show', 'alerts'], ['show', null], ['unmount']]), JSON.stringify(seen));
+  const already = mod({ id: 'x', tab: true });
+  check('asShellTab: a module that is already a tab or a child is used as it is', S.asShellTab(already) === already && S.asShellTab(mod({ id: 'y', parent: 'more' })).meta.parent === 'more');
+  const fnStyle = S.asShellTab({ meta: { id: 'z', title: 'Z' }, mount: () => () => seen.push(['fn-unmount']) });
+  fnStyle.mount({}, {}).unmount();
+  check('asShellTab: a mount that returns a function still unmounts', seen[seen.length - 1][0] === 'fn-unmount');
+}
 done();

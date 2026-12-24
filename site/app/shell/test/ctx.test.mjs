@@ -178,6 +178,8 @@ function fakeStorage({ throws = false } = {}) {
   const nav = Object.assign(() => true, { back: () => true, current: () => null });
   const ctx = C.createCtx({ screen: 'crew', route: { id: 'crew', sub: ['pass'], path: '#/crew/pass' }, session, tg: { inTelegram: false }, nav, storage: fakeStorage(), copy: { a: 'shared' }, screenCopy: { b: 'own' }, signal: ac.signal });
   check('ctx has api, tg, nav, store, t (the contract) plus route, signal, ui', ['api', 'tg', 'nav', 'store', 't', 'route', 'signal', 'ui'].every((k) => k in ctx));
+  check('ctx.sub is the first sub segment as a string', ctx.sub === 'pass');
+  check('ctx.sub is empty without a sub path', C.createCtx({ screen: 'crew', route: { id: 'crew', sub: [], path: '#/crew' }, session, tg: {}, nav }).sub === '');
   check('ctx is frozen, its route too', Object.isFrozen(ctx) && Object.isFrozen(ctx.route) && Object.isFrozen(ctx.route.sub));
   await ctx.api('/crew/pass');
   check('ctx.api passes the screen\'s signal', calls[0][0] === '/crew/pass' && calls[0][1].signal === ac.signal);

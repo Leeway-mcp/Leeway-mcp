@@ -8,8 +8,9 @@
 //   ctx.nav(path)                    hash routing; ctx.nav.back(), ctx.nav.current()
 //   ctx.store                        sessionStorage namespace of this screen
 //   ctx.t(key, vars)                 English copy: the screen's own `copy` export first, then shell/copy.js
-// Additions (optional for screens): ctx.ui (toast, sheet, badge), ctx.route ({ id, sub, path }), ctx.signal (aborted on
-// unmount; ctx.api calls of the screen use it).
+// Additions (optional for screens): ctx.ui (toast, sheet, badge), ctx.route ({ id, sub, path }), ctx.sub (the first
+// sub segment as a string, '' for none: #/crew/watch gives 'watch'), ctx.signal (aborted on unmount; ctx.api calls of
+// the screen use it).
 
 export const API_BASE = '/app-api';
 export const API_TIMEOUT_MS = 15000;
@@ -173,6 +174,7 @@ export function createCtx({ screen, route, session, tg, nav, ui = null, storage 
   const api = (path, opts = {}) => session.api(path, { ...opts, signal: opts.signal || signal });
   return Object.freeze({
     api, tg, nav, ui, signal, route: Object.freeze({ ...route, sub: Object.freeze([...(route?.sub || [])]) }),
+    sub: typeof route?.sub?.[0] === 'string' ? route.sub[0] : '',
     screen, store: createStore(screen, storage), t: createT(screenCopy, copy),
   });
 }

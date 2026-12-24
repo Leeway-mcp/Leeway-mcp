@@ -26,6 +26,19 @@ export async function loadShell(name) {
   return import(pathToFileURL(path.join(d, `${name}.js`)).href);
 }
 
+/**
+ * Imports a module of the whole app (e.g. 'screens/index.js') from a temp copy of site/app/. matchMedia is stubbed
+ * (ui/fx.js reads prefers-reduced-motion at import); nothing else of the DOM is touched at import time.
+ */
+export async function loadApp(rel) {
+  const d = path.join(tmp(), 'app');
+  if (!fs.existsSync(d)) fs.cpSync(appDir, d, { recursive: true, filter: (src) => !/[\\/]node_modules([\\/]|$)/.test(src) });
+  if (typeof globalThis.matchMedia !== 'function') {
+    globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  }
+  return import(pathToFileURL(path.join(d, rel)).href);
+}
+
 export function reporter(title) {
   let failed = 0, passed = 0;
   const check = (name, ok, extra = '') => {

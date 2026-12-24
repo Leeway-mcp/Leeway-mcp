@@ -63,8 +63,11 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await sleep(900); await p.shot('phone-01-console', 300);
   for (const [id, n] of [['check', '02'], ['crew', '03']]) {
     await p.ev(tap(`.lw-tab[data-tab=${id}]`));
-    check(`tabs: ${id} opens with a "coming" state, its own CSS loaded, nothing else on stage`, await p.until(`${SCREEN} === "${id}" && location.hash === "#/${id}" && Boolean(document.querySelector(".scr-${id} .lw-badge")) && document.querySelectorAll(".screen:not([hidden])").length === 1`, 4000)
-      && (await p.ev(`[...document.styleSheets].some((s) => (s.href || '').endsWith('screens/${id}/${id}.css'))`)));
+    // a placeholder shows its "coming" badge and loads its CSS; a real screen that needs a session (the Crew Pass
+    // screen once feat/miniapp-crew lands) shows the Telegram gate in a browser instead
+    const gated = `Boolean(document.querySelector(".screen[data-screen=${id}] .lw-empty"))`;
+    check(`tabs: ${id} opens (a "coming" state with its own CSS, or its Telegram gate), nothing else on stage`, await p.until(`${SCREEN} === "${id}" && location.hash === "#/${id}" && (Boolean(document.querySelector(".scr-${id} .lw-badge")) || ${gated}) && document.querySelectorAll(".screen:not([hidden])").length === 1`, 4000)
+      && (await p.ev(`${gated} || [...document.styleSheets].some((s) => (s.href || '').endsWith('screens/${id}/${id}.css'))`)));
     await sleep(900); await p.shot(`phone-${n}-${id}`, 300);
   }
   check('lifecycle: a screen that is not kept is unmounted when left (Console, Check gone)', await p.until('!document.querySelector(".scr-console") && !document.querySelector(".scr-check")'));
