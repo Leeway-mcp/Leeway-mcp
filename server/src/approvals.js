@@ -331,7 +331,12 @@ const ONE_TIME_ID = /[A-Za-z0-9_-]{16,}/g;
 // effect Leeway reads (what an execute signs is unknown to it, and the approval binds the action ID in its parameters).
 // It is compared as one fixed key, so the owner's approval of a held action is used (1.9.0 merge of 1.5.4 with the presets)
 const GATEWAY_EXECUTE_REASON = /^([^\s:]{1,140}): signs an action, and [^]*: what it signs is unknown to Leeway, a human decides\b[^]*$/;
-const stableReason = (s) => String(s ?? '').replace(GATEWAY_EXECUTE_REASON, '$1: signs an action Leeway did not decide');
+// the MPP card's warning names the challenge by a short reference (execute.js payMpp: the id, or its SHA-256, cut to 24
+// characters). A merchant issues a fresh challenge for the retry that carries the approval, so the reference is new on
+// every request whatever its shape (one with no digit, dots or a 0x run escapes the ONE_TIME_ID rule below); it carries
+// no effect (the approval binds method, recipient, asset, amount and network). It is compared as one fixed key per method
+const MPP_CHALLENGE_WARNING = /^(MPP preview: [a-z0-9]{1,16} charge, challenge )[A-Za-z0-9_.:-]{1,64}$/;
+const stableReason = (s) => String(s ?? '').replace(GATEWAY_EXECUTE_REASON, '$1: signs an action Leeway did not decide').replace(MPP_CHALLENGE_WARNING, '$1~');
 const effectKey = (s0) => String(stableReason(s0)).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').split(/(0x[0-9a-fA-F]+)/).map((p, i) => (i % 2 ? p.toLowerCase() : p.replace(ONE_TIME_ID, (w) => (/\d/.test(w) && /[A-Za-z]/.test(w) ? '~' : w)).replace(/\d[\d,]*(\.\d+)?/g, '#'))).join('').replace(/\s+/g, ' ').trim().slice(0, 240);
 const effectKeys = (xs) => [...new Set((Array.isArray(xs) ? xs : []).map(effectKey).filter(Boolean))].slice(0, 24);
 // what a request was parked for (execute.js gate passes the same list it parks with)

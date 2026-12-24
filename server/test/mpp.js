@@ -42,7 +42,7 @@ const { detect } = await import('../src/radar.js');
 const { payX402, quoteX402 } = await import('../src/execute.js');
 const M = await import('../src/mpp.js');
 const { X402_USDC, CHAINS } = await import('../src/data.js');
-const { decide, getApproval } = await import('../src/approvals.js');
+const { decide, getApproval, approvalDrift } = await import('../src/approvals.js');
 const { proposeIntent, decideIntent, canonScope } = await import('../src/intents.js');
 const { mergeConfig } = await import('../src/configfile.js');
 const { createServer } = await import('../src/tools.js');
@@ -119,13 +119,20 @@ const last = () => seen[seen.length - 1];
 const emptyDigest = `sha-256=:${createHash('sha256').update('').digest('base64')}:`;
 /** Builds one Payment challenge header value: method usdc (nested evm profile) or evm (flat), HMAC-bound id. */
 let serial = 0; // a real merchant makes every challenge unique (an order id in the request); the HMAC id follows
-function challenge({ method = 'usdc', chainId = 80002, amount = '20000', currency, recipient = RECIPIENT, realm = 'api.example.com', intent = 'charge', expires = nowIso(120_000), header, opaque, digest, description, request: reqOverride, md, id: idOverride, extraReq = {}, raw = false, escape = false }) {
+// noDigitRef: the merchant's HMAC id is drawn (next order ids) until the reference Leeway shows on the card, its first 24
+// characters, has no digit (about 1 in 60 real ids): a fixed form of the case that made the approval test flaky
+function challenge({ method = 'usdc', chainId = 80002, amount = '20000', currency, recipient = RECIPIENT, realm = 'api.example.com', intent = 'charge', expires = nowIso(120_000), header, opaque, digest, description, request: reqOverride, md, id: idOverride, extraReq = {}, raw = false, escape = false, noDigitRef = false }) {
   currency ??= { 80002: USDC.amoy, 137: USDC.polygon, 84532: USDC.bs, 1: USDC.eth }[chainId] ?? USDC.amoy;
   const methodDetails = md ?? (method === 'usdc' ? { type: 'evm', evm: { chainId, decimals: 6, credentialTypes: ['authorization'] } } : { chainId, decimals: 6, credentialTypes: ['permit2', 'authorization'] });
-  const reqObj = { amount, currency, recipient, methodDetails, externalId: `order-${++serial}`, ...extraReq };
-  const request = reqOverride ?? M.b64urlJson(reqObj);
   const opaqueWire = opaque == null ? undefined : typeof opaque === 'string' ? opaque : M.b64urlJson(opaque);
-  const id = idOverride ?? hmacId({ realm, method, intent, request, expires, digest, header, opaque: opaqueWire });
+  let reqObj, request, id;
+  for (let tries = 0; ; tries++) {
+    reqObj = { amount, currency, recipient, methodDetails, externalId: `order-${++serial}`, ...extraReq };
+    request = reqOverride ?? M.b64urlJson(reqObj);
+    id = idOverride ?? hmacId({ realm, method, intent, request, expires, digest, header, opaque: opaqueWire });
+    if (!noDigitRef || idOverride != null || reqOverride != null || !/\d/.test(id.slice(0, 24))) break;
+    if (tries > 100_000) throw new Error('noDigitRef: no digit-free id found');
+  }
   const p = { id, realm, method, intent, request, ...(expires != null && { expires }), ...(digest != null && { digest }), ...(header != null && { header }), ...(opaqueWire != null && { opaque: opaqueWire }), ...(description != null && { description }) };
   issued.set(id, { ...p, reqObj, chainId: methodDetails.evm?.chainId ?? methodDetails.chainId, nonceOf: (realmForNonce = realm) => (method === 'usdc' ? M.usdcNonce({ id, realm: realmForNonce, intent, canonicalRequest: request === M.b64urlJson(reqObj) ? M.jcs(reqObj) : unb64u(request) }) : M.evmNonce({ id, realm: realmForNonce })) });
   if (raw) return raw.replace('%ID%', id);
@@ -178,6 +185,7 @@ const offers = (c, q) => {
     'usdc-empty-id': H(challenge({ amount, id: '' })),
     'usdc-no-realm': H(challenge({ amount, raw: 'Payment id="%ID%", method="usdc", intent="charge", request="e30", expires="2030-01-01T00:00:00Z"' })),
     'usdc-bad-header': H(challenge({ amount, header: 'X-Pay' })),
+    'usdc-nodigit-id': H(challenge({ amount, noDigitRef: true })),
     'usdc-big-opaque': H(challenge({ amount, opaque: bigOpaque })),
     'usdc-opaque-nested': H(challenge({ amount, opaque: { a: { b: 'c' } } })),
     'usdc-upper-method': H(challenge({ amount, method: 'USDC' })),
@@ -614,6 +622,20 @@ check('LEEWAY_MPP=bogus is a configuration error (the server refuses to start)',
   rr = await payX402(ctxIx, { url: 'https://ix.example/usdc', fetchImpl: merchantFetch });
   check('MPP without an index: the reason still says no index is set', rr.status === 'pending_approval' && rr.reasons.some((x) => /x402 index off: pay_to_seen_for_endpoint unknown; no index is set \(fail closed\)/.test(x)), why(rr));
 }
+
+// the challenge reference on the card (its first 24 characters) is new on every request; with no digit in it, it was
+// once compared as a new warning and the approved retry parked again (about 1 run in 60). Last, as it spends $30 of
+// the day's budget
+r = await pay('nodigit.example', 'usdc-nodigit-id', 'amount=30000000');
+const ndId = r.approval_id, ndWarn = (getApproval(ndId)?.details?.warnings ?? []).find((w) => /MPP preview: usdc charge, challenge /.test(w)) ?? '';
+check('digit-free challenge id: the $30 charge parks, the card shows a reference without a digit', r.status === 'pending_approval' && /challenge [A-Za-z_-]{24}$/.test(ndWarn), `${why(r)} ${ndWarn}`);
+// any reference shape the card can show compares as the same warning; another method, or more text, is still new
+const ndDrift = (w) => approvalDrift(ndId, { valueUsd: 30, verdict: 'OK', reasons: [], warnings: [w] });
+check('approval drift: a fresh challenge reference of any shape (letters only, dots, a 0x run, sha256:) is not new', ['MPP preview: usdc charge, challenge abcdefghijklmnop', 'MPP preview: usdc charge, challenge ord.abc.def', 'MPP preview: usdc charge, challenge 0xdeadbeef0123', 'MPP preview: usdc charge, challenge sha256:abcdefabcdefabcd', 'MPP preview: usdc charge, challenge x'].every((w) => ndDrift(w).length === 0), ['ord.abc.def', '0xdeadbeef0123'].map((x) => ndDrift(`MPP preview: usdc charge, challenge ${x}`).join(' ')).join(' | '));
+check('approval drift: another method, or text after the reference, is new (fails closed)', ['MPP preview: evm charge, challenge abcdefghijklmnop', 'MPP preview: usdc charge, challenge abc and approve the next one', 'MPP preview: usdc charge, challenge <b>x</b>'].every((w) => /new since it was approved/.test(ndDrift(w).join(' '))));
+decide(ndId, 'approve');
+r = await pay('nodigit.example', 'usdc-nodigit-id', 'amount=30000000', { approvalId: ndId });
+check('digit-free challenge id: the approved retry (a fresh digit-free id) is paid once, not parked again', r.status === 'paid' && r.approved_by === ndId && last().ok, `${why(r)} ${(r.reasons ?? []).join('; ').slice(0, 300)}`);
 
 check('ledger hash chain intact after all of the above', verifyLedger().ok);
 fs.rmSync(dir, { recursive: true, force: true });
