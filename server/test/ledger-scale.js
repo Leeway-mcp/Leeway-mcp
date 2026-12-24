@@ -30,6 +30,10 @@
 //     entry: verify_ledger names it, and decisions deny for that reason (the hash and canonical checks never throw).
 //   - a rotation past the last segment number a reader follows (MAX_SEGMENTS) is refused and changes nothing; it used to
 //     succeed and leave a ledger that no longer verifies.
+//   - the two merge hunks of the 1.9.0 carry that no other check covers: a rotated ledger whose head marker was deleted
+//     gets no fresh marker at the next start (MARKER_ERA_KINDS holds ledger_rotated), and renameRetry keeps 1.9.0's
+//     50 x 5 ms for the head marker and the claims file while the segment rename, the active-file swap and join wait
+//     10 ms between their own number of tries.
 // Offline; every scenario runs in its own process with its own HOME, APPDATA, LOCALAPPDATA and TEMP under a temp folder.
 // (LEEWAY_UNKEYED_OWNER, the opt-out npm test sets, survives this suite's LEEWAY_* scrubbing, as in incremental-ledger.js.)
 import { spawn, spawnSync } from 'node:child_process';
@@ -116,7 +120,7 @@ async function main() {
   check('hash: on a value that is not an entry it throws (or not) exactly as the original, with the same hash', differ.length === 0, JSON.stringify(differ));
 
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-ledger-scale-'));
-  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line', 'segment-limit'];
+  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line', 'segment-limit', 'marker-era-rotated', 'rename-retry'];
   const only = process.env.LEDGER_SCALE_ONLY ? new Set(process.env.LEDGER_SCALE_ONLY.split(',')) : null;
   const run = (name) => new Promise((res) => {
     const home = path.join(ROOT, name);
@@ -737,6 +741,67 @@ async function scenario(name) {
       const b = fresh(ROT);
       check('a rotation past it is refused with a reason, and the ledger still verifies and allows spending', b.r === null && /segment/i.test(String(b.err)) && b.ok && b.segments === 2 && b.decision === 'allow', S(b));
       check('the refused rotation changed nothing but the denial appended before it (no segment 1,000,001)', JSON.stringify(allSegs()) === JSON.stringify(segsBefore) && segsBefore.length === 2 && logical().subarray(0, before.length).equals(before) && linesOf(logical()).length === linesOf(before).length + 1, S(segsBefore, allSegs()));
+      break;
+    }
+    case 'marker-era-rotated': {
+      // merge hunk 3 (MARKER_ERA_KINDS gains ledger_rotated): only a version that writes head markers rotates, and a
+      // rotation writes one, so a rotated ledger whose head marker is gone had it removed. The first-start migration
+      // (initHeadMarker) must not write a fresh marker for it (that would accept a ledger rebuilt and stripped of its
+      // marker). The ledger here holds nothing else a marker-era version writes: three spends from before 1.0 (no
+      // envDigest, no session), the last carrying the roster cut-over field, so the rotation adds no roster_cutover entry
+      fs.mkdirSync(D, { recursive: true });
+      const at = new Date().toISOString();
+      const old = chain([0, 1, 2].map((i) => ({ at, day: at.slice(0, 10), valueUsd: 0.01, counterparty: 'old.example', memo: `pre-1.0 spend ${i}`, ...(i === 2 && { rosterCutover: true }) })));
+      fs.writeFileSync(LOG, old.join('\n') + '\n');
+      const last = JSON.parse(old.at(-1));
+      fs.writeFileSync(HEAD, JSON.stringify({ seq: last.seq, hash: last.hash, at }));
+      const r = fresh("const e = P.rotateLedger({ by: 'test' }); return { seq: e?.seq ?? null, ok: P.verifyLedgerFull().ok, rewound: P.ledgerRewind().rewound };");
+      const kinds = linesOf(logicalBytes()).map((l) => JSON.parse(l).kind ?? 'spend');
+      check('control: the rotated ledger verifies, did not go backwards, and holds no marker-era entry but the rotation record', r.seq === 4 && r.ok && !r.rewound && JSON.stringify(kinds) === '["spend","spend","spend","ledger_rotated"]', S(r, kinds));
+      fs.rmSync(HEAD);
+      const v = fresh('const rw = P.ledgerRewind(); return { rewound: rw.rewound, kind: rw.kind ?? null, decision: P.evaluate({ valueUsd: 0.5, merchant: "m1.example" }).decision };');
+      check('head marker deleted on a rotated ledger: the next start writes no fresh marker for it', !fs.existsSync(HEAD), fs.existsSync(HEAD) ? fs.readFileSync(HEAD, 'utf8') : '');
+      check('head marker deleted on a rotated ledger: it reads as went backwards (no-marker) and spending is refused', v.rewound === true && v.kind === 'no-marker' && v.decision === 'deny', S(v));
+      break;
+    }
+    case 'rename-retry': {
+      // merge hunk 4 (one renameRetry(from, to, tries = 50, waitMs = 5)): the head marker and the claims file keep 1.9.0's
+      // 50 retries 5 ms apart; the segment rename and `ledger join` retry 100 times 10 ms apart; the active-file swap retries
+      // swapTries times 10 ms apart. Renames are refused here (EPERM, as Windows does while a reader holds the target) and
+      // the waits recorded instead of slept
+      const p = await load();
+      spend(p, 5, 'rr');
+      const realRename = fs.renameSync, realWait = Atomics.wait;
+      let plan = null, log = [];
+      fs.renameSync = function (from, to) {
+        if (plan && plan.match(String(to)) && plan.fail > 0) { plan.fail--; log.push({ t: 'fail' }); throw Object.assign(new Error('EPERM: refused by the test'), { code: 'EPERM' }); }
+        return realRename.call(this, from, to);
+      };
+      Atomics.wait = function (a, i, v, ms) { if (log.at(-1)?.t === 'fail') { log.push({ t: 'wait', ms }); return 'timed-out'; } return realWait.call(this, a, i, v, ms); };
+      const run = (match, fail, fn) => {
+        plan = { match, fail }; log = [];
+        let r = null, err = null;
+        try { r = fn(); } catch (e) { err = e.message; }
+        plan = null;
+        const waits = log.filter((x) => x.t === 'wait').map((x) => x.ms);
+        return { tries: log.filter((x) => x.t === 'fail').length, waits: [...new Set(waits)], nwaits: waits.length, err, r };
+      };
+      try {
+        const n0 = linesOf(fs.readFileSync(LOG)).length;
+        const h = run((t) => t === HEAD, Infinity, () => p.recordEvent('policy_denied', { action: 'x402', counterparty: 'a.example', reasons: ['rename-retry'] }));
+        check('head marker: 51 attempts 5 ms apart, then given up (the entry is written, the marker lags)', h.tries === 51 && JSON.stringify(h.waits) === '[5]' && h.nwaits === 50 && !h.err && linesOf(fs.readFileSync(LOG)).length === n0 + 1 && JSON.parse(fs.readFileSync(HEAD, 'utf8')).seq === n0, S({ ...h, r: h.r?.seq }));
+        const c = run((t) => t.endsWith('.claims.json'), Infinity, () => p.reserveSpend(p.evaluate({ valueUsd: 0.5, merchant: 'm1.example' }), 0.5));
+        check('claims file: 51 attempts 5 ms apart, then the reservation fails', c.tries === 51 && JSON.stringify(c.waits) === '[5]' && c.nwaits === 50 && Boolean(c.err), S({ ...c, r: undefined }));
+        const s = run((t) => path.dirname(t) === SEG, 60, () => p.rotateLedger({ by: 'test' }));
+        check('segment rename: 100 retries 10 ms apart (60 refusals are waited out and the rotation succeeds)', s.tries === 60 && JSON.stringify(s.waits) === '[10]' && s.nwaits === 60 && !s.err && s.r?.segment?.n === 1 && segFiles().length === 1, S({ ...s, r: s.r?.segment ?? null }));
+        spend(p, 3, 'rr2');
+        const before = fs.readFileSync(LOG);
+        const w = run((t) => t === LOG, Infinity, () => p.rotateLedger({ by: 'test', swapTries: 7 }));
+        check('active-file swap: swapTries retries 10 ms apart (7: 8 attempts), then nothing is rotated: the ledger is as it was', w.tries === 8 && JSON.stringify(w.waits) === '[10]' && w.nwaits === 7 && /could not be replaced/.test(String(w.err)) && fs.readFileSync(LOG).equals(before) && segFiles().length === 1 && p.verifyLedgerFull().ok, S({ ...w, r: undefined, segs: segFiles() }));
+        const out = path.join(process.env.HOME, 'joined.jsonl');
+        const j = run((t) => t === out, 60, () => p.joinLedger(out));
+        check('ledger join: 100 retries 10 ms apart (60 refusals are waited out and the joined file is written)', j.tries === 60 && JSON.stringify(j.waits) === '[10]' && j.nwaits === 60 && !j.err && fs.existsSync(out) && fs.readFileSync(out).equals(logicalBytes()), S({ ...j, r: j.r?.entries }));
+      } finally { fs.renameSync = realRename; Atomics.wait = realWait; }
       break;
     }
     default: throw new Error(`unknown scenario ${name}`);
