@@ -6,6 +6,9 @@
 //   reputation           server/src/data.js addressSecurity (GoPlus, its spacing and 10-minute cache), read like the
 //                        check_address tool and x402_pay; tokenSecurity + server/src/onchain.js scoreToken (scan_token)
 //   look-alikes          server/src/lookalike-core.js lookalikeIndex / findLookalike / showDiff (4 + 4 hex characters)
+//   your counterparties  server/src/counterparty-index.js: the Transfer history of the user's linked wallets (look-alikes
+//                        of addresses they really paid or were paid by, poison dust), on the chain a check names or
+//                        every probed chain
 //   what the address is  eth_getCode through server/src/data.js rpc on the chains' default public RPCs (wallet, contract,
 //                        EIP-7702 delegated, as community/crew/lib/watch/reputation.mjs reads it); curated tokens from
 //                        server/src/onchain.js TOKENS and the x402 pins in server/src/data.js X402_USDC
@@ -22,6 +25,7 @@ import * as data from '../../../../server/src/data.js';
 import { TOKENS, scoreToken } from '../../../../server/src/onchain.js';
 import { loadSanctions, screenReasonsDetail, sanctionedEntry } from '../../../../server/src/sanctions.js';
 import { lookalikeIndex, findLookalike, showDiff, normAddress, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX } from '../../../../server/src/lookalike-core.js';
+import { createCounterpartyIndexer, knownTokensFrom } from '../../../../server/src/counterparty-index.js';
 import { guardedFetch, urlVerdict } from '../../../../server/src/outbound.js';
 import * as X from './x402-core.gen.mjs';
 import { defaultDecision, DEFAULT_LIMITS } from './limits.mjs';
@@ -37,6 +41,10 @@ export const CHECK_LIMITS = Object.freeze({
   perUserMinute: 12, perUserDay: 300, perNetworkMinute: 30, globalMinute: 600,
   maxBody: 8 * 1024, maxKnown: 200, rpcTimeoutMs: 5000, cacheMs: 10 * 60_000, urlCacheMs: 2 * 60_000, cacheMax: 2000,
 });
+// The linked wallets' recent counterparties (counterparty-index.js): at most `maxWallets` wallets a check, each chain
+// scanned within the indexer's caps (requests, logs, per-request timeout), everything within `deadlineMs`, cached per
+// wallet and chain (10 minutes; 1 minute for a partial scan; failures not cached).
+export const COUNTERPARTY = Object.freeze({ maxWallets: 3, deadlineMs: 6000, timeoutMs: 4000, maxRequests: 16, days: 7 });
 const lc = (s) => String(s ?? '').toLowerCase();
 // refused destinations (outbound.js classes): said the same way whatever the address, never naming a setting
 const ADDRESS_CLASSES = ['loopback', 'metadata', 'private', 'reserved'];
@@ -56,6 +64,8 @@ for (const [chain, pin] of Object.entries(data.X402_USDC)) KNOWN_TOKENS.set(`${c
 const knownTokenOn = (a) => [...KNOWN_TOKENS].filter(([k]) => k.endsWith(`:${a}`)).map(([, v]) => v);
 const PUBLIC_INDEX = lookalikeIndex();
 for (const k of KNOWN_TOKENS.keys()) PUBLIC_INDEX.add(k.split(':')[1]);
+// the tokens whose transfers count as evidence of a real counterparty (curated, x402 pins, EIP-7708 native)
+const CP_TOKENS = knownTokensFrom({ TOKENS, X402_USDC: data.X402_USDC, CHAINS: data.CHAINS });
 
 // GoPlus address_security fields, in plain words (unknown fields are shown by name)
 const FLAG_WORDS = {
@@ -75,6 +85,8 @@ const flagWords = (flags) => flags.map((f) => FLAG_WORDS[f] ?? f);
  * @param {Function} [o.rpc]              (chain, method, params) -> result
  * @param {Function} [o.fetchImpl]        replaces the guarded merchant fetch (tests); the URL is still checked first
  * @param {Function} [o.lookup]           dns.lookup replacement for the guarded fetch (tests)
+ * @param {object|false} [o.counterparties] a counterparty-index.js indexer (tests), or false: no history scan
+ * @param {string[]} [o.counterpartyChains] the chains scanned when a check names none (default: the probed chains)
  */
 export function createCheckEngine(o = {}) {
   const now = o.now || Date.now;
@@ -93,6 +105,9 @@ export function createCheckEngine(o = {}) {
     if (!url || !allow.has(new URL(url).host) || url !== data.RPC_DEFAULTS[chain]) return Promise.reject(new Error(`chain ${chain} is not checked here`));
     return timeout(Promise.resolve().then(() => rpcRaw(chain, method, params)), CHECK_LIMITS.rpcTimeoutMs, `${chain} RPC`);
   };
+  // the linked wallets' history goes through the same RPC rule (default public RPCs of known chains only)
+  const counterparties = o.counterparties === false ? null : o.counterparties || createCounterpartyIndexer({ rpc, tokens: CP_TOKENS, limits: { deadlineMs: COUNTERPARTY.deadlineMs, timeoutMs: COUNTERPARTY.timeoutMs, maxRequests: COUNTERPARTY.maxRequests, days: COUNTERPARTY.days }, now });
+  const cpChains = (o.counterpartyChains || chains).filter((c) => data.CHAINS[c]);
   const screeningInfo = { on: !!screening.enabled && !screening.broken, lists: (screening.lists || []).map((l) => ({ list: l.list, date: l.list_date, count: l.count })), ...(screening.malicious && { malicious: { date: screening.malicious.list_date, count: screening.malicious.count } }) };
   const cache = new Map();
   const cached = async (key, ms, fn) => {
@@ -185,6 +200,39 @@ export function createCheckEngine(o = {}) {
     return R;
   }
 
+  /* ---------------- the linked wallets' counterparties ---------------- */
+  // what the history says about `a`, in plain words: [reasons], plus what was covered (for "How Leeway checked")
+  async function counterpartyReasons(a, sources, { linked = [], chain = null, role = 'address' } = {}) {
+    const wallets = [...new Set(linked.map(lc).filter((w) => ADDR.test(w)))].slice(0, COUNTERPARTY.maxWallets);
+    if (!counterparties || !wallets.length) return { reasons: [], coverage: null };
+    const scan = chain && data.CHAINS[chain] ? [chain] : cpChains;
+    // an address the user saved or linked is theirs: it silences a plain look-alike finding, never poison dust
+    const isKnown = (x) => sources.some((s) => s.source !== 'token' && s.index.has(x));
+    let r;
+    try { r = await counterparties.check({ targets: [a], wallets, chains: scan, isKnown }); } catch (e) { log(`counterparties unavailable: ${String(e?.message).slice(0, 80)}`); return { reasons: [], coverage: { wallets: wallets.length, chains: [], complete: false, failed: scan.length * wallets.length } }; }
+    const who = role === 'pay_to' ? 'The address this payment goes to' : role === 'recipient' ? 'The recipient' : 'This address';
+    const yours = (f) => (wallets.length > 1 ? `your wallet ${shortAddr(f.wallet)}` : 'your wallet');
+    const did = (ev) => (ev?.sent > 0 ? 'paid' : 'received money from');
+    const pair = (f, other) => `${showDiff(f.address, other)} vs ${showDiff(other, f.address)}`;
+    const SRC = 'counterparty-index.js (the Transfer history of your linked wallets)';
+    const R = [];
+    const seen = new Set();
+    for (const f of r.findings) {
+      if (seen.has(f.code) || R.length >= 3) continue;
+      seen.add(f.code);
+      const on = `on ${f.chain}`;
+      if (f.code === 'poison_dust') R.push({ level: 'stop', code: 'poison_dust', title: 'Address poisoning', detail: `${who} sent ${yours(f)} only zero-value, dust or unknown-token transfers ${on}, and it starts and ends like an address ${yours(f)} ${did(f.imitated)}: ${pair(f, f.imitates)}. That is how address poisoning works. Never copy an address from your history.`, source: SRC, looksLike: f.imitates, pair: [f.address, f.imitates] });
+      else if (f.code === 'lookalike_payer') R.push({ level: 'stop', code: 'lookalike_payer', title: 'Look-alike of your counterparty', detail: `${who} sent ${yours(f)} a small payment ${on}, and it starts and ends like an address ${yours(f)} ${did(f.imitated)}: ${pair(f, f.imitates)}. Poisoners pay small real amounts to look familiar. Compare every character.`, source: SRC, looksLike: f.imitates, pair: [f.address, f.imitates] });
+      else if (f.code === 'paid_lookalike') R.push({ level: 'stop', code: 'paid_lookalike', title: 'You may have paid a poisoner before', detail: `${who} sent ${yours(f)} dust ${on} and was then paid by it, and it starts and ends like an address ${yours(f)} ${did(f.imitated)}: ${pair(f, f.imitates)}. An earlier payment may have gone to a poisoner. Check it.`, source: SRC, looksLike: f.imitates, pair: [f.address, f.imitates] });
+      else if (f.code === 'counterparty_clash') R.push({ level: 'careful', code: 'counterparty_clash', title: 'Two of your counterparties look alike', detail: `${yours(f)[0].toUpperCase()}${yours(f).slice(1)} dealt ${on} with two addresses that start and end the same: ${pair(f, f.others[0])}. One of them may be a poisoner. Compare every character.`, source: SRC, looksLike: f.others[0], pair: [f.address, f.others[0]] });
+      else if (f.code === 'counterparty_lookalike') R.push({ level: 'careful', code: 'counterparty_lookalike', title: 'Look-alike of an address your wallet used', detail: `${who} starts and ends like an address ${yours(f)} ${did(f.imitated)} ${on} in the last ${COUNTERPARTY.days} days, but it is a different address: ${pair(f, f.imitates)}. This is how address poisoning works. Compare every character.`, source: SRC, looksLike: f.imitates, pair: [f.address, f.imitates] });
+      else if (f.code === 'dust_sender') R.push({ level: 'careful', code: 'dust_sender', title: 'Only ever sent you dust', detail: `${who} has only sent ${yours(f)} zero-value or unknown-token transfers ${on}. Poisoners and spammers do this.`, source: SRC });
+      else if (f.code === 'counterparty') R.push({ level: 'ok', code: 'counterparty', title: 'An address your wallet used', detail: `Exactly an address ${yours(f)} ${f.evidence?.sent > 0 ? `paid ${f.evidence.sent} time${f.evidence.sent === 1 ? '' : 's'}` : `received ${f.evidence?.received} payment${f.evidence?.received === 1 ? '' : 's'} from`} ${on} in the last ${COUNTERPARTY.days} days.`, source: SRC });
+    }
+    const coverage = { wallets: wallets.length, chains: [...new Set(r.coverage.map((c) => c.chain))], days: COUNTERPARTY.days, complete: r.failures.length === 0 && r.coverage.every((c) => c.complete), failed: r.failures.length };
+    return { reasons: R, coverage };
+  }
+
   const verdictOf = (reasons) => (reasons.some((r) => r.level === 'stop') ? 'stop' : reasons.some((r) => r.level === 'careful') ? 'careful' : 'ok');
   const card = (kind, reasons, extra) => ({ ok: true, v: CHECK_VERSION, kind, verdict: verdictOf(reasons), reasons: order(reasons), checkedAt: new Date(now()).toISOString(), screening: screeningInfo, ...extra });
   const RANK = { stop: 0, careful: 1, ok: 2, info: 3 };
@@ -254,8 +302,9 @@ export function createCheckEngine(o = {}) {
     if (c.kind === 'address' || c.kind === 'payment_link') {
       const a = c.kind === 'address' ? c.address : c.recipient;
       if (!normAddress(a)) return { ok: false, code: 'zero_address', message: 'That is the zero address: nothing sent there can ever be spent again.' };
-      const facts = await addressFacts(a, c.chain);
-      const reasons = addressReasons(a, facts, sources, { role: c.kind === 'address' ? 'address' : 'recipient', chain: c.chain });
+      const role = c.kind === 'address' ? 'address' : 'recipient';
+      const [facts, cp] = await Promise.all([addressFacts(a, c.chain), counterpartyReasons(a, sources, { linked, chain: c.chain, role })]);
+      const reasons = [...addressReasons(a, facts, sources, { role, chain: c.chain }), ...cp.reasons];
       let token = null;
       if (c.kind === 'payment_link' && c.token) {
         const tf = await addressFacts(c.token, c.chain);
@@ -268,6 +317,7 @@ export function createCheckEngine(o = {}) {
       if (c.kind === 'payment_link' && !c.chain) reasons.push({ level: 'careful', code: 'chain_unknown', title: 'Unknown chain', detail: `The link names chain id ${c.chainId}, which Leeway does not know.`, source: 'data.js CHAINS' });
       return card(c.kind, reasons, {
         address: { address: a, contractOn: facts.contractOn, delegatedOn: facts.delegatedOn, chainsChecked: facts.answered, tokens: facts.tokens, token: facts.token ?? null, reputation: facts.reputation.status },
+        ...(cp.coverage && { counterparties: cp.coverage }),
         ...(c.kind === 'payment_link' && { link: { chain: c.chain, chainId: c.chainId, recipient: a, token, amountRaw: c.amountRaw, standard: c.standard } }),
       });
     }
@@ -281,14 +331,15 @@ export function createCheckEngine(o = {}) {
     else if (q.status === 'redirect') reasons.push({ level: 'careful', code: 'redirect', title: 'The URL redirects', detail: `Leeway never follows redirects for payments (a redirect could change who gets paid): ${q.reason}.`, source: 'execute.js redirectProblem' });
     else if (q.status === 'not_paywalled') reasons.push({ level: 'info', code: 'not_paywalled', title: 'Does not ask for payment', detail: `The URL answered HTTP ${q.http}, not 402 Payment Required. If someone asks you to pay for it another way, check that address instead.`, source: 'x402_quote' });
     else if (q.status === 'no_requirements') reasons.push({ level: 'careful', code: 'no_requirements', title: 'Unreadable payment request', detail: `It answered 402 but ${q.reason.replace(/^the 402 response /, '')}.${q.mpp ? ' It offers MPP challenges, which leeway-mcp pays only with LEEWAY_MPP=preview (off by default).' : ''}`, source: 'execute.js readPaymentRequired' });
-    let decision = null, payTo = null;
+    let decision = null, payTo = null, cpCoverage = null;
     if (q.status === 'paywalled') {
       if (q.settles) {
         const s = q.settles;
         payTo = s.payTo;
-        const facts = await addressFacts(payTo, s.chain);
+        const [facts, cp] = await Promise.all([addressFacts(payTo, s.chain), counterpartyReasons(payTo, sources, { linked, chain: s.chain, role: 'pay_to' })]);
         const ar = addressReasons(payTo, facts, sources, { role: 'pay_to', chain: s.chain }).filter((r) => r.code !== 'contract' || !facts.tokens.length);
-        reasons.push(...ar);
+        reasons.push(...ar, ...cp.reasons);
+        if (cp.coverage) cpCoverage = cp.coverage;
         // the decision x402_pay takes under default limits: merchant and pay-to screened, pay-to reputation, look-alikes
         const screened = screenReasonsDetail([host.toLowerCase(), payTo], screening).reasons;
         const look = ar.find((r) => r.code === 'lookalike');
@@ -312,7 +363,7 @@ export function createCheckEngine(o = {}) {
       }
       if (q.mpp) reasons.push({ level: 'info', code: 'mpp', title: 'Also offers MPP', detail: 'leeway-mcp pays MPP challenges only with LEEWAY_MPP=preview (off by default); they were not checked here.', source: 'x402_quote' });
     }
-    return card('x402', reasons, { x402: { ...x402, decision } });
+    return card('x402', reasons, { x402: { ...x402, decision }, ...(cpCoverage && { counterparties: cpCoverage }) });
   }
   return { run, quote, cacheSize: () => cache.size, screening };
 }

@@ -29,11 +29,24 @@ const { createCheckRoute } = await import(pathToFileURL(path.join(repoRoot, 'com
 const { FIXTURES, fixtureFetch } = await import(pathToFileURL(path.join(repoRoot, 'community/crew/test/miniapp-x402-fixtures.mjs')).href);
 const fx = (name) => FIXTURES.find((x) => x[0] === name)[1];
 const MERCHANTS = { 'api.example.com': fx('v1 exact USDC on base, one cent'), 'big.example.com': fx('v1 exact USDC on base, $600'), 'odd.example.com': fx('v1 batch-settlement'), 'mid.example.com': fx('v1 exact USDC on base, $5') };
+const CP = (() => {
+  const W = '0x5eed00000000000000000000000000000000f00d', REAL = '0x1a2b' + '3'.repeat(32) + '9f0e', P_ZERO = '0x1a2b' + 'c'.repeat(32) + '9f0e', HEAD = 22_000_000;
+  const T = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', pad = (a) => '0x' + a.slice(2).padStart(64, '0'), word = (v) => '0x' + BigInt(v).toString(16).padStart(64, '0');
+  const log = (b, from, to, v, i) => ({ address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', topics: [T, pad(from), pad(to)], data: word(v), blockNumber: '0x' + b.toString(16), transactionHash: '0x' + String(i).padStart(64, '0'), logIndex: '0x0' });
+  return { W, REAL, P_ZERO, HEAD, logs: [log(HEAD - 200_000, W, REAL, 25_000_000n, 1), log(HEAD - 199_990, W, P_ZERO, 0n, 2)] };
+})();
 const route = createCheckRoute({
   requireSession: (req) => { if (req.headers.authorization !== 'Bearer dev') throw Object.assign(new Error('Please sign in again.'), { status: 401, code: 'no_session' }); return { sub: '1' }; },
   addressSecurity: async (a) => (a === '0x' + 'fa'.repeat(20) ? { phishing_activities: '1' } : { contract_address: '0' }),
   tokenSecurity: async () => null,
-  rpc: async (chain, m, [a]) => (a === '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' && chain === 'base' ? '0x6080' : '0x'),
+  // the linked wallet's Transfer history (counterparty-index.js): it paid REAL 25 USDC on base, then P_ZERO sent a
+  // zero-value transferFrom (address poisoning); every other chain has no history
+  walletsFor: async () => [CP.W],
+  rpc: async (chain, m, params) => {
+    if (m === 'eth_blockNumber') return '0x' + CP.HEAD.toString(16);
+    if (m === 'eth_getLogs') { const q = params[0]; const f = Number(BigInt(q.fromBlock)), t = Number(BigInt(q.toBlock)); return chain !== 'base' ? [] : CP.logs.filter((l) => { const b = Number(BigInt(l.blockNumber)); return b >= f && b <= t && q.topics.every((x, i) => x == null || x === l.topics[i]); }); }
+    return params[0] === '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' && chain === 'base' ? '0x6080' : '0x';
+  },
   fetchImpl: (url, init) => { const f = MERCHANTS[new URL(url).host]; return f ? fixtureFetch(f)(url, init) : Promise.reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })); },
 });
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
@@ -140,6 +153,11 @@ try {
   await checkInput('https://odd.example.com/x');
   c = await card();
   check('an x402 batch-settlement 402: CAREFUL, "Leeway would not pay any option"', c?.verdict === 'careful' && c.reasons.includes('Leeway would not pay any option'), JSON.stringify(c));
+
+  await checkInput(`base:${CP.P_ZERO}`);
+  c = await card();
+  check('a look-alike that sent the linked wallet a zero-value transferFrom: STOP, "Address poisoning", the history named in How Leeway checked', c?.verdict === 'stop' && c.reasons[0] === 'Address poisoning' && await ev(`${SCR}.querySelector('.ck-card').textContent.includes('transfers of your wallet on base (last 7 days)')`), JSON.stringify(c));
+  await scrollTo('.ck-out'); await shot('08-stop-poison-dust');
 
   await checkInput('not an address');
   check('junk: an inline explanation, no request', await ev(`!!${SCR}.querySelector('.ck-err')`));

@@ -181,9 +181,16 @@ export function mount(root, ctx) {
         h('div.ck-opt__row.ck-opt__to', {}, h('span', {}, 'to'), h('code', {}, o.payTo ?? '—')),
         o.problem ? h('p.ck-opt__why', {}, o.problem) : x.settles?.index === i ? h('p.ck-opt__why.ck-opt__why--ok', {}, 'The option Leeway would pay') : null)));
   }
+  // the linked wallets' Transfer history (check.mjs counterpartyReasons), when it was read
+  function cpText(c) {
+    if (!c?.wallets) return null;
+    const n = c.chains?.length ?? 0;
+    if (!n) return 'your wallet history could not be read';
+    return `transfers of ${c.wallets === 1 ? 'your wallet' : `your ${c.wallets} wallets`} on ${n === 1 ? c.chains[0] : `${n} chains`} (last ${c.days} days${c.complete ? '' : ', partly'})`;
+  }
   function howChecked(r) {
     const l = r.screening?.lists?.[0];
-    const parts = [l ? `${l.list} list dated ${l.date} (${l.count} addresses)` : 'Sanctions list unavailable', r.screening?.malicious ? `malicious-address list dated ${r.screening.malicious.date}` : null, 'GoPlus Security', 'leeway-mcp look-alike rule (4 + 4 hex characters)'];
+    const parts = [l ? `${l.list} list dated ${l.date} (${l.count} addresses)` : 'Sanctions list unavailable', r.screening?.malicious ? `malicious-address list dated ${r.screening.malicious.date}` : null, 'GoPlus Security', 'leeway-mcp look-alike rule (4 + 4 hex characters)', cpText(r.counterparties)];
     return [h('span.mono', {}, 'How Leeway checked'), h('span', {}, `${parts.filter(Boolean).join(' · ')}. Checked ${new Date(r.checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.`)];
   }
   const isSaved = (a) => saved.some((x) => x.address === a);
